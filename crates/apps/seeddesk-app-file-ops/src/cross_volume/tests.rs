@@ -9,8 +9,8 @@ use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
 fn put(p: impl AsRef<Path>, b: impl AsRef<[u8]>) {
     seeddesk_atomic_file::write(p.as_ref(), b.as_ref()).unwrap();
 }
-fn mv(s: &Path, d: &Path) -> Result<Moved, String> {
-    move_observed(s, d, &mut |_| true)
+fn mv(s: &Path, d: &Path) -> Result<Moved, Presented> {
+    move_observed(s, d, None, &mut |_| true)
 }
 fn os(b: &[u8]) -> OsString {
     OsString::from_vec(b.to_vec())
@@ -92,7 +92,8 @@ fn preflight_and_mount_identity_admission() {
                 Path::new("/local-destination-does-not-exist"),
                 &table
             )
-            .unwrap_err(),
+            .unwrap_err()
+            .text,
             DIFF_FS
         );
         assert_eq!(
@@ -101,7 +102,8 @@ fn preflight_and_mount_identity_admission() {
                 Path::new("/remote/into"),
                 &table
             )
-            .unwrap_err(),
+            .unwrap_err()
+            .text,
             DIFF_FS
         );
     }
@@ -153,6 +155,7 @@ fn same_filesystem_rename_alias_and_nested_mount_guards() {
     dst.logical = PathBuf::from("/another-mounted-alias");
     assert!(tree::check_alias(&opened, &dst)
         .unwrap_err()
+        .text
         .contains("alias"));
 
     // Nested remote and bind mounts stop before reading; remote Trash is refused before creation.
@@ -168,10 +171,11 @@ fn same_filesystem_rename_alias_and_nested_mount_guards() {
         let payload = into.path().join(format!("copy-{kind}"));
         let err = tree::copy(&obs, &payload, &table, &mut |_| true)
             .err()
-            .expect("nested stops");
+            .expect("nested stops")
+            .text;
         assert!(
             err.contains("not supported local storage")
-                || err.contains("another mounted filesystem"),
+                || err.contains("Another mounted filesystem"),
             "{err}"
         );
         assert!(src.exists() && !payload.join("mounted").exists());
@@ -180,6 +184,7 @@ fn same_filesystem_rename_alias_and_nested_mount_guards() {
     let remote = with_fixture_mount(&trash, "nfs", "fixture");
     assert!(tree::check_trash_storage(&obs, &remote)
         .unwrap_err()
+        .text
         .contains("not supported local storage"));
     assert!(!trash.exists());
 }
@@ -347,7 +352,7 @@ fn cross_volume_exdev_metadata_sparse_undo_and_large_tree() {
     put(&src, b"original");
     fs::hard_link(&src, h.join("also")).unwrap();
     let res = mv(&src, &v).unwrap();
-    assert!(res.original_in_trash.is_none() && res.warning.unwrap().contains("hard links"));
+    assert!(res.original_in_trash.is_none() && res.warning.unwrap().text.contains("hard links"));
     assert!(src.exists() && fs::read(res.destination).unwrap() == b"original");
 }
 
@@ -363,7 +368,8 @@ fn cross_volume_races_cancellation_and_crash_stage_cleanup() {
     let src = h.join("source");
     put(&src, vec![1; 128 * 1024]);
     let mut changed = false;
-    let err = move_observed(&src, &v, &mut |n| {
+    let err = move_observed(&src, &v, None, &mut |step| {
+        let n = step.written();
         if n > 0 && !changed {
             changed = true;
             #[allow(clippy::disallowed_methods)]
@@ -371,7 +377,8 @@ fn cross_volume_races_cancellation_and_crash_stage_cleanup() {
         }
         true
     })
-    .unwrap_err();
+    .unwrap_err()
+    .text;
     assert!(
         err.contains("changed")
             && fs::read(&src).unwrap() == b"edited during copy"
@@ -383,13 +390,15 @@ fn cross_volume_races_cancellation_and_crash_stage_cleanup() {
     let src = h.join("large");
     put(&src, vec![7; 256 * 1024]);
     let mut staged = Vec::new();
-    let err = move_observed(&src, &v, &mut |n| {
+    let err = move_observed(&src, &v, None, &mut |step| {
+        let n = step.written();
         if n > 0 {
             staged = stages(&v);
         }
         n == 0
     })
-    .unwrap_err();
+    .unwrap_err()
+    .text;
     assert!(err.contains("Cancelled") && staged.len() == 1, "{err}");
     assert!(
         stages(&v).is_empty()
@@ -402,7 +411,8 @@ fn cross_volume_races_cancellation_and_crash_stage_cleanup() {
     let src = h.join("one");
     put(&src, b"original");
     let mut raced = false;
-    let res = move_observed(&src, &v, &mut |n| {
+    let res = move_observed(&src, &v, None, &mut |step| {
+        let n = step.written();
         if n > 0 && !raced {
             raced = true;
             put(v.join("one"), b"racer");
@@ -429,7 +439,8 @@ fn cross_volume_races_cancellation_and_crash_stage_cleanup() {
     put(&src, b"original");
     fs::create_dir(&into).unwrap();
     let mut replaced = false;
-    let err = move_observed(&src, &into, &mut |n| {
+    let err = move_observed(&src, &into, None, &mut |step| {
+        let n = step.written();
         if n > 0 && !replaced {
             replaced = true;
             fs::rename(&into, &held).unwrap();
@@ -437,8 +448,9 @@ fn cross_volume_races_cancellation_and_crash_stage_cleanup() {
         }
         true
     })
-    .unwrap_err();
-    assert!(err.contains("destination directory changed"), "{err}");
+    .unwrap_err()
+    .text;
+    assert!(err.contains("destination folder changed"), "{err}");
     assert_eq!(fs::read(&src).unwrap(), b"original");
     assert!(
         fs::read_dir(&into).unwrap().next().is_none()
@@ -450,7 +462,7 @@ fn cross_volume_races_cancellation_and_crash_stage_cleanup() {
     let src = h.join("source");
     put(&src, b"original");
     let mut changed = false;
-    let res = move_observed(&src, &v, &mut |_| {
+    let res = move_observed(&src, &v, None, &mut |_| {
         if v.join("source").exists() && !changed {
             changed = true;
             fs::set_permissions(&src, fs::Permissions::from_mode(0o600)).unwrap();
@@ -461,7 +473,7 @@ fn cross_volume_races_cancellation_and_crash_stage_cleanup() {
     assert!(
         changed
             && res.original_in_trash.is_none()
-            && res.warning.unwrap().contains("changed")
+            && res.warning.unwrap().text.contains("changed")
             && stages(&v).is_empty()
     );
     assert_eq!(
@@ -473,8 +485,8 @@ fn cross_volume_races_cancellation_and_crash_stage_cleanup() {
     let (h, v) = pair(&e.home, &vol, "late-cancel");
     let src = h.join("source");
     put(&src, b"original");
-    let res = move_observed(&src, &v, &mut |_| !v.join("source").exists()).unwrap();
-    assert!(res.original_in_trash.is_none() && res.warning.unwrap().contains("stopped"));
+    let res = move_observed(&src, &v, None, &mut |_| !v.join("source").exists()).unwrap();
+    assert!(res.original_in_trash.is_none() && res.warning.unwrap().text.contains("stopped"));
     assert_eq!(
         (fs::read(&src).unwrap(), fs::read(&res.destination).unwrap()),
         (b"original".to_vec(), b"original".to_vec())
@@ -484,7 +496,7 @@ fn cross_volume_races_cancellation_and_crash_stage_cleanup() {
     // survives while live, and is removed once abandoned.
     let (_, v) = pair(&e.home, &vol, "crash-stage");
     let into = tree::Directory::open(&v, &MountTable::read().unwrap()).unwrap();
-    let mut stage = Stage::beside(&into).unwrap();
+    let mut stage = Stage::beside(&into.file, &into.logical).unwrap();
     assert_eq!(
         stage.claim.as_ref().unwrap().workspace().parent(),
         Some(v.as_path())
@@ -499,7 +511,7 @@ fn cross_volume_races_cancellation_and_crash_stage_cleanup() {
     assert!(stages(&v).is_empty());
 
     // A stage swapped for another folder after a crash is left alone.
-    let mut swapped = Stage::beside(&into).unwrap();
+    let mut swapped = Stage::beside(&into.file, &into.logical).unwrap();
     let swapped_path = swapped.claim.as_ref().unwrap().workspace().to_owned();
     swapped.claim.take().unwrap().keep();
     drop(swapped);
@@ -510,4 +522,151 @@ fn cross_volume_races_cancellation_and_crash_stage_cleanup() {
     crate::archive::remove_leftover_workspaces();
     assert_eq!(fs::read(swapped_path.join("letter.txt")).unwrap(), b"keep");
     assert!(aside.is_dir());
+}
+
+#[test]
+fn a_move_reports_the_bytes_it_copies_and_again_the_bytes_it_compares() {
+    let Some(e) = isolated_test_on_a_volume("transfer-volume-steps") else {
+        return;
+    };
+    let vol = e.volume.unwrap();
+    let (h, v) = pair(&e.home, &vol, "steps");
+    let src = h.join("tree");
+    fs::create_dir(&src).unwrap();
+    put(src.join("big"), vec![3; 200 * 1024]);
+    put(src.join("small"), b"abc");
+    let bytes = 200 * 1024 + 3;
+    let measured = measure(&src, &v, &mut |_| true);
+    assert_eq!(measured, Some(bytes));
+    assert_eq!(measure(&src, &h, &mut |_| true), Some(0), "a rename");
+    assert_eq!(measure(&h.join("gone"), &v, &mut |_| true), None);
+    assert_eq!(measure(&src, &v, &mut |_| false), None, "stopped");
+
+    let (mut written, mut compared) = (0, 0);
+    let (mut copying, mut verifying) = (Vec::new(), Vec::new());
+    let moved = move_observed(&src, &v, measured, &mut |step| {
+        match step {
+            Step::Wrote(bytes) => {
+                assert!(verifying.is_empty());
+                written += bytes;
+            }
+            Step::Compared(bytes) => compared += bytes,
+            Step::Copying(name) => copying.push(name.to_owned()),
+            Step::Verifying(name) => verifying.push(name.to_owned()),
+            Step::Check | Step::Discarded(_) | Step::Skipped(_) => {}
+        }
+        true
+    })
+    .unwrap();
+    assert!(moved.original_in_trash.is_some(), "{:?}", moved.warning);
+    assert_eq!((written, compared), (bytes, bytes));
+    copying.sort();
+    verifying.sort();
+    assert_eq!(copying, ["big", "small"]);
+    assert_eq!(verifying, ["big", "small"]);
+}
+
+#[test]
+fn a_taken_name_on_another_drive_is_asked_about_and_undo_restores_both_sides() {
+    use crate::conflict::{Answer, Conflict};
+    let Some(e) = isolated_test_on_a_volume("transfer-volume-conflict") else {
+        return;
+    };
+    let vol = e.volume.unwrap();
+    let (h, v) = pair(&e.home, &vol, "conflict");
+    let mut history = History::default();
+    let run = |history: &mut History, source: &Path, answers: &[Choice]| {
+        let mut answers = answers.iter();
+        let mut asked: Vec<Conflict> = Vec::new();
+        let mut ask = |conflict: &Conflict| {
+            asked.push(conflict.clone());
+            answers.next().map(|choice| Answer {
+                choice: *choice,
+                all: false,
+            })
+        };
+        let mut resolver = Resolver::new(Operation::Move, &mut ask);
+        let mut journal = Journal::new(history);
+        let moved = move_resolved(source, &v, None, &mut |_| true, &mut resolver, &mut journal)
+            .map(|moved| {
+                moved.map(|mut moved| {
+                    if let Some(record) = moved.undo.take() {
+                        journal.push(record);
+                    }
+                    moved
+                })
+            });
+        journal.finish();
+        (moved, asked)
+    };
+    let text = |path: &Path| fs::read_to_string(path).unwrap();
+    let (src, there) = (h.join("a.txt"), v.join("a.txt"));
+    put(&src, "new");
+    put(&there, "old");
+
+    let (skipped, asked) = run(&mut history, &src, &[Choice::Skip]);
+    assert!(skipped.unwrap().is_none() && src.exists() && asked.len() == 1);
+    assert_eq!(
+        (&asked[0].source.path, &asked[0].existing.path),
+        (&src, &there)
+    );
+    let (stopped_here, _) = run(&mut history, &src, &[]);
+    assert!(stopped_here.unwrap_err().text.contains("Cancelled"));
+    assert_eq!((text(&src), text(&there)), ("new".into(), "old".into()));
+
+    let (both, _) = run(&mut history, &src, &[Choice::KeepBoth]);
+    let both = both.unwrap().unwrap();
+    assert_eq!(both.destination, v.join("a (2).txt"));
+    assert_eq!(history.undo(|_, _| ()).unwrap(), 1);
+    assert!(src.exists() && both.destination.exists());
+
+    let (replaced, asked) = run(&mut history, &src, &[Choice::Replace]);
+    let replaced = replaced.unwrap().unwrap();
+    assert!(asked[0].trash_available_for_replace());
+    assert_eq!(
+        (replaced.destination.clone(), text(&there)),
+        (there.clone(), "new".into())
+    );
+    assert!(!src.exists() && stages(&v).is_empty());
+    assert_eq!(history.undo(|_, _| ()).unwrap(), 1);
+    assert_eq!((text(&src), text(&there)), ("new".into(), "old".into()));
+
+    for (path, words) in [
+        (h.join("album/one"), "new one"),
+        (h.join("album/deep/two"), "new two"),
+        (v.join("album/one"), "old one"),
+        (v.join("album/deep/kept"), "kept"),
+    ] {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        put(path, words);
+    }
+    let (merged, asked) = run(
+        &mut history,
+        &h.join("album"),
+        &[Choice::Merge, Choice::Merge, Choice::Replace],
+    );
+    let merged = merged.unwrap().unwrap();
+    assert!(merged.recorded && !merged.left && merged.warning.is_none());
+    assert_eq!(asked.len(), 3);
+    assert!(!h.join("album").exists());
+    assert_eq!(text(&v.join("album/one")), "new one");
+    assert_eq!(text(&v.join("album/deep/two")), "new two");
+    assert_eq!(history.undo(|_, _| ()).unwrap(), 2);
+    assert_eq!(text(&h.join("album/one")), "new one");
+    assert_eq!(text(&h.join("album/deep/two")), "new two");
+    assert_eq!(text(&v.join("album/one")), "old one");
+    assert_eq!(text(&v.join("album/deep/kept")), "kept");
+}
+
+#[test]
+fn cross_volume_refusals_follow_the_language() {
+    let german = crate::regional::Preferences {
+        language: crate::regional::Language::German,
+        ..crate::regional::Preferences::default()
+    };
+    let refused = needs_copy(&[PathBuf::from("/a/../b")], Path::new("/")).unwrap_err();
+    assert!(refused.text.contains("ordinary full path"));
+    crate::regional::with_preferences(&german, || {
+        assert!(ui::render(refused.message.as_ref().unwrap()).contains("vollständigen Pfad"));
+    });
 }

@@ -27,6 +27,12 @@ pub enum Syntax {
     /// XML and HTML.
     Xml,
     JavaScript,
+    /// TypeScript, and the JSX of either language.
+    TypeScript,
+    Go,
+    Css,
+    Scss,
+    Sql,
     Diff,
     Lua,
     /// SeedDesk's own demo scripts.
@@ -43,6 +49,69 @@ pub enum Syntax {
 const TELLING_LINES: usize = 32;
 
 impl Syntax {
+    /// Every kind, as a list to choose from shows them: the ones named in plain words, then the
+    /// languages by name.
+    pub const ALL: [Self; 26] = [
+        Self::Plain,
+        Self::Comments,
+        Self::Settings,
+        Self::C,
+        Self::Css,
+        Self::Diff,
+        Self::Footage,
+        Self::Glsl,
+        Self::Go,
+        Self::Ini,
+        Self::JavaScript,
+        Self::Json,
+        Self::Lua,
+        Self::Make,
+        Self::Markdown,
+        Self::Python,
+        Self::Reel,
+        Self::Rust,
+        Self::Scss,
+        Self::Shell,
+        Self::Sql,
+        Self::Toml,
+        Self::TypeScript,
+        Self::Wgsl,
+        Self::Xml,
+        Self::Yaml,
+    ];
+
+    /// What the window calls this kind. A language's own name is the same in every language.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Plain => crate::messages::text("Plain text"),
+            Self::Comments => crate::messages::text("Comments only"),
+            Self::Settings => crate::messages::text("Settings"),
+            Self::C => "C / C++",
+            Self::Css => "CSS",
+            Self::Diff => "Diff",
+            Self::Footage => "Footage",
+            Self::Glsl => "GLSL",
+            Self::Go => "Go",
+            Self::Ini => "INI",
+            Self::JavaScript => "JavaScript",
+            Self::Json => "JSON",
+            Self::Lua => "Lua",
+            Self::Make => "Makefile",
+            Self::Markdown => "Markdown",
+            Self::Python => "Python",
+            Self::Reel => "Reel",
+            Self::Rust => "Rust",
+            Self::Scss => "SCSS",
+            Self::Shell => "Shell",
+            Self::Sql => "SQL",
+            Self::Toml => "TOML",
+            Self::TypeScript => "TypeScript",
+            Self::Wgsl => "WGSL",
+            Self::Xml => "XML / HTML",
+            Self::Yaml => "YAML",
+        }
+    }
+
     pub fn of_name(name: &str) -> Self {
         let lower = name.to_ascii_lowercase();
         let lower = lower.rsplit('/').next().unwrap_or("");
@@ -79,6 +148,11 @@ impl Syntax {
             | "desktop" => Self::Ini,
             "xml" | "policy" | "svg" | "html" | "htm" | "xhtml" => Self::Xml,
             "js" | "mjs" | "cjs" => Self::JavaScript,
+            "ts" | "tsx" | "mts" | "cts" | "jsx" => Self::TypeScript,
+            "go" => Self::Go,
+            "css" => Self::Css,
+            "scss" => Self::Scss,
+            "sql" => Self::Sql,
             "patch" | "diff" => Self::Diff,
             "lua" => Self::Lua,
             "footage" => Self::Footage,
@@ -87,6 +161,34 @@ impl Syntax {
             "conf" | "rules" => Self::Settings,
             _ => Self::Plain,
         }
+    }
+
+    /// What starts a comment that runs to the end of its line, for the kinds that have one.
+    pub const fn line_comment(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Rust
+            | Self::C
+            | Self::Glsl
+            | Self::Wgsl
+            | Self::JavaScript
+            | Self::TypeScript
+            | Self::Go
+            | Self::Scss
+            | Self::Reel => "//",
+            Self::Python
+            | Self::Toml
+            | Self::Shell
+            | Self::Make
+            | Self::Ini
+            | Self::Footage
+            | Self::Yaml
+            | Self::Settings
+            | Self::Comments => "#",
+            Self::Lua | Self::Sql => "--",
+            Self::Plain | Self::Json | Self::Markdown | Self::Xml | Self::Css | Self::Diff => {
+                return None
+            }
+        })
     }
 
     pub fn of_document(name: &str, document: &Document) -> Self {
@@ -166,6 +268,7 @@ impl Syntax {
             "sh" | "bash" | "dash" | "zsh" | "ksh" => Self::Shell,
             "python" => Self::Python,
             "node" => Self::JavaScript,
+            "deno" | "ts-node" | "tsx" => Self::TypeScript,
             "lua" | "luajit" => Self::Lua,
             "make" => Self::Make,
             _ => Self::Plain,
@@ -190,6 +293,8 @@ impl Syntax {
             "c++" => Self::C,
             "make" | "makefile" => Self::Make,
             "javascript" => Self::JavaScript,
+            "typescript" => Self::TypeScript,
+            "golang" => Self::Go,
             _ => Self::of_name(&format!("x.{word}")),
         }
     }
@@ -210,6 +315,11 @@ impl Syntax {
                 | Self::Wgsl
                 | Self::Xml
                 | Self::JavaScript
+                | Self::TypeScript
+                | Self::Go
+                | Self::Css
+                | Self::Scss
+                | Self::Sql
                 | Self::Lua
                 | Self::Reel
         )
@@ -235,8 +345,27 @@ pub enum Token {
     Annotation,
 }
 
+impl Token {
+    /// Every kind of piece, in the order they are declared.
+    pub const ALL: [Self; 11] = [
+        Self::Key,
+        Self::String,
+        Self::Number,
+        Self::Literal,
+        Self::Punctuation,
+        Self::Comment,
+        Self::Invalid,
+        Self::Keyword,
+        Self::Type,
+        Self::Function,
+        Self::Annotation,
+    ];
+}
+
+/// What a line starts inside. `F` is the Markdown code block around it, which cannot itself hold
+/// another: the state kept for a block's own language has [`Never`] there.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Carry {
+pub enum Carry<F = Fence> {
     #[default]
     Nothing,
     /// A block comment, nested this deep where a language nests them.
@@ -253,12 +382,49 @@ pub enum Carry {
         comment: bool,
     },
     Tag,
-    /// A Markdown code block, closed by at least `length` of this mark.
-    Fence {
-        mark: u8,
-        length: u8,
-        syntax: Syntax,
-    },
+    Fence(F),
+}
+
+/// A Markdown code block, closed by at least `length` of this mark.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Fence {
+    pub mark: u8,
+    pub length: u8,
+    pub syntax: Syntax,
+    /// What the block's own language has open.
+    pub inside: Carry<Never>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Never {}
+
+impl<F> Carry<F> {
+    fn or_fence<G>(self, fence: impl FnOnce(F) -> Carry<G>) -> Carry<G> {
+        match self {
+            Self::Nothing => Carry::Nothing,
+            Self::BlockComment(depth) => Carry::BlockComment(depth),
+            Self::String => Carry::String,
+            Self::RawString(hashes) => Carry::RawString(hashes),
+            Self::TripleQuoted(quote) => Carry::TripleQuoted(quote),
+            Self::Template => Carry::Template,
+            Self::LongBracket { comment } => Carry::LongBracket { comment },
+            Self::Tag => Carry::Tag,
+            Self::Fence(inner) => fence(inner),
+        }
+    }
+}
+
+impl Fence {
+    /// Colour one line of the block as its own language, and the block as the next line finds it.
+    pub fn line(self, line: &str) -> (Vec<(Range<usize>, Token)>, Self) {
+        let (pieces, next) = self::line(
+            self.syntax,
+            line,
+            self.inside.or_fence(|never| match never {}),
+        );
+        let inside = next.or_fence(|_| Carry::Nothing);
+        (pieces, Self { inside, ..self })
+    }
 }
 
 /// The largest text whose lines are followed from the top for what each one
@@ -382,6 +548,7 @@ fn coloured(
         Syntax::Rust => rust_line(line, carry, pieces),
         Syntax::Python => python_line(line, carry, pieces),
         Syntax::Reel => crate::reel::line(line, carry, pieces),
+        Syntax::Css | Syntax::Scss => crate::css::line(line, carry, syntax == Syntax::Scss, pieces),
         Syntax::Plain => Carry::Nothing,
         _ => crate::grammar::line(syntax, line, carry, pieces),
     }
@@ -773,11 +940,13 @@ fn rust_line(line: &str, carry: Carry, pieces: &mut Vec<(Range<usize>, Token)>) 
     Carry::Nothing
 }
 
-pub fn triple_quoted_end(bytes: &[u8], from: usize, quote: u8) -> Option<usize> {
+/// Where a string closed by three of `quote` ends, when it does on this line. `escapes` says
+/// whether a backslash keeps the character after it from closing the string.
+pub fn triple_quoted_end(bytes: &[u8], from: usize, quote: u8, escapes: bool) -> Option<usize> {
     let mut at = from;
     while at < bytes.len() {
         match bytes[at] {
-            b'\\' => at += 2,
+            b'\\' if escapes => at += 2,
             byte if byte == quote && bytes[at..].starts_with(&[quote; 3]) => return Some(at + 3),
             _ => at += 1,
         }
@@ -787,6 +956,9 @@ pub fn triple_quoted_end(bytes: &[u8], from: usize, quote: u8) -> Option<usize> 
 
 /// Highlights a Python string from prefix start and quote open; returns Ok(end) if closed on this
 /// line or Err(Carry) if a triple-quoted string stays open.
+///
+/// A raw string ends where an ordinary one does: its backslashes stay in the text, and yet a quote
+/// behind an odd number of them does not close it, so `r"\\"` is whole and `r"\"` is still open.
 fn python_string(
     bytes: &[u8],
     start: usize,
@@ -795,7 +967,7 @@ fn python_string(
 ) -> Result<usize, Carry> {
     let quote = bytes[open];
     if bytes[open..].starts_with(&[quote; 3]) {
-        let Some(end) = triple_quoted_end(bytes, open + 3, quote) else {
+        let Some(end) = triple_quoted_end(bytes, open + 3, quote, true) else {
             pieces.push((start..bytes.len(), Token::String));
             return Err(Carry::TripleQuoted(quote));
         };
@@ -809,11 +981,28 @@ fn python_string(
     }
 }
 
+/// Whether a name right before a quote belongs to the string, in either case: `r`, `b`, `u`, `f`
+/// or `t` alone, or `r` together with one of `b`, `f` and `t`, in either order.
+fn is_python_prefix(name: &str) -> bool {
+    let lower = |byte: u8| byte.to_ascii_lowercase();
+    match *name.as_bytes() {
+        [one] => matches!(lower(one), b'r' | b'b' | b'u' | b'f' | b't'),
+        [one, two] => {
+            let pair = (lower(one), lower(two));
+            matches!(
+                pair,
+                (b'r', b'b' | b'f' | b't') | (b'b' | b'f' | b't', b'r')
+            )
+        }
+        _ => false,
+    }
+}
+
 fn python_line(line: &str, carry: Carry, pieces: &mut Vec<(Range<usize>, Token)>) -> Carry {
     let bytes = line.as_bytes();
     let mut at = 0;
     if let Carry::TripleQuoted(quote) = carry {
-        let Some(end) = triple_quoted_end(bytes, 0, quote) else {
+        let Some(end) = triple_quoted_end(bytes, 0, quote, true) else {
             pieces.push((0..bytes.len(), Token::String));
             return carry;
         };
@@ -865,11 +1054,7 @@ fn python_line(line: &str, carry: Carry, pieces: &mut Vec<(Range<usize>, Token)>
                 let name = &line[start..end];
                 let after = bytes.get(end).copied();
                 at = end;
-                let prefix = name.len() <= 2
-                    && name
-                        .bytes()
-                        .all(|byte| matches!(byte.to_ascii_lowercase(), b'r' | b'b' | b'u' | b'f'));
-                if prefix && matches!(after, Some(b'"' | b'\'')) {
+                if is_python_prefix(name) && matches!(after, Some(b'"' | b'\'')) {
                     match python_string(bytes, start, end, pieces) {
                         Ok(close) => at = close,
                         Err(carry) => return carry,
@@ -940,6 +1125,15 @@ mod tests {
             ("Film.REEL", Syntax::Reel),
             ("a.yml", Syntax::Yaml),
             (".gitignore", Syntax::Comments),
+            ("a.ts", Syntax::TypeScript),
+            ("a.TSX", Syntax::TypeScript),
+            ("a.mts", Syntax::TypeScript),
+            ("a.cts", Syntax::TypeScript),
+            ("a.jsx", Syntax::TypeScript),
+            ("main.go", Syntax::Go),
+            ("a.css", Syntax::Css),
+            ("a.scss", Syntax::Scss),
+            ("a.sql", Syntax::Sql),
         ] {
             assert_eq!(Syntax::of_name(name), syntax, "{name}");
         }
@@ -1027,6 +1221,19 @@ mod tests {
         assert_eq!(Syntax::of_language("sh"), Syntax::Shell);
         assert_eq!(Syntax::of_language("toml"), Syntax::Toml);
         assert_eq!(Syntax::of_language("text"), Syntax::Plain);
+        for (language, syntax) in [
+            ("ts", Syntax::TypeScript),
+            ("typescript", Syntax::TypeScript),
+            ("tsx", Syntax::TypeScript),
+            ("jsx", Syntax::TypeScript),
+            ("go", Syntax::Go),
+            ("golang", Syntax::Go),
+            ("css", Syntax::Css),
+            ("scss", Syntax::Scss),
+            ("SQL", Syntax::Sql),
+        ] {
+            assert_eq!(Syntax::of_language(language), syntax, "{language}");
+        }
         assert_eq!(Syntax::of_language(""), Syntax::Plain);
     }
 
@@ -1240,6 +1447,46 @@ mod tests {
             vec![("match", Token::Function)],
             "the same word as an ordinary name"
         );
+    }
+
+    #[test]
+    fn a_raw_python_string_ends_at_the_quote_an_even_number_of_backslashes_stands_before() {
+        for prefix in ["r", "R", "rb", "bR", "Br", "fr", "rF"] {
+            for (text, whole) in [
+                (r#""\\""#, true),
+                (r#""foo\\""#, true),
+                (r"'\\\\'", true),
+                (r#""a\"b""#, true),
+                (r#""foo\" + 1"#, false),
+                (r"'\\\' + 1", false),
+                (r#""""a\\""""#, true),
+                (r#""""a\""""#, false),
+            ] {
+                let line = format!("{prefix}{text}");
+                let (found, open) = code(Syntax::Python, &line);
+                assert_eq!(found, [(line.as_str(), Token::String)], "{line}");
+                let triple = text.starts_with("\"\"\"");
+                assert_eq!(open == Carry::Nothing, whole || !triple, "{line}");
+                let after = format!("{line} if");
+                let closed = code(Syntax::Python, &after).0.len() == 2;
+                assert_eq!(closed, whole, "{after}");
+            }
+        }
+        assert_eq!(
+            code(Syntax::Python, "bar'x'").0,
+            [("'x'", Token::String)],
+            "a name that is no prefix stays a name"
+        );
+    }
+
+    #[test]
+    fn every_syntax_has_a_name_of_its_own_and_is_listed_once() {
+        let mut names: Vec<&str> = Syntax::ALL.iter().map(|syntax| syntax.name()).collect();
+        assert_eq!(names[0], "Plain text");
+        assert!(names[3..].is_sorted_by_key(|name| name.to_ascii_lowercase()));
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), Syntax::ALL.len());
     }
 
     #[test]

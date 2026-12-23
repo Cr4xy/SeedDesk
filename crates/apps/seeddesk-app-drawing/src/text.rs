@@ -4,7 +4,8 @@
 //! not leak an entry per frame.
 
 use seeddesk_ui::text_layout::{
-    self, fonts, Affinity, Caret, Direction, FaceId, FontFace, LineLayout, PositionedGlyph,
+    self, fonts, Affinity, Caret, Direction, FaceId, FontFace, LineLayout, OwnedFace,
+    PositionedGlyph,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::hash_map::RandomState;
@@ -98,6 +99,7 @@ const LEGACY_BASE: u64 = 0xffff_ffff_0000_0000;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct GlyphKey {
+    bundled: bool,
     face: FaceId,
     glyph: u16,
     size: u32,
@@ -106,7 +108,9 @@ struct GlyphKey {
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct LayoutLookup<'a> {
+    bundled: bool,
     face: FaceId,
+    fallback_face: Option<Face>,
     size: u32,
     role: u8,
     scale: i32,
@@ -116,7 +120,9 @@ struct LayoutLookup<'a> {
     text: &'a str,
 }
 struct LayoutEntry {
+    bundled: bool,
     face: FaceId,
+    fallback_face: Option<Face>,
     size: u32,
     role: u8,
     scale: i32,
@@ -133,7 +139,9 @@ struct LayoutEntry {
 }
 impl LayoutEntry {
     fn matches(&self, lookup: &LayoutLookup<'_>) -> bool {
-        self.face == lookup.face
+        self.bundled == lookup.bundled
+            && self.face == lookup.face
+            && self.fallback_face == lookup.fallback_face
             && self.size == lookup.size
             && self.role == lookup.role
             && self.scale == lookup.scale
@@ -332,7 +340,9 @@ impl LayoutCache {
         let hash_next = self.buckets[bucket];
         let old_tail = self.lru_tail;
         self.slots[index] = Some(LayoutEntry {
+            bundled: lookup.bundled,
             face: lookup.face,
+            fallback_face: lookup.fallback_face,
             size: lookup.size,
             role: lookup.role,
             scale: lookup.scale,
@@ -489,14 +499,66 @@ pub struct Text {
 }
 
 impl Text {
-    /// The face `role` text is set in now. A monospace text sets its headings
-    /// and numerals in its monospace face too, so its columns stay lined up.
-    fn chosen(&self, role: FaceRole) -> Face {
-        seeddesk_ui::appearance::face(if self.role == FaceRole::Monospace {
+    fn effective_role(&self, role: FaceRole) -> FaceRole {
+        if self.role == FaceRole::Monospace {
             FaceRole::Monospace
         } else {
             role
-        })
+        }
+    }
+
+    fn bundled_face(&self, role: Option<FaceRole>) -> Option<OwnedFace> {
+        let role = role.map(|role| self.effective_role(role))?;
+        seeddesk_ui::appearance::theme::current_bundle_face(role)
+    }
+
+    fn with_primary_face<R>(
+        &self,
+        role: Option<FaceRole>,
+        f: impl FnOnce(&FontFace<'_>) -> R,
+    ) -> R {
+        if let Some(bundled) = self.bundled_face(role) {
+            if let Some(face) = bundled.face() {
+                return f(&face);
+            }
+        }
+        let primary = role.map_or(self.own_shape, |role| self.shape_of(self.chosen(role)));
+        f(primary)
+    }
+
+    fn with_layout_faces<R>(
+        &self,
+        role: Option<FaceRole>,
+        f: impl FnOnce(&[FontFace<'_>]) -> R,
+    ) -> R {
+        let bundled = self.bundled_face(role);
+        let primary = role.map_or(self.own_shape, |role| self.shape_of(self.chosen(role)));
+        let mut faces: Vec<FontFace<'_>> = Vec::with_capacity(8);
+        if let Some(bundled_face) = bundled.as_ref().and_then(OwnedFace::face) {
+            faces.push(bundled_face);
+        }
+        if faces.first().map(|face| face.id) != Some(primary.id) {
+            faces.push(primary.clone());
+        }
+        if !faces.iter().any(|face| face.id == self.own_shape.id) {
+            faces.push(self.own_shape.clone());
+        }
+        if let Some(original) = &self.original_shape {
+            if !faces.iter().any(|face| face.id == original.id) {
+                faces.push(original.clone());
+            }
+        }
+        faces.extend(self.extra_faces.iter().cloned());
+        if self.fallback.is_none() {
+            faces.extend(fonts::fallbacks());
+        }
+        f(&faces)
+    }
+
+    /// The face `role` text is set in now. A monospace text sets its headings
+    /// and numerals in its monospace face too, so its columns stay lined up.
+    fn chosen(&self, role: FaceRole) -> Face {
+        seeddesk_ui::appearance::face(self.effective_role(role))
     }
     fn font_of(&self, face: Face) -> &FontFace<'static> {
         match face {
@@ -615,9 +677,9 @@ impl Text {
             .as_ref()
             .map(|face| face.id)
             .hash(&mut key);
-        role.map_or(self.own_shape, |r| self.shape_of(self.chosen(r)))
-            .id
-            .hash(&mut key);
+        self.bundled_face(role).is_some().hash(&mut key);
+        self.with_primary_face(role, |face| face.id).hash(&mut key);
+        role.map(|r| self.chosen(r)).hash(&mut key);
         role.map_or(u8::MAX, |r| r as u8).hash(&mut key);
         role.map_or(1, |_| self.scale.get()).hash(&mut key);
         self.extra_faces.len().hash(&mut key);
@@ -653,6 +715,14 @@ impl Text {
     #[must_use]
     pub fn measured_face(&self) -> Face {
         self.chosen(self.role)
+    }
+
+    /// Exact active primary [`FaceId`] (including any verified theme bundle font),
+    /// for caches that need invalidation when a theme switches bundled fonts
+    /// without changing its closed [`Face`] enum.
+    #[must_use]
+    pub fn measured_face_id(&self) -> FaceId {
+        self.with_primary_face(Some(self.role), |face| face.id)
     }
 
     #[must_use]
@@ -706,8 +776,13 @@ impl Text {
     }
 
     fn line_height_as(&self, role: Option<FaceRole>, size: f32) -> i32 {
-        role.map_or(self.own_shape, |r| self.font_of(self.chosen(r)))
-            .line_metrics(size)
+        let metrics = if let Some(bundled) = self.bundled_face(role) {
+            bundled.line_metrics(size)
+        } else {
+            role.map_or(self.own_shape, |r| self.font_of(self.chosen(r)))
+                .line_metrics(size)
+        };
+        metrics
             .map_or_else(
                 || round(size * 1.3),
                 |line| round(line.ascent - line.descent + line.line_gap),
@@ -720,9 +795,12 @@ impl Text {
     }
 
     fn centred_baseline_as(&self, role: Option<FaceRole>, area: Rect, size: f32) -> i32 {
-        let metrics = role
-            .map_or(self.own_shape, |r| self.font_of(self.chosen(r)))
-            .line_metrics(size);
+        let metrics = if let Some(bundled) = self.bundled_face(role) {
+            bundled.line_metrics(size)
+        } else {
+            role.map_or(self.own_shape, |r| self.font_of(self.chosen(r)))
+                .line_metrics(size)
+        };
         let (ascent, descent) = metrics.map_or((size * 0.8, -size * 0.2), |line| {
             (line.ascent, line.descent)
         });
@@ -791,9 +869,19 @@ impl Text {
             })),
             None => None,
         };
+        let bundled = self.bundled_face(role);
         let primary = role.map_or(self.own_shape, |r| self.shape_of(self.chosen(r)));
+        let mut faces: Vec<OwnedFace> = Vec::with_capacity(8);
+        if let Some(bundled) = bundled {
+            faces.push(bundled);
+        }
+        for face in self.layout_faces(primary) {
+            if !faces.iter().any(|existing| existing.id() == face.id) {
+                faces.push(OwnedFace::from_static_face(&face));
+            }
+        }
         Some(LineShaper {
-            faces: self.layout_faces(primary),
+            faces,
             pixels: layout_pixels(size, scale),
             raster_scale: scale,
             output_scale: 1.0,
@@ -839,6 +927,37 @@ impl Text {
             .chain(fonts::fallbacks())
             .filter(|face| identities.insert(face.id))
             .collect()
+    }
+
+    /// Snapshots configured and already-parsed theme faces as `OwnedFace`s
+    /// (including any active verified theme bundle font), so background
+    /// shaping/rasterization workers resolve glyphs without touching TLS.
+    pub fn owned_layout_faces_snapshot(&self) -> Vec<OwnedFace> {
+        let mut identities = std::collections::HashSet::new();
+        let mut faces = Vec::new();
+        if let Some(bundled) = self.bundled_face(Some(self.role)) {
+            if identities.insert(bundled.id()) {
+                faces.push(bundled);
+            }
+        }
+        for face in self.layout_faces_snapshot() {
+            if identities.insert(face.id) {
+                faces.push(OwnedFace::from_static_face(&face));
+            }
+        }
+        faces
+    }
+
+    /// Resolves `id` to an `OwnedFace`, covering bundled theme fonts as well as
+    /// compiled-in faces and shared fallbacks.
+    pub fn owned_layout_face(&self, id: FaceId) -> Option<OwnedFace> {
+        if !seeddesk_ui::appearance::TrustedSurface::active() {
+            if let Some(bundled) = seeddesk_ui::appearance::theme::cached_bundle_face_by_id(id) {
+                return Some(bundled);
+            }
+        }
+        self.layout_face(id)
+            .map(|face| OwnedFace::from_static_face(&face))
     }
 
     /// Exact indexed face coverage at a device-pixel size. Geometry remains
@@ -905,15 +1024,15 @@ impl Text {
         size: f32,
         language: Option<&str>,
     ) -> Option<Arc<LineLayout>> {
-        let primary = role.map_or(self.own_shape, |r| self.shape_of(self.chosen(r)));
         let scale = if role.is_some() { self.scale.get() } else { 1 };
         let pixels = layout_pixels(size, scale);
         let language = text_layout::Language {
             declared: language,
             preferred_han: preferred_han(),
         };
-        let mut line =
-            paragraph.shape_range(range, &self.layout_faces(primary), pixels, language)?;
+        let mut line = self.with_layout_faces(role, |faces| {
+            paragraph.shape_range(range, faces, pixels, language)
+        })?;
         if self.fallback.is_some() && pixels > 0.0 {
             self.apply_scalar_fallback(&mut line, paragraph.text(), pixels, role, scale);
         }
@@ -955,7 +1074,9 @@ impl Text {
             }
             direction => direction,
         };
-        let primary = role.map_or(self.own_shape, |r| self.shape_of(self.chosen(r)));
+        let bundled = self.bundled_face(role).is_some();
+        let primary_id = self.with_primary_face(role, |face| face.id);
+        let fallback_face = role.map(|r| self.chosen(r));
         let scale = if role.is_some() { self.scale.get() } else { 1 };
         let pixels = layout_pixels(size, scale);
         let han = match language.preferred_han {
@@ -963,7 +1084,9 @@ impl Text {
             None => preferred_han(),
         };
         let lookup = LayoutLookup {
-            face: primary.id,
+            bundled,
+            face: primary_id,
+            fallback_face,
             size: pixels.to_bits(),
             role: role.map_or(u8::MAX, |r| r as u8),
             scale,
@@ -977,12 +1100,13 @@ impl Text {
                 return line;
             }
         }
-        let faces = self.layout_faces(primary);
         let language = text_layout::Language {
             declared: language.declared,
             preferred_han: han,
         };
-        let mut line = text_layout::shape_line(text, &faces, pixels, direction, language);
+        let mut line = self.with_layout_faces(role, |faces| {
+            text_layout::shape_line(text, faces, pixels, direction, language)
+        });
         if self.fallback.is_some() && pixels > 0.0 {
             self.apply_scalar_fallback(&mut line, text, pixels, role, scale);
         }
@@ -1028,6 +1152,7 @@ impl Text {
         scale: i32,
     ) -> Option<Arc<Glyph>> {
         let key = GlyphKey {
+            bundled: false,
             face: FaceId(LEGACY_BASE | character as u64),
             glyph: 0,
             size: quantized(size).to_bits(),
@@ -1073,7 +1198,15 @@ impl Text {
         if g.face.0 & LEGACY_BASE == LEGACY_BASE {
             return self.legacy_glyph(char::from_u32(g.face.0 as u32)?, size, role, scale);
         }
+        let bundled = if seeddesk_ui::appearance::TrustedSurface::active() {
+            None
+        } else {
+            self.bundled_face(role)
+                .filter(|face| face.id() == g.face)
+                .or_else(|| seeddesk_ui::appearance::theme::cached_bundle_face_by_id(g.face))
+        };
         let key = GlyphKey {
+            bundled: bundled.is_some(),
             face: g.face,
             glyph: g.glyph,
             size: size.to_bits(),
@@ -1083,23 +1216,28 @@ impl Text {
         if let Some(glyph) = self.glyphs.borrow().get(&key) {
             return Some(glyph.clone());
         }
-        let chosen = role.map(|r| self.shape_of(self.chosen(r)));
-        let face = chosen
-            .into_iter()
-            .chain(std::iter::once(self.own_shape))
-            .chain(self.original_shape.iter())
-            .chain(self.extra_faces.iter())
-            .find(|f| f.id == g.face)
-            // Old immutable layouts still name their actual face after a
-            // theme change. Consult only already parsed theme identities here.
-            .or_else(|| {
-                [&OWN_SHAPE_SANS, &OWN_SHAPE_MONO]
+        let m = match bundled {
+            Some(bundled) => text_layout::raster::rasterize(&bundled.face()?, g.glyph, size)?,
+            None => {
+                let chosen = role.map(|r| self.shape_of(self.chosen(r)));
+                let face = chosen
                     .into_iter()
-                    .chain(SHAPED.iter())
-                    .find_map(|slot| slot.get()?.as_ref().filter(|f| f.id == g.face))
-            })
-            .or_else(|| fonts::face(g.face))?;
-        let m = text_layout::raster::rasterize(face, g.glyph, size)?;
+                    .chain(std::iter::once(self.own_shape))
+                    .chain(self.original_shape.iter())
+                    .chain(self.extra_faces.iter())
+                    .find(|f| f.id == g.face)
+                    // Old immutable layouts still name their actual face after a
+                    // theme change. Consult only already parsed theme identities here.
+                    .or_else(|| {
+                        [&OWN_SHAPE_SANS, &OWN_SHAPE_MONO]
+                            .into_iter()
+                            .chain(SHAPED.iter())
+                            .find_map(|slot| slot.get()?.as_ref().filter(|f| f.id == g.face))
+                    })
+                    .or_else(|| fonts::face(g.face))?;
+                text_layout::raster::rasterize(face, g.glyph, size)?
+            }
+        };
         let glyph = Glyph {
             mask: m.mask,
             width: m.width,
@@ -1534,7 +1672,102 @@ impl Text {
             || text.to_owned(),
             |end| self.ellipsize_keeping_end(text, end, size, area.width),
         );
-        self.draw_in(canvas, area, align, &fitted, size, colour)
+        self.draw_fitted(
+            Some(self.role),
+            canvas,
+            (area, align),
+            (&fitted, text, None.into()),
+            size,
+            Ink::solid(colour),
+            false,
+        )
+    }
+
+    /// [`Text::draw_in_keeping_end`] with parts of the line lit up, such as the words a search
+    /// found in it. Copying still copies the whole line.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_in_keeping_end_marked(
+        &self,
+        canvas: &mut Canvas,
+        area: Rect,
+        align: Align,
+        text: &str,
+        end: Option<usize>,
+        size: f32,
+        colour: u32,
+        marks: &Marks<'_>,
+    ) -> Rect {
+        self.set_scale(canvas.scale());
+        // Shortened here as below, so the marks stand under the letters that are drawn.
+        let fitted = match end {
+            Some(end) => self.ellipsize_keeping_end(text, end, size, area.width),
+            None => self.ellipsize(text, size, area.width),
+        };
+        let width = self.measure(&fitted, size);
+        let x = match align.physical() {
+            Align::Left | Align::Start => area.x,
+            Align::Centre => area.x + (area.width - width) / 2,
+            Align::Right | Align::End => area.right() - width,
+        };
+        let height = self.line_height(size).min(area.height);
+        let line = self.layout_line(&fitted, size);
+        let lit: Vec<Rect> = marks
+            .ranges
+            .iter()
+            .flat_map(|range| in_fitted(text, &fitted, range))
+            .flat_map(|range| line.selection_rectangles(range))
+            .map(|part| {
+                let left = x + part.x.floor() as i32;
+                let right = x + (part.x + part.width).ceil() as i32;
+                Rect::new(
+                    left,
+                    area.y + (area.height - height) / 2,
+                    right - left,
+                    height,
+                )
+                .intersect(area)
+            })
+            .filter(|part| !part.is_empty())
+            .collect();
+        for part in &lit {
+            canvas.fill(*part, marks.fill);
+        }
+        let drawn = self.draw_in_keeping_end(canvas, area, align, text, end, size, colour);
+        if marks.ink != colour {
+            let _again = crate::shown_text::unrecorded();
+            for part in &lit {
+                canvas.clipped(*part, |canvas| {
+                    canvas.fill(*part, marks.fill);
+                    self.draw_in_keeping_end(canvas, area, align, text, end, size, marks.ink);
+                });
+            }
+        }
+        drawn
+    }
+
+    /// [`Text::draw_in`] for a line whose end says the most, a path for one:
+    /// when it is shortened, its start gives way
+    /// ([`Text::ellipsize_start`]). Copying it still copies the whole.
+    pub fn draw_in_from_the_end(
+        &self,
+        canvas: &mut Canvas,
+        area: Rect,
+        align: Align,
+        text: &str,
+        size: f32,
+        colour: u32,
+    ) -> Rect {
+        self.set_scale(canvas.scale());
+        let fitted = self.ellipsize_start(text, size, area.width);
+        self.draw_fitted(
+            Some(self.role),
+            canvas,
+            (area, align),
+            (&fitted, text, None.into()),
+            size,
+            Ink::solid(colour),
+            false,
+        )
     }
 
     /// Like [`Text::draw_in`] for document/artwork content: uses this text's own fixed face
@@ -1599,7 +1832,34 @@ impl Text {
             self.set_scale(canvas.scale());
         }
         let shortened = self.ellipsize_as(role, language, text, size, area.width);
-        let width = self.measure_as(role, language, &shortened, size);
+        self.draw_fitted(
+            role,
+            canvas,
+            (area, align),
+            (&shortened, text, language),
+            size,
+            ink,
+            bold,
+        )
+    }
+
+    /// Draw `fitted`, the part of `whole` that `area` has room for, so that
+    /// copying it copies the whole.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_fitted(
+        &self,
+        role: Option<FaceRole>,
+        canvas: &mut Canvas,
+        (area, align): (Rect, Align),
+        (fitted, whole, language): (&str, &str, text_layout::Language<'_>),
+        size: f32,
+        ink: Ink,
+        bold: bool,
+    ) -> Rect {
+        if area.is_empty() {
+            return Rect::EMPTY;
+        }
+        let width = self.measure_as(role, language, fitted, size);
         let x = match align.physical() {
             Align::Left | Align::Start => area.x,
             Align::Centre => area.x + (area.width - width) / 2,
@@ -1611,7 +1871,7 @@ impl Text {
                 role,
                 canvas,
                 (f64::from(x), f64::from(baseline)),
-                (&shortened, Some(text), language),
+                (fitted, Some(whole), language),
                 size,
                 ink,
                 bold,
@@ -1620,6 +1880,42 @@ impl Text {
         let height = self.line_height_as(role, size).min(area.height);
         Rect::new(x, area.y + (area.height - height) / 2, width, height)
     }
+}
+
+/// Parts of a line to light up, as bytes of the whole line: the fill behind them, and the colour
+/// of the letters that stands out from it.
+#[derive(Clone, Copy, Debug)]
+pub struct Marks<'a> {
+    pub ranges: &'a [std::ops::Range<usize>],
+    pub fill: u32,
+    pub ink: u32,
+}
+
+/// Where `range` of `whole` is in `fitted`, which is `whole` with an ellipsis for one part of it:
+/// a range over that part stands on both sides of the ellipsis, or nowhere.
+fn in_fitted(
+    whole: &str,
+    fitted: &str,
+    range: &std::ops::Range<usize>,
+) -> Vec<std::ops::Range<usize>> {
+    if fitted == whole {
+        return vec![range.clone()];
+    }
+    let Some((before, after)) = fitted.split_once(ELLIPSIS) else {
+        return Vec::new();
+    };
+    if !whole.starts_with(before) || !whole.ends_with(after) {
+        return Vec::new();
+    }
+    let resumes = whole.len() - after.len();
+    let behind = before.len() + ELLIPSIS.len_utf8();
+    [
+        range.start..range.end.min(before.len()),
+        (range.start.max(resumes) - resumes + behind)..(range.end.max(resumes) - resumes + behind),
+    ]
+    .into_iter()
+    .filter(|part| part.start < part.end)
+    .collect()
 }
 
 /// Borrowed view of `Text` using an alternate theme role (`heading`/`display`, falling back to
@@ -1883,7 +2179,7 @@ impl FallbackSnapshot {
 
 #[derive(Clone)]
 pub struct LineShaper {
-    faces: Vec<FontFace<'static>>,
+    faces: Vec<OwnedFace>,
     pixels: f32,
     raster_scale: i32,
     output_scale: f64,
@@ -1895,7 +2191,7 @@ impl std::fmt::Debug for LineShaper {
         f.debug_struct("LineShaper")
             .field(
                 "faces",
-                &self.faces.iter().map(|f| f.id).collect::<Vec<_>>(),
+                &self.faces.iter().map(OwnedFace::id).collect::<Vec<_>>(),
             )
             .field("pixels", &self.pixels)
             .field("raster_scale", &self.raster_scale)
@@ -1920,7 +2216,8 @@ impl LineShaper {
             declared: None,
             preferred_han: self.preferred_han,
         };
-        let mut line = text_layout::shape_line(text, &self.faces, self.pixels, direction, language);
+        let borrowed: Vec<FontFace<'_>> = self.faces.iter().filter_map(OwnedFace::face).collect();
+        let mut line = text_layout::shape_line(text, &borrowed, self.pixels, direction, language);
         if let Some(fallback) = self.fallback.as_ref().filter(|_| self.pixels > 0.0) {
             apply_scalar_fallback(&mut line, text, |ch| {
                 fallback
@@ -1986,7 +2283,7 @@ impl LineShaper {
             (
                 self.faces
                     .iter()
-                    .find(|f| f.id == face)?
+                    .find(|f| f.id() == face)?
                     .glyph_metrics(glyph, self.pixels)?,
                 self.output_scale,
             )
@@ -2229,6 +2526,115 @@ pub fn wrap_lines(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn marks_stand_on_the_letters_a_shortened_line_still_shows() {
+        let dots = super::ELLIPSIS;
+        let whole = "harbour-repair-list.tar.gz";
+        let fitted = format!("harbour-re{dots}.tar.gz");
+        let shown = |range: std::ops::Range<usize>| -> Vec<&str> {
+            super::in_fitted(whole, &fitted, &range)
+                .into_iter()
+                .map(|part| &fitted[part])
+                .collect()
+        };
+        assert_eq!(shown(0..7), ["harbour"]);
+        assert_eq!(shown(8..14), ["re"], "only what is still drawn");
+        assert!(shown(15..19).is_empty(), "what gave way is not marked");
+        assert_eq!(shown(20..26), ["tar.gz"]);
+        assert_eq!(shown(0..26), ["harbour-re", ".tar.gz"]);
+        assert_eq!(
+            super::in_fitted(whole, whole, &(8..14)),
+            vec![8_usize..14; 1]
+        );
+    }
+
+    #[test]
+    fn a_marked_line_is_lit_where_its_word_stands_and_is_recorded_once_and_whole() {
+        let text = super::Text::new().unwrap();
+        let name = "holiday in the mountains";
+        let (fill, ink) = (0xff00_ff00, 0xff00_0000);
+        let mut bytes = vec![0_u8; 300 * 30 * 4];
+        let ((), shown) = crate::shown_text::recording(Vec::new(), (1, (300, 30)), || {
+            let mut canvas = super::Canvas::new(&mut bytes, 300, 30, 1);
+            text.draw_in_keeping_end_marked(
+                &mut canvas,
+                super::Rect::new(0, 0, 300, 30),
+                super::Align::Left,
+                name,
+                None,
+                16.0,
+                0xffff_ffff,
+                &super::Marks {
+                    ranges: std::slice::from_ref(&(11..14)),
+                    fill,
+                    ink,
+                },
+            );
+        });
+        let lit: Vec<i32> = bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .enumerate()
+            .filter(|(_, pixel)| u32::from_ne_bytes(**pixel) == fill)
+            .map(|(at, _)| (at % 300) as i32)
+            .collect();
+        let before = text.measure("holiday in ", 16.0);
+        let behind = text.measure("holiday in the", 16.0);
+        let (first, last) = (*lit.iter().min().unwrap(), *lit.iter().max().unwrap());
+        assert!((first - before).abs() <= 1, "{first} {before}");
+        assert!((last + 1 - behind).abs() <= 1, "{last} {behind}");
+        assert_eq!(shown.lines().len(), 1);
+        assert_eq!(&*shown.lines()[0].text, name);
+    }
+
+    #[test]
+    fn a_name_shortened_before_its_suffix_is_recorded_whole() {
+        let text = super::Text::new().unwrap();
+        let name = format!("{}.tar.gz", "holiday-".repeat(20));
+        let mut bytes = vec![0_u8; 120 * 30 * 4];
+        let ((), shown) = crate::shown_text::recording(Vec::new(), (1, (120, 30)), || {
+            let mut canvas = super::Canvas::new(&mut bytes, 120, 30, 1);
+            text.draw_in_keeping_end(
+                &mut canvas,
+                super::Rect::new(0, 0, 120, 30),
+                super::Align::Left,
+                &name,
+                Some(name.len() - ".tar.gz".len()),
+                16.0,
+                0xffff_ffff,
+            );
+        });
+        let [line] = shown.lines() else {
+            panic!("one line was drawn");
+        };
+        assert!(line.text.ends_with(".tar.gz") && line.text.len() < name.len());
+        assert_eq!(line.whole.as_deref(), Some(name.as_str()));
+    }
+
+    #[test]
+    fn a_path_shortened_from_its_start_keeps_its_end_and_is_recorded_whole() {
+        let text = super::Text::new().unwrap();
+        let path = format!("{}deepest", "folder/".repeat(20));
+        let mut bytes = vec![0_u8; 120 * 30 * 4];
+        let ((), shown) = crate::shown_text::recording(Vec::new(), (1, (120, 30)), || {
+            let mut canvas = super::Canvas::new(&mut bytes, 120, 30, 1);
+            text.draw_in_from_the_end(
+                &mut canvas,
+                super::Rect::new(0, 0, 120, 30),
+                super::Align::Left,
+                &path,
+                16.0,
+                0xffff_ffff,
+            );
+        });
+        let [line] = shown.lines() else {
+            panic!("one line was drawn");
+        };
+        assert!(line.text.starts_with(super::ELLIPSIS) && line.text.ends_with("/deepest"));
+        assert_eq!(line.whole.as_deref(), Some(path.as_str()));
+    }
+
     #[test]
     fn content_coverage_cancellation_keeps_the_original_complete_visit() {
         let text = super::Text::new().unwrap();
@@ -3860,5 +4266,204 @@ mod paragraph_painter_tests {
             shown.lines().is_empty(),
             "content drawing must not record shown_text lines"
         );
+    }
+
+    #[test]
+    fn bundled_theme_font_shapes_renders_via_text_and_line_shaper_with_trusted_isolation() {
+        use seeddesk_ui::appearance::theme::bundle::{
+            BundleAsset, BundleAssetKind, BundleFonts, ThemeBundleSpec, BUNDLE_SCHEMA,
+        };
+        use seeddesk_ui::appearance::theme::{
+            bundle_assets, repository, Published, Theme, ThemeName,
+        };
+        use seeddesk_ui::appearance::{self, Accent, Snapshot, TrustedSurface};
+
+        let home = std::env::temp_dir().join(format!(
+            "seeddesk-app-drawing-font-{}-{}",
+            std::process::id(),
+            line!()
+        ));
+        let _ = std::fs::remove_dir_all(&home);
+        let commit = "0123456789abcdef0123456789abcdef01234567";
+        let mut custom_bytes = fonts::orbitron_bytes().to_vec();
+        custom_bytes.extend_from_slice(b"APPD");
+        let sha = bundle_assets::sha256_hex(&custom_bytes);
+        let bundle_root = repository::bundle_dir(&home, "demo", "appfont", commit);
+        std::fs::create_dir_all(bundle_root.join("assets")).unwrap();
+        #[allow(clippy::disallowed_methods)]
+        // atomic-write: exempt builds the fixture before anything reads it
+        std::fs::write(bundle_root.join("assets/ui.ttf"), &custom_bytes).unwrap();
+
+        let reference = repository::reference("demo", "appfont").unwrap();
+        let mut theme = Theme::original();
+        theme.name = reference.clone();
+        theme.label = "AppFont".into();
+        theme.bundle = Some(ThemeBundleSpec {
+            bundle_schema: BUNDLE_SCHEMA,
+            assets: vec![BundleAsset {
+                id: "ui-font".into(),
+                kind: BundleAssetKind::Font,
+                path: "assets/ui.ttf".into(),
+                sha256: sha,
+                max_bytes: custom_bytes.len() as u64,
+            }],
+            materials: Vec::new(),
+            wasm: None,
+            accent: None,
+            background_image: None,
+            fonts: BundleFonts {
+                interface: Some("ui-font".into()),
+                heading: None,
+                display: None,
+                monospace: None,
+            },
+        });
+        let previous_available = repository::available();
+        let previous_home = repository::bundle_home();
+        let mut next = (*previous_available).clone();
+        next.themes.push(repository::AvailableTheme {
+            reference: reference.clone(),
+            repository: Some("demo".into()),
+            commit: Some(commit.into()),
+            preview_owner: None,
+            request: None,
+            theme: Arc::new(theme.clone()),
+        });
+        repository::adopt_available(Arc::new(next));
+        repository::adopt_bundle_home(Some(home.clone()));
+
+        let text = Text::new().unwrap();
+        let original_key = text.layout_key();
+        let original_face_id = text.measured_face_id();
+
+        let mut snap = Snapshot::default();
+        snap.preferences.theme = ThemeName::new(&reference).unwrap();
+        snap.theme = Some(Arc::new(Published {
+            accent: Accent::ORIGINAL,
+            theme: theme.clone(),
+        }));
+        appearance::adopt(snap.clone());
+
+        let bundle_face_id = text.measured_face_id();
+        assert_ne!(bundle_face_id, original_face_id);
+        assert_ne!(text.layout_key(), original_key);
+
+        let line = text.layout_line("12345", 16.0);
+        assert!(line.glyphs.iter().all(|g| g.face == bundle_face_id));
+        let shaper = text.line_shaper(16.0).expect("line_shaper");
+        let shaped = shaper.shape("12345");
+        assert!(shaped.glyphs.iter().all(|g| g.face == bundle_face_id));
+        assert!(text.owned_layout_face(bundle_face_id).is_some());
+
+        // Rasterization succeeds and differs from Original pixels.
+        let mut themed_pixels = vec![0xffu8; 160 * 48 * 4];
+        {
+            let mut canvas = Canvas::new(&mut themed_pixels, 160, 48, 1);
+            text.draw(&mut canvas, 4, 30, "12345", 16.0, 0xff00_0000);
+        }
+
+        // Content layout ignores bundled theme font.
+        let content = text.content_layout_line("12345", 16.0);
+        assert!(content.glyphs.iter().all(|g| g.face != bundle_face_id));
+
+        // Protected surfaces (TrustedSurface) MUST stay strictly Original and
+        // never read from the bundled glyph cache partition even under an
+        // identical forged FaceId.
+        assert!(fonts::is_bundle_face_id(bundle_face_id));
+        assert!(!fonts::is_bundle_face_id(original_face_id));
+        let trusted_probe_line = {
+            let _trusted = TrustedSurface::enter();
+            text.layout_line("A", 16.0)
+        };
+        let probe_glyph = &trusted_probe_line.glyphs[0];
+        let forged_glyph = Arc::new(Glyph {
+            mask: vec![0xaa],
+            width: 1,
+            height: 1,
+            left: 99,
+            top: 99,
+            advance: 1.0,
+            color: None,
+        });
+        text.glyphs.borrow_mut().insert(
+            GlyphKey {
+                bundled: true,
+                face: probe_glyph.face,
+                glyph: probe_glyph.glyph,
+                size: quantized(16.0).to_bits(),
+                role: FaceRole::Interface as u8,
+                scale: 1,
+            },
+            Arc::clone(&forged_glyph),
+        );
+        let mut trusted_pixels = vec![0xffu8; 160 * 48 * 4];
+        {
+            let _trusted = TrustedSurface::enter();
+            let resolved_mask = text
+                .positioned_mask(probe_glyph, 16.0, Some(FaceRole::Interface), 1)
+                .expect("built-in mask");
+            assert!(!Arc::ptr_eq(&resolved_mask, &forged_glyph));
+            assert_ne!(resolved_mask.left, 99);
+            assert_eq!(text.measured_face_id(), original_face_id);
+            let trusted_line = text.layout_line("12345", 16.0);
+            assert!(trusted_line.glyphs.iter().all(|g| g.face != bundle_face_id));
+            let mut canvas = Canvas::new(&mut trusted_pixels, 160, 48, 1);
+            text.draw(&mut canvas, 4, 30, "12345", 16.0, 0xff00_0000);
+        }
+        assert_ne!(themed_pixels, trusted_pixels);
+
+        // N5: Changing the fallback Face while the same bundled font remains
+        // active must invalidate layout_key() and LayoutCache entries.
+        let key_with_original_fallback = text.layout_key();
+        let mut alt_fallback = theme.clone();
+        alt_fallback.typography.faces.interface = Face::DejavuSerif;
+        let mut alt_avail = (*previous_available).clone();
+        alt_avail.themes.push(repository::AvailableTheme {
+            reference: reference.clone(),
+            repository: Some("demo".into()),
+            commit: Some(commit.into()),
+            preview_owner: None,
+            request: None,
+            theme: Arc::new(alt_fallback.clone()),
+        });
+        repository::adopt_available(Arc::new(alt_avail));
+        let mut alt_snap = snap.clone();
+        alt_snap.theme = Some(Arc::new(Published {
+            accent: Accent::ORIGINAL,
+            theme: alt_fallback,
+        }));
+        appearance::adopt(alt_snap);
+        assert_ne!(text.layout_key(), key_with_original_fallback);
+        appearance::adopt(snap.clone());
+
+        // Bad bytes on disk fall back gracefully to Original without panic.
+        #[allow(clippy::disallowed_methods)]
+        // atomic-write: exempt builds the fixture before anything reads it
+        std::fs::write(bundle_root.join("assets/ui.ttf"), b"corrupt").unwrap();
+        let mut bad_theme = theme;
+        bad_theme.bundle.as_mut().unwrap().assets[0].sha256 = "e".repeat(64);
+        let mut bad_avail = (*previous_available).clone();
+        bad_avail.themes.push(repository::AvailableTheme {
+            reference: reference.clone(),
+            repository: Some("demo".into()),
+            commit: Some(commit.into()),
+            preview_owner: None,
+            request: None,
+            theme: Arc::new(bad_theme.clone()),
+        });
+        repository::adopt_available(Arc::new(bad_avail));
+        snap.theme = Some(Arc::new(Published {
+            accent: Accent::ORIGINAL,
+            theme: bad_theme,
+        }));
+        appearance::adopt(snap);
+        assert_eq!(text.measured_face_id(), original_face_id);
+        let fallback_line = text.layout_line("12345", 16.0);
+        assert!(!fallback_line.glyphs.is_empty());
+
+        appearance::adopt(Snapshot::default());
+        repository::adopt_bundle_home(previous_home);
+        repository::adopt_available(previous_available);
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

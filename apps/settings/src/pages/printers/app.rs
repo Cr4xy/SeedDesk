@@ -82,6 +82,8 @@ pub enum Target {
     Remove,
     ConfirmRemove,
     KeepPrinter,
+    /// From a printer's own page to the list it was chosen from.
+    Back,
     Previous,
     Next,
     /// Let go of the unsaved choices kept for queues this computer no longer
@@ -122,6 +124,7 @@ impl Target {
             Self::Remove => "printer-remove",
             Self::ConfirmRemove => "printer-confirm-remove",
             Self::KeepPrinter => "printer-keep",
+            Self::Back => "printer-back",
             Self::ForgetMissing => "printer-forget-missing",
             _ => return None,
         })
@@ -146,7 +149,7 @@ impl Target {
         }
     }
 }
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
     Printers,
     Jobs,
@@ -293,6 +296,9 @@ pub struct App {
     pub discovered: Vec<Device>,
     pub name: Field,
     pub address: Field,
+    /// The queue name last proposed for a discovered printer: while the field
+    /// still says it, another printer may propose its own.
+    suggested_name: String,
     pub copies: NumberField,
     pub copies_hovered: Option<Part>,
     pub copies_pressed: Option<Part>,
@@ -323,6 +329,8 @@ pub struct App {
     command_ids: RefCell<seeddesk_app_widgets::commands::Identities<(Target, Option<String>)>>,
     stable_at: Instant,
     next_refresh: Instant,
+    /// Another page is shown instead: nothing is read again meanwhile.
+    hidden: bool,
     /// Unsaved choices of every queue but the selected one, whose choices are
     /// in the editors above until another takes its place.
     drafts: BTreeMap<String, QueueDraft>,
@@ -352,6 +360,7 @@ impl App {
             discovered: vec![],
             name: Field::new(""),
             address: Field::new(""),
+            suggested_name: String::new(),
             copies: NumberField::whole(1, 1, 1),
             copies_hovered: None,
             copies_pressed: None,
@@ -380,6 +389,7 @@ impl App {
             command_ids: RefCell::new(Default::default()),
             stable_at: Instant::now(),
             next_refresh: Instant::now() + Duration::from_secs(5),
+            hidden: false,
             drafts: BTreeMap::new(),
             keeper: Keeper::in_directory(None),
         }
@@ -448,6 +458,18 @@ impl App {
     }
     pub fn busy(&self) -> bool {
         self.work.is_busy()
+    }
+    /// The page is shown or put behind another. Shown again, it reads the
+    /// printers at once; what changed meanwhile went unseen.
+    pub fn shown(&mut self, shown: bool) {
+        if shown && self.hidden {
+            self.next_refresh = Instant::now();
+        }
+        self.hidden = !shown;
+    }
+    /// Whether the printers are read again by the clock just now.
+    fn follows_printers(&self) -> bool {
+        !self.hidden && !self.busy() && self.pressed.is_none() && self.tab != Tab::Add
     }
     /// The last foreground request stays visible through background refreshes.
     /// Neither a timer read nor its answer can impersonate a user's new work.
@@ -765,12 +787,19 @@ impl App {
                 }
                 Ok(Answer::Changed(message)) => {
                     match &kind {
+                        // The printer stays open: what was saved is what it
+                        // shows.
                         WorkKind::Preferences {
                             name,
                             identity,
                             sent,
-                            ..
-                        } => self.preferences_saved(name, identity.as_ref(), sent),
+                            default,
+                        } => {
+                            self.preferences_saved(name, identity.as_ref(), sent);
+                            if *default {
+                                self.default_saved(name);
+                            }
+                        }
                         WorkKind::Add { name, address } => {
                             // The setup became a printer: what was typed is
                             // no longer unsaved, unless it changed since.
@@ -778,13 +807,11 @@ impl App {
                                 self.name.set("");
                                 self.address.set("");
                             }
-                            self.stash_selected();
+                            self.leave_selected();
                         }
-                        _ => self.stash_selected(),
+                        _ => self.leave_selected(),
                     }
                     self.message = message;
-                    self.selected = None;
-                    self.navigation = self.navigation.wrapping_add(1);
                 }
                 Err(reason) => {
                     self.removing = None;
@@ -855,11 +882,7 @@ impl App {
                 .expect("the accepted model result belongs to its admitted worker");
             self.next_refresh = Instant::now() + Duration::from_secs(5);
         }
-        if !self.busy()
-            && self.pressed.is_none()
-            && Instant::now() >= self.next_refresh
-            && self.tab != Tab::Add
-        {
+        if self.follows_printers() && Instant::now() >= self.next_refresh {
             self.next_refresh = Instant::now() + Duration::from_secs(5);
             self.begin_background_refresh();
         }
@@ -870,8 +893,7 @@ impl App {
         changed
     }
     pub fn next_deadline(&self) -> Option<Instant> {
-        let refresh = (!self.busy() && self.pressed.is_none() && self.tab != Tab::Add)
-            .then_some(self.next_refresh);
+        let refresh = self.follows_printers().then_some(self.next_refresh);
         let settle = (Instant::now() < self.stable_at).then_some(self.stable_at);
         match (refresh, settle) {
             (Some(a), Some(b)) => Some(a.min(b)),
@@ -881,6 +903,13 @@ impl App {
     pub fn enabled(&self, target: &Target) -> bool {
         if matches!(target, Target::Printers | Target::Jobs | Target::AddTab) {
             return true;
+        }
+        // A printer's page may be left while one of its changes is under
+        // way, as it may by a tab.
+        if *target == Target::Back {
+            return self.selected.is_some()
+                && self.removing.is_none()
+                && Instant::now() >= self.stable_at;
         }
         if self.busy() && !self.work.is_observation() {
             return false;
@@ -1064,13 +1093,15 @@ impl App {
         }
         // The selected queue's unsaved choices stay its own while the person
         // looks at another tab, and come back when they return to it.
-        if target.tab().is_some() {
+        if target.tab().is_some() || target == Target::Back {
             self.stash_selected();
         }
         if self.preference_failure.take().is_some() {
             self.show_snapshot_message();
         }
-        if target.keeps_its_place() || matches!(target, Target::Previous | Target::Next) {
+        if target.keeps_its_place()
+            || matches!(target, Target::Back | Target::Previous | Target::Next)
+        {
             self.explicit_structure();
         }
         if target.keeps_its_place() {
@@ -1107,7 +1138,11 @@ impl App {
                 d("Reading this printer's supported options…"),
                 start,
             ),
-            Target::Address(uri) => self.address.set(uri),
+            Target::Back => self.leave_selected(),
+            Target::Address(uri) => {
+                self.suggest_name(&uri);
+                self.address.set(uri);
+            }
             Target::Name | Target::Manual | Target::Copies => self.field = target,
             Target::Add => self.begin_using(
                 Task::Add {
@@ -1205,6 +1240,21 @@ impl App {
     /// Show `printer`'s preferences: the unsaved choices kept for it, or else
     /// the defaults it reports. The copies field takes its limit and its
     /// number of copies, exactly as it was typed when that was kept.
+    /// Show the tab a search result is on, as pressing it does. A tab already showing keeps what is
+    /// open on it.
+    fn reveal_setting(&mut self, setting: &str) -> bool {
+        let target = match setting {
+            "Add a printer" | "Discover driverless printers" | "IPP" => Target::AddTab,
+            "Your print jobs" | "Cancel a print job" => Target::Jobs,
+            "Default printer" | "Paper" | "Sides" | "Color printing" | "Copies"
+            | "Print a test page" | "Remove a printer" => Target::Printers,
+            _ => return false,
+        };
+        if target.tab() != Some(self.tab) {
+            self.activate(target);
+        }
+        true
+    }
     pub fn show_printer(&mut self, printer: Printer) {
         if self
             .selected
@@ -1285,6 +1335,29 @@ impl App {
         }
     }
 
+    /// Back to the list, keeping the printer's unsaved choices for its return.
+    fn leave_selected(&mut self) {
+        self.stash_selected();
+        self.selected = None;
+        self.navigation = self.navigation.wrapping_add(1);
+    }
+
+    /// Propose a name for the queue of the printer found at `address`, unless
+    /// the person typed one.
+    fn suggest_name(&mut self, address: &str) {
+        if !self.name.text().is_empty() && self.name.text() != self.suggested_name {
+            return;
+        }
+        let suggested = self
+            .discovered
+            .iter()
+            .find(|device| device.address == address)
+            .and_then(|device| queue_name(&device.model, &self.authority().printers))
+            .unwrap_or_default();
+        self.name.set(suggested.clone());
+        self.suggested_name = suggested;
+    }
+
     /// Whether `printer` matches the save target by `name` and scheduler occurrence `identity`
     /// (when present).
     fn sent_to(
@@ -1295,24 +1368,30 @@ impl App {
         printer.name == name && (identity.is_none() || printer.identity.as_ref() == identity)
     }
 
-    /// Clear unsaved choices only if they still match `sent` and the same queue occurrence
-    /// `identity`;
-    /// newer edits or a replacement queue under the same name stay unsaved.
+    /// `name` is this account's default printer from now on; the list says so
+    /// without waiting for the next reading.
+    fn default_saved(&mut self, name: &str) {
+        self.snapshot.default = Some(name.to_owned());
+        if let Some(latest) = &mut self.latest {
+            Arc::make_mut(latest).default = Some(name.to_owned());
+        }
+    }
+
+    /// `sent` is now what the queue occurrence `identity` prints with. Newer edits, and a
+    /// replacement queue under the same name, stay unsaved.
     fn preferences_saved(
         &mut self,
         name: &str,
         identity: Option<&seeddesk_printing::QueueIdentity>,
         sent: &Options,
     ) {
-        if self
+        if let Some(printer) = self
             .selected
-            .as_ref()
-            .is_some_and(|p| Self::sent_to(p, name, identity))
-            && self.options == *sent
+            .as_mut()
+            .filter(|p| Self::sent_to(p, name, identity))
         {
+            printer.defaults = sent.clone();
             self.preference_failure = None;
-        } else {
-            self.stash_selected();
         }
         if self.drafts.get(name).is_some_and(|draft| {
             draft.options == *sent && (identity.is_none() || draft.identity.as_ref() == identity)
@@ -1578,13 +1657,10 @@ impl App {
                 self.discovered.len(),
                 view::discovery_page_size(self.height),
             ),
-            Tab::Jobs => (
-                self.snapshot.jobs.len(),
-                ((self.height - 280) / 50).max(1) as usize,
-            ),
+            Tab::Jobs => (self.snapshot.jobs.len(), view::list_page_size(self.height)),
             Tab::Printers => (
                 self.snapshot.printers.len(),
-                ((self.height - 280) / 50).max(1) as usize,
+                view::list_page_size(self.height),
             ),
         };
         count.saturating_sub(1) / page_size
@@ -1717,6 +1793,30 @@ impl App {
         true
     }
 }
+/// A name CUPS takes for the queue of a printer calling itself `model`, and
+/// that none of `printers` has. CUPS does not tell names apart by case.
+fn queue_name(model: &str, printers: &[Printer]) -> Option<String> {
+    let mut name = String::new();
+    for letter in model.chars() {
+        if letter.is_ascii_alphanumeric() || "-.".contains(letter) {
+            name.push(letter);
+        } else if !name.ends_with('_') {
+            name.push('_');
+        }
+    }
+    let mut name = name.trim_matches(['_', '-', '.']).to_owned();
+    // Room for the number that tells it from a printer already here.
+    name.truncate(120);
+    let taken = |name: &str| printers.iter().any(|p| p.name.eq_ignore_ascii_case(name));
+    let free = if taken(&name) {
+        (2..)
+            .map(|number| format!("{name}_{number}"))
+            .find(|name| !taken(name))?
+    } else {
+        name
+    };
+    seeddesk_printing::valid_name(&free).then_some(free)
+}
 fn cycle(value: &mut String, list: &[String]) {
     if !list.is_empty() {
         let i = list.iter().position(|s| s == value).unwrap_or(0);
@@ -1816,12 +1916,20 @@ impl App {
             (Target::Sides, "Choose printing sides"),
             (Target::Color, "Choose print color"),
             (Target::Copies, "Choose number of copies"),
+            (Target::Back, view::BACK),
             (Target::Previous, "Previous page"),
             (Target::Next, "Next page"),
             (Target::ForgetMissing, "Forget changes for missing printers"),
         ]
         .into_iter()
-        .map(|(t, key)| (t, loc::text(key).into()))
+        .map(|(t, key)| {
+            let name = if t == Target::Back {
+                super::text(key)
+            } else {
+                loc::text(key)
+            };
+            (t, name.into())
+        })
         .collect();
         targets.extend(self.snapshot.printers.iter().map(|p| {
             (
@@ -1963,6 +2071,9 @@ impl Page for PrintersPage {
     fn appearance_changed(&mut self) {
         self.app.appearance_changed();
     }
+    fn shown(&mut self, shown: bool) {
+        self.app.shown(shown);
+    }
     fn set_scale(&mut self, scale: i32) {
         self.app.text.set_scale(scale);
     }
@@ -2062,6 +2173,9 @@ impl Page for PrintersPage {
             }
             PointerEventKind::Press { .. } | PointerEventKind::Release { .. } => false,
         }
+    }
+    fn reveal(&mut self, setting: &str) -> bool {
+        self.app.reveal_setting(setting)
     }
     fn hovered_button_state(&mut self) -> Option<ButtonState> {
         self.app.hovered_button_state()
@@ -2801,6 +2915,23 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_printing_setting_the_search_finds_opens_its_tab() {
+        let mut page = PrintersPage::from_app(empty_app());
+        for (setting, tab) in [
+            ("Add a printer", Tab::Add),
+            ("Your print jobs", Tab::Jobs),
+            ("Default printer", Tab::Printers),
+            ("Discover driverless printers", Tab::Add),
+            ("Cancel a print job", Tab::Jobs),
+            ("Paper", Tab::Printers),
+        ] {
+            assert!(page.reveal(setting), "{setting}");
+            assert_eq!(page.app_mut().tab, tab, "{setting}");
+        }
+        assert!(!page.reveal("CUPS"), "no tab of its own");
+        assert_eq!(page.app_mut().tab, Tab::Printers);
+    }
     #[test]
     fn a_configure_that_moves_the_controls_still_takes_the_press() {
         let mut app = empty_app();
@@ -4123,5 +4254,201 @@ mod tests {
         assert!(next.has_draft("Alpha"));
         next.preferences_saved("Alpha", Some(&occurrence(2)), &edited);
         assert!(!next.has_draft("Alpha"));
+    }
+
+    /// The pager ends on the last page with something on it, whatever the
+    /// window's height: Next never shows an empty list.
+    #[test]
+    fn the_last_page_of_printers_and_jobs_is_never_empty() {
+        let names = (0..37).map(|i| format!("Printer{i}")).collect::<Vec<_>>();
+        let names = names.iter().map(String::as_str).collect::<Vec<_>>();
+        let jobs = (1..38).map(|id| ("Printer0", id)).collect::<Vec<_>>();
+        let mut app = empty_app();
+        app.offer_snapshot(identity_snapshot(&names, &jobs), false);
+        app.stable_at = Instant::now();
+        for height in 560..=760 {
+            app.resized(900, height);
+            for tab in [Target::Printers, Target::Jobs] {
+                app.activate(tab.clone());
+                let mut seen = 0;
+                loop {
+                    let rows = view::compute(&app)
+                        .controls
+                        .iter()
+                        .filter(|c| {
+                            matches!(c.target, Some(Target::Select(_) | Target::JobInfo(..)))
+                        })
+                        .count();
+                    assert!(rows > 0, "{tab:?} at {height}: page {}", app.page);
+                    seen += rows;
+                    if !app.enabled(&Target::Next) {
+                        break;
+                    }
+                    app.activate(Target::Next);
+                }
+                assert_eq!(seen, 37, "{tab:?} at {height}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_open_tab_is_painted_unlike_the_others() {
+        let mut app = empty_app();
+        let tabs = [Target::Printers, Target::Jobs, Target::AddTab];
+        for open in &tabs {
+            app.activate(open.clone());
+            app.hover = None;
+            let frame = keep_rendered(app.width, app.height, 1, |canvas| view::frame(canvas, &app));
+            let face = |tab: &Target| {
+                let area = row_area(&app, tab);
+                frame.pixel(area.x + 10, area.centre_y())
+            };
+            for tab in &tabs {
+                assert_eq!(
+                    face(tab) == face(&Target::Refresh),
+                    tab != open,
+                    "{tab:?} while {open:?} is open"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_hidden_page_reads_nothing_and_reads_at_once_when_shown_again() {
+        let mut app = empty_app();
+        app.next_refresh = Instant::now();
+        app.shown(false);
+        assert_eq!(app.next_deadline(), None, "no timer wakes the window");
+        app.poll();
+        assert!(!app.busy());
+
+        app.next_refresh = Instant::now() + Duration::from_secs(3600);
+        app.shown(true);
+        let due = app.next_deadline().expect("the page follows CUPS again");
+        assert!(due <= Instant::now());
+        app.next_refresh = due + Duration::from_secs(3600);
+        let paced = app.next_refresh;
+        app.shown(true);
+        assert_eq!(
+            app.next_deadline(),
+            Some(paced),
+            "told twice that it is shown, it keeps its pace"
+        );
+    }
+
+    #[test]
+    fn saving_keeps_the_printer_open_with_nothing_left_unsaved() {
+        for target in [Target::Save, Target::Default] {
+            let mut app = empty_app();
+            let snapshot = choices_snapshot();
+            app.offer_snapshot(snapshot.clone(), false);
+            select(&mut app, &snapshot.printers[0]);
+            app.activate(Target::Media);
+            assert!(app.has_draft("Alpha"));
+            let sent = app.options.clone();
+            let send = activate_channel(&mut app, target.clone());
+            send.send(Ok(Answer::Changed("Saved.".into()))).unwrap();
+            app.poll();
+            assert_eq!(app.selected.as_ref().unwrap().name, "Alpha");
+            assert_eq!(app.options, sent);
+            assert_eq!(app.message, "Saved.");
+            assert!(!app.has_draft("Alpha") && app.kept().is_empty());
+            let default = (target == Target::Default).then_some("Alpha");
+            assert_eq!(app.snapshot.default.as_deref(), default);
+
+            // What is changed after it is unsaved again, and the list still
+            // says what the default is.
+            app.activate(Target::Sides);
+            assert!(app.has_draft("Alpha"));
+            app.stable_at = Instant::now();
+            click(&mut app, Target::Back);
+            assert!(app.selected.is_none());
+            assert_eq!(app.snapshot.default.as_deref(), default);
+        }
+    }
+
+    #[test]
+    fn back_leaves_a_printer_for_its_page_of_the_list_and_keeps_its_choices() {
+        let mut app = empty_app();
+        assert!(
+            !has_control(&app, &Target::Back),
+            "the list has no way back"
+        );
+        let names = (0..30).map(|i| format!("Printer{i}")).collect::<Vec<_>>();
+        let names = names.iter().map(String::as_str).collect::<Vec<_>>();
+        let snapshot = identity_snapshot(&names, &[]);
+        app.offer_snapshot(snapshot.clone(), false);
+        app.stable_at = Instant::now();
+        app.activate(Target::Next);
+        let page = app.page;
+        assert_eq!(page, 1);
+        for (width, height) in [(700, 560), (900, 680)] {
+            select(&mut app, &snapshot.printers[20]);
+            app.resized(width, height);
+            let layout = view::compute(&app);
+            let back = row_area(&app, &Target::Back);
+            assert!(back.right() <= width && back.bottom() <= height);
+            assert!(layout
+                .controls
+                .iter()
+                .all(|c| { c.target == Some(Target::Back) || c.area.intersect(back).is_empty() }));
+            keep_rendered(width, height, 1, |canvas| view::frame(canvas, &app));
+            app.options.copies = 3;
+            click(&mut app, Target::Back);
+            assert!(app.selected.is_none());
+            assert_eq!((app.tab, app.page), (Tab::Printers, page));
+            assert!(app.has_draft("Printer20"));
+        }
+
+        select(&mut app, &snapshot.printers[20]);
+        app.activate(Target::Remove);
+        assert!(!has_control(&app, &Target::Back) && !app.enabled(&Target::Back));
+    }
+
+    #[test]
+    fn a_chosen_discovered_printer_names_its_queue_until_the_person_does() {
+        let mut app = empty_app();
+        app.offer_snapshot(identity_snapshot(&["office_jet_9010"], &[]), false);
+        let found = [
+            ("Office Jet 9010", "ipp://one/print"),
+            ("Brüder (Labor) #2", "ipp://two/print"),
+            ("", "ipp://three/print"),
+        ];
+        app.discovered = found
+            .iter()
+            .map(|(model, address)| Device {
+                model: (*model).into(),
+                address: (*address).into(),
+            })
+            .collect();
+        app.activate(Target::AddTab);
+        let choose = |app: &mut App, at: usize| {
+            app.activate(Target::Address(found[at].1.into()));
+            assert_eq!(app.address.text(), found[at].1);
+            app.name.text().to_owned()
+        };
+        assert_eq!(
+            choose(&mut app, 0),
+            "Office_Jet_9010_2",
+            "CUPS has that name already, in other letters"
+        );
+        app.stable_at = Instant::now();
+        assert!(app.enabled(&Target::Add), "nothing is left to type");
+        assert_eq!(choose(&mut app, 1), "Br_der_Labor_2");
+        assert_eq!(choose(&mut app, 2), "", "nothing to make a name of");
+        assert_eq!(choose(&mut app, 0), "Office_Jet_9010_2");
+        app.name.set("Mine");
+        assert_eq!(choose(&mut app, 1), "Mine", "a typed name is the person's");
+    }
+
+    #[test]
+    fn a_queue_name_made_of_any_model_is_one_cups_takes() {
+        for model in ["-Laser.", "...", "打印机", &"Wide ".repeat(60), "a/b#c d"] {
+            let Some(name) = queue_name(model, &[]) else {
+                assert!(!model.contains(|c: char| c.is_ascii_alphanumeric()));
+                continue;
+            };
+            assert!(seeddesk_printing::valid_name(&name), "{name:?}");
+        }
     }
 }

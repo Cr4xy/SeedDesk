@@ -58,6 +58,7 @@ use std::sync::atomic::{AtomicI32, AtomicU64};
 pub(in crate::compositor) const SERVICE_WATCHDOG_INTERVAL: Duration = Duration::from_secs(30);
 
 type OutputClearObserver = Box<dyn FnOnce(&WaylandState) + Send>;
+type PowerChangedObserver = Box<dyn FnOnce() + Send>;
 type XWindowManagerObserver = Box<dyn FnOnce(&Arc<XServerWait>, XServerWaitsObserver) + Send>;
 
 pub(super) const SOUNDS_PLAYED: &str = "sounds-played.jsonl";
@@ -81,6 +82,7 @@ pub(in crate::compositor) struct SessionHarness {
     pub(in crate::compositor) capture: super::virtual_capture::VirtualCapture,
     power_services: Option<super::power_services::ServicePaths>,
     before_output_clear: Mutex<Option<OutputClearObserver>>,
+    before_power_changed: Mutex<Option<PowerChangedObserver>>,
     before_x_window_manager: Mutex<Option<XWindowManagerObserver>>,
 }
 
@@ -117,6 +119,7 @@ impl SessionHarness {
             capture: super::virtual_capture::VirtualCapture::default(),
             power_services,
             before_output_clear: Mutex::new(None),
+            before_power_changed: Mutex::new(None),
             before_x_window_manager: Mutex::new(None),
         }
     }
@@ -151,6 +154,28 @@ impl SessionHarness {
         let observe = self.before_output_clear.lock().unwrap().take();
         if let Some(observe) = observe {
             observe(state);
+        }
+    }
+
+    /// Act at the next power poll that tells the generation the power state changed, after it read
+    /// the power services and before the event is handed over: what the services do from here on,
+    /// the poll meets while it talks to the generation.
+    pub(super) fn on_next_power_changed(&self, act: impl FnOnce() + Send + 'static) {
+        let previous = self
+            .before_power_changed
+            .lock()
+            .unwrap()
+            .replace(Box::new(act));
+        assert!(
+            previous.is_none(),
+            "the previous power-change observation was never reached"
+        );
+    }
+
+    pub(in crate::compositor) fn before_power_changed(&self) {
+        let act = self.before_power_changed.lock().unwrap().take();
+        if let Some(act) = act {
+            act();
         }
     }
 

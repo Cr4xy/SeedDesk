@@ -20,6 +20,33 @@ pub struct Source {
     pub area: Option<Rect>,
 }
 
+/// A picture floating over the one being read, which is read as it is seen: lying on it.
+#[derive(Clone)]
+pub struct Piece {
+    pub image: Image,
+    pub x: i32,
+    pub y: i32,
+}
+
+impl Piece {
+    /// Lay this piece's part of row `y` over `row`, whose first pixel stands at `left`.
+    fn lay_over(&self, row: &mut [u32], left: i32, y: i32) {
+        let Ok(line) = i32::try_from(i64::from(y) - i64::from(self.y)) else {
+            return;
+        };
+        let Some(piece) = self.image.row(line) else {
+            return;
+        };
+        let begins = i64::from(self.x) - i64::from(left);
+        let (under, over) = (begins.max(0) as usize, (-begins).max(0) as usize);
+        let over = piece.get(over..).unwrap_or_default();
+        let under = row.get_mut(under..).unwrap_or_default();
+        for (pixel, colour) in under.iter_mut().zip(over) {
+            *pixel = crate::image::blend(*pixel, *colour, 1.0);
+        }
+    }
+}
+
 /// Cheap shared ownership of Paint's native pixels and optional existing mask.
 /// Taking a snapshot never crops or makes another full RGBA image.
 #[derive(Clone)]
@@ -28,6 +55,7 @@ pub struct Snapshot {
     image: Image,
     area: Rect,
     shape: Option<Arc<FloodArea>>,
+    piece: Option<Piece>,
 }
 
 impl Snapshot {
@@ -56,7 +84,13 @@ impl Snapshot {
             image,
             area,
             shape,
+            piece: None,
         })
+    }
+
+    pub fn under(mut self, piece: Option<Piece>) -> Self {
+        self.piece = piece;
+        self
     }
 }
 
@@ -113,12 +147,25 @@ impl GrayImage {
         seeddesk_app_media::picture::memory::reserve(&mut pixels, count, size)
             .map_err(|_| Failure::NoMemory)?;
         let left = area.x as usize;
+        // One row with the floating piece on it, rather than another whole picture.
+        let mut laid = Vec::new();
+        if snapshot.piece.is_some() {
+            laid.try_reserve_exact(width)
+                .map_err(|_| Failure::NoMemory)?;
+        }
         for y in area.y..area.bottom() {
             if cancel.is_cancelled() {
                 return Err(Failure::Cancelled);
             }
             let row = snapshot.image.row(y).ok_or(Failure::InvalidSnapshot)?;
-            for (column, &pixel) in row[left..left + width].iter().enumerate() {
+            let mut row = &row[left..left + width];
+            if let Some(piece) = &snapshot.piece {
+                laid.clear();
+                laid.extend_from_slice(row);
+                piece.lay_over(&mut laid, area.x, y);
+                row = &laid;
+            }
+            for (column, &pixel) in row.iter().enumerate() {
                 let share = snapshot
                     .shape
                     .as_ref()

@@ -4,9 +4,9 @@
 
 use crate::theme::{palette, scaled_spacing, shape, spacing, text_pixels};
 pub use crate::theme::{
-    role_background, role_divider, role_surface as role_card, role_surface as role_header,
-    role_surface as role_sidebar, role_surface_edge as role_card_edge, role_text, role_text_error,
-    role_text_muted, role_text_strong, TEXT_MUTED,
+    role_background, role_surface as role_card, role_surface as role_sidebar,
+    role_surface_edge as role_card_edge, role_text, role_text_error, role_text_muted,
+    role_text_strong, TEXT_MUTED,
 };
 pub use seeddesk_app_widgets::theme::{button_height, field_height, small_button_height};
 
@@ -46,14 +46,12 @@ theme_fns! {
 
 theme_fns! {
     text_pixels -> f32;
-    title_size => page_keyrings_title_size,
     text_size => page_keyrings_text_size,
     small_size => page_keyrings_small_size,
 }
 
 theme_fns! {
     scaled_spacing -> i32;
-    header_height => page_keyrings_header_height,
     keyring_row_height => page_keyrings_keyring_row_height,
     item_row_height => page_keyrings_item_row_height,
     item_indent => page_keyrings_item_indent,

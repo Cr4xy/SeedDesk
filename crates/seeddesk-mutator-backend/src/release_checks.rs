@@ -514,6 +514,10 @@ pub struct ReleaseGateView {
     pub canonical: Option<String>,
     pub home: PathBuf,
     pub checks: Vec<Standing>,
+    /// What real hardware showed beside the checks; it changes no check's
+    /// colour. [`read_view`] leaves it unread: an open page's
+    /// [`crate::hardware_evidence::Reader`] fills it in.
+    pub hardware: Option<crate::hardware_evidence::HardwareEvidence>,
 }
 
 impl ReleaseGateView {
@@ -556,6 +560,7 @@ pub fn read_view(project: &Path, shared: &Path) -> Result<ReleaseGateView> {
         checks: standings,
         canonical: Some(head),
         home,
+        hardware: None,
     })
 }
 

@@ -29,4 +29,4 @@ Routed only for an authenticated Settings launch (`portal_shell.rs`):
 
 - Window menu's **Always open this program like this** check row (`toggle_window_rule`): forgets the program's rule if one exists, otherwise saves a rule from the window as it stands: `desktop` (unless on every desktop), `display` (while >1 non-mirror display connected), `maximized`/`floating`/filled snap slot, and `keep_above` (a scratchpad window's own, not the scratchpad's). Moves no window.
 - Tests: `crates/seeddesk-desktop/src/tests/window_rules.rs` covers desktop, display, floating, slot, and keep-above placement, applying once, windows open before rules, waiting for a window to map, the service, saved-state validation, and `window_rule_example_tests` (example toggle).
-- Settings' **Window Rules** page also lists auto-start windows below the rules; see [STARTUP_ARRANGEMENTS.md](STARTUP_ARRANGEMENTS.md).
+- Settings lists auto-start windows apart from the rules, in **Startup Applications → Startup windows**; see [STARTUP_ARRANGEMENTS.md](STARTUP_ARRANGEMENTS.md).

@@ -144,6 +144,7 @@ pub fn play_event_with(event: Event, seed: u64, pan: f64) -> bool {
     if !seeddesk_ui::appearance::event_sounds() {
         return false;
     }
+    let home = seeddesk_ui::appearance::theme::repository::bundle_home();
     seeddesk_ui::appearance::theme::with(|theme| {
         let definition = theme.sounds.get(event);
         if matches!(
@@ -152,10 +153,22 @@ pub fn play_event_with(event: Event, seed: u64, pan: f64) -> bool {
         ) {
             return false;
         }
-        sound::play_theme(
+        let sample = match definition {
+            seeddesk_ui::appearance::theme::sounds::Sound::Sample { asset, .. } => {
+                seeddesk_ui::appearance::theme::sounds::ThemeBundleAudio::for_theme_with_home(
+                    theme,
+                    asset,
+                    home.as_deref(),
+                )
+            }
+            _ => None,
+        };
+        sound::play_theme_with_sample(
             event.name(),
             definition.clone(),
             seeddesk_ui::appearance::theme::sounds::RenderOptions { seed, pan },
+            sample,
+            home,
         )
     })
 }
@@ -296,5 +309,134 @@ mod tests {
                 cue.name()
             );
         }
+    }
+
+    #[test]
+    fn sample_backed_event_sound_plays_verified_wav_and_falls_back_to_silence_on_corruption() {
+        use seeddesk_ui::appearance::theme::bundle::{
+            BundleAsset, BundleAssetKind, BundleFonts, ThemeBundleSpec, BUNDLE_SCHEMA,
+        };
+        use seeddesk_ui::appearance::theme::{
+            bundle_assets, repository, sounds::Sound as ThemeSound, Published, Theme, ThemeName,
+        };
+        use seeddesk_ui::appearance::{self, Accent, Snapshot};
+        use std::sync::Arc;
+
+        let home = std::env::temp_dir().join(format!(
+            "seeddesk-shell-status-wav-{}-{}",
+            std::process::id(),
+            line!()
+        ));
+        let _ = std::fs::remove_dir_all(&home);
+        let commit = "0123456789abcdef0123456789abcdef01234567";
+        let samples: Vec<i16> = (0..4_800)
+            .map(|i| {
+                (((i as f64 / 48_000.0) * 520.0 * std::f64::consts::TAU).sin() * 18_000.0) as i16
+            })
+            .collect();
+        let data_bytes = (samples.len() * 2) as u32;
+        let mut wav = Vec::with_capacity(44 + data_bytes as usize);
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16_u32.to_le_bytes());
+        wav.extend_from_slice(&1_u16.to_le_bytes());
+        wav.extend_from_slice(&1_u16.to_le_bytes());
+        wav.extend_from_slice(&48_000_u32.to_le_bytes());
+        wav.extend_from_slice(&96_000_u32.to_le_bytes());
+        wav.extend_from_slice(&2_u16.to_le_bytes());
+        wav.extend_from_slice(&16_u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data_bytes.to_le_bytes());
+        for s in samples {
+            wav.extend_from_slice(&s.to_le_bytes());
+        }
+        let sha = bundle_assets::sha256_hex(&wav);
+        let bundle_root = repository::bundle_dir(&home, "demo", "bell", commit);
+        std::fs::create_dir_all(bundle_root.join("assets")).unwrap();
+        seeddesk_atomic_file::write(bundle_root.join("assets/bell.wav"), &wav).unwrap();
+
+        let reference = repository::reference("demo", "bell").unwrap();
+        let mut theme = Theme::original();
+        theme.name = reference.clone();
+        theme.label = "Bell".into();
+        theme.sounds.notification = ThemeSound::Sample {
+            asset: "bell".into(),
+            gain: 0.3,
+            variation: None,
+            stereo: false,
+        };
+        theme.bundle = Some(ThemeBundleSpec {
+            bundle_schema: BUNDLE_SCHEMA,
+            assets: vec![BundleAsset {
+                id: "bell".into(),
+                kind: BundleAssetKind::Audio,
+                path: "assets/bell.wav".into(),
+                sha256: sha,
+                max_bytes: wav.len() as u64,
+            }],
+            materials: Vec::new(),
+            wasm: None,
+            accent: None,
+            background_image: None,
+            fonts: BundleFonts::default(),
+        });
+
+        let previous_available = repository::available();
+        let previous_home = repository::bundle_home();
+        let mut next = (*previous_available).clone();
+        next.themes.push(repository::AvailableTheme {
+            reference: reference.clone(),
+            repository: Some("demo".into()),
+            commit: Some(commit.into()),
+            preview_owner: None,
+            request: None,
+            theme: Arc::new(theme.clone()),
+        });
+        repository::adopt_available(Arc::new(next));
+        repository::adopt_bundle_home(Some(home.clone()));
+
+        let mut snap = Snapshot::default();
+        snap.preferences.theme = ThemeName::new(&reference).unwrap();
+        snap.theme = Some(Arc::new(Published {
+            accent: Accent::ORIGINAL,
+            theme: theme.clone(),
+        }));
+        appearance::adopt(snap.clone());
+
+        let before = sound::recordings().len();
+        assert!(play_event_with(Event::Notification, 0, 0.0));
+        let recorded = sound::recordings();
+        assert_eq!(recorded.len(), before + 1);
+        let last = recorded.last().unwrap();
+        assert_eq!(last.name, Event::Notification.name());
+        assert_eq!(last.rate, 48_000);
+        assert!(last.samples.iter().any(|&s| s != 0));
+
+        // Corrupt WAV on disk falls back gracefully to silence without crashing.
+        seeddesk_atomic_file::write(bundle_root.join("assets/bell.wav"), b"not wav").unwrap();
+        let mut bad_theme = theme;
+        bad_theme.bundle.as_mut().unwrap().assets[0].sha256 = "0".repeat(64);
+        let mut bad_avail = (*previous_available).clone();
+        bad_avail.themes.push(repository::AvailableTheme {
+            reference: reference.clone(),
+            repository: Some("demo".into()),
+            commit: Some(commit.into()),
+            preview_owner: None,
+            request: None,
+            theme: Arc::new(bad_theme.clone()),
+        });
+        repository::adopt_available(Arc::new(bad_avail));
+        snap.theme = Some(Arc::new(Published {
+            accent: Accent::ORIGINAL,
+            theme: bad_theme,
+        }));
+        appearance::adopt(snap);
+        assert!(!play_event_with(Event::Notification, 0, 0.0));
+
+        appearance::adopt(Snapshot::default());
+        repository::adopt_bundle_home(previous_home);
+        repository::adopt_available(previous_available);
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

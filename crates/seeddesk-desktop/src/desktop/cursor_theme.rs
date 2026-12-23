@@ -1,6 +1,7 @@
 //! Generates content-hashed Xcursor themes for apps (e.g. Chromium, Steam) that load cursor files
 //! directly and only reload on theme-name change.
 use super::*;
+use seeddesk_ui::appearance::theme::icons::CursorPack;
 use std::sync::Mutex;
 
 /// Nominal sizes in device pixels: whole multiples of X_CURSOR_SIZE so X servers scale cleanly
@@ -196,13 +197,27 @@ pub(super) fn x_cursor_image(cursor: PointerCursor, nominal: u32) -> XCursorImag
     x_cursor_image_in(cursor, nominal, PointerLook::current())
 }
 
+#[cfg(test)]
 pub(super) fn x_cursor_image_in(
     cursor: PointerCursor,
     nominal: u32,
     look: PointerLook,
 ) -> XCursorImage {
+    x_cursor_image_in_pack(cursor, nominal, look, None)
+}
+
+pub(super) fn x_cursor_image_in_pack(
+    cursor: PointerCursor,
+    nominal: u32,
+    look: PointerLook,
+    pack: Option<&CursorPack>,
+) -> XCursorImage {
     let sampled = nominal as f32 / X_CURSOR_SIZE as f32;
-    let runs = ink_runs_in(cursor_ink_in(cursor, look.shapes), sampled, look);
+    let runs = ink_runs_in(
+        cursor_ink_with_pack(cursor, look.shapes, pack),
+        sampled,
+        look,
+    );
     // The hotspot is device pixel (0, 0), and it is inside the image even
     // where the drawing lies wholly to one side of it.
     let (left, top, right, bottom) = runs.iter().fold((0, 0, 1, 1), |bounds, run| {
@@ -309,13 +324,21 @@ pub(super) fn x_cursor_theme() -> XCursorTheme {
 
 /// Draws every cursor at X_CURSOR_THEME_SIZES; identical drawings (such as symmetric resize
 /// cursors) and row aliases are stored once and symlinked.
+#[cfg(test)]
 pub(super) fn x_cursor_theme_for(look: PointerLook) -> XCursorTheme {
+    x_cursor_theme_for_pack(look, None)
+}
+
+pub(super) fn x_cursor_theme_for_pack(
+    look: PointerLook,
+    pack: Option<&CursorPack>,
+) -> XCursorTheme {
     let mut files: BTreeMap<&'static str, Vec<u8>> = BTreeMap::new();
     let mut links = BTreeMap::new();
     for &(cursor, names) in X_CURSOR_NAMES {
         let images: Vec<_> = X_CURSOR_THEME_SIZES
             .iter()
-            .map(|&nominal| x_cursor_image_in(cursor, nominal, look))
+            .map(|&nominal| x_cursor_image_in_pack(cursor, nominal, look, pack))
             .collect();
         let bytes = xcursor_file(&images);
         let stored = match files.iter().find(|(_, file)| **file == bytes) {
@@ -484,6 +507,7 @@ pub(super) fn start_x_cursor_theme() {
         }
         job.requested = Some(look);
     }
+    let pack = current_cursor_pack();
     let icons = x_cursor_theme_directory(home);
     let spawned = std::thread::Builder::new()
         .name("x-cursor-theme".into())
@@ -494,7 +518,7 @@ pub(super) fn start_x_cursor_theme() {
             // SAFETY: `setpriority` reads only its arguments; on Linux a
             // process ID of zero names the calling thread alone.
             unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, X_CURSOR_THEME_NICE) };
-            let theme = x_cursor_theme_for(look);
+            let theme = x_cursor_theme_for_pack(look, pack.as_deref());
             let _installing = X_CURSOR_THEME_INSTALL
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -834,11 +858,11 @@ mod tests {
         );
         let heavier = PointerLook::new(original.colours, 2.0, PointerShapes::Standard);
         let angular =
-            PointerLook::new(original.colours, original.outline(), PointerShapes::Angular);
-        let cathedral = PointerLook::new(
+            PointerLook::with_pack(original.colours, original.outline(), &angular_cursor_pack());
+        let cathedral = PointerLook::with_pack(
             original.colours,
             original.outline(),
-            PointerShapes::Cathedral,
+            &cathedral_cursor_pack(),
         );
         let blue = PointerLook::new(
             [[20, 40, 90, 255], original.colours[1]],
@@ -860,81 +884,22 @@ mod tests {
         }
         let _theme = adopting_pointer(|theme| {
             theme.icons.pointer.outline = 2.0;
-            theme.icons.pointer.shapes = "angular".into();
+            theme.icons.pointer.pack = Some(angular_cursor_pack());
             theme.palette.shell.pointer_fill =
                 seeddesk_ui::appearance::theme::Color::rgb(20, 40, 90);
         });
         let themed = PointerLook::current();
         assert_eq!(themed.outline(), 2.0);
-        assert_eq!(themed.shapes, PointerShapes::Angular);
+        assert_eq!(
+            themed.shapes,
+            PointerShapes::Pack(angular_cursor_pack().content_hash())
+        );
         assert_eq!(themed.colours[0], [20, 40, 90, 255]);
         assert_ne!(name(themed), names[0]);
         assert_eq!(
             x_cursor_theme().name,
             name(themed),
             "the theme drawn now is the themed one"
-        );
-    }
-
-    #[test]
-    fn a_pointer_set_this_build_does_not_draw_is_drawn_as_the_standard_one() {
-        assert_eq!(PointerShapes::named("standard"), PointerShapes::Standard);
-        assert_eq!(PointerShapes::named("angular"), PointerShapes::Angular);
-        assert_eq!(PointerShapes::named("cathedral"), PointerShapes::Cathedral);
-        assert_eq!(
-            PointerShapes::named("from-a-later-seeddesk"),
-            PointerShapes::Standard
-        );
-        // The cathedral set draws a sculpted Gothic lancet spear with an
-        // inlaid diamond cutout, plus custom Gothic beam, crosshair and resize
-        // spears.
-        let cathedral_arrow = cursor_ink_in(PointerCursor::Default, PointerShapes::Cathedral);
-        assert_eq!(cathedral_arrow.len(), 2);
-        assert_eq!(
-            cathedral_arrow[0].shape,
-            InkShape::Polygon(CATHEDRAL_CURSOR_POLYGON.to_vec())
-        );
-        assert!(!cathedral_arrow[0].cut);
-        assert_eq!(
-            cathedral_arrow[1].shape,
-            InkShape::Polygon(CATHEDRAL_CURSOR_GEM_CUT.to_vec())
-        );
-        assert!(cathedral_arrow[1].cut);
-        assert_ne!(
-            ink_runs_in(
-                cathedral_arrow,
-                1.0,
-                PointerLook::new(
-                    PointerLook::current().colours,
-                    PointerLook::current().outline(),
-                    PointerShapes::Cathedral,
-                ),
-            ),
-            ink_runs_in(
-                cursor_ink_in(PointerCursor::Default, PointerShapes::Angular),
-                1.0,
-                PointerLook::current(),
-            )
-        );
-        // The angular set is the standard drawings made angular: a dart for
-        // the arrow, and nothing in it rounded.
-        let arrow = cursor_ink_in(PointerCursor::Default, PointerShapes::Angular);
-        assert_eq!(arrow.len(), 1);
-        assert_eq!(
-            arrow[0].shape,
-            InkShape::Polygon(ANGULAR_CURSOR_POLYGON.to_vec())
-        );
-        let hand = cursor_ink_in(PointerCursor::Pointer, PointerShapes::Angular);
-        assert!(hand
-            .iter()
-            .all(|piece| matches!(piece.shape, InkShape::Polygon(_))));
-        assert_ne!(
-            ink_runs_in(hand, 1.0, PointerLook::current()),
-            ink_runs_in(
-                cursor_ink_in(PointerCursor::Pointer, PointerShapes::Standard),
-                1.0,
-                PointerLook::current()
-            )
         );
     }
 
@@ -1064,5 +1029,75 @@ mod tests {
             installed_names(&icons),
             BTreeSet::from([theme.name.clone()])
         );
+    }
+
+    #[test]
+    fn custom_cursor_packs_hash_distinctly_and_generate_xcursor_themes_off_main_thread() {
+        let pack_a: CursorPack = serde_json::from_str(
+            r#"{
+                "line_style": "square",
+                "roles": {
+                    "arrow": {
+                        "shapes": [
+                            { "kind": "path", "d": "M 0 0 L 15 11 L 7 12 L 0 19 Z" }
+                        ]
+                    }
+                }
+            }"#,
+        )
+        .expect("pack A parses");
+        let pack_b: CursorPack = serde_json::from_str(
+            r#"{
+                "line_style": "square",
+                "roles": {
+                    "arrow": {
+                        "shapes": [
+                            { "kind": "path", "d": "M 0 0 L 15 11 L 7 12 L 0 19 Z" },
+                            { "kind": "circle", "center": [4.5, 9.0], "radius": 1.6, "cut": true }
+                        ]
+                    }
+                }
+            }"#,
+        )
+        .expect("pack B parses");
+        pack_a.validate().expect("pack A validates");
+        pack_b.validate().expect("pack B validates");
+        assert_ne!(pack_a.content_hash(), pack_b.content_hash());
+
+        let standard = PointerLook::current();
+        let (look_a, captured_a) = {
+            let _guard = adopting_pointer(|theme| {
+                theme.icons.pointer.pack = Some(pack_a.clone());
+            });
+            (PointerLook::current(), current_cursor_pack())
+        };
+        let (look_b, captured_b) = {
+            let _guard = adopting_pointer(|theme| {
+                theme.icons.pointer.pack = Some(pack_b.clone());
+            });
+            (PointerLook::current(), current_cursor_pack())
+        };
+        assert_eq!(look_a.pack_hash(), Some(pack_a.content_hash()));
+        assert_eq!(look_b.pack_hash(), Some(pack_b.content_hash()));
+        assert_ne!(look_a, look_b);
+        assert_ne!(look_a, standard);
+
+        // Simulate the background "x-cursor-theme" thread where thread-local appearance is still
+        // Original: explicit pack snapshots must still produce distinct custom Xcursor themes.
+        let theme_a =
+            std::thread::spawn(move || x_cursor_theme_for_pack(look_a, captured_a.as_deref()))
+                .join()
+                .expect("worker thread A");
+        let theme_b =
+            std::thread::spawn(move || x_cursor_theme_for_pack(look_b, captured_b.as_deref()))
+                .join()
+                .expect("worker thread B");
+        assert!(generated_theme_name(&theme_a.name), "{}", theme_a.name);
+        assert!(generated_theme_name(&theme_b.name), "{}", theme_b.name);
+        assert_ne!(theme_a.name, THEME.name);
+        assert_ne!(theme_b.name, THEME.name);
+        assert_ne!(theme_a.name, theme_b.name);
+        assert_ne!(theme_a.files["default"], THEME.files["default"]);
+        assert_ne!(theme_a.files["default"], theme_b.files["default"]);
     }
 }

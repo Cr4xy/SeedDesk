@@ -128,6 +128,12 @@ fn payload_with(app: &App, layout: &Layout, x: f64, y: f64) -> Option<WidgetInsp
     }
     if layout.header.holds(x, y) {
         header(app, layout, &mut hit);
+    } else if layout.settings_bar.press(x, y).is_some() {
+        scrollbar(
+            &mut hit,
+            layout.settings_bar.track,
+            t("Scroll the device settings"),
+        );
     } else if layout.rail.area.holds(x, y) {
         rail(app, layout, &mut hit);
     } else if layout.status.holds(x, y) {
@@ -152,10 +158,22 @@ fn payload_with(app: &App, layout: &Layout, x: f64, y: f64) -> Option<WidgetInsp
         acceleration(app, layout, &mut hit);
     } else if let Some(entry) = layout.switches.iter().find(|e| e.card.area.holds(x, y)) {
         switch(app, entry.switch, &entry.card, &mut hit);
+    } else if let Some(card) = layout.wheel.filter(|wheel| wheel.area.holds(x, y)) {
+        wheel(app, &card, &mut hit);
     } else if layout.practice.area.holds(x, y) {
         practice(app, layout, &mut hit);
     }
     nodes.finish(x, y)
+}
+
+fn scrollbar(hit: &mut Hit<'_>, track: Rect, label: &str) {
+    hit.nodes.push_rect(
+        label,
+        "scrollbar",
+        true,
+        track,
+        &[paint::SCROLLBAR_DRAW, layout::HIT_TEST, app::SCROLL_ACTION],
+    );
 }
 
 fn header(app: &App, layout: &Layout, hit: &mut Hit<'_>) {
@@ -204,6 +222,10 @@ fn rail(app: &App, layout: &Layout, hit: &mut Hit<'_>) {
             || app.filter_label(),
         )
     {
+        return;
+    }
+    if layout.rail.bar.press(hit.x, hit.y).is_some() {
+        scrollbar(hit, layout.rail.bar.track, t("Scroll the pointing devices"));
         return;
     }
     if let Some(row) = layout
@@ -363,6 +385,37 @@ fn switch(app: &App, which: Switch, card: &ChoiceCard, hit: &mut Hit<'_>) {
     );
 }
 
+fn wheel(app: &App, card: &layout::WheelLayout, hit: &mut Hit<'_>) {
+    let draw = [paint::WHEEL_DRAW];
+    hit.group(
+        t("Wheel scroll amount"),
+        "group",
+        card.area,
+        &[
+            layout::DEFINITION,
+            paint::WHEEL_DRAW,
+            model::WHEEL_DEFINITION,
+        ],
+    );
+    if let Some(answer) = choice::hit(&card.answers, hit.x, hit.y) {
+        hit.nodes.push_rect(
+            model::wheel_label(answer),
+            choice::ROLE,
+            app.offers_wheel_scroll_factor(),
+            card.answers[answer],
+            &[
+                paint::WHEEL_DRAW,
+                layout::HIT_TEST,
+                app::WHEEL_ACTION,
+                model::WHEEL_DEFINITION,
+            ],
+        );
+        return;
+    }
+    let _ = hit.label(card.reading, &draw, || paint::wheel_amount_reading(app))
+        || hit.text(card.explanation, &draw, || paint::wheel_explanation(app));
+}
+
 fn practice(app: &App, layout: &Layout, hit: &mut Hit<'_>) {
     let draw = [paint::PRACTICE_DRAW];
     let p = &layout.practice;
@@ -444,6 +497,8 @@ pub fn inventory(app: &App, max_nodes: u32) -> WidgetInventoryPayload {
             layout.rail.area,
             layout.rail.heading,
             layout.rail.filter,
+            layout.rail.bar.track,
+            layout.settings_bar.track,
         ],
     );
     if layout.rail.rows.is_empty() {
@@ -469,6 +524,10 @@ pub fn inventory(app: &App, max_nodes: u32) -> WidgetInventoryPayload {
         );
         for (_, card) in layout.switch_cards() {
             push_probes(&mut probes, choice_areas(card));
+        }
+        if let Some(wheel) = &layout.wheel {
+            push_probes(&mut probes, [wheel.area, wheel.reading, wheel.explanation]);
+            push_probes(&mut probes, wheel.answers);
         }
         push_probes(
             &mut probes,
@@ -546,6 +605,11 @@ fn chosen_of(app: &App, label: &str) -> Option<bool> {
             return Some(app.enabled() == Some(Touchpad::enabled_by(answer)));
         }
     }
+    for answer in 0..model::WHEEL_ANSWERS {
+        if label == model::wheel_label(answer) {
+            return Some(app.wheel_answer() == Some(answer));
+        }
+    }
     for switch in Switch::ALL {
         for answer in 0..2 {
             if label == switch.label(answer) {
@@ -570,6 +634,13 @@ fn interaction(app: &App, node: &WidgetNode, device: Option<u64>) -> WidgetInter
             node.interactive,
             None,
         );
+    }
+    if node.role == "scrollbar" {
+        return WidgetInteractionState {
+            interactive: true,
+            enabled: node.interactive,
+            ..WidgetInteractionState::default()
+        };
     }
     let interactive = node.role == "button";
     WidgetInteractionState {
@@ -798,7 +869,9 @@ mod tests {
             wfind(&imin, "button", "Refresh"),
             wfind(&imin, "button", "Reset this device"),
         );
-        let _ = wfind(&imin, "canvas", "Practice area");
+        // The pad is the last of the settings, which a window this low has to be scrolled to.
+        app.scroll_settings(isize::MAX);
+        let _ = wfind(&full(&app), "canvas", "Practice area");
 
         for name in [
             "Same mouse".into(),
@@ -854,6 +927,30 @@ mod tests {
 
         let many = full(&fixture::app(fixture::many_devices(40)));
         assert!(many.nodes.len() <= MAX_INVENTORY_NODES && many.nodes_complete);
+    }
+
+    #[test]
+    fn the_wheel_row_and_the_scrollbars_are_described() {
+        let mut app = fixture::app(fixture::two_devices());
+        app.set_wheel_scroll_factor(2.0);
+        let all = full(&app);
+        assert_winv(&all);
+        let _ = wfind(&all, "label", "Wheel scroll amount: 200%");
+        for answer in 0..model::WHEEL_ANSWERS {
+            let state = wi(&all, choice::ROLE, &model::wheel_label(answer));
+            assert!(state.enabled && state.supports_press);
+            assert_eq!(state.checked, Some(answer == 3), "{answer}");
+        }
+        assert!(wfind_opt(&all, "scrollbar", "").is_none());
+
+        let mut app = fixture::app(fixture::many_devices(40));
+        app.resized(850, 622);
+        let tight = full(&app);
+        assert_winv(&tight);
+        for label in ["Scroll the pointing devices", "Scroll the device settings"] {
+            let bar = wi(&tight, "scrollbar", label);
+            assert!(bar.interactive && bar.enabled && !bar.supports_press);
+        }
     }
 
     #[test]

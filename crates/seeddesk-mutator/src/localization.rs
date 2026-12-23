@@ -9,6 +9,16 @@ struct ControlWidths {
     button_size: u32,
     restart_size: u32,
     widths: [i32; 9],
+    transcript: [i32; 3],
+}
+
+/// The conversation's own buttons whose captions are measured like the
+/// header's, so a translated one is drawn whole.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum TranscriptButton {
+    OpenMessage,
+    SaveTemplate,
+    UseTemplate,
 }
 
 thread_local! {
@@ -37,6 +47,22 @@ pub(crate) fn control_width(slot: usize, themed_width: i32) -> i32 {
                 )
             })
             .map_or(themed_width, |kept| themed_width.max(kept.widths[slot]))
+    })
+}
+
+pub(crate) fn transcript_button_width(button: TranscriptButton, themed_width: i32) -> i32 {
+    CONTROL_WIDTHS.with(|kept| {
+        kept.borrow()
+            .as_ref()
+            .filter(|kept| {
+                kept.describe(
+                    crate::themed_text(|typeface| typeface.header.button),
+                    crate::themed_text(|typeface| typeface.header.restart),
+                )
+            })
+            .map_or(themed_width, |kept| {
+                themed_width.max(kept.transcript[button as usize])
+            })
     })
 }
 
@@ -112,12 +138,24 @@ pub(crate) fn prepare_controls(font: &crate::Font) {
             .unwrap_or(0)
             + seeddesk_ui::appearance::metric(padding)
     });
+    let message_button = themed_text(|typography| typography.transcript.message_button);
+    let use_template = themed_text(|typography| typography.transcript.use_template);
+    let transcript = [
+        ("transcript.open_message", message_button),
+        ("p0663", message_button),
+        ("p1600", use_template),
+    ]
+    .map(|(key, size)| {
+        let label = crate::ui::view::panels_localization::text(key);
+        text_width(font, label, size).ceil() as i32 + seeddesk_ui::appearance::metric(28)
+    });
     CONTROL_WIDTHS.with(|kept| {
         *kept.borrow_mut() = Some(ControlWidths {
             language: presentation::preferences().language,
             button_size: button.to_bits(),
             restart_size: restart.to_bits(),
             widths,
+            transcript,
         });
     });
 }

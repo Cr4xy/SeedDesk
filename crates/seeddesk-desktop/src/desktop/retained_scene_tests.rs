@@ -5,8 +5,8 @@
 use super::retained_scene::{
     bundle_resource_id, bundle_shader_id, checkpoint_is_current, chrome_paint_order,
     coalesced_solid_count, fnv1a_64, material_shader_id, reset_session, restore_session_checkpoint,
-    session_checkpoint, static_segment_builds, still_material_shader_id, PaintedChrome,
-    CAPTURE_SCENE_ID, GROUP_FOREGROUND, GROUP_LIVING_BACKGROUND, GROUP_PARTICLES,
+    session_checkpoint, static_segment_builds, ChromeOwner, PaintedChrome, CAPTURE_SCENE_ID,
+    GROUP_FOREGROUND, GROUP_LIVING_BACKGROUND, GROUP_MATERIAL_ENV, GROUP_PARTICLES,
     GROUP_PARTICLES_DESKTOP, GROUP_PARTICLES_WINDOWS, GROUP_POINTER_FLAIR, GROUP_SCREEN_EFFECT,
     GROUP_SHELL_CHROME, GROUP_SHELL_CONTROLS, PARTICLES_MATERIAL_URI, VISIBLE_SCENE_ID,
 };
@@ -461,14 +461,16 @@ fn round_trip_decode_preserves_sdf_box_backdrop_material_glyph_run_and_control_a
             NodeKind::ControlAnchorNode { control_id, .. } if control_id.ends_with(":menu")
         )
     });
-    let has_living_bg_pass = has_shader(&tree, material_shader_id("seeddesk:background/starfield"));
-    let has_screen_fx_pass = tree.nodes().values().any(|node| {
-        matches!(
-            &node.kind,
-            NodeKind::MaterialPass { inputs, .. }
-                if inputs.contains(&seeddesk_scene::MaterialInput::Backdrop)
-        )
-    });
+    let has_living_bg_pass = has_shader(&tree, bundle_shader_id("sci-fi", "scifi-starfield"));
+    let has_screen_fx_pass = layer_children(&tree, GROUP_SCREEN_EFFECT)
+        .iter()
+        .any(|node| {
+            matches!(
+                &node.kind,
+                NodeKind::MaterialPass { shader_id, .. }
+                    if *shader_id == bundle_shader_id("sci-fi", "scifi-scanlines")
+            )
+        });
 
     assert!(has_sdf_box, "decoded tree must contain SdfBox nodes");
     assert!(has_backdrop, "decoded tree must contain BackdropBlur nodes");
@@ -567,26 +569,21 @@ fn an_administrator_prompt_draws_no_theme_effect_and_protects_every_display() {
     assert!(particles::sustain_every_event_for_tests(&state, subject));
     refresh_scene(&mut state);
 
-    // The theme's own living background stays, drawn under the opaque curtain.
-    let living = [
-        material_shader_id("seeddesk:background/starfield"),
-        still_material_shader_id("seeddesk:background/starfield"),
-    ];
+    // Under an administrator prompt, every theme bundle pass (living background,
+    // surface materials, ping-pong trails, and screen post-processing) is cleared.
     let theme_passes = |tree: &SceneTree| {
         tree.nodes()
             .values()
-            .filter(|node| {
-                matches!(
-                    node.kind,
-                    NodeKind::MaterialPass { shader_id, .. } if !living.contains(&shader_id)
-                )
-            })
+            .filter(|node| matches!(node.kind, NodeKind::MaterialPass { .. }))
             .count()
     };
     let mut visible = decode_tree_from_reset(&visible_payload(&state));
     let mut capture = decode_tree_from_reset(&capture_payload(&state));
     assert!(theme_passes(&visible) > 0);
-    assert!(state.appearance.gpu_scene.effect.is_some());
+    assert!(
+        screen_shaders(&visible).contains(&bundle_shader_id("sci-fi", "scifi-scanlines")),
+        "sci-fi renders its bundle ScreenPost before the administrator prompt"
+    );
     assert!(!state.appearance.gpu_scene.particles.is_empty());
 
     open_administrator_prompt(&mut state);
@@ -596,6 +593,7 @@ fn an_administrator_prompt_draws_no_theme_effect_and_protects_every_display() {
     follow_payload(&mut visible, &visible_payload(&state));
     follow_payload(&mut capture, &capture_payload(&state));
     assert_eq!(theme_passes(&visible), 0);
+    assert!(screen_shaders(&visible).is_empty());
     assert!(state.appearance.gpu_scene.effect.is_none());
     assert!(state.appearance.gpu_scene.particles.is_empty());
     let anchors = visible.collect_control_anchors();
@@ -617,7 +615,10 @@ fn an_administrator_prompt_draws_no_theme_effect_and_protects_every_display() {
     refresh_scene(&mut state);
     follow_payload(&mut visible, &visible_payload(&state));
     assert!(theme_passes(&visible) > 0);
-    assert!(state.appearance.gpu_scene.effect.is_some());
+    assert!(
+        screen_shaders(&visible).contains(&bundle_shader_id("sci-fi", "scifi-scanlines")),
+        "sci-fi restores its ScreenPost after the administrator prompt closes"
+    );
     assert!(
         state.appearance.gpu_scene.particles.is_empty(),
         "what flew when the prompt opened does not come back"
@@ -869,9 +870,12 @@ fn local_effects_pause_for_dialogs_and_keys_without_replaying_the_dismissing_pre
         });
         let mut state = two_display_state();
         state.pointer_cursor = PointerCursor::Default;
+        reset_session();
+        state.appearance.gpu_scene.retained_scene = None;
         refresh_scene(&mut state);
         for input in [Input::Dialog, Input::Keyboard, Input::Card, Input::Field] {
-            assert!(state.appearance.gpu_scene.effect.is_some());
+            let initial_tree = decode_tree_from_reset(&visible_payload(&state));
+            assert!(!screen_shaders(&initial_tree).is_empty());
             assert!(!shown_text::private_input_shown(&state));
             pointer_flair::note_press(&state, state.pointer);
             assert_ne!(pointer_flair_counts().0, 0);
@@ -896,12 +900,12 @@ fn local_effects_pause_for_dialogs_and_keys_without_replaying_the_dismissing_pre
             }
             refresh_scene(&mut state);
             assert!(shown_text::private_input_shown(&state));
-            assert!(state.appearance.gpu_scene.effect.is_some());
             assert!(!state.appearance.gpu_scene.particles.is_empty());
             assert_ne!(pointer_flair_counts().0, 0);
             assert!(state.appearance.cursor_swing.is_some());
             assert!(state.appearance.cursor_companion.is_some());
             follow_payload(&mut tree, &visible_payload(&state));
+            assert!(!screen_shaders(&tree).is_empty());
             assert!(tree.node(GROUP_POINTER_FLAIR).is_some());
             state.target_geometry.host_card_shown = false;
             state.target_geometry.caret_sensitive = false;
@@ -909,6 +913,8 @@ fn local_effects_pause_for_dialogs_and_keys_without_replaying_the_dismissing_pre
                 generation.onscreen_keyboard_visible = false;
                 generation.shutdown = None;
             });
+            reset_session();
+            state.appearance.gpu_scene.retained_scene = None;
             refresh_scene(&mut state);
             assert!(!shown_text::private_input_shown(&state));
         }
@@ -916,9 +922,12 @@ fn local_effects_pause_for_dialogs_and_keys_without_replaying_the_dismissing_pre
         update_generation_state(&mut state, |generation| {
             generation.lock = Some(Lock::default());
         });
+        reset_session();
+        state.appearance.gpu_scene.retained_scene = None;
         refresh_scene(&mut state);
         assert_eq!(state.appearance.scene_plane, ScenePlane::Exclusive);
-        assert!(state.appearance.gpu_scene.effect.is_none());
+        let locked_tree = decode_tree_from_reset(&visible_payload(&state));
+        assert!(screen_shaders(&locked_tree).is_empty());
         assert!(state.appearance.gpu_scene.particles.is_empty());
         assert_eq!(pointer_flair_counts(), (0, 0));
         assert!(state.appearance.cursor_swing.is_none());
@@ -936,9 +945,12 @@ fn local_effects_pause_for_dialogs_and_keys_without_replaying_the_dismissing_pre
     });
     let mut state = two_display_state();
     state.pointer_cursor = PointerCursor::Default;
+    reset_session();
+    state.appearance.gpu_scene.retained_scene = None;
     refresh_scene(&mut state);
     for input in [Input::Dialog, Input::Keyboard, Input::Card, Input::Field] {
-        assert!(state.appearance.gpu_scene.effect.is_some());
+        let initial_tree = decode_tree_from_reset(&visible_payload(&state));
+        assert!(!screen_shaders(&initial_tree).is_empty());
         assert!(!shown_text::private_input_shown(&state));
         pointer_flair::note_press(&state, state.pointer);
         assert_ne!(pointer_flair_counts().0, 0);
@@ -963,12 +975,12 @@ fn local_effects_pause_for_dialogs_and_keys_without_replaying_the_dismissing_pre
         }
         refresh_scene(&mut state);
         assert!(shown_text::private_input_shown(&state));
-        assert!(state.appearance.gpu_scene.effect.is_none());
         assert!(state.appearance.gpu_scene.particles.is_empty());
         assert_eq!(pointer_flair_counts(), (0, 0));
         assert!(state.appearance.cursor_swing.is_some());
         assert!(state.appearance.cursor_companion.is_some());
         follow_payload(&mut tree, &visible_payload(&state));
+        assert!(screen_shaders(&tree).is_empty());
         assert!(tree.node(GROUP_POINTER_FLAIR).is_none());
         assert!(tree.node(GROUP_TITLE_BAR_LIVE).is_none());
         assert!(tree.nodes().iter().all(|(id, node)| {
@@ -983,10 +995,13 @@ fn local_effects_pause_for_dialogs_and_keys_without_replaying_the_dismissing_pre
             generation.onscreen_keyboard_visible = false;
             generation.shutdown = None;
         });
+        reset_session();
+        state.appearance.gpu_scene.retained_scene = None;
         refresh_scene(&mut state);
         assert_eq!(pointer_flair_counts(), (0, 0));
         assert!(state.appearance.gpu_scene.particles.is_empty());
-        assert!(state.appearance.gpu_scene.effect.is_some());
+        let resumed_tree = decode_tree_from_reset(&visible_payload(&state));
+        assert!(!screen_shaders(&resumed_tree).is_empty());
         assert!(!shown_text::private_input_shown(&state));
     }
 }
@@ -1022,7 +1037,8 @@ fn a_card_pauses_the_shells_play_only_on_its_own_display() {
             state.appearance.gpu_scene.retained_scene = None;
             refresh_scene(&mut state);
             assert!(shown_text::private_input_shown(&state));
-            assert!(state.appearance.gpu_scene.effect.is_some());
+            let tree = decode_tree_from_reset(&visible_payload(&state));
+            assert_eq!(screen_shaders(&tree).len(), state.outputs.len());
             assert!(state.appearance.cursor_swing.is_some());
             forget_pointer_flair();
             pointer_flair::note_press(&state, state.pointer);
@@ -1030,8 +1046,11 @@ fn a_card_pauses_the_shells_play_only_on_its_own_display() {
         }
         state.target_geometry.private_areas.clear();
         state.pointer = open(other);
+        reset_session();
+        state.appearance.gpu_scene.retained_scene = None;
         refresh_scene(&mut state);
-        assert!(state.appearance.gpu_scene.effect.is_some());
+        let tree = decode_tree_from_reset(&visible_payload(&state));
+        assert_eq!(screen_shaders(&tree).len(), state.outputs.len());
         assert!(state.appearance.cursor_swing.is_some());
         forget_pointer_flair();
         pointer_flair::note_press(&state, state.pointer);
@@ -1060,7 +1079,14 @@ fn a_card_pauses_the_shells_play_only_on_its_own_display() {
             shown_text::theme_effects_paused(&state),
             "repository theme programs pause wherever the card is"
         );
-        assert!(state.appearance.gpu_scene.effect.is_some());
+        // Only the unaffected display keeps the repository theme's ScreenPost.
+        let tree = decode_tree_from_reset(&visible_payload(&state));
+        let screen_nodes = layer_children(&tree, GROUP_SCREEN_EFFECT);
+        assert_eq!(screen_nodes.len(), 1);
+        assert!(matches!(
+            screen_nodes[0].kind,
+            NodeKind::MaterialPass { bounds, .. } if bounds == rect_f(other)
+        ));
         assert!(state.appearance.cursor_swing.is_some());
         forget_pointer_flair();
         pointer_flair::note_press(&state, state.pointer);
@@ -1074,8 +1100,11 @@ fn a_card_pauses_the_shells_play_only_on_its_own_display() {
     // while SeedDesk's own pointer swing keeps running.
     state.target_geometry.private_areas.clear();
     state.pointer = open(other);
+    reset_session();
+    state.appearance.gpu_scene.retained_scene = None;
     refresh_scene(&mut state);
-    assert!(state.appearance.gpu_scene.effect.is_none());
+    let tree = decode_tree_from_reset(&visible_payload(&state));
+    assert!(screen_shaders(&tree).is_empty());
     assert!(state.appearance.cursor_swing.is_some());
     pointer_flair::note_press(&state, state.pointer);
     assert_eq!(pointer_flair_counts(), (0, 0));
@@ -1098,8 +1127,11 @@ fn a_notice_leaves_the_pointers_play_alone() {
         };
         let mut state = two_display_state();
         state.pointer_cursor = PointerCursor::Default;
+        reset_session();
+        state.appearance.gpu_scene.retained_scene = None;
         refresh_scene(&mut state);
-        assert!(state.appearance.gpu_scene.effect.is_some());
+        let before = decode_tree_from_reset(&visible_payload(&state));
+        assert!(!screen_shaders(&before).is_empty());
         assert!(
             state.appearance.cursor_swing.is_some(),
             "the arrow swings before any notice shows"
@@ -1114,8 +1146,9 @@ fn a_notice_leaves_the_pointers_play_alone() {
         reset_session();
         state.appearance.gpu_scene.retained_scene = None;
         refresh_scene(&mut state);
+        let after = decode_tree_from_reset(&visible_payload(&state));
         assert_eq!(
-            state.appearance.gpu_scene.effect.is_none(),
+            screen_shaders(&after).is_empty(),
             repository,
             "repository={repository}"
         );
@@ -1156,7 +1189,10 @@ fn bar_warning_leaves_the_pointers_play_alone() {
         HeldWarnings
     };
     assert_eq!(warning_count(), 1);
-    for (name, material) in [("sci-fi", "starfield"), ("kintsugi", "kintsugi")] {
+    for (name, material) in [
+        ("sci-fi", "scifi-starfield"),
+        ("kintsugi", "kintsugi-veins"),
+    ] {
         let _theme = adopt_shipped(name, |_| {});
         let mut desktop = two_display_state();
         refresh_scene(&mut desktop);
@@ -1166,7 +1202,7 @@ fn bar_warning_leaves_the_pointers_play_alone() {
             sky.len() >= desktop.outputs.len(),
             "{name} must keep its living background"
         );
-        let expected = material_shader_id(&format!("seeddesk:background/{material}"));
+        let expected = bundle_shader_id(name, material);
         assert_eq!(
             sky.iter()
                 .filter(|node| matches!(
@@ -1177,7 +1213,6 @@ fn bar_warning_leaves_the_pointers_play_alone() {
             desktop.outputs.len(),
             "{name} must keep its per-output living background pass"
         );
-        assert!(desktop.appearance.gpu_scene.background_program.is_some());
     }
 
     for repository in [false, true] {
@@ -1205,8 +1240,9 @@ fn bar_warning_leaves_the_pointers_play_alone() {
             repository,
             "repository={repository}"
         );
+        let tree = decode_tree_from_reset(&visible_payload(&state));
         assert_eq!(
-            state.appearance.gpu_scene.effect.is_none(),
+            screen_shaders(&tree).is_empty(),
             repository,
             "repository={repository}"
         );
@@ -1322,8 +1358,9 @@ fn portal_sharing_indicator_and_recording_outline_leave_the_pointers_play_alone(
             "the active share shows its indicator"
         );
         assert!(shown_text::private_input_shown(&sharing));
+        let sharing_tree = decode_tree_from_reset(&visible_payload(&sharing));
         assert_eq!(
-            sharing.appearance.gpu_scene.effect.is_none(),
+            screen_shaders(&sharing_tree).is_empty(),
             repository,
             "repository={repository}"
         );
@@ -1356,7 +1393,8 @@ fn portal_sharing_indicator_and_recording_outline_leave_the_pointers_play_alone(
         sharing.appearance.gpu_scene.retained_scene = None;
         refresh_scene(&mut sharing);
         assert_eq!(sharing.appearance.scene_plane, ScenePlane::Exclusive);
-        assert!(sharing.appearance.gpu_scene.effect.is_none());
+        let exclusive_tree = decode_tree_from_reset(&visible_payload(&sharing));
+        assert!(screen_shaders(&exclusive_tree).is_empty());
         assert!(
             sharing.appearance.cursor_swing.is_none(),
             "an exclusive portal prompt still pauses the pointer's swing"
@@ -1417,8 +1455,9 @@ fn portal_sharing_indicator_and_recording_outline_leave_the_pointers_play_alone(
         recording.appearance.gpu_scene.retained_scene = None;
         refresh_scene(&mut recording);
         assert!(shown_text::private_input_shown(&recording));
+        let recording_tree = decode_tree_from_reset(&visible_payload(&recording));
         assert_eq!(
-            recording.appearance.gpu_scene.effect.is_none(),
+            screen_shaders(&recording_tree).is_empty(),
             repository,
             "repository={repository}"
         );
@@ -1619,7 +1658,7 @@ fn engine_evaluated_motion_tracks_respect_reduce_motion_and_idle_silence() {
         all_tracks
             .iter()
             .any(|t| matches!(t, AnimationTrack::Spring { .. })),
-        "retained scene must emit SpringSpec tracks for hover/reticle/wobble motion"
+        "retained scene must emit SpringSpec tracks for hover/reticle motion"
     );
     assert!(
         all_tracks.iter().any(|t| matches!(
@@ -2057,7 +2096,7 @@ fn solids_and_rasters_paint_in_their_shared_order_and_a_raster_splits_a_run() {
         },
     };
     assert_eq!(
-        chrome_paint_order(&pair, &[test_raster("between", 1, 2, 0)], &[rim]),
+        chrome_paint_order(&pair, &[test_raster("between", 1, 2, 0)], &[rim], &[]),
         vec![
             PaintedChrome::Solid(solid_bounds(&back)),
             PaintedChrome::Plate(seeddesk_scene::RectF::new(1., 2., 8., 9.)),
@@ -2068,7 +2107,7 @@ fn solids_and_rasters_paint_in_their_shared_order_and_a_raster_splits_a_run() {
     );
     // A raster in front of both or behind both leaves them one run.
     for slot in [0, 2] {
-        let order = chrome_paint_order(&pair, &[test_raster("edge", slot, 2, 0)], &[]);
+        let order = chrome_paint_order(&pair, &[test_raster("edge", slot, 2, 0)], &[], &[]);
         assert_eq!(order.len(), 2, "slot {slot}: {order:?}");
     }
 
@@ -2099,7 +2138,7 @@ fn solids_and_rasters_paint_in_their_shared_order_and_a_raster_splits_a_run() {
         solid(0),
         raster("a"),
     ];
-    assert_eq!(chrome_paint_order(&solids, &rasters, &[]), expected);
+    assert_eq!(chrome_paint_order(&solids, &rasters, &[], &[]), expected);
 
     let mut state = base_desktop_state();
     refresh_scene(&mut state);
@@ -2302,7 +2341,7 @@ fn particle_emitters_stand_in_the_layer_group_their_particle_layer_names() {
     // Private-input marks draw nothing and come first, followed by painter's order (empty groups
     // omitted): desktop particles behind windows (15), window particles behind shell art (16), and
     // front particles behind foreground, flair, and screen effect (12).
-    let painter = [17, 2, 3, 15, 4, 6, 16, 5, 7, 8, 9, 10, 12, 14, 11, 13].map(NodeId);
+    let painter = [17, 2, 3, 15, 4, 6, 16, 5, 7, 8, 9, 10, 12, 14, 11, 13, 18].map(NodeId);
     let rank = |id: &NodeId| {
         painter
             .iter()
@@ -2470,16 +2509,12 @@ fn bundle_ids_match_the_renderer_loader_golden_values() {
         bundle_shader_id("borealis", "glow")
     );
 
-    // A built-in effect's id never carries a flag bit of its name's hash:
-    // scanlines' FNV-1a hash has bit 63 set, which drew it frozen.
+    // A built-in effect's id never carries reserved flag bits from its name's hash.
     let raw = fnv1a_64(b"seeddesk:screen/scanlines");
     assert_eq!(raw, 0xaaa1_7a08_8cc6_1472);
-    let moving = material_shader_id("seeddesk:screen/scanlines");
-    assert_eq!(moving.0, raw & !(STILL_BIT | GROUND_BIT));
-    assert_eq!(moving.0 & (STILL_BIT | GROUND_BIT), 0);
-    let still = still_material_shader_id("seeddesk:screen/scanlines");
-    assert_eq!(still.0, moving.0 | STILL_BIT);
-    // Starfield's hash has bit 62 set, which drew its ground alone.
+    let masked = material_shader_id("seeddesk:screen/scanlines");
+    assert_eq!(masked.0, raw & !(STILL_BIT | GROUND_BIT));
+    assert_eq!(masked.0 & (STILL_BIT | GROUND_BIT), 0);
     assert_eq!(
         material_shader_id("seeddesk:background/starfield").0 & GROUND_BIT,
         0
@@ -2513,13 +2548,20 @@ fn paper_bundle_draws_its_fiber_surface_and_seal_emblem_and_stays_idle() {
     let mut state = idle_desktop_state();
     let (tree, _) = fresh_visible(&mut state);
     let desktop = layer_children(&tree, GROUP_LIVING_BACKGROUND);
-    assert_eq!(
-        bundle_material_ids(&desktop),
-        vec![bundle_shader_id("paper", "paper-rag-fiber")]
+    let desk_light_id = bundle_shader_id("paper", "paper-desk-light");
+    let fiber_id = bundle_shader_id("paper", "paper-rag-fiber");
+    assert_eq!(bundle_material_ids(&desktop), vec![desk_light_id, fiber_id]);
+    let desk_light = desktop
+        .iter()
+        .find(|node| matches!(node.kind, NodeKind::MaterialPass { shader_id, .. } if shader_id == desk_light_id))
+        .unwrap();
+    assert!(
+        desk_light.animations.is_empty(),
+        "paper's desk light stays idle when dry"
     );
     let fiber = desktop
         .iter()
-        .find(|node| is_bundle_material(node))
+        .find(|node| matches!(node.kind, NodeKind::MaterialPass { shader_id, .. } if shader_id == fiber_id))
         .unwrap();
     match &fiber.kind {
         NodeKind::MaterialPass {
@@ -2636,9 +2678,10 @@ fn scifi_bundle_draws_grid_trail_reticle_plinth_and_masked_scanlines() {
     let mut state = idle_desktop_state();
     let (tree, active) = fresh_visible(&mut state);
     let desktop = layer_children(&tree, GROUP_LIVING_BACKGROUND);
+    let starfield = bundle_shader_id("sci-fi", "scifi-starfield");
     let grid = bundle_shader_id("sci-fi", "scifi-holo-grid");
     let trail = bundle_shader_id("sci-fi", "scifi-phosphor-trail");
-    assert_eq!(bundle_material_ids(&desktop), vec![grid, trail]);
+    assert_eq!(bundle_material_ids(&desktop), vec![starfield, grid, trail]);
     for node in desktop.iter().filter(|node| is_bundle_material(node)) {
         let NodeKind::MaterialPass {
             shader_id,
@@ -2651,9 +2694,15 @@ fn scifi_bundle_draws_grid_trail_reticle_plinth_and_masked_scanlines() {
         };
         assert!(
             has_live_source(node, LiveSource::TimeSeconds),
-            "sci-fi's grid sweeps and its trail decays"
+            "sci-fi's starfield, grid, and trail animate with the clock"
         );
-        if *shader_id == trail {
+        if *shader_id == starfield {
+            assert!(
+                inputs.is_empty(),
+                "living background writes the desktop ground"
+            );
+            assert_eq!(*ping_pong_id, None);
+        } else if *shader_id == trail {
             assert_eq!(
                 inputs,
                 &vec![seeddesk_scene::MaterialInput::PingPong(1)],
@@ -2690,33 +2739,29 @@ fn scifi_bundle_draws_grid_trail_reticle_plinth_and_masked_scanlines() {
     assert!(active, "sci-fi's grid keeps the desktop drawing");
     assert!(keeps_drawing(&tree, false));
 
-    let scanlines = material_shader_id("seeddesk:screen/scanlines");
+    let scanlines = bundle_shader_id("sci-fi", "scifi-scanlines");
     assert_eq!(screen_shaders(&tree), vec![scanlines]);
-    assert_eq!(scanlines.0 & (STILL_BIT | GROUND_BIT), 0);
+    let screen_nodes = layer_children(&tree, GROUP_SCREEN_EFFECT);
+    assert_eq!(screen_nodes.len(), 1);
+    assert!(
+        screen_nodes[0].animations.is_empty(),
+        "sci-fi's pure-overlay scanlines need no clock animation"
+    );
 
     state.power.on_battery = Some(true);
     let (still_tree, _) = fresh_visible(&mut state);
-    let still = screen_shaders(&still_tree);
-    assert_eq!(
-        still,
-        vec![still_material_shader_id("seeddesk:screen/scanlines")]
-    );
-    assert_eq!(still[0].0 & STILL_BIT, STILL_BIT);
-    assert_eq!(still[0].0 & GROUND_BIT, 0);
+    assert_eq!(screen_shaders(&still_tree), vec![scanlines]);
 }
 
-/// Moving living backgrounds pass all 16 broker parameters (time-of-day and rain in the last two
-/// slots). The keep-drawing binding holds its slot still so the renderer's clock never overwrites
-/// rain.
+/// Moving bundle living backgrounds pass live desktop RGB, time-of-day, and rain in
+/// `uniforms[11..16]`, and the keep-drawing binding holds slot 15 constant so the
+/// renderer's clock never overwrites rain.
 #[test]
 fn a_moving_living_background_keeps_its_day_and_rain_parameters() {
     let _guard = adopt_shipped("conversation-pit", |_| {});
     let mut state = idle_desktop_state();
     let (tree, _) = fresh_visible(&mut state);
-    let sent = living_background::active_material(&state)
-        .expect("conversation pit lays its moving lava background");
-    assert!(sent.animated);
-    let lava = material_shader_id("seeddesk:background/lava");
+    let lava = bundle_shader_id("conversation-pit", "pit-lava");
     let mut multiple = idle_desktop_state();
     let rect = |x, y, width, height| Rect {
         x,
@@ -2750,13 +2795,16 @@ fn a_moving_living_background_keeps_its_day_and_rain_parameters() {
             screen.height as f32
         )));
     }
-    let program = living_background::chosen(&state).unwrap();
-    let time = std::time::Duration::from_secs(86_463);
-    let stamp = program.step_at(time) * u64::from(program.step_millis) * 1_000_000;
-    assert_eq!(
-        program.shown_seconds(time),
-        seeddesk_scene::shader_clock_seconds(stamp)
-    );
+    let expected_day = super::backgrounds::day_of(generation_state(&state).clock);
+    let expected_uniforms = named("conversation-pit")
+        .unwrap()
+        .bundle
+        .unwrap()
+        .materials
+        .into_iter()
+        .find(|m| m.id == "pit-lava")
+        .unwrap()
+        .uniforms;
     let pass = tree
         .nodes()
         .values()
@@ -2768,9 +2816,20 @@ fn a_moving_living_background_keeps_its_day_and_rain_parameters() {
         unreachable!()
     };
     assert_eq!(
-        uniforms, &sent.uniforms,
-        "every parameter as the broker sent it"
+        uniforms, &expected_uniforms,
+        "author uniforms stay 100% untouched (base_color/env travel outside params)"
     );
+    let env_node = tree
+        .node(GROUP_MATERIAL_ENV)
+        .expect("hidden material env node");
+    assert!(!env_node.visible);
+    let NodeKind::Group { transform, .. } = &env_node.kind else {
+        unreachable!()
+    };
+    let [day, rain, still] = transform.transform_point(0.0, 0.0, 0.0);
+    assert!((day - expected_day).abs() < 1e-6);
+    assert_eq!(rain, 0.0);
+    assert_eq!(still, 0.0);
     // Evaluated at any time, after days of uptime too, the pass draws with
     // those parameters, and the scene keeps drawing.
     for present_time_ns in [60_000_000_000, 6 * 86_400 * 1_000_000_000 + 1_234_567] {
@@ -2791,7 +2850,7 @@ fn a_moving_living_background_keeps_its_day_and_rain_parameters() {
                 _ => None,
             })
             .expect("the lava pass is drawn");
-        assert_eq!(drawn, sent.uniforms, "at {present_time_ns} ns");
+        assert_eq!(drawn, expected_uniforms, "at {present_time_ns} ns");
     }
     assert!(keeps_drawing(&tree, false));
 }
@@ -2802,17 +2861,17 @@ fn conversation_pit_bundle_draws_weave_arch_and_plinth_and_stays_idle() {
     let mut state = idle_desktop_state();
     let (tree, _) = fresh_visible(&mut state);
     let desktop = layer_children(&tree, GROUP_LIVING_BACKGROUND);
-    assert_eq!(
-        bundle_material_ids(&desktop),
-        vec![bundle_shader_id("conversation-pit", "pit-warm-weave")]
-    );
+    let lava = bundle_shader_id("conversation-pit", "pit-lava");
+    let weave_id = bundle_shader_id("conversation-pit", "pit-warm-weave");
+    assert_eq!(bundle_material_ids(&desktop), vec![lava, weave_id]);
     let weave = desktop
         .iter()
-        .find(|node| is_bundle_material(node))
+        .find(|node| matches!(node.kind, NodeKind::MaterialPass { shader_id, .. } if shader_id == weave_id))
         .unwrap();
     if let NodeKind::MaterialPass { uniforms, .. } = weave.kind {
         assert_eq!(uniforms[12..], [0.93, 0.87, 0.78, 1.0]);
     }
+    assert!(weave.animations.is_empty(), "pit's weave stays still");
     let arch = bundle_resource_id("conversation-pit", "pit-arch");
     assert!(desktop.iter().any(|node| matches!(
         node.kind,
@@ -2829,13 +2888,6 @@ fn conversation_pit_bundle_draws_weave_arch_and_plinth_and_stays_idle() {
             "the pit's plinth is lit by a fixed lamp alone"
         );
     }
-    assert!(bundle_nodes(&tree)
-        .iter()
-        .all(|node| node.animations.is_empty()));
-    // The bundle adds no motion: the only pass that keeps the desktop
-    // drawing is the theme's own moving lava background, which it lays
-    // whether or not it brings a bundle.
-    let lava = material_shader_id("seeddesk:background/lava");
     let endless: Vec<_> = tree
         .nodes()
         .values()
@@ -2850,23 +2902,26 @@ fn conversation_pit_bundle_draws_weave_arch_and_plinth_and_stays_idle() {
 
 #[test]
 fn bundle_desktop_layer_reaches_capture_and_never_high_contrast_effects_off_or_lock() {
-    for (name, surface_material, ping_pong_material, has_plinth) in [
-        ("paper", "paper-rag-fiber", None, false),
+    for (name, living_bg, surface_material, ping_pong_material, has_plinth) in [
+        ("paper", "paper-desk-light", "paper-rag-fiber", None, false),
         (
             "sci-fi",
+            "scifi-starfield",
             "scifi-holo-grid",
             Some("scifi-phosphor-trail"),
             true,
         ),
-        ("conversation-pit", "pit-warm-weave", None, true),
+        ("conversation-pit", "pit-lava", "pit-warm-weave", None, true),
         (
             "kintsugi",
+            "kintsugi-veins",
             "kintsugi-lacquer-gold",
             Some("kintsugi-gold-ripple"),
             true,
         ),
         (
             "vitrail",
+            "vitrail-stained-glass",
             "vitrail-leaded-prism",
             Some("vitrail-caustic-trail"),
             true,
@@ -2917,6 +2972,10 @@ fn bundle_desktop_layer_reaches_capture_and_never_high_contrast_effects_off_or_l
                 "{name} decorates the ordinary visible desktop"
             );
             assert!(
+                cap_materials.contains(&bundle_shader_id(name, living_bg)),
+                "{name} capture includes living background material {living_bg}"
+            );
+            assert!(
                 cap_materials.contains(&bundle_shader_id(name, surface_material)),
                 "{name} capture includes desktop surface material {surface_material}"
             );
@@ -2944,6 +3003,32 @@ fn bundle_desktop_layer_reaches_capture_and_never_high_contrast_effects_off_or_l
             assert!(
                 layer_children(&capture, GROUP_SCREEN_EFFECT).is_empty(),
                 "{name} capture omits ScreenPost"
+            );
+
+            // Captures share the renderer's `screen_post_still` state with live
+            // frames, so on battery both scenes must carry the exact same
+            // `GROUP_MATERIAL_ENV` translation (`still == 1.0`) without flipping
+            // and invalidating live displays.
+            state.power.on_battery = Some(true);
+            fresh_emit(&mut state);
+            let visible_batt = decode_tree_from_reset(&visible_payload(&state));
+            let capture_batt = decode_tree_from_reset(&capture_payload(&state));
+            let env_translation = |tree: &SceneTree| {
+                let NodeKind::Group { transform, .. } = &tree
+                    .node(GROUP_MATERIAL_ENV)
+                    .expect("material env node")
+                    .kind
+                else {
+                    panic!("material env node must be a group");
+                };
+                transform.transform_point(0.0, 0.0, 0.0)
+            };
+            let vis_env = env_translation(&visible_batt);
+            let cap_env = env_translation(&capture_batt);
+            assert_eq!(vis_env[2], 1.0, "{name} visible marks still on battery");
+            assert_eq!(
+                cap_env, vis_env,
+                "{name} capture matches visible material env on battery"
             );
 
             lock_desktop(&mut state);
@@ -2979,8 +3064,16 @@ fn adopt_with_screen_post(name: &str, background: visual::Background) -> Appeara
             wgsl_path: "materials/test-post.wgsl".into(),
             sha256: "0".repeat(64),
             ping_pong_id: None,
+            ping_pong_format: None,
+            ping_pong_scale: None,
+            read_ping_pong_id: None,
             quality_cost: 1,
             kept_under_reduce_motion: true,
+            uniforms: [0.0; 16],
+            uses_clock: false,
+            uses_pointer: false,
+            uses_rain: false,
+            reads_screen: false,
         });
     adopt_with_effects(theme, |snapshot| {
         snapshot.preferences.apply_to_all(background);
@@ -3022,7 +3115,7 @@ fn a_chosen_background_hides_the_bundles_desktop_layer_but_keeps_its_screen_post
         {
             let _guard = adopt_with_screen_post(name, visual::Background::BuiltIn);
             let mut state = idle_desktop_state();
-            assert!(super::living_background::shows_built_in(&state));
+            assert!(super::backgrounds::shows_built_in(&state));
             let (tree, _) = fresh_visible(&mut state);
             let desktop = layer_children(&tree, GROUP_LIVING_BACKGROUND);
             assert!(!bundle_material_ids(&desktop).is_empty(), "{name} built in");
@@ -3040,7 +3133,7 @@ fn a_chosen_background_hides_the_bundles_desktop_layer_but_keeps_its_screen_post
         for (described, chosen) in [("colour", solid.clone()), ("picture", picture.clone())] {
             let _guard = adopt_with_screen_post(name, chosen);
             let mut state = idle_desktop_state();
-            assert!(!super::living_background::shows_built_in(&state));
+            assert!(!super::backgrounds::shows_built_in(&state));
             let (tree, _) = fresh_visible(&mut state);
             let desktop = layer_children(&tree, GROUP_LIVING_BACKGROUND);
             assert!(
@@ -3065,9 +3158,9 @@ fn a_chosen_background_hides_the_bundles_desktop_layer_but_keeps_its_screen_post
             .insert("card0-DP-2".into(), solid.clone());
         visual::adopt(snapshot);
         reset_session();
-        assert!(super::living_background::shows_built_in(&state));
-        assert!(super::living_background::output_shows_built_in(&state, 0));
-        assert!(!super::living_background::output_shows_built_in(&state, 1));
+        assert!(super::backgrounds::shows_built_in(&state));
+        assert!(super::backgrounds::output_shows_built_in(&state, 0));
+        assert!(!super::backgrounds::output_shows_built_in(&state, 1));
         let (tree, _) = fresh_visible(&mut state);
         let desktop = layer_children(&tree, GROUP_LIVING_BACKGROUND);
         assert!(!bundle_material_ids(&desktop).is_empty(), "{name} mixed");
@@ -3079,12 +3172,58 @@ fn a_chosen_background_hides_the_bundles_desktop_layer_but_keeps_its_screen_post
 
 #[test]
 fn reduce_motion_keeps_still_surfaces_drops_moving_bundle_materials_and_goes_idle() {
-    for (name, kept) in [
-        ("paper", vec![bundle_shader_id("paper", "paper-rag-fiber")]),
-        ("sci-fi", vec![]),
+    for (name, kept, has_emblem) in [
+        (
+            "afterglow",
+            vec![bundle_shader_id("afterglow", "afterglow-lagoon")],
+            false,
+        ),
+        (
+            "concertina",
+            vec![bundle_shader_id("concertina", "concertina-lagoon")],
+            false,
+        ),
+        (
+            "paper",
+            vec![
+                bundle_shader_id("paper", "paper-desk-light"),
+                bundle_shader_id("paper", "paper-rag-fiber"),
+            ],
+            true,
+        ),
+        (
+            "sci-fi",
+            vec![
+                bundle_shader_id("sci-fi", "scifi-starfield"),
+                bundle_shader_id("sci-fi", "scifi-scanlines"),
+            ],
+            true,
+        ),
         (
             "conversation-pit",
-            vec![bundle_shader_id("conversation-pit", "pit-warm-weave")],
+            vec![
+                bundle_shader_id("conversation-pit", "pit-lava"),
+                bundle_shader_id("conversation-pit", "pit-warm-weave"),
+            ],
+            true,
+        ),
+        (
+            "kintsugi",
+            vec![
+                bundle_shader_id("kintsugi", "kintsugi-veins"),
+                bundle_shader_id("kintsugi", "kintsugi-lacquer-gold"),
+                bundle_shader_id("kintsugi", "kintsugi-vignette"),
+            ],
+            true,
+        ),
+        (
+            "vitrail",
+            vec![
+                bundle_shader_id("vitrail", "vitrail-stained-glass"),
+                bundle_shader_id("vitrail", "vitrail-leaded-prism"),
+                bundle_shader_id("vitrail", "vitrail-cathedral"),
+            ],
+            true,
         ),
     ] {
         let _guard = adopt_shipped(name, |snapshot| {
@@ -3093,7 +3232,11 @@ fn reduce_motion_keeps_still_surfaces_drops_moving_bundle_materials_and_goes_idl
         let mut state = idle_desktop_state();
         let (tree, active) = fresh_visible(&mut state);
         let nodes = bundle_nodes(&tree);
-        assert_eq!(bundle_material_ids(&nodes), kept, "{name}");
+        let mut got = bundle_material_ids(&nodes);
+        got.sort_unstable();
+        let mut expected = kept;
+        expected.sort_unstable();
+        assert_eq!(got, expected, "{name}");
         assert!(
             nodes.iter().all(|node| node.animations.is_empty()),
             "{name}: nothing of the bundle moves under Reduce motion"
@@ -3105,15 +3248,549 @@ fn reduce_motion_keeps_still_surfaces_drops_moving_bundle_materials_and_goes_idl
                     .all(|light| matches!(light, seeddesk_scene::LightSource::Directional { .. })));
             }
         }
-        assert!(
-            count_kind(&nodes, is_image) > 0,
-            "{name} keeps its still emblem"
-        );
+        if has_emblem {
+            assert!(
+                count_kind(&nodes, is_image) > 0,
+                "{name} keeps its still emblem"
+            );
+        }
         assert!(!active, "{name} is idle under Reduce motion");
         assert!(!keeps_drawing(&tree, true));
         let hint = state.appearance.gpu_scene.theme_hint.clone().unwrap();
         assert_eq!(hint.reference, name);
         assert!(hint.reduce_motion);
+    }
+}
+
+/// A material declaring the simulation it reads gets it as `input0` before whatever its role
+/// reads of its own, under any theme name; materials declaring none read as before.
+#[test]
+fn a_bundle_pass_reads_the_simulation_its_material_declares_first() {
+    use seeddesk_scene::MaterialInput;
+    use seeddesk_ui::appearance::theme::{BundleMaterialRole, Theme, SHIPPED};
+
+    let theme = SHIPPED
+        .iter()
+        .filter_map(|shipped| Theme::parse(shipped.file).ok())
+        .find(|theme| {
+            theme.bundle.as_ref().is_some_and(|bundle| {
+                let has = |role| bundle.materials.iter().any(|m| m.role == role);
+                has(BundleMaterialRole::PingPongSim)
+                    && has(BundleMaterialRole::LivingBackground)
+                    && has(BundleMaterialRole::SurfaceMaterial)
+            })
+        })
+        .expect("a shipped theme simulates, and draws a background and a surface");
+    for name in ["sim-reader-probe", "sim-reader-probe-renamed"] {
+        let mut theme = theme.clone();
+        theme.name = name.to_owned();
+        let bundle = theme.bundle.as_mut().unwrap();
+        let sim = bundle
+            .materials
+            .iter()
+            .find(|m| m.role == BundleMaterialRole::PingPongSim)
+            .and_then(|m| m.ping_pong_id)
+            .unwrap();
+        let mut readers = Vec::new();
+        for role in [
+            BundleMaterialRole::LivingBackground,
+            BundleMaterialRole::SurfaceMaterial,
+        ] {
+            let material = bundle
+                .materials
+                .iter_mut()
+                .find(|m| m.role == role)
+                .unwrap();
+            material.read_ping_pong_id = Some(sim);
+            readers.push((bundle_shader_id(name, &material.id), role));
+        }
+        assert_eq!(bundle.validate(), Ok(()));
+        let _guard = adopt_with_effects(theme, |_| {});
+        let mut state = idle_desktop_state();
+        let (tree, _) = fresh_visible(&mut state);
+        let desktop = layer_children(&tree, GROUP_LIVING_BACKGROUND);
+        for (shader, role) in readers {
+            let inputs: Vec<_> = desktop
+                .iter()
+                .filter_map(|node| match &node.kind {
+                    NodeKind::MaterialPass {
+                        shader_id,
+                        inputs,
+                        ping_pong_id,
+                        ..
+                    } if *shader_id == shader => {
+                        assert_eq!(*ping_pong_id, None, "{name} {role:?} steps nothing");
+                        Some(inputs.clone())
+                    }
+                    _ => None,
+                })
+                .collect();
+            let want = match role {
+                BundleMaterialRole::SurfaceMaterial => {
+                    vec![MaterialInput::PingPong(sim), MaterialInput::Backdrop]
+                }
+                _ => vec![MaterialInput::PingPong(sim)],
+            };
+            assert!(!inputs.is_empty(), "{name} draws its {role:?}");
+            assert!(
+                inputs.iter().all(|i| *i == want),
+                "{name} {role:?}: {inputs:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_renamed_bundled_theme_emits_identical_materials_motion_and_corner_accents() {
+    use seeddesk_ui::appearance::theme::{Theme, SHIPPED};
+
+    let renamed_name = "arch-renamed-bundle";
+    let mut checked = 0usize;
+    for shipped in SHIPPED {
+        let original = Theme::parse(shipped.file).expect("shipped theme parses");
+        let Some(bundle) = &original.bundle else {
+            continue;
+        };
+        checked += 1;
+
+        let (orig_tree, orig_active) = {
+            let _guard = adopt_with_effects(original.clone(), |_| {});
+            let mut state = idle_desktop_state();
+            fresh_visible(&mut state)
+        };
+        let mut renamed = original.clone();
+        renamed.name = renamed_name.to_owned();
+        let (ren_tree, ren_active) = {
+            let _guard = adopt_with_effects(renamed, |_| {});
+            let mut state = idle_desktop_state();
+            fresh_visible(&mut state)
+        };
+        assert_eq!(orig_active, ren_active, "{} active flag", shipped.name);
+        assert_eq!(
+            keeps_drawing(&orig_tree, false),
+            keeps_drawing(&ren_tree, false),
+            "{} keeps_drawing",
+            shipped.name
+        );
+
+        let orig_desktop = layer_children(&orig_tree, GROUP_LIVING_BACKGROUND);
+        let ren_desktop = layer_children(&ren_tree, GROUP_LIVING_BACKGROUND);
+
+        let orig_mats: Vec<_> = orig_desktop
+            .iter()
+            .filter(|n| is_bundle_material(n))
+            .collect();
+        let ren_mats: Vec<_> = ren_desktop
+            .iter()
+            .filter(|n| is_bundle_material(n))
+            .collect();
+        assert_eq!(
+            orig_mats.len(),
+            ren_mats.len(),
+            "{} materials",
+            shipped.name
+        );
+        for (a, b) in orig_mats.iter().zip(&ren_mats) {
+            match (&a.kind, &b.kind) {
+                (
+                    NodeKind::MaterialPass {
+                        bounds: ab,
+                        uniforms: au,
+                        inputs: ai,
+                        ping_pong_id: ap,
+                        quality_cost: aq,
+                        ..
+                    },
+                    NodeKind::MaterialPass {
+                        bounds: bb,
+                        uniforms: bu,
+                        inputs: bi,
+                        ping_pong_id: bp,
+                        quality_cost: bq,
+                        ..
+                    },
+                ) => {
+                    assert_eq!(ab, bb, "{} material bounds", shipped.name);
+                    assert_eq!(au, bu, "{} material uniforms", shipped.name);
+                    assert_eq!(ai, bi, "{} material inputs", shipped.name);
+                    assert_eq!(ap, bp, "{} material ping_pong_id", shipped.name);
+                    assert_eq!(aq, bq, "{} material quality_cost", shipped.name);
+                }
+                _ => unreachable!(),
+            }
+            assert_eq!(
+                a.animations, b.animations,
+                "{} material motion",
+                shipped.name
+            );
+        }
+
+        // Corner accent plinth meshes match exactly.
+        let orig_meshes: Vec<_> = orig_desktop
+            .iter()
+            .filter(|n| is_mesh(&n.kind))
+            .map(|n| (&n.kind, &n.animations))
+            .collect();
+        let ren_meshes: Vec<_> = ren_desktop
+            .iter()
+            .filter(|n| is_mesh(&n.kind))
+            .map(|n| (&n.kind, &n.animations))
+            .collect();
+        assert_eq!(orig_meshes, ren_meshes, "{} plinth meshes", shipped.name);
+
+        // Corner accent vector frames match exactly.
+        let orig_vectors: Vec<_> = orig_desktop
+            .iter()
+            .filter(|n| is_vector(&n.kind))
+            .map(|n| (&n.kind, &n.animations))
+            .collect();
+        let ren_vectors: Vec<_> = ren_desktop
+            .iter()
+            .filter(|n| is_vector(&n.kind))
+            .map(|n| (&n.kind, &n.animations))
+            .collect();
+        assert_eq!(orig_vectors, ren_vectors, "{} accent frames", shipped.name);
+
+        // Corner accent images match bounds/tint/sampling with expected renamed resource_id.
+        let orig_images: Vec<_> = orig_desktop
+            .iter()
+            .filter_map(|n| match n.kind {
+                NodeKind::Image {
+                    bounds,
+                    source_rect,
+                    tint,
+                    sampling,
+                    ..
+                } => Some((bounds, source_rect, tint, sampling)),
+                _ => None,
+            })
+            .collect();
+        let ren_images: Vec<_> = ren_desktop
+            .iter()
+            .filter_map(|n| match n.kind {
+                NodeKind::Image {
+                    bounds,
+                    source_rect,
+                    resource_id,
+                    tint,
+                    sampling,
+                } => Some((bounds, source_rect, resource_id, tint, sampling)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            orig_images.len(),
+            ren_images.len(),
+            "{} emblem images",
+            shipped.name
+        );
+        if let Some(accent) = &bundle.accent {
+            let emblem_id = accent.emblem_asset.as_deref().or_else(|| {
+                bundle
+                    .assets
+                    .iter()
+                    .find(|a| a.kind == seeddesk_ui::appearance::theme::BundleAssetKind::Svg)
+                    .map(|a| a.id.as_str())
+            });
+            for ((ob, os, ot, osa), (rb, rs, rid, rt, rsa)) in orig_images.iter().zip(&ren_images) {
+                assert_eq!(
+                    (ob, os, ot, osa),
+                    (rb, rs, rt, rsa),
+                    "{} emblem",
+                    shipped.name
+                );
+                if let Some(emblem_id) = emblem_id {
+                    assert_eq!(
+                        *rid,
+                        bundle_resource_id(renamed_name, emblem_id),
+                        "{} renamed emblem resource_id",
+                        shipped.name
+                    );
+                }
+            }
+        }
+    }
+    assert!(checked > 0, "at least one bundled shipped theme checked");
+}
+
+#[test]
+fn shipped_bundle_accents_emit_exact_declared_geometry_colors_and_lights() {
+    use seeddesk_scene::{
+        ColorRgba, LightSource, RectF, StrokeCap, StrokeJoin, VectorPathCommand, VectorStroke,
+    };
+    use seeddesk_ui::appearance::theme::{
+        EMBLEM_INSET_SHARE, EMBLEM_LEAST_INSET, EMBLEM_PLINTH_SHARE, EMBLEM_SHARE, EMBLEM_SIDES,
+    };
+
+    let expected_emblem_rect = |output: Rect| {
+        let w = output.width as f32;
+        let h = output.height as f32;
+        let side = (w.min(h) * EMBLEM_SHARE).clamp(EMBLEM_SIDES[0], EMBLEM_SIDES[1]);
+        let inset = (side * EMBLEM_INSET_SHARE).max(EMBLEM_LEAST_INSET);
+        RectF::new(
+            output.x as f32 + w - inset - side,
+            output.y as f32 + h - inset - side,
+            side,
+            side,
+        )
+    };
+    let expected_frame_rect = |emblem: RectF| {
+        let margin = emblem.width * 0.12;
+        RectF::new(
+            emblem.x - margin,
+            emblem.y - margin,
+            emblem.width + margin * 2.0,
+            emblem.height + margin * 2.0,
+        )
+    };
+    let expected_plinth_rect = |emblem: RectF| {
+        let pad = emblem.width * EMBLEM_PLINTH_SHARE;
+        RectF::new(
+            emblem.x - pad,
+            emblem.y - pad,
+            emblem.width + pad * 2.0,
+            emblem.height + pad * 2.0,
+        )
+    };
+
+    // Paper: rectangular rule frame (#2b211738, width 1.5), paper-seal emblem (0.14), no plinth.
+    {
+        let _guard = adopt_shipped("paper", |_| {});
+        let mut state = idle_desktop_state();
+        let output = state.outputs[0];
+        let emblem = expected_emblem_rect(output);
+        let frame = expected_frame_rect(emblem);
+        let (first_tree, _) = fresh_visible(&mut state);
+        // Second full emission exercises the cached accent frame path fast path.
+        let (second_tree, _) = fresh_visible(&mut state);
+        for tree in [&first_tree, &second_tree] {
+            let desktop = layer_children(tree, GROUP_LIVING_BACKGROUND);
+            assert_eq!(count_kind(&desktop, is_mesh), 0, "paper emits no plinth");
+            let images: Vec<_> = desktop
+                .iter()
+                .filter_map(|n| match n.kind {
+                    NodeKind::Image {
+                        bounds,
+                        resource_id,
+                        tint,
+                        ..
+                    } => Some((bounds, resource_id, tint)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                images,
+                vec![(
+                    emblem,
+                    bundle_resource_id("paper", "paper-seal"),
+                    ColorRgba([1.0, 1.0, 1.0, 0.14]),
+                )]
+            );
+            let vectors: Vec<_> = desktop
+                .iter()
+                .filter_map(|n| match &n.kind {
+                    NodeKind::VectorPath {
+                        bounds,
+                        commands,
+                        fill,
+                        stroke,
+                        ..
+                    } => Some((*bounds, commands.clone(), *fill, *stroke)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(vectors.len(), 1);
+            let (bounds, commands, fill, stroke) = &vectors[0];
+            assert_eq!(*bounds, frame);
+            assert_eq!(*fill, None);
+            assert_eq!(
+                *stroke,
+                Some(VectorStroke {
+                    color: ColorRgba([43.0 / 255.0, 33.0 / 255.0, 23.0 / 255.0, 56.0 / 255.0]),
+                    width: 1.5,
+                    cap: StrokeCap::Round,
+                    join: StrokeJoin::Round,
+                    miter_limit: 4.0,
+                })
+            );
+            assert_eq!(
+                *commands,
+                vec![
+                    VectorPathCommand::MoveTo {
+                        x: frame.x,
+                        y: frame.y,
+                    },
+                    VectorPathCommand::LineTo {
+                        x: frame.x + frame.width,
+                        y: frame.y,
+                    },
+                    VectorPathCommand::LineTo {
+                        x: frame.x + frame.width,
+                        y: frame.y + frame.height,
+                    },
+                    VectorPathCommand::LineTo {
+                        x: frame.x,
+                        y: frame.y + frame.height,
+                    },
+                    VectorPathCommand::Close,
+                ]
+            );
+        }
+    }
+
+    // Vitrail: Gothic lancet arch (#69a6ff70, width 1.5), vitrail-rosette emblem (0.14),
+    // bevelled plinth (#24387a5c, roughness 0.7) with pointer light (#80e8ff) that drops
+    // under Reduce motion.
+    for reduced_motion in [false, true] {
+        let _guard = adopt_shipped("vitrail", |snapshot| {
+            snapshot.preferences.reduced_motion = reduced_motion;
+        });
+        let mut state = idle_desktop_state();
+        let output = state.outputs[0];
+        let emblem = expected_emblem_rect(output);
+        let frame = expected_frame_rect(emblem);
+        let plinth = expected_plinth_rect(emblem);
+        let sx = |u: f32| frame.x + frame.width * (u / 100.0);
+        let sy = |v: f32| frame.y + frame.height * (v / 100.0);
+        let (tree, _) = fresh_visible(&mut state);
+        let desktop = layer_children(&tree, GROUP_LIVING_BACKGROUND);
+
+        let images: Vec<_> = desktop
+            .iter()
+            .filter_map(|n| match n.kind {
+                NodeKind::Image {
+                    bounds,
+                    resource_id,
+                    tint,
+                    ..
+                } => Some((bounds, resource_id, tint)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            images,
+            vec![(
+                emblem,
+                bundle_resource_id("vitrail", "vitrail-rosette"),
+                ColorRgba([1.0, 1.0, 1.0, 0.14]),
+            )]
+        );
+
+        let vectors: Vec<_> = desktop
+            .iter()
+            .filter_map(|n| match &n.kind {
+                NodeKind::VectorPath {
+                    bounds,
+                    commands,
+                    fill,
+                    stroke,
+                    ..
+                } => Some((*bounds, commands.clone(), *fill, *stroke)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(vectors.len(), 1);
+        let (bounds, commands, fill, stroke) = &vectors[0];
+        assert_eq!(*bounds, frame);
+        assert_eq!(*fill, None);
+        assert_eq!(
+            *stroke,
+            Some(VectorStroke {
+                color: ColorRgba([105.0 / 255.0, 166.0 / 255.0, 1.0, 112.0 / 255.0]),
+                width: 1.5,
+                cap: StrokeCap::Round,
+                join: StrokeJoin::Round,
+                miter_limit: 4.0,
+            })
+        );
+        assert_eq!(
+            *commands,
+            vec![
+                VectorPathCommand::MoveTo {
+                    x: sx(0.0),
+                    y: sy(100.0),
+                },
+                VectorPathCommand::LineTo {
+                    x: sx(0.0),
+                    y: sy(46.0),
+                },
+                VectorPathCommand::CubicTo {
+                    x1: sx(0.0),
+                    y1: sy(20.0),
+                    x2: sx(34.0),
+                    y2: sy(6.0),
+                    x: sx(50.0),
+                    y: sy(0.0),
+                },
+                VectorPathCommand::CubicTo {
+                    x1: sx(66.0),
+                    y1: sy(6.0),
+                    x2: sx(100.0),
+                    y2: sy(20.0),
+                    x: sx(100.0),
+                    y: sy(46.0),
+                },
+                VectorPathCommand::LineTo {
+                    x: sx(100.0),
+                    y: sy(100.0),
+                },
+            ]
+        );
+
+        let meshes: Vec<_> = desktop
+            .iter()
+            .filter_map(|n| match &n.kind {
+                NodeKind::Mesh3D {
+                    bounds,
+                    material,
+                    lights,
+                    ..
+                } => Some((*bounds, *material, lights.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(meshes.len(), 1);
+        let (mesh_bounds, material, lights) = &meshes[0];
+        assert_eq!(*mesh_bounds, plinth);
+        assert_eq!(
+            material.base_color,
+            ColorRgba([36.0 / 255.0, 56.0 / 255.0, 122.0 / 255.0, 92.0 / 255.0])
+        );
+        assert_eq!(material.roughness, 0.7);
+        if reduced_motion {
+            assert_eq!(lights.len(), 1, "Reduce motion omits pointer-bound light");
+            assert!(matches!(lights[0], LightSource::Directional { .. }));
+        } else {
+            assert_eq!(lights.len(), 2);
+            assert!(matches!(lights[0], LightSource::Directional { .. }));
+            assert_eq!(
+                lights[1],
+                LightSource::PointerBound {
+                    z_height: emblem.width,
+                    color: ColorRgba([128.0 / 255.0, 232.0 / 255.0, 1.0, 1.0]),
+                    intensity: 0.35,
+                    radius: emblem.width * 3.0,
+                }
+            );
+        }
+    }
+
+    // A bundled theme without `accent` emits no default emblem, frame, or plinth.
+    {
+        let mut no_accent = named("paper").expect("paper ships");
+        no_accent.bundle.as_mut().unwrap().accent = None;
+        let _guard = adopt_with_effects(no_accent, |_| {});
+        let mut state = idle_desktop_state();
+        let (tree, _) = fresh_visible(&mut state);
+        let desktop = layer_children(&tree, GROUP_LIVING_BACKGROUND);
+        assert_eq!(count_kind(&desktop, is_mesh), 0);
+        assert_eq!(count_kind(&desktop, is_vector), 0);
+        assert!(
+            desktop
+                .iter()
+                .all(|n| !matches!(n.kind, NodeKind::Image { .. })),
+            "bundle without accent emits no default corner emblem"
+        );
     }
 }
 
@@ -3210,61 +3887,93 @@ fn theme_hint_names_repository_commit_and_falls_back_to_original() {
 
 #[test]
 fn multi_layer_screen_effect_draws_one_material_per_layer() {
-    use seeddesk_ui::appearance::effect;
-    let theme = effect::gallery_theme("effect-layers").expect("gallery theme of every layer");
-    let layers = theme.effect.clone().expect("the gallery theme lays layers");
-    assert!(layers.len() > 1);
+    use seeddesk_ui::appearance::theme::{BundleMaterial, BundleMaterialRole};
+
+    let mut theme = named("sci-fi").expect("sci-fi ships");
+    let mut layer_two_uniforms = [0.0f32; 16];
+    layer_two_uniforms[0] = 0.25;
+    layer_two_uniforms[1] = 0.5;
+    theme
+        .bundle
+        .as_mut()
+        .expect("sci-fi has a bundle")
+        .materials
+        .push(BundleMaterial {
+            id: "scifi-second-post".into(),
+            role: BundleMaterialRole::ScreenPost,
+            wgsl_path: "materials/scifi-scanlines.wgsl".into(),
+            sha256: "0".repeat(64),
+            ping_pong_id: None,
+            ping_pong_format: None,
+            ping_pong_scale: None,
+            read_ping_pong_id: None,
+            quality_cost: 2,
+            kept_under_reduce_motion: false,
+            uniforms: layer_two_uniforms,
+            uses_clock: true,
+            uses_pointer: false,
+            uses_rain: false,
+            reads_screen: true,
+        });
+    let expected = [
+        (
+            bundle_shader_id("sci-fi", "scifi-scanlines"),
+            named("sci-fi")
+                .unwrap()
+                .bundle
+                .unwrap()
+                .materials
+                .into_iter()
+                .find(|m| m.id == "scifi-scanlines")
+                .unwrap()
+                .uniforms,
+            Vec::<seeddesk_scene::MaterialInput>::new(),
+        ),
+        (
+            bundle_shader_id("sci-fi", "scifi-second-post"),
+            layer_two_uniforms,
+            vec![seeddesk_scene::MaterialInput::Backdrop],
+        ),
+    ];
     let _guard = adopt_with_effects(theme, |_| {});
     let mut state = idle_desktop_state();
     let (tree, _) = fresh_visible(&mut state);
     let screen = layer_children(&tree, GROUP_SCREEN_EFFECT);
-    let composite = material_shader_id("seeddesk:screen/composite");
-    let expected: Vec<_> = layers
-        .iter()
-        .filter_map(|layer| {
-            let program = effect::program(std::slice::from_ref(layer), false)
-                .ok()
-                .flatten()?;
-            Some((
-                material_shader_id(&format!("seeddesk:screen/{}", layer.name)),
-                program
-                    .parameters
-                    .map(|value| value as f32 / effect::FIXED_POINT),
-            ))
-        })
-        .collect();
-    assert_eq!(expected.len(), layers.len());
     let drawn: Vec<_> = screen
         .iter()
-        .filter_map(|node| match node.kind {
+        .filter_map(|node| match &node.kind {
             NodeKind::MaterialPass {
                 shader_id,
-                mut uniforms,
+                uniforms,
+                inputs,
                 ..
-            } => {
-                // Live bindings write the clock and pointer slots.
-                for binding in &node.animations {
-                    if let seeddesk_scene::AnimatableProperty::Uniform(slot) = binding.property {
-                        uniforms[usize::from(slot)] = 0.0;
-                    }
-                }
-                Some((shader_id, uniforms, node.id))
-            }
+            } => Some((*shader_id, *uniforms, inputs.clone(), node.id)),
             _ => None,
         })
         .collect();
-    assert_eq!(drawn.len(), layers.len(), "one pass for every layer");
-    let mut ids: Vec<_> = drawn.iter().map(|(_, _, id)| *id).collect();
+    assert_eq!(
+        drawn.len(),
+        expected.len(),
+        "one pass for every ScreenPost layer"
+    );
+    let mut ids: Vec<_> = drawn.iter().map(|(_, _, _, id)| *id).collect();
     ids.dedup();
     assert_eq!(ids.len(), drawn.len(), "every layer's pass has its own id");
-    for ((shader, uniforms, _), (want_shader, want_uniforms)) in drawn.iter().zip(&expected) {
-        assert_ne!(*shader, composite);
+    for ((shader, uniforms, inputs, _), (want_shader, want_uniforms, want_inputs)) in
+        drawn.iter().zip(&expected)
+    {
         assert_eq!(shader, want_shader);
-        assert_eq!(shader.0 & (STILL_BIT | GROUND_BIT), 0);
-        for (got, want) in uniforms.iter().zip(want_uniforms) {
-            assert!(*got == 0.0 || got == want, "{got} != {want}");
-        }
+        assert_eq!(uniforms, want_uniforms);
+        assert_eq!(inputs, want_inputs);
     }
+    // On battery, moving ScreenPost passes with `kept_under_reduce_motion: false` are dropped
+    // while still pure-overlay passes remain.
+    state.power.on_battery = Some(true);
+    let (battery_tree, _) = fresh_visible(&mut state);
+    assert_eq!(
+        screen_shaders(&battery_tree),
+        vec![bundle_shader_id("sci-fi", "scifi-scanlines")]
+    );
 }
 
 fn two_display_state() -> DesktopState {
@@ -3506,8 +4215,22 @@ fn kohaku_pointer_trail_updates_only_pointer_flair_and_keeps_chrome_cached() {
     let mut state = base_desktop_state();
     state.pointer = Point { x: 420.0, y: 300.0 };
     refresh_scene(&mut state);
-    let drawn = compose_scene(&state, None, SceneDetail::IMAGES).drawn;
-    reset_and_emit(&mut state, &drawn);
+    // Emitted as the desktop does, with the chrome its program's renderer takes along.
+    let emit = |state: &mut DesktopState| {
+        let composed = compose_scene(state, None, SceneDetail::IMAGES);
+        let chrome = composed.window_chrome();
+        super::retained_scene::emit_composed_scenes(
+            state,
+            &composed.drawn,
+            &composed.drawn,
+            &[],
+            &chrome,
+        );
+    };
+    reset_session();
+    state.appearance.gpu_scene.retained_scene = None;
+    state.appearance.gpu_scene.capture_retained_scene = None;
+    emit(&mut state);
 
     let baseline_scene_id = state.scene_id;
     let baseline_boxes = state.appearance.gpu_scene.scene_boxes.clone();
@@ -3522,8 +4245,7 @@ fn kohaku_pointer_trail_updates_only_pointer_flair_and_keeps_chrome_cached() {
         };
         pointer_flair::note_motion(&state, state.pointer);
         refresh_scene(&mut state);
-        let next_drawn = compose_scene(&state, None, SceneDetail::IMAGES).drawn;
-        super::retained_scene::emit_desktop_scenes(&mut state, &next_drawn, &next_drawn, &[]);
+        emit(&mut state);
         assert_eq!(
             state.scene_id, baseline_scene_id,
             "pointer trail must not mutate shell chrome scene_id (step {step})"
@@ -3820,4 +4542,321 @@ fn disjoint_placed_backdrop_clips_never_collapse_into_their_bounding_box() {
         ),
         "a non-empty clip outside the backdrop must cull it rather than draw unclipped"
     );
+}
+
+/// Whoever moves or bends a window finds its title bar and ring under its own
+/// name, and drawing the scene as it stands draws just what it did without.
+#[test]
+fn a_theme_with_a_program_finds_each_windows_chrome_under_the_windows_name() {
+    use seeddesk_core::renderer_protocol::{
+        window_chrome_group, window_chrome_of, WindowChromePart,
+    };
+    let framed = || {
+        let mut state = base_desktop_state();
+        state.windows.truncate(2);
+        for (index, window) in state.windows.iter_mut().enumerate() {
+            window.decoration = WindowDecoration::Server;
+            window.rectangle = Rect {
+                x: 60 + 200 * index as i32,
+                y: 100 + 60 * index as i32,
+                width: 440,
+                height: 320,
+            };
+        }
+        state.focused_window = Some(state.windows[1].id);
+        refresh_scene(&mut state);
+        state
+    };
+    let named_groups = |tree: &SceneTree| {
+        tree.nodes()
+            .keys()
+            .filter_map(|id| window_chrome_of(id.0))
+            .collect::<Vec<_>>()
+    };
+
+    let _theme = adopt_shipped("vitrail", |snapshot| {
+        snapshot.preferences.reduced_motion = true;
+    });
+    let mut state = framed();
+    let tree = decode_tree_from_reset(&visible_payload(&state));
+    let shown = tree.evaluate(&FrameEvalContext::default());
+    let under = |group: NodeId| {
+        let mut held = vec![group];
+        let mut next = 0;
+        while let Some(id) = held.get(next).copied() {
+            next += 1;
+            if let NodeKind::Group { children, .. } = &tree.node(id).unwrap().kind {
+                held.extend(children);
+            }
+        }
+        held
+    };
+    let group = |window: u64, part| NodeId(window_chrome_group(window, part).unwrap());
+    for window in &state.windows {
+        let bar = rect_f(window_title_bar(window).expect("a title bar"));
+        // The bar's art holds the shadow the whole window casts.
+        let reach = rect_f(window.rectangle).union(bar).expand(96.0);
+        let held = under(group(window.id, WindowChromePart::Bar));
+        let drawn: Vec<_> = shown
+            .nodes
+            .iter()
+            .filter(|node| held.contains(&node.id))
+            .collect();
+        assert!(!drawn.is_empty());
+        for node in drawn {
+            // Where only a box's shadow falls, its clip is where it shows.
+            let shows = node.clip.unwrap_or(node.world_bounds);
+            assert!(
+                shows.intersect(reach).is_some_and(|within| within == shows),
+                "{shows:?} belongs to no window that reaches over {reach:?}"
+            );
+        }
+    }
+    let focused = state.windows[1].id;
+    assert!(tree.node(group(focused, WindowChromePart::Ring)).is_some());
+    assert!(tree
+        .node(group(state.windows[0].id, WindowChromePart::Ring))
+        .is_none());
+
+    // The very same leaves in the very same order, grouped or not.
+    super::retained_scene::reset_session();
+    super::retained_scene::emit_desktop_scenes(&mut state, &[], &[], &[]);
+    let plain = decode_tree_from_reset(&visible_payload(&state));
+    assert_eq!(named_groups(&plain), []);
+    let leaves = |shown: &seeddesk_scene::EvaluatedScene, tree: &SceneTree| {
+        let chrome = layer_children(tree, GROUP_SHELL_CHROME);
+        assert!(!chrome.is_empty());
+        shown
+            .nodes
+            .iter()
+            .filter(|node| matches!(node.kind, NodeKind::SdfBox { .. } | NodeKind::Image { .. }))
+            .map(|node| (node.kind.clone(), node.clip))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        leaves(&shown, &tree),
+        leaves(&plain.evaluate(&FrameEvalContext::default()), &plain)
+    );
+    drop(_theme);
+
+    // Original has neither a program nor window motion, so its scene stays unchanged.
+    let _theme = adopt_theme(Theme::original(), |_| {});
+    let state = framed();
+    let payload = visible_payload(&state);
+    let tree = decode_tree_from_reset(&payload);
+    assert_eq!(named_groups(&tree), []);
+    assert!(
+        payload.chrome_windows.is_empty(),
+        "Original must report no grouped chrome windows"
+    );
+    drop(_theme);
+
+    // A non-world theme with window motion (such as Afterglow) still groups each SSD window's
+    // chrome so the render daemon can carry title bars alongside `effect_material` transitions.
+    let _theme = adopt_shipped("afterglow", |_| {});
+    let mut state = framed();
+    let payload = visible_payload(&state);
+    let tree = decode_tree_from_reset(&payload);
+    let afterglow_groups = named_groups(&tree);
+    let mut expected_ids: Vec<u64> = state.windows.iter().map(|window| window.id).collect();
+    expected_ids.sort_unstable();
+    assert_eq!(payload.chrome_windows, expected_ids);
+    for window in &state.windows {
+        assert!(
+            afterglow_groups.contains(&(window.id, WindowChromePart::Bar)),
+            "expected Afterglow to group title bar for window {}: {afterglow_groups:?}",
+            window.id
+        );
+    }
+
+    // While a credential prompt is showing (`has_credentials`), window chrome groups are omitted
+    // and `chrome_windows` becomes empty so moving windows fall back to `ShellArtPresented`
+    // rather than leaving a title bar frozen on the daemon.
+    open_administrator_prompt(&mut state);
+    refresh_scene(&mut state);
+    assert!(
+        visible_payload(&state).chrome_windows.is_empty(),
+        "credential prompt must clear retained chrome_windows"
+    );
+}
+
+/// One title bar may end and the next begin between the same two solids. Each
+/// window's art stays together there, its images included, and what belongs to
+/// no window stands under or over all of it.
+#[test]
+fn windows_whose_title_bars_meet_between_two_solids_keep_their_art_apart() {
+    use super::retained_scene::WindowChrome;
+    use seeddesk_core::desktop_protocol::{BoxFill, SceneBox, ShapedBox};
+    use seeddesk_core::renderer_protocol::{window_chrome_group, WindowChromePart};
+    let plate = |solid_elements_before: u32, x: i32| SceneBox {
+        solid_elements_before,
+        clip: vec![],
+        value: ShapedBox {
+            shape: BoxShape {
+                rectangle: SceneRect::from_logical(Rect {
+                    x,
+                    y: 0,
+                    width: 20,
+                    height: 9,
+                }),
+                corners: Default::default(),
+            },
+            fill: BoxFill::Solid {
+                rgba: [40, 40, 40, 255],
+            },
+            border_width: 0,
+            border_rgba: [0; 4],
+            shadow: None,
+        },
+    };
+    let plated = |x: f32| PaintedChrome::Plate(seeddesk_scene::RectF::new(x, 0.0, 20.0, 9.0));
+    let image = |name: &str| PaintedChrome::Raster(name.to_owned());
+    // Front to back: the mark and the title of the window in front, then the
+    // title of the one behind it.
+    let solids = [
+        test_solid(60, 2, 4, 1, [200, 0, 0, 255]),
+        test_solid(50, 2, 4, 1, [0, 200, 0, 255]),
+        test_solid(10, 2, 4, 1, [0, 0, 200, 255]),
+    ];
+    let solid = |index: usize| PaintedChrome::Solid(solid_bounds(&solids[index]));
+    let boxes = [plate(0, 90), plate(2, 45), plate(2, 5), plate(3, 1)];
+    let rasters = [
+        test_raster("front print", 2, 70, 3),
+        test_raster("back print", 2, 20, 3),
+        test_raster("desktop icon", 3, 0, 40),
+    ];
+    let run = |window, solids, boxes, raster| WindowChrome {
+        owner: ChromeOwner::Window(window, WindowChromePart::Bar),
+        solids,
+        boxes,
+        backdrops: 0..0,
+        rasters: vec![raster],
+    };
+    let windows = [run(8, 0..2, 1..2, 0), run(4, 2..3, 2..4, 1)];
+    let group = |window| window_chrome_group(window, WindowChromePart::Bar).unwrap();
+    assert_eq!(
+        chrome_paint_order(&solids, &rasters, &boxes, &windows),
+        vec![
+            image("desktop icon"),
+            PaintedChrome::Window(
+                group(4),
+                vec![plated(1.0), solid(2), plated(5.0), image("back print")],
+            ),
+            PaintedChrome::Window(
+                group(8),
+                vec![plated(45.0), image("front print"), solid(1), solid(0)],
+            ),
+            plated(90.0),
+        ]
+    );
+    // Named for nobody, all of it stands in the broker's own order.
+    assert_eq!(
+        chrome_paint_order(&solids, &rasters, &boxes, &[]),
+        vec![
+            plated(1.0),
+            image("desktop icon"),
+            solid(2),
+            plated(5.0),
+            plated(45.0),
+            image("back print"),
+            image("front print"),
+            solid(1),
+            solid(0),
+            plated(90.0),
+        ]
+    );
+}
+
+/// Each output's panel bar, its buttons and what is drawn in its spare room stand in a group
+/// of the output's own inside the shell's chrome, where a theme's chrome slot is drawn at the
+/// bar's depth; drawn alike with or without it, and only for a theme with a program.
+#[test]
+fn a_theme_with_a_program_finds_each_output_s_panel_bar_under_the_output_s_name() {
+    use seeddesk_core::renderer_protocol::{panel_bar_group, panel_bar_of};
+    let _theme = adopt_shipped("vitrail", |snapshot| {
+        snapshot.preferences.reduced_motion = true;
+    });
+    let mut state = base_desktop_state();
+    refresh_scene(&mut state);
+    let tree = decode_tree_from_reset(&visible_payload(&state));
+    let group = NodeId(panel_bar_group(0));
+    let Some(NodeKind::Group { children, .. }) = tree.node(group).map(|node| &node.kind) else {
+        panic!("the first output's panel bar has a group of its own");
+    };
+    assert!(!children.is_empty());
+    // It stands in the shell's chrome, below its text.
+    let mut held = vec![GROUP_SHELL_CHROME];
+    let mut next = 0;
+    while let Some(id) = held.get(next).copied() {
+        next += 1;
+        if let Some(NodeKind::Group { children, .. }) = tree.node(id).map(|node| &node.kind) {
+            held.extend(children);
+        }
+    }
+    assert!(held.contains(&group));
+    let bar = rect_f(bar_rect(shell_outputs(&state)[0]));
+    let shown = tree.evaluate(&FrameEvalContext::default());
+    let mut under = vec![group];
+    let mut next = 0;
+    while let Some(id) = under.get(next).copied() {
+        next += 1;
+        if let Some(NodeKind::Group { children, .. }) = tree.node(id).map(|node| &node.kind) {
+            under.extend(children);
+        }
+    }
+    for node in shown.nodes.iter().filter(|node| under.contains(&node.id)) {
+        let shows = node.clip.unwrap_or(node.world_bounds);
+        assert!(
+            shows.intersect(bar).is_some_and(|within| within == shows),
+            "{shows:?} is not the bar's at {bar:?}"
+        );
+    }
+    let bars = tree
+        .nodes()
+        .keys()
+        .filter_map(|id| panel_bar_of(id.0))
+        .count();
+    assert_eq!(
+        bars,
+        shell_outputs(&state)
+            .into_iter()
+            .filter(|output| output.shows_bar())
+            .count()
+    );
+    drop(_theme);
+
+    let _theme = adopt_shipped("afterglow", |_| {});
+    let mut state = base_desktop_state();
+    refresh_scene(&mut state);
+    let tree = decode_tree_from_reset(&visible_payload(&state));
+    assert!(tree.nodes().keys().all(|id| panel_bar_of(id.0).is_none()));
+}
+
+/// A bundle holding nothing but a program, no material and no accent, still has its windows'
+/// and panel bar's chrome grouped, which is where its chrome slots are drawn.
+#[test]
+fn a_bundle_holding_only_a_program_finds_its_chrome_grouped() {
+    use seeddesk_core::renderer_protocol::{panel_bar_group, window_chrome_of, WindowChromePart};
+    let mut theme = named("vitrail").expect("theme ships");
+    let bundle = theme.bundle.as_mut().expect("a bundle");
+    assert!(bundle.wasm.is_some());
+    bundle.materials.clear();
+    bundle.accent = None;
+    bundle.background_image = None;
+    let _theme = adopt_with_effects(theme, |_| {});
+    let mut state = base_desktop_state();
+    state.windows.truncate(1);
+    state.windows[0].decoration = WindowDecoration::Server;
+    state.focused_window = Some(state.windows[0].id);
+    refresh_scene(&mut state);
+    let tree = decode_tree_from_reset(&visible_payload(&state));
+    assert!(matches!(
+        tree.node(NodeId(panel_bar_group(0))).map(|node| &node.kind),
+        Some(NodeKind::Group { .. })
+    ));
+    assert!(tree
+        .nodes()
+        .keys()
+        .filter_map(|id| window_chrome_of(id.0))
+        .any(|(window, part)| window == state.windows[0].id && part == WindowChromePart::Bar));
 }

@@ -187,6 +187,51 @@ class LaunchNarrationTests(unittest.TestCase):
                 self.assertIn('missing: rustup', result.stderr)
                 self.assertNotIn('Checking the Rust toolchain', result.stdout)
 
+    def test_a_launch_brings_the_gate_runner_servers_to_its_pin_without_depending_on_them(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            checkout = Path(temporary) / 'checkout'
+            commands = Path(temporary) / 'bin'
+            commands.mkdir()
+            copy_gate_scripts(checkout, 'run.sh', stand_ins=(
+                'root_work_status.py', 'host_requirements.py', 'cargo.sh', 'rust_toolchain_hosts.py'))
+            atomic_file.write_text(commands / 'id',
+                '#!/bin/sh\ncase "$1" in -u) echo 1000;; -un) /usr/bin/id -un;; esac\n')
+            atomic_file.write_text(checkout / 'scripts/root_work_status.py',
+                'print(\'{"due":false,"package_due":false,"selected":true,"pending":false,"reason":""}\')\n')
+            atomic_file.write_text(checkout / 'scripts/host_requirements.py', '')
+            atomic_file.write_text(checkout / 'scripts/cargo.sh', '#!/bin/sh\necho "cargo.sh $*" >&2\n')
+            atomic_file.write_text(checkout / 'scripts/rust_toolchain_hosts.py',
+                'import os, sys\n'
+                'print("hosts", *sys.argv[1:], file=sys.stderr)\n'
+                'raise SystemExit(int(os.environ["HOSTS_STATUS"]))\n')
+            for program in (commands / 'id', checkout / 'scripts/cargo.sh'):
+                program.chmod(0o755)
+            environment = {name: value for name, value in os.environ.items()
+                           if name not in ('SEEDDESK_JOB_ID', 'SEEDDESK_MERGE_TOOLCHAIN_ROOT')}
+            environment.update(PATH=f'{commands}:/usr/bin:/bin', LC_ALL='C')
+            sync = f'hosts --root {checkout} --pinned --cached --best-effort-servers'
+            failed = "The gate runner servers' Rust toolchain could not be checked; the next launch tries again."
+            for arguments in ([], ['--fast']):
+                for status, extra, expected in (
+                        ('0', {}, [sync]),
+                        ('1', {}, [sync, failed]),
+                        ('1', {'SEEDDESK_JOB_ID': 'a-job'}, []),
+                        ('1', {'SEEDDESK_MERGE_TOOLCHAIN_ROOT': '/protected'}, [])):
+                    with self.subTest(arguments=arguments, status=status, extra=extra):
+                        result = subprocess.run(
+                            ['/bin/sh', str(checkout / 'scripts/run.sh'), *arguments],
+                            env={**environment, 'HOSTS_STATUS': status, **extra},
+                            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+                        said = result.stderr.splitlines()
+                        # The launch went on to ask Git about a checkout that is none; on a mount
+                        # boundary Git follows the fatal line with a filesystem-boundary notice.
+                        git_index = next(
+                            (i for i, line in enumerate(said) if 'not a git repository' in line),
+                            None,
+                        )
+                        self.assertIsNotNone(git_index, result.stderr)
+                        self.assertEqual(said[:git_index], ['cargo.sh version'] + expected, result.stderr)
+
     def test_groups_added_before_this_boot_ask_only_for_a_reboot_before_anything_compiles(self) -> None:
         for login_groups, stopped in (('fixture', True), ('fixture audio', True),
                                       ('fixture audio render', False)):

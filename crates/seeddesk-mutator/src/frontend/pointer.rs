@@ -429,6 +429,9 @@ impl Mutator {
             Some(ClickTarget::PreparedFleet(PreparedControl::Step { line, step })) => {
                 self.step_prepared_fleet(line, step);
             }
+            Some(ClickTarget::PreparedFleet(PreparedControl::Start)) => {
+                self.start_prepared_opening();
+            }
             Some(ClickTarget::PreparedFleet(PreparedControl::AddModel)) => {
                 self.open_fleet_picker();
             }
@@ -539,11 +542,13 @@ impl Mutator {
             }
             Some(ClickTarget::PaneBody) => {}
             Some(ClickTarget::DeleteQueued(block)) => self.delete_queued_message(block),
+            Some(ClickTarget::EditPrepared(block)) => self.edit_prepared_message(block),
+            Some(ClickTarget::DeletePrepared(block)) => self.delete_prepared_message(block),
             Some(ClickTarget::TranscriptPicture(key)) => self.open_transcript_picture(key),
             Some(ClickTarget::TranscriptCode(code)) => {
                 if code.control {
                     self.copy_transcript_code(position);
-                } else {
+                } else if !code.bar {
                     self.begin_transcript_selection(position, double);
                 }
             }
@@ -2325,6 +2330,17 @@ impl Mutator {
         else {
             return false;
         };
+        if self.chats.unasked_change_keeps(identity) {
+            if self.active_chat == Some(removed) {
+                self.transition_active_chat(None);
+            }
+            return self
+                .readiness
+                .held
+                .removed_chats
+                .insert(identity.to_owned());
+        }
+        self.readiness.held.removed_chats.remove(identity);
         let active = self
             .active_chat
             .map(|index| self.chats[index].identity().to_owned());
@@ -2408,6 +2424,7 @@ impl Mutator {
         self.pending_workspace_cleanups.remove(identity);
         self.workspace_cleanup_failures.remove(identity);
         self.pending_attachment_chats.remove(identity);
+        self.dropped_files.remove(identity);
         // Keep clipboard admission reserved until the reader finishes, even after chat removal.
         if self.file_drop_target.as_deref() == Some(identity) {
             self.file_drop_target = None;
@@ -2558,6 +2575,14 @@ impl Mutator {
                     chat_drag_action(drag.action, drag.pressed, position, self.sidebar_width);
                 match drag.action {
                     ChatDragAction::Reorder if drag.reorderable => {
+                        // The person now arranges the list itself.
+                        if self.chats.sidebar_is_held() {
+                            self.release_held_sidebar();
+                            let Some(DragTarget::ChatRow(settled)) = self.pointer_drag else {
+                                return;
+                            };
+                            drag.index = settled.index;
+                        }
                         self.follow_group_hold(&mut drag);
                         drag.grab = chat_stack_grab(
                             drag.grab,
@@ -2776,7 +2801,8 @@ impl Mutator {
                     }
                     None => {}
                 },
-                ChatDragAction::Pending if released => {
+                // A deleted chat's row only keeps its place.
+                ChatDragAction::Pending if released && !self.chat_is_gone(drag.index) => {
                     self.click_chat_row(drag.index);
                 }
                 ChatDragAction::Pending
@@ -5417,9 +5443,12 @@ impl Mutator {
         let spawned = thread::Builder::new()
             .name("mutator-file-drop-reader".to_owned())
             .spawn(move || {
-                let source = read_dropped_file_uri(pipe);
-                let _ = diagnostic_line(match &source {
-                    Ok(_) => format!("mutator_file_drop_read chat={thread_chat}\n"),
+                let sources = read_dropped_file_uris(pipe);
+                let _ = diagnostic_line(match &sources {
+                    Ok(files) => format!(
+                        "mutator_file_drop_read chat={thread_chat} files={}\n",
+                        files.len()
+                    ),
                     Err(error) => format!(
                         "mutator_file_drop_read_failed chat={thread_chat} error={}\n",
                         diagnostic_detail(error)
@@ -5428,7 +5457,7 @@ impl Mutator {
                 let _ = sender.send(FileDropTransfer {
                     chat_identity: thread_chat,
                     offer: thread_offer,
-                    source,
+                    sources,
                 });
             });
         if let Err(error) = spawned {
@@ -5460,8 +5489,8 @@ impl Mutator {
                 break;
             };
             self.pending_file_drops.remove(&transfer.chat_identity);
-            match transfer.source {
-                Ok(source) => {
+            match transfer.sources {
+                Ok(sources) => {
                     // Call finish() once the URI-list pipe hits EOF; the private file copy below is
                     // independent of the drag source.
                     transfer.offer.finish();
@@ -5475,32 +5504,19 @@ impl Mutator {
                             .remove(&transfer.chat_identity);
                         continue;
                     }
-                    let operation = FrontendDraftOperation::StageDroppedFile {
-                        chat_identity: transfer.chat_identity.clone(),
-                        source,
-                        appearance: WindowAppearance::of_this_thread(),
-                    };
-                    match self.workers.draft_operation_sender.try_send(operation) {
-                        Ok(()) => {}
-                        Err(mpsc::TrySendError::Full(_)) => {
-                            self.pending_attachment_chats
-                                .remove(&transfer.chat_identity);
-                            self.report_file_drop_failure(
-                                &transfer.chat_identity,
-                                "Mutator is still saving another unsent edit; drop the file again in a moment."
-                                    .to_owned(),
-                            );
-                        }
-                        Err(mpsc::TrySendError::Disconnected(_)) => {
-                            self.pending_attachment_chats
-                                .remove(&transfer.chat_identity);
-                            self.report_file_drop_failure(
-                                &transfer.chat_identity,
-                                "Mutator's draft worker is unavailable; the file was not attached."
-                                    .to_owned(),
-                            );
-                        }
-                    }
+                    let answer = self
+                        .question_attachments
+                        .get(&transfer.chat_identity)
+                        .cloned();
+                    self.dropped_files.insert(
+                        transfer.chat_identity,
+                        DroppedFiles {
+                            waiting: sources.into(),
+                            staging: None,
+                            answer,
+                            refused: Vec::new(),
+                        },
+                    );
                 }
                 Err(error) => {
                     transfer.offer.destroy();
@@ -5513,6 +5529,68 @@ impl Mutator {
                 }
             }
         }
+        self.stage_dropped_files();
+    }
+
+    /// Hand the draft worker the next file of each drop it holds none of. One
+    /// the worker has no room for waits for the next turn, which the worker's
+    /// own answers bring.
+    pub(super) fn stage_dropped_files(&mut self) {
+        let mut stopped = Vec::new();
+        for (identity, files) in &mut self.dropped_files {
+            if files.staging.is_some() {
+                continue;
+            }
+            let Some(source) = files.waiting.front().cloned() else {
+                continue;
+            };
+            match self.workers.draft_operation_sender.try_send(
+                FrontendDraftOperation::StageDroppedFile {
+                    chat_identity: identity.clone(),
+                    source,
+                    appearance: WindowAppearance::of_this_thread(),
+                },
+            ) {
+                Ok(()) => {
+                    files.staging = files.waiting.pop_front();
+                    match files.answer.clone() {
+                        Some(answer) => self.question_attachments.insert(identity.clone(), answer),
+                        None => self.question_attachments.remove(identity),
+                    };
+                }
+                Err(mpsc::TrySendError::Full(_)) => break,
+                Err(mpsc::TrySendError::Disconnected(_)) => stopped.push(identity.clone()),
+            }
+        }
+        for identity in stopped {
+            self.dropped_files.remove(&identity);
+            self.question_attachments.remove(&identity);
+            self.pending_attachment_chats.remove(&identity);
+            self.report_file_drop_failure(
+                &identity,
+                "Mutator's draft worker is unavailable; the file was not attached.".to_owned(),
+            );
+        }
+    }
+
+    /// One attachment of this chat is in its draft, or will not be. The chat
+    /// takes messages and further attachments again once no file of its drop
+    /// is left, and what could not be attached is told then.
+    pub(super) fn settle_attachment(&mut self, identity: &str) {
+        if let Some(files) = self.dropped_files.get_mut(identity) {
+            files.staging = None;
+            if !files.waiting.is_empty() {
+                return;
+            }
+        }
+        self.pending_attachment_chats.remove(identity);
+        let refusal = self
+            .dropped_files
+            .remove(identity)
+            .and_then(|files| files.refusal());
+        if let Some(refusal) = refusal {
+            self.report_file_drop_failure(identity, refusal);
+        }
     }
 
     /// Layout only queues pending thumbnails; media/file work never runs on the Wayland event loop.
@@ -5522,19 +5600,15 @@ impl Mutator {
                 self.workers.video_thumbnail_pending = None;
             }
             let mut adopted = false;
-            if let Some(entry) = self
-                .chats
-                .iter_mut()
-                .find(|entry| entry.identity() == result.request.chat_identity)
-            {
-                adopted = entry.chat.picture_cache.borrow_mut().complete_video(
+            // The caches are interior-mutable, so the list of chats and what is
+            // derived from it stand as they are.
+            if let Some(entry) = self.chats.by_identity(&result.request.chat_identity) {
+                adopted = entry.chat.adopt_thumbnail(
                     result.request.generation,
                     &result.request.path,
                     result.thumbnail,
                 );
                 if adopted {
-                    entry.chat.markdown_cache.borrow_mut().release_history();
-                    entry.chat.invalidate_geometry();
                     self.frames.invalidate();
                 }
             }
@@ -5572,18 +5646,8 @@ impl Mutator {
             Ok(()) => self.workers.video_thumbnail_pending = Some(request),
             Err(TrySendError::Full(_)) => {}
             Err(TrySendError::Disconnected(request)) => {
-                let completed = self.chats[index]
-                    .chat
-                    .picture_cache
-                    .borrow_mut()
-                    .complete_video(request.generation, &request.path, None);
-                if completed {
-                    self.chats[index]
-                        .chat
-                        .markdown_cache
-                        .borrow_mut()
-                        .release_history();
-                    self.chats[index].chat.invalidate_geometry();
+                let chat = &self.chats[index].chat;
+                if chat.adopt_thumbnail(request.generation, &request.path, None) {
                     self.frames.invalidate();
                 }
             }

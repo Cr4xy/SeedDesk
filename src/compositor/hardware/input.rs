@@ -411,6 +411,7 @@ impl Runtime {
         // damages its old location; positions arriving after the queue empties belong to the next
         // turn.
         let mut visited = Vec::new();
+        let mut world_clicked = false;
         let mut pending_motion = PendingPointerInput::default();
         let mut first = Some(first);
         while let Some(message) = first.take().or_else(|| self.next_input_message()) {
@@ -520,6 +521,11 @@ impl Runtime {
                         let released_press_serial = (native && state == ButtonState::Released)
                             .then(|| self.wayland.held_pointer_presses.delivered_serial(button))
                             .flatten();
+                        world_clicked |= self.note_world_pointer_button(
+                            button,
+                            state == ButtonState::Pressed,
+                            position,
+                        );
                         if native {
                             if state == ButtonState::Pressed {
                                 self.wayland.held_pointer_presses.press(PointerPress {
@@ -1094,6 +1100,9 @@ impl Runtime {
                         .any(|cursor| rectangles_intersect(*cursor, output))
             });
         }
+        if world_clicked {
+            self.redraw_worlds();
+        }
         // Process the complete physical-input batch before deciding every
         // shortcut key is released. A release followed by another press in
         // the same drain must not open a commit window between the two.
@@ -1375,6 +1384,7 @@ impl Runtime {
         // when that display's next frame places the cursor on its plane.
         performance::cursor_moved(self.output_key_under(position).as_deref());
         self.wayland.pointer_positions.deliver(position);
+        self.note_world_pointer_motion(position);
         self.touch_cursor_fun();
         self.note_cursor_fun_motion(position);
         let framed = self

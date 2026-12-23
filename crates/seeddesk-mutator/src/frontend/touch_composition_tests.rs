@@ -180,10 +180,10 @@ fn keyboard_capability_and_seat_loss_withdraw_composition_and_cancel_contacts() 
             .clone();
         let queue = h.mutator.queue_handle.clone();
         if remove_seat {
-            SeatHandler::remove_seat(&mut h.mutator, &h.connection, &queue, seat);
+            SeatHandler::remove_seat(&mut *h.mutator, &h.connection, &queue, seat);
         } else {
             SeatHandler::remove_capability(
-                &mut h.mutator,
+                &mut *h.mutator,
                 &h.connection,
                 &queue,
                 seat,

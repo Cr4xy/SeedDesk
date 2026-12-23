@@ -44,6 +44,32 @@ fn native_binary_code_is_unreadable_and_blank_is_none() {
 }
 
 #[test]
+fn text_that_is_not_utf8_is_read_in_the_character_set_it_is_written_in() {
+    for (matrix, expected) in [
+        (include_str!("../fixtures/qr/latin1.modules"), "Größe: äöüß"),
+        (
+            include_str!("../fixtures/qr/shift-jis.modules"),
+            "日本語のテスト",
+        ),
+    ] {
+        let (width, height, pixels) = fixture(matrix);
+        assert_eq!(
+            crate::qr_native::decode(width, height, &pixels),
+            Ok(vec![Code::Text(expected.into())])
+        );
+    }
+}
+
+#[test]
+fn a_micro_qr_code_is_read_as_any_other() {
+    let (width, height, pixels) = fixture(include_str!("../fixtures/qr/micro.modules"));
+    assert_eq!(
+        crate::qr_native::decode(width, height, &pixels),
+        Ok(vec![Code::Text("PAINT".into())])
+    );
+}
+
+#[test]
 fn native_multiple_codes_are_separate_exact_payloads() {
     let (width, height, left) = fixture(include_str!("../fixtures/qr/text.modules"));
     let (_, _, right) = fixture(include_str!("../fixtures/qr/binary.modules"));

@@ -2,6 +2,7 @@
 //! the dialog closes.
 //! Calls must run on the file worker because even metadata opens can block on a filesystem.
 
+use crate::explorer_locale as ui;
 use std::fs::{self, File};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::MetadataExt;
@@ -70,13 +71,15 @@ impl Selection {
             rustix::fs::OFlags::PATH | rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::CLOEXEC,
             rustix::fs::Mode::empty(),
         )
-        .map_err(|error| format!("Could not inspect {}: {error}", path.display()))?
+        .map_err(|error| ui::detail("permissions.error.read", error))?
         .into();
         Self::from_held(path.to_path_buf(), Arc::new(held))
     }
 
     fn from_held(path: PathBuf, held: Arc<File>) -> Result<Self, String> {
-        let metadata = held.metadata().map_err(|error| error.to_string())?;
+        let metadata = held
+            .metadata()
+            .map_err(|error| ui::detail("permissions.error.read", error))?;
         Ok(Self {
             path,
             held,
@@ -105,19 +108,19 @@ impl Selection {
     /// not overwrite another window's permission edit. Return fresh facts.
     pub fn apply(&self, mode: u32) -> Result<Self, String> {
         if mode & !0o777 != 0 {
-            return Err("Choose only read, write and execute permissions.".into());
+            return Err(ui::text("permissions.error.bits").into());
         }
         if !self.details.editable {
-            return Err("Only files and folders you own can be changed here.".into());
+            return Err(ui::text("permissions.error.not_yours").into());
         }
-        let current = self.held.metadata().map_err(|error| error.to_string())?;
-        let named = fs::symlink_metadata(&self.path)
-            .map_err(|error| format!("Could not check {}: {error}", self.path.display()))?;
+        let unread = |error: std::io::Error| ui::detail("permissions.error.read", error);
+        let current = self.held.metadata().map_err(unread)?;
+        let named = fs::symlink_metadata(&self.path).map_err(unread)?;
         if Observation::of(&current) != self.observed
             || Observation::of(&named) != self.observed
             || current.uid() != rustix::process::geteuid().as_raw()
         {
-            return Err("The selected item or its permissions changed. Inspect it again before applying permissions.".into());
+            return Err(ui::text("permissions.error.changed").into());
         }
         let requested = (self.details.mode & 0o7000) | mode;
         // O_PATH also opens an owned mode-000 file without reading it. Linux's
@@ -128,10 +131,10 @@ impl Selection {
             format!("/proc/self/fd/{}", self.held.as_raw_fd()),
             rustix::fs::Mode::from_bits_retain(requested),
         )
-        .map_err(|error| format!("Could not change permissions: {error}"))?;
+        .map_err(|error| ui::detail("permissions.error.apply", error))?;
         let result = Self::from_held(self.path.clone(), self.held.clone())?;
         if result.details.mode != requested {
-            return Err("The filesystem applied different permissions. Inspect the item again to see its current access.".into());
+            return Err(ui::text("permissions.error.different").into());
         }
         Ok(result)
     }

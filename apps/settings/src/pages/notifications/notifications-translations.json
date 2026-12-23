@@ -26,7 +26,8 @@
     "unclassified": "c820110c186e2f15",
     "unconfirmed": "fa255b31d6702e74",
     "unreadable": "71a3c8155ec83fa7",
-    "unsaved": "4290df2bfed8f9a8"
+    "unsaved": "4290df2bfed8f9a8",
+    "unsaved-what": "2ff2e1b0597d189b"
   },
   "fr": {
     "alert": "e177b5907768106c",
@@ -55,7 +56,8 @@
     "unclassified": "c820110c186e2f15",
     "unconfirmed": "fa255b31d6702e74",
     "unreadable": "71a3c8155ec83fa7",
-    "unsaved": "4290df2bfed8f9a8"
+    "unsaved": "4290df2bfed8f9a8",
+    "unsaved-what": "2ff2e1b0597d189b"
   },
   "it": {
     "alert": "e177b5907768106c",
@@ -84,7 +86,8 @@
     "unclassified": "c820110c186e2f15",
     "unconfirmed": "fa255b31d6702e74",
     "unreadable": "71a3c8155ec83fa7",
-    "unsaved": "4290df2bfed8f9a8"
+    "unsaved": "4290df2bfed8f9a8",
+    "unsaved-what": "2ff2e1b0597d189b"
   },
   "ja": {
     "alert": "e177b5907768106c",
@@ -113,7 +116,8 @@
     "unclassified": "c820110c186e2f15",
     "unconfirmed": "fa255b31d6702e74",
     "unreadable": "71a3c8155ec83fa7",
-    "unsaved": "4290df2bfed8f9a8"
+    "unsaved": "4290df2bfed8f9a8",
+    "unsaved-what": "2ff2e1b0597d189b"
   },
   "ko": {
     "alert": "e177b5907768106c",
@@ -142,7 +146,8 @@
     "unclassified": "c820110c186e2f15",
     "unconfirmed": "fa255b31d6702e74",
     "unreadable": "71a3c8155ec83fa7",
-    "unsaved": "4290df2bfed8f9a8"
+    "unsaved": "4290df2bfed8f9a8",
+    "unsaved-what": "2ff2e1b0597d189b"
   },
   "nl": {
     "alert": "e177b5907768106c",
@@ -171,7 +176,8 @@
     "unclassified": "c820110c186e2f15",
     "unconfirmed": "fa255b31d6702e74",
     "unreadable": "71a3c8155ec83fa7",
-    "unsaved": "4290df2bfed8f9a8"
+    "unsaved": "4290df2bfed8f9a8",
+    "unsaved-what": "2ff2e1b0597d189b"
   },
   "pl": {
     "alert": "e177b5907768106c",
@@ -200,7 +206,8 @@
     "unclassified": "c820110c186e2f15",
     "unconfirmed": "fa255b31d6702e74",
     "unreadable": "71a3c8155ec83fa7",
-    "unsaved": "4290df2bfed8f9a8"
+    "unsaved": "4290df2bfed8f9a8",
+    "unsaved-what": "2ff2e1b0597d189b"
   },
   "pt_BR": {
     "alert": "e177b5907768106c",
@@ -229,7 +236,8 @@
     "unclassified": "c820110c186e2f15",
     "unconfirmed": "fa255b31d6702e74",
     "unreadable": "71a3c8155ec83fa7",
-    "unsaved": "4290df2bfed8f9a8"
+    "unsaved": "4290df2bfed8f9a8",
+    "unsaved-what": "2ff2e1b0597d189b"
   },
   "ru": {
     "alert": "e177b5907768106c",
@@ -258,7 +266,8 @@
     "unclassified": "c820110c186e2f15",
     "unconfirmed": "fa255b31d6702e74",
     "unreadable": "71a3c8155ec83fa7",
-    "unsaved": "4290df2bfed8f9a8"
+    "unsaved": "4290df2bfed8f9a8",
+    "unsaved-what": "2ff2e1b0597d189b"
   },
   "tr": {
     "alert": "e177b5907768106c",
@@ -287,7 +296,8 @@
     "unclassified": "c820110c186e2f15",
     "unconfirmed": "fa255b31d6702e74",
     "unreadable": "71a3c8155ec83fa7",
-    "unsaved": "4290df2bfed8f9a8"
+    "unsaved": "4290df2bfed8f9a8",
+    "unsaved-what": "2ff2e1b0597d189b"
   },
   "uk": {
     "alert": "e177b5907768106c",
@@ -316,7 +326,8 @@
     "unclassified": "c820110c186e2f15",
     "unconfirmed": "fa255b31d6702e74",
     "unreadable": "71a3c8155ec83fa7",
-    "unsaved": "4290df2bfed8f9a8"
+    "unsaved": "4290df2bfed8f9a8",
+    "unsaved-what": "2ff2e1b0597d189b"
   },
   "zh_CN": {
     "alert": "e177b5907768106c",
@@ -345,6 +356,7 @@
     "unclassified": "c820110c186e2f15",
     "unconfirmed": "fa255b31d6702e74",
     "unreadable": "71a3c8155ec83fa7",
-    "unsaved": "4290df2bfed8f9a8"
+    "unsaved": "4290df2bfed8f9a8",
+    "unsaved-what": "2ff2e1b0597d189b"
   }
 }

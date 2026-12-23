@@ -10,10 +10,8 @@ pub mod service;
 mod store;
 pub use seeddesk_ui_contract::background::{Background, Image, Placement, MAX_IMAGE_PIXELS};
 pub use store::{Client, LoadError, ShownDaylight, Store};
-pub mod effect;
 pub mod icon_set;
 pub mod investigation;
-pub mod living_background;
 pub mod motion;
 pub mod pointer_comet;
 pub mod pointer_companion;
@@ -24,7 +22,6 @@ pub mod skin;
 pub mod theme;
 pub mod typing_sparks;
 pub mod window_deform;
-pub mod window_effect;
 pub mod window_fun;
 
 pub const SCHEMA: u32 = 1;
@@ -1068,6 +1065,14 @@ pub fn face(role: theme::FaceRole) -> theme::Face {
         )
     });
     theme::with(|theme| theme.typography.faces.chosen(role, interface, monospace))
+}
+/// Cache identity combining [`face`] and any active verified bundled font for `role`.
+#[must_use]
+pub fn face_key(role: theme::FaceRole) -> theme::FaceKey {
+    theme::FaceKey {
+        face: face(role),
+        bundle: theme::current_bundle_face_id(role),
+    }
 }
 pub fn monospace_font() -> MonospaceFont {
     match CURRENT.with(|s| s.borrow().preferences.monospace_font) {

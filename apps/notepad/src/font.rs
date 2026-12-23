@@ -8,7 +8,7 @@ use seeddesk_app_drawing::canvas::Canvas;
 use seeddesk_app_drawing::text::{monospace_face, Text};
 use seeddesk_ui::appearance::theme::{Face as ThemeFace, FaceRole};
 use seeddesk_ui::appearance::{InterfaceFont, MonospaceFont};
-use seeddesk_ui::text_layout::{fonts, FontFace};
+use seeddesk_ui::text_layout::{fonts, FaceId, FontFace};
 
 /// Drawn instead of a character the face has no glyph for, so unknown text is
 /// visible as unknown rather than as a hole.
@@ -53,6 +53,8 @@ enum Family {
     Sans,
     /// A monospace face a theme names beyond DejaVu Sans Mono's two cuts.
     Code(ThemeFace),
+    /// A verified bundled monospace font from the active theme's bundle.
+    Bundled(FaceId),
 }
 
 pub struct Fonts {
@@ -125,31 +127,57 @@ impl Fonts {
         match self.chosen {
             Some(Face::Mono) => Family::Mono,
             Some(Face::Sans) => Family::Sans,
-            None => match seeddesk_ui::appearance::face(FaceRole::Monospace) {
-                ThemeFace::DejavuSansMonoBold => Family::MonoBold,
-                ThemeFace::Original | ThemeFace::DejavuSansMono => Family::Mono,
-                face if monospace_face(face).is_some() => Family::Code(face),
-                _ => Family::Mono,
-            },
+            None => {
+                if let Some(id) =
+                    seeddesk_ui::appearance::theme::current_bundle_face_id(FaceRole::Monospace)
+                {
+                    return Family::Bundled(id);
+                }
+                match seeddesk_ui::appearance::face(FaceRole::Monospace) {
+                    ThemeFace::DejavuSansMonoBold => Family::MonoBold,
+                    ThemeFace::Original | ThemeFace::DejavuSansMono => Family::Mono,
+                    face if monospace_face(face).is_some() => Family::Code(face),
+                    _ => Family::Mono,
+                }
+            }
         }
     }
 
-    fn face(&self) -> &FontFace<'static> {
-        match self.family() {
-            Family::Mono => self.mono,
+    fn with_family_face<R>(&self, family: Family, f: impl FnOnce(&FontFace<'_>) -> R) -> R {
+        if let Family::Bundled(id) = family {
+            if !seeddesk_ui::appearance::TrustedSurface::active() {
+                if let Some(bundled) = seeddesk_ui::appearance::theme::cached_bundle_face_by_id(id)
+                {
+                    if let Some(face) = bundled.face() {
+                        return f(&face);
+                    }
+                }
+            }
+            return f(self.mono);
+        }
+        let face = match family {
+            Family::Mono | Family::Bundled(_) => self.mono,
             Family::MonoBold => self.bold,
             Family::Sans => &self.sans,
             Family::Code(face) => monospace_face(face).unwrap_or(self.mono),
-        }
+        };
+        f(face)
     }
 
     #[cfg(test)]
-    fn glyph_face(&self, character: char) -> &FontFace<'static> {
-        if self.face().glyph_index(character).is_some() {
-            self.face()
-        } else {
-            self.mono
-        }
+    fn with_glyph_face<R>(
+        &self,
+        family: Family,
+        character: char,
+        f: impl FnOnce(&FontFace<'_>) -> R,
+    ) -> R {
+        self.with_family_face(family, |face| {
+            if face.glyph_index(character).is_some() {
+                f(face)
+            } else {
+                f(self.mono)
+            }
+        })
     }
 
     /// How far one character moves the pen: one cell in a monospaced face,
@@ -160,13 +188,15 @@ impl Fonts {
         {
             self.advances.set(self.advances.get() + 1);
         }
-        if self.family() == Family::Sans {
-            let face = self.glyph_face(character);
-            whole_pixels(
-                face.glyph_index(character)
-                    .and_then(|glyph| face.glyph_metrics(glyph, size as f32))
-                    .map_or(0.0, |metrics| metrics.advance),
-            )
+        let family = self.family();
+        if family == Family::Sans {
+            self.with_glyph_face(family, character, |face| {
+                whole_pixels(
+                    face.glyph_index(character)
+                        .and_then(|glyph| face.glyph_metrics(glyph, size as f32))
+                        .map_or(0.0, |metrics| metrics.advance),
+                )
+            })
         } else {
             self.metrics(size).advance
         }
@@ -179,25 +209,26 @@ impl Fonts {
             return *metrics;
         }
         let pixels = size as f32;
-        let horizontal = self.face().line_metrics(pixels);
-        let (ascent, descent) = horizontal.map_or((pixels * 0.8, pixels * 0.2), |line| {
-            (line.ascent, -line.descent)
-        });
-        // Measure '0' from unrounded face extents so integer monospace cell advances stay exact.
-        let face = self.face();
-        let advance = face
-            .glyph_index('0')
-            .and_then(|glyph| seeddesk_ui::text_layout::raster::extents(face, glyph))
-            .map_or(pixels * 0.6, |extents| {
-                extents.advance * pixels / f32::from(face.units_per_em().max(1))
+        let metrics = self.with_family_face(family, |face| {
+            let horizontal = face.line_metrics(pixels);
+            let (ascent, descent) = horizontal.map_or((pixels * 0.8, pixels * 0.2), |line| {
+                (line.ascent, -line.descent)
             });
-        let metrics = LineMetrics {
-            ascent: whole_pixels(ascent),
-            // A little air below the descenders, so two lines of text are two
-            // lines rather than one block.
-            height: whole_pixels(ascent + descent) + (size / 5).max(1),
-            advance: advance.round().max(1.0) as i32,
-        };
+            // Measure '0' from unrounded face extents so integer monospace cell advances stay exact.
+            let advance = face
+                .glyph_index('0')
+                .and_then(|glyph| seeddesk_ui::text_layout::raster::extents(face, glyph))
+                .map_or(pixels * 0.6, |extents| {
+                    extents.advance * pixels / f32::from(face.units_per_em().max(1))
+                });
+            LineMetrics {
+                ascent: whole_pixels(ascent),
+                // A little air below the descenders, so two lines of text are two
+                // lines rather than one block.
+                height: whole_pixels(ascent + descent) + (size / 5).max(1),
+                advance: advance.round().max(1.0) as i32,
+            }
+        });
         if self.lines.len() >= 128 {
             self.lines.clear();
         }
@@ -208,11 +239,15 @@ impl Fonts {
     pub fn editor_font(&self) -> crate::editor::EditorFont {
         crate::editor::EditorFont(self.document.clone())
     }
-    pub fn begin_paint(&self) {
-        self.paint.borrow_mut().begin_frame();
+    /// `whole` unless the frame repaints only a part of the window.
+    pub fn begin_paint(&self, whole: bool) {
+        self.paint.borrow_mut().begin_frame(whole);
     }
-    pub fn end_paint(&self) {
-        self.paint.borrow_mut().end_frame();
+    pub fn end_paint(&self, whole: bool) {
+        self.paint.borrow_mut().end_frame(whole);
+    }
+    pub fn set_wake(&self, wake: crate::wake::Wake) {
+        self.paint.borrow().set_wake(wake);
     }
     pub fn poll_paint(&self) -> bool {
         self.paint.borrow_mut().poll()
@@ -230,6 +265,10 @@ impl Fonts {
     #[cfg(test)]
     pub fn finish_paint(&self) {
         self.paint.borrow_mut().finish_pending();
+    }
+    #[cfg(test)]
+    pub fn paint_prunes(&self) -> usize {
+        self.paint.borrow().prunes()
     }
     #[cfg(test)]
     pub fn paint_work_counts(&self) -> (usize, usize) {
@@ -298,17 +337,17 @@ impl Fonts {
     pub fn glyph(&mut self, size: i32, character: char) -> &Glyph {
         let size = pixel_size(size);
         let family = self.family();
-        let character =
-            if character != ' ' && self.glyph_face(character).glyph_index(character).is_none() {
-                REPLACEMENT
-            } else {
-                character
-            };
+        let missing = character != ' '
+            && self.with_glyph_face(family, character, |face| {
+                face.glyph_index(character).is_none()
+            });
+        let character = if missing { REPLACEMENT } else { character };
         if !self.glyphs.contains_key(&(family, size, character)) {
-            let face = self.glyph_face(character);
-            let glyph = face.glyph_index(character).unwrap_or(0);
-            let mut metrics = seeddesk_ui::text_layout::raster::rasterize(face, glyph, size as f32)
-                .unwrap_or_default();
+            let mut metrics = self.with_glyph_face(family, character, |face| {
+                let glyph = face.glyph_index(character).unwrap_or(0);
+                seeddesk_ui::text_layout::raster::rasterize(face, glyph, size as f32)
+                    .unwrap_or_default()
+            });
             let coverage = std::mem::take(&mut metrics.mask);
             self.glyphs
                 .insert((family, size, character), Glyph { metrics, coverage });
@@ -387,18 +426,20 @@ impl Fonts {
             Some(Face::Sans) => &self.pinned_sans,
             None => &self.document,
         };
-        let reach = canvas.reach();
+        // Where the row can be seen, rather than where this frame repaints it: a repaint of a part
+        // of the window asks for nothing new of a row whose glyphs are already known.
+        let seen = canvas.view();
         let view = crate::paint_layout::View {
-            x: reach.x.saturating_sub(x),
-            y: reach.y.saturating_sub(baseline),
-            width: reach.width,
-            height: reach.height,
+            x: seen.x.saturating_sub(x),
+            y: seen.y.saturating_sub(baseline),
+            width: seen.width,
+            height: seen.height,
         };
         let indices = self
             .paint
             .borrow_mut()
             .visible(line, size, bold, slanted, view, || {
-                painter.layout_faces_snapshot()
+                painter.owned_layout_faces_snapshot()
             });
         // The index returns original paint order and never replaces the full
         // geometry used for carets, byte mapping and selection.
@@ -580,18 +621,18 @@ mod tests {
         let weak = std::sync::Arc::downgrade(&line);
         let mut bytes = canvas_bytes(100, 64);
         let mut canvas = Canvas::new(&mut bytes, 100, 64, 1);
-        fonts.begin_paint();
+        fonts.begin_paint(true);
         fonts.draw_layout(&mut canvas, -200, 40, 24, 0xffff_ffff, &line, false, false);
         fonts.draw_layout(&mut canvas, -700, 40, 24, 0xffff_ffff, &line, false, false);
-        fonts.end_paint();
+        fonts.end_paint(true);
         fonts.finish_paint();
         assert_eq!(
             fonts.paint_work_counts().0,
             1,
             "only the latest viewport builds the row"
         );
-        fonts.begin_paint();
-        fonts.end_paint();
+        fonts.begin_paint(true);
+        fonts.end_paint(true);
         fonts.finish_paint();
         drop(line);
         assert!(
@@ -601,11 +642,11 @@ mod tests {
 
         let line = std::sync::Arc::new((*fonts.layout(48, &"new 界 ".repeat(500))).clone());
         let weak = std::sync::Arc::downgrade(&line);
-        fonts.begin_paint();
+        fonts.begin_paint(true);
         fonts.draw_layout(&mut canvas, 0, 40, 48, 0xffff_ffff, &line, true, true);
-        fonts.end_paint();
-        fonts.begin_paint();
-        fonts.end_paint();
+        fonts.end_paint(true);
+        fonts.begin_paint(true);
+        fonts.end_paint(true);
         drop(line);
         assert!(
             weak.upgrade().is_none(),
@@ -820,5 +861,102 @@ mod tests {
         assert_eq!(slanted_end, plain_end, "and so does a slanted one");
         assert!(bold > plain, "bold covers more pixels");
         assert_ne!(slanted_bytes, plain_bytes, "a slanted run leans");
+    }
+
+    #[test]
+    fn bundled_monospace_theme_font_drives_notepad_metrics_and_drawing() {
+        use super::Family;
+        use seeddesk_ui::appearance::theme::bundle::{
+            BundleAsset, BundleAssetKind, BundleFonts, ThemeBundleSpec, BUNDLE_SCHEMA,
+        };
+        use seeddesk_ui::appearance::theme::{
+            bundle_assets, repository, Published, Theme, ThemeName,
+        };
+        use seeddesk_ui::appearance::{self, Accent, Snapshot, TrustedSurface};
+        use seeddesk_ui::text_layout::fonts;
+        use std::sync::Arc;
+
+        let home = std::env::temp_dir().join(format!(
+            "seeddesk-notepad-font-{}-{}",
+            std::process::id(),
+            line!()
+        ));
+        let _ = std::fs::remove_dir_all(&home);
+        let commit = "0123456789abcdef0123456789abcdef01234567";
+        let mut custom_bytes = fonts::jetbrains_mono_bytes().to_vec();
+        custom_bytes.extend_from_slice(b"NPAD");
+        let sha = bundle_assets::sha256_hex(&custom_bytes);
+        let bundle_root = repository::bundle_dir(&home, "demo", "notefont", commit);
+        std::fs::create_dir_all(bundle_root.join("assets")).unwrap();
+        seeddesk_atomic_file::write(bundle_root.join("assets/mono.ttf"), &custom_bytes).unwrap();
+
+        let reference = repository::reference("demo", "notefont").unwrap();
+        let mut theme = Theme::original();
+        theme.name = reference.clone();
+        theme.label = "NoteFont".into();
+        theme.bundle = Some(ThemeBundleSpec {
+            bundle_schema: BUNDLE_SCHEMA,
+            assets: vec![BundleAsset {
+                id: "mono".into(),
+                kind: BundleAssetKind::Font,
+                path: "assets/mono.ttf".into(),
+                sha256: sha,
+                max_bytes: custom_bytes.len() as u64,
+            }],
+            materials: Vec::new(),
+            wasm: None,
+            accent: None,
+            background_image: None,
+            fonts: BundleFonts {
+                interface: None,
+                heading: None,
+                display: None,
+                monospace: Some("mono".into()),
+            },
+        });
+        let previous_available = repository::available();
+        let previous_home = repository::bundle_home();
+        let mut next = (*previous_available).clone();
+        next.themes.push(repository::AvailableTheme {
+            reference: reference.clone(),
+            repository: Some("demo".into()),
+            commit: Some(commit.into()),
+            preview_owner: None,
+            request: None,
+            theme: Arc::new(theme.clone()),
+        });
+        repository::adopt_available(Arc::new(next));
+        repository::adopt_bundle_home(Some(home.clone()));
+
+        let mut snap = Snapshot::default();
+        snap.preferences.theme = ThemeName::new(&reference).unwrap();
+        snap.theme = Some(Arc::new(Published {
+            accent: Accent::ORIGINAL,
+            theme,
+        }));
+        appearance::adopt(snap);
+
+        let mut fonts = Fonts::load().expect("notepad fonts load");
+        let Family::Bundled(bundle_id) = fonts.family() else {
+            panic!("expected Family::Bundled, got {:?}", fonts.family());
+        };
+        let line = fonts.layout(16, "0123");
+        assert!(line.glyphs.iter().all(|g| g.face == bundle_id));
+        let mut bytes = canvas_bytes(120, 40);
+        let mut canvas = Canvas::new(&mut bytes, 120, 40, 1);
+        canvas.clear(0xff00_0000);
+        fonts.draw(&mut canvas, 4, 28, 16, 0xffff_ffff, "0123");
+        assert!(count_pixels(&canvas, Rect::new(0, 0, 120, 40), |p| p != 0xff00_0000) > 0);
+        assert!(fonts.metrics(16).advance > 0);
+
+        {
+            let _trusted = TrustedSurface::enter();
+            assert_eq!(fonts.family(), Family::Mono);
+        }
+
+        appearance::adopt(Snapshot::default());
+        repository::adopt_bundle_home(previous_home);
+        repository::adopt_available(previous_available);
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

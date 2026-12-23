@@ -182,6 +182,8 @@ pub struct Line {
     /// A complete local flowchart. Its source remains available through `code`;
     /// diagram labels create no links or executable actions.
     pub diagram: Option<Arc<mermaid::Diagram>>,
+    /// Set on every line of a fenced code block, as `code` is.
+    pub fence: Option<FenceLine>,
     /// True when soft-wrapped from the previous line rather than separated by `\n`, so copy joins
     /// them directly (trailing space stays on the line above); always `false` for first lines and
     /// table lines.
@@ -191,7 +193,109 @@ pub struct Line {
     pub table: bool,
 }
 
+/// What one fenced code block is, shared by every line it draws.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CodeFence {
+    /// The language its opening fence names, as the writer spelled it.
+    pub language: Option<String>,
+    /// The height of the bar the block stands over its code, and the width of
+    /// the Copy control in it. Both are zero where a surface stands no bar.
+    pub bar: i32,
+    pub control: i32,
+}
+
+/// What a line of a fenced block is beyond its text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FenceLine {
+    pub fence: Arc<CodeFence>,
+    /// The rows kept clear above this line's text for the block's bar, which
+    /// only the block's first line keeps. They are part of [`Line::height`]
+    /// and [`Line::baseline`].
+    pub head: i32,
+    pub tone: DiffTone,
+}
+
+/// What a line of a `diff` or `patch` block says about the file it changes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DiffTone {
+    #[default]
+    Plain,
+    Added,
+    Removed,
+    Hunk,
+}
+
+impl DiffTone {
+    /// The tone of one row of a diff. The `+++` and `---` rows name the files
+    /// compared rather than a change to them.
+    fn of(row: &str) -> Self {
+        if row.starts_with("@@") {
+            Self::Hunk
+        } else if row.starts_with('+') && !row.starts_with("+++") {
+            Self::Added
+        } else if row.starts_with('-') && !row.starts_with("---") {
+            Self::Removed
+        } else {
+            Self::Plain
+        }
+    }
+}
+
+/// How a surface stands its fenced blocks. The default stands no bar.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FenceStyle {
+    pub bar: i32,
+    pub control: i32,
+    /// The size the language is written in, and the clear columns the bar
+    /// keeps on either side of it.
+    pub label_size: f32,
+    pub label_inset: i32,
+}
+
+/// What a layout says in its own words rather than the writer's, in the
+/// person's language. The default is English.
+#[derive(Clone, Copy, Debug)]
+pub struct Captions<'a> {
+    /// Over the source of a flowchart whose fence is still open, and of one
+    /// the supported syntax cannot draw.
+    pub unclosed_chart: &'a str,
+    pub undrawable_chart: &'a str,
+    /// In place of a message whose layout is still being prepared.
+    pub loading: &'a str,
+}
+
+impl Default for Captions<'_> {
+    fn default() -> Self {
+        Self {
+            unclosed_chart: "Mermaid source · waiting for the closing fence",
+            undrawable_chart: "Mermaid source · this diagram could not be drawn with the supported flowchart syntax at this width",
+            loading: "Loading message\u{2026}",
+        }
+    }
+}
+
+/// The longest language name a block carries: what a bar has room to show,
+/// and far more than any language is called.
+const MAX_FENCE_LANGUAGE_CHARACTERS: usize = 40;
+
+/// The language an opening fence's info string names: its first word, without
+/// the attributes some writers add to it.
+fn fence_language(info: &str) -> Option<String> {
+    let word = info
+        .trim()
+        .trim_start_matches(['{', '.'])
+        .split([' ', '\t', ',', '{', '}'])
+        .next()
+        .unwrap_or_default();
+    (!word.is_empty()).then(|| word.chars().take(MAX_FENCE_LANGUAGE_CHARACTERS).collect())
+}
+
 impl Line {
+    /// The rows above this line's text that its block's bar stands in.
+    pub fn head(&self) -> i32 {
+        self.fence.as_ref().map_or(0, |fence| fence.head)
+    }
+
     /// Whether this is a line of a fenced code block's text, which is set in
     /// the monospace face its columns were written for and measured by
     /// [`Metrics::code_advance`]. A flowchart drawn from a fence is not.
@@ -270,6 +374,8 @@ pub struct Metrics<'a> {
     /// The rows a line drawn at a point size occupies, and the rows from its
     /// top down to its baseline.
     pub line_box: &'a dyn Fn(f32) -> (i32, i32),
+    pub fences: FenceStyle,
+    pub captions: Captions<'a>,
 }
 
 impl Metrics<'_> {
@@ -386,10 +492,9 @@ const MAX_LITERAL_LAYOUT_LINES: usize = 96 * 1024;
 const MAX_LITERAL_LINE_CHARACTERS: usize = 4 * 1024;
 
 /// Conversation-wide layout pass budget across cache misses (cached projections cost nothing);
-/// un-admitted messages draw [`LAYOUT_FALLBACK`] until a later pass.
+/// un-admitted messages draw [`Captions::loading`] until a later pass.
 const TRANSCRIPT_LAYOUT_WORK_BYTES: usize = 32 * 1024 * 1024;
 const TRANSCRIPT_LAYOUT_OUTPUT_BYTES: usize = 20 * 1024 * 1024;
-const LAYOUT_FALLBACK: &str = "Loading message\u{2026}";
 
 #[derive(Clone, Copy, Debug)]
 pub struct LayoutCost {
@@ -435,13 +540,7 @@ impl LayoutBudget {
             .len()
             .saturating_mul(INLINE_PARSE_WORK_FACTOR)
             .saturating_add(characters);
-        // Math can expand characters via operator spacing; sources without `math::may_open` pay 1x,
-        // and `math` refuses expansion past `math::EXPANSION` so the bound holds.
-        let drawn = if math::may_open(source) {
-            characters.saturating_mul(math::EXPANSION)
-        } else {
-            characters
-        };
+        let drawn = projected_characters(source, characters);
         let structural = drawn.saturating_mul(
             mem::size_of::<Line>()
                 .saturating_add(mem::size_of::<Run>())
@@ -462,6 +561,34 @@ impl LayoutBudget {
         self.output -= output;
         true
     }
+}
+
+/// The most characters `source` can draw as, where `characters` counts its own and one more. Math
+/// can expand characters via operator spacing, and `math` refuses expansion past
+/// [`math::EXPANSION`] so the bound holds. An inline formula closes in the row it opened in, so it
+/// charges that row alone; a displayed one runs on over later rows, so it charges the whole
+/// message. Charging the message for any `$` would draw a long answer naming `$PATH` as source.
+fn projected_characters(source: &str, characters: usize) -> usize {
+    let in_tex = math::is_written_in_tex(source);
+    let mut projected = characters;
+    for row in source.split('\n') {
+        let opening = row
+            .trim_start_matches(|character: char| character == '>' || character.is_whitespace())
+            .trim_end();
+        // A bare bracket opens a formula only around TeX, and most are code.
+        if may_open_display_math(opening) && (opening != "[" || in_tex) {
+            return characters.saturating_mul(math::EXPANSION);
+        }
+        if math::may_hold_inline(row) {
+            projected = projected.saturating_add(
+                row.chars()
+                    .count()
+                    .saturating_add(1)
+                    .saturating_mul(math::EXPANSION - 1),
+            );
+        }
+    }
+    projected
 }
 
 /// Lays `source` out into bubble lines wrapped to `room`, always returning at least one line so
@@ -588,13 +715,14 @@ pub fn layout_admitted(
 }
 
 fn fallback_layout(metrics: &Metrics<'_>) -> Vec<Line> {
+    let loading = metrics.captions.loading;
     let (height, baseline) = (metrics.line_box)(metrics.size);
-    let width = metrics.measure(LAYOUT_FALLBACK, metrics.size).ceil() as i32;
+    let width = metrics.measure(loading, metrics.size).ceil() as i32;
     vec![Line {
         shaped: None,
-        text: LAYOUT_FALLBACK.to_owned(),
+        text: loading.to_owned(),
         runs: vec![Run {
-            range: 0..LAYOUT_FALLBACK.len(),
+            range: 0..loading.len(),
             emphasis: Emphasis::default(),
             link: None,
             x: 0,
@@ -606,6 +734,7 @@ fn fallback_layout(metrics: &Metrics<'_>) -> Vec<Line> {
         decoration: None,
         code: None,
         diagram: None,
+        fence: None,
         continuation: false,
         table: false,
     }]
@@ -745,6 +874,7 @@ fn literal_line(text: &str, metrics: &Metrics<'_>, continuation: bool) -> Line {
         decoration: None,
         code: None,
         diagram: None,
+        fence: None,
         continuation,
         table: false,
     }
@@ -805,6 +935,7 @@ fn blank_line(metrics: &Metrics<'_>, size: f32) -> Line {
         decoration: None,
         code: None,
         diagram: None,
+        fence: None,
         continuation: false,
         table: false,
     }
@@ -824,6 +955,7 @@ fn lay_paragraph(row: &str, maximum_width: i32, metrics: &Metrics<'_>, lines: &m
             decoration: Some(Decoration::Break(maximum_width)),
             code: None,
             diagram: None,
+            fence: None,
             continuation: false,
             table: false,
         });
@@ -956,6 +1088,7 @@ fn flow_spans(
             decoration: None,
             code: None,
             diagram: None,
+            fence: None,
             continuation: continues(previous.as_ref(), &line),
             table: false,
         };
@@ -1471,7 +1604,24 @@ fn lay_code_block(
     let opening = rows[start].trim_start();
     let fence_length = opening.chars().take_while(|c| *c == mark).count();
     let is_close = |row: &str| closes_fence(row, mark) && row.trim().len() >= fence_length;
-    let is_mermaid = !is_outside_text() && opening[fence_length..].trim() == "mermaid";
+    let info = &opening[fence_length..];
+    let is_mermaid = !is_outside_text() && info.trim() == "mermaid";
+    let style = metrics.fences;
+    let fence = Arc::new(CodeFence {
+        language: fence_language(info),
+        bar: style.bar,
+        control: style.control,
+    });
+    // The bar's own width: the language and the control beside it, so that a
+    // block of one short line is still wide enough to carry them.
+    let bar_width = if style.bar > 0 {
+        let label = fence.language.as_deref().map_or(0, |language| {
+            metrics.measure(language, style.label_size).ceil() as i32 + style.label_inset
+        });
+        label + style.label_inset * 2 + style.control
+    } else {
+        0
+    };
     let end = (start + 1..rows.len())
         .find(|&row| is_close(&rows[row]))
         .unwrap_or(rows.len());
@@ -1490,19 +1640,24 @@ fn lay_code_block(
                 mermaid::layout(&source[opened..closed], room.for_a_table(), metrics)
             {
                 let mut line = blank_line(metrics, metrics.size);
-                line.width = diagram.width;
-                line.height = diagram.height;
-                line.decoration = Some(Decoration::Panel(diagram.width));
+                line.width = diagram.width.max(bar_width.min(room.for_a_table()));
+                line.height = diagram.height + style.bar;
+                line.decoration = Some(Decoration::Panel(line.width));
                 line.code = Some(opened..closed);
+                line.fence = Some(FenceLine {
+                    fence,
+                    head: style.bar,
+                    tone: DiffTone::Plain,
+                });
                 line.diagram = Some(Arc::new(diagram));
                 lines.push(line);
                 return end + 1;
             }
         }
         let detail = if end == rows.len() {
-            "Mermaid source · waiting for the closing fence"
+            metrics.captions.unclosed_chart
         } else {
-            "Mermaid source · this diagram could not be drawn with the supported flowchart syntax at this width"
+            metrics.captions.undrawable_chart
         };
         flow(
             detail,
@@ -1521,10 +1676,20 @@ fn lay_code_block(
     };
     let (height, baseline) = (metrics.line_box)(metrics.size);
     let room = (maximum_width - PANEL_PADDING * 2).max(1) as f32;
+    let is_diff = fence.language.as_deref().is_some_and(|language| {
+        ["diff", "patch"]
+            .iter()
+            .any(|name| language.eq_ignore_ascii_case(name))
+    });
     let first = lines.len();
     let mut index = start + 1;
     while index < end {
         let text = &rows[index];
+        let tone = if is_diff {
+            DiffTone::of(text)
+        } else {
+            DiffTone::Plain
+        };
         let mut previous: Option<Range<usize>> = None;
         for line in wrap_offsets(text, room, |character| {
             (metrics.code_advance)(character, metrics.size)
@@ -1554,6 +1719,11 @@ fn lay_code_block(
                 decoration: None,
                 code: None,
                 diagram: None,
+                fence: Some(FenceLine {
+                    fence: fence.clone(),
+                    head: 0,
+                    tone,
+                }),
                 continuation,
                 table: false,
             });
@@ -1563,7 +1733,22 @@ fn lay_code_block(
     // An empty fence still draws its panel, so an answer that opened one does
     // not simply vanish.
     if lines.len() == first {
-        lines.push(blank_line(metrics, metrics.size));
+        lines.push(Line {
+            fence: Some(FenceLine {
+                fence: fence.clone(),
+                head: 0,
+                tone: DiffTone::Plain,
+            }),
+            ..blank_line(metrics, metrics.size)
+        });
+    }
+    // The bar stands in rows the block's first line keeps above its text, so
+    // it covers none of the code and adds no line a selection would copy.
+    let head = &mut lines[first];
+    head.height += style.bar;
+    head.baseline += style.bar;
+    if let Some(line) = &mut head.fence {
+        line.head = style.bar;
     }
     let panel = lines[first..]
         .iter()
@@ -1571,6 +1756,7 @@ fn lay_code_block(
         .max()
         .unwrap_or(0)
         .saturating_add(PANEL_PADDING * 2)
+        .max(bar_width)
         .min(maximum_width);
     for line in &mut lines[first..] {
         line.width = panel;
@@ -1848,6 +2034,7 @@ fn lay_table_row(
             decoration: None,
             code: None,
             diagram: None,
+            fence: None,
             continuation: false,
             table: true,
         };
@@ -2870,6 +3057,8 @@ mod tests {
             advance: &|_, size| CHARACTER * size / BODY,
             code_advance: &|_, size| CHARACTER * size / BODY,
             line_box: &|size| ((size * 1.375).round() as i32, size.round() as i32),
+            fences: FenceStyle::default(),
+            captions: Captions::default(),
         }
     }
 
@@ -4110,7 +4299,7 @@ mod tests {
         );
         assert_eq!(
             layout_bounded("second", Room::of(4000), &metrics(), &mut budget)[0].text,
-            LAYOUT_FALLBACK
+            Captions::default().loading
         );
     }
 
@@ -4123,7 +4312,7 @@ mod tests {
             };
             let lines = layout_bounded(&source, Room::of(1), &metrics(), &mut budget);
             assert_eq!(lines.len(), 1);
-            assert_eq!(lines[0].text, LAYOUT_FALLBACK);
+            assert_eq!(lines[0].text, Captions::default().loading);
         }
     }
 
@@ -4144,7 +4333,9 @@ mod tests {
             lines.len() < 100,
             "the safety lane must not turn every hostile newline into retained geometry"
         );
-        assert!(lines.iter().all(|line| line.text != LAYOUT_FALLBACK));
+        assert!(lines
+            .iter()
+            .all(|line| line.text != Captions::default().loading));
     }
 
     #[test]
@@ -4422,7 +4613,7 @@ mod tests {
         };
         assert_eq!(
             layout_bounded(source, Room::of(4000), &metrics(), &mut plain)[0].text,
-            LAYOUT_FALLBACK,
+            Captions::default().loading,
             "what a message drawing one character per character would need is not enough"
         );
         let mut charged = LayoutBudget {
@@ -4434,6 +4625,61 @@ mod tests {
             "a + b + c + d",
             "and the projection a formula is admitted under is what it draws as"
         );
+    }
+
+    #[test]
+    fn a_long_answer_is_charged_for_mathematics_only_where_a_formula_can_stand() {
+        let filler = "**bold** words in an ordinary row\n".repeat(1_300);
+        let characters = |source: &str| source.chars().count() + 1;
+        let projected = |source: &str| projected_characters(source, characters(source));
+
+        // Small enough to draw rich, too long to draw rich at the expansion of a formula.
+        let source = format!("{filler}reads `$PATH` **twice**");
+        let LayoutCost { output, .. } = LayoutBudget::cost(&source);
+        let cell = mem::size_of::<Line>() + mem::size_of::<Run>() + mem::size_of::<Range<usize>>();
+        assert!(
+            output + characters(&source) * cell * (math::EXPANSION - 1)
+                > TRANSCRIPT_LAYOUT_OUTPUT_BYTES,
+            "the answer is long enough for the charge to decide how it is drawn"
+        );
+        let lines = layout_bounded(
+            &source,
+            Room::of(4000),
+            &metrics(),
+            &mut LayoutBudget::transcript(),
+        );
+        assert_eq!(lines[0].text, "bold words in an ordinary row");
+        assert_eq!(lines.last().unwrap().text, "reads $PATH twice");
+        assert_eq!(
+            projected(&source),
+            characters(&source),
+            "one dollar sign closes no formula"
+        );
+
+        for row in ["$a+b$", r"so \(a+b\)", r"so \[a+b\]", "so $$a+b$$"] {
+            let source = format!("{filler}{row}");
+            assert_eq!(
+                projected(&source),
+                characters(&source) + characters(row) * (math::EXPANSION - 1),
+                "{row:?} is charged for its own row"
+            );
+        }
+        for rows in [
+            "$$\na+b\n$$",
+            "\\[\na+b\n\\]",
+            "> > $$\n> > a+b\n> > $$",
+            "[\na\\le b\n]",
+            "\\begin{align}\na+b\n\\end{align}",
+        ] {
+            let source = format!("{filler}{rows}");
+            assert_eq!(
+                projected(&source),
+                characters(&source) * math::EXPANSION,
+                "{rows:?} is charged for every row it could run over"
+            );
+        }
+        let source = format!("{filler}[\n1\n]");
+        assert_eq!(projected(&source), characters(&source));
     }
 
     #[test]
@@ -4827,7 +5073,7 @@ mod tests {
         };
         assert_eq!(
             layout_bounded(source, Room::of(4000), &metrics(), &mut plain)[0].text,
-            LAYOUT_FALLBACK
+            Captions::default().loading
         );
         let mut charged = LayoutBudget {
             work: usize::MAX,
@@ -4845,5 +5091,109 @@ mod tests {
             assert_eq!(text, hostile);
             assert!(work <= limit);
         }
+    }
+
+    /// How a conversation stands its blocks: a bar 24 rows tall with a
+    /// control 40 columns wide, and its label at half the body size.
+    fn barred(source: &str, width: i32) -> Vec<Line> {
+        let metrics = Metrics {
+            fences: FenceStyle {
+                bar: 24,
+                control: 40,
+                label_size: BODY / 2.0,
+                label_inset: 4,
+            },
+            ..metrics()
+        };
+        layout(source, Room::of(width), &metrics)
+    }
+
+    #[test]
+    fn a_fence_keeps_the_language_it_names() {
+        for (info, language) in [
+            ("rust", Some("rust")),
+            (" Python ", Some("Python")),
+            ("rust,ignore", Some("rust")),
+            ("ts title=\"a b\"", Some("ts")),
+            ("{.sh}", Some("sh")),
+            ("c++", Some("c++")),
+            ("", None),
+            ("   ", None),
+        ] {
+            let lines = laid(&format!("```{info}\ncode\n```"), 4000);
+            let fence = &lines[0].fence.as_ref().expect("a fenced line").fence;
+            assert_eq!(fence.language.as_deref(), language, "{info:?}");
+        }
+        let long = laid(&format!("```{}\ncode\n```", "é".repeat(500)), 4000);
+        let language = long[0].fence.as_ref().unwrap().fence.language.clone();
+        assert_eq!(
+            language.unwrap().chars().count(),
+            MAX_FENCE_LANGUAGE_CHARACTERS
+        );
+        assert_eq!(laid("prose", 4000)[0].fence, None);
+    }
+
+    #[test]
+    fn a_bar_stands_in_rows_of_its_own_and_adds_no_line_to_copy() {
+        let source = "```rust\na\nb\n```\n```\n```";
+        let (plain, lines) = (laid(source, 4000), barred(source, 4000));
+        assert_eq!(
+            lines.iter().map(|line| &line.text).collect::<Vec<_>>(),
+            plain.iter().map(|line| &line.text).collect::<Vec<_>>(),
+            "the bar is no line a selection could take"
+        );
+        assert_eq!(
+            lines.iter().map(Line::head).collect::<Vec<_>>(),
+            [24, 0, 24],
+            "only a block's first line keeps the bar's rows, an empty block's too"
+        );
+        for (with, without) in lines.iter().zip(&plain) {
+            assert_eq!(with.height, without.height + with.head());
+            assert_eq!(with.baseline, without.baseline + with.head());
+            assert_eq!(without.head(), 0);
+        }
+        // "rust" is four characters of two columns, with its insets.
+        assert_eq!(lines[0].width, 4 * 2 + 4 + 4 * 2 + 40);
+        assert_eq!(lines[0].width, lines[1].width);
+        assert!(
+            barred(source, 30).iter().all(|line| line.width <= 30),
+            "a bar never widens a block past its room"
+        );
+
+        let chart = "```mermaid\nflowchart TD\n  A --> B\n```";
+        let (plain, lines) = (laid(chart, 4000), barred(chart, 4000));
+        let diagram = lines[0].diagram.as_ref().expect("a drawn chart");
+        assert_eq!(lines[0].height, diagram.height + 24);
+        assert_eq!(plain[0].height, diagram.height);
+    }
+
+    #[test]
+    fn only_a_diff_tells_its_lines_apart() {
+        let body = "--- a/one\n+++ b/one\n@@ -1,2 +1,2 @@\n kept\n-old\n+new\n-\n+";
+        let tones = |info: &str, width: i32| {
+            laid(&format!("```{info}\n{body}\n```"), width)
+                .iter()
+                .map(|line| line.fence.as_ref().unwrap().tone)
+                .collect::<Vec<_>>()
+        };
+        use DiffTone::{Added, Hunk, Plain, Removed};
+        let wanted = [Plain, Plain, Hunk, Plain, Removed, Added, Removed, Added];
+        for info in ["diff", "patch", "DIFF"] {
+            assert_eq!(tones(info, 4000), wanted, "{info}");
+        }
+        assert_eq!(tones("rust", 4000), [Plain; 8]);
+        assert_eq!(tones("", 4000), [Plain; 8]);
+
+        let wrapped = laid(
+            "```diff\n+one two three four\n```",
+            (9.0 * CHARACTER) as i32 + PANEL_PADDING * 2,
+        );
+        assert!(wrapped.len() > 1 && wrapped[1].continuation);
+        assert!(
+            wrapped
+                .iter()
+                .all(|line| line.fence.as_ref().unwrap().tone == Added),
+            "a wrapped line is added to its end"
+        );
     }
 }

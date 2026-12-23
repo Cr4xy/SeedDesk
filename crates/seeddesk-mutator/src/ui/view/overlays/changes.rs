@@ -84,6 +84,18 @@ impl ChangedFilesPanel {
         }
     }
 
+    /// The lines every listed file adds and removes together, or `None` while
+    /// the list is being read and where no listed file has lines to count.
+    pub(crate) fn total_lines(&self) -> Option<crate::frontend::ChangedLines> {
+        self.files
+            .iter()
+            .filter_map(|file| file.lines)
+            .reduce(|total, lines| crate::frontend::ChangedLines {
+                added: total.added.saturating_add(lines.added),
+                removed: total.removed.saturating_add(lines.removed),
+            })
+    }
+
     pub(crate) fn subtitle(&self) -> String {
         // What needs a second look on a coordinator's card goes first, where
         // a subtitle too long for the card still shows it.

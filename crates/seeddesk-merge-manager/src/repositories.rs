@@ -2100,6 +2100,8 @@ fn register_repository_conflict(
             resulting_oid: None,
             status: RepairStatus::AwaitingEdits,
             attempt: 0,
+            returned_results: 0,
+            failure: None,
             created_unix_ms: unix_millis(),
             repair_chat: None,
             instruction_id: None,

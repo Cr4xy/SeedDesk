@@ -5,11 +5,19 @@
 #include <limits>
 #include <memory>
 #include <new>
+#include <string>
 #include <utility>
 
 namespace {
 using Results = decltype(ZXing::ReadBarcodes(std::declval<const ZXing::ImageView&>(),
                                            std::declval<const ZXing::ReaderOptions&>()));
+
+struct Answer
+{
+    Results results;
+    // The text sdqr_text gave out last; its view lasts until the next one or sdqr_free.
+    std::string text;
+};
 }
 
 // Status: 0 success, 1 invalid args, 2 alloc, 3 decode error; C++ owns memory until sdqr_free,
@@ -28,13 +36,15 @@ extern "C" int sdqr_decode(const uint8_t* pixels, size_t length, int width, int 
         return 1;
     try {
         ZXing::ReaderOptions options;
-        options.setFormats(ZXing::BarcodeFormat::QRCode);
+        options.setFormats(ZXing::BarcodeFormat::QRCode | ZXing::BarcodeFormat::MicroQRCode |
+                           ZXing::BarcodeFormat::RMQRCode);
         options.setReturnErrors(true);
         // 0 means unlimited in supported ZXing 2.2.1 and 3.x. The default is 255.
         options.setMaxNumberOfSymbols(0);
-        auto results = std::make_unique<Results>(ZXing::ReadBarcodes(
-            ZXing::ImageView(pixels, width, height, ZXing::ImageFormat::Lum), options));
-        *answer = results.release();
+        auto owned = std::make_unique<Answer>();
+        owned->results = ZXing::ReadBarcodes(
+            ZXing::ImageView(pixels, width, height, ZXing::ImageFormat::Lum), options);
+        *answer = owned.release();
         return 0;
     } catch (const std::bad_alloc&) {
         return 2;
@@ -45,7 +55,7 @@ extern "C" int sdqr_decode(const uint8_t* pixels, size_t length, int width, int 
 
 extern "C" size_t sdqr_count(const void* answer) noexcept
 {
-    return answer ? static_cast<const Results*>(answer)->size() : 0;
+    return answer ? static_cast<const Answer*>(answer)->results.size() : 0;
 }
 
 extern "C" int sdqr_at(const void* answer, size_t index, uint8_t* valid,
@@ -57,7 +67,7 @@ extern "C" int sdqr_at(const void* answer, size_t index, uint8_t* valid,
     *bytes = nullptr;
     *length = 0;
     try {
-        const auto& results = *static_cast<const Results*>(answer);
+        const auto& results = static_cast<const Answer*>(answer)->results;
         if (index >= results.size())
             return 1;
         const auto& result = results[index];
@@ -75,7 +85,36 @@ extern "C" int sdqr_at(const void* answer, size_t index, uint8_t* valid,
     }
 }
 
+// The same code as text, by the character set it names or else the one its bytes look to be in:
+// for bytes that are not UTF-8. One that says it holds no text stays invalid.
+extern "C" int sdqr_text(void* answer, size_t index, uint8_t* valid, const uint8_t** bytes,
+                         size_t* length) noexcept
+{
+    if (!answer || !valid || !bytes || !length)
+        return 1;
+    *valid = 0;
+    *bytes = nullptr;
+    *length = 0;
+    try {
+        auto& owned = *static_cast<Answer*>(answer);
+        if (index >= owned.results.size())
+            return 1;
+        const auto& result = owned.results[index];
+        if (result.isValid() && result.contentType() != ZXing::ContentType::Binary) {
+            owned.text = result.text(ZXing::TextMode::Plain);
+            *valid = 1;
+            *bytes = reinterpret_cast<const uint8_t*>(owned.text.data());
+            *length = owned.text.size();
+        }
+        return 0;
+    } catch (const std::bad_alloc&) {
+        return 2;
+    } catch (...) {
+        return 3;
+    }
+}
+
 extern "C" void sdqr_free(void* answer) noexcept
 {
-    delete static_cast<Results*>(answer);
+    delete static_cast<Answer*>(answer);
 }

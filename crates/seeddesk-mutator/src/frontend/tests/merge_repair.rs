@@ -385,6 +385,7 @@ fn instruction(instruction_id: &str) -> MergeRepairInstruction {
         model: AgentModel::ClaudeOpus,
         attempt: 1,
         notice: None,
+        failure: None,
     }
 }
 
@@ -625,6 +626,8 @@ fn carried_repair(status: RepairStatus, resulting_oid: Option<&str>) -> RepairRe
         exhausted_terminal_models: Vec::new(),
         unknown_usage_terminal_failures: Vec::new(),
         clean_validation_retry: false,
+        returned_results: 0,
+        failure: None,
         before_oid: "a".repeat(40),
         target_oid: "a".repeat(40),
         resulting_oid: resulting_oid.map(ToOwned::to_owned),

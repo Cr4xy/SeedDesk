@@ -899,7 +899,6 @@
   "The last official update check failed: {detail}": "De laatste controle op officiële updates is mislukt: {detail}",
   "The last status was reported by the app. It does not show process health or whether the app is still running.": "De laatste status is door de app gemeld. Die toont niet de toestand van het proces of dat de app nog actief is.",
   "The last successful check found no incoming official SeedDesk commits.": "De laatste geslaagde controle vond geen binnenkomende officiële SeedDesk-commits.",
-  "The last successful check found {count} incoming official SeedDesk commits. Open Warnings to review and integrate them.": "De laatste geslaagde controle vond {count} binnenkomende officiële SeedDesk-commits. Open Waarschuwingen om ze te bekijken en te integreren.",
   "The list already holds the {count} repositories SeedDesk keeps. Remove one first.": "De lijst bevat al de {count} repository's die SeedDesk bijhoudt. Verwijder er eerst een.",
   "The list of repositories cannot be used: {error}. Correct or remove {value} to change the list here.": "De lijst met repository's is niet bruikbaar: {error}. Corrigeer of verwijder {value} om de lijst hier te wijzigen.",
   "The machine gave no reason.": "De computer gaf geen reden op.",
@@ -1082,7 +1081,6 @@
   "This window has reached its request limit. Close and reopen the app.": "Dit venster heeft zijn limiet voor verzoeken bereikt. Sluit de app en open hem opnieuw.",
   "Throughput": "Doorvoersnelheid",
   "Time": "Tijd",
-  "Time Control": "Tijdbeheer",
   "Time: {time}": "Tijd: {time}",
   "Trust device": "Apparaat vertrouwen",
   "Trust source": "Vertrouwensbron",
@@ -1159,7 +1157,6 @@
   "You cancelled the pairing.": "U hebt het koppelen geannuleerd.",
   "Your default printer and preferences were saved.": "Uw standaardprinter en voorkeuren zijn opgeslagen.",
   "Your jobs": "Uw taken",
-  "Your keyrings": "Uw sleutelbossen",
   "Your print preferences were not saved. {reason} They are still shown here; press {retry} to try again.": "Uw afdrukvoorkeuren zijn niet opgeslagen. {reason} Ze worden hier nog getoond; druk op {retry} om het opnieuw te proberen.",
   "Your print preferences were not saved: {value}. They are still shown here; press {retry} to try again.": "Uw afdrukvoorkeuren zijn niet opgeslagen: {value}. Ze worden hier nog getoond; druk op {retry} om het opnieuw te proberen.",
   "Your print preferences were saved.": "Uw afdrukvoorkeuren zijn opgeslagen.",
@@ -1492,5 +1489,15 @@
   "The device did not take the change.": "Het apparaat heeft de wijziging niet overgenomen.",
   "repository.profile.channel_peer": "{name} deelt het kanaal ‘{channel}’ met apps die netwerktoegang hebben, zodat gegevens via die apps naar buiten kunnen gaan: {apps}.",
   "repository.profile.control_desktop_warning": "Waarschuwing: {name} vraagt om Bureaublad besturen, waarmee de app zonder te vragen uw volledige toegang in uw apps krijgt. Geef dit alleen aan een app die u net zo vertrouwt als uzelf.",
-  "repository.profile.control_network": "De netwerkinstelling van {name} geldt niet: met Bureaublad besturen kan de app via uw andere apps gegevens versturen."
+  "repository.profile.control_network": "De netwerkinstelling van {name} geldt niet: met Bureaublad besturen kan de app via uw andere apps gegevens versturen.",
+  "SeedDesk found no graphics adapter on this computer, so this choice changes nothing here.": "SeedDesk heeft op deze computer geen grafische adapter gevonden, dus deze keuze verandert hier niets.",
+  "The saved graphics preference could not be read, so SeedDesk uses the fastest adapter. Choose an adapter to save it again.": "De opgeslagen grafische voorkeur kon niet worden gelezen, dus SeedDesk gebruikt de snelste adapter. Kies een adapter om de voorkeur opnieuw op te slaan.",
+  "Clock and synchronization": "Klok en synchronisatie",
+  "Date and time": "Datum en tijd",
+  "Time zone": "Tijdzone",
+  "Regional formats": "Regionale notaties",
+  "official.incoming": {
+    "one": "De laatste geslaagde controle vond {count} binnenkomende officiële SeedDesk-commit. Open Waarschuwingen om deze te bekijken en te integreren.",
+    "other": "De laatste geslaagde controle vond {count} binnenkomende officiële SeedDesk-commits. Open Waarschuwingen om ze te bekijken en te integreren."
+  }
 }

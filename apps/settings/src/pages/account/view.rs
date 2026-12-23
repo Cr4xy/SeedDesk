@@ -16,9 +16,10 @@ use seeddesk_app_widgets::dialog::{self, Button, Content, DialogStyle, Spec};
 use seeddesk_app_widgets::scroll_view::Extent;
 use seeddesk_app_widgets::scrollbar;
 
-use super::app::{App, Target};
+use super::app::{shown, App, Target, PASSWORD_CHANGED};
 use super::model::WorkStatus;
 use super::password::Outcome;
+use crate::service_locale as loc;
 
 pub const DEFINITION: WidgetSource = widget_source!(Definition);
 pub const DRAW: WidgetSource = widget_source!(Draw);
@@ -59,7 +60,7 @@ fn field_content_area(area: Rect) -> Rect {
 }
 
 pub fn label(app: &App, target: Target) -> &'static str {
-    match target {
+    loc::text(match target {
         Target::ChoosePicture => "Choose picture…",
         Target::RemovePicture => "Remove picture",
         Target::SavePicture => "Save picture",
@@ -68,12 +69,12 @@ pub fn label(app: &App, target: Target) -> &'static str {
         Target::SaveName => "Save name",
         Target::DiscardName => "Discard name",
         Target::ChangePassword => "Change password…",
-        Target::Status => app.status_action().unwrap_or("Dismiss"),
+        Target::Status => return app.status_action().unwrap_or(loc::text("Dismiss")),
         Target::Response => "Response",
         Target::Continue => "Continue",
         Target::Cancel if app.dialog_finished() => "Close",
         Target::Cancel => "Cancel",
-    }
+    })
 }
 
 const fn look(target: Target) -> Look {
@@ -134,7 +135,7 @@ impl Element {
     fn describe<'a>(&'a self, app: &App) -> (&'a str, &'static str, bool, &'static [WidgetSource]) {
         match &self.kind {
             Kind::Text { text, ink, .. } => (text.as_str(), ink.role(), false, &SOURCES),
-            Kind::Picture => ("Account picture", "image", false, &SOURCES),
+            Kind::Picture => (loc::text("Account picture"), "image", false, &SOURCES),
             Kind::Field { target, .. } => (
                 label(app, *target),
                 "text-field",
@@ -158,20 +159,22 @@ struct DialogLayout {
     targets: &'static [Target],
     buttons: Vec<Button<'static>>,
     focused: Option<usize>,
+    content: Content,
     placed: dialog::Placed,
     prompt: Rect,
+    prompt_lines: Vec<(Rect, String)>,
     field: Rect,
 }
 
 impl DialogLayout {
-    fn spec<'a>(&'a self, text: &Text) -> Spec<'a> {
+    fn spec(&self) -> Spec<'_> {
         spec_for(
             &self.message,
             self.complaint.as_deref(),
             self.note,
             &self.buttons,
             self.focused,
-            text,
+            self.content,
         )
     }
 
@@ -189,14 +192,12 @@ fn spec_for<'a>(
     note: Option<&'a str>,
     buttons: &'a [Button<'a>],
     focused: Option<usize>,
-    text: &Text,
+    content: Content,
 ) -> Spec<'a> {
-    Spec::new(DIALOG_TITLE, message, buttons)
+    Spec::new(loc::text(DIALOG_TITLE), message, buttons)
         .complaint(complaint)
         .note(note)
-        .content(Content::exactly(
-            text.line_height(body_size()) + metric(6) + field_height(text),
-        ))
+        .content(content)
         .focused(focused)
         .steady(3)
 }
@@ -207,6 +208,8 @@ pub struct Layout {
     pub content_height: i32,
     pub scrollbar_track: Rect,
     elements: Vec<Element>,
+    /// Where the page says why the typed name cannot be saved.
+    pub name_error: Option<Rect>,
     dialog: Option<DialogLayout>,
 }
 
@@ -349,7 +352,7 @@ fn build(app: &App) -> Layout {
         elements: Vec::new(),
     };
 
-    col.heading("Picture");
+    col.heading(loc::text("Picture"));
     let edge = metric(96);
     col.push(Rect::new(x, col.y, edge, edge), Kind::Picture);
     let beside = edge + metric(16);
@@ -372,7 +375,7 @@ fn build(app: &App) -> Layout {
     }
     if let Some(login) = state.username() {
         words = col.paragraph_at(
-            &format!("Signed in as {login}"),
+            &loc::format("Signed in as {login}", &[("login", login)]),
             words_x,
             words,
             words_width,
@@ -391,29 +394,36 @@ fn build(app: &App) -> Layout {
         group,
     );
 
-    col.heading("Full name");
+    col.heading(loc::text("Full name"));
     let name_field = Rect::new(x, col.y, width.min(metric(420)), field_height(&app.text));
     col.push(
         name_field,
         Kind::Field {
             target: Target::Name,
-            hint: "Your full name",
+            hint: loc::text("Your full name"),
         },
     );
     col.y = name_field.bottom() + gap;
     col.buttons(&[Target::SaveName, Target::DiscardName], gap);
-    let login = state.username().unwrap_or("unchanged");
-    col.paragraph(
-        &format!(
-            "Shown on the lock screen, in the Start menu and to other programs. Your login name stays {login}."
+    let name_error = state.name_error().map(|reason| {
+        let top = col.y;
+        col.paragraph(loc::text(reason), Ink::Error, 0);
+        let area = Rect::new(x, top, width, col.y - top);
+        col.y += gap;
+        area
+    });
+    let shown_to = match state.username() {
+        Some(login) => loc::format(
+            "Shown on the lock screen, in the Start menu and to other programs. Your login name stays {login}.",
+            &[("login", login)],
         ),
-        Ink::Muted,
-        group,
-    );
+        None => loc::text("Shown on the lock screen, in the Start menu and to other programs. Your login name stays unchanged.").to_owned(),
+    };
+    col.paragraph(&shown_to, Ink::Muted, group);
 
-    col.heading("Password");
-    col.paragraph(PASSWORD_EXPLAINED, Ink::Muted, gap);
-    col.paragraph(KEYRINGS_EXPLAINED, Ink::Muted, gap);
+    col.heading(loc::text("Password"));
+    col.paragraph(loc::text(PASSWORD_EXPLAINED), Ink::Muted, gap);
+    col.paragraph(loc::text(KEYRINGS_EXPLAINED), Ink::Muted, gap);
     if let Some((result, failed)) = app.password_result() {
         col.paragraph(&result, if failed { Ink::Error } else { Ink::Body }, gap);
     }
@@ -431,6 +441,7 @@ fn build(app: &App) -> Layout {
         content_height: col.y + margin(),
         scrollbar_track: Rect::new(app.width - metric(12), 0, metric(12), app.height),
         elements: col.elements,
+        name_error,
         dialog: None,
     }
 }
@@ -442,17 +453,21 @@ pub fn content_height(app: &App) -> i32 {
 fn build_dialog(app: &App) -> Option<DialogLayout> {
     let view = &app.state().password.as_ref()?.view;
     let message = if view.messages.is_empty() {
-        DIALOG_EXPLAINED.to_owned()
+        loc::text(DIALOG_EXPLAINED).to_owned()
     } else {
         view.messages.join("\n")
     };
-    let complaint = app.complaint.clone().or_else(|| match &view.outcome {
-        Some(Outcome::Failed(error)) => Some(error.to_string()),
-        _ => None,
-    });
+    let complaint = app
+        .complaint
+        .as_ref()
+        .map(shown)
+        .or_else(|| match &view.outcome {
+            Some(Outcome::Failed(error)) => Some(loc::text(error.message()).to_owned()),
+            _ => None,
+        });
     let note = match (&view.outcome, app.question()) {
-        (Some(Outcome::Changed), _) => Some("Your account password was changed."),
-        (None, None) => Some("Waiting for the password program…"),
+        (Some(Outcome::Changed), _) => Some(loc::text(PASSWORD_CHANGED)),
+        (None, None) => Some(loc::text("Waiting for the password program…")),
         _ => None,
     };
     let finished = view.outcome.is_some();
@@ -478,30 +493,55 @@ fn build_dialog(app: &App) -> Option<DialogLayout> {
     let focused = app
         .focus
         .and_then(|focus| targets.iter().position(|&target| target == focus));
-    let placed = dialog::layout(
-        Rect::new(0, 0, app.width, app.height),
-        &app.text,
-        &spec_for(
+    let window = Rect::new(0, 0, app.width, app.height);
+    let style = DialogStyle::standard();
+    let line = app.text.line_height(body_size());
+    let below_prompt = metric(6) + field_height(&app.text);
+    let spec = |content| {
+        spec_for(
             &message,
             complaint.as_deref(),
             note,
             &buttons,
             focused,
-            &app.text,
-        ),
-        &DialogStyle::standard(),
-    );
-    let content = placed.content;
+            content,
+        )
+    };
+    // A system's password program words its questions as it likes, over as many lines as it likes.
+    let mut rows = app.prompt_text().map_or_else(Vec::new, |prompt| {
+        let width = dialog::content_width(window, spec(Content::NONE).width, &style);
+        text::wrap(&app.text, prompt, width.max(1), body_size())
+    });
+    let wanted = i32::try_from(rows.len().max(1)).unwrap_or(i32::MAX / 1024);
+    let content = Content::exactly(wanted.saturating_mul(line) + below_prompt);
+    let placed = dialog::layout(window, &app.text, &spec(content), &style);
+    let band = placed.content;
+    let (above, _) = band.split_bottom(below_prompt.min(band.height));
+    // The end of a question too long even for the whole window is what it asks for.
+    let room = usize::try_from(above.height / line.max(1))
+        .unwrap_or(0)
+        .max(1);
+    rows.drain(..rows.len().saturating_sub(room));
     let prompt = Rect::new(
-        content.x,
-        content.y,
-        content.width,
-        app.text.line_height(body_size()),
+        band.x,
+        band.y,
+        band.width,
+        i32::try_from(rows.len().max(1)).unwrap_or(1) * line,
     );
+    let prompt_lines = rows
+        .into_iter()
+        .zip(0..)
+        .map(|(row, index)| {
+            (
+                Rect::new(prompt.x, prompt.y + index * line, prompt.width, line),
+                row,
+            )
+        })
+        .collect();
     let field = Rect::new(
-        content.x,
+        band.x,
         prompt.bottom() + metric(6),
-        content.width,
+        band.width,
         field_height(&app.text),
     );
     Some(DialogLayout {
@@ -511,8 +551,10 @@ fn build_dialog(app: &App) -> Option<DialogLayout> {
         targets,
         buttons,
         focused,
+        content,
         placed,
         prompt,
+        prompt_lines,
         field,
     })
 }
@@ -524,8 +566,17 @@ pub fn layout(app: &App) -> Layout {
     for el in &mut layout.elements {
         el.area = el.area.offset(0, -scroll);
     }
+    layout.name_error = layout.name_error.map(|area| area.offset(0, -scroll));
     layout.dialog = build_dialog(app);
     layout
+}
+
+#[cfg(test)]
+pub fn prompt_rows(app: &App) -> Vec<(Rect, String)> {
+    layout(app)
+        .dialog
+        .map(|dialog| dialog.prompt_lines)
+        .unwrap_or_default()
 }
 
 pub fn frame(canvas: &mut Canvas, app: &App) {
@@ -567,7 +618,7 @@ pub fn frame(canvas: &mut Canvas, app: &App) {
             canvas,
             &app.text,
             &dialog.placed,
-            &dialog.spec(&app.text),
+            &dialog.spec(),
             &DialogStyle::standard(),
             |index| {
                 dialog
@@ -576,12 +627,12 @@ pub fn frame(canvas: &mut Canvas, app: &App) {
                     .map_or(seeddesk_ui::ButtonState::Disabled, |t| app.button_state(*t))
             },
         );
-        if let Some(prompt) = app.prompt_text() {
+        for (area, words) in &dialog.prompt_lines {
             app.text.draw_in(
                 canvas,
-                dialog.prompt,
+                *area,
                 Align::Left,
-                prompt,
+                words,
                 body_size(),
                 crate::theme::role_text(),
             );
@@ -667,12 +718,12 @@ fn payload_in(
         return None;
     }
     let mut hierarchy = Hierarchy::new();
-    hierarchy.push_rect(PAGE_LABEL, "page", false, page, &SOURCES);
+    hierarchy.push_rect(loc::text(PAGE_LABEL), "page", false, page, &SOURCES);
     if let Some(dialog) = &layout.dialog {
         if !dialog::inspect(
             &mut hierarchy,
             &dialog.placed,
-            &dialog.spec(&app.text),
+            &dialog.spec(),
             x,
             y,
             &SOURCES,
@@ -703,7 +754,7 @@ fn scope(app: &App) -> WidgetValue {
     let state = app.state();
     let modal = state.password.as_ref().map(|_| ModalState {
         identity: DIALOG_ID.to_owned(),
-        title: DIALOG_TITLE.to_owned(),
+        title: loc::text(DIALOG_TITLE).to_owned(),
     });
     let work = state.work.map(|work| WorkSnapshot {
         identity: work.id.to_string(),
@@ -837,6 +888,9 @@ pub fn inventory(app: &App, max_nodes: u32) -> WidgetInventoryPayload {
         let current_status = app.status().map(|(status, _)| status);
         for el in &layout.elements {
             let (id, value, state) = match &el.kind {
+                Kind::Text { .. } if layout.name_error.is_some_and(|area| area.y == el.area.y) => {
+                    (Some("account-name-error"), None, passive)
+                }
                 Kind::Text { text, .. } => (
                     (current_status.as_deref() == Some(text.as_str())).then_some("account-status"),
                     None,

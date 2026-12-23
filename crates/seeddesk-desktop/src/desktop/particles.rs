@@ -1,21 +1,24 @@
 //! Broker simulates and draws particles at every refresh with zero per-frame generation cost until
-//! withdrawal; emitters ride window or burn/wipe front tracks (including `EMBERS`). Disabled under
-//! Reduce motion, high contrast, Screen effects off, or broker lock/shortcut planes.
+//! withdrawal; emitters ride window tracks or the front of its effect, or start at a window's bar
+//! button. Disabled under Reduce motion, high contrast, Screen effects off, or broker lock/shortcut
+//! planes.
 
 use super::*;
 use seeddesk_core::desktop_protocol::{
-    ParticleCarrier, ParticleColouring, ParticleEmitter, ParticleLayer, ParticleSpawn,
-    ParticleSprite, ParticleTarget, PresentationSample, PresentationTrack, EDGE_BOTTOM, EDGE_LEFT,
-    EDGE_RIGHT, EDGE_TOP, MAX_PARTICLE_EMITTERS, MAX_SCENE_PARTICLES,
+    CustomParticleSprite, ParticleCarrier, ParticleColouring, ParticleEmitter, ParticleLayer,
+    ParticleSpawn, ParticleSprite, ParticleTarget, PresentationSample, PresentationTrack,
+    EDGE_BOTTOM, EDGE_LEFT, EDGE_RIGHT, EDGE_TOP, MAX_CUSTOM_PARTICLE_SPRITES,
+    MAX_PARTICLE_EMITTERS, MAX_SCENE_PARTICLES,
 };
-use seeddesk_ui::appearance::theme::motion::Flourish;
+use seeddesk_ui::appearance::theme::effect_material::{EffectFront, FrontAxis};
+use seeddesk_ui::appearance::theme::motion::Reveal;
 pub(super) use seeddesk_ui::appearance::theme::particles::Event;
 use seeddesk_ui::appearance::theme::particles::{
-    Birthplace, Edge, Emitter, Layer, Riding, Sprite, Toward,
+    Birthplace, CustomSprite, Edge, Emitter, Layer, Riding, Sprite, Toward,
 };
-use seeddesk_ui::appearance::window_effect::{self, Effect};
 use seeddesk_ui::appearance::{self as visual, theme};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 /// How long after its last particle should have died an emitter is still
 /// declared: the broker starts its clock when it adopts the answer, a little
@@ -36,11 +39,14 @@ struct Happened {
 
 struct Flying {
     emitter: ParticleEmitter,
+    custom_sprite: Option<CustomParticleSprite>,
     /// On the motion clock.
     ends: u64,
     /// Whether this emitter came from typing sparks rather than theme events.
     thrown: bool,
 }
+
+const MAX_CACHED_CUSTOM_SPRITES: usize = 32;
 
 #[derive(Default)]
 struct Particles {
@@ -49,6 +55,8 @@ struct Particles {
     /// sparks a keystroke throws — waiting for the next composition.
     thrown: Vec<ParticleEmitter>,
     flying: Vec<Flying>,
+    /// Deterministic rasterized custom particle sprites cached by content hash.
+    sprite_cache: BTreeMap<u64, CustomParticleSprite>,
     /// The notifications standing over the screen at the last composition;
     /// nothing before the first, so a reload sends nothing flying.
     known_popups: Option<BTreeSet<notifications::NotificationKey>>,
@@ -118,16 +126,11 @@ fn pointer_of(state: &DesktopState) -> [f32; 2] {
 pub(super) fn window_event(state: &DesktopState, event: Event, window: u64) {
     let (decorated, aims) = theme::with(|theme| {
         let emitters = theme.particles.at(event);
-        let flourish = match event {
-            Event::WindowOpen => theme.motion.window_open.map(|reveal| reveal.flourish),
-            Event::WindowClose => theme.motion.window_close.map(|reveal| reveal.flourish),
-            _ => None,
-        };
         (
-            !emitters.is_empty() || flourish == Some(Flourish::Embers),
-            emitters
-                .iter()
-                .any(|emitter| emitter.toward == Some(Toward::Button)),
+            !emitters.is_empty(),
+            emitters.iter().any(|emitter| {
+                emitter.toward == Some(Toward::Button) || emitter.from == Birthplace::Button
+            }),
         )
     });
     if !allowed() || !decorated {
@@ -154,14 +157,7 @@ pub(super) fn window_event(state: &DesktopState, event: Event, window: u64) {
 
 pub(super) fn launch_event(state: &DesktopState, frame: Rect) {
     for event in [Event::Launch, Event::WindowOpen] {
-        let decorated = theme::with(|theme| {
-            !theme.particles.at(event).is_empty()
-                || (event == Event::WindowOpen
-                    && theme
-                        .motion
-                        .window_open
-                        .is_some_and(|reveal| reveal.flourish == Flourish::Embers))
-        });
+        let decorated = theme::with(|theme| !theme.particles.at(event).is_empty());
         if !allowed() || !decorated {
             continue;
         }
@@ -251,14 +247,14 @@ fn notice_arrivals(particles: &mut Particles, state: &DesktopState) {
 /// of them ends.
 pub(super) fn declare(state: &mut DesktopState, suppress_theme: bool, suppress_sparks: bool) {
     let now = shell_motion::motion_now();
-    let declared = PARTICLES.with(|particles| {
+    let (declared, custom_sprites) = PARTICLES.with(|particles| {
         let particles = &mut *particles.borrow_mut();
         notice_arrivals(particles, state);
         if !allowed() {
             particles.happened.clear();
             particles.thrown.clear();
             particles.flying.clear();
-            return Vec::new();
+            return (Vec::new(), Vec::new());
         }
         let ends = |emitter: &ParticleEmitter| {
             now + u64::from(emitter.delay_micros)
@@ -274,6 +270,7 @@ pub(super) fn declare(state: &mut DesktopState, suppress_theme: bool, suppress_s
                 let ends = ends(&emitter);
                 particles.flying.push(Flying {
                     emitter,
+                    custom_sprite: None,
                     ends,
                     thrown: true,
                 });
@@ -285,23 +282,20 @@ pub(super) fn declare(state: &mut DesktopState, suppress_theme: bool, suppress_s
         } else {
             for happened in std::mem::take(&mut particles.happened) {
                 let emitters = theme::with(|theme| {
-                    let mut emitters = theme
+                    theme
                         .particles
                         .at(happened.event)
                         .iter()
                         .filter_map(|emitter| {
                             broker_emitter(particles, state, &happened, emitter, theme)
                         })
-                        .collect::<Vec<_>>();
-                    if let Some(embers) = flourish_embers(particles, state, &happened, theme) {
-                        emitters.push(embers);
-                    }
-                    emitters
+                        .collect::<Vec<_>>()
                 });
-                for emitter in emitters {
+                for (emitter, custom_sprite) in emitters {
                     let ends = ends(&emitter);
                     particles.flying.push(Flying {
                         emitter,
+                        custom_sprite,
                         ends,
                         thrown: false,
                     });
@@ -312,27 +306,85 @@ pub(super) fn declare(state: &mut DesktopState, suppress_theme: bool, suppress_s
         // The newest win the scene's budget: the oldest give their place up.
         let mut alive = 0_u32;
         let mut kept = 0;
+        let mut kept_sprites: BTreeMap<u64, CustomParticleSprite> = BTreeMap::new();
         for flying in particles.flying.iter().rev() {
             let capacity = flying.emitter.capacity();
             if kept == MAX_PARTICLE_EMITTERS || alive + capacity > MAX_SCENE_PARTICLES {
                 break;
+            }
+            if let Some(sprite) = &flying.custom_sprite {
+                if !kept_sprites.contains_key(&sprite.id)
+                    && kept_sprites.len() >= MAX_CUSTOM_PARTICLE_SPRITES
+                {
+                    break;
+                }
+                kept_sprites
+                    .entry(sprite.id)
+                    .or_insert_with(|| sprite.clone());
             }
             alive += capacity;
             kept += 1;
         }
         let dropped = particles.flying.len() - kept;
         particles.flying.drain(..dropped);
-        particles
-            .flying
-            .iter()
-            .map(|flying| (flying.emitter.clone(), flying.ends))
-            .collect::<Vec<_>>()
+        (
+            particles
+                .flying
+                .iter()
+                .map(|flying| (flying.emitter.clone(), flying.ends))
+                .collect::<Vec<_>>(),
+            kept_sprites.into_values().collect::<Vec<_>>(),
+        )
     });
     if let Some(soonest) = declared.iter().map(|(_, ends)| *ends).min() {
         request_wake(state, soonest.saturating_sub(now));
     }
     state.appearance.gpu_scene.particles =
         declared.into_iter().map(|(emitter, _)| emitter).collect();
+    state.appearance.gpu_scene.custom_particle_sprites = custom_sprites;
+}
+
+/// Pre-warms every custom particle sprite declared by the currently adopted theme into the
+/// desktop's content-hashed sprite cache so the first particle event's `declare()` never pays
+/// cold rasterization on the answer path.
+pub(super) fn warm_theme_sprites() {
+    PARTICLES.with(|particles| {
+        let particles = &mut *particles.borrow_mut();
+        theme::with(|theme| {
+            for sprite in theme.particles.sprites.values() {
+                let _ = rasterize_cached(particles, sprite);
+            }
+        });
+    });
+}
+
+#[cfg(test)]
+pub(super) fn has_cached_custom_sprite_for_tests(hash: u64) -> bool {
+    PARTICLES.with(|particles| particles.borrow().sprite_cache.contains_key(&hash))
+}
+
+fn rasterize_cached(
+    particles: &mut Particles,
+    sprite: &CustomSprite,
+) -> Option<CustomParticleSprite> {
+    let hash = sprite.content_hash();
+    if let Some(cached) = particles.sprite_cache.get(&hash) {
+        return Some(cached.clone());
+    }
+    let raster = sprite.rasterize_shared().ok()?;
+    let built = CustomParticleSprite {
+        id: raster.id,
+        width: raster.width,
+        height: raster.height,
+        tumble_shade: raster.tumble_shade,
+        rgba: Arc::from(raster.rgba.as_slice()),
+    };
+    built.validate().ok()?;
+    if particles.sprite_cache.len() >= MAX_CACHED_CUSTOM_SPRITES {
+        particles.sprite_cache.clear();
+    }
+    particles.sprite_cache.insert(hash, built.clone());
+    Some(built)
 }
 
 fn sprite_of(sprite: Sprite) -> Option<ParticleSprite> {
@@ -347,7 +399,6 @@ fn sprite_of(sprite: Sprite) -> Option<ParticleSprite> {
         Sprite::Bubble => ParticleSprite::Bubble,
         Sprite::Confetti => ParticleSprite::Confetti,
         Sprite::Ring => ParticleSprite::Ring,
-        Sprite::Prism => ParticleSprite::Prism,
         Sprite::Unknown => return None,
     })
 }
@@ -375,38 +426,82 @@ fn window_track(state: &DesktopState, window: u64) -> Option<([i32; 2], Presenta
         .and_then(|transform| Some((transform.pivot, transform.track.clone()?)))
 }
 
-fn effect_of(theme: &theme::Theme, event: Event) -> Option<Effect> {
+fn reveal_of(theme: &theme::Theme, event: Event) -> Option<Reveal> {
     match event {
-        Event::WindowOpen => theme.motion.window_open?.effect,
-        Event::WindowClose => theme.motion.window_close?.effect,
+        Event::WindowOpen => theme.motion.window_open,
+        Event::WindowClose => theme.motion.window_close,
         _ => None,
     }
 }
 
-/// Returns `(line, runs_down)` in logical pixels for `effect`'s front at `progress`, or the bottom
-/// edge when no effect is active.
-fn front(frame: Rect, effect: Option<Effect>, progress: f32) -> ([[f32; 2]; 2], bool) {
+/// Returns `(line, runs_down)` in logical pixels for an effect's `front` at `progress`, or the
+/// bottom edge when the effect has none. A ring without a window to spread over rises like a line.
+fn front_line(frame: Rect, front: Option<EffectFront>, progress: f32) -> ([[f32; 2]; 2], bool) {
     let (left, top) = (frame.x as f32, frame.y as f32);
     let (right, bottom) = (frame.right() as f32, frame.bottom() as f32);
     let across = |y: f32| ([[left, y], [right, y]], false);
     let down = |x: f32| ([[x, top], [x, bottom]], true);
-    match effect {
-        Some(effect) if effect.kind == window_effect::Kind::Burn => {
-            // The burn eats from the bottom up, its front a little ahead
-            // of what it has taken.
-            across(bottom - frame.height as f32 * ((1.0 - progress) * 1.25).min(1.0))
-        }
-        Some(effect) if effect.kind == window_effect::Kind::Wipe => {
-            let along = progress.clamp(0.0, 1.0);
-            match effect.values[0].round() as i32 {
-                1 => across(bottom - frame.height as f32 * along),
-                2 => down(left + frame.width as f32 * along),
-                3 => down(right - frame.width as f32 * along),
-                _ => across(top + frame.height as f32 * along),
-            }
-        }
-        _ => across(bottom),
+    let Some(front) = front else {
+        return across(bottom);
+    };
+    let share = front.share(progress);
+    match front {
+        EffectFront::Line {
+            axis: FrontAxis::Down,
+            ..
+        } => across(top + frame.height as f32 * share),
+        EffectFront::Line {
+            axis: FrontAxis::Across,
+            ..
+        } => down(left + frame.width as f32 * share),
+        EffectFront::Ring { .. } => across(bottom - frame.height as f32 * share),
     }
+}
+
+/// What an effect spreading as a ring bears its particles along: a chord of the ring where it
+/// ends, drawn together round the point `lit` it spreads from and opened out as far as the ring
+/// has come. The chord's ends stand on the two sides farthest from there, so it never leaves the
+/// window.
+fn ring_spawn(
+    frame: Rect,
+    front: EffectFront,
+    lit: [f32; 2],
+    track: &PresentationTrack,
+) -> (ParticleSpawn, Option<ParticleCarrier>) {
+    let size = [frame.width as f32, frame.height as f32];
+    let far = lit.map(|share| if share > 0.5 { 0.0 } else { 1.0 });
+    let toward = |axis: usize| far[axis] + (lit[axis] - far[axis]) * 0.6;
+    let at =
+        |x: f32, y: f32| scene_point([frame.x as f32 + x * size[0], frame.y as f32 + y * size[1]]);
+    let samples = track
+        .samples
+        .iter()
+        .map(|sample| {
+            let come = front.share(f32::from(sample.progress) / 1000.0);
+            let scale = (come * 1000.0).round().max(1.0) as u32;
+            PresentationSample {
+                opacity: 1000,
+                scale: [scale; 2],
+                translation: sample.translation,
+                progress: 0,
+            }
+        })
+        .collect();
+    (
+        ParticleSpawn::Line {
+            from: at(toward(0), far[1]),
+            to: at(far[0], toward(1)),
+        },
+        Some(ParticleCarrier {
+            pivot: at(lit[0], lit[1]),
+            track: PresentationTrack {
+                id: 0,
+                step_micros: track.step_micros,
+                samples,
+            },
+            rides: false,
+        }),
+    )
 }
 
 /// Builds a spawn and presentation track riding `event`'s effect front across each sample of the
@@ -414,30 +509,37 @@ fn front(frame: Rect, effect: Option<Effect>, progress: f32) -> ([[f32; 2]; 2], 
 fn front_spawn(
     state: &DesktopState,
     happened: &Happened,
-    effect: Option<Effect>,
+    reveal: Option<Reveal>,
 ) -> (ParticleSpawn, Option<ParticleCarrier>) {
     let line = |ends: [[f32; 2]; 2]| ParticleSpawn::Line {
         from: scene_point(ends[0]),
         to: scene_point(ends[1]),
     };
+    let window = state
+        .windows
+        .iter()
+        .find(|window| Some(window.id) == happened.window);
+    let lit = lit_at(window, happened.subject).map(|share| share.clamp(0.0, 1.0));
+    let front = reveal.and_then(|reveal| reveal.front());
     let ridden = happened
         .window
         .and_then(|window| window_track(state, window))
-        .filter(|(_, track)| effect.is_some() && !track.samples.is_empty());
+        .filter(|(_, track)| {
+            reveal.is_some_and(|reveal| reveal.has_effect()) && !track.samples.is_empty()
+        });
     let Some((pivot, track)) = ridden else {
         let progress = if happened.event == Event::WindowClose {
             1.0
         } else {
             0.0
         };
-        return (line(front(happened.subject, effect, progress).0), None);
+        return (line(front_line(happened.subject, front, progress).0), None);
     };
+    if let Some(ring @ EffectFront::Ring { .. }) = front {
+        return ring_spawn(happened.subject, ring, lit, &track);
+    }
     let place = |sample: &PresentationSample| {
-        front(
-            happened.subject,
-            effect,
-            f32::from(sample.progress) / 1000.0,
-        )
+        front_line(happened.subject, front, f32::from(sample.progress) / 1000.0)
     };
     let (first, runs_down) = place(&track.samples[0]);
     let axis = usize::from(!runs_down);
@@ -488,8 +590,14 @@ fn broker_emitter(
     happened: &Happened,
     emitter: &Emitter,
     theme: &theme::Theme,
-) -> Option<ParticleEmitter> {
-    let sprite = sprite_of(emitter.sprite)?;
+) -> Option<(ParticleEmitter, Option<CustomParticleSprite>)> {
+    let (sprite, custom_sprite) = if let Some(key) = emitter.custom_sprite.as_deref() {
+        let spec = theme.particles.sprite(key)?;
+        let raster = rasterize_cached(particles, spec)?;
+        (ParticleSprite::Dot, Some(raster))
+    } else {
+        (sprite_of(emitter.sprite)?, None)
+    };
     let subject = happened.subject;
     let corners = |ends: [[f32; 2]; 2]| {
         let [a, b] = ends.map(|end| on(subject, end));
@@ -541,9 +649,17 @@ fn broker_emitter(
             },
             None,
         ),
-        Birthplace::Front => front_spawn(state, happened, effect_of(theme, happened.event)),
+        Birthplace::Front => front_spawn(state, happened, reveal_of(theme, happened.event)),
+        // Born at the window's button on the bar; an event with no button
+        // there sends nothing flying.
+        Birthplace::Button => (
+            ParticleSpawn::Point {
+                at: scene_point(happened.button?),
+            },
+            None,
+        ),
     };
-    if carrier.is_none() && emitter.rides != Riding::Still {
+    if carrier.is_none() && emitter.rides != Riding::Still && emitter.from != Birthplace::Button {
         carrier = happened
             .window
             .and_then(|window| window_track(state, window))
@@ -576,6 +692,7 @@ fn broker_emitter(
             Layer::Front => ParticleLayer::Front,
         },
         sprite,
+        custom_sprite: custom_sprite.as_ref().map(|s| s.id),
         spawn,
         carrier,
         delay_micros: emitter.delay_ms * 1000,
@@ -621,82 +738,7 @@ fn broker_emitter(
     // refuse — laid over a subject past the desktop's grid — draws nothing
     // rather than costing the whole answer.
     built.validate().ok()?;
-    Some(built)
-}
-
-/// The embers rising off a burning window, as many as the flourish always
-/// had, in the burn's ember colour.
-const EMBERS: u16 = 36;
-
-fn flourish_embers(
-    particles: &mut Particles,
-    state: &DesktopState,
-    happened: &Happened,
-    theme: &theme::Theme,
-) -> Option<ParticleEmitter> {
-    let reveal = match happened.event {
-        Event::WindowOpen => theme.motion.window_open?,
-        Event::WindowClose => theme.motion.window_close?,
-        _ => return None,
-    };
-    if reveal.flourish != Flourish::Embers {
-        return None;
-    }
-    let colour = reveal
-        .effect
-        .filter(|effect| effect.kind == window_effect::Kind::Burn)
-        .map_or([255, 170, 70], |effect| {
-            [0, 1, 2]
-                .map(|channel| (effect.values[channel] * 255.0).round().clamp(0.0, 255.0) as u8)
-        });
-    let (spawn, carrier) = front_spawn(state, happened, reveal.effect);
-    let (id, seed) = fresh(particles);
-    let px = SCENE_UNITS_PER_PIXEL as u32;
-    let duration = reveal.duration_ms * 1000;
-    let emitter = ParticleEmitter {
-        id,
-        seed,
-        layer: ParticleLayer::Windows,
-        sprite: ParticleSprite::Ember,
-        spawn,
-        carrier,
-        delay_micros: 0,
-        burst: 0,
-        interval_micros: (duration / u32::from(EMBERS)).max(1_000),
-        emit_micros: duration,
-        looping: false,
-        life_micros: [450_000, 900_000],
-        speed: [40 * px, 110 * px],
-        direction: -90_000,
-        spread: 50_000,
-        outward: false,
-        gravity: [0, -30 * px as i32],
-        drag: 600,
-        turbulence: 6 * px,
-        turbulence_millihertz: 1_200,
-        target: None,
-        size: [5 * px, 2 * px],
-        size_spread: 400,
-        stretch_ms: 0,
-        spin: [0, 0],
-        align: false,
-        flutter_millihertz: 0,
-        // White-hot at birth, cooling through the burn's own ember colour.
-        colours: vec![
-            {
-                let [r, g, b] = colour.map(|channel| channel + (255 - channel) / 4 * 3);
-                [r, g, b, u8::MAX]
-            },
-            [colour[0], colour[1], colour[2], 230],
-            [colour[0], colour[1] / 2, colour[2] / 3, 0],
-        ],
-        colouring: ParticleColouring::OverLife,
-        fade: [100, 0],
-        glow: 700,
-        built_in: false,
-    };
-    emitter.validate().ok()?;
-    Some(emitter)
+    Some((built, custom_sprite))
 }
 
 /// Every broker emitter the chosen theme's `event` emitters stand for over
@@ -708,6 +750,16 @@ pub(super) fn emitters_for_tests(
     event: Event,
     subject: Rect,
 ) -> (usize, Vec<ParticleEmitter>) {
+    let (named, built) = emitters_with_sprites_for_tests(state, event, subject);
+    (named, built.into_iter().map(|(e, _)| e).collect())
+}
+
+#[cfg(test)]
+fn emitters_with_sprites_for_tests(
+    state: &DesktopState,
+    event: Event,
+    subject: Rect,
+) -> (usize, Vec<(ParticleEmitter, Option<CustomParticleSprite>)>) {
     PARTICLES.with(|particles| {
         let particles = &mut *particles.borrow_mut();
         let happened = Happened {
@@ -738,28 +790,35 @@ pub(super) fn emitters_for_tests(
 pub(super) fn sustain_every_event_for_tests(state: &DesktopState, subject: Rect) -> bool {
     let mut sustained = Vec::new();
     for event in Event::ALL {
-        let (_, built) = emitters_for_tests(state, event, subject);
-        sustained.extend(built.into_iter().filter_map(|mut emitter| {
-            let capacity = emitter.capacity().max(1);
-            let longest = emitter.life_micros[1];
-            emitter.burst = 0;
-            emitter.delay_micros = 0;
-            emitter.looping = true;
-            emitter.carrier = None;
-            emitter.interval_micros = (longest / capacity).max(1_000);
-            emitter.validate().ok()?;
-            Some(emitter)
-        }));
+        let (_, built) = emitters_with_sprites_for_tests(state, event, subject);
+        sustained.extend(
+            built
+                .into_iter()
+                .filter_map(|(mut emitter, custom_sprite)| {
+                    let capacity = emitter.capacity().max(1);
+                    let longest = emitter.life_micros[1];
+                    emitter.burst = 0;
+                    emitter.delay_micros = 0;
+                    emitter.looping = true;
+                    emitter.carrier = None;
+                    emitter.interval_micros = (longest / capacity).max(1_000);
+                    emitter.validate().ok()?;
+                    Some((emitter, custom_sprite))
+                }),
+        );
     }
     PARTICLES.with(|particles| {
         let particles = &mut *particles.borrow_mut();
-        particles
-            .flying
-            .extend(sustained.into_iter().map(|emitter| Flying {
-                emitter,
-                ends: u64::MAX,
-                thrown: false,
-            }));
+        particles.flying.extend(
+            sustained
+                .into_iter()
+                .map(|(emitter, custom_sprite)| Flying {
+                    emitter,
+                    custom_sprite,
+                    ends: u64::MAX,
+                    thrown: false,
+                }),
+        );
         !particles.flying.is_empty()
     })
 }
@@ -771,6 +830,7 @@ pub(super) fn forget_for_tests() {
         particles.happened.clear();
         particles.thrown.clear();
         particles.flying.clear();
+        particles.sprite_cache.clear();
     });
 }
 

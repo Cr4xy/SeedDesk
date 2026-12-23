@@ -45,6 +45,10 @@ pub(super) const X_SERVER_PASS_LIMIT: Duration = Duration::from_secs(11);
 /// responsive server.
 pub(super) const X_SERVER_MIN_PASS_REMAINDER: Duration = Duration::from_millis(250);
 
+/// A wait this long is named in the journal: the desktop stood still for it, although the server
+/// answered in the end.
+pub(super) const X_SERVER_SLOW_ANSWER: Duration = Duration::from_millis(250);
+
 pub(super) const X_SERVER_ANSWER: crate::clock::Watchdog =
     crate::clock::Watchdog::named("broker.x_server_answer");
 
@@ -561,6 +565,16 @@ impl XwmServerWaits for XServerWait {
             let mut schedule = self.watched.schedule();
             if let Some(pass) = &mut schedule.pass {
                 pass.spent = pass.spent.saturating_add(elapsed);
+            }
+            drop(schedule);
+            if elapsed >= X_SERVER_SLOW_ANSWER {
+                warn!(
+                    event = "x_server_slow_answer",
+                    application_id = %self.application_id,
+                    display_number = self.display_number,
+                    waited_ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
+                    "the desktop waited for an X server"
+                );
             }
         }
         #[cfg(test)]

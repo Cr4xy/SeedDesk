@@ -24,6 +24,10 @@ fn key_file(directory: &Directory) -> PathBuf {
     directory.join("config/Yubico/u2f_keys")
 }
 
+fn count(path: &Path) -> Result<usize, Refusal> {
+    file::keys(path, "alice").map(|keys| keys.len())
+}
+
 fn contents(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap()
 }
@@ -103,17 +107,17 @@ fn removing_takes_out_only_the_accounts_lines_and_keeps_an_empty_file() {
     );
     assert!(!path.exists());
     file::write(&path, &format!("alice:{FIRST}:{SECOND}\n")).unwrap();
-    assert_eq!(file::count(&path, "alice"), Ok(2));
+    assert_eq!(count(&path), Ok(2));
     file::remove(&path, "alice").unwrap();
     assert_eq!(contents(&path), "");
-    assert_eq!(file::count(&path, "alice"), Ok(0));
+    assert_eq!(count(&path), Ok(0));
 }
 
 #[test]
 fn a_written_key_file_and_its_new_folders_belong_to_the_account_alone() {
     let directory = Directory::new("settings-security-keys-private");
     let path = key_file(&directory);
-    assert_eq!(file::count(&path, "alice"), Ok(0), "no file holds no keys");
+    assert_eq!(count(&path), Ok(0), "no file holds no keys");
     file::register(&path, "alice", FIRST).unwrap();
     let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode(&path), 0o600);
@@ -131,7 +135,7 @@ fn a_linked_key_file_is_refused_and_left_as_it_is() {
     std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
 
     assert_eq!(file::read(&path), Err(Refusal::Link));
-    assert_eq!(file::count(&path, "alice"), Err(Refusal::Link));
+    assert_eq!(count(&path), Err(Refusal::Link));
     assert_eq!(file::register(&path, "alice", SECOND), Err(Refusal::Link));
     assert_eq!(file::remove(&path, "alice"), Err(Refusal::Link));
     assert_eq!(file::write(&path, ""), Err(Refusal::Link));
@@ -450,8 +454,8 @@ fn a_touched_key_is_added_to_the_accounts_line_and_counted() {
 fn a_failed_or_late_registration_says_why_and_adds_nothing() {
     for (answer, notice) in [
         (
-            Answer::Failed,
-            "The security key could not be registered. Press Register a security key, then plug in your key within 15 seconds and touch it.",
+            Answer::Failed(String::new()),
+            "The security key could not be registered. Press Register a security key, plug in your key right away, then touch it. You have 60 seconds in all.",
         ),
         (
             Answer::Unchecked,
@@ -459,7 +463,7 @@ fn a_failed_or_late_registration_says_why_and_adds_nothing() {
         ),
         (
             Answer::TimedOut,
-            "No security key was touched in time. Try again.",
+            "No security key was touched within 60 seconds. Try again.",
         ),
         (
             Answer::Missing,
@@ -555,13 +559,25 @@ fn remove_all_takes_out_only_this_accounts_keys() {
         "config/Yubico/u2f_keys",
         format!("alice:{FIRST}:{SECOND}\nbob:{SECOND}\n"),
     );
-    let mut page = page(&directory, Answer::Failed);
+    let mut page = page(&directory, Answer::Failed(String::new()));
     page.refresh();
     assert_eq!(
         label(&page.view(), "keys:count"),
         crate::service_locale::plural("security.key.count", 2, &[("count", "2")])
     );
+    press(&mut page, "remove:confirm");
+    assert_eq!(count(&key_file(&directory)), Ok(2), "nothing was asked yet");
     press(&mut page, "remove");
+    let view = page.view();
+    assert!(!enabled(&view, "remove"));
+    assert!(enabled(&view, "remove:confirm"));
+    assert_eq!(count(&key_file(&directory)), Ok(2), "the first press asks");
+    press(&mut page, "remove:keep");
+    assert!(!enabled(&page.view(), "remove:confirm"));
+    press(&mut page, "remove:confirm");
+    assert_eq!(count(&key_file(&directory)), Ok(2), "the question ended");
+    press(&mut page, "remove");
+    press(&mut page, "remove:confirm");
     let view = page.view();
     assert_eq!(view.notice, None);
     assert_eq!(
@@ -569,6 +585,7 @@ fn remove_all_takes_out_only_this_accounts_keys() {
         text("No security key is registered.")
     );
     assert!(!enabled(&view, "remove"));
+    assert!(!enabled(&view, "remove:confirm"));
     assert_eq!(contents(&key_file(&directory)), format!("bob:{SECOND}\n"));
 }
 
@@ -595,4 +612,122 @@ fn a_linked_key_file_shows_why_the_page_leaves_it_alone() {
         contents(&directory.join("elsewhere")),
         format!("alice:{FIRST}\n")
     );
+}
+
+const THIRD: &str = "S2V5VGhyZWU=,cHVibGljMw==,es256,+presence";
+
+#[test]
+fn one_key_leaves_its_line_and_every_other_line_as_they_were() {
+    let directory = Directory::new("settings-security-keys-one");
+    let path = key_file(&directory);
+    file::write(
+        &path,
+        &format!("bob:{SECOND}\nalice:{FIRST}:{SECOND}:{THIRD}\nalice:{SECOND}\n"),
+    )
+    .unwrap();
+    let keys = file::keys(&path, "alice").unwrap();
+    assert_eq!(keys.len(), 3);
+    file::remove_key(&path, "alice", keys[1].identity()).unwrap();
+    let kept = format!("bob:{SECOND}\nalice:{FIRST}:{THIRD}\nalice:{SECOND}\n");
+    assert_eq!(contents(&path), kept);
+    assert_eq!(
+        file::keys(&path, "alice").unwrap(),
+        [keys[0].clone(), keys[2].clone()],
+        "a key keeps its identity wherever it stands"
+    );
+    file::remove_key(&path, "alice", keys[1].identity()).unwrap();
+    assert_eq!(contents(&path), kept, "a key that is gone changes nothing");
+    // The later line, which pam_u2f did not read, does not come into force.
+    file::remove_key(&path, "alice", keys[0].identity()).unwrap();
+    file::remove_key(&path, "alice", keys[2].identity()).unwrap();
+    assert_eq!(contents(&path), format!("bob:{SECOND}\n"));
+}
+
+#[test]
+fn each_key_is_listed_by_a_code_and_removed_by_its_identity() {
+    let directory = Directory::new("settings-security-keys-list");
+    let path = key_file(&directory);
+    file::write(&path, &format!("alice:{FIRST}:{SECOND}\n")).unwrap();
+    let keys = file::keys(&path, "alice").unwrap();
+    let mut page = page(&directory, Answer::Failed(String::new()));
+    page.refresh();
+    let button = |key: &file::Key| format!("remove-key:{}", key.identity());
+    let view = page.view();
+    for (key, number) in keys.iter().zip(1..) {
+        let shown = label(&view, &button(key));
+        assert_eq!(
+            shown,
+            format!("Remove security key {number} ({})", key.code())
+        );
+        assert!(!shown.contains("S2V5"), "the credential is not shown");
+    }
+    // Another program put a key first meanwhile: the press still means the key it was made on.
+    file::write(&path, &format!("alice:{THIRD}:{FIRST}:{SECOND}\n")).unwrap();
+    press(&mut page, &button(&keys[0]));
+    assert_eq!(contents(&path), format!("alice:{THIRD}:{SECOND}\n"));
+    press(&mut page, &button(&keys[0]));
+    assert_eq!(contents(&path), format!("alice:{THIRD}:{SECOND}\n"));
+    assert_eq!(page.view().notice, None);
+}
+
+#[test]
+fn an_unreadable_key_file_can_be_read_again() {
+    let directory = Directory::new("settings-security-keys-again");
+    let path = key_file(&directory);
+    std::fs::create_dir_all(&path).unwrap();
+    let mut page = page(&directory, Answer::Failed(String::new()));
+    page.refresh();
+    let view = page.view();
+    assert!(view.notice.is_some());
+    assert!(!enabled(&view, "register"));
+    assert!(enabled(&view, "read-again"));
+    press(&mut page, "read-again");
+    assert!(page.view().notice.is_some(), "it still cannot be read");
+    std::fs::remove_dir(&path).unwrap();
+    press(&mut page, "read-again");
+    let view = page.view();
+    assert_eq!(view.notice, None);
+    assert!(enabled(&view, "register"));
+}
+
+#[test]
+fn the_page_says_to_unplug_every_key_before_register() {
+    let directory = Directory::new("settings-security-keys-unplug");
+    let page = page(&directory, Answer::Failed(String::new()));
+    let view = page.view();
+    let at = |id: &str| view.rows.iter().position(|row| row.id == id).unwrap();
+    assert!(label(&view, "unplug").contains("unplug every security key"));
+    assert!(at("unplug") < at("register"));
+}
+
+#[test]
+fn what_pamu2fcfg_says_went_wrong_is_kept_short_and_shown() {
+    let directory = Directory::new("settings-security-keys-said");
+    let class = directory.join("no-class");
+    let program = directory.join("pamu2fcfg");
+    write_fake(
+        &program,
+        "printf 'waiting\\r\\nerror: \\033 FIDO_ERR_PIN_REQUIRED\\n' >&2; exit 1",
+    );
+    let answer = ask(&program, &class);
+    assert_eq!(
+        answer,
+        Answer::Failed("waiting error: FIDO_ERR_PIN_REQUIRED".into())
+    );
+    let mut page = page(&directory, answer);
+    page.refresh();
+    press(&mut page, "register");
+    let notice = page.view().notice.unwrap();
+    assert!(notice.ends_with("\npamu2fcfg said: waiting error: FIDO_ERR_PIN_REQUIRED"));
+
+    // More than is kept neither blocks the program nor reaches the page whole.
+    write_fake(
+        &program,
+        "i=0; while [ $i -lt 2000 ]; do echo complaint$i >&2; i=$((i+1)); done; exit 1",
+    );
+    let Answer::Failed(said) = ask(&program, &class) else {
+        panic!("the program failed");
+    };
+    assert!(said.starts_with('…') && said.contains("complaint"));
+    assert!(said.chars().count() <= 301, "{said}");
 }

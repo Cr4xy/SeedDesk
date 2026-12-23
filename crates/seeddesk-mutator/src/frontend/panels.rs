@@ -53,6 +53,7 @@ impl Mutator {
         }
         self.manager_open = true;
         self.manager_scroll = 0;
+        self.dependency_scroll = None;
         self.manager_detail = None;
         self.notice = None;
         self.held_key = None;
@@ -1759,14 +1760,97 @@ impl Mutator {
     }
 
     pub(crate) fn scroll_merge_manager(&mut self, rows: i32) {
-        let next = scrolled_history_offset(
-            self.manager_scroll,
-            self.merge_manager_model.entries.len(),
-            rows,
-        );
+        let next = scrolled_history_offset(self.manager_scroll, self.manager_row_count(), rows);
         if next != self.manager_scroll {
             self.manager_scroll = next;
             self.frames.invalidate();
+        }
+    }
+
+    pub(super) fn dependency_first(&self) -> usize {
+        self.dependency_scroll
+            .as_ref()
+            .zip(self.merge_manager_model.dependency_approval())
+            .filter(|((commit, _), question)| *commit == question.commit_oid)
+            .map_or(0, |((_, first), _)| *first)
+    }
+
+    /// The dependency approval card as it is drawn, while the Merge Manager's
+    /// list shows it.
+    pub(super) fn dependency_card(&self) -> Option<crate::ManagerDependencyLayout> {
+        if !self.manager_open || self.manager_detail.is_some() || !self.manager_card_stands() {
+            return None;
+        }
+        // A pending repair decision is asked about first, in the same place.
+        if !matches!(
+            self.shown_manager_banner(),
+            Some(crate::ManagerBanner::DependencyApproval { .. })
+        ) {
+            return None;
+        }
+        Some(manager_dependency_layout_from(
+            self.sidebar_width,
+            i32::try_from(self.width).unwrap_or(i32::MAX),
+            i32::try_from(self.content_page_height()).unwrap_or(i32::MAX),
+            self.content_top(),
+            self.merge_manager_model.dependency_approval()?,
+            self.dependency_first(),
+        ))
+    }
+
+    /// Scroll the card's releases, and answer whether they moved.
+    pub(super) fn scroll_dependency_card(&mut self, releases: i32) -> bool {
+        let Some(card) = self.dependency_card() else {
+            return false;
+        };
+        let by = isize::try_from(releases).unwrap_or(0);
+        self.show_dependency_release(card.first.saturating_add_signed(by).min(card.furthest()))
+    }
+
+    fn show_dependency_release(&mut self, first: usize) -> bool {
+        let Some(question) = self.merge_manager_model.dependency_approval() else {
+            return false;
+        };
+        if first == self.dependency_first() {
+            return false;
+        }
+        self.dependency_scroll = Some((question.commit_oid.clone(), first));
+        self.frames.invalidate();
+        true
+    }
+
+    /// Scroll the card just far enough to show the release at `index`.
+    pub(super) fn reveal_dependency_release(&mut self, index: usize) {
+        let Some(card) = self.dependency_card() else {
+            return;
+        };
+        let last = card.first + card.rows.len().saturating_sub(1);
+        if index < card.first {
+            self.show_dependency_release(index);
+        } else if index > last {
+            self.show_dependency_release(card.first + (index - last));
+        }
+    }
+
+    /// A wheel over the card scrolls its releases, and one anywhere else on
+    /// the page scrolls the history under it.
+    pub(super) fn wheel_merge_manager(&mut self, position: (f64, f64), rows: i32) {
+        if self
+            .dependency_card()
+            .is_some_and(|card| card.furthest() > 0 && card.card.contains(position.0, position.1))
+        {
+            self.scroll_dependency_card(rows);
+        } else {
+            self.scroll_merge_manager(rows);
+        }
+    }
+
+    /// The keys read the page from its top: down through the card's releases
+    /// and then through the history, and back the same way.
+    pub(super) fn scroll_manager_page(&mut self, rows: i32) {
+        let history_first = rows < 0 && self.manager_scroll > 0;
+        if history_first || !self.scroll_dependency_card(rows) {
+            self.scroll_merge_manager(rows);
         }
     }
 
@@ -1779,14 +1863,10 @@ impl Mutator {
             i32::try_from(self.width).unwrap_or(i32::MAX),
             i32::try_from(self.content_page_height()).unwrap_or(i32::MAX),
             self.content_top(),
-            manager_banner(&self.merge_manager_model),
+            self.shown_manager_banner(),
         )
         .row_at(position)?;
-        let drawn = self
-            .merge_manager_model
-            .entries
-            .len()
-            .saturating_sub(self.manager_scroll);
+        let drawn = self.manager_row_count().saturating_sub(self.manager_scroll);
         (row < drawn).then_some(row)
     }
 
@@ -1801,11 +1881,7 @@ impl Mutator {
     }
 
     pub(super) fn open_manager_event(&mut self, row: usize) {
-        let entries = self.merge_manager_model.entries();
-        let Some(entry) = entries
-            .get(self.manager_scroll.saturating_add(row))
-            .copied()
-        else {
+        let Some(entry) = self.manager_row(row) else {
             return;
         };
         let following = entry

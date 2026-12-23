@@ -15,8 +15,10 @@ use std::rc::Rc;
 
 use seeddesk_app_drawing::text::Text;
 use seeddesk_app_widgets::find_bar::{self, Asked, Toward};
+use seeddesk_app_widgets::menu;
 use seeddesk_app_widgets::status_line::{Status, Words};
 use seeddesk_app_widgets::tabs::{self, Part};
+use seeddesk_app_widgets::tooltip;
 use seeddesk_ui::{ButtonInteraction, ButtonState};
 
 use crate::font::{CellMetrics, Fonts};
@@ -39,9 +41,9 @@ const MAX_WORK_PER_TURN: usize = 512 * 1024;
 
 pub const WHEEL_ROWS: isize = 3;
 
-/// Logical-pixel movement before a tab press becomes a drag; absorbs slight slips during tab
-/// selection while staying responsive.
-const TAB_DRAG_THRESHOLD: f64 = 8.0;
+/// How long `DEC 2026` synchronized output may hold repaints before forcing a
+/// frame if a misbehaving program never sends `\x1b[?2026l`.
+const SYNC_OUTPUT_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(150);
 
 /// The characters a double-click counts as part of one word. Letters and
 /// digits, and the punctuation that holds a path, a URL or a flag together —
@@ -63,6 +65,10 @@ pub enum Effect {
     /// A tab has been picked up off the strip and is being carried. The
     /// Wayland half starts the drag that decides where it lands.
     DragTab(u64),
+    /// Open another SeedTerm window starting in the active tab's directory.
+    NewWindow,
+    /// Detach an existing tab into a new SeedTerm window of its own.
+    MoveTabToNewWindow(u64),
 }
 
 /// Where a clipboard request was made, independent of later focus changes.
@@ -129,6 +135,38 @@ pub enum KeySubject {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuAction {
+    OpenLink,
+    CopyLink,
+    Copy,
+    Paste,
+    PasteFileNames,
+    Find,
+    ResetDisplay,
+    NewTab,
+    NewWindow,
+    MoveTabToNewWindow,
+    CloseOtherTabs,
+    CloseTab,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ContextMenuKind {
+    Grid { link: Option<String> },
+    Tab { tab_id: u64 },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContextMenu {
+    /// Logical-pixel anchor point where the menu opened.
+    pub anchor: (i32, i32),
+    pub kind: ContextMenuKind,
+    pub highlighted: Option<usize>,
+    pub pressed: Option<usize>,
+    pub viewport: menu::Viewport,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Control {
     Tab(u64),
     CloseTab(u64),
@@ -137,6 +175,8 @@ pub enum Control {
     Search(find_bar::Part),
     Scrollbar,
     Grid,
+    MenuItem(usize),
+    MenuPanel,
     ConfirmClose,
     ConfirmKeep,
     Retry,
@@ -158,7 +198,11 @@ impl Control {
                 | Self::CloseTab(_)
                 | Self::NewTab
                 | Self::Search(
-                    find_bar::Part::Earlier | find_bar::Part::Later | find_bar::Part::Close
+                    find_bar::Part::Earlier
+                        | find_bar::Part::Later
+                        | find_bar::Part::MatchCase
+                        | find_bar::Part::WholeWord
+                        | find_bar::Part::Close
                 )
                 | Self::ConfirmClose
                 | Self::ConfirmKeep
@@ -221,6 +265,7 @@ impl Selection {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CloseIntent {
     Tab(u64),
+    OtherTabs(u64),
     Window,
 }
 
@@ -408,13 +453,20 @@ impl InputQueue {
 #[derive(Clone, Copy)]
 struct ReportedPress {
     tab: u64,
+    button: u8,
     cell: (usize, usize),
 }
 
 /// The work a start does on its worker: find the directory, open the
 /// pseudoterminal and start the program in it.
 type StartWork = Box<
-    dyn FnOnce(&std::sync::atomic::AtomicBool, u16, u16, Option<PathBuf>) -> std::io::Result<Pty>
+    dyn FnOnce(
+            &std::sync::atomic::AtomicBool,
+            u16,
+            u16,
+            (u16, u16),
+            Option<PathBuf>,
+        ) -> std::io::Result<Pty>
         + Send,
 >;
 
@@ -480,6 +532,7 @@ impl StartRecipe {
                     move |stop: &std::sync::atomic::AtomicBool,
                           columns: u16,
                           rows: u16,
+                          pixels: (u16, u16),
                           commands: Option<PathBuf>| {
                         let directory = directory.and_then(StartDirectory::resolve);
                         if stop.load(std::sync::atomic::Ordering::Acquire) {
@@ -491,6 +544,7 @@ impl StartRecipe {
                         Pty::open(
                             columns,
                             rows,
+                            pixels,
                             directory.as_deref(),
                             commands.as_deref(),
                             draft.as_deref(),
@@ -510,8 +564,16 @@ impl StartRecipe {
                     move |_: &std::sync::atomic::AtomicBool,
                           columns: u16,
                           rows: u16,
+                          pixels: (u16, u16),
                           _: Option<PathBuf>| {
-                        Pty::open_command_for(columns, rows, directory.as_deref(), &command, agent)
+                        Pty::open_command_sized(
+                            columns,
+                            rows,
+                            pixels,
+                            directory.as_deref(),
+                            &command,
+                            agent,
+                        )
                     },
                 )
             }
@@ -529,7 +591,7 @@ impl StartRecipe {
                 let directory = directory.as_ref().and_then(StartDirectory::try_clone);
                 let draft = draft.clone();
                 Box::new(
-                    move |_: &std::sync::atomic::AtomicBool, _: u16, _: u16, _| {
+                    move |_: &std::sync::atomic::AtomicBool, _: u16, _: u16, _: (u16, u16), _| {
                         let directory = directory.and_then(StartDirectory::resolve);
                         crate::sealed_shell::recording_terminal(
                             directory.as_deref(),
@@ -538,7 +600,7 @@ impl StartRecipe {
                     },
                 )
             }
-            Self::Command { .. } => Box::new(|_: &std::sync::atomic::AtomicBool, _, _, _| {
+            Self::Command { .. } => Box::new(|_: &std::sync::atomic::AtomicBool, _, _, _, _| {
                 Err(std::io::Error::other(
                     "A recording runs no program: SeedTerm's recording shell plays only the \
                      commands its script names.",
@@ -608,6 +670,7 @@ pub struct Tab {
     /// True during `crate::tab_handoff`: tab stays visible with a frozen screen, and its PTY must
     /// be neither read nor written so the receiving SeedTerm owns the stream.
     pub leaving: bool,
+    sync_output_since: Option<std::time::Instant>,
     /// What [`Tab::running_program`] answers in a test. A detached tab has no
     /// shell behind it, so there is nothing for it to read; the real reading
     /// is `pty.rs`'s own, against a real pseudoterminal.
@@ -641,6 +704,7 @@ impl Tab {
             ended_message: None,
             trouble_detail: None,
             leaving: false,
+            sync_output_since: None,
             #[cfg(test)]
             pretend_running: None,
             #[cfg(test)]
@@ -653,6 +717,20 @@ impl Tab {
     #[must_use]
     pub fn hosted_content(&self) -> Option<&str> {
         self.pty.as_ref()?.hosted_content()
+    }
+
+    pub fn directory_source(&self) -> std::io::Result<Option<crate::pty::DirectorySource>> {
+        let pty = match &self.pty {
+            Some(pty) => pty.directory_source()?,
+            None => None,
+        };
+        if let Some(path) = self.screen.cwd.clone() {
+            return Ok(Some(crate::pty::DirectorySource::Osc7 {
+                path,
+                fallback: pty.map(Box::new),
+            }));
+        }
+        Ok(pty)
     }
 
     #[cfg(test)]
@@ -815,10 +893,13 @@ impl Tab {
         self.pty.as_ref().and_then(Pty::working_directory)
     }
 
-    /// Returns the shell's kernel-reported cwd (`Pty::current_directory`) for session restore, or
-    /// the requested start directory if not yet started.
+    /// Returns the shell's working directory (`OSC 7`, falling back to kernel cwd) for session
+    /// restore, or the requested start directory if not yet started.
     #[must_use]
     pub fn startup_directory(&self) -> Option<PathBuf> {
+        if let Some(cwd) = self.screen.cwd.clone() {
+            return Some(cwd);
+        }
         if let Some(pty) = &self.pty {
             return pty.current_directory();
         }
@@ -1106,6 +1187,8 @@ struct CloseCheck {
 
 pub struct App {
     composition: composition::State,
+    /// Visible `Ctrl+Shift+U` hex preedit shown at the live cursor while active.
+    pub unicode_preedit: Option<String>,
     pub(crate) reader: crate::terminal_text::Document,
     pub(crate) composition_text: Text,
     pub moved_controls:
@@ -1129,12 +1212,16 @@ pub struct App {
     /// The grid's font size, in logical pixels.
     pub text_size: i32,
     desktop_text_size: bool,
+    /// `(base_text_size, was_desktop_text_size)` captured when a touchpad pinch gesture begins.
+    pinch_base: Option<(i32, bool)>,
     pub metrics: CellMetrics,
     pub focused: bool,
     smooth_scroll: Option<(u64, u8, i32, f64)>,
     /// Where the pointer is, in device pixels.
     pub pointer: Option<(f64, f64)>,
     pub hovered: Option<Control>,
+    /// Hover timer for showing the full title of a truncated or clipped tab on the shell clock.
+    pub tab_hover: tooltip::Hover<u64>,
     pub buttons: ButtonInteraction<Control>,
     stable_tabs: seeddesk_ui::stable_list::StableList<Vec<u64>>,
     dragging: Option<Drag>,
@@ -1153,8 +1240,10 @@ pub struct App {
     /// keyboard: Shift over the grid selects text even while the program is
     /// watching the mouse.
     modifiers: Modifiers,
-    /// Whether the primary button is down over a grid the program is watching.
+    /// Whether a mouse button is down over a grid the program is watching.
     mouse_press: Option<ReportedPress>,
+    /// Next shell-clock deadline for drag-to-scroll while selecting past grid edges.
+    drag_scroll_next: Option<std::time::Instant>,
     pub selection: Option<Selection>,
     /// The tab whose live following this selection press temporarily paused.
     selection_followed: Option<u64>,
@@ -1175,6 +1264,7 @@ pub struct App {
     /// began.
     keys: Lifetime<KeySubject>,
     retry_offer: Option<RetryOffer>,
+    pub menu: Option<ContextMenu>,
     pub confirm: Option<Confirm>,
     close_check: Option<CloseCheck>,
     close_sequence: u64,
@@ -1201,6 +1291,16 @@ pub struct App {
     opened: Rc<Cell<u64>>,
 }
 
+/// Compact fingerprint of terminal text, cursor and selection state for
+/// recognising look-only repaints (`Desk::damage_look`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextStateStamp {
+    tab: Option<u64>,
+    identity: (u64, u64),
+    cursor: (usize, usize),
+    selection: Option<Selection>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Drag {
     Text,
@@ -1217,6 +1317,7 @@ pub const SELECT_TEXT_ACTION: seeddesk_app_drawing::widget::WidgetSource = widge
 pub const RETRY_START_ACTION: seeddesk_app_drawing::widget::WidgetSource = widget_source!(Action);
 /// What a Shift+click on a web address runs.
 pub const OPEN_LINK_ACTION: seeddesk_app_drawing::widget::WidgetSource = widget_source!(Action);
+pub const MENU_ACTION: seeddesk_app_drawing::widget::WidgetSource = widget_source!(Action);
 pub const KEY_ACTION: seeddesk_app_drawing::widget::WidgetSource = widget_source!(Action);
 
 impl App {
@@ -1232,6 +1333,7 @@ impl App {
         let metrics = fonts.cell(text_size);
         Self {
             composition: Default::default(),
+            unicode_preedit: None,
             reader: Default::default(),
             composition_text: Text::monospace().expect("the shipped code face is readable"),
             moved_controls: Default::default(),
@@ -1245,11 +1347,13 @@ impl App {
             scale: 1,
             text_size,
             desktop_text_size: true,
+            pinch_base: None,
             metrics,
             focused: true,
             smooth_scroll: None,
             pointer: None,
             hovered: None,
+            tab_hover: tooltip::Hover::new(),
             buttons: ButtonInteraction::new(),
             stable_tabs: seeddesk_ui::stable_list::StableList::default(),
             dragging: None,
@@ -1260,6 +1364,7 @@ impl App {
             tab_scroll: 0,
             modifiers: Modifiers::default(),
             mouse_press: None,
+            drag_scroll_next: None,
             selection: None,
             selection_followed: None,
             link: None,
@@ -1270,6 +1375,7 @@ impl App {
             shown: Lifetime::default(),
             keys: Lifetime::default(),
             retry_offer: None,
+            menu: None,
             confirm: None,
             close_check: None,
             close_sequence: 0,
@@ -1388,6 +1494,11 @@ impl App {
                 return false;
             }
         };
+        self.open_tab_beside(source)
+    }
+
+    /// Open a shell tab in the directory resolved from `source` (or SeedTerm's cwd when absent).
+    pub fn open_tab_beside(&mut self, source: Option<crate::pty::DirectorySource>) -> bool {
         self.start_from(StartRecipe::Shell {
             directory: source.map(StartDirectory::Beside),
             draft: None,
@@ -1494,7 +1605,11 @@ impl App {
             + 'static,
         command: bool,
     ) -> bool {
-        self.begin_start_with(Box::new(work), command, None)
+        self.begin_start_with(
+            Box::new(move |stop, columns, rows, _, commands| work(stop, columns, rows, commands)),
+            command,
+            None,
+        )
     }
 
     fn begin_start_with(
@@ -1535,9 +1650,10 @@ impl App {
     ) -> std::io::Result<crate::startup::Start> {
         let columns = u16::try_from(layout.columns).unwrap_or(u16::MAX);
         let rows = u16::try_from(layout.rows).unwrap_or(u16::MAX);
+        let pixels = grid_pixels(layout);
         let commands = self.application_commands.clone();
         crate::startup::Start::spawn(&self.start_pool, move |stop| {
-            work(stop, columns, rows, commands)
+            work(stop, columns, rows, pixels, commands)
         })
     }
 
@@ -1578,6 +1694,7 @@ impl App {
     fn receive_starts(&mut self) -> bool {
         let mut changed = false;
         let mut failures = Vec::new();
+        let pixels = grid_pixels(&layout::compute(self));
         for tab in &mut self.tabs {
             let Some(result) = tab.start.as_ref().and_then(crate::startup::Start::take) else {
                 continue;
@@ -1586,9 +1703,10 @@ impl App {
             changed = true;
             match result {
                 Ok(pty) => {
-                    pty.resize(
+                    pty.resize_pixels(
                         u16::try_from(tab.screen.columns).unwrap_or(u16::MAX),
                         u16::try_from(tab.screen.rows).unwrap_or(u16::MAX),
+                        pixels,
                     );
                     tab.pty = Some(pty);
                     tab.echo = None;
@@ -1694,7 +1812,7 @@ impl App {
     /// Retry that asks for it again. The address is on the screen the person
     /// clicked, so the notice names the reason rather than repeating it.
     pub fn report_link_failure(&mut self, address: String, reason: &str) {
-        self.report(format!("Could not open that link: {reason}"));
+        self.report_localized("Could not open that link.", Some(reason.to_owned()));
         self.retry_offer = Some(RetryOffer::Link(address));
     }
 
@@ -1733,6 +1851,7 @@ impl App {
             self.carried = None;
         }
         self.forget_stale_question();
+        self.forget_stale_menu();
         self.selection = None;
         self.redraw = true;
         if self.tabs.is_empty() {
@@ -1887,6 +2006,114 @@ impl App {
         }
     }
 
+    pub fn request_close_other_tabs(&mut self, keep_id: u64) {
+        if self.tabs.len() <= 1 || !self.tabs.iter().any(|tab| tab.id == keep_id) {
+            return;
+        }
+        if self
+            .tabs
+            .iter()
+            .any(|tab| tab.id != keep_id && tab.pty.is_some())
+        {
+            self.begin_close_check(CloseIntent::OtherTabs(keep_id));
+        } else {
+            self.request_close_other_tabs_now(keep_id);
+        }
+    }
+
+    fn request_close_other_tabs_now(&mut self, keep_id: u64) {
+        if self.tabs.len() <= 1 || !self.tabs.iter().any(|tab| tab.id == keep_id) {
+            return;
+        }
+        let running: Vec<String> = self
+            .tabs
+            .iter()
+            .filter(|tab| tab.id != keep_id)
+            .filter_map(Tab::running_program)
+            .collect();
+        let Some(first) = running.first() else {
+            if self
+                .tabs
+                .iter()
+                .any(|tab| tab.id != keep_id && tab.holds_unsent_input())
+            {
+                self.ask_with(
+                    CloseIntent::OtherTabs(keep_id),
+                    crate::locale::Description::bounded(crate::locale::owned(
+                        "Close other tabs?",
+                        &[],
+                        None,
+                    )),
+                    crate::locale::Description::bounded(crate::locale::owned(
+                        "What was typed in another tab that has no shell yet has not reached one, and closing the other tabs discards it.",
+                        &[],
+                        None,
+                    )),
+                );
+            } else {
+                self.close_other_tabs(keep_id);
+            }
+            return;
+        };
+        let detail_message = if first.len() > 4096 {
+            let message = if running.len() == 1 {
+                crate::locale::owned(
+                    "The following program is still running. Closing the other tabs ends it.",
+                    &[],
+                    None,
+                )
+            } else {
+                crate::locale::owned(
+                    "close.other_tabs_programs",
+                    &[],
+                    Some((running.len() - 1) as u64),
+                )
+            };
+            crate::locale::Description::with_detail(message, first.clone())
+        } else {
+            crate::locale::Description::bounded(match running.len() {
+                1 => crate::locale::owned(
+                    "{first} is still running, and closing the other tabs ends it.",
+                    &[("first", first)],
+                    None,
+                ),
+                count => crate::locale::owned(
+                    "{first} and other programs are still running in other tabs",
+                    &[("first", first)],
+                    Some((count - 1) as u64),
+                ),
+            })
+        };
+        self.ask_with(
+            CloseIntent::OtherTabs(keep_id),
+            crate::locale::Description::bounded(crate::locale::owned(
+                "Close other tabs?",
+                &[],
+                None,
+            )),
+            detail_message,
+        );
+    }
+
+    fn close_other_tabs(&mut self, keep_id: u64) {
+        if !self.tabs.iter().any(|tab| tab.id == keep_id) {
+            return;
+        }
+        let others: Vec<u64> = self
+            .tabs
+            .iter()
+            .filter(|tab| tab.id != keep_id)
+            .map(|tab| tab.id)
+            .collect();
+        self.reconciling_tabs = true;
+        for id in others {
+            drop(self.take_tab(id));
+        }
+        self.reconciling_tabs = false;
+        self.reconcile_search(None);
+        self.settle_subjects();
+    }
+
     /// Close the window, prompting first if any tab has a running shell; the prompt reports the
     /// total count of running tabs rather than only the active one.
     pub fn request_close_window(&mut self) {
@@ -1966,8 +2193,10 @@ impl App {
         self.close_check.take();
         let mut sources = Vec::new();
         for tab in &self.tabs {
-            if matches!(intent, CloseIntent::Tab(id) if id != tab.id) {
-                continue;
+            match intent {
+                CloseIntent::Tab(id) if id != tab.id => continue,
+                CloseIntent::OtherTabs(keep_id) if tab.id == keep_id => continue,
+                _ => {}
             }
             if let Some(pty) = &tab.pty {
                 match pty.close_source() {
@@ -2023,16 +2252,33 @@ impl App {
         let results = match result {
             Ok(results) => results,
             Err(error) => {
-                self.ask(check.intent, "Close without checking shell jobs?".into(),
-                    format!("The shell's jobs could not be checked. Closing may end running or suspended work. {error}"));
+                self.ask_with(
+                    check.intent,
+                    crate::locale::Description::bounded(crate::locale::owned(
+                        "Close without checking shell jobs?",
+                        &[],
+                        None,
+                    )),
+                    crate::locale::Description::with_detail(
+                        crate::locale::owned(
+                            "The shell's jobs could not be checked. Closing may end running or suspended work.",
+                            &[],
+                            None,
+                        ),
+                        error.to_string(),
+                    ),
+                );
                 return;
             }
         };
-        if matches!(check.intent, CloseIntent::Window)
-            && check.tabs != self.tabs.iter().map(|tab| tab.id).collect::<Vec<_>>()
+        if matches!(
+            check.intent,
+            CloseIntent::Window | CloseIntent::OtherTabs(_)
+        ) && check.tabs != self.tabs.iter().map(|tab| tab.id).collect::<Vec<_>>()
         {
-            self.report(
+            self.report_localized(
                 "The terminals changed while closing was being checked. Close again to check them.",
+                None,
             );
             return;
         }
@@ -2047,6 +2293,7 @@ impl App {
                     self.request_close_tab_now(index);
                 }
             }
+            CloseIntent::OtherTabs(keep_id) => self.request_close_other_tabs_now(keep_id),
             CloseIntent::Window => self.request_close_window_now(),
         }
         for tab in &mut self.tabs {
@@ -2056,9 +2303,12 @@ impl App {
 
     fn ask(&mut self, intent: CloseIntent, question: String, detail: String) {
         self.clear_notice();
+        self.close_menu();
+        self.tab_hover.dismiss();
         // A question replaces whatever was being dragged or selected under it,
         // so the press that answers it cannot also finish something else.
         self.dragging = None;
+        self.drag_scroll_next = None;
         self.buttons.cancel();
         self.smooth_scroll = None;
         self.confirm = Some(Confirm {
@@ -2079,6 +2329,7 @@ impl App {
         self.redraw = true;
         match confirm.intent {
             CloseIntent::Window => self.exit = true,
+            CloseIntent::OtherTabs(keep_id) => self.close_other_tabs(keep_id),
             CloseIntent::Tab(id) => {
                 if let Some(index) = self.tabs.iter().position(|tab| tab.id == id) {
                     self.close_tab(index);
@@ -2102,6 +2353,9 @@ impl App {
     fn forget_stale_question(&mut self) {
         let stale = match self.confirm.as_ref().map(|confirm| confirm.intent) {
             Some(CloseIntent::Tab(id)) => !self.tabs.iter().any(|tab| tab.id == id),
+            Some(CloseIntent::OtherTabs(keep_id)) => {
+                self.tabs.len() <= 1 || !self.tabs.iter().any(|tab| tab.id == keep_id)
+            }
             Some(CloseIntent::Window) => self.tabs.is_empty(),
             None => false,
         };
@@ -2115,6 +2369,7 @@ impl App {
         if index >= self.tabs.len() || index == self.active {
             return;
         }
+        self.close_menu();
         self.smooth_scroll = None;
         self.active = index;
         if let Some(tab) = self.tabs.get_mut(index) {
@@ -2210,9 +2465,11 @@ impl App {
             if tab.screen.bell {
                 tab.screen.bell = false;
                 if index == self.active {
-                    self.flash = true;
-                    self.redraw = true;
-                    self.effects.push(Effect::Bell);
+                    if !seeddesk_ui::appearance::reduced_motion() {
+                        self.flash = true;
+                        self.redraw = true;
+                        self.effects.push(Effect::Bell);
+                    }
                 } else {
                     // A bell in a tab nobody is looking at is a message about
                     // that tab, so it waits on the tab rather than flashing a
@@ -2251,6 +2508,7 @@ impl App {
         if width == self.width && height == self.height {
             return;
         }
+        self.close_menu();
         self.width = width.max(1);
         self.height = height.max(1);
         self.refit();
@@ -2261,6 +2519,7 @@ impl App {
         if scale == self.scale {
             return;
         }
+        self.close_menu();
         self.scale = scale;
         self.remeasure();
         self.refit();
@@ -2277,6 +2536,364 @@ impl App {
         self.remeasure();
         self.refit();
         true
+    }
+
+    /// Touchpad pinch-to-zoom over the terminal window, scaling cleanly from
+    /// the gesture's starting text size and restoring it if cancelled.
+    pub fn pinch(&mut self, pinch: &seeddesk_app_window::shell::Pinch) -> bool {
+        use seeddesk_app_window::shell::Pinch;
+        if self.confirm.is_some() || self.menu.is_some() {
+            self.pinch_base = None;
+            return false;
+        }
+        match *pinch {
+            Pinch::Began { .. } => {
+                self.pinch_base = Some((self.text_size, self.desktop_text_size));
+                false
+            }
+            Pinch::Moved { scale, .. } => {
+                let Some((base, _)) = self.pinch_base else {
+                    return false;
+                };
+                if !(scale.is_finite() && scale > 0.0) {
+                    return false;
+                }
+                let wanted = ((f64::from(base) * scale).round() as i32)
+                    .clamp(theme::MINIMUM_TEXT_SIZE, theme::MAXIMUM_TEXT_SIZE);
+                if wanted == self.text_size {
+                    return false;
+                }
+                self.desktop_text_size = false;
+                self.text_size = wanted;
+                self.remeasure();
+                self.refit();
+                true
+            }
+            Pinch::Ended { cancelled } => {
+                let Some((base, was_desktop)) = self.pinch_base.take() else {
+                    return false;
+                };
+                if !cancelled {
+                    return false;
+                }
+                self.desktop_text_size = was_desktop;
+                if self.text_size == base {
+                    return false;
+                }
+                self.text_size = base;
+                self.remeasure();
+                self.refit();
+                true
+            }
+        }
+    }
+
+    /// Updates hover-tooltip tracking for truncated/clipped tabs on the shell clock.
+    pub fn update_tab_hover(&mut self, now: std::time::Instant) {
+        let target = if self.confirm.is_some()
+            || self.menu.is_some()
+            || self.carried.is_some()
+            || self.dragging.is_some()
+            || self.link.is_some()
+        {
+            None
+        } else if let Some(Control::Tab(id)) = self.hovered {
+            let layout = layout::compute(self);
+            self.tabs
+                .iter()
+                .position(|tab| tab.id == id)
+                .filter(|&index| layout::tab_title_truncated(self, &layout.tabs, index))
+                .map(|_| id)
+        } else {
+            None
+        };
+        if self.tab_hover.pointer_over(target, now) {
+            self.redraw = true;
+        }
+    }
+
+    #[must_use]
+    pub fn tab_tooltip_wait(&self, now: std::time::Instant) -> Option<std::time::Duration> {
+        self.tab_hover.wait(now)
+    }
+
+    pub fn step_tab_tooltip(&mut self, now: std::time::Instant) -> bool {
+        if !self.tab_hover.tick(now) {
+            return false;
+        }
+        let valid = self.tab_hover.shown().copied().is_some_and(|id| {
+            let layout = layout::compute(self);
+            self.tabs
+                .iter()
+                .position(|tab| tab.id == id)
+                .is_some_and(|index| layout::tab_title_truncated(self, &layout.tabs, index))
+        });
+        if valid {
+            self.redraw = true;
+            true
+        } else {
+            self.tab_hover.dismiss();
+            false
+        }
+    }
+
+    /// Surface-local logical focus rectangle for desktop magnification:
+    /// modal close confirmation, active context menu item/panel, focused Find
+    /// query field, or the active terminal cursor cell (or `offscreen` when
+    /// scrolled up away from the live cursor).
+    #[must_use]
+    pub fn focus_geometry(&self) -> Option<seeddesk_ui::accessibility::geometry::FocusGeometry> {
+        use seeddesk_ui::accessibility::geometry::FocusGeometry;
+        use seeddesk_ui::composition::CursorRectangle;
+
+        let rect = |r: Rect| CursorRectangle {
+            x: r.x,
+            y: r.y,
+            width: r.width.max(1),
+            height: r.height.max(1),
+        };
+        let layout = layout::compute(self);
+        if let Some(dialog) = &layout.dialog {
+            if !dialog.frame.panel.is_empty() {
+                return Some(FocusGeometry::visible(
+                    "confirm-dialog",
+                    rect(dialog.frame.panel),
+                ));
+            }
+        }
+        if let (Some(open), Some(placed)) = (self.menu.as_ref(), layout.menu.as_ref()) {
+            if let Some(index) = open.highlighted {
+                if let Some(row) = placed.frame.rows.get(index).filter(|r| !r.is_empty()) {
+                    return Some(FocusGeometry::visible(
+                        format!("context-menu-item-{index}"),
+                        rect(*row),
+                    ));
+                }
+            }
+            if !placed.frame.panel.is_empty() {
+                return Some(FocusGeometry::visible(
+                    "context-menu",
+                    rect(placed.frame.panel),
+                ));
+            }
+        }
+        if self.search.bar.is_open() && self.search.bar.has_keys() {
+            if let Some(bar) = layout.search {
+                if !bar.bar.query.area.is_empty() {
+                    return Some(FocusGeometry::visible(
+                        format!("field-{}", self.search.bar.field().focus_identity()),
+                        rect(bar.bar.query.area),
+                    ));
+                }
+            }
+        }
+        let tab = self.tab()?;
+        let target = format!("terminal-tab-{}", tab.id);
+        let screen = &tab.screen;
+        if !screen.at_bottom() {
+            return Some(FocusGeometry::offscreen(target));
+        }
+        let cursor = screen.cursor_position();
+        let Some(row) = cursor
+            .row
+            .checked_sub(screen.first_visible_row())
+            .filter(|row| *row < layout.rows)
+        else {
+            return Some(FocusGeometry::offscreen(target));
+        };
+        let line = screen.visible_line(row);
+        let column = if cursor.column > 0
+            && line.is_some_and(|line| line.cell(cursor.column).is_wide_tail())
+        {
+            cursor.column - 1
+        } else {
+            cursor.column
+        };
+        let width = if line
+            .is_some_and(|line| column + 1 < line.columns() && line.cell(column + 1).is_wide_tail())
+        {
+            2
+        } else {
+            1
+        };
+        let device = layout.cell_box(row, column, width).intersect(layout.grid);
+        if device.is_empty() {
+            return Some(FocusGeometry::offscreen(target));
+        }
+        let scale = self.scale.max(1);
+        let (x, y) = (device.x.div_euclid(scale), device.y.div_euclid(scale));
+        let logical = Rect::new(
+            x,
+            y,
+            ((device.right() + scale - 1).div_euclid(scale) - x).max(1),
+            ((device.bottom() + scale - 1).div_euclid(scale) - y).max(1),
+        );
+        Some(FocusGeometry::visible(target, rect(logical)))
+    }
+
+    /// Deterministic hash over every structural property that can change
+    /// `inspect::appearance_inventory` or `command_table()`. Visual-only state
+    /// (cursor blink, hover highlight, visual bell, link hover, tab tooltip,
+    /// in-screen cell edits with unchanged scrollback geometry, selection drag
+    /// while non-empty) is intentionally excluded so AT-SPI reuses cached
+    /// controls without re-walking the window.
+    #[must_use]
+    pub fn controls_revision(&self, appearance_stamp: (u32, u64, bool)) -> u64 {
+        struct Hasher(u64);
+        impl Hasher {
+            fn bytes(&mut self, bytes: &[u8]) {
+                for &b in bytes {
+                    self.0 ^= u64::from(b);
+                    self.0 = self.0.wrapping_mul(0x0100_0000_01b3);
+                }
+            }
+            fn u64(&mut self, v: u64) {
+                self.bytes(&v.to_le_bytes());
+            }
+            fn i32(&mut self, v: i32) {
+                self.bytes(&v.to_le_bytes());
+            }
+            fn str(&mut self, s: &str) {
+                self.u64(s.len() as u64);
+                self.bytes(s.as_bytes());
+            }
+        }
+        let mut h = Hasher(0xcbf2_9ce4_8422_2325);
+
+        h.i32(self.width);
+        h.i32(self.height);
+        h.i32(self.scale);
+        h.i32(self.text_size);
+        h.i32(self.metrics.advance);
+        h.i32(self.metrics.ascent);
+        h.i32(self.metrics.height);
+        h.u64(u64::from(self.focused));
+        h.u64(self.active as u64);
+        h.i32(self.tab_scroll);
+        h.u64(u64::from(
+            self.selection
+                .is_some_and(|selection| !selection.is_empty()),
+        ));
+
+        h.u64(self.tabs.len() as u64);
+        for tab in &self.tabs {
+            h.u64(tab.id);
+            h.str(tab.title());
+            h.u64(
+                u64::from(tab.rang)
+                    | (u64::from(tab.ended_title.is_some()) << 1)
+                    | (u64::from(tab.is_direct_command()) << 2)
+                    | (u64::from(tab.pty.is_some()) << 3)
+                    | (u64::from(tab.hold_completed) << 4)
+                    | (u64::from(tab.can_retry()) << 5),
+            );
+        }
+        if let Some(tab) = self.tab() {
+            h.u64(u64::from(tab.screen.maximum_view() > 0));
+            h.u64(tab.screen.first_visible_row() as u64);
+            h.u64(tab.screen.total_rows() as u64);
+        }
+
+        let bar = &self.search.bar;
+        h.u64(u64::from(bar.is_open()));
+        if bar.is_open() {
+            h.u64(u64::from(bar.has_keys()));
+            h.str(bar.query());
+            h.str(&bar.readout());
+            let opts = bar.options();
+            h.u64(
+                u64::from(opts.match_case)
+                    | (u64::from(opts.whole_word) << 1)
+                    | (u64::from(bar.enabled(find_bar::Part::Earlier)) << 2)
+                    | (u64::from(bar.enabled(find_bar::Part::Later)) << 3),
+            );
+        }
+
+        h.u64(u64::from(!self.status.is_empty()));
+        if let Some(words) = self.status.words() {
+            h.str(&words.text);
+        }
+        match self.retry_offered() {
+            None => h.u64(0),
+            Some(RetryOffer::Start(id)) => {
+                h.u64(1);
+                h.u64(*id);
+            }
+            Some(RetryOffer::Link(_)) => h.u64(2),
+        }
+
+        h.u64(u64::from(self.confirm.is_some()));
+        if let Some(confirm) = &self.confirm {
+            h.str(&confirm.question);
+            h.str(&confirm.detail);
+        }
+
+        h.u64(u64::from(self.menu.is_some()));
+        if let Some(open) = &self.menu {
+            h.i32(open.anchor.0);
+            h.i32(open.anchor.1);
+            match &open.kind {
+                ContextMenuKind::Grid { link } => {
+                    h.u64(1);
+                    h.u64(u64::from(link.is_some()));
+                    if let Some(address) = link {
+                        h.str(address);
+                    }
+                }
+                ContextMenuKind::Tab { tab_id } => {
+                    h.u64(2);
+                    h.u64(*tab_id);
+                }
+            }
+        }
+
+        let now = seeddesk_ui::clock::behaviour();
+        let moved = self.moved_controls.borrow();
+        let inactive: Vec<Rect> = moved.inactive_rects(now).copied().collect();
+        h.u64(inactive.len() as u64);
+        for area in inactive {
+            h.i32(area.x);
+            h.i32(area.y);
+            h.i32(area.width);
+            h.i32(area.height);
+        }
+
+        h.u64(
+            seeddesk_app_services::regional::preferences()
+                .language
+                .index() as u64,
+        );
+        h.u64(u64::from(appearance_stamp.0));
+        h.u64(appearance_stamp.1);
+        h.u64(u64::from(appearance_stamp.2));
+        let adopted = seeddesk_ui::appearance::current();
+        h.u64(u64::from(adopted.schema));
+        h.u64(adopted.revision);
+        h.u64(u64::from(adopted.preferences.text_size.percent()));
+        h.str(&adopted.preferences.accent.stored());
+        h.0
+    }
+
+    /// Snapshot of terminal text/caret/selection identity used alongside
+    /// [`Self::controls_revision`] to recognise pure look-only repaints
+    /// (cursor blink, pointer hover, visual bell, tooltips) for `Desk::damage_look`.
+    #[must_use]
+    pub fn text_state_stamp(&self) -> TextStateStamp {
+        let Some(tab) = self.tab() else {
+            return TextStateStamp {
+                tab: None,
+                identity: (0, 0),
+                cursor: (0, 0),
+                selection: self.selection,
+            };
+        };
+        let cursor = tab.screen.cursor_position();
+        TextStateStamp {
+            tab: Some(tab.id),
+            identity: tab.screen.identity(),
+            cursor: (cursor.row, cursor.column),
+            selection: self.selection,
+        }
     }
 
     pub fn appearance_changed(&mut self) {
@@ -2320,10 +2937,11 @@ impl App {
         let layout = layout::compute(self);
         let columns = u16::try_from(layout.columns).unwrap_or(u16::MAX);
         let rows = u16::try_from(layout.rows).unwrap_or(u16::MAX);
+        let pixels = grid_pixels(&layout);
         for tab in &mut self.tabs {
             tab.screen.resize(layout.columns, layout.rows);
             if let Some(pty) = tab.pty.as_ref() {
-                pty.resize(columns, rows);
+                pty.resize_pixels(columns, rows, pixels);
             }
         }
         self.selection = None;
@@ -2331,7 +2949,52 @@ impl App {
         self.redraw = true;
     }
 
-    fn report_owned(
+    pub fn set_unicode_preedit(&mut self, preedit: Option<String>) -> bool {
+        if self.unicode_preedit == preedit {
+            return false;
+        }
+        self.unicode_preedit = preedit;
+        self.redraw = true;
+        true
+    }
+
+    /// Track `DEC 2026` synchronized-output start times on the shell clock.
+    pub fn settle_sync(&mut self, now: std::time::Instant) {
+        for (index, tab) in self.tabs.iter_mut().enumerate() {
+            if tab.screen.modes.synchronized_output {
+                tab.sync_output_since.get_or_insert(now);
+            } else if tab.sync_output_since.take().is_some() && index == self.active {
+                self.output_changed = true;
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn holding_sync_output(&self, now: std::time::Instant) -> bool {
+        self.tab().is_some_and(|tab| {
+            tab.screen.modes.synchronized_output
+                && tab
+                    .sync_output_since
+                    .is_some_and(|since| now.saturating_duration_since(since) < SYNC_OUTPUT_TIMEOUT)
+        })
+    }
+
+    #[must_use]
+    pub fn sync_output_wait(&self, now: std::time::Instant) -> Option<std::time::Duration> {
+        let tab = self.tab()?;
+        if !tab.screen.modes.synchronized_output {
+            return None;
+        }
+        let since = tab.sync_output_since?;
+        let deadline = since + SYNC_OUTPUT_TIMEOUT;
+        (now < deadline).then(|| deadline.saturating_duration_since(now))
+    }
+
+    pub(crate) fn report_localized(&mut self, key: &'static str, detail: Option<String>) {
+        self.report_owned(crate::locale::owned(key, &[], None), detail);
+    }
+
+    pub(crate) fn report_owned(
         &mut self,
         message: seeddesk_app_services::regional::OwnedMessage,
         detail: Option<String>,
@@ -2380,6 +3043,9 @@ impl App {
     }
 
     pub fn key(&mut self, key: Key, modifiers: Modifiers, typed: Option<&str>) -> bool {
+        if self.tab_hover.dismiss() {
+            self.redraw = true;
+        }
         if self.close_check.take().is_some() && key == Key::Escape {
             return true;
         }
@@ -2393,6 +3059,9 @@ impl App {
         if self.confirm.is_some() {
             self.window_shortcut(key, modifiers, typed);
             return true;
+        }
+        if self.menu.is_some() {
+            return self.menu_key(key, typed);
         }
         let (_, symbol) = crate::commands::press(key, modifiers, typed);
         if let Some(Asked::Step(toward)) = self.search.bar.asked(symbol, modifiers) {
@@ -2419,8 +3088,11 @@ impl App {
         }
         let moved = tab.screen.scroll_to_bottom();
         tab.send(&bytes);
+        let cursor_restored = !self.cursor_on;
+        self.cursor_on = true;
+        self.output_changed |= cursor_restored;
         self.redraw |= moved;
-        moved
+        moved || cursor_restored
     }
 
     /// Window shortcuts mostly use Ctrl+Shift to avoid terminal sequences (e.g. Ctrl+C). Exceptions
@@ -2429,8 +3101,14 @@ impl App {
     /// program runs.
     pub fn command_table(&self) -> seeddesk_app_widgets::commands::Table<u32> {
         let mut table = crate::commands::definitions();
+        let alternate = self.tab().is_some_and(|tab| tab.screen.modes.alternate);
         for entry in &mut table.commands {
             entry.enabled = self.confirm.is_none();
+            // Inside full-screen programs (e.g. Vim, nano, htop), let plain
+            // Ctrl+W and Ctrl+T reach the program while keeping Ctrl+Shift+W/T.
+            if alternate && matches!(entry.action, 1 | 2) {
+                entry.shortcuts.retain(|shortcut| shortcut.shift);
+            }
         }
         use seeddesk_app_drawing::icon::Common;
         use seeddesk_app_widgets::{
@@ -2485,6 +3163,30 @@ impl App {
             .map(|mut c| {
                 c.enabled = self.confirm.is_none() && self.tab().is_some();
                 c
+            }),
+        );
+        table.commands.extend(
+            [
+                (
+                    35,
+                    crate::locale::text("Previous prompt"),
+                    Common::ChevronUp,
+                    K::Up,
+                ),
+                (
+                    36,
+                    crate::locale::text("Next prompt"),
+                    Common::ChevronDown,
+                    K::Down,
+                ),
+            ]
+            .map(|(action, label, icon, key)| {
+                let mut entry = E::new(action, label, icon)
+                    .enabled(self.confirm.is_none() && !alternate && self.tab().is_some());
+                if !alternate {
+                    entry = entry.shortcut(Shortcut::named(key).ctrl().shift());
+                }
+                entry
             }),
         );
         // What each of these leaves alone matters as much as what it does,
@@ -2551,7 +3253,7 @@ impl App {
                 seeddesk_app_widgets::reorder::Axis::Horizontal,
                 self.confirm.is_none().then_some(self.active),
                 self.tabs.len(),
-                "tab",
+                crate::locale::text("tab"),
             )
             .commands,
         );
@@ -2562,6 +3264,10 @@ impl App {
             let mut current = crate::commands::confirmation().commands;
             current.append(&mut table.commands);
             table.commands = current;
+        } else if self.menu.is_some() {
+            for entry in &mut table.commands {
+                entry.enabled = false;
+            }
         }
         table
     }
@@ -2650,17 +3356,20 @@ impl App {
             }
             9 => self.step_tab(tabs::Step::Next),
             10 => self.step_tab(tabs::Step::Previous),
+            11 => self.effects.push(Effect::NewWindow),
             21 => self.step_hit(Toward::Earlier),
             22 => self.step_hit(Toward::Later),
             23 => self.close_search(),
-            31..=34 => {
+            31..=36 => {
                 if let Some(tab) = self.tabs.get_mut(self.active) {
                     let page = tab.screen.rows.saturating_sub(1) as isize;
                     let moved = match action {
                         31 => tab.screen.scroll_view(page),
                         32 => tab.screen.scroll_view(-page),
                         33 => tab.screen.scroll_view(isize::MAX),
-                        _ => tab.screen.scroll_to_bottom(),
+                        34 => tab.screen.scroll_to_bottom(),
+                        35 => tab.screen.jump_previous_prompt(),
+                        _ => tab.screen.jump_next_prompt(),
                     };
                     self.redraw |= moved;
                 }
@@ -2774,7 +3483,7 @@ impl App {
             Asked::Open => self.open_search(),
             Asked::Step(toward) => self.step_hit(toward),
             Asked::Close => self.close_search(),
-            Asked::Leave | Asked::Toggle(_) => {
+            Asked::Leave | Asked::Toggle(_) | Asked::Replacing(_) => {
                 self.search.bar.answer(asked);
                 if matches!(asked, Asked::Toggle(_)) {
                     self.find();
@@ -2822,9 +3531,433 @@ impl App {
         tab.screen.scroll_view(delta);
     }
 
+    pub fn takes_dropped_files(&self) -> bool {
+        self.confirm.is_none() && self.tab().is_some_and(|tab| !tab.completed())
+    }
+
+    #[must_use]
+    pub fn menu_title(&self) -> &'static str {
+        match self.menu.as_ref().map(|menu| &menu.kind) {
+            Some(ContextMenuKind::Tab { .. }) => "Tab menu",
+            _ => "Terminal menu",
+        }
+    }
+
+    #[must_use]
+    pub fn menu_rows(&self, kind: &ContextMenuKind) -> Vec<menu::Row<MenuAction>> {
+        match kind {
+            ContextMenuKind::Grid { link } => {
+                let has_tab = self.tab().is_some();
+                let has_pty = self.tab().is_some_and(|tab| tab.pty.is_some());
+                let has_selection = self
+                    .selection
+                    .is_some_and(|selection| !selection.is_empty());
+                let mut items = Vec::new();
+                if link.is_some() {
+                    items.push((
+                        menu::Item::new(MenuAction::OpenLink, crate::locale::text("Open link")),
+                        false,
+                    ));
+                    items.push((
+                        menu::Item::new(
+                            MenuAction::CopyLink,
+                            crate::locale::text("Copy link address"),
+                        ),
+                        false,
+                    ));
+                }
+                items.push((
+                    menu::Item::new(MenuAction::Copy, crate::locale::text("Copy selection"))
+                        .enabled(has_selection),
+                    link.is_some(),
+                ));
+                items.push((
+                    menu::Item::new(MenuAction::Paste, crate::locale::text("Paste"))
+                        .enabled(has_tab),
+                    false,
+                ));
+                items.push((
+                    menu::Item::new(
+                        MenuAction::PasteFileNames,
+                        crate::locale::text("Paste file names"),
+                    )
+                    .enabled(has_pty),
+                    false,
+                ));
+                items.push((
+                    menu::Item::new(MenuAction::Find, crate::locale::text("Find")).enabled(has_tab),
+                    true,
+                ));
+                items.push((
+                    menu::Item::new(
+                        MenuAction::ResetDisplay,
+                        crate::locale::text("Reset display"),
+                    )
+                    .enabled(has_tab),
+                    false,
+                ));
+                items.push((
+                    menu::Item::new(MenuAction::NewTab, crate::locale::text("New tab")),
+                    true,
+                ));
+                items.push((
+                    menu::Item::new(MenuAction::NewWindow, crate::locale::text("New window")),
+                    false,
+                ));
+                menu::grouped(items)
+            }
+            ContextMenuKind::Tab { tab_id } => {
+                let exists = self.tabs.iter().any(|tab| tab.id == *tab_id);
+                let can_split = exists && self.tabs.len() > 1;
+                menu::grouped([
+                    (
+                        menu::Item::new(MenuAction::NewTab, crate::locale::text("New tab")),
+                        false,
+                    ),
+                    (
+                        menu::Item::new(
+                            MenuAction::MoveTabToNewWindow,
+                            crate::locale::text("Move to new window"),
+                        )
+                        .enabled(can_split),
+                        false,
+                    ),
+                    (
+                        menu::Item::new(
+                            MenuAction::CloseOtherTabs,
+                            crate::locale::text("Close other tabs"),
+                        )
+                        .enabled(can_split),
+                        true,
+                    ),
+                    (
+                        menu::Item::new(MenuAction::CloseTab, crate::locale::text("Close tab"))
+                            .enabled(exists)
+                            .danger(true),
+                        false,
+                    ),
+                ])
+            }
+        }
+    }
+
+    pub fn close_menu(&mut self) -> bool {
+        if self.menu.take().is_some() {
+            self.redraw = true;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn forget_stale_menu(&mut self) {
+        let stale = match self.menu.as_ref().map(|menu| &menu.kind) {
+            Some(ContextMenuKind::Tab { tab_id }) => !self.tabs.iter().any(|tab| tab.id == *tab_id),
+            Some(ContextMenuKind::Grid { .. }) => self.tabs.is_empty(),
+            None => false,
+        };
+        if stale {
+            self.close_menu();
+        }
+    }
+
+    fn open_menu_at(
+        &mut self,
+        x: f64,
+        y: f64,
+        kind: ContextMenuKind,
+        highlight_first: bool,
+    ) -> bool {
+        if self.confirm.is_some() {
+            return false;
+        }
+        self.clear_notice();
+        self.tab_hover.dismiss();
+        self.dragging = None;
+        self.drag_scroll_next = None;
+        self.buttons.cancel();
+        self.tab_press = None;
+        self.tab_reorder.cancel();
+        self.pressed_link = None;
+        let scale = f64::from(self.scale.max(1));
+        let anchor = ((x / scale).round() as i32, (y / scale).round() as i32);
+        let highlighted = if highlight_first {
+            menu::step(&self.menu_rows(&kind), None, true)
+        } else {
+            None
+        };
+        self.menu = Some(ContextMenu {
+            anchor,
+            kind,
+            highlighted,
+            pressed: None,
+            viewport: menu::Viewport::new(),
+        });
+        self.link = None;
+        self.redraw = true;
+        true
+    }
+
+    pub fn open_keyboard_menu(&mut self) -> bool {
+        if self.confirm.is_some() {
+            return false;
+        }
+        if self.menu.is_some() {
+            return self.close_menu();
+        }
+        let layout = layout::compute(self);
+        let (x, y) = if let Some(tab) = self.tab() {
+            let cursor = tab.screen.cursor_position();
+            let row = cursor
+                .row
+                .saturating_sub(tab.screen.first_visible_row())
+                .min(layout.rows.saturating_sub(1));
+            let cell = layout.cell_box(row, cursor.column, 1);
+            (f64::from(cell.x), f64::from(cell.bottom()))
+        } else {
+            (f64::from(layout.grid.x), f64::from(layout.grid.y))
+        };
+        let link = self
+            .link_at_point(&layout, x, f64::from(layout.grid.y).max(y - 1.0))
+            .map(|link| link.address);
+        self.open_menu_at(x, y, ContextMenuKind::Grid { link }, true)
+    }
+
+    fn menu_key(&mut self, key: Key, typed: Option<&str>) -> bool {
+        let Some(open) = self.menu.as_ref() else {
+            return false;
+        };
+        let rows = self.menu_rows(&open.kind);
+        let scale = self.scale.max(1);
+        let logical = Rect::new(0, 0, self.width.max(1) / scale, self.height.max(1) / scale);
+        let style = menu::MenuStyle::standard();
+        match key {
+            Key::Escape => {
+                self.close_menu();
+            }
+            Key::Down | Key::Up | Key::Home | Key::End => {
+                let next = match key {
+                    Key::Down => menu::step(&rows, open.highlighted, true),
+                    Key::Up => menu::step(&rows, open.highlighted, false),
+                    Key::Home => menu::step(&rows, None, true),
+                    Key::End => menu::step(&rows, None, false),
+                    _ => None,
+                };
+                if let Some(menu) = self.menu.as_mut() {
+                    menu.highlighted = next;
+                    menu.pressed = None;
+                    if let Some(index) = next {
+                        menu.viewport.reveal(&rows, index, logical, &style);
+                    }
+                    self.redraw = true;
+                }
+            }
+            Key::Enter | Key::KeypadEnter => {
+                if let Some(action) = open
+                    .highlighted
+                    .and_then(|index| rows.get(index))
+                    .and_then(menu::Row::action)
+                {
+                    let kind = self.menu.take().expect("open menu").kind;
+                    self.redraw = true;
+                    self.run_menu_action(action, kind);
+                }
+            }
+            Key::Character if typed == Some(" ") => {
+                if let Some(action) = open
+                    .highlighted
+                    .and_then(|index| rows.get(index))
+                    .and_then(menu::Row::action)
+                {
+                    let kind = self.menu.take().expect("open menu").kind;
+                    self.redraw = true;
+                    self.run_menu_action(action, kind);
+                }
+            }
+            _ => {}
+        }
+        true
+    }
+
+    fn run_menu_action(&mut self, action: MenuAction, kind: ContextMenuKind) {
+        match action {
+            MenuAction::OpenLink => {
+                if let ContextMenuKind::Grid {
+                    link: Some(address),
+                } = kind
+                {
+                    self.effects.push(Effect::OpenLink(address));
+                }
+            }
+            MenuAction::CopyLink => {
+                if let ContextMenuKind::Grid {
+                    link: Some(address),
+                } = kind
+                {
+                    self.clipboard = Some(address);
+                    self.effects.push(Effect::OfferClipboard);
+                }
+            }
+            MenuAction::Copy => self.copy_selection(),
+            MenuAction::Paste => {
+                self.settle_subjects();
+                if let Some(shown) = self.shown.hold() {
+                    self.effects
+                        .push(Effect::RequestPaste(PasteDestination::Tab(shown)));
+                }
+            }
+            MenuAction::PasteFileNames => {
+                self.run_table_command(crate::commands::INSERT_FILENAMES);
+            }
+            MenuAction::Find => self.open_search(),
+            MenuAction::ResetDisplay => {
+                self.run_table_command(crate::commands::RESET_DISPLAY);
+            }
+            MenuAction::NewTab => {
+                self.open_tab();
+            }
+            MenuAction::NewWindow => {
+                self.effects.push(Effect::NewWindow);
+            }
+            MenuAction::MoveTabToNewWindow => {
+                if let ContextMenuKind::Tab { tab_id } = kind {
+                    if self.tabs.len() > 1 && self.tabs.iter().any(|tab| tab.id == tab_id) {
+                        self.effects.push(Effect::MoveTabToNewWindow(tab_id));
+                    }
+                }
+            }
+            MenuAction::CloseOtherTabs => {
+                if let ContextMenuKind::Tab { tab_id } = kind {
+                    self.request_close_other_tabs(tab_id);
+                }
+            }
+            MenuAction::CloseTab => {
+                if let ContextMenuKind::Tab { tab_id } = kind {
+                    if let Some(index) = self.tabs.iter().position(|tab| tab.id == tab_id) {
+                        self.request_close_tab(index);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Computes direction and repeat interval for drag-to-scroll while a text selection drag is
+    /// held above or below the visible grid.
+    fn drag_scroll_step(&self) -> Option<(isize, std::time::Duration)> {
+        if !matches!(self.dragging, Some(Drag::Text))
+            || self.confirm.is_some()
+            || self.menu.is_some()
+        {
+            return None;
+        }
+        let (_, y) = self.pointer?;
+        let layout = layout::compute(self);
+        let tab = self.tab()?;
+        let row_height = f64::from(layout.cell.height.max(1));
+        let (direction, distance) = if y < f64::from(layout.grid.y) {
+            if tab.screen.first_visible_row() == 0 {
+                return None;
+            }
+            (1_isize, (f64::from(layout.grid.y) - y) / row_height)
+        } else if y >= f64::from(layout.grid.bottom()) {
+            if tab.screen.at_bottom() {
+                return None;
+            }
+            (-1_isize, (y - f64::from(layout.grid.bottom())) / row_height)
+        } else {
+            return None;
+        };
+        let rows = if distance >= 8.0 {
+            3
+        } else if distance >= 4.0 {
+            2
+        } else {
+            1
+        };
+        let millis = (90.0 / (1.0 + distance * 0.5)).clamp(20.0, 90.0).round() as u64;
+        Some((direction * rows, std::time::Duration::from_millis(millis)))
+    }
+
+    #[must_use]
+    pub fn drag_scroll_wait(&self, now: std::time::Instant) -> Option<std::time::Duration> {
+        let (_, interval) = self.drag_scroll_step()?;
+        let due = self.drag_scroll_next.unwrap_or(now + interval);
+        Some(due.saturating_duration_since(now))
+    }
+
+    pub fn step_drag_scroll(&mut self, now: std::time::Instant) -> bool {
+        let Some((delta, interval)) = self.drag_scroll_step() else {
+            self.drag_scroll_next = None;
+            return false;
+        };
+        let due = match self.drag_scroll_next {
+            Some(due) => due,
+            None => {
+                self.drag_scroll_next = Some(now + interval);
+                return false;
+            }
+        };
+        if now < due {
+            return false;
+        }
+        self.drag_scroll_next = Some(now + interval);
+        let moved = self
+            .tabs
+            .get_mut(self.active)
+            .is_some_and(|tab| tab.screen.scroll_view(delta));
+        if moved {
+            if let Some((x, y)) = self.pointer {
+                let layout = layout::compute(self);
+                self.extend_selection(&layout, x, y);
+            }
+            self.redraw = true;
+        }
+        moved
+    }
+
     pub fn pointer_moved(&mut self, x: f64, y: f64) -> bool {
         self.pointer = Some((x, y));
         let layout = layout::compute(self);
+        if self.menu.is_some() {
+            let hovered = control_at(self, &layout, x, y);
+            let scale = f64::from(self.scale.max(1));
+            let logical = Rect::new(
+                0,
+                0,
+                self.width.max(1) / self.scale.max(1),
+                self.height.max(1) / self.scale.max(1),
+            );
+            let style = menu::MenuStyle::standard();
+            let mut changed = hovered != self.hovered;
+            self.hovered = hovered;
+            if let (Some(open), Some(placed)) = (self.menu.as_mut(), layout.menu.as_ref()) {
+                if open.viewport.held() {
+                    changed |= open.viewport.drag(
+                        &placed.frame,
+                        &placed.rows,
+                        logical,
+                        &style,
+                        x / scale,
+                        y / scale,
+                    );
+                } else {
+                    let lit = match hovered {
+                        Some(Control::MenuItem(index))
+                            if placed.rows.get(index).is_some_and(menu::Row::choosable) =>
+                        {
+                            Some(index)
+                        }
+                        _ => None,
+                    };
+                    if open.highlighted != lit {
+                        open.highlighted = lit;
+                        changed = true;
+                    }
+                }
+            }
+            self.redraw |= changed;
+            return changed;
+        }
         if !layout.grid.holds(x, y) {
             self.smooth_scroll = None;
         }
@@ -2848,20 +3981,32 @@ impl App {
             return changed || picked_up || retired;
         }
         let dragged = match self.dragging {
-            Some(Drag::Text) => self.extend_selection(&layout, x, y),
+            Some(Drag::Text) => {
+                if layout.grid.holds(x, y) {
+                    self.drag_scroll_next = None;
+                }
+                self.extend_selection(&layout, x, y)
+            }
             Some(Drag::Scrollbar(hold)) => self.ride_scrollbar(&layout, x, y, hold),
             None => self.report_mouse(
                 &layout,
                 x,
                 y,
                 MouseReport::Motion {
-                    held: self
-                        .mouse_press
-                        .is_some_and(|press| self.tab().is_some_and(|tab| press.tab == tab.id)),
+                    held: self.mouse_press.and_then(|press| {
+                        self.tab()
+                            .filter(|tab| press.tab == tab.id)
+                            .map(|_| press.button)
+                    }),
                 },
             ),
         };
-        self.redraw |= changed || dragged || picked_up || retired;
+        if matches!(self.dragging, Some(Drag::Text)) {
+            self.output_changed |= dragged;
+            self.redraw |= changed || picked_up || retired;
+        } else {
+            self.redraw |= changed || dragged || picked_up || retired;
+        }
         changed || dragged || picked_up || retired
     }
 
@@ -2889,23 +4034,18 @@ impl App {
     pub fn pointer_left(&mut self) -> bool {
         self.smooth_scroll = None;
         self.pointer = None;
+        let dismissed_tip = self.tab_hover.dismiss();
         let retired = self.stable_tabs.pointer(false);
         let retired = retired.is_some_and(|ended| self.retire_ended_tabs(ended));
         let availability = self.search.pointer(false);
-        let changed = self.hovered.take().is_some() || retired || availability;
+        let changed = self.hovered.take().is_some() || dismissed_tip || retired || availability;
         self.redraw |= changed;
         changed
     }
 
-    /// Returns the URL under the pointer only while Shift is held, disambiguating link clicks from
-    /// normal text clicks and preventing accidental browser launches.
-    #[must_use]
-    pub fn link_under_pointer(&self) -> Option<Link> {
-        if !self.modifiers.shift || self.confirm.is_some() {
-            return None;
-        }
-        let (x, y) = self.pointer?;
-        let layout = layout::compute(self);
+    /// Returns the URL under one grid point regardless of modifier keys (used by the right-click
+    /// menu so links can be opened or copied directly).
+    fn link_at_point(&self, layout: &Layout, x: f64, y: f64) -> Option<Link> {
         if !layout.grid.holds(x, y) {
             return None;
         }
@@ -2918,17 +4058,30 @@ impl App {
         )
     }
 
+    /// Returns the URL under the pointer only while Shift is held, disambiguating link clicks from
+    /// normal text clicks and preventing accidental browser launches.
+    #[must_use]
+    pub fn link_under_pointer(&self) -> Option<Link> {
+        if !self.modifiers.shift || self.confirm.is_some() || self.menu.is_some() {
+            return None;
+        }
+        let (x, y) = self.pointer?;
+        let layout = layout::compute(self);
+        self.link_at_point(&layout, x, y)
+    }
+
     /// Recomputes the hovered link once per event-loop turn (covering pointer, Shift, scroll,
     /// resize, and output changes). Hides links during scrollbar or text drags, while keeping the
     /// underline until a press leaves its cell.
     pub fn refresh_link(&mut self) {
-        let selecting = match self.dragging {
-            Some(Drag::Scrollbar(_)) => true,
-            Some(Drag::Text) => self
-                .selection
-                .is_some_and(|selection| !selection.is_empty()),
-            None => false,
-        };
+        let selecting = self.menu.is_some()
+            || match self.dragging {
+                Some(Drag::Scrollbar(_)) => true,
+                Some(Drag::Text) => self
+                    .selection
+                    .is_some_and(|selection| !selection.is_empty()),
+                None => false,
+            };
         let found = if selecting {
             None
         } else {
@@ -2941,11 +4094,54 @@ impl App {
     }
 
     pub fn press(&mut self, clicks: u32) -> bool {
+        if self.tab_hover.dismiss() {
+            self.redraw = true;
+        }
         let layout = layout::compute(self);
         let Some((x, y)) = self.pointer else {
             return false;
         };
         let target = control_at(self, &layout, x, y);
+        if self.menu.is_some() {
+            let scale = f64::from(self.scale.max(1));
+            let logical = Rect::new(
+                0,
+                0,
+                self.width.max(1) / self.scale.max(1),
+                self.height.max(1) / self.scale.max(1),
+            );
+            let style = menu::MenuStyle::standard();
+            match target {
+                Some(Control::MenuItem(index)) => {
+                    if let (Some(open), Some(placed)) = (self.menu.as_mut(), layout.menu.as_ref()) {
+                        if placed.rows.get(index).is_some_and(menu::Row::choosable) {
+                            open.highlighted = Some(index);
+                            open.pressed = Some(index);
+                            self.redraw = true;
+                        }
+                    }
+                    return true;
+                }
+                Some(Control::MenuPanel) => {
+                    if let (Some(open), Some(placed)) = (self.menu.as_mut(), layout.menu.as_ref()) {
+                        open.viewport.press(
+                            &placed.frame,
+                            &placed.rows,
+                            logical,
+                            &style,
+                            x / scale,
+                            y / scale,
+                        );
+                        self.redraw = true;
+                    }
+                    return true;
+                }
+                _ => {
+                    self.close_menu();
+                    return true;
+                }
+            }
+        }
         if (self.confirm.is_none() && layout.inactive.iter().any(|rect| rect.holds(x, y)))
             || !self
                 .moved_controls
@@ -2979,7 +4175,7 @@ impl App {
                         self.tabs.len(),
                         x,
                         y,
-                        TAB_DRAG_THRESHOLD * f64::from(self.scale.max(1)),
+                        f64::from(theme::role_drag_threshold()) * f64::from(self.scale.max(1)),
                     );
                 }
             }
@@ -2995,9 +4191,10 @@ impl App {
                 }
             }
             Some(Control::Grid) => {
-                if self.report_mouse(&layout, x, y, MouseReport::Press) {
+                if self.report_mouse(&layout, x, y, MouseReport::Press { button: 0 }) {
                     self.mouse_press = self.tab().map(|tab| ReportedPress {
                         tab: tab.id,
+                        button: 0,
                         cell: layout.cell_at(x, y),
                     });
                     self.redraw = true;
@@ -3021,6 +4218,32 @@ impl App {
 
     pub fn release(&mut self) -> bool {
         let layout = layout::compute(self);
+        if self.menu.is_some() {
+            let target = self
+                .pointer
+                .and_then(|(x, y)| control_at(self, &layout, x, y));
+            let released_bar = self
+                .menu
+                .as_mut()
+                .is_some_and(|open| open.viewport.release());
+            let pressed = self.menu.as_mut().and_then(|open| open.pressed.take());
+            if !released_bar {
+                if let (Some(index), Some(Control::MenuItem(over)), Some(placed)) =
+                    (pressed, target, layout.menu.as_ref())
+                {
+                    if index == over {
+                        if let Some(action) = placed.rows.get(index).and_then(menu::Row::action) {
+                            let kind = self.menu.take().expect("open menu").kind;
+                            self.redraw = true;
+                            self.run_menu_action(action, kind);
+                            return true;
+                        }
+                    }
+                }
+            }
+            self.redraw = true;
+            return true;
+        }
         let protected = self
             .pointer
             .is_some_and(|(x, y)| layout.inactive.iter().any(|rect| rect.holds(x, y)));
@@ -3044,15 +4267,16 @@ impl App {
         }
         self.tab_reorder.cancel();
         let drag = self.dragging.take();
+        self.drag_scroll_next = None;
         let was_dragging = drag.is_some();
-        let held = self.mouse_press.is_some();
+        let held = self.mouse_press.is_some_and(|press| press.button == 0);
         if matches!(drag, Some(Drag::Text))
             && self.selection.is_none_or(|selection| selection.is_empty())
         {
             self.restore_selection_following();
         }
         self.selection_followed = None;
-        if self.complete_mouse_press(&layout) {
+        if self.complete_mouse_press_for(&layout, Some(0)) {
             self.redraw = true;
             return true;
         }
@@ -3118,11 +4342,16 @@ impl App {
     pub fn cancel_press(&mut self) -> bool {
         self.search.release();
         self.search.settle_availability();
-        let mouse = self.complete_mouse_press(&layout::compute(self));
+        let mouse = self.complete_mouse_press_for(&layout::compute(self), None);
         if self.selection.is_none_or(|selection| selection.is_empty()) {
             self.restore_selection_following();
         }
         self.selection_followed = None;
+        self.drag_scroll_next = None;
+        if let Some(open) = self.menu.as_mut() {
+            open.pressed = None;
+            open.viewport.release();
+        }
         self.stable_tabs.release();
         if let Some(ended) = self.stable_tabs.take_ready() {
             self.retire_ended_tabs(ended);
@@ -3135,23 +4364,107 @@ impl App {
         changed || mouse
     }
 
-    /// A middle click closes a tab; terminal content has no middle-click action.
+    /// A middle click closes a tab, or reports button 1 to a program watching the mouse (short
+    /// clicks; SeedDesk reserves held middle-click for autoscroll). Terminal content without mouse
+    /// tracking intentionally has no middle-click paste.
+    #[cfg(test)]
     pub fn secondary(&mut self, middle: bool) -> bool {
+        if middle {
+            self.middle_press()
+        } else {
+            self.right_press()
+        }
+    }
+
+    pub fn middle_press(&mut self) -> bool {
+        if self.tab_hover.dismiss() {
+            self.redraw = true;
+        }
         if self.confirm.is_some() {
             return false;
         }
-        if middle {
-            if let Some((x, y)) = self.pointer {
-                let layout = layout::compute(self);
-                if let Some(Control::Tab(id) | Control::CloseTab(id)) =
-                    control_at(self, &layout, x, y)
-                {
-                    if let Some(index) = self.tabs.iter().position(|tab| tab.id == id) {
-                        self.request_close_tab(index);
-                    }
+        if self.menu.is_some() {
+            self.close_menu();
+            return true;
+        }
+        let Some((x, y)) = self.pointer else {
+            return false;
+        };
+        let layout = layout::compute(self);
+        match control_at(self, &layout, x, y) {
+            Some(Control::Tab(id) | Control::CloseTab(id)) => {
+                if let Some(index) = self.tabs.iter().position(|tab| tab.id == id) {
+                    self.request_close_tab(index);
+                }
+                true
+            }
+            Some(Control::Grid) => {
+                if self.report_mouse(&layout, x, y, MouseReport::Press { button: 1 }) {
+                    self.mouse_press = self.tab().map(|tab| ReportedPress {
+                        tab: tab.id,
+                        button: 1,
+                        cell: layout.cell_at(x, y),
+                    });
+                    self.redraw = true;
                     return true;
                 }
+                false
             }
+            _ => false,
+        }
+    }
+
+    pub fn middle_release(&mut self) -> bool {
+        let layout = layout::compute(self);
+        if self.complete_mouse_press_for(&layout, Some(1)) {
+            self.redraw = true;
+            return true;
+        }
+        false
+    }
+
+    /// Right-click forwards button 2 to mouse-tracking programs unless Shift is held; otherwise it
+    /// opens the grid or tab context menu.
+    pub fn right_press(&mut self) -> bool {
+        if self.tab_hover.dismiss() {
+            self.redraw = true;
+        }
+        if self.confirm.is_some() {
+            return false;
+        }
+        let Some((x, y)) = self.pointer else {
+            return false;
+        };
+        // Dismiss any existing menu before hit-testing what lies behind the click so right-clicking
+        // elsewhere moves the menu straight to the new target.
+        let had_menu = self.close_menu();
+        let layout = layout::compute(self);
+        match control_at(self, &layout, x, y) {
+            Some(Control::Tab(id) | Control::CloseTab(id)) => {
+                self.open_menu_at(x, y, ContextMenuKind::Tab { tab_id: id }, false)
+            }
+            Some(Control::Grid) => {
+                if self.report_mouse(&layout, x, y, MouseReport::Press { button: 2 }) {
+                    self.mouse_press = self.tab().map(|tab| ReportedPress {
+                        tab: tab.id,
+                        button: 2,
+                        cell: layout.cell_at(x, y),
+                    });
+                    self.redraw = true;
+                    return true;
+                }
+                let link = self.link_at_point(&layout, x, y).map(|link| link.address);
+                self.open_menu_at(x, y, ContextMenuKind::Grid { link }, false)
+            }
+            _ => had_menu,
+        }
+    }
+
+    pub fn right_release(&mut self) -> bool {
+        let layout = layout::compute(self);
+        if self.complete_mouse_press_for(&layout, Some(2)) {
+            self.redraw = true;
+            return true;
         }
         false
     }
@@ -3159,6 +4472,9 @@ impl App {
     /// Convert a continuous gesture only after its accumulated travel reaches
     /// a row. Fractions belong to this visible grid and this gesture alone.
     pub fn scroll_axis(&mut self, discrete: i32, pixels: f64, stopped: bool) {
+        if self.tab_hover.dismiss() {
+            self.redraw = true;
+        }
         if discrete != 0 {
             self.smooth_scroll = None;
             self.scroll_by(-(discrete as isize) * WHEEL_ROWS);
@@ -3205,6 +4521,7 @@ impl App {
 
     pub fn scroll_by(&mut self, rows: isize) -> bool {
         if self.confirm.is_none()
+            && self.menu.is_none()
             && self.pointer.is_some_and(|(x, y)| {
                 self.moved_controls
                     .borrow()
@@ -3215,6 +4532,32 @@ impl App {
         }
         if self.confirm.is_some() {
             return false;
+        }
+        if self.menu.is_some() {
+            if let Some((x, y)) = self.pointer {
+                let layout = layout::compute(self);
+                if let (Some(open), Some(placed)) = (self.menu.as_mut(), layout.menu.as_ref()) {
+                    if placed.device.holds(x, y) {
+                        let scale = self.scale.max(1);
+                        let logical =
+                            Rect::new(0, 0, self.width.max(1) / scale, self.height.max(1) / scale);
+                        let moved = open.viewport.wheel(
+                            &placed.rows,
+                            logical,
+                            &menu::MenuStyle::standard(),
+                            seeddesk_app_widgets::scroll_view::Wheel::notches(if rows > 0 {
+                                -1
+                            } else {
+                                1
+                            }),
+                        );
+                        self.redraw |= moved;
+                        return moved;
+                    }
+                }
+            }
+            self.close_menu();
+            return true;
         }
         if let Some((x, y)) = self.pointer {
             let strip = layout::compute(self).tabs;
@@ -3251,6 +4594,12 @@ impl App {
             return false;
         }
         let moved = tab.screen.scroll_view(rows);
+        if moved && matches!(self.dragging, Some(Drag::Text)) {
+            if let Some((x, y)) = self.pointer {
+                let layout = layout::compute(self);
+                self.extend_selection(&layout, x, y);
+            }
+        }
         self.redraw |= moved;
         moved
     }
@@ -3471,11 +4820,19 @@ impl App {
         }
     }
 
-    pub fn insert_file_arguments(&mut self, id: u64, format: &'static str, bytes: Vec<u8>) {
+    pub fn insert_file_arguments(
+        &mut self,
+        id: u64,
+        format: &'static str,
+        content: seeddesk_app_ui::clipboard::ContentBytes,
+    ) {
         if self.confirm.is_some() || self.tab().is_none_or(|tab| tab.id != id) {
             return;
         }
         let task = match crate::startup::Task::spawn(&self.start_pool, move |_| {
+            let bytes = content.try_contiguous().map_err(|_| {
+                std::io::Error::other("There is not enough memory to insert those filenames.")
+            })?;
             parse_file_arguments(format, &bytes)
         }) {
             Ok(task) => task,
@@ -3506,6 +4863,18 @@ impl App {
             }
             match result {
                 Ok(bytes) => {
+                    #[cfg(test)]
+                    if tab.pty.is_none() {
+                        if let Some(sink) = &mut tab.input_sink {
+                            if tab.screen.modes.bracketed_paste {
+                                sink.extend_from_slice(b"\x1b[200~");
+                            }
+                            sink.extend_from_slice(&bytes);
+                            if tab.screen.modes.bracketed_paste {
+                                sink.extend_from_slice(b"\x1b[201~");
+                            }
+                        }
+                    }
                     if !tab.pending.exact(bytes, tab.screen.modes.bracketed_paste) {
                         failures.push(
                             "There is not enough memory to insert those filenames.".to_owned(),
@@ -3579,9 +4948,10 @@ impl App {
         };
         // One report per notch, which is what a program counts.
         let notches = (rows.unsigned_abs() / WHEEL_ROWS.unsigned_abs()).clamp(1, 8);
+        let modifiers = self.modifiers;
         let mut bytes = Vec::new();
         for _ in 0..notches {
-            bytes.extend_from_slice(&mouse_report(report, row, column, &tab.screen));
+            bytes.extend_from_slice(&mouse_report(report, modifiers, row, column, &tab.screen));
         }
         if bytes.is_empty() {
             return false;
@@ -3590,13 +4960,22 @@ impl App {
         true
     }
 
-    fn complete_mouse_press(&mut self, layout: &Layout) -> bool {
+    fn complete_mouse_press_for(&mut self, layout: &Layout, button: Option<u8>) -> bool {
+        if let Some(expected) = button {
+            if self
+                .mouse_press
+                .is_none_or(|press| press.button != expected)
+            {
+                return false;
+            }
+        }
         let Some(press) = self.mouse_press.take() else {
             return false;
         };
         let cell = self
             .pointer
             .map_or(press.cell, |(x, y)| layout.cell_at(x, y));
+        let modifiers = self.modifiers;
         let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == press.tab) else {
             return false;
         };
@@ -3606,7 +4985,10 @@ impl App {
         let row = cell.0.min(tab.screen.rows.saturating_sub(1));
         let column = cell.1.min(tab.screen.columns.saturating_sub(1));
         tab.send(&mouse_report(
-            MouseReport::Release,
+            MouseReport::Release {
+                button: press.button,
+            },
+            modifiers,
             row,
             column,
             &tab.screen,
@@ -3618,6 +5000,7 @@ impl App {
         let held = self
             .mouse_press
             .is_some_and(|press| self.tab().is_some_and(|tab| press.tab == tab.id));
+        let modifiers = self.modifiers;
         let Some(tab) = self.tabs.get_mut(self.active) else {
             return false;
         };
@@ -3627,8 +5010,8 @@ impl App {
         }
         // Shift is what a person holds to take the pointer back from a
         // program that is watching it, which is how every terminal lets text
-        // be selected inside `vim` or `htop`.
-        if self.modifiers.shift {
+        // be selected or the context menu opened inside `vim` or `htop`.
+        if modifiers.shift {
             return false;
         }
         let motion_wanted = match tracking {
@@ -3643,7 +5026,7 @@ impl App {
             return false;
         }
         let (row, column) = layout.cell_at(x, y);
-        let bytes = mouse_report(report, row, column, &tab.screen);
+        let bytes = mouse_report(report, modifiers, row, column, &tab.screen);
         if bytes.is_empty() {
             return false;
         }
@@ -3679,6 +5062,9 @@ impl App {
 
     pub fn focus_changed(&mut self, focused: bool) {
         self.cancel_composition();
+        if !focused {
+            self.close_menu();
+        }
         if focused == self.focused {
             return;
         }
@@ -3761,24 +5147,43 @@ impl App {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum MouseReport {
-    Press,
-    Release,
-    Motion { held: bool },
+    Press { button: u8 },
+    Release { button: u8 },
+    Motion { held: Option<u8> },
     WheelUp,
     WheelDown,
 }
 
-fn mouse_report(report: MouseReport, row: usize, column: usize, screen: &Screen) -> Vec<u8> {
+fn grid_pixels(layout: &Layout) -> (u16, u16) {
+    (
+        u16::try_from(layout.grid.width.max(0)).unwrap_or(u16::MAX),
+        u16::try_from(layout.grid.height.max(0)).unwrap_or(u16::MAX),
+    )
+}
+
+fn mouse_report(
+    report: MouseReport,
+    modifiers: Modifiers,
+    row: usize,
+    column: usize,
+    screen: &Screen,
+) -> Vec<u8> {
     use crate::screen::MouseEncoding;
-    // Button 0 is the primary one; 32 is added while the pointer is moving,
-    // 64 and 65 are the two ways the wheel turns, and 3 is "released" in the
-    // older encoding, which cannot say which button came up.
+    // Buttons 0, 1, 2 are left, middle, right; 32 is added while the pointer
+    // moves (35 when no button is held); 64 and 65 are wheel up/down; Shift,
+    // Alt and Ctrl set bits +4, +8 and +16; 3 is "released" in legacy encoding.
+    let modifier_bits = if modifiers.shift { 4 } else { 0 }
+        + if modifiers.alt { 8 } else { 0 }
+        + if modifiers.control { 16 } else { 0 };
     let (button, releasing) = match report {
-        MouseReport::Press => (0, false),
-        MouseReport::Release => (0, true),
-        MouseReport::Motion { held } => (if held { 32 } else { 35 }, false),
-        MouseReport::WheelUp => (64, false),
-        MouseReport::WheelDown => (65, false),
+        MouseReport::Press { button } => (usize::from(button) | modifier_bits, false),
+        MouseReport::Release { button } => (usize::from(button) | modifier_bits, true),
+        MouseReport::Motion { held } => (
+            held.map_or(35, |button| 32 + usize::from(button)) | modifier_bits,
+            false,
+        ),
+        MouseReport::WheelUp => (64 | modifier_bits, false),
+        MouseReport::WheelDown => (65 | modifier_bits, false),
     };
     let (mut column, mut row) = (column + 1, row + 1);
     match screen.modes.mouse_encoding {
@@ -3797,7 +5202,7 @@ fn mouse_report(report: MouseReport, row: usize, column: usize, screen: &Screen)
             if column > 223 || row > 223 {
                 return Vec::new();
             }
-            let code = if releasing { 3 } else { button };
+            let code = if releasing { 3 | modifier_bits } else { button };
             let byte = |value: usize| u8::try_from(value + 32).unwrap_or(32);
             vec![0x1b, b'[', b'M', byte(code), byte(column), byte(row)]
         }
@@ -3832,6 +5237,14 @@ fn control_at(app: &App, layout: &Layout, x: f64, y: f64) -> Option<Control> {
             return Some(Control::ConfirmKeep);
         }
         return None;
+    }
+    if let Some(open) = &layout.menu {
+        if let Some(index) = open.device.item_at(&open.rows, x, y) {
+            return Some(Control::MenuItem(index));
+        }
+        if open.device.holds(x, y) {
+            return Some(Control::MenuPanel);
+        }
     }
     match layout.tabs.part_at(x, y) {
         Some(part @ (Part::Tab(index) | Part::Close(index))) => {
@@ -3872,7 +5285,7 @@ impl seeddesk_app_widgets::field_input::Host for App {
     /// pixels, as the shared bar lays out everything of its own, and pressed
     /// in them too: the pointer reaches the field as the compositor sent it.
     fn text_field(&self) -> Option<seeddesk_app_widgets::field_input::View<'_>> {
-        if self.confirm.is_some() || !self.search.bar.has_keys() {
+        if self.confirm.is_some() || self.menu.is_some() || !self.search.bar.has_keys() {
             return None;
         }
         let bar = crate::layout::compute(self).search?;
@@ -3885,7 +5298,7 @@ impl seeddesk_app_widgets::field_input::Host for App {
         ))
     }
     fn text_field_mut(&mut self) -> Option<&mut seeddesk_app_widgets::field::Field> {
-        if self.confirm.is_some() || !self.search.bar.has_keys() {
+        if self.confirm.is_some() || self.menu.is_some() || !self.search.bar.has_keys() {
             return None;
         }
         Some(self.search.bar.field_mut())
@@ -3895,7 +5308,7 @@ impl seeddesk_app_widgets::field_input::Host for App {
         self.redraw = true;
     }
     fn focus_text_field_at(&mut self, x: f64, y: f64) -> bool {
-        if self.confirm.is_some() || !self.search.bar.is_open() {
+        if self.confirm.is_some() || self.menu.is_some() || !self.search.bar.is_open() {
             return false;
         }
         let Some(bar) = crate::layout::compute(self).search else {
@@ -3919,9 +5332,13 @@ impl seeddesk_app_widgets::field_input::Host for App {
 
 /// Decode only an actual typed local-file list. Never silently insert a subset.
 fn parse_file_arguments(format: &str, bytes: &[u8]) -> std::io::Result<Vec<u8>> {
-    let files = seeddesk_app_ui::file_exchange::pasted_files(format, bytes).ok_or_else(|| {
-        std::io::Error::other("The clipboard does not contain a list of local files.")
-    })?;
+    let files = seeddesk_app_ui::file_exchange::try_pasted_files(format, bytes)
+        .map_err(|_| {
+            std::io::Error::other("There is not enough memory to insert those filenames.")
+        })?
+        .ok_or_else(|| {
+            std::io::Error::other("The clipboard does not contain a list of local files.")
+        })?;
     let list = if format == seeddesk_app_ui::file_exchange::COPIED_FILES {
         bytes
             .iter()
@@ -4091,7 +5508,10 @@ mod tests {
         let (x, y) = (f64::from(r.x) + 4.0, f64::from(r.centre_y()));
         a.pointer_moved(x, y);
         a.press(1);
-        a.pointer_moved(x + super::TAB_DRAG_THRESHOLD + 1.0, y + 40.0);
+        a.pointer_moved(
+            x + f64::from(crate::theme::role_drag_threshold()) + 1.0,
+            y + 40.0,
+        );
     }
 
     fn resize_columns(a: &mut App, columns: i32) {
@@ -5303,23 +6723,31 @@ mod tests {
                 "sgr motion unheld",
                 (80, 24),
                 M3S,
-                Motion { held: false },
+                Motion { held: None },
                 (2, 4),
                 b"\x1b[<35;5;3M",
             ),
             RCase(
-                "sgr motion held",
+                "sgr motion held left",
                 (80, 24),
                 M3S,
-                Motion { held: true },
+                Motion { held: Some(0) },
                 (2, 4),
                 b"\x1b[<32;5;3M",
+            ),
+            RCase(
+                "sgr motion held right",
+                (80, 24),
+                M3S,
+                Motion { held: Some(2) },
+                (2, 4),
+                b"\x1b[<34;5;3M",
             ),
             RCase(
                 "legacy motion unheld",
                 (80, 24),
                 M3,
-                Motion { held: false },
+                Motion { held: None },
                 (0, 0),
                 b"\x1b[MC!!",
             ),
@@ -5327,7 +6755,7 @@ mod tests {
                 "legacy motion held",
                 (80, 24),
                 M3,
-                Motion { held: true },
+                Motion { held: Some(0) },
                 (0, 0),
                 b"\x1b[M@!!",
             ),
@@ -5347,32 +6775,89 @@ mod tests {
                 (0, 0),
                 b"\x1b[<65;1;1M",
             ),
-            RCase("sgr press", (80, 24), M0S, Press, (2, 4), b"\x1b[<0;5;3M"),
             RCase(
-                "sgr release",
+                "sgr press left",
                 (80, 24),
                 M0S,
-                Release,
+                Press { button: 0 },
+                (2, 4),
+                b"\x1b[<0;5;3M",
+            ),
+            RCase(
+                "sgr press middle",
+                (80, 24),
+                M0S,
+                Press { button: 1 },
+                (2, 4),
+                b"\x1b[<1;5;3M",
+            ),
+            RCase(
+                "sgr press right",
+                (80, 24),
+                M0S,
+                Press { button: 2 },
+                (2, 4),
+                b"\x1b[<2;5;3M",
+            ),
+            RCase(
+                "sgr release left",
+                (80, 24),
+                M0S,
+                Release { button: 0 },
                 (2, 4),
                 b"\x1b[<0;5;3m",
+            ),
+            RCase(
+                "sgr release right",
+                (80, 24),
+                M0S,
+                Release { button: 2 },
+                (2, 4),
+                b"\x1b[<2;5;3m",
             ),
             RCase(
                 "legacy press origin",
                 (300, 300),
                 M0,
-                Press,
+                Press { button: 0 },
                 (0, 0),
                 b"\x1b[M\x20\x21\x21",
             ),
-            RCase("legacy press oob", (300, 300), M0, Press, (250, 250), b""),
+            RCase(
+                "legacy press oob",
+                (300, 300),
+                M0,
+                Press { button: 0 },
+                (250, 250),
+                b"",
+            ),
         ];
         for &RCase(label, (cols, rows), seq, kind, (row, col), expected) in REPORT_CASES {
             let mut screen = Screen::new(cols, rows);
             screen.feed(seq);
             assert_eq!(
-                super::mouse_report(kind, row, col, &screen),
+                super::mouse_report(kind, plain(), row, col, &screen),
                 expected,
                 "{label}"
+            );
+        }
+        {
+            let mut screen = Screen::new(80, 24);
+            screen.feed(M0S);
+            let alt_ctrl = crate::keys::Modifiers {
+                alt: true,
+                control: true,
+                ..plain()
+            };
+            assert_eq!(
+                super::mouse_report(Press { button: 2 }, alt_ctrl, 2, 4, &screen),
+                b"\x1b[<26;5;3M",
+                "right press with Alt(+8) + Ctrl(+16) reports button 26"
+            );
+            assert_eq!(
+                super::mouse_report(Release { button: 2 }, control(), 2, 4, &screen),
+                b"\x1b[<18;5;3m",
+                "right release with Ctrl(+16) reports button 18"
             );
         }
 
@@ -5521,6 +7006,362 @@ mod tests {
         assert!(!layout::compute(&a).inactive.is_empty());
         a.key(Key::Character, plain(), Some("a"));
         assert!(a.status.is_empty() && a.search.bar.field().text() == "pasteda");
+    }
+
+    #[test]
+    fn alternate_screen_passes_ctrl_w_and_ctrl_t_through_while_shifted_commands_stay_active() {
+        let mut a = tabs(2);
+        a.tabs[0].capture_input();
+        a.select_tab(0);
+        let (ctrl_w, sym_w) = crate::commands::press(Key::Character, control(), Some("w"));
+        let (ctrl_t, sym_t) = crate::commands::press(Key::Character, control(), Some("t"));
+        let (ctrl_shift_w, sym_sw) =
+            crate::commands::press(Key::Character, control_shift(), Some("W"));
+        let (ctrl_shift_t, sym_st) =
+            crate::commands::press(Key::Character, control_shift(), Some("T"));
+        let (ctrl_shift_n, sym_sn) =
+            crate::commands::press(Key::Character, control_shift(), Some("N"));
+
+        // Normal screen: Ctrl+W and Ctrl+T are both bound in the command table.
+        let normal = a.command_table();
+        assert_eq!(normal.matching(&ctrl_w, sym_w).map(|e| e.action), Some(2));
+        assert_eq!(normal.matching(&ctrl_t, sym_t).map(|e| e.action), Some(1));
+
+        // Alternate screen: plain Ctrl+W/Ctrl+T pass through to the program, while
+        // Ctrl+Shift+W/Ctrl+Shift+T remain active tab commands.
+        write(&mut a, "\x1b[?1049h");
+        let alt = a.command_table();
+        assert_eq!(alt.matching(&ctrl_w, sym_w), None);
+        assert_eq!(alt.matching(&ctrl_t, sym_t), None);
+        assert_eq!(
+            alt.matching(&ctrl_shift_w, sym_sw).map(|e| e.action),
+            Some(2)
+        );
+        assert_eq!(
+            alt.matching(&ctrl_shift_t, sym_st).map(|e| e.action),
+            Some(1)
+        );
+        assert_eq!(
+            alt.matching(&ctrl_shift_n, sym_sn).map(|e| e.action),
+            Some(11)
+        );
+
+        a.key(Key::Character, control(), Some("w"));
+        assert_eq!(a.tabs.len(), 2);
+        assert_eq!(a.tabs[0].captured_input(), &[0x17]);
+
+        // Leaving alternate screen restores plain Ctrl+W and Ctrl+T.
+        write(&mut a, "\x1b[?1049l");
+        let restored = a.command_table();
+        assert_eq!(restored.matching(&ctrl_w, sym_w).map(|e| e.action), Some(2));
+        assert_eq!(restored.matching(&ctrl_t, sym_t).map(|e| e.action), Some(1));
+    }
+
+    #[test]
+    fn typing_resets_cursor_blink_and_unicode_preedit_paints_visibly() {
+        let mut a = window();
+        a.focus_changed(true);
+        a.blink();
+        assert!(!a.cursor_on);
+        a.key(Key::Character, plain(), Some("x"));
+        assert!(a.cursor_on);
+
+        let mut before = vec![0u8; (a.width * a.height * 4) as usize];
+        {
+            let mut canvas = crate::paint::canvas(&mut before, a.width, a.height);
+            crate::paint::frame(&mut canvas, &mut a);
+        }
+
+        assert!(a.set_unicode_preedit(Some("u2603".to_owned())));
+        assert_eq!(
+            a.take_damage(),
+            seeddesk_app_drawing::frames::Damage::Everything
+        );
+
+        let mut after = vec![0u8; (a.width * a.height * 4) as usize];
+        {
+            let mut canvas = crate::paint::canvas(&mut after, a.width, a.height);
+            crate::paint::frame(&mut canvas, &mut a);
+        }
+        assert_ne!(before, after, "unicode preedit must paint visibly");
+    }
+
+    #[test]
+    fn synchronized_output_wait_and_new_window_effect() {
+        let mut a = window();
+        a.take_effects();
+        assert!(a.run_table_command(11));
+        assert!(a.take_effects().contains(&Effect::NewWindow));
+
+        let t0 = std::time::Instant::now();
+        write(&mut a, "\x1b[?2026hhello");
+        a.output_changed = true;
+        a.settle_sync(t0);
+        assert!(a.holding_sync_output(t0));
+        assert_eq!(a.sync_output_wait(t0), Some(super::SYNC_OUTPUT_TIMEOUT));
+
+        let t_end = t0 + super::SYNC_OUTPUT_TIMEOUT;
+        assert!(!a.holding_sync_output(t_end));
+        assert_eq!(a.sync_output_wait(t_end), None);
+    }
+
+    #[test]
+    fn right_and_middle_mouse_buttons_report_to_apps_and_shift_right_opens_context_menu() {
+        let mut a = window();
+        write(&mut a, "https://example.com/docs\x1b[?1002h\x1b[?1006h");
+        a.tabs[0].capture_input();
+
+        // Plain right-click drag in mouse tracking reports button 2 press, drag, release.
+        point_at_cell(&mut a, 0, 2);
+        assert!(a.right_press());
+        assert!(a.menu.is_none());
+        point_at_cell(&mut a, 0, 5);
+        assert!(a.right_release());
+        assert_eq!(
+            a.tabs[0].captured_input(),
+            b"\x1b[<2;3;1M\x1b[<34;6;1M\x1b[<2;6;1m"
+        );
+
+        // Middle click reports button 1 press and release.
+        a.tabs[0].capture_input();
+        point_at_cell(&mut a, 0, 1);
+        assert!(a.middle_press());
+        assert!(a.middle_release());
+        assert_eq!(a.tabs[0].captured_input(), b"\x1b[<1;2;1M\x1b[<1;2;1m");
+
+        // Shift+right-click bypasses mouse tracking and opens the grid context menu with link items.
+        a.set_modifiers(shift());
+        point_at_cell(&mut a, 0, 2);
+        assert!(a.right_press());
+        assert!(a.menu.is_some());
+        let menu = layout::compute(&a).menu.expect("laid out context menu");
+        assert!(menu.rows.iter().any(|row| {
+            row.item()
+                .is_some_and(|item| item.action == super::MenuAction::OpenLink)
+        }));
+        assert!(menu.rows.iter().any(|row| {
+            row.item()
+                .is_some_and(|item| item.action == super::MenuAction::CopyLink)
+        }));
+    }
+
+    #[test]
+    fn context_menu_grid_and_tab_actions_keyboard_navigation_and_inspection() {
+        let mut a = tabs(3);
+        write(&mut a, "visit https://seeddesk.example/path");
+        point_at_cell(&mut a, 0, 8);
+        assert!(a.right_press());
+        assert!(a.menu.is_some());
+
+        // Inspect over the open menu reports the menu and its item.
+        let laid = layout::compute(&a).menu.expect("open menu");
+        let copy_link_idx = laid
+            .rows
+            .iter()
+            .position(|row| {
+                row.item()
+                    .is_some_and(|item| item.action == super::MenuAction::CopyLink)
+            })
+            .expect("Copy link address row");
+        let item_rect = laid.device.rows[copy_link_idx];
+        let payload = crate::inspect::payload(
+            &a,
+            f64::from(item_rect.centre_x()),
+            f64::from(item_rect.centre_y()),
+        )
+        .expect("inspect hit");
+        assert!(payload.nodes.iter().any(|n| n.role == "menu"));
+        assert!(payload.nodes.iter().any(|n| n.role == "menu-item"));
+
+        // Click Copy link address -> copies URL and closes menu.
+        a.take_effects();
+        click_rect(&mut a, item_rect);
+        assert!(a.menu.is_none());
+        assert_eq!(
+            a.clipboard.as_deref(),
+            Some("https://seeddesk.example/path")
+        );
+        assert!(a.take_effects().contains(&Effect::OfferClipboard));
+
+        // Keyboard menu navigation: open_keyboard_menu -> Down -> Escape closes cleanly.
+        assert!(a.open_keyboard_menu());
+        let first = a.menu.as_ref().unwrap().highlighted;
+        assert!(first.is_some());
+        a.key(Key::Down, plain(), None);
+        assert_ne!(a.menu.as_ref().unwrap().highlighted, first);
+        a.key(Key::Escape, plain(), None);
+        assert!(a.menu.is_none());
+
+        // Tab context menu: Close other tabs closes idle sibling tabs cleanly; prompts if busy.
+        let keep_id = a.tabs[1].id;
+        let slot = layout::compute(&a).tabs.slots[1].area;
+        move_to(&mut a, slot.centre_x(), slot.centre_y());
+        assert!(a.right_press());
+        let laid = layout::compute(&a).menu.expect("tab menu");
+        let close_others = laid
+            .rows
+            .iter()
+            .position(|row| {
+                row.item()
+                    .is_some_and(|item| item.action == super::MenuAction::CloseOtherTabs)
+            })
+            .expect("Close other tabs");
+        // Mark tab 0 as running a program so Close other tabs asks before closing.
+        running(&mut a, 0, "vim");
+        click_rect(&mut a, laid.device.rows[close_others]);
+        assert!(a.menu.is_none());
+        assert_eq!(
+            a.confirm.as_ref().map(|c| c.intent),
+            Some(CloseIntent::OtherTabs(keep_id))
+        );
+        a.confirm_close();
+        assert_eq!(ids(&a), vec![keep_id]);
+    }
+
+    #[test]
+    fn drag_to_scroll_and_wheel_while_selecting_extend_selection_into_scrollback() {
+        let mut a = window();
+        fill_scrollback(&mut a, 120, "scrollback-line\r\n");
+        let layout = layout::compute(&a);
+        assert!(screen_of(&a).at_bottom());
+
+        // Start selection drag near the middle of the visible grid.
+        point_at_cell(&mut a, 5, 4);
+        a.press(1);
+        let initial_head = a.selection.unwrap().head;
+
+        // Move pointer above the grid and step drag-to-scroll on a deterministic clock.
+        let t0 = std::time::Instant::now();
+        move_to(
+            &mut a,
+            layout.grid.x + 10,
+            layout.grid.y - layout.cell.height * 2,
+        );
+        assert!(a.drag_scroll_wait(t0).is_some());
+        assert!(!a.step_drag_scroll(t0), "first call arms the next deadline");
+        let wait = a.drag_scroll_wait(t0).unwrap();
+        assert!(a.step_drag_scroll(t0 + wait));
+        assert!(
+            !screen_of(&a).at_bottom(),
+            "drag-to-scroll above grid must scroll into scrollback"
+        );
+        let scrolled_head = a.selection.unwrap().head;
+        assert!(
+            scrolled_head.line < initial_head.line,
+            "selection head must follow the scrolled view upward"
+        );
+
+        // Wheel scroll while still dragging immediately extends selection further upward.
+        assert!(a.scroll_by(WHEEL_ROWS));
+        assert!(a.selection.unwrap().head.line < scrolled_head.line);
+        a.release();
+        assert_eq!(a.drag_scroll_wait(t0 + wait), None);
+    }
+
+    #[test]
+    fn osc8_tooltip_osc7_cwd_osc133_shortcuts_and_partial_selection_damage() {
+        // OSC 8 explicit link shows anti-spoofing target URI tooltip on Shift-hover
+        // and integrates with the right-click context menu.
+        let mut a = window();
+        write(
+            &mut a,
+            "open \x1b]8;;https://real.example/path\x1b\\https://fake.example\x1b]8;;\x1b\\ now",
+        );
+        a.set_modifiers(shift());
+        point_at_cell(&mut a, 0, 7);
+        a.refresh_link();
+        let link = a.link.as_ref().expect("explicit OSC 8 link under pointer");
+        assert!(link.explicit);
+        assert_eq!(link.address, "https://real.example/path");
+        let tip = layout::compute(&a)
+            .link_tooltip
+            .expect("explicit link renders target URI tooltip");
+        assert!(tip.lines.join("").contains("https://real.example/path"));
+
+        // OSC 7 updates startup_directory and directory_source cleanly.
+        write(&mut a, "\x1b]7;file://localhost/tmp\x07");
+        assert_eq!(
+            a.tabs[0].startup_directory().as_deref(),
+            Some(std::path::Path::new("/tmp"))
+        );
+        let resolved = a.tabs[0].directory_source().unwrap().unwrap().resolve();
+        assert_eq!(resolved.as_deref(), Some(std::path::Path::new("/tmp")));
+
+        // OSC 133 Previous/Next prompt shortcuts work in normal screen and yield in alt screen.
+        let mut a = window();
+        for i in 0..40 {
+            if i % 10 == 0 {
+                write(&mut a, "\x1b]133;A\x07$ prompt\x1b]133;B\x07\r\n");
+            } else {
+                write(&mut a, "output line\r\n");
+            }
+        }
+        let (prev_press, prev_sym) = crate::commands::press(Key::Up, control_shift(), None);
+        assert_eq!(
+            a.command_table()
+                .matching(&prev_press, prev_sym)
+                .map(|e| e.action),
+            Some(35)
+        );
+        assert!(a.run_table_command(35));
+        assert!(!screen_of(&a).at_bottom());
+        write(&mut a, "\x1b[?1049h");
+        assert_eq!(a.command_table().matching(&prev_press, prev_sym), None);
+
+        // Selection drag repaints only the damaged rows (Damage::Area), pixel-identical to full paint.
+        let mut a = window();
+        write(
+            &mut a,
+            "alpha bravo charlie\r\ndelta echo foxtrot\r\ngolf hotel india\r\n",
+        );
+        let l = layout::compute(&a);
+        let mut partial = vec![0u8; (a.width * a.height * 4) as usize];
+        {
+            let mut canvas = crate::paint::canvas(&mut partial, a.width, a.height);
+            crate::paint::frame(&mut canvas, &mut a);
+        }
+        a.painted(true);
+        assert_eq!(
+            a.take_damage(),
+            seeddesk_app_drawing::frames::Damage::Nothing
+        );
+
+        point_at_cell(&mut a, 0, 2);
+        a.press(1);
+        let _ = a.take_damage();
+        {
+            let mut canvas = crate::paint::canvas(&mut partial, a.width, a.height);
+            crate::paint::frame(&mut canvas, &mut a);
+        }
+        a.painted(true);
+
+        // Dragging one cell right produces partial Damage::Area strictly smaller than the whole grid.
+        point_at_cell(&mut a, 0, 8);
+        let damage = a.take_damage();
+        let area = match damage {
+            seeddesk_app_drawing::frames::Damage::Area(area) => area,
+            other => panic!("expected partial Damage::Area during selection drag, got {other:?}"),
+        };
+        assert!(
+            area.height < l.grid.height / 2,
+            "single-row selection drag should only damage a small band, got {area:?} vs grid {:?}",
+            l.grid
+        );
+        {
+            let mut canvas = crate::paint::damaged_canvas(&mut partial, a.width, a.height, area);
+            crate::paint::frame(&mut canvas, &mut a);
+        }
+        a.painted(false);
+
+        let mut whole = vec![0u8; (a.width * a.height * 4) as usize];
+        {
+            let mut canvas = crate::paint::canvas(&mut whole, a.width, a.height);
+            crate::paint::frame(&mut canvas, &mut a);
+        }
+        assert_eq!(
+            partial, whole,
+            "partial selection-drag frame must match whole repaint pixel-for-pixel"
+        );
     }
 }
 

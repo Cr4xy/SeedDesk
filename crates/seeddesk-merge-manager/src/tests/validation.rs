@@ -215,6 +215,78 @@ fn gate_failures_span_repairs_and_start_over_at_a_merge() {
     );
 }
 
+/// A batch no repair can fix stops for the person after five failures, keeps
+/// that stop across a restart, and goes on with the same repair once resumed.
+#[test]
+fn a_batch_that_keeps_failing_waits_for_the_person_every_fifth_time() {
+    let fixture = integrated_proposal_fixture("repeated-failure-state", "stubborn-batch");
+    enable_every_repair_provider(&fixture.shared);
+    let validation_log = fixture.paths().validation_directory.join("failed.log");
+    let threshold = VALIDATION_FAILURES_BEFORE_A_PERSON_DECIDES;
+    assert_eq!(threshold, 5);
+
+    for failure in 1..=threshold * 2 {
+        finish_genuine_validation_failure(&fixture.shared, &fixture.base_oid, &validation_log)
+            .unwrap();
+        let mut persisted = read_persisted_state(fixture.paths());
+        let pending = persisted
+            .repairs
+            .iter()
+            .filter(|repair| repair.status == RepairStatus::AwaitingEdits)
+            .map(|repair| repair.operation_id.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(pending.len(), 1, "failure {failure}");
+        if failure % threshold == 0 {
+            recover_interrupted_phase(&mut persisted);
+            let ManagerPhase::Blocked { reason, recovery } = &persisted.phase else {
+                panic!("failure {failure} did not stop: {:?}", persisted.phase);
+            };
+            assert!(
+                reason.contains(&format!("failed their checks {failure} times in a row")),
+                "{reason}"
+            );
+            assert!(
+                recovery.contains("seeddesk-merge-manager --repo \"$PWD\" resume"),
+                "{recovery}"
+            );
+            let state = fixture.state();
+            assert!(matches!(
+                &state.events.iter().last().unwrap().kind,
+                ManagerEventKind::ProposalStatusChanged { .. }
+            ));
+            assert!(state
+                .events
+                .iter()
+                .any(|event| matches!(&event.kind, ManagerEventKind::Blocked { .. })));
+            drop(state);
+            resume_manager(&fixture.shared).unwrap();
+        }
+        // Without usage readings a repair also waits once every model has
+        // failed once; that wait ends by itself and is no stop.
+        let phase = fixture.state().persistent.phase.clone();
+        assert!(
+            matches!(
+                &phase,
+                ManagerPhase::RepairingInChat { operation_id, .. }
+                    | ManagerPhase::WaitingForRepairCapacity { operation_id, .. }
+                    if *operation_id == pending[0]
+            ),
+            "failure {failure} goes on with its own repair: {phase:?}"
+        );
+
+        // The repair's result becomes the next candidate, which fails too.
+        let mut state = fixture.state();
+        let repair = find_repair_mut(&mut state.persistent.repairs, &pending[0]).unwrap();
+        repair.status = RepairStatus::Approved;
+        repair.resulting_oid = Some(fixture.base_oid.clone());
+        state.persistent.proposals[0].status = ProposalStatus::Integrated {
+            integration_oid: fixture.base_oid.clone(),
+        };
+        state.persistent.phase = ManagerPhase::Idle;
+        fixture.shared.persist_locked(&state).unwrap();
+    }
+}
+
 #[test]
 fn validation_failure_registration_records_its_phase_transition() {
     let fixture = integrated_proposal_fixture("validation-phase-event-state", "validation-owner");

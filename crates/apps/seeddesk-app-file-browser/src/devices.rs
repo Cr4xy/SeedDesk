@@ -47,10 +47,12 @@ impl Space {
 }
 
 pub fn read_space(path: &std::path::Path) -> Result<Space, String> {
-    let stopped = std::sync::Arc::new(
-        crate::wait::Flag::new()
-            .map_err(|error| format!("cannot measure this filesystem: {error}"))?,
-    );
+    let stopped = std::sync::Arc::new(crate::wait::Flag::new().map_err(|error| {
+        ui::format(
+            "cannot measure this filesystem: {error}",
+            &[("error", &error.to_string())],
+        )
+    })?);
     read_space_cancellable(path, stopped)
 }
 
@@ -65,8 +67,12 @@ pub(crate) fn read_space_cancellable(
         .args(["--block-size=1", "--output=size,avail,target", "--"])
         .arg(path)
         .stdout(std::process::Stdio::piped());
-    let child = OwnedChild::spawn_stoppable(command, stopped)
-        .map_err(|error| format!("cannot measure this filesystem: {error}"))?;
+    let child = OwnedChild::spawn_stoppable(command, stopped).map_err(|error| {
+        ui::format(
+            "cannot measure this filesystem: {error}",
+            &[("error", &error.to_string())],
+        )
+    })?;
     read_space_report(path, child)
 }
 
@@ -89,16 +95,29 @@ pub(crate) fn read_space_report(
         child.request_stop();
     }
     let status = child.wait();
-    read.map_err(|error| format!("cannot read this filesystem report: {error}"))?;
+    read.map_err(|error| {
+        ui::format(
+            "cannot read this filesystem report: {error}",
+            &[("error", &error.to_string())],
+        )
+    })?;
     if !status
-        .map_err(|error| format!("cannot measure this filesystem: {error}"))?
+        .map_err(|error| {
+            ui::format(
+                "cannot measure this filesystem: {error}",
+                &[("error", &error.to_string())],
+            )
+        })?
         .success()
     {
-        return Err(format!("cannot measure {}", path.display()));
+        return Err(ui::format(
+            "cannot measure {path}",
+            &[("path", &path.display().to_string())],
+        ));
     }
     let text = String::from_utf8_lossy(&output);
-    let (total, available, mount) =
-        parse_space(&text).ok_or_else(|| "the filesystem report could not be read".to_owned())?;
+    let (total, available, mount) = parse_space(&text)
+        .ok_or_else(|| ui::text("the filesystem report could not be read").to_owned())?;
     Ok(Space {
         path: path.to_path_buf(),
         mount,
@@ -173,6 +192,8 @@ pub struct Volume {
     pub detail: String,
     pub state: State,
     pub mount_point: Option<String>,
+    /// Whether its filesystem takes no changes as it is mounted now.
+    pub read_only: bool,
     pub removable: bool,
     pub carries_the_system: bool,
     /// Where operations on this row are sent: the session's device service's

@@ -154,6 +154,8 @@ pub(in crate::ui::view) fn chat_menu_item_height() -> i32 {
 }
 pub(crate) const CHAT_MENU_PADDING: i32 = 6;
 pub(crate) const CHAT_MENU_MARGIN: i32 = 6;
+/// The least a menu row shrinks to: still a target a pointer lands on.
+const CHAT_MENU_LEAST_ITEM_HEIGHT: i32 = 24;
 /// Shared popup menu metrics used by both the chat-row menu and the harness wishlist entry menu so
 /// both popups match.
 pub(in crate::ui::view) fn chat_menu_text_size() -> f32 {
@@ -258,6 +260,7 @@ pub(crate) const CHAT_MERGE_DISC_SIZE: i32 = 16;
 /// rather than its current state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ChatMenuItem {
+    Rename,
     Duplicate,
     BrowseAsAgent,
     ToMixed,
@@ -276,12 +279,15 @@ pub(crate) enum ChatMenuItem {
     Excuse,
     ExcuseFor(ExcuseLength),
     Count,
+    /// Put the chat in the archive, or take it back out.
+    Archive(bool),
     CopyText,
 }
 
 impl ChatMenuItem {
     pub(crate) fn label(self) -> &'static str {
         match self {
+            ChatMenuItem::Rename => text("Rename"),
             ChatMenuItem::Duplicate => text("Duplicate with another model…"),
             ChatMenuItem::BrowseAsAgent => text("Browse as agent"),
             ChatMenuItem::ToMixed => text("Switch to mixed chat"),
@@ -303,6 +309,8 @@ impl ChatMenuItem {
             ChatMenuItem::Excuse => text("Stop counting for…"),
             ChatMenuItem::ExcuseFor(length) => length.label(),
             ChatMenuItem::Count => text("Count as waiting"),
+            ChatMenuItem::Archive(true) => text("menu.archive"),
+            ChatMenuItem::Archive(false) => text("menu.unarchive"),
             ChatMenuItem::CopyText => text("Copy text"),
         }
     }
@@ -311,6 +319,7 @@ impl ChatMenuItem {
     /// layer names the row it expects to find in the opened menu.
     pub(crate) fn diagnostic_name(self) -> &'static str {
         match self {
+            ChatMenuItem::Rename => "rename",
             ChatMenuItem::Duplicate => "duplicate",
             ChatMenuItem::BrowseAsAgent => "browse_as_agent",
             ChatMenuItem::ToMixed => "to_mixed",
@@ -332,6 +341,8 @@ impl ChatMenuItem {
             ChatMenuItem::Excuse => "excuse",
             ChatMenuItem::ExcuseFor(length) => length.diagnostic_name(),
             ChatMenuItem::Count => "count",
+            ChatMenuItem::Archive(true) => "archive",
+            ChatMenuItem::Archive(false) => "unarchive",
             ChatMenuItem::CopyText => "copy_text",
         }
     }
@@ -502,7 +513,12 @@ pub(in crate::ui::view) fn popup_menu_layout<T: Copy>(
     let width = i32::try_from(width).unwrap_or(i32::MAX);
     let height = i32::try_from(height).unwrap_or(i32::MAX);
     let rows = i32::try_from(items.len()).unwrap_or(i32::MAX).max(1);
-    let item_height = chat_menu_item_height();
+    // A window too low for the whole menu gives every row a little less, so
+    // its last ones stay in reach.
+    let item_height = chat_menu_item_height().min(
+        ((height - CHAT_MENU_MARGIN * 2 - CHAT_MENU_PADDING * 2) / rows)
+            .max(CHAT_MENU_LEAST_ITEM_HEIGHT),
+    );
     let card_height = item_height * rows + CHAT_MENU_PADDING * 2;
     // A window too narrow for the card gives it what room there is, but never
     // less than its own padding takes out of it: every rectangle below is
@@ -577,6 +593,7 @@ pub(in crate::ui::view) fn render_popup_menu_dimming<'a, T: Copy + PartialEq>(
 ) {
     let theme = mutator_theme();
     let baseline = theme.metric(theme.spacing().menu.item_baseline);
+    let item_height = chat_menu_item_height();
     let size = theme.text(theme.typography().menu.item);
     let text_color = theme.color(theme.palette().menu.text);
     let disabled_color = theme.color(theme.palette().menu.disabled_text);
@@ -593,7 +610,7 @@ pub(in crate::ui::view) fn render_popup_menu_dimming<'a, T: Copy + PartialEq>(
             canvas,
             font,
             area.x + CHAT_MENU_TEXT_LEFT,
-            area.y + baseline,
+            area.y + baseline - (item_height - area.height) / 2,
             label(item),
             area.width - CHAT_MENU_TEXT_LEFT * 2,
             size,
@@ -604,6 +621,7 @@ pub(in crate::ui::view) fn render_popup_menu_dimming<'a, T: Copy + PartialEq>(
 
 /// Menu items in display order; impossible transitions (e.g. ToMixed on a mixed chat) are omitted,
 /// and toggle items name the target state since the row already shows current state.
+/// [`archive_menu_item`] follows them, below the group's own row.
 pub(crate) fn chat_menu_items(
     agent: ChatAgent,
     excused: bool,
@@ -613,7 +631,11 @@ pub(crate) fn chat_menu_items(
     keep_worktree: bool,
     done: bool,
 ) -> Vec<ChatMenuItem> {
-    let mut items = vec![ChatMenuItem::Duplicate, ChatMenuItem::BrowseAsAgent];
+    let mut items = vec![
+        ChatMenuItem::Rename,
+        ChatMenuItem::Duplicate,
+        ChatMenuItem::BrowseAsAgent,
+    ];
     if !agent.is_mixed() {
         items.push(ChatMenuItem::ToMixed);
     }
@@ -827,7 +849,7 @@ pub(in crate::ui::view) fn render_release_gate_row(
             font,
             area.x + area.width / 2,
             area.y + (area.height + size.round() as i32) / 2 - 2,
-            "Gate",
+            RELEASE_GATE_SHORT_LABEL,
             size,
             color,
         );
@@ -843,7 +865,7 @@ pub(in crate::ui::view) fn render_release_gate_row(
         area.y + (area.height + size.round() as i32) / 2 - 2,
         &fit_text_forms(
             font,
-            &[text("Release Gate"), "Gate"],
+            &[text("Release Gate"), RELEASE_GATE_SHORT_LABEL],
             (right - left).max(1),
             size,
         ),

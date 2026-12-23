@@ -694,3 +694,74 @@ fn a_busy_recovery_claim_keeps_its_notice_and_waits_for_the_next_request() {
     ));
     assert_eq!(window.mutator.broadcast.input.text(), "retained while busy");
 }
+
+#[test]
+fn every_file_of_one_drop_is_attached_in_turn_and_a_refused_one_is_named() {
+    seeddesk_test_seal::seal_test!();
+    let mut window = HeadlessMutator::open();
+    let index = window.store_chat(&"b".repeat(32));
+    window.mutator.select_chat(index);
+    let identity = window.mutator.chats[index].identity().to_owned();
+    let root = window.mutator.project_root.clone();
+    for name in ["first.txt", "third.txt"] {
+        seeddesk_atomic_file::write(root.join(name), name.as_bytes()).unwrap();
+    }
+    // The other two are gone by the time they are copied.
+    let uris = ["first.txt", "second.txt", "third.txt", "fourth.txt"]
+        .map(|name| format!("file://{}\r\n", root.join(name).display()))
+        .concat();
+    let worker = ManualDraftWorker::install(&mut window);
+    window.focus();
+    let position = (
+        (f64::from(window.mutator.sidebar_width) + f64::from(window.mutator.width)) / 2.0,
+        f64::from(window.mutator.height) / 2.0,
+    );
+    window.drag_over(uris.as_bytes(), position);
+    window.release_drag();
+    let drops = crate::frontend::headless::Lane::Drops;
+    assert_eq!(window.run(drops), identity);
+    window.deliver(drops);
+    window.mutator.poll_file_drops();
+
+    let mut staged = 0;
+    window.mutator.poll_frontend_drafts();
+    while let Some(result) = worker.execute_next(&window) {
+        staged += usize::from(matches!(
+            result,
+            FrontendDraftOperationResult::AttachmentStaged { .. }
+        ));
+        if !window.mutator.dropped_files.is_empty() {
+            assert!(
+                window.mutator.pending_attachment_chats.contains(&identity),
+                "the message can be sent while files of the drop are missing"
+            );
+        }
+        worker.deliver(&mut window, result);
+        // The refused file holds the next checkpoint back a moment.
+        window.advance(Duration::from_secs(2));
+        window.mutator.poll_frontend_drafts();
+    }
+    assert_eq!(staged, 2);
+    assert!(window.mutator.dropped_files.is_empty());
+    assert!(!window.mutator.pending_attachment_chats.contains(&identity));
+
+    let chat = &window.mutator.chats[index].chat;
+    let attached = chat.input.text().split_whitespace().collect::<Vec<_>>();
+    assert_eq!(attached.len(), 2, "{attached:?}");
+    assert!(attached[0].ends_with("-first.txt") && attached[1].ends_with("-third.txt"));
+    for (path, name) in attached.iter().zip(["first.txt", "third.txt"]) {
+        let source = crate::attachments::draft_attachment_source(std::path::Path::new(path));
+        assert_eq!(std::fs::read(source.unwrap()).unwrap(), name.as_bytes());
+    }
+    let notice = window
+        .mutator
+        .notice
+        .as_deref()
+        .expect("the refusal is told");
+    assert!(
+        notice.starts_with("2 dropped files were not attached;")
+            && notice.contains("“second.txt”")
+            && notice.contains("“fourth.txt”"),
+        "{notice}"
+    );
+}

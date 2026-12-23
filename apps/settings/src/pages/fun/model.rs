@@ -3,8 +3,9 @@
 //! headings over one-level-deeper [`Section`] effect headings.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
-use crate::localization::{text as t, Failure};
+use crate::localization::{text as t, Failures};
 use crate::pages::saved_appearance::{self, Relay};
 use seeddesk_control_ui::{Action, Model, Row, View};
 use seeddesk_ui::appearance::{Preferences, Snapshot};
@@ -78,7 +79,7 @@ pub struct Settings {
     pub(super) relay: Relay,
     pub(super) appearance: Option<Snapshot>,
     groups: Vec<Group>,
-    pub(super) error: Option<Failure>,
+    pub(super) failures: Failures,
 }
 
 impl Settings {
@@ -87,7 +88,7 @@ impl Settings {
             relay: saved_appearance::desktop(),
             appearance: None,
             groups: groups(),
-            error: None,
+            failures: Failures::default(),
         }
     }
 
@@ -95,7 +96,7 @@ impl Settings {
         match saved_appearance::change(&mut self.relay, &mut self.appearance, change) {
             Ok(()) => self.appearance.is_some(),
             Err(reason) => {
-                self.error = Some(reason);
+                self.failures.refuse(reason);
                 false
             }
         }
@@ -109,12 +110,12 @@ impl Settings {
             .find_map(|section| Some((section.edit(id, value)?, section)));
         // Disabled, unread controls never turn an assumed default into a
         // write; the form keeps such rows off until the choices are read.
+        if edited.is_some() {
+            self.failures.acted();
+        }
         if let Some((Edited::Save(change), section)) = edited {
-            if self.appearance.is_some() {
-                self.error = None;
-                if self.change(change) {
-                    section.saved(id);
-                }
+            if self.appearance.is_some() && self.change(change) {
+                section.saved(id);
             }
         }
         self.groups = groups;
@@ -141,7 +142,7 @@ impl Model for Settings {
         View {
             title: t("Fun").into(),
             rows,
-            notice: self.error.as_ref().map(Failure::render),
+            notice: self.failures.notice(),
         }
     }
 
@@ -153,6 +154,7 @@ impl Model for Settings {
             }
             Action::Activate { id, fields } => (id, fields),
         };
+        self.failures.acted();
         if id == REFRESH {
             self.refresh();
             return;
@@ -165,7 +167,6 @@ impl Model for Settings {
         else {
             return;
         };
-        self.error = None;
         let mut groups = std::mem::take(&mut self.groups);
         if let Some((section, change)) = groups
             .iter_mut()
@@ -183,10 +184,13 @@ impl Model for Settings {
     }
 
     fn refresh(&mut self) {
-        self.error = None;
-        if let Err(reason) = saved_appearance::read(&mut self.relay, &mut self.appearance) {
-            self.error = Some(reason);
-        }
+        let read = saved_appearance::read(&mut self.relay, &mut self.appearance);
+        self.failures.read(read);
+    }
+
+    /// Read as the page opens or comes back into view, by its own changes and by Refresh.
+    fn refresh_within(&self) -> Option<Duration> {
+        None
     }
 }
 
@@ -495,6 +499,48 @@ mod tests {
         );
         assert!(desktop.saved.preferences.high_contrast);
         assert_eq!(settings.view().notice, None);
+    }
+
+    #[test]
+    fn a_refused_save_is_said_until_the_person_acts_again() {
+        let (_, mut settings) = loaded();
+        assert_eq!(settings.refresh_within(), None);
+        let working = std::mem::replace(
+            &mut settings.relay,
+            Box::new(|body| {
+                let request: seeddesk_ui::appearance::service::Request =
+                    serde_json::from_slice(body).unwrap();
+                use seeddesk_ui::appearance::service::{Operation, Reply};
+                let reply = match request.operation {
+                    Operation::Query => Reply::Current {
+                        snapshot: Snapshot::default(),
+                        outputs: Vec::new(),
+                        warnings: Vec::new(),
+                    },
+                    _ => Reply::Unavailable {
+                        reason: "The disk is full.".into(),
+                    },
+                };
+                Ok(serde_json::to_vec(&reply).unwrap())
+            }),
+        );
+        let said = |settings: &Settings| settings.view().notice;
+        press(&mut settings, "swing");
+        assert_eq!(said(&settings).as_deref(), Some("The disk is full."));
+        settings.refresh();
+        assert_eq!(
+            said(&settings).as_deref(),
+            Some("The disk is full."),
+            "the page reading itself anew takes nothing away"
+        );
+        press(&mut settings, REFRESH);
+        assert_eq!(said(&settings), None);
+
+        press(&mut settings, "swing");
+        assert!(said(&settings).is_some());
+        settings.relay = working;
+        press(&mut settings, "swing");
+        assert_eq!(said(&settings), None, "a save that worked answers it");
     }
 }
 

@@ -5,6 +5,10 @@ use seeddesk_ui::appearance::skin::State;
 
 pub(crate) const PROMPT_SUGGESTION_HINT: &str = "   (→ or Tab to use)";
 
+/// The size, at the designed text size, of the note along the field's foot
+/// while a long message is laid out.
+const LAYOUT_NOTE_SIZE: f32 = 11.0;
+
 /// The line an empty message field shows while it offers `suggestion`: the
 /// suggestion on one line, cut short where it would push the way to take it
 /// out of the field, and then that way.
@@ -65,7 +69,7 @@ pub(crate) fn render_handover_row(
         // The dot carries the backend, so the text can spend its whole width
         // on the model — which is what tells two options of one backend
         // apart, and what a narrow window would otherwise cut off first.
-        let compact = area.width < 90;
+        let compact = area.width < theme.metric(90);
         let dot_size = if compact { 6 } else { 8 };
         let inset = if compact { 6 } else { 10 };
         rounded_rect(
@@ -83,12 +87,12 @@ pub(crate) fn render_handover_row(
         );
         let text_left = area.x + inset + dot_size + if compact { 3 } else { 6 };
         let text_limit = (area.x + area.width - inset - text_left).max(1);
-        let text_size = if compact { 9.0 } else { 12.0 };
+        let text_size = theme.text(if compact { 9.0 } else { 12.0 });
         draw_text(
             canvas,
             font,
             text_left,
-            area.y + area.height / 2 + 5,
+            area.y + area.height / 2 + theme.metric(5),
             &fit_text_prefix(
                 font,
                 if compact {
@@ -694,11 +698,11 @@ pub(crate) fn render_draft_limited(
             text_left,
             field.y + field.height - 4,
             if geometry.failed || chat.draft_paint_failed.get() {
-                "Not enough memory to lay out this message. Resize to retry."
+                crate::ui::view::panels_localization::text("draft.layout_failed")
             } else {
-                "Preparing message layout…"
+                crate::ui::view::panels_localization::text("draft.layout_pending")
             },
-            11.0,
+            theme.text(LAYOUT_NOTE_SIZE),
             theme.color(palette.layout_note),
         );
     }

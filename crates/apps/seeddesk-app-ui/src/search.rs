@@ -3,6 +3,7 @@
 //! exact/prefix/word-start/substring matches by field priority with stable ties.
 
 use std::cmp::Reverse;
+use std::ops::Range;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Query {
@@ -82,6 +83,54 @@ impl Query {
         })
     }
 
+    /// Every place in `text` one of the words stands, as bytes of `text` itself, in order and
+    /// without overlaps: what a list lights up to show why an item is there.
+    #[must_use]
+    pub fn found_in(&self, text: &str) -> Vec<Range<usize>> {
+        if self.is_empty() {
+            return Vec::new();
+        }
+        let mut found = Vec::new();
+        for apart in [true, false] {
+            if !apart && !text.contains('-') {
+                break;
+            }
+            // The folded text, and for each of its bytes the character it was made from.
+            let mut folded = String::with_capacity(text.len());
+            let mut from: Vec<Range<usize>> = Vec::with_capacity(text.len());
+            for (at, character) in text.char_indices() {
+                let mut buffer = [0; 4];
+                match character {
+                    '-' if apart => folded.push(' '),
+                    '-' => {}
+                    _ => folded.push_str(&fold(character.encode_utf8(&mut buffer))),
+                }
+                from.resize(folded.len(), at..at + character.len_utf8());
+            }
+            for word in &self.words {
+                for (at, _) in folded.match_indices(word.as_str()) {
+                    let end = from[at + word.len() - 1].end;
+                    // A letter keeps the marks written over it.
+                    let marks: usize = text[end..]
+                        .chars()
+                        .take_while(|c| is_combining_mark(*c))
+                        .map(char::len_utf8)
+                        .sum();
+                    found.push(from[at].start..end + marks);
+                }
+            }
+        }
+        found.sort_by_key(|range| (range.start, range.end));
+        let mut apart: Vec<Range<usize>> = Vec::with_capacity(found.len());
+        for range in found {
+            match apart.last_mut() {
+                Some(last) if range.start <= last.end => last.end = last.end.max(range.end),
+                _ => apart.push(range),
+            }
+        }
+        apart
+    }
+
     /// Filters and stably sorts items best-first; texts must yield each item's strings
     /// most-important-first.
     #[must_use]
@@ -118,6 +167,13 @@ impl Rank {
         whole: Some(Placement::Exact),
         length: Reverse(0),
     };
+
+    /// Whether every word typed begins a word of what was searched, rather than standing somewhere
+    /// inside one.
+    #[must_use]
+    pub const fn begins_words(&self) -> bool {
+        self.words
+    }
 }
 
 /// Where in a text a word was found, worst first.
@@ -246,6 +302,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn what_was_found_is_told_in_bytes_of_the_text_itself() {
+        let found = |typed: &str, text: &str| -> Vec<String> {
+            Query::new(typed)
+                .found_in(text)
+                .into_iter()
+                .map(|range| text[range].to_owned())
+                .collect()
+        };
+        assert_eq!(found("cafe", "Das Café.txt"), ["Café"]);
+        assert_eq!(found("cafe", "cafe\u{301} au lait"), ["cafe\u{301}"]);
+        assert_eq!(found("strasse", "Hauptstraße 5"), ["straße"]);
+        assert_eq!(found("s", "Straße"), ["S", "ß"]);
+        assert_eq!(found("wifi", "Wi-Fi.conf"), ["Wi-Fi"]);
+        assert_eq!(found("wi-fi", "Wi-Fi.conf"), ["Wi", "Fi"]);
+        assert_eq!(
+            found("report 2026", "2026 Report 2026"),
+            ["2026", "Report", "2026"]
+        );
+        assert_eq!(found("aba", "ababa"), ["aba"], "no overlap is told twice");
+        assert_eq!(found("ana nab", "ananab"), ["ananab"]);
+        assert!(found("", "anything").is_empty());
+        assert!(found("zebra", "anything").is_empty());
+    }
+
+    #[test]
     fn case_and_accents_do_not_matter() {
         assert_eq!(fold("Café au LAIT"), "cafe au lait");
         assert_eq!(fold("Straße"), "strasse");
@@ -304,6 +385,8 @@ mod tests {
         assert!(word > inside, "{word:?} outranks {inside:?}");
         assert!(query.rank("Bonfire night").unwrap() < query.rank("Night fire").unwrap());
         assert_eq!(query.rank("Smoke"), None);
+        assert!(exact.begins_words() && start.begins_words() && word.begins_words());
+        assert!(!inside.begins_words());
     }
 
     #[test]

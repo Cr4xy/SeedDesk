@@ -1417,10 +1417,11 @@ fn built_in_effects_follow_selection_without_repository_decisions() {
     };
     select(hint("sailcloth"), Some(&[DeformWindows, ReadPointer]));
     select(hint("escapement"), Some(&[LinkControls]));
-    select(hint("tidepool"), Some(&[ReactToWindows]));
-    select(hint("night-freight"), Some(&[ReactToWindows]));
+    // A world module of its own draws Tidepool's water: it asks the desktop
+    // for nothing.
+    select(hint("tidepool"), None);
     select(hint("original"), None);
-    select(hint("kintsugi"), Some(&[ReadPointer]));
+    select(hint("kintsugi"), Some(&[DeformWindows, ReadPointer]));
     select(
         ActiveThemeHint {
             reduce_motion: true,
@@ -1543,11 +1544,13 @@ fn package_permissions_follow_the_live_preview_and_fail_closed_during_replacemen
         .session
         .wait_for("the preview decision", |session| mode(session).is_some());
     let first = mode(&layered.session).unwrap();
+    // The grant to link controls reaches the renderer too, for a module's chrome slots.
     assert_eq!(
         first.permissions(),
         ThemeBundlePermissions {
             run_module: true,
             read_pointer: true,
+            link_controls: true,
             ..Default::default()
         }
     );
@@ -1632,10 +1635,12 @@ fn package_permissions_follow_the_live_preview_and_fail_closed_during_replacemen
     else {
         panic!("expected the unlisted preview decision")
     };
+    // Linking controls is kept as granted, but runs nothing without the module.
     assert_eq!(
         permissions,
         ThemeBundlePermissions {
             read_pointer: true,
+            link_controls: true,
             ..Default::default()
         }
     );

@@ -9,19 +9,23 @@ use std::sync::Arc;
 
 use anyhow::{bail, ensure};
 use seeddesk_scene::{
-    ColorRgba, DamageTracker, EvaluatedScene, FrameEvalContext, MaterialInput, NodeKind, RectF,
-    ResourceId, SceneTree, ShaderId, SurfaceId,
+    ColorRgba, DamageTracker, EvaluatedNode, EvaluatedScene, FrameEvalContext, MaterialInput,
+    NodeKind, RectF, ResourceId, SceneTree, ShaderId, SurfaceId,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::atlas::TextureAtlas;
 use crate::color::{ColorSpaceMode, OutputColorTransform};
 use crate::pass3d::{
-    self, CustomShaderRegistry, MaterialCpuHook, Pass3dFrame, PingPongId, ResourceTextureStore,
+    self, CustomShaderRegistry, MaterialCpuHook, Pass3dFrame, PingPongFormat, PingPongId,
+    ResourceTextureStore,
 };
 use crate::pipeline_builder::{PipelinePreparation, PipelineReadiness, PipelineWaker};
 use crate::quality::{AccessibilityOverrides, QualityLadder, QualityLevel};
-use crate::tier0_cpu::{render_tree_cpu, CpuRenderContext, CpuTargetState};
+use crate::tier0_cpu::{
+    pixel_rects_to_rectf, render_tree_cpu_with_damage, resolve_pixel_damage_rects,
+    CpuRenderContext, CpuTargetState,
+};
 use crate::tier1_gles3::Gles3Backend;
 use crate::tier2_vulkan::VulkanBackend;
 use crate::tiles::TileCache;
@@ -296,8 +300,6 @@ struct RenderTargetState {
     content_epoch: u64,
     /// The drawing this target's caches hold, once it has drawn.
     drawing: Option<DrawingId>,
-    /// Per-target wall & clock tracker for a [`NodeKind::WaveField`], if active.
-    wave_clock: Option<crate::wave_field::WaveClock>,
     force_full_redraw: bool,
     last_used: u64,
 }
@@ -318,7 +320,6 @@ impl RenderTargetState {
             last_surfaces: 0,
             content_epoch: 0,
             drawing: None,
-            wave_clock: None,
             force_full_redraw: true,
             last_used: 0,
         }
@@ -535,7 +536,6 @@ impl SceneRenderer {
             ActiveBackend::Gles3(gl) => gl.forget_render_target(key),
             ActiveBackend::Cpu(state) => {
                 drop(state.ping_pong.forget_target(key));
-                state.wave_sims.remove(&key);
             }
         }
     }
@@ -967,41 +967,203 @@ impl SceneRenderer {
         }
     }
 
-    /// Replaces window effects/bends whose pipelines are building or failed with
-    /// `plain_window_stand_in` so a missing pipeline never drops the window.
-    /// Returns `(Some(scene), _)` only when anything stood in, plus whether a needed pipeline is
-    /// still building.
+    /// Replaces window effects/bends (built-in, custom, or combined) whose pipelines are building,
+    /// missing, unregistered, over-budget, or accessibility-suppressed with the strongest still-valid
+    /// representation (`Deform` alone, `WindowEffect` alone, or `plain_window_stand_in`) so a client
+    /// window can never vanish on any render tier.
+    /// Returns `(Some(scene), building, frame_overrides)` where `frame_overrides` lists any
+    /// degraded `WindowEffect`-only `(surface_id, local_window_frame)` entries.
     fn stand_in_unready_windows(
         &mut self,
         evaluated: &EvaluatedScene,
-    ) -> (Option<EvaluatedScene>, bool) {
+        budget: crate::quality::QualityBudget,
+        frames: &BTreeMap<u64, RectF>,
+        morph_reach: &BTreeMap<u64, [f32; 2]>,
+    ) -> (Option<EvaluatedScene>, bool, Vec<(u64, RectF)>) {
         let color_mode = self.color_mode;
+        let overrides = self.accessibility;
         let mut stood_in: Option<EvaluatedScene> = None;
         let mut building = false;
+        let mut frame_overrides: Vec<(u64, RectF)> = Vec::new();
+        let apply_plain = |target: &mut EvaluatedNode, plain: NodeKind| {
+            if let NodeKind::ExternalSurface {
+                bounds, surface_id, ..
+            } = &plain
+            {
+                target.clip = crate::effects::morph_stand_in_clip(
+                    target.clip,
+                    *bounds,
+                    target.world_transform,
+                    *surface_id,
+                    morph_reach,
+                );
+                target.world_bounds = target.world_transform.transform_rect_aabb(*bounds);
+            }
+            target.kind = plain;
+            target.surface_effect = None;
+        };
         for (index, node) in evaluated.nodes.iter().enumerate() {
-            let Some((effect, _)) = crate::effects::builtin_of(&node.kind) else {
-                continue;
-            };
-            if !matches!(
-                effect.family(),
-                crate::effects::EffectFamily::Window | crate::effects::EffectFamily::Deform
-            ) {
+            if let Some(effect) = node.surface_effect.as_deref() {
+                if matches!(
+                    crate::effects::builtin_of(&node.kind),
+                    Some((crate::effects::BuiltinEffect::Deform, _))
+                ) {
+                    let deform_allowed =
+                        crate::effects::gate(crate::effects::BuiltinEffect::Deform, overrides)
+                            == crate::effects::Gate::Run;
+                    let deform_readiness = if deform_allowed {
+                        match &mut self.backend {
+                            ActiveBackend::Vulkan(vk) => vk.effect_readiness(
+                                crate::effects::BuiltinEffect::Deform,
+                                color_mode,
+                            ),
+                            ActiveBackend::Gles3(gl) => {
+                                gl.effect_readiness(crate::effects::BuiltinEffect::Deform)
+                            }
+                            ActiveBackend::Cpu(_) => PipelineReadiness::Ready,
+                        }
+                    } else {
+                        PipelineReadiness::Unavailable
+                    };
+                    let deform_active =
+                        deform_allowed && deform_readiness == PipelineReadiness::Ready;
+                    building |= deform_allowed && deform_readiness == PipelineReadiness::Building;
+
+                    let effect_shader = pass3d::combined_effect_shader(
+                        effect,
+                        &self.material_shaders,
+                        budget,
+                        overrides,
+                    );
+                    let effect_readiness = match effect_shader {
+                        None => PipelineReadiness::Unavailable,
+                        Some(shader) => match &mut self.backend {
+                            ActiveBackend::Vulkan(vk) => {
+                                vk.material_readiness(shader, PingPongFormat::Rgba8)
+                            }
+                            ActiveBackend::Gles3(gl) => {
+                                gl.material_readiness(shader, PingPongFormat::Rgba8)
+                            }
+                            ActiveBackend::Cpu(_) => PipelineReadiness::Ready,
+                        },
+                    };
+                    let effect_active = effect_readiness == PipelineReadiness::Ready;
+                    building |= effect_readiness == PipelineReadiness::Building;
+
+                    match (deform_active, effect_active) {
+                        (true, true) => continue,
+                        (true, false) => {
+                            let target = stood_in.get_or_insert_with(|| evaluated.clone());
+                            target.nodes[index].surface_effect = None;
+                            if let Some(deform_only) =
+                                crate::effects::deform::deform_only_stand_in(&node.kind, effect)
+                            {
+                                if let NodeKind::Mesh3D { material, .. } = &deform_only {
+                                    if let Some(surface_id) =
+                                        crate::effects::deform::surface_of(material)
+                                    {
+                                        target.nodes[index].clip =
+                                            crate::effects::morph_stand_in_clip(
+                                                node.clip,
+                                                effect.window_bounds,
+                                                node.world_transform,
+                                                surface_id,
+                                                morph_reach,
+                                            );
+                                    }
+                                }
+                                target.nodes[index].kind = deform_only;
+                            } else if let Some(plain) =
+                                crate::effects::plain_window_stand_in_for_node(node, frames)
+                            {
+                                apply_plain(&mut target.nodes[index], plain);
+                            }
+                        }
+                        (false, true) => {
+                            let target = stood_in.get_or_insert_with(|| evaluated.clone());
+                            target.nodes[index].surface_effect = None;
+                            if let Some((pass_kind, new_world, sid, local_frame)) =
+                                crate::effects::window_effect_only_stand_in(
+                                    &node.kind,
+                                    effect,
+                                    node.world_transform,
+                                )
+                            {
+                                target.nodes[index].kind = pass_kind;
+                                target.nodes[index].world_transform = new_world;
+                                frame_overrides.push((sid.0, local_frame));
+                            } else if let Some(plain) =
+                                crate::effects::plain_window_stand_in_for_node(node, frames)
+                            {
+                                apply_plain(&mut target.nodes[index], plain);
+                            }
+                        }
+                        (false, false) => {
+                            if let Some(plain) =
+                                crate::effects::plain_window_stand_in_for_node(node, frames)
+                            {
+                                let target = stood_in.get_or_insert_with(|| evaluated.clone());
+                                apply_plain(&mut target.nodes[index], plain);
+                            }
+                        }
+                    }
+                    continue;
+                }
+            }
+            if let Some((effect, _)) = crate::effects::builtin_of(&node.kind) {
+                if effect.family() != crate::effects::EffectFamily::Deform {
+                    continue;
+                }
+                let readiness = match &mut self.backend {
+                    ActiveBackend::Vulkan(vk) => vk.effect_readiness(effect, color_mode),
+                    ActiveBackend::Gles3(gl) => gl.effect_readiness(effect),
+                    ActiveBackend::Cpu(_) => PipelineReadiness::Ready,
+                };
+                if readiness == PipelineReadiness::Ready {
+                    continue;
+                }
+                building |= readiness == PipelineReadiness::Building;
+                if let Some(plain) = crate::effects::plain_window_stand_in(&node.kind, frames) {
+                    let target = stood_in.get_or_insert_with(|| evaluated.clone());
+                    apply_plain(&mut target.nodes[index], plain);
+                }
                 continue;
             }
-            let readiness = match &mut self.backend {
-                ActiveBackend::Vulkan(vk) => vk.effect_readiness(effect, color_mode),
-                ActiveBackend::Gles3(gl) => gl.effect_readiness(effect),
-                ActiveBackend::Cpu(_) => return (None, false),
+            if !crate::effects::is_custom_window_effect(&node.kind) {
+                continue;
+            }
+            let shader = pass3d::custom_pass_shader(&node.kind, &self.material_shaders, budget);
+            let suppressed = overrides.screen_effects_off
+                || overrides.high_contrast
+                || (overrides.reduce_motion && !shader.is_some_and(|s| s.kept_under_reduce_motion));
+            let shader = (!suppressed).then_some(shader).flatten();
+            let readiness = match shader {
+                None => PipelineReadiness::Unavailable,
+                Some(shader) => {
+                    let format = match &node.kind {
+                        NodeKind::MaterialPass {
+                            ping_pong_id: Some(id),
+                            ..
+                        } => self.material_shaders.ping_pong_format(*id),
+                        _ => PingPongFormat::Rgba8,
+                    };
+                    match &mut self.backend {
+                        ActiveBackend::Vulkan(vk) => vk.material_readiness(shader, format),
+                        ActiveBackend::Gles3(gl) => gl.material_readiness(shader, format),
+                        ActiveBackend::Cpu(_) => PipelineReadiness::Ready,
+                    }
+                }
             };
             if readiness == PipelineReadiness::Ready {
                 continue;
             }
             building |= readiness == PipelineReadiness::Building;
-            if let Some(plain) = crate::effects::plain_window_stand_in(&node.kind) {
-                stood_in.get_or_insert_with(|| evaluated.clone()).nodes[index].kind = plain;
+            if let Some(plain) = crate::effects::plain_window_stand_in(&node.kind, frames) {
+                let target = stood_in.get_or_insert_with(|| evaluated.clone());
+                apply_plain(&mut target.nodes[index], plain);
             }
         }
-        (stood_in, building)
+        (stood_in, building, frame_overrides)
     }
 
     #[cfg(test)]
@@ -1035,6 +1197,92 @@ impl SceneRenderer {
         Ok(())
     }
 
+    /// Marks whether a registered custom shader belongs to `BundleMaterialRole::WindowEffect`.
+    /// Only `WindowEffect` shaders keep slot 0 (`MaterialInput::Surface`) under `screen_blind`.
+    pub fn set_material_window_effect_role(&mut self, shader_id: ShaderId, is_window_effect: bool) {
+        if self
+            .material_shaders
+            .set_window_effect_role(shader_id, is_window_effect)
+        {
+            self.invalidate_frame();
+        }
+    }
+
+    /// Marks whether a registered custom shader belongs to `BundleMaterialRole::LivingBackground`
+    /// and whether its clock runs only while raining.
+    pub fn set_material_living_background_role(
+        &mut self,
+        shader_id: ShaderId,
+        is_living_background: bool,
+        clock_requires_rain: bool,
+    ) {
+        if self.material_shaders.set_living_background_role(
+            shader_id,
+            is_living_background,
+            clock_requires_rain,
+        ) {
+            self.invalidate_frame();
+        }
+    }
+
+    /// Marks whether a registered custom shader belongs to `BundleMaterialRole::ScreenPost`.
+    pub fn set_material_screen_post_role(&mut self, shader_id: ShaderId, is_screen_post: bool) {
+        if self
+            .material_shaders
+            .set_screen_post_role(shader_id, is_screen_post)
+        {
+            self.invalidate_frame();
+        }
+    }
+
+    /// Marks whether a registered custom shader is permitted to advance with the clock.
+    pub fn set_material_clock_allowed(&mut self, shader_id: ShaderId, clock_allowed: bool) {
+        if self
+            .material_shaders
+            .set_clock_allowed(shader_id, clock_allowed)
+        {
+            self.invalidate_frame();
+        }
+    }
+
+    /// Marks whether a registered custom shader remains active (held still) under `reduce_motion`.
+    pub fn set_material_kept_under_reduce_motion(
+        &mut self,
+        shader_id: ShaderId,
+        kept_under_reduce_motion: bool,
+    ) {
+        if self
+            .material_shaders
+            .set_kept_under_reduce_motion(shader_id, kept_under_reduce_motion)
+        {
+            self.invalidate_frame();
+        }
+    }
+
+    /// Updates live material environment (`day` `0..1`, `rain`, and whether `ScreenPost` passes
+    /// are held still on battery).
+    pub fn set_material_environment(&mut self, day: f32, rain: bool, screen_post_still: bool) {
+        if self
+            .material_shaders
+            .set_material_environment(day, rain, screen_post_still)
+        {
+            self.invalidate_frame();
+        }
+    }
+
+    fn sync_material_environment_from_tree(&mut self, tree: &SceneTree) {
+        if let Some((day, rain, screen_post_still)) = pass3d::material_environment_from_tree(tree) {
+            self.set_material_environment(day, rain, screen_post_still);
+        }
+    }
+
+    /// Toggles `mp.env.z = 1.0` for readability probes evaluating living-background ground alone.
+    pub(crate) fn set_material_ground_only(&mut self, ground_only: bool) {
+        if self.material_shaders.set_ground_only(ground_only) {
+            self.invalidate_frame();
+        }
+    }
+
     /// Sets `screen_blind` (no inputs) and `pointer_blind` (no pointer) marks, clearing all
     /// unmarked shaders (`CustomShaderRegistry::set_input_limits`).
     /// Rebuilds no pipelines (safe per-frame); any mark change forces the next frame to redraw
@@ -1059,9 +1307,9 @@ impl SceneRenderer {
         }
     }
 
-    /// Sets (or clears) the Tier 0 form of a registered custom material
-    /// shader: one straight encoded sRGB colour per pixel. Without one, the
-    /// CPU tier runs [`crate::pass3d::reference_material_fragment`].
+    /// Sets (or clears) a hand-written Tier 0 stand-in for a registered custom
+    /// material shader: one straight encoded sRGB colour per pixel. Without
+    /// one, the CPU tier runs the shader itself ([`crate::wgsl::cpu_eval`]).
     pub fn set_material_shader_cpu_hook(
         &mut self,
         shader_id: ShaderId,
@@ -1092,6 +1340,114 @@ impl SceneRenderer {
         Ok(())
     }
 
+    /// Registers or replaces a custom particle sprite RGBA8 template texture in the dedicated
+    /// non-starvable particle-sprite pool (`MAX_PARTICLE_SPRITE_RESOURCE_TEXTURES`), isolated from
+    /// general theme/mesh resource texture capacity.
+    pub fn register_particle_sprite_texture(
+        &mut self,
+        resource_id: ResourceId,
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+    ) -> anyhow::Result<()> {
+        self.resource_textures
+            .insert_particle_sprite(resource_id, width, height, rgba)?;
+        self.invalidate_frame();
+        Ok(())
+    }
+
+    /// Registers or replaces a data texture: `width` × `height` texels of four
+    /// floats, at most [`crate::pass3d::MAX_DATA_TEXTURE_BYTES`] of them. A
+    /// material pass that binds it (`MaterialInput::Resource`) loads the very
+    /// values given on every tier, but for those not finite, which read 0.
+    pub fn register_data_texture(
+        &mut self,
+        resource_id: ResourceId,
+        width: u32,
+        height: u32,
+        texels: &[[f32; 4]],
+    ) -> anyhow::Result<()> {
+        self.resource_textures
+            .insert_data(resource_id, width, height, texels)?;
+        self.invalidate_frame();
+        Ok(())
+    }
+
+    /// Synchronizes all world-module data texture slots into [`ResourceTextureStore`], uploading
+    /// only slots whose [`crate::sandbox::DynamicTextureData::revision`] strictly advanced and
+    /// unregistering cleared slots. Monotonic revision tracking prevents alternating re-uploads
+    /// or spurious `invalidate_frame()` calls across multi-output snapshots. Returns `true` when
+    /// any slot changed.
+    pub fn sync_world_data_textures(
+        &mut self,
+        slots: &crate::sandbox::DataTextureSlots,
+        uploaded_revisions: &mut [Option<u64>; crate::sandbox::MAX_DATA_TEXTURE_SLOTS],
+    ) -> anyhow::Result<bool> {
+        let mut changed = false;
+        for (slot_idx, maybe_data) in slots.iter().enumerate() {
+            let id = crate::sandbox::world_data_texture_resource_id(slot_idx as u32)
+                .expect("slot index bounded by MAX_DATA_TEXTURE_SLOTS");
+            match maybe_data {
+                Some(data) => {
+                    let should_upload =
+                        uploaded_revisions[slot_idx].is_none_or(|prev| data.revision > prev);
+                    if should_upload {
+                        self.resource_textures.insert_world_data(
+                            id,
+                            data.width,
+                            data.height,
+                            &data.texels,
+                        )?;
+                        uploaded_revisions[slot_idx] = Some(data.revision);
+                        changed = true;
+                    }
+                }
+                None => {
+                    let removed = self.resource_textures.remove(id);
+                    if uploaded_revisions[slot_idx].take().is_some() || removed {
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if changed {
+            self.invalidate_frame();
+        }
+        Ok(changed)
+    }
+
+    /// Unregisters every world-module dynamic data texture slot and resets `uploaded_revisions`.
+    /// Returns `true` when any slot was removed.
+    pub fn clear_world_data_textures(
+        &mut self,
+        uploaded_revisions: &mut [Option<u64>; crate::sandbox::MAX_DATA_TEXTURE_SLOTS],
+    ) -> bool {
+        let mut changed = false;
+        for (slot_idx, rev) in uploaded_revisions.iter_mut().enumerate() {
+            let id = crate::sandbox::world_data_texture_resource_id(slot_idx as u32)
+                .expect("slot index bounded by MAX_DATA_TEXTURE_SLOTS");
+            let removed = self.resource_textures.remove(id);
+            if rev.take().is_some() || removed {
+                changed = true;
+            }
+        }
+        if changed {
+            self.invalidate_frame();
+        }
+        changed
+    }
+
+    /// Puts back a texture [`Self::resource_textures`] held, picture or data.
+    pub(crate) fn restore_resource_texture(
+        &mut self,
+        resource_id: ResourceId,
+        texture: crate::pass3d::ResourceTexture,
+    ) -> anyhow::Result<()> {
+        self.resource_textures.restore(resource_id, texture)?;
+        self.invalidate_frame();
+        Ok(())
+    }
+
     pub fn unregister_resource_texture(&mut self, resource_id: ResourceId) {
         if self.resource_textures.remove(resource_id) {
             self.invalidate_frame();
@@ -1100,6 +1456,38 @@ impl SceneRenderer {
 
     pub fn resource_textures(&self) -> &ResourceTextureStore {
         &self.resource_textures
+    }
+
+    /// Chooses how ping-pong simulation `id` holds its state on every render
+    /// target; `Rgba8` unless set. A change starts the simulation over. A
+    /// Tier 1 context that cannot draw into float textures uses half floats
+    /// for them, and without those either leaves the pass out.
+    ///
+    /// What a pass writes in `Rgba8` is also shown; state in floats is no
+    /// picture and is never shown, only read by the passes that show it.
+    pub fn set_ping_pong_format(&mut self, id: PingPongId, format: PingPongFormat) {
+        if self.material_shaders.set_ping_pong_format(id, format) {
+            self.reset_ping_pong(id);
+            self.invalidate_frame();
+        }
+    }
+
+    /// Chooses the size of ping-pong simulation `id`'s targets as a fraction of the display each
+    /// way, held to `0.05..=1.0`; full size unless set. The quality budget's scale applies on top.
+    /// A change starts the simulation over.
+    pub fn set_ping_pong_scale(&mut self, id: PingPongId, scale: f32) {
+        if self.material_shaders.set_ping_pong_scale(id, scale) {
+            self.reset_ping_pong(id);
+            self.invalidate_frame();
+        }
+    }
+
+    pub fn ping_pong_format(&self, id: PingPongId) -> PingPongFormat {
+        self.material_shaders.ping_pong_format(id)
+    }
+
+    pub fn ping_pong_scale(&self, id: PingPongId) -> f32 {
+        self.material_shaders.ping_pong_scale(id)
     }
 
     /// Drops ping-pong simulation `id` on every render target; its next
@@ -1206,6 +1594,7 @@ impl SceneRenderer {
         viewport: [u32; 2],
     ) -> anyhow::Result<SharedRenderedFrame> {
         let [width, height] = viewport;
+        self.sync_material_environment_from_tree(tree);
         let plan = self.plan_frame(state, tree, ctx, viewport);
         let viewport_rect = RectF::new(0.0, 0.0, width as f32, height as f32);
 
@@ -1228,7 +1617,7 @@ impl SceneRenderer {
         }
 
         let FramePlan {
-            effective_ctx,
+            mut effective_ctx,
             evaluated,
             damage,
             live,
@@ -1245,24 +1634,36 @@ impl SceneRenderer {
             damage.clone()
         };
 
-        let (stood_in, stand_in_building) = self.stand_in_unready_windows(&evaluated);
+        let (stood_in, stand_in_building, frame_overrides) = self.stand_in_unready_windows(
+            &evaluated,
+            budget,
+            &effective_ctx.transition_frames,
+            &effective_ctx.transition_morph_reach,
+        );
+        for (sid, local_frame) in frame_overrides {
+            effective_ctx.transition_frames.insert(sid, local_frame);
+        }
         let drawn = stood_in.as_ref().unwrap_or(&evaluated);
-        let wave_plan = self.prepare_wave_field(state, drawn, viewport, budget);
-        let wave_live = wave_plan.as_ref().is_some_and(|p| p.active_after);
         let frame_inputs = crate::effects::FrameInputs::of(
             evaluated.present_time_ns,
             Some(&effective_ctx),
             self.accessibility.reduce_motion,
         );
+        let shader_pointer = if effective_ctx.blind_shader_pointer {
+            [0.0; 2]
+        } else {
+            effective_ctx.pointer_pos
+        };
         let pass3d_frame = Pass3dFrame {
             registry: &self.material_shaders,
             resources: &self.resource_textures,
-            pointer: effective_ctx.pointer_pos,
+            pointer: shader_pointer,
             overrides: self.accessibility,
+            base_color: self.background,
         };
         // Drop previous frame pixels before rendering so at most one buffer is live at once.
         state.last_pixels = None;
-        let (pixels, timings) = match &mut self.backend {
+        let (pixels, timings, damage) = match &mut self.backend {
             ActiveBackend::Cpu(cpu_state) => {
                 let mut cpu_ctx = CpuRenderContext {
                     viewport,
@@ -1277,55 +1678,76 @@ impl SceneRenderer {
                     external_surfaces: &self.external_surfaces,
                     scale_percent: self.scale_percent,
                     pass3d: pass3d_frame,
-                    render_target_key: self.render_target_key,
-                    wave_plan: wave_plan.as_ref(),
                 };
                 self.cpu_state_owner = None;
-                let drawn =
-                    render_tree_cpu(tree, &effective_ctx, &evaluated, cpu_state, &mut cpu_ctx)?;
+                let (pixels, timings, expanded_damage) = render_tree_cpu_with_damage(
+                    tree,
+                    &effective_ctx,
+                    drawn,
+                    cpu_state,
+                    &mut cpu_ctx,
+                )?;
                 self.cpu_state_owner = Some(self.render_target_key);
-                drawn
+                let damage = expanded_damage.unwrap_or_else(|| {
+                    if !cpu_holds_target {
+                        expand_damage_for_device_pixel_readers(damage, drawn, viewport, budget)
+                    } else {
+                        damage
+                    }
+                });
+                (pixels, timings, damage)
             }
-            ActiveBackend::Vulkan(vk) => vk.render_to_rgba8_with_pass3d(
-                drawn,
-                viewport,
-                self.color_mode,
-                &self.output_transform,
-                budget,
-                self.accessibility,
-                self.background,
-                &mut self.atlas,
-                &self.external_surfaces,
-                &frame_inputs,
-                &pass3d_frame,
-                wave_plan.as_ref(),
-            )?,
-            ActiveBackend::Gles3(gl) => gl.render_to_rgba8_with_pass3d(
-                drawn,
-                viewport,
-                self.color_mode,
-                &self.output_transform,
-                budget,
-                self.accessibility,
-                self.background,
-                &mut self.atlas,
-                &self.external_surfaces,
-                &frame_inputs,
-                &pass3d_frame,
-                wave_plan.as_ref(),
-            )?,
+            ActiveBackend::Vulkan(vk) => {
+                let (pixels, timings) = vk.render_to_rgba8_with_pass3d(
+                    drawn,
+                    viewport,
+                    self.color_mode,
+                    &self.output_transform,
+                    budget,
+                    self.accessibility,
+                    self.background,
+                    &mut self.atlas,
+                    &self.external_surfaces,
+                    &frame_inputs,
+                    &pass3d_frame,
+                )?;
+                let damage =
+                    expand_damage_for_device_pixel_readers(damage, drawn, viewport, budget);
+                (pixels, timings, damage)
+            }
+            ActiveBackend::Gles3(gl) => {
+                let (pixels, timings) = gl.render_to_rgba8_with_pass3d(
+                    drawn,
+                    viewport,
+                    self.color_mode,
+                    &self.output_transform,
+                    budget,
+                    self.accessibility,
+                    self.background,
+                    &mut self.atlas,
+                    &self.external_surfaces,
+                    &frame_inputs,
+                    &pass3d_frame,
+                )?;
+                let damage =
+                    expand_damage_for_device_pixel_readers(damage, drawn, viewport, budget);
+                (pixels, timings, damage)
+            }
         };
 
         // Without a pipeline waker, treat missed pipelines as active animations so frames keep
-        // redrawing.
+        // redrawing. Likewise, if pre-draw background glyph rasterization hit its per-frame cap
+        // after making progress, schedule one follow-up frame so the remaining glyphs finish
+        // warming instead of reusing an incomplete cached frame.
+        let deferred_background_glyphs = self.atlas.take_background_glyphs_deferred();
         let missed_pipelines = self.frame_missed_pipelines() || stand_in_building;
         let has_active_animations = evaluated.has_active_animations
             || live
-            || wave_live
+            || deferred_background_glyphs
             || (missed_pipelines && !self.wakes_for_pipelines());
         let pixels = Arc::new(pixels);
         self.record_frame(state, evaluated, viewport, &effective_ctx, plan.surfaces);
-        state.force_full_redraw = missed_pipelines;
+        state.force_full_redraw = missed_pipelines || deferred_background_glyphs;
         state.last_pixels = Some(Arc::clone(&pixels));
 
         Ok(SharedRenderedFrame {
@@ -1354,6 +1776,7 @@ impl SceneRenderer {
         ctx: &FrameEvalContext,
         viewport: [u32; 2],
     ) -> GpuFramePlan {
+        self.sync_material_environment_from_tree(tree);
         let state = self.take_target();
         let plan = self.plan_frame(&state, tree, ctx, viewport);
         let unchanged = state.drawing.filter(|_| plan.unchanged());
@@ -1453,7 +1876,7 @@ impl SceneRenderer {
         }
 
         let FramePlan {
-            effective_ctx,
+            mut effective_ctx,
             evaluated,
             damage,
             live,
@@ -1461,24 +1884,36 @@ impl SceneRenderer {
             ..
         } = plan;
         let budget = self.quality_ladder.effective_budget(self.accessibility);
+
+        let (stood_in, stand_in_building, frame_overrides) = self.stand_in_unready_windows(
+            &evaluated,
+            budget,
+            &effective_ctx.transition_frames,
+            &effective_ctx.transition_morph_reach,
+        );
+        for (sid, local_frame) in frame_overrides {
+            effective_ctx.transition_frames.insert(sid, local_frame);
+        }
         let frame_inputs = crate::effects::FrameInputs::of(
             evaluated.present_time_ns,
             Some(&effective_ctx),
             self.accessibility.reduce_motion,
         );
-
-        let (stood_in, stand_in_building) = self.stand_in_unready_windows(&evaluated);
         let drawn = stood_in.as_ref().unwrap_or(&evaluated);
-        let wave_plan = self.prepare_wave_field(state, drawn, viewport, budget);
-        let wave_live = wave_plan.as_ref().is_some_and(|p| p.active_after);
         let ActiveBackend::Vulkan(vk) = &mut self.backend else {
             bail!("render_planned_to_gpu_target requires Tier 2 Vulkan backend");
+        };
+        let shader_pointer = if effective_ctx.blind_shader_pointer {
+            [0.0; 2]
+        } else {
+            effective_ctx.pointer_pos
         };
         let pass3d_frame = Pass3dFrame {
             registry: &self.material_shaders,
             resources: &self.resource_textures,
-            pointer: effective_ctx.pointer_pos,
+            pointer: shader_pointer,
             overrides: self.accessibility,
+            base_color: self.background,
         };
         let timings = vk.encode_into_target_view_with_pass3d(
             drawn,
@@ -1495,16 +1930,17 @@ impl SceneRenderer {
             target_format,
             encoder,
             &pass3d_frame,
-            wave_plan.as_ref(),
         )?;
 
+        let damage = expand_damage_for_device_pixel_readers(damage, drawn, viewport, budget);
+        let deferred_background_glyphs = self.atlas.take_background_glyphs_deferred();
         let missed_pipelines = self.frame_missed_pipelines() || stand_in_building;
         let has_active_animations = evaluated.has_active_animations
             || live
-            || wave_live
+            || deferred_background_glyphs
             || (missed_pipelines && !self.wakes_for_pipelines());
         let drawing = self.record_frame(state, evaluated, viewport, &effective_ctx, surfaces);
-        state.force_full_redraw = missed_pipelines;
+        state.force_full_redraw = missed_pipelines || deferred_background_glyphs;
         state.last_pixels = None;
 
         Ok(GpuRenderedFrame {
@@ -1548,44 +1984,6 @@ impl SceneRenderer {
         }
     }
 
-    /// Advances this target's [`crate::wave_field::WaveClock`] when `evaluated`
-    /// shows a [`NodeKind::WaveField`], or releases its persistent basin when not.
-    fn prepare_wave_field(
-        &mut self,
-        state: &mut RenderTargetState,
-        evaluated: &EvaluatedScene,
-        viewport: [u32; 2],
-        budget: crate::quality::QualityBudget,
-    ) -> Option<crate::wave_field::WaveUpdatePlan> {
-        if let Some(active) =
-            crate::wave_field::active_wave_field(&evaluated.nodes, viewport, self.accessibility)
-        {
-            let is_gpu = !matches!(self.backend, ActiveBackend::Cpu(_));
-            let sim_size = crate::wave_field::grid_size(
-                crate::wave_field::target_extent(active.world_rect),
-                crate::wave_field::target_sim_side(budget, is_gpu),
-            );
-            Some(crate::wave_field::WaveClock::advance(
-                &mut state.wave_clock,
-                &active,
-                sim_size,
-                evaluated.present_time_ns,
-            ))
-        } else {
-            if state.wave_clock.take().is_some() {
-                let key = self.render_target_key;
-                match &mut self.backend {
-                    ActiveBackend::Vulkan(vk) => vk.forget_wave_field(key),
-                    ActiveBackend::Gles3(gl) => gl.forget_wave_field(key),
-                    ActiveBackend::Cpu(cpu) => {
-                        cpu.wave_sims.remove(&key);
-                    }
-                }
-            }
-            None
-        }
-    }
-
     /// Evaluates `tree` and computes its damage against the current render
     /// target's previous frame, which counts only while everything that
     /// frame was drawn with is unchanged.
@@ -1600,7 +1998,7 @@ impl SceneRenderer {
         let effective_ctx = self.accessibility.apply_to_eval_context(ctx);
         let evaluated = tree.evaluate(&effective_ctx);
         let viewport_rect = RectF::new(0.0, 0.0, width as f32, height as f32);
-        let surfaces = self.surface_fingerprint(&evaluated);
+        let surfaces = self.surface_fingerprint(&evaluated, &effective_ctx);
 
         let previous_valid = !state.force_full_redraw
             && state.content_epoch == self.content_epoch
@@ -1620,21 +2018,20 @@ impl SceneRenderer {
         let mut damage = self
             .damage_tracker
             .compute_damage(prev_scene, &evaluated, viewport_rect);
+        let shader_pointer = if effective_ctx.blind_shader_pointer {
+            [0.0; 2]
+        } else {
+            effective_ctx.pointer_pos
+        };
         let (live, must_redraw) = redraw_without_damage(
             &evaluated,
             &self.material_shaders,
             self.quality_ladder.effective_budget(self.accessibility),
             self.accessibility,
             state.last_pointer,
-            effective_ctx.pointer_pos,
+            shader_pointer,
         );
-        let wave_active = state
-            .wave_clock
-            .as_ref()
-            .is_some_and(crate::wave_field::WaveClock::is_active)
-            && crate::wave_field::active_wave_field(&evaluated.nodes, viewport, self.accessibility)
-                .is_some();
-        if must_redraw || wave_active {
+        if must_redraw {
             damage = vec![viewport_rect];
         }
         FramePlan {
@@ -1657,7 +2054,11 @@ impl SceneRenderer {
     ) -> DrawingId {
         state.last_evaluated = Some(evaluated);
         state.last_viewport = Some(viewport);
-        state.last_pointer = Some(effective_ctx.pointer_pos);
+        state.last_pointer = Some(if effective_ctx.blind_shader_pointer {
+            [0.0; 2]
+        } else {
+            effective_ctx.pointer_pos
+        });
         state.last_color_mode = Some(self.color_mode);
         state.last_accessibility = Some(self.accessibility);
         state.last_background = Some(self.background);
@@ -1674,10 +2075,10 @@ impl SceneRenderer {
         drawing
     }
 
-    /// Fingerprint of the generations of every external surface and raster
-    /// image `evaluated` reads, so a surface's new frame or an image's new
-    /// pixels redraw exactly the targets showing it.
-    fn surface_fingerprint(&self, evaluated: &EvaluatedScene) -> u64 {
+    /// Fingerprint of the generations and transition progress of every external surface and
+    /// raster image `evaluated` reads, so a surface's new frame, transition progress change, or
+    /// image update redraws exactly the targets showing it.
+    fn surface_fingerprint(&self, evaluated: &EvaluatedScene, ctx: &FrameEvalContext) -> u64 {
         const PRIME: u64 = 0x0000_0100_0000_01b3;
         /// Keeps an image's words apart from a surface's with the same number.
         const IMAGE_TAG: u64 = 0x494d_4147_4500_0000;
@@ -1685,7 +2086,38 @@ impl SceneRenderer {
         for node in &evaluated.nodes {
             for_each_referenced_surface(&node.kind, |id| {
                 let generation = self.surface_generations.get(&id).copied().unwrap_or(0);
-                for word in [id.0, generation] {
+                let progress_bits = u64::from(
+                    ctx.transition_progress
+                        .get(&id.0)
+                        .copied()
+                        .unwrap_or(1.0)
+                        .to_bits(),
+                );
+                let time_bits = u64::from(
+                    ctx.transition_time_seconds
+                        .get(&id.0)
+                        .copied()
+                        .unwrap_or(-1.0)
+                        .to_bits(),
+                );
+                let frame = ctx
+                    .transition_frames
+                    .get(&id.0)
+                    .map_or([0.0; 4], |frame| {
+                        [frame.x, frame.y, frame.width, frame.height]
+                    })
+                    .map(|value| u64::from(value.to_bits()));
+                let reach = ctx
+                    .transition_morph_reach
+                    .get(&id.0)
+                    .copied()
+                    .unwrap_or([1.0, 1.0])
+                    .map(|value| u64::from(value.to_bits()));
+                for word in [id.0, generation, progress_bits, time_bits]
+                    .into_iter()
+                    .chain(frame)
+                    .chain(reach)
+                {
                     hash = (hash ^ word).wrapping_mul(PRIME);
                 }
             });
@@ -1717,6 +2149,26 @@ pub(crate) fn for_each_referenced_surface(kind: &NodeKind, mut f: impl FnMut(Sur
             }
         }
         _ => {}
+    }
+}
+
+/// Keeps reported `damage` aligned with outward device-pixel rounding whenever rounding or
+/// pixel-rect coalescing triggers a backdrop or ping-pong reader beyond the float damage rects.
+fn expand_damage_for_device_pixel_readers(
+    damage: Vec<RectF>,
+    evaluated: &EvaluatedScene,
+    viewport: [u32; 2],
+    budget: crate::quality::QualityBudget,
+) -> Vec<RectF> {
+    if damage.is_empty() {
+        return damage;
+    }
+    let (resolved, expanded) =
+        resolve_pixel_damage_rects(&damage, evaluated, viewport, budget.blur_downsample);
+    if expanded {
+        pixel_rects_to_rectf(&resolved)
+    } else {
+        damage
     }
 }
 

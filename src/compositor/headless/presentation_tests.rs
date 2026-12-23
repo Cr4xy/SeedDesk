@@ -104,7 +104,6 @@ fn shell_scene(elements: Vec<SolidSceneElement>) -> ShellScene {
     ShellScene::new(elements)
         .presentations(Vec::new())
         .capture_presentations(Vec::new())
-        .window_effects(Vec::new())
 }
 
 fn pixel(frame: &[u8], x: i32, y: i32) -> [u8; 4] {
@@ -442,31 +441,28 @@ fn a_run_on_a_track_moves_along_it_at_every_frame_without_another_answer() {
     shown_at(&mut session, "a new track from its start", 0);
 }
 
-/// Desktop API 158: window-effect shaders see each pixel's place in the effect frame laid over and
-/// moved with the run, so window chrome wipes, burns, or collapses with the window on the GPU.
+/// Geometric morph crop on a shell-art presentation clips the moved run to its morph reach
+/// without any GLSL shader.
 #[test]
 fn a_run_drawn_through_a_window_effect_hides_what_its_program_hides() {
     seeddesk_test_seal::seal_test!();
     let (mut session, _client, standing, bare) = run_baselines(Vec::new());
-    let source = "vec4 seeddesk_window_effect(vec2 point, vec4 colour) {\n\
-        if (point.y > window_progress) { return vec4(0.0); }\n\
-        return colour;\n}";
     let shift = [150, -40];
-    let wiped = ScenePresentation {
+    let cropped = ScenePresentation {
         effect: Some(crate::desktop_protocol::WindowEffect {
-            program: 0,
-            parameters: [0; crate::desktop_protocol::WINDOW_EFFECT_PARAMETER_COUNT],
-            more_parameters: [0; crate::desktop_protocol::WINDOW_EFFECT_MORE_PARAMETER_COUNT],
-            progress: 500,
+            progress: 250,
             frame: PANEL.map(|value| value * SCENE_UNITS_PER_PIXEL),
             time_ms: 0,
-            overlay: None,
+            material: None,
+            morph: Some(crate::desktop_protocol::WindowMorphCrop {
+                reach: [1024, 512],
+                stagger: [0, 0],
+            }),
         }),
         ..presented(1000, 1000, shift)
     };
     shell_scene(scene(true))
-        .both_presentations(vec![wiped])
-        .window_effects(vec![source.into()])
+        .both_presentations(vec![cropped])
         .install(&mut session)
         .unwrap();
     let frame = session.render_output(OUTPUT).pixels;
@@ -479,12 +475,12 @@ fn a_run_drawn_through_a_window_effect_hides_what_its_program_hides() {
     assert_eq!(
         pixel(&frame, x, top),
         pixel(&moved, x, top),
-        "the half above its progress is drawn where the run moved to"
+        "the top half inside the morph crop is drawn where the run moved to"
     );
     assert_eq!(
         pixel(&frame, x, bottom),
         pixel(&bare, x, bottom),
-        "the half below it is not, and what stands behind shows"
+        "the bottom half outside the morph crop is hidden, and what stands behind shows"
     );
     assert_ne!(pixel(&moved, x, bottom), pixel(&bare, x, bottom));
 }

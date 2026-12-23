@@ -9,6 +9,8 @@
 //! - Global bindings are isolated to allowed bind groups and permitted
 //!   resource classes (no storage buffers, storage textures, atomics, or
 //!   compute entry points for untrusted theme materials).
+//! - Under a theme policy, fragment entry points are lowered for the CPU tier, which refuses
+//!   what that tier cannot run ([`super::cpu_eval::ThemeWgslProfile`]) on every tier alike.
 //! - Reachable IR statements and expressions are folded with proven loop
 //!   multipliers to produce a [`ShaderCostReport`] and [`ShaderQualityClass`]
 //!   for the automatic quality ladder.
@@ -18,6 +20,9 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+
+use super::cpu_eval::ThemeWgslProfile;
+use super::cpu_lower::LoopBounds;
 
 /// Fallback trip count assumed for dynamic loops when a policy permits
 /// unbounded loops (such as trusted built-in shaders like box-sampling passes).
@@ -45,6 +50,10 @@ pub struct ShaderPolicy {
     /// load in range ([`super::restrict`]), refusing a shader it cannot.
     #[serde(default)]
     pub restrict_gles_bounds: bool,
+    /// Whether fragment entry points must be inside the [`ThemeWgslProfile`], so that a shader
+    /// accepted here runs on every tier, the CPU's included.
+    #[serde(default)]
+    pub theme_profile: bool,
 }
 
 impl ShaderPolicy {
@@ -65,6 +74,27 @@ impl ShaderPolicy {
             max_cost_score: 4096,
             require_bounded_loops: true,
             restrict_gles_bounds: true,
+            theme_profile: true,
+        }
+    }
+
+    /// What a theme's `window_effect` material may cost, whoever wrote the theme: the rules of
+    /// [`Self::theme_material`] with room for more work in each pixel. Such a shader runs only
+    /// while a window opens, closes or changes its size, at most 1.6 seconds, and covers one
+    /// window, where every other role may cover the whole desktop for as long as it is shown.
+    pub fn window_effect_material() -> Self {
+        let standard = Self::theme_material();
+        let max_alu_ops = 8192;
+        Self {
+            max_alu_ops,
+            max_statements: 1024,
+            // As much as an effect within every other limit can score.
+            max_cost_score: compute_cost_score(
+                max_alu_ops,
+                standard.max_texture_samples,
+                standard.max_loop_depth,
+            ),
+            ..standard
         }
     }
 
@@ -86,6 +116,7 @@ impl ShaderPolicy {
             max_cost_score: 65_536,
             require_bounded_loops: false,
             restrict_gles_bounds: false,
+            theme_profile: false,
         }
     }
 
@@ -112,7 +143,8 @@ impl ShaderPolicy {
             | (u8::from(self.allow_compute) << 2)
             | (u8::from(self.allow_atomics) << 3)
             | (u8::from(self.require_bounded_loops) << 4)
-            | (u8::from(self.restrict_gles_bounds) << 5);
+            | (u8::from(self.restrict_gles_bounds) << 5)
+            | (u8::from(self.theme_profile) << 6);
         hasher.update([flags]);
         hasher.update(self.max_cost_score.to_le_bytes());
         hex_digest(&hasher.finalize())
@@ -193,6 +225,11 @@ pub enum ShaderValidationError {
     },
     LayoutError {
         detail: String,
+    },
+    /// The shader is outside the [`ThemeWgslProfile`].
+    OutsideThemeProfile {
+        entry_point: String,
+        reason: String,
     },
 }
 
@@ -320,6 +357,15 @@ impl fmt::Display for ShaderValidationError {
             }
             Self::LayoutError { detail } => {
                 write!(f, "shader type layout calculation failed: {detail}")
+            }
+            Self::OutsideThemeProfile {
+                entry_point,
+                reason,
+            } => {
+                write!(
+                    f,
+                    "entry point `{entry_point}` is outside the theme WGSL profile: {reason}"
+                )
             }
         }
     }
@@ -510,6 +556,7 @@ pub fn validate_module(
         policy,
         layouter: &layouter,
         func_states: HashMap::new(),
+        loop_bounds: LoopBounds::new(),
     };
 
     let mut fragment_reports = Vec::new();
@@ -593,6 +640,15 @@ pub fn validate_module(
             fragment_reports.push(report);
         }
         all_reports.push(report);
+    }
+
+    if policy.theme_profile {
+        ThemeWgslProfile::check(module, info, &analyzer.loop_bounds).map_err(
+            |(entry_point, reason)| ShaderValidationError::OutsideThemeProfile {
+                entry_point,
+                reason,
+            },
+        )?;
     }
 
     // Per-pixel cost prefers fragment entry points when present, falling back
@@ -777,6 +833,7 @@ struct ModuleAnalyzer<'a> {
     policy: &'a ShaderPolicy,
     layouter: &'a naga::proc::Layouter,
     func_states: HashMap<naga::Handle<naga::Function>, VisitState>,
+    loop_bounds: LoopBounds,
 }
 
 impl<'a> ModuleAnalyzer<'a> {
@@ -945,6 +1002,7 @@ impl<'a> ModuleAnalyzer<'a> {
                                     limit: self.policy.max_loop_iterations,
                                 });
                             }
+                            self.loop_bounds.insert(std::ptr::from_ref(body), bound);
                             bound
                         }
                         Err(reason) => {
@@ -2172,7 +2230,6 @@ mod tests {
         }
         @group(0) @binding(0) var<uniform> params: BlurParams;
         @group(1) @binding(0) var src_tex: texture_2d<f32>;
-        @group(1) @binding(1) var src_sampler: sampler;
 
         @fragment
         fn fs_blur(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
@@ -2182,7 +2239,7 @@ mod tests {
                 let fi = f32(i);
                 let w = exp(-0.5 * (fi * fi) / (params.sigma * params.sigma));
                 let sample_uv = uv + params.texel_step * fi;
-                accum += textureSample(src_tex, src_sampler, sample_uv) * w;
+                accum += textureLoad(src_tex, vec2<i32>(sample_uv * 64.0), 0) * w;
                 weight_sum += w;
             }
             return accum / max(weight_sum, 0.0001);
@@ -2196,10 +2253,9 @@ mod tests {
         assert_eq!(result.cost.max_loop_depth, 1);
         assert_eq!(result.cost.estimated_texture_samples, 17);
         assert!(result.cost.estimated_alu_ops > 100);
-        assert_eq!(result.bindings.len(), 3);
+        assert_eq!(result.bindings.len(), 2);
         assert_eq!(result.bindings[0].kind, ShaderBindingKind::UniformBuffer);
         assert_eq!(result.bindings[1].kind, ShaderBindingKind::SampledTexture);
-        assert_eq!(result.bindings[2].kind, ShaderBindingKind::Sampler);
     }
 
     #[test]

@@ -1,4 +1,5 @@
 use super::*;
+use crate::hardware_evidence::{Absence, FallbackCause, Freshness, ObservedBuild, Verdict};
 use crate::release_checks::{
     parse_checks, standing, standing_with_details, CommitCounts, LoopStatus, ReleaseGateView,
 };
@@ -49,6 +50,7 @@ fn view(runs: &[Run], repeatable: bool) -> ReleaseGateView {
             .iter()
             .map(|check| standing(check, runs, Some(HEAD)))
             .collect(),
+        hardware: None,
     }
 }
 
@@ -576,4 +578,177 @@ fn the_kept_runs_say_which_looped_which_lost_files_and_which_commit_they_ran_on(
         .iter()
         .filter(|text| text.text.contains("only logs kept"));
     assert_eq!(pruned.count(), 1, "only a failure misses its files");
+}
+
+fn with_hardware(build: ObservedBuild) -> ReleaseGateView {
+    let mut view = view(&[run(1, "passed", HEAD, 1, 1)], false);
+    view.hardware = Some(HardwareEvidence::Observed(Box::new(build)));
+    view
+}
+
+fn evidence_colours(layout: &ReleaseGateLayout) -> Vec<Colour> {
+    layout.evidence.iter().map(|(_, colour)| *colour).collect()
+}
+
+/// What the page says in the failure colour.
+fn alerts(layout: &ReleaseGateLayout) -> Vec<&str> {
+    layout
+        .texts
+        .iter()
+        .filter(|text| text.tone == ReleaseGateTone::Attention)
+        .map(|text| text.text.as_str())
+        .collect()
+}
+
+#[test]
+fn hardware_evidence_stands_below_the_checks_and_changes_none_of_them() {
+    let build = observed_hardware(HEAD, Freshness::Newest);
+    let layout = card(&with_hardware(build));
+    // Nothing recorded about X11 programs is grey, beside two areas that are proven.
+    assert_eq!(
+        evidence_colours(&layout),
+        [Colour::Green, Colour::Grey, Colour::Green]
+    );
+    for said in [
+        "Hardware evidence",
+        "Newest version used here: aaaaaaaaaa · last recorded ",
+        "This is canonical's newest commit.",
+        "Screens: working",
+        "DP-2 · 3840 × 2160 · 144 Hz · 139845 pictures of the renderer shown",
+        "HDMI-A-1 · 1920 × 1080 · 60 Hz · 87293 pictures of the renderer shown",
+        "12 pictures were drawn without the renderer on purpose",
+        "X11 programs: no evidence yet",
+        "Crashes: none recorded",
+    ] {
+        assert!(says(&layout, said), "{said}: {:?}", layout.texts);
+    }
+    assert_eq!(alerts(&layout), Vec::<&str>::new());
+
+    // The section only tells: the card, its controls and its colour stay as without it.
+    let plain = card(&view(&[run(1, "passed", HEAD, 1, 1)], false));
+    assert_eq!(layout.cards, plain.cards);
+    assert_eq!(layout.buttons, plain.buttons);
+    let below = layout.cards[0].area.y + layout.cards[0].area.height;
+    assert!(layout.evidence.iter().all(|(disc, _)| disc.y > below));
+}
+
+#[test]
+fn a_build_behind_canonical_is_shown_and_never_green() {
+    for (freshness, said, alert) in [
+        (
+            Freshness::Another {
+                changed: vec!["one".to_owned(), "two".to_owned()],
+            },
+            "2 files of the code that drives the screens are different there.",
+            true,
+        ),
+        (
+            Freshness::Another {
+                changed: Vec::new(),
+            },
+            "The code that drives the screens is the same in both.",
+            false,
+        ),
+        (
+            Freshness::Unknown,
+            "This version could not be compared with canonical's newest commit.",
+            true,
+        ),
+    ] {
+        let layout = card(&with_hardware(observed_hardware(OLDER, freshness)));
+        assert_eq!(
+            evidence_colours(&layout),
+            [Colour::Yellow, Colour::Grey, Colour::Yellow]
+        );
+        assert!(says(&layout, "Newest version used here: bbbbbbbbbb"));
+        assert!(says(&layout, "Screens: worked on this version"));
+        // A long line is broken between words, in one tone.
+        let words = |tone: Option<ReleaseGateTone>| {
+            layout
+                .texts
+                .iter()
+                .filter(|text| tone.is_none_or(|tone| text.tone == tone))
+                .map(|text| text.text.as_str())
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        assert!(words(None).contains(said), "{said}: {:?}", layout.texts);
+        assert_eq!(
+            words(Some(ReleaseGateTone::Attention)).contains(said),
+            alert,
+            "{said}"
+        );
+    }
+}
+
+#[test]
+fn a_hardware_problem_reaches_the_top_of_the_page_and_names_itself() {
+    let mut build = observed_hardware(HEAD, Freshness::Newest);
+    build.recorded_seconds = 10;
+    build.renderers = vec![OLDER.to_owned()];
+    build.screens.verdict = Verdict::Problem;
+    build.screens.fallbacks = [
+        (FallbackCause::WindowPicture, 1),
+        (FallbackCause::Renderer, 3),
+    ]
+    .into_iter()
+    .collect();
+    build.screens.displays[0].missing_flips = true;
+    build.screens.displays[0].flips = 0;
+    build.screens.displays[0].drawn = 40;
+    build.xwayland.verdict = Verdict::Problem;
+    build.xwayland.implicit = 5;
+    build.crashes.verdict = Verdict::Problem;
+    build.crashes.broker = 2;
+    let layout = card(&with_hardware(build));
+    assert_eq!(evidence_colours(&layout), [Colour::Red; 3]);
+    let alerts = alerts(&layout).join(" ");
+    for said in [
+        "The hardware evidence below the checks shows a problem.",
+        "still runs from version bbbbbbbbbb.",
+        "1 picture was not drawn by the renderer: it cannot read the picture of a window.",
+        "3 pictures were not drawn by the renderer: it stopped, refused or did not run.",
+        "the renderer drew 40 pictures, and none was shown",
+        "5 pictures did not say when they were finished.",
+        "SeedDesk crashed 2 times on this version.",
+    ] {
+        assert!(alerts.contains(said), "{said}: {alerts}");
+    }
+    // No check failed, so none of them looks as if it had.
+    assert_eq!(layout.cards[0].colour, Colour::Green);
+}
+
+#[test]
+fn missing_evidence_is_said_to_be_missing() {
+    for (hardware, said) in [
+        (None, "Reading the records of this computer…"),
+        (Some(Absence::NothingRecorded), "Nothing is recorded yet."),
+        (
+            Some(Absence::Unreadable),
+            "The records of this computer could not be read.",
+        ),
+        (
+            Some(Absence::NoGraphicsCard),
+            "The records come from a computer without a graphics card",
+        ),
+    ] {
+        let mut view = view(&[], false);
+        view.hardware = hardware.map(HardwareEvidence::Absent);
+        let layout = card(&view);
+        assert!(says(&layout, said), "{said}: {:?}", layout.texts);
+        assert!(layout.evidence.is_empty());
+        assert_eq!(alerts(&layout), Vec::<&str>::new());
+    }
+}
+
+#[test]
+fn a_short_window_scrolls_to_the_last_line_of_the_evidence() {
+    let view = with_hardware(observed_hardware(HEAD, Freshness::Newest));
+    let top = layout(&ReleaseGatePanel::default(), &view, 400);
+    assert!(!says(&top, "Crashes: none recorded"));
+    let panel = ReleaseGatePanel {
+        scroll: top.max_scroll,
+        ..ReleaseGatePanel::default()
+    };
+    assert!(says(&layout(&panel, &view, 400), "Crashes: none recorded"));
 }

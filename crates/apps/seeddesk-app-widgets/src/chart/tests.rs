@@ -429,6 +429,7 @@ fn steps_join_each_column_to_the_next_and_leave_quiet_floors_alone() {
         INK,
         Look::Steps {
             width: 1.0,
+            thickness: 1,
             least: 1,
         },
         &points,
@@ -454,6 +455,28 @@ fn steps_join_each_column_to_the_next_and_leave_quiet_floors_alone() {
         frame.count(Rect::new(4, 0, 1, 100), INK),
         1,
         "a gap after it joins nothing"
+    );
+
+    let thick = Series::new(
+        "receive",
+        INK,
+        Look::Steps {
+            width: 1.0,
+            thickness: 2,
+            least: 1,
+        },
+        &points[6..],
+    );
+    let frame = painted_series(&chart, &[thick]);
+    assert_eq!(
+        frame.count(Rect::new(0, 0, 10, 100), INK),
+        4,
+        "a thicker trace is two pixels each way"
+    );
+    assert_eq!(
+        frame.count(Rect::new(6, 79, 2, 2), INK),
+        4,
+        "growing up and to the right"
     );
 }
 
@@ -948,4 +971,50 @@ fn the_frame_can_be_painted_around_a_plot_something_else_fills() {
             }
         }
     }
+}
+
+#[test]
+fn text_behind_a_readout_cannot_be_selected() {
+    let text = Text::new().unwrap();
+    let readout = Readout {
+        heading: Some("Now".to_owned()),
+        ..Readout::default()
+    };
+    let size = (300, 200);
+    let covered = readout::lay_out(
+        &text,
+        &readout,
+        Anchor::Corner {
+            area: Rect::new(0, 0, size.0, size.1),
+            pointer: (0, 0),
+        },
+        ReadoutStyle::standard(),
+    );
+    let reaches = |shown: bool| {
+        let mut bytes = vec![0; (size.0 * size.1 * 4) as usize];
+        let ((), record) = crate::shown_text::recording(Vec::new(), (1, size), || {
+            let mut canvas = Canvas::new(&mut bytes, size.0, size.1, 1);
+            // Wider than the readout's own words, so its far end shows what
+            // is behind it.
+            text.draw_in(
+                &mut canvas,
+                covered.area,
+                Align::Right,
+                "behind",
+                12.0,
+                0xffff_ffff,
+            );
+            if shown {
+                covered.paint(&mut canvas, &text);
+            }
+        });
+        seeddesk_ui::shown_text::TextSelection::over_text(
+            &record,
+            (covered.area.right() - 8) as f32,
+            covered.area.centre_y() as f32,
+            false,
+        )
+    };
+    assert!(reaches(false));
+    assert!(!reaches(true));
 }

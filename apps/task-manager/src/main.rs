@@ -37,6 +37,7 @@ mod machines;
 mod paint;
 #[cfg(test)]
 mod performance;
+mod preferences;
 mod priority;
 mod record;
 mod remote;
@@ -88,7 +89,6 @@ fn main() {
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
-    titles::ask_in_background();
     let window = shell::Window::new(
         crate::locale::text(TITLE),
         theme::INITIAL_WIDTH,
@@ -141,7 +141,24 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     },
                 )
                 .map_err(|error| format!("cannot wait for Task Manager's worker: {error}"))?;
+            // Each app's title, once, for the rows of the **Apps** list. The channel closes when
+            // the asking is over, answered or not.
+            let (titles, titles_learned) = channel::channel();
+            desk.handle()
+                .insert_source(
+                    titles_learned,
+                    move |event, (), shell: &mut Shell<TaskManager>| {
+                        shell.app.titles_event(event);
+                        shell.desk.redraw(window);
+                    },
+                )
+                .map_err(|error| format!("cannot wait for the names of apps: {error}"))?;
+            titles::ask_in_background(move |answer| {
+                // A window closed meanwhile has nobody to tell.
+                let _ = titles.send(answer);
+            });
             let mut app = App::empty(text);
+            app.own_pid = i32::try_from(std::process::id()).unwrap_or_default();
             let worker = attach_worker(&mut app, worker::Client::start(&answers));
             let mut manager = TaskManager {
                 app,
@@ -150,11 +167,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 stall_answers,
                 clear_stalls: clear_stalls_in_background,
                 worker,
+                preferences: preferences::Keeper::of_session(),
                 painted_clock: app::VisibleClockState::default(),
                 recorders_clock: footage::recording(),
                 next_look: None,
+                titles_awaited: true,
                 #[cfg(test)]
                 submitted: Vec::new(),
+                #[cfg(test)]
+                changes: Vec::new(),
             };
             manager.dispatch_requests(desk);
             Ok(manager)
@@ -170,11 +191,18 @@ struct TaskManager {
     /// The clearing worker launcher; tests can answer on the same channel.
     clear_stalls: fn(channel::Sender<Result<stalls::Clearing, String>>),
     worker: Option<worker::Client>,
+    /// Keeps how the window is left for the next one, where this session has
+    /// a place for it.
+    preferences: Option<preferences::Keeper>,
     painted_clock: app::VisibleClockState,
     recorders_clock: bool,
     next_look: Option<std::time::Instant>,
+    titles_awaited: bool,
     #[cfg(test)]
     submitted: Vec<worker::Job>,
+    /// The changes a test window has no keeper for.
+    #[cfg(test)]
+    changes: Vec<preferences::Change>,
 }
 
 fn clear_stalls_in_background(answers: channel::Sender<Result<stalls::Clearing, String>>) {
@@ -243,6 +271,22 @@ impl TaskManager {
         self.refresh_timer(desk);
     }
 
+    fn titles_event(&mut self, event: channel::Event<titles::Titles>) {
+        match event {
+            channel::Event::Msg(titles) => self.app.titles_learned(titles),
+            channel::Event::Closed => self.titles_awaited = false,
+        }
+    }
+
+    /// Carry out what a key, a press or a command asked for: a copy goes to the clipboard here,
+    /// while the input that asked for it is the one the compositor last saw.
+    fn act(&mut self, desk: &mut Desk<Self>) -> bool {
+        if let Some(text) = self.app.take_copy_request() {
+            desk.clipboard().copy(text);
+        }
+        self.dispatch_requests(desk)
+    }
+
     fn worker_event(&mut self, event: channel::Event<worker::Answer>, desk: &Desk<Self>) {
         match event {
             channel::Event::Msg(worker::Answer::Stopped(lane)) => {
@@ -278,6 +322,14 @@ impl TaskManager {
         if self.app.take_stall_clear_request() {
             self.start_stall_clear();
             changed = true;
+        }
+        if let Some(change) = self.app.take_preference_change() {
+            if let Some(keeper) = &self.preferences {
+                keeper.keep(change);
+            } else {
+                #[cfg(test)]
+                self.changes.push(change);
+            }
         }
         changed | self.submit_work()
     }
@@ -319,6 +371,10 @@ impl TaskManager {
         let mut visible_change = false;
         while let Some((operation, change)) = self.app.take_suspension_request() {
             jobs.push(worker::Job::Suspend { operation, change });
+            visible_change = true;
+        }
+        if let Some((operation, change)) = self.app.take_end_request() {
+            jobs.push(worker::Job::End { operation, change });
             visible_change = true;
         }
         if let Some((operation, change)) = self.app.take_branch_end_request() {
@@ -374,6 +430,11 @@ impl TaskManager {
             } => {
                 self.app.suspension_finished(operation, change, outcome);
             }
+            worker::Answer::End {
+                operation,
+                change,
+                outcome,
+            } => self.app.end_finished(operation, &change, outcome),
             worker::Answer::EndBranch {
                 operation,
                 change,
@@ -394,9 +455,10 @@ impl Application for TaskManager {
             desk.redraw(self.window);
         }
         // A reading or a choice sent to a lane is taken in at the instant it
-        // was asked for in every recording, however long the lane took.
+        // was asked for in every recording, however long the lane took, and so
+        // are the names of the apps.
         seeddesk_app_window::footage::hold_while(
-            self.worker.as_ref().is_some_and(worker::Client::busy),
+            self.titles_awaited || self.worker.as_ref().is_some_and(worker::Client::busy),
         );
     }
 
@@ -465,7 +527,7 @@ impl Application for TaskManager {
         self.app.command_table()
     }
     fn command(&mut self, desk: &mut Desk<Self>, _: WindowId, action: u32) -> bool {
-        self.app.run_table_command(action) | self.dispatch_requests(desk)
+        self.app.run_table_command(action) | self.act(desk)
     }
 
     fn appearance_changed(&mut self, desk: &mut Desk<Self>, layout_changed: bool) {
@@ -481,7 +543,12 @@ impl Application for TaskManager {
         let Some((pressed, typed)) = key.pressed() else {
             return false;
         };
-        self.app.key(pressed, key.modifiers, typed.as_deref()) | self.dispatch_requests(desk)
+        // A space bar held down freezes the view once, rather than turning it
+        // off and on again. A held space in the filter is the filter's.
+        if key.repeat && typed.as_deref() == Some(" ") {
+            return false;
+        }
+        self.app.key(pressed, key.modifiers, typed.as_deref()) | self.act(desk)
     }
 
     fn pointer(&mut self, desk: &mut Desk<Self>, _: WindowId, event: &PointerEvent) -> bool {
@@ -495,7 +562,7 @@ impl Application for TaskManager {
                 self.app.pointer_moved(x, y) | self.app.press()
             }
             PointerEventKind::Release { button, .. } if *button == BTN_LEFT => {
-                self.app.pointer_moved(x, y) | self.app.release() | self.dispatch_requests(desk)
+                self.app.pointer_moved(x, y) | self.app.release() | self.act(desk)
             }
             PointerEventKind::Press { button, .. } if *button == BTN_RIGHT => {
                 self.app.pointer_moved(x, y)
@@ -708,7 +775,7 @@ mod tests {
             manager.app.refresh();
             manager.dispatch_requests(desk);
             let _stalled = samples.try_recv().unwrap();
-            manager.app.selected = Some(17);
+            manager.app.selected = Some(app::RowId::Process(17));
             assert!(Application::command(manager, desk, manager.window, 6));
             let Ok(worker::Control::Cores { menu, pid, ticks }) = controls.try_recv() else {
                 panic!("the menu's question reaches the scheduling lane");
@@ -790,7 +857,7 @@ mod tests {
                 ..Default::default()
             }];
             manager.app.rebuild();
-            manager.app.selected = Some(17);
+            manager.app.selected = Some(app::RowId::Process(17));
             assert!(Application::command(manager, desk, manager.window, 6));
             assert!(manager
                 .submitted
@@ -816,6 +883,140 @@ mod tests {
             Application::closing(manager, desk);
         });
         let _ = window.frame();
+    }
+
+    #[test]
+    fn ending_one_process_is_the_scheduling_lanes_work_and_its_answer_is_shown() {
+        use super::*;
+        use crate::test_support::{app_with_processes, open_window_with, task_manager};
+        use std::sync::mpsc;
+        let (control_sender, controls) = mpsc::sync_channel(1);
+        let mut window = open_window_with(900, 650, |_, id| TaskManager {
+            worker: Some(worker::Client::stepped(None, Some(control_sender))),
+            ..task_manager(id, app_with_processes(&[(17, "fixture", 0.1, 1 << 20, 1)]))
+        });
+        let row = layout::processes(&window.app().app).table.row(0);
+        window
+            .click_in(row)
+            .press_key(app::Key::Delete)
+            .press_key(app::Key::Enter);
+        let Ok(worker::Control::End { operation, change }) = controls.try_recv() else {
+            panic!("the answer reaches the scheduling lane");
+        };
+        assert_eq!((change.pid, change.start_ticks), (17, 1700));
+        assert_eq!(change.ending, ending::Ending::Asked);
+        assert_eq!(window.app().app.status.text(), "Ending fixture…");
+        window.with(|manager, desk| {
+            manager.worker_event(
+                channel::Event::Msg(worker::Answer::End {
+                    operation,
+                    change,
+                    outcome: Ok(()),
+                }),
+                desk,
+            );
+        });
+        assert_eq!(
+            window.app().app.status.text(),
+            "fixture was asked to close."
+        );
+    }
+
+    #[test]
+    fn ctrl_c_and_the_menu_put_a_rows_words_on_the_clipboard() {
+        use super::*;
+        use crate::test_support::{app_with_processes, open_window};
+        for machine in [None, Some("builder".to_owned())] {
+            let mut app = app_with_processes(&[(17, "fixture", 0.1, 1 << 20, 1)]);
+            app.machine = machine;
+            let mut window = open_window(900, 650, app);
+            let row = layout::processes(&window.app().app).table.row(0);
+            window.click_in(row);
+            window.chord(shell::test::CTRL, shell::Keysym::c);
+            assert_eq!(
+                window.copied_text().as_deref(),
+                Some("/usr/bin/fixture --serve")
+            );
+            window.press_key(app::Key::Menu);
+            let (_, area) = layout::process_menu(&window.app().app)
+                .expect("a menu here and on another machine")
+                .items()
+                .into_iter()
+                .find(|(item, _)| *item == app::MenuItem::CopyPid)
+                .expect("Copy PID");
+            window.click_in(area);
+            assert_eq!(window.copied_text().as_deref(), Some("17"));
+        }
+    }
+
+    #[test]
+    fn a_frame_stall_s_whole_diagnosis_is_copied_by_its_button_and_by_ctrl_c() {
+        use super::*;
+        use crate::test_support::{open_window, unmeasured_app};
+        let mut app = unmeasured_app();
+        app.tab = app::Tab::Stalls;
+        app.stall_findings = vec![stalls::Finding::missed_by(41, 1_700_000_000_000).into()];
+        app.time_zone = seeddesk_app_services::localtime::TimeZone::utc();
+        let expected = "Component: Calculator\nLast stall: 2023-11-14 22:13\n\
+            Missed / frames: 1 / 10 (10.0%)\nP99 frame: 2.6 ms\n\
+            Worst / target: 40.0 ms / 16.7 ms\n\
+            Worst-frame diagnosis: unattributed · CPU 90% · primary/update/first\n\
+            Site / process: window · PID 41 #7";
+        for button in [false, true] {
+            let mut window = open_window(900, 650, crate::test_support::empty_app());
+            window.with(|manager, _| {
+                manager.app.tab = app::Tab::Stalls;
+                manager.app.stall_findings = app.stall_findings.clone();
+                manager.app.time_zone = app.time_zone.clone();
+            });
+            let page = layout::stalls(&window.app().app);
+            window.click_in(page.table.row(0));
+            if button {
+                window.click_in(page.copy);
+            } else {
+                window.chord(shell::test::CTRL, shell::Keysym::c);
+            }
+            assert_eq!(window.copied_text().as_deref(), Some(expected));
+        }
+    }
+
+    #[test]
+    fn the_names_of_apps_are_drawn_the_moment_they_arrive() {
+        use super::*;
+        use crate::test_support::{app_with_processes, open_window_with, task_manager};
+        let (titles, learned) = channel::channel();
+        let mut window = open_window_with(900, 650, |desk, id| {
+            desk.handle()
+                .insert_source(learned, move |event, (), shell: &mut Shell<TaskManager>| {
+                    shell.app.titles_event(event);
+                    shell.desk.redraw(id);
+                })
+                .unwrap();
+            let mut app = app_with_processes(&[(17, "app-calculator", 0.1, 1 << 20, 1)]);
+            app.arrange(app::Arrangement::Apps);
+            TaskManager {
+                titles_awaited: true,
+                ..task_manager(id, app)
+            }
+        });
+        let painted = window.painted();
+        titles
+            .send(titles::titles(&[("calculator", "Calculator")]))
+            .unwrap();
+        window.dispatch();
+        assert!(window.painted() > painted, "without waiting for any input");
+        assert_eq!(window.app().app.view[0].process.name, "Calculator");
+        assert!(window
+            .shown_lines()
+            .iter()
+            .any(|(line, _)| line == "Calculator"));
+        assert!(window.app().titles_awaited);
+        drop(titles);
+        window.dispatch();
+        assert!(
+            !window.app().titles_awaited,
+            "a recording waits no longer once the asking is over"
+        );
     }
 
     #[test]
@@ -881,7 +1082,7 @@ mod tests {
             geom::Rect::from(
                 layout::machine_list(&app.app)
                     .option(1)
-                    .expect("Add machine..."),
+                    .expect("Add machine…"),
             )
         });
         window.click_in(add);
@@ -1141,9 +1342,7 @@ mod tests {
             machine: Some(machine),
             taken: Some(taken),
             table_available: true,
-            prepared: None,
             busiest: None,
-            disk_history: app::History::new(),
             table: system::ProcessTable {
                 rows: vec![crate::test_support::process(
                     17,
@@ -1160,6 +1359,7 @@ mod tests {
             remote: None,
             machines: worker::MachinesAnswer::default(),
             installer: None,
+            preferences: None,
         }
     }
 

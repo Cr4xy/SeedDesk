@@ -308,6 +308,8 @@ class BoundaryContractTests(unittest.TestCase):
 
         user_pin = rust_toolchain.read_pin(ROOT)
         root_pin = self.root_contract["toolchain"]
+        # root/rust-toolchain.toml intentionally has no `targets` support (privileged root code
+        # builds only for the host target), so cross-boundary parity compares release/profile/components.
         self.assertEqual(
             {"channel": user_pin.release, "profile": user_pin.profile, "components": tuple(user_pin.components)},
             root_pin,

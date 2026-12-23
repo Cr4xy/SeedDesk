@@ -154,10 +154,58 @@ fn core_executable(pid: i32) -> Result<bool, crate::locale::Error> {
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or_default();
-    Ok(matches!(
-        name.strip_suffix(" (deleted)").unwrap_or(name),
+    Ok(core_name(name.strip_suffix(" (deleted)").unwrap_or(name)))
+}
+
+fn core_name(name: &str) -> bool {
+    matches!(
+        name,
         "seeddesk" | "seeddesk-desktop" | "seeddesk-app-spawner"
-    ))
+    )
+}
+
+/// What ending one process takes down with it, which the question before it
+/// has to say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Danger {
+    /// The desktop itself runs on it: every open window goes.
+    Session,
+    /// This window runs on it, or is it.
+    Window,
+}
+
+/// What ending `pid` takes down, as the list read last has it, or nothing for
+/// an ordinary process. `own` is this window's own process.
+///
+/// This decides only what the question says, so it goes by the names and
+/// parents already in the list and reads nothing: the question stands the
+/// moment it is asked. What may be ended at all is checked against the machine
+/// when the answer is carried out.
+pub fn danger(processes: &[crate::system::ProcessReading], own: i32, pid: i32) -> Option<Danger> {
+    let find = |pid: i32| processes.iter().find(|row| row.process.pid == pid);
+    if core_name(&find(pid)?.process.name) {
+        return Some(Danger::Session);
+    }
+    // Up from this window to the machine's first process. What stands above
+    // the desktop holds the desktop.
+    let mut under_desktop = false;
+    let mut at = own;
+    for _ in 0..processes.len() {
+        if at <= 1 {
+            break;
+        }
+        let process = &find(at)?.process;
+        if at == pid {
+            return Some(if under_desktop {
+                Danger::Session
+            } else {
+                Danger::Window
+            });
+        }
+        under_desktop |= core_name(&process.name);
+        at = process.parent;
+    }
+    None
 }
 
 /// This window's own process and every process it runs under, up to but not
@@ -212,8 +260,14 @@ impl Ending {
     }
 }
 
-/// Send `ending` signal to `(pid, start_ticks)`; errors if protected, already ended, identity
-/// cannot be verified, or the signal is refused.
+/// Send the `ending` signal to the one process `(pid, start_ticks)`. Runs on the window's worker:
+/// it reads `/proc`.
+///
+/// Errors without sending anything for process 1 and anything below it, for a process that has
+/// already ended, and where it cannot be verified to be the one meant; and where the machine
+/// refuses the signal. It does not refuse the desktop's own processes or this window's: a person
+/// may have to end a desktop that hangs, so the question before it warns of what goes with them
+/// ([`danger`]). Pausing and ending a whole branch do refuse them ([`suspend`], [`end_branch`]).
 pub fn end(pid: i32, start_ticks: u64, ending: Ending) -> Result<(), crate::locale::Error> {
     end_with(
         pid,
@@ -833,6 +887,49 @@ mod tests {
         end(pid, start, Ending::Forced).expect("forcing is allowed");
         let status = child.wait().expect("the forced child is collected");
         assert_eq!(status.signal(), Some(9));
+    }
+
+    #[test]
+    fn the_danger_of_ending_a_process_is_what_runs_on_it() {
+        use super::{danger, Danger};
+        let process = |pid: i32, parent: i32, name: &str| crate::system::ProcessReading {
+            process: crate::system::Process {
+                pid,
+                parent,
+                name: name.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        // The window, started from a terminal on the desktop.
+        let mut list = vec![
+            process(1, 0, "systemd"),
+            process(10, 1, "seeddesk-session"),
+            process(11, 10, "seeddesk"),
+            process(12, 11, "seeddesk-desktop"),
+            process(13, 11, "seeddesk-app-spawner"),
+            process(20, 13, "app-seedterm"),
+            process(21, 20, "bash"),
+            process(22, 21, "app-task-manager"),
+            process(30, 13, "browser"),
+        ];
+        for (pid, expected) in [
+            (1, None),
+            (10, Some(Danger::Session)),
+            (11, Some(Danger::Session)),
+            (12, Some(Danger::Session)),
+            (13, Some(Danger::Session)),
+            (20, Some(Danger::Window)),
+            (21, Some(Danger::Window)),
+            (22, Some(Danger::Window)),
+            (30, None),
+            (99, None),
+        ] {
+            assert_eq!(danger(&list, 22, pid), expected, "{pid}");
+        }
+        // Parents that name each other end the walk all the same.
+        list[6].process.parent = 22;
+        assert_eq!(danger(&list, 22, 20), None);
     }
 
     #[test]

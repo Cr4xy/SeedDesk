@@ -31,7 +31,7 @@ Startup arrangements save a window, tab group, or desktop to relaunch in place e
 | `…"operation":"watch","window":"wayland:<handle>"` (or `x11:<hex XID>`) | `{"event":"watching","version":1}`, then `{"event":"capture","version":1,"capture":N}` each time a window exporting that handle for this launch is saved |
 | `…"operation":"store","capture":N,"state":…` | `{"result":"stored","version":1}`, or `unavailable` with a reason (wrong launch, oversized, or no longer fits) |
 
-- `startup_arrangements` (authenticated Settings launch only; Settings' **Window Rules** page lists arrangements below rules in `apps/settings/src/pages/startup_windows.rs`):
+- `startup_arrangements` (authenticated Settings launch only; Settings' **Startup Applications → Startup windows** tab lists arrangements, `apps/settings/src/pages/startup_windows.rs`):
 
 | Request | Reply |
 | --- | --- |

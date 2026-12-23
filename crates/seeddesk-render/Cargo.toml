@@ -19,6 +19,8 @@ seeddesk-scene = { path = "../seeddesk-scene" }
 # Theme, screen effect, window effect, living background, and deformation specs
 # rendered by WGSL effect shaders and evaluated by headless GPU readability swatches.
 seeddesk-appearance = { path = "../seeddesk-appearance" }
+# The modules of built-in themes that ship their Rust source, compiled.
+seeddesk-theme-wasm = { path = "../seeddesk-theme-wasm" }
 # The shared GPU adapter selection the renderer builds on.
 seeddesk-gpu = { path = "../seeddesk-gpu" }
 # Contextual errors from shader compilation and sandbox execution.
@@ -70,6 +72,9 @@ serde_json = "1.0"
 # The shared hang guard, so a theme module runner test that never goes idle
 # fails instead of hanging until its job's bound.
 seeddesk-test-seal = { path = "../seeddesk-test-seal" }
+# Live-linker ABI lock test asserting exact 1-to-1 parity between the sandbox's
+# registered `"seeddesk_theme_v1"` host imports and the public guest SDK FFI.
+seeddesk-theme-sdk = { path = "../seeddesk-theme-sdk" }
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

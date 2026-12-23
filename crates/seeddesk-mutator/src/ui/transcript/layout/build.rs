@@ -138,8 +138,8 @@ pub(crate) struct TranscriptViewportKey {
     rows: i32,
     output_scale_bits: u32,
     font_identity: usize,
-    interface_font: seeddesk_ui::appearance::theme::Face,
-    monospace_font: seeddesk_ui::appearance::theme::Face,
+    interface_font: seeddesk_ui::appearance::theme::FaceKey,
+    monospace_font: seeddesk_ui::appearance::theme::FaceKey,
     /// Typography scale included in the cache key because panes use tighter text size/spacing
     /// without changing layout bounds.
     text_size_bits: u32,
@@ -193,10 +193,10 @@ pub(crate) fn layout_transcript(
         rows,
         output_scale_bits: output_scale.to_bits(),
         font_identity: std::ptr::from_ref(font).addr(),
-        interface_font: seeddesk_ui::appearance::face(
+        interface_font: seeddesk_ui::appearance::face_key(
             seeddesk_ui::appearance::theme::FaceRole::Interface,
         ),
-        monospace_font: seeddesk_ui::appearance::face(
+        monospace_font: seeddesk_ui::appearance::face_key(
             seeddesk_ui::appearance::theme::FaceRole::Monospace,
         ),
         text_size_bits: message_text_size().to_bits(),
@@ -429,20 +429,21 @@ fn build_transcript(
         text_size_bits: message_text_size().to_bits(),
         output_scale_bits: output_scale.to_bits(),
         font_identity: std::ptr::from_ref(font).addr(),
-        interface_font: seeddesk_ui::appearance::face(
+        interface_font: seeddesk_ui::appearance::face_key(
             seeddesk_ui::appearance::theme::FaceRole::Interface,
         ),
-        monospace_font: seeddesk_ui::appearance::face(
+        monospace_font: seeddesk_ui::appearance::face_key(
             seeddesk_ui::appearance::theme::FaceRole::Monospace,
         ),
         chinese_characters: seeddesk_locale::presentation::chinese_characters(),
+        language: seeddesk_locale::presentation::preferences().language,
         style_epoch: MARKDOWN_LAYOUT_STYLE_EPOCH,
         outside_text: outside,
     };
     let theme = mutator_theme();
     let spacing = &theme.spacing().transcript;
     let open_footer_height = theme.metric(spacing.open_message_footer_height);
-    let open_button_width = theme.metric(spacing.open_message_button_width);
+    let open_button_width = open_message_button_width();
     // An outside message is drawn whole: it offers no Open message control.
     let folds = transcript_folds() && !outside;
     let lay_out =
@@ -746,7 +747,7 @@ fn build_transcript(
                 .saturating_add(index),
         };
         if let Some(block) = blocks.get_mut(block) {
-            let save_width = theme.metric(spacing.save_template_button_width);
+            let save_width = save_template_button_width();
             let save_footer = theme.metric(spacing.save_template_footer_height);
             block.offers_template = true;
             block.bubble_width = block.bubble_width.max(save_width + bubble_text_inset() * 2);
@@ -756,13 +757,18 @@ fn build_transcript(
     }
     let delete_width = theme.metric(spacing.delete_queued_button_width);
     let delete_footer = theme.metric(spacing.delete_queued_footer_height);
+    // A prepared message keeps this room while its opening is on its way, so
+    // sending it moves nothing.
     for block in blocks
         .iter_mut()
-        .filter(|block| block.standing == MessageStanding::Queued && !in_pane)
+        .filter(|block| block.standing.unsaid() && !in_pane)
     {
-        block.bubble_width = block
-            .bubble_width
-            .max(delete_width + bubble_text_inset() * 2);
+        let controls = if block.standing == MessageStanding::Prepared {
+            delete_width * 2 + PREPARED_MESSAGE_BUTTON_GAP
+        } else {
+            delete_width
+        };
+        block.bubble_width = block.bubble_width.max(controls + bubble_text_inset() * 2);
         block.bubble_height = block.bubble_height.saturating_add(delete_footer);
         block.block_height = block.block_height.saturating_add(delete_footer);
     }

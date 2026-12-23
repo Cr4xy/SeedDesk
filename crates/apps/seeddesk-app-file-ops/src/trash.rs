@@ -80,6 +80,24 @@ impl Item {
             .or_else(|| self.problem.clone().map(Into::into))
     }
 
+    /// When it was deleted, in the local time Trash wrote down then, with the seconds that tell
+    /// two deletions of one minute apart. Nothing for a date that is none.
+    pub fn deleted_at(&self) -> Option<(crate::localtime::Civil, u32)> {
+        let (date, time) = self.deleted.split_once('T')?;
+        let mut date = date.splitn(3, '-').map(str::parse::<u32>);
+        let mut time = time.splitn(3, ':').map(str::parse::<u32>);
+        let next = |from: &mut dyn Iterator<Item = Result<u32, _>>| from.next()?.ok();
+        let civil = crate::localtime::Civil {
+            year: i64::from(next(&mut date)?),
+            month: next(&mut date)?,
+            day: next(&mut date)?,
+            hour: next(&mut time)?,
+            minute: next(&mut time)?,
+        };
+        let seconds = next(&mut time).unwrap_or(0);
+        civil.is_real().then_some((civil, seconds))
+    }
+
     /// Whether this item may be restored or purged: true only if its payload identity was readable
     /// when listed.
     /// Unreadable items stay visible with their metadata until a later listing can read them.
@@ -596,6 +614,37 @@ pub(crate) fn put_held(
     )
 }
 
+/// Whether an item at `original` on `device` can go to a Trash on its own volume: one that is
+/// there already, or one that could be made. Nothing is made to find out.
+pub(crate) fn takes(original: &Path, device: u64) -> bool {
+    let Ok(stores) = choose_on_device(original, device) else {
+        return false;
+    };
+    if check_native_stores(&stores).is_err()
+        || stores
+            .iter()
+            .any(|store| check_outside(original, store).is_err())
+    {
+        return false;
+    }
+    stores.iter().any(|store| {
+        if store.root.symlink_metadata().is_ok() {
+            return store.open(false).is_ok();
+        }
+        store
+            .root
+            .ancestors()
+            .find(|folder| folder.symlink_metadata().is_ok())
+            .is_some_and(|folder| {
+                rustix::fs::access(
+                    folder,
+                    rustix::fs::Access::WRITE_OK | rustix::fs::Access::EXEC_OK,
+                )
+                .is_ok()
+            })
+    })
+}
+
 fn put_into(
     stores: &[Store],
     parent: &File,
@@ -931,7 +980,9 @@ fn probe_failure_matters(store: &Store, kind: std::io::ErrorKind) -> bool {
     }
 }
 
-pub fn list() -> Listing {
+/// The Trash folders of the person's home: the one trashing uses, and the
+/// default one where that is another.
+fn home_stores() -> Vec<Store> {
     let mut stores = vec![home_store()];
     // Older SeedDesk desktop generations always used the default home path.
     // Keep their entries reachable when XDG_DATA_HOME has since changed.
@@ -944,7 +995,21 @@ pub fn list() -> Listing {
     if legacy.root != stores[0].root {
         stores.push(legacy);
     }
-    list_mounts(stores, trash_volumes())
+    stores
+}
+
+pub fn list() -> Listing {
+    list_mounts(home_stores(), trash_volumes())
+}
+
+/// Where what is in the home's Trash and what is known about it are kept, for
+/// a window that follows them. Worked out from names alone, so nothing is
+/// read and none of them need exist.
+pub fn home_folders() -> Vec<PathBuf> {
+    home_stores()
+        .into_iter()
+        .flat_map(|store| [store.root.join("files"), store.root.join("info")])
+        .collect()
 }
 
 /// Test-only scoped listing so tests never inspect or Empty Trash on the host's real volumes.
@@ -1225,10 +1290,18 @@ pub fn purge(item: &Item) -> Result<Option<String>, String> {
         .map_err(|error| error.text)
 }
 pub fn purge_presented(item: &Item) -> Result<Option<Presented>, Presented> {
+    crate::deletion::Watch::none(|watch| purge_watched(item, watch))
+}
+/// [`purge`], stopped and followed by `watch`. A folder stopped halfway keeps its record, so what
+/// is left of it can still be restored.
+pub fn purge_watched(
+    item: &Item,
+    watch: &mut crate::deletion::Watch<'_>,
+) -> Result<Option<Presented>, Presented> {
     listed_identity(item)?;
     let opened = item.store.open(false)?;
     let source = verify(item, &opened)?;
-    files::delete_permanently_presented(&source)?;
+    files::delete_watched(&source, watch)?;
     let warning = if item.info_bytes.is_some() {
         fs::remove_file(
             anchored(&opened.info).join(

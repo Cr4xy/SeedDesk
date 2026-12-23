@@ -59,7 +59,7 @@ struct PreeditKey {
     revision: u64,
     preedit: u64,
     face: seeddesk_ui::text_layout::FaceId,
-    theme: seeddesk_ui::appearance::theme::Face,
+    theme: seeddesk_ui::appearance::theme::FaceKey,
     size: u32,
     width: i32,
     scale: u32,
@@ -1083,7 +1083,7 @@ impl Mutator {
             revision: self.composition.revision,
             preedit: self.composition.preedit_revision,
             face: self.font.shape_identity(),
-            theme: seeddesk_ui::appearance::face(
+            theme: seeddesk_ui::appearance::face_key(
                 seeddesk_ui::appearance::theme::FaceRole::Interface,
             ),
             size: row.size.to_bits(),
@@ -1165,7 +1165,7 @@ impl Mutator {
                         } else {
                             f32::MAX
                         },
-                        face: key.theme,
+                        face: key.theme.face,
                         font: self.font.layout_worker_font(),
                         objects: self
                             .field_chat()

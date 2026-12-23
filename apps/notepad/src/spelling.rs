@@ -2,24 +2,37 @@
 //! workers before release), no fallback dictionary, no mutation/persistence/network.
 //! Checks UTF-8 letter+internal-apostrophe tokens (ASCII/Latin-1/Ext-A/B/Ext-Additional; skips
 //! digits/underscores/combining marks whole; 1-to-1 case only, no sharp-s->SS;
-//! exact/title/ALL-CAPS); Ignore/Next don't wrap.
+//! exact/title/ALL-CAPS; either apostrophe); Ignore/Next don't wrap, and a correction goes on
+//! behind its replacement.
 
 use crate::{
     authoring::{Edit, EditPlan},
     document::Version,
 };
-use seeddesk_app_storage::saved::ReadTask;
+use seeddesk_app_storage::saved::OperationTask;
 use std::{
-    borrow::Borrow,
+    borrow::Cow,
     collections::{BTreeMap, HashSet},
-    hash::{Hash, Hasher},
     ops::Range,
-    sync::{atomic::AtomicBool, atomic::Ordering, mpsc, Arc},
+    sync::{atomic::AtomicBool, atomic::Ordering, mpsc, Arc, OnceLock},
 };
 
-/// Called off the window thread, only for a requested review. The returned
-/// string is moved into the index; never build a second per-word string list.
-pub type DictionaryProvider = Arc<dyn Fn() -> Result<String, String> + Send + Sync>;
+/// Called off the window thread, only for a requested review.
+pub type DictionaryProvider =
+    Arc<dyn Fn() -> Result<Arc<Dictionary>, DictionaryError> + Send + Sync>;
+
+/// The English word list Notepad is built with, indexed by the first review that asks for it and
+/// kept for every later one. Called on a review's worker, never by the window.
+pub fn embedded_dictionary() -> Result<Arc<Dictionary>, DictionaryError> {
+    static INDEXED: OnceLock<Arc<Dictionary>> = OnceLock::new();
+    if let Some(dictionary) = INDEXED.get() {
+        return Ok(dictionary.clone());
+    }
+    let dictionary = Arc::new(Dictionary::from_text(include_str!(
+        "../third-party/spelling/en_US-size60-A1.txt"
+    ))?);
+    Ok(INDEXED.get_or_init(|| dictionary).clone())
+}
 
 /// An algorithm refusal, for the application to present in its own language.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,7 +54,6 @@ pub enum DictionaryError {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SpellingFailure {
-    Provider(String),
     Dictionary(DictionaryError),
     Worker(String),
 }
@@ -84,6 +96,36 @@ impl Issue {
         self.fence.version
     }
 
+    /// What stands before and after the word on its own line, as far as a panel could show it.
+    pub fn surroundings(&self) -> (String, String) {
+        const SHOWN: usize = 400;
+        let plain = |c: char| if c.is_control() { ' ' } else { c };
+        let mut before: Vec<char> = self.text[..self.range.start]
+            .chars()
+            .rev()
+            .take_while(|c| *c != '\n')
+            .take(SHOWN)
+            .map(plain)
+            .collect();
+        before.reverse();
+        let after: String = self.text[self.range.end..]
+            .chars()
+            .take_while(|c| *c != '\n')
+            .take(SHOWN)
+            .map(plain)
+            .collect();
+        let before: String = before.into_iter().collect();
+        (before.trim_start().to_owned(), after.trim_end().to_owned())
+    }
+
+    /// Whether `replacement` may stand for the word: one line of something else.
+    pub fn accepts(&self, replacement: &str) -> bool {
+        let breaks = |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}');
+        !replacement.trim().is_empty()
+            && !replacement.contains(breaks)
+            && replacement != self.word()
+    }
+
     fn same(&self, other: &Self) -> bool {
         self.fence.same(&other.fence)
             && self.range == other.range
@@ -112,7 +154,8 @@ struct Review {
     text: Arc<str>,
     scope: Range<usize>,
     cursor: usize,
-    ignored: Arc<HashSet<IgnoredWord>>,
+    /// Spellings passed for the rest of the review, as [`folded`] writes them.
+    ignored: Arc<HashSet<String>>,
     dictionary: Option<Arc<Dictionary>>,
 }
 
@@ -122,21 +165,27 @@ pub struct Spelling {
     suggestions: SuggestionState,
     running: Option<Running>,
     waiting: Option<Job>,
+    /// Rung once a worker's answer is there to take.
+    wake: crate::wake::Wake,
+    /// Tests run the work where it is asked for, unless they are about the worker itself.
+    #[cfg(test)]
+    pub threaded: bool,
 }
 
-impl Default for Spelling {
-    fn default() -> Self {
+impl Spelling {
+    pub fn new(wake: crate::wake::Wake) -> Self {
         Self {
             active: None,
             state: ReviewState::Closed,
             suggestions: SuggestionState::NotRequested,
             running: None,
             waiting: None,
+            wake,
+            #[cfg(test)]
+            threaded: false,
         }
     }
-}
 
-impl Spelling {
     pub fn busy(&self) -> bool {
         self.running.is_some() || self.waiting.is_some()
     }
@@ -249,7 +298,7 @@ impl Spelling {
     pub fn finish_for_test(&mut self, live_version: Version) {
         while let Some(running) = &mut self.running {
             if let Some(task) = running.task.take() {
-                running.task = Some(ReadTask::ready(task.finish()));
+                running.task = Some(OperationTask::ready(task.finish_for_test()));
             } else {
                 let _ = running.finished.recv();
                 // The sender has ended as well, so poll observes Disconnected
@@ -288,11 +337,14 @@ impl Spelling {
         self.check_issue(live_version, issue)?;
         if ignore {
             let review = self.active.as_mut().expect("checked review");
-            Arc::make_mut(&mut review.ignored).insert(IgnoredWord {
-                text: issue.text.clone(),
-                range: issue.range.clone(),
-            });
+            Arc::make_mut(&mut review.ignored).insert(folded(issue.word()));
         }
+        self.scan_on();
+        Ok(())
+    }
+
+    /// Looks for the next unknown word from where the review stands.
+    fn scan_on(&mut self) {
         let job = self.next_job(|review, dictionary| Work::Scan {
             dictionary,
             cursor: review.cursor,
@@ -301,7 +353,6 @@ impl Spelling {
         self.state = ReviewState::Working;
         self.suggestions = SuggestionState::NotRequested;
         self.submit(job);
-        Ok(())
     }
 
     /// Only the current selected issue can request a candidate search. Repeated
@@ -324,10 +375,8 @@ impl Spelling {
         Ok(())
     }
 
-    /// Produces one checked edit for a grouped Undo transaction and closes the review; caller must
-    /// recheck live target/version first.
-    /// Typed replacements skip suggestion fetch but must be one supported word and change original
-    /// bytes.
+    /// One checked edit for a grouped Undo transaction. The caller rechecks the live target first,
+    /// and says through [`Spelling::corrected`] that it was made.
     pub fn correction(
         &mut self,
         live_version: Version,
@@ -344,23 +393,35 @@ impl Spelling {
             self.cancel();
             return Err(SpellingError::Stale);
         }
-        if !supported_word(replacement)
-            || token_end(replacement, 0, replacement.len(), &AtomicBool::new(false))
-                != Some(replacement.len())
-            || replacement == issue.word()
-        {
+        if !issue.accepts(replacement) {
             return Err(SpellingError::InvalidReplacement);
         }
-        let plan = EditPlan {
+        Ok(EditPlan {
             scope: review.scope.clone(),
             affected: 1,
             edits: vec![Edit {
                 range: issue.range.clone(),
                 replacement: replacement.to_owned(),
             }],
+        })
+    }
+
+    /// `issue` was replaced by `inserted` bytes, which made the document `version` of `text`: the
+    /// review goes on behind them, still within its scope and past every ignored spelling.
+    pub fn corrected(&mut self, issue: &Issue, inserted: usize, version: Version, text: Arc<str>) {
+        let Some(review) = &mut self.active else {
+            return;
         };
-        self.cancel();
-        Ok(plan)
+        review.fence.version = version;
+        review.text = text;
+        review.scope.end = review.scope.end - issue.range.len() + inserted;
+        review.cursor = issue.range.start + inserted;
+        self.scan_on();
+    }
+
+    /// Where the review looks, moved along by its own corrections.
+    pub fn scope(&self) -> Option<Range<usize>> {
+        self.active.as_ref().map(|review| review.scope.clone())
     }
 
     fn check_issue(&mut self, live_version: Version, issue: &Issue) -> Result<(), SpellingError> {
@@ -392,25 +453,34 @@ impl Spelling {
 
     fn start(&mut self, job: Job) -> bool {
         let fence = job.fence.clone();
-        let (send, finished) = mpsc::channel();
-        let completion = Completion(send);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let stop = cancel.clone();
+        let work = move || Ok(job.execute(&stop));
+        // The receipt ends once the answer can be taken, and only then is the window woken.
+        let (receipt, finished) = mpsc::channel();
+        let ring = self.wake.ringer();
+        let wake = move || {
+            drop(receipt);
+            ring();
+        };
         #[cfg(not(test))]
-        let task = ReadTask::start_cancellable_named("checking spelling", move |cancel| {
-            let _completion = completion;
-            Ok(job.execute(cancel))
-        });
+        let task = OperationTask::start(work, wake);
         // Ready tasks make completion order an explicit test input. No test
-        // relies on a scheduler, sleep, elapsed time or a real dictionary.
+        // relies on a scheduler, sleep or elapsed time.
         #[cfg(test)]
-        let task: Result<_, String> = {
-            let _completion = completion;
-            Ok(ReadTask::ready(Ok(job.execute(&AtomicBool::new(false)))))
+        let task = if self.threaded {
+            OperationTask::start(work, wake)
+        } else {
+            let answer = work();
+            wake();
+            Ok(OperationTask::ready(answer))
         };
         match task {
             Ok(task) => {
                 self.running = Some(Running {
                     fence,
                     task: Some(task),
+                    cancel,
                     finished,
                 });
                 false
@@ -424,11 +494,10 @@ impl Spelling {
 
     fn cancel_running(&mut self) {
         if let Some(running) = &mut self.running {
-            if let Some(task) = running.task.take() {
-                task.cancel();
-                // Dropping the receiver frees memory immediately; the receipt keeps the slot busy
-                // until the worker retires.
-            }
+            // Dropping the receiver frees memory immediately; the receipt keeps the slot busy
+            // until the worker retires.
+            running.task = None;
+            running.cancel.store(true, Ordering::Relaxed);
         }
     }
 
@@ -472,16 +541,9 @@ fn valid_range(text: &str, range: &Range<usize>) -> bool {
 
 struct Running {
     fence: Fence,
-    task: Option<ReadTask<Answer>>,
+    task: Option<OperationTask<Answer>>,
+    cancel: Arc<AtomicBool>,
     finished: mpsc::Receiver<()>,
-}
-
-struct Completion(mpsc::Sender<()>);
-
-impl Drop for Completion {
-    fn drop(&mut self) {
-        let _ = self.0.send(());
-    }
 }
 
 struct Job {
@@ -496,7 +558,7 @@ enum Work {
     Scan {
         dictionary: Arc<Dictionary>,
         cursor: usize,
-        ignored: Arc<HashSet<IgnoredWord>>,
+        ignored: Arc<HashSet<String>>,
     },
     Suggest {
         dictionary: Arc<Dictionary>,
@@ -514,34 +576,6 @@ enum Answer {
     Canceled,
 }
 
-/// Ignore stores snapshot slices too: even a single document-sized token is
-/// never copied into a transient personal dictionary.
-#[derive(Clone)]
-struct IgnoredWord {
-    text: Arc<str>,
-    range: Range<usize>,
-}
-
-impl Borrow<str> for IgnoredWord {
-    fn borrow(&self) -> &str {
-        &self.text[self.range.clone()]
-    }
-}
-
-impl PartialEq for IgnoredWord {
-    fn eq(&self, other: &Self) -> bool {
-        Borrow::<str>::borrow(self) == Borrow::<str>::borrow(other)
-    }
-}
-
-impl Eq for IgnoredWord {}
-
-impl Hash for IgnoredWord {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        Borrow::<str>::borrow(self).hash(state);
-    }
-}
-
 impl Job {
     fn execute(self, cancel: &AtomicBool) -> Answer {
         if cancel.load(Ordering::Relaxed) {
@@ -549,13 +583,8 @@ impl Job {
         }
         let (dictionary, cursor, ignored) = match self.action {
             Work::Begin(provider) => {
-                let blob = match provider() {
-                    Ok(blob) => blob,
-                    Err(error) => return Answer::Failed(SpellingFailure::Provider(error)),
-                };
-                let dictionary = match Dictionary::parse(blob, cancel) {
-                    Ok(Some(dictionary)) => Arc::new(dictionary),
-                    Ok(None) => return Answer::Canceled,
+                let dictionary = match provider() {
+                    Ok(dictionary) => dictionary,
                     Err(error) => return Answer::Failed(SpellingFailure::Dictionary(error)),
                 };
                 (dictionary, self.scope.start, Arc::new(HashSet::new()))
@@ -586,76 +615,63 @@ impl Job {
     }
 }
 
-/// Single owned UTF-8 blob, per-unique-entry offsets (starts reserves nonempty input lines so
-/// duplicates leave spare capacity), and scalar-length buckets.
-/// Logical payload blob.len() + starts.len()*size_of::<usize>() +
-/// buckets.len()*3*size_of::<usize>() excludes BTree/allocator/spare-capacity overhead and process
-/// RSS.
-struct Dictionary {
-    blob: String,
+/// One UTF-8 blob, the offset of every distinct word in it, and scalar-length buckets over those
+/// offsets. No word is copied, so the embedded list costs its offsets alone.
+#[derive(Debug)]
+pub struct Dictionary {
+    blob: Cow<'static, str>,
     starts: Vec<usize>,
     buckets: BTreeMap<usize, Range<usize>>,
 }
 
 impl Dictionary {
-    fn parse(blob: String, cancel: &AtomicBool) -> Result<Option<Self>, DictionaryError> {
-        let count = blob.lines().filter(|line| !line.is_empty()).count();
-        let mut starts = Vec::with_capacity(count);
+    /// Indexes one word to a line.
+    pub fn from_text(blob: impl Into<Cow<'static, str>>) -> Result<Self, DictionaryError> {
+        let blob = blob.into();
+        // Scalar length first, then exact UTF-8 bytes, independent of locale.
+        let mut words: Vec<(usize, &str, usize)> = Vec::new();
         let mut offset = 0;
         for (line, record) in blob.split_inclusive('\n').enumerate() {
-            if cancel.load(Ordering::Relaxed) {
-                return Ok(None);
-            }
             let word = record.strip_suffix('\n').unwrap_or(record);
             let word = word.strip_suffix('\r').unwrap_or(word);
+            if word.chars().any(|c| c.is_whitespace() || c.is_control()) {
+                return Err(DictionaryError::InvalidLine { line: line + 1 });
+            }
             if !word.is_empty() {
-                if word.chars().any(|c| c.is_whitespace() || c.is_control()) {
-                    return Err(DictionaryError::InvalidLine { line: line + 1 });
-                }
-                starts.push(offset);
+                words.push((word.chars().count(), word, offset));
             }
             offset += record.len();
         }
-        if starts.is_empty() {
+        if words.is_empty() {
             return Err(DictionaryError::Empty);
         }
-        // No word is copied during sorting or lookup. The index ordering is
-        // scalar length first, then exact UTF8 bytes, independent of locale.
-        starts.sort_unstable_by(|a, b| {
-            let a = word_at(&blob, *a);
-            let b = word_at(&blob, *b);
-            a.chars().count().cmp(&b.chars().count()).then(a.cmp(b))
-        });
-        if cancel.load(Ordering::Relaxed) {
-            return Ok(None);
-        }
-        starts.dedup_by(|a, b| word_at(&blob, *a) == word_at(&blob, *b));
+        words.sort_unstable();
+        words.dedup_by_key(|(_, word, _)| *word);
         let mut buckets = BTreeMap::new();
-        for (index, start) in starts.iter().enumerate() {
-            let length = word_at(&blob, *start).chars().count();
+        for (index, (length, _, _)) in words.iter().enumerate() {
             buckets
-                .entry(length)
+                .entry(*length)
                 .and_modify(|range: &mut Range<usize>| range.end = index + 1)
                 .or_insert(index..index + 1);
         }
-        Ok(Some(Self {
+        let starts = words.into_iter().map(|(_, _, start)| start).collect();
+        Ok(Self {
             blob,
             starts,
             buckets,
-        }))
+        })
     }
 
     fn exact(&self, word: &str) -> bool {
-        self.buckets
-            .get(&word.chars().count())
-            .is_some_and(|bucket| {
-                self.starts[bucket.clone()]
-                    .binary_search_by(|start| word_at(&self.blob, *start).cmp(word))
-                    .is_ok()
-            })
+        self.exact_case(word, Case::Exact)
     }
 
     fn knows(&self, word: &str) -> bool {
+        self.lists(word)
+            || matches!(plain_apostrophes(word), Cow::Owned(plain) if self.lists(&plain))
+    }
+
+    fn lists(&self, word: &str) -> bool {
         if self.exact(word) {
             return true;
         }
@@ -680,52 +696,74 @@ impl Dictionary {
             })
     }
 
+    /// The likeliest words within two edits, likeliest first, written with the case and the
+    /// apostrophe `word` has. Among equally near ones, those of the same letters come first, since
+    /// letters are swapped and apostrophes left out more often than a letter is mistaken, and then
+    /// those that begin alike.
     fn suggest(&self, word: &str, cancel: &AtomicBool) -> Option<Vec<String>> {
         const RETURNED: usize = 8;
         let length = word.chars().count();
         let lengths = length.saturating_sub(2)..=length.saturating_add(2);
-        if self.buckets.range(lengths.clone()).next().is_none() {
-            return if cancel.load(Ordering::Relaxed) {
-                None
-            } else {
-                Some(Vec::new())
-            };
-        }
-        let query: Vec<char> = word.chars().collect();
-        let style = case_of(word);
-        let mut best = Vec::<(u8, String)>::new();
-        for (_, bucket) in self.buckets.range(lengths) {
-            for start in &self.starts[bucket.clone()] {
+        let mut found = Vec::new();
+        if self.buckets.range(lengths.clone()).next().is_some() {
+            let typographic = word.contains('\u{2019}');
+            let query: Vec<char> = plain_apostrophes(word).chars().collect();
+            let letters = letters_of(query.iter().copied());
+            let style = case_of(word);
+            for start in self
+                .buckets
+                .range(lengths)
+                .flat_map(|(_, bucket)| &self.starts[bucket.clone()])
+            {
                 if cancel.load(Ordering::Relaxed) {
                     return None;
                 }
                 let candidate = word_at(&self.blob, *start);
-                let output_case = match (style, case_of(candidate)) {
+                let case = match (style, case_of(candidate)) {
                     (Case::Upper, Case::Lower | Case::Title) => Case::Upper,
                     (Case::Title, Case::Lower) => Case::Title,
                     _ => Case::Exact,
                 };
-                let chars = candidate
-                    .chars()
-                    .enumerate()
-                    .map(|(index, c)| case_char(c, index, output_case));
-                let Some(distance) = distance_two(&query, chars, cancel)? else {
+                let cased = || {
+                    candidate
+                        .chars()
+                        .enumerate()
+                        .map(|(index, c)| case_char(c, index, case))
+                };
+                let Some(distance) = distance_two(&query, cased()).filter(|d| *d > 0) else {
                     continue;
                 };
-                if distance == 0 {
-                    continue;
+                let output: String = cased()
+                    .map(|c| {
+                        if typographic && c == '\'' {
+                            '\u{2019}'
+                        } else {
+                            c
+                        }
+                    })
+                    .collect();
+                if supported_word(&output) {
+                    let other_letters = letters_of(cased()) != letters;
+                    let other_start = cased().next() != query.first().copied();
+                    found.push((distance, other_letters, other_start, output));
                 }
-                let output = recase(candidate, output_case);
-                if !supported_word(&output) || best.iter().any(|(_, old)| old == &output) {
-                    continue;
-                }
-                best.push((distance, output));
-                best.sort_unstable();
-                best.truncate(RETURNED);
             }
         }
-        Some(best.into_iter().map(|(_, word)| word).collect())
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        found.sort_unstable();
+        // Words that differ only in case can come out the same.
+        found.dedup();
+        found.truncate(RETURNED);
+        Some(found.into_iter().map(|(.., word)| word).collect())
     }
+}
+
+fn letters_of(word: impl Iterator<Item = char>) -> Vec<char> {
+    let mut letters: Vec<char> = word.filter(|c| !apostrophe(*c)).collect();
+    letters.sort_unstable();
+    letters
 }
 
 fn word_at(blob: &str, start: usize) -> &str {
@@ -800,13 +838,6 @@ fn case_char(c: char, index: usize, case: Case) -> char {
     }
 }
 
-fn recase(word: &str, case: Case) -> String {
-    word.chars()
-        .enumerate()
-        .map(|(index, c)| case_char(c, index, case))
-        .collect()
-}
-
 fn english_letter(c: char) -> bool {
     c.is_ascii_alphabetic()
         || (matches!(c as u32, 0x00c0..=0x024f | 0x1e00..=0x1eff) && c.is_alphabetic())
@@ -814,6 +845,20 @@ fn english_letter(c: char) -> bool {
 
 fn apostrophe(c: char) -> bool {
     matches!(c, '\'' | '\u{2019}')
+}
+
+/// `word` with the apostrophe the dictionary is written with.
+fn plain_apostrophes(word: &str) -> Cow<'_, str> {
+    if word.contains('\u{2019}') {
+        Cow::Owned(word.replace('\u{2019}', "'"))
+    } else {
+        Cow::Borrowed(word)
+    }
+}
+
+/// How an ignored spelling is remembered: without its case or its kind of apostrophe.
+fn folded(word: &str) -> String {
+    plain_apostrophes(word).to_lowercase()
 }
 
 fn token_body(c: char) -> bool {
@@ -882,7 +927,7 @@ fn find_next(
     scope: Range<usize>,
     mut cursor: usize,
     dictionary: &Dictionary,
-    ignored: &HashSet<IgnoredWord>,
+    ignored: &HashSet<String>,
     cancel: &AtomicBool,
 ) -> Option<Option<Range<usize>>> {
     while cursor < scope.end {
@@ -901,8 +946,8 @@ fn find_next(
         if !continues_at(text, range.start)
             && !continues_at(text, range.end)
             && supported_word(word)
-            && !ignored.contains(word)
             && !dictionary.knows(word)
+            && !ignored.contains(&folded(word))
         {
             return Some(Some(range));
         }
@@ -910,66 +955,50 @@ fn find_next(
     Some(None)
 }
 
-/// Banded scalar Levenshtein (max distance 2). Outer None is cancellation; Some(None) is distance >
-/// 2.
-fn distance_two(
-    query: &[char],
-    candidate: impl Iterator<Item = char>,
-    cancel: &AtomicBool,
-) -> Option<Option<u8>> {
-    let mut previous = [3_u8; 5];
-    let mut low = 0;
-    let mut high = query.len().min(2);
-    for (j, value) in previous.iter_mut().enumerate().take(high + 1) {
-        *value = j as u8;
-    }
-    for (index, c) in candidate.enumerate() {
-        if cancel.load(Ordering::Relaxed) {
+/// Optimal string alignment distance, where two neighbouring letters in the wrong order are one
+/// edit, or None beyond two edits. Only the five diagonals such a distance can run along are kept.
+fn distance_two(query: &[char], candidate: impl Iterator<Item = char>) -> Option<u8> {
+    const FAR: u8 = 3;
+    // After `rows` candidate letters, cell `d` is the distance to the query's first
+    // `rows + d - 2` letters.
+    let mut before = [FAR; 5];
+    let mut previous = [FAR, FAR, 0, 1, 2];
+    let mut last = None;
+    let mut rows = 0_usize;
+    for c in candidate {
+        rows += 1;
+        let mut current = [FAR; 5];
+        for d in 0..5 {
+            let Some(j) = (rows + d).checked_sub(2).filter(|j| *j <= query.len()) else {
+                continue;
+            };
+            let mut least = FAR;
+            if j == 0 {
+                least = rows as u8;
+            } else {
+                least = least.min(previous[d] + u8::from(query[j - 1] != c));
+                if j > 1 && query[j - 2] == c && last == Some(query[j - 1]) {
+                    least = least.min(before[d] + 1);
+                }
+            }
+            if d > 0 {
+                least = least.min(current[d - 1] + 1);
+            }
+            if d < 4 {
+                least = least.min(previous[d + 1] + 1);
+            }
+            current[d] = least;
+        }
+        if current == [FAR; 5] {
             return None;
         }
-        let row = index + 1;
-        let next_low = row.saturating_sub(2);
-        let next_high = query.len().min(row.saturating_add(2));
-        if next_low > next_high {
-            return Some(None);
-        }
-        let get_previous = |j: usize| {
-            if j >= low && j <= high {
-                previous[j - low]
-            } else {
-                3
-            }
-        };
-        let mut current = [3_u8; 5];
-        for j in next_low..=next_high {
-            current[j - next_low] = if j == 0 {
-                row.min(3) as u8
-            } else {
-                let insertion = if j > next_low {
-                    current[j - 1 - next_low]
-                } else {
-                    3
-                };
-                (get_previous(j) + 1)
-                    .min(insertion + 1)
-                    .min(get_previous(j - 1) + u8::from(query[j - 1] != c))
-                    .min(3)
-            };
-        }
-        if current.iter().all(|value| *value > 2) {
-            return Some(None);
-        }
-        previous = current;
-        low = next_low;
-        high = next_high;
+        (before, previous, last) = (previous, current, Some(c));
     }
-    Some(
-        if query.len() >= low && query.len() <= high && previous[query.len() - low] <= 2 {
-            Some(previous[query.len() - low])
-        } else {
-            None
-        },
-    )
+    let cell = (query.len() + 2).checked_sub(rows)?;
+    previous
+        .get(cell)
+        .copied()
+        .filter(|distance| *distance < FAR)
 }
 
 #[cfg(test)]
@@ -983,16 +1012,12 @@ mod tests {
     };
 
     fn dictionary(words: &str) -> Arc<Dictionary> {
-        Arc::new(
-            Dictionary::parse(words.to_owned(), &AtomicBool::new(false))
-                .unwrap()
-                .unwrap(),
-        )
+        Arc::new(Dictionary::from_text(words.to_owned()).unwrap())
     }
 
     fn provider(words: &str) -> DictionaryProvider {
         let words = words.to_owned();
-        Arc::new(move || Ok(words.clone()))
+        Arc::new(move || Dictionary::from_text(words.clone()).map(Arc::new))
     }
 
     fn issue(model: &Spelling) -> Issue {
@@ -1003,7 +1028,7 @@ mod tests {
     }
 
     fn review(text: &str, scope: Range<usize>, words: &str) -> Spelling {
-        let mut model = Spelling::default();
+        let mut model = Spelling::new(Default::default());
         model
             .begin(VERSION, Arc::from(text), scope, provider(words))
             .unwrap();
@@ -1017,7 +1042,6 @@ mod tests {
         let dictionary = dictionary(blob);
         assert_eq!(dictionary.blob, blob);
         assert_eq!(dictionary.starts.len(), 5);
-        assert!(dictionary.starts.capacity() >= 6);
         let entries: Vec<_> = dictionary
             .starts
             .iter()
@@ -1032,15 +1056,16 @@ mod tests {
         }
         assert!(!dictionary.exact("cafe"));
         assert!(!dictionary.exact("Café"));
-        assert!(Dictionary::parse("\n\r\n".into(), &AtomicBool::new(false))
-            .is_err_and(|error| error == DictionaryError::Empty));
+        assert_eq!(
+            Dictionary::from_text("\n\r\n").unwrap_err(),
+            DictionaryError::Empty
+        );
         for bad in ["cat\n dog", "cat\nword word", "cat\nwo\0rd"] {
-            assert!(Dictionary::parse(bad.into(), &AtomicBool::new(false))
-                .is_err_and(|error| error == DictionaryError::InvalidLine { line: 2 }));
+            assert_eq!(
+                Dictionary::from_text(bad).unwrap_err(),
+                DictionaryError::InvalidLine { line: 2 }
+            );
         }
-        assert!(Dictionary::parse("cat".into(), &AtomicBool::new(true))
-            .unwrap()
-            .is_none());
     }
 
     #[test]
@@ -1048,7 +1073,7 @@ mod tests {
         let dictionary = dictionary("cat\ncafé\nLondon\niPhone\nNASA\nstraße\ncan't\n");
         for word in [
             "cat", "Cat", "CAT", "café", "Café", "CAFÉ", "London", "LONDON", "iPhone", "NASA",
-            "straße", "can't", "Can't", "CAN'T",
+            "straße", "can't", "Can't", "CAN'T", "can’t", "Can’t", "CAN’T",
         ] {
             assert!(dictionary.knows(word), "{word}");
         }
@@ -1063,7 +1088,7 @@ mod tests {
             "STRASSE",
             "cafe",
             "Cafe\u{301}",
-            "can’t",
+            "cant",
         ] {
             assert!(!dictionary.knows(word), "{word}");
         }
@@ -1071,12 +1096,12 @@ mod tests {
 
     #[test]
     fn tokens_keep_byte_offsets_apostrophes_and_skip_unsupported_runs_whole() {
-        let text = "猫 abc猫 abc123 a_b cafe\u{301} 'can't' can’t-known café ☃ mispell";
+        let text = "猫 abc猫 abc123 a_b cafe\u{301} 'can't' can’r-known café ☃ mispell";
         let mut model = review(text, 0..text.len(), "can't\nknown\ncafé\n");
         let selected = issue(&model);
-        assert_eq!(selected.word(), "can’t");
-        let at = text.find("can’t").unwrap();
-        assert_eq!(selected.range(), at..at + "can’t".len());
+        assert_eq!(selected.word(), "can’r");
+        let at = text.find("can’r").unwrap();
+        assert_eq!(selected.range(), at..at + "can’r".len());
         model.next(VERSION, &selected).unwrap();
         assert!(model.poll(VERSION));
         let selected = issue(&model);
@@ -1097,7 +1122,7 @@ mod tests {
             let model = review(text, range, "cat\n");
             assert!(matches!(model.state(), ReviewState::Complete));
         }
-        let mut model = Spelling::default();
+        let mut model = Spelling::new(Default::default());
         for range in [8..9, 0..text.len() + 1, text.len()..0] {
             assert_eq!(
                 model.begin(VERSION, Arc::from(text), range, provider("cat")),
@@ -1108,8 +1133,9 @@ mod tests {
     }
 
     #[test]
-    fn next_skips_one_occurrence_ignore_skips_exact_bytes_only_in_this_review() {
-        let mut model = review("wrng wrng Wrng wrng", 0..19, "cat");
+    fn next_skips_one_occurrence_ignore_skips_a_spelling_in_any_case_only_in_this_review() {
+        let text = "wrng wrng Wrng WRNG don’r Don'r last";
+        let mut model = review(text, 0..text.len(), "cat");
         let first = issue(&model);
         model.next(VERSION, &first).unwrap();
         assert!(model.poll(VERSION));
@@ -1119,8 +1145,12 @@ mod tests {
         model.ignore(VERSION, &second).unwrap();
         assert!(model.poll(VERSION));
         let third = issue(&model);
-        assert_eq!(third.word(), "Wrng");
-        model.next(VERSION, &third).unwrap();
+        assert_eq!(third.word(), "don’r");
+        model.ignore(VERSION, &third).unwrap();
+        assert!(model.poll(VERSION));
+        let last = issue(&model);
+        assert_eq!(last.word(), "last");
+        model.next(VERSION, &last).unwrap();
         assert!(model.poll(VERSION));
         assert!(matches!(model.state(), ReviewState::Complete));
         model
@@ -1194,32 +1224,98 @@ mod tests {
     }
 
     #[test]
-    fn correction_returns_one_checked_edit_then_invalidates_every_token() {
-        let text = "é cot tail";
-        let mut model = review(text, 3..6, "é\ncat\ntail");
-        let selected = issue(&model);
-        for replacement in ["", "cot", "cat dog", "cat\n", "cat''s", "123", "猫"] {
-            assert_eq!(
-                model.correction(VERSION, text, &selected, replacement),
-                Err(SpellingError::InvalidReplacement)
-            );
+    fn the_likeliest_word_comes_first_in_the_case_and_apostrophe_of_the_unknown_one() {
+        let embedded = embedded_dictionary().unwrap();
+        assert!(Arc::ptr_eq(&embedded, &embedded_dictionary().unwrap()));
+        for word in ["don’t", "can’t", "it’s", "Don’t", "IT’S", "don't"] {
+            assert!(embedded.knows(word), "{word}");
         }
-        let plan = model.correction(VERSION, text, &selected, "cat").unwrap();
-        assert_eq!(plan.scope, 3..6);
-        assert_eq!(plan.affected, 1);
+        let stop = AtomicBool::new(false);
+        for (word, first) in [
+            ("teh", "the"),
+            ("Teh", "The"),
+            ("TEH", "THE"),
+            ("recieve", "receive"),
+            ("thier", "their"),
+            ("freind", "friend"),
+            ("dont", "don't"),
+            ("does’nt", "doesn’t"),
+            ("seperate", "separate"),
+        ] {
+            let words = embedded.suggest(word, &stop).unwrap();
+            assert_eq!(words[0], first, "{word}: {words:?}");
+            assert!(words.len() <= 8);
+            let distinct: HashSet<_> = words.iter().collect();
+            assert_eq!(distinct.len(), words.len(), "{words:?}");
+        }
+        assert_eq!(distance_two(&['f', 'o', 'r', 'm'], "from".chars()), Some(1));
+    }
+
+    #[test]
+    fn corrections_go_on_behind_the_replacement_within_the_moved_scope() {
+        let mut text = String::from("wrng thecat Wrng wellknown cot wrng cot");
+        let scope = 5..text.rfind(" wrng").unwrap();
+        let mut version = VERSION;
+        let mut model = review(&text, scope, "cat\nthe\nwell\nknown");
+        for (word, replacement) in [
+            ("thecat", "the cat"),
+            ("wellknown", "well-known"),
+            ("cot", "c"),
+        ] {
+            let mut selected = issue(&model);
+            if selected.word() == "Wrng" {
+                model.ignore(version, &selected).unwrap();
+                assert!(model.poll(version));
+                selected = issue(&model);
+            }
+            assert_eq!(selected.word(), word);
+            for refused in ["", "  ", "cat\n", "a\tb", "a\u{2028}b", word] {
+                assert!(!selected.accepts(refused));
+                assert_eq!(
+                    model.correction(version, &text, &selected, refused),
+                    Err(SpellingError::InvalidReplacement)
+                );
+            }
+            let plan = model
+                .correction(version, &text, &selected, replacement)
+                .unwrap();
+            assert_eq!(plan.scope, model.scope().unwrap());
+            assert_eq!(plan.affected, 1);
+            assert_eq!(
+                plan.edits,
+                [Edit {
+                    range: selected.range(),
+                    replacement: replacement.into()
+                }]
+            );
+            text.replace_range(selected.range(), replacement);
+            version.revision += 1;
+            model.corrected(
+                &selected,
+                replacement.len(),
+                version,
+                Arc::from(text.as_str()),
+            );
+            assert_eq!(
+                model.correction(version, &text, &selected, replacement),
+                Err(SpellingError::Stale),
+                "a corrected word is not corrected again"
+            );
+            assert!(model.poll(version));
+        }
+        assert!(matches!(model.state(), ReviewState::Complete));
+        assert_eq!(text, "wrng the cat Wrng well-known c wrng cot");
+        assert_eq!(&text[model.scope().unwrap()], "the cat Wrng well-known c");
+    }
+
+    #[test]
+    fn an_issue_says_what_stands_around_it_on_its_line() {
+        let text = "before\n\tsay \u{1}teh word\r\nafter";
+        let model = review(text, 0..text.len(), "before\nsay\nword\nafter");
         assert_eq!(
-            plan.edits,
-            [Edit {
-                range: 3..6,
-                replacement: "cat".into()
-            }]
+            issue(&model).surroundings(),
+            ("say  ".to_owned(), " word".to_owned())
         );
-        assert!(matches!(model.state(), ReviewState::Closed));
-        assert_eq!(
-            model.correction(VERSION, text, &selected, "cat"),
-            Err(SpellingError::Stale)
-        );
-        assert!(model.active.is_none());
     }
 
     #[test]
@@ -1288,10 +1384,10 @@ mod tests {
             let calls = calls.clone();
             Arc::new(move || {
                 calls.fetch_add(1, Ordering::Relaxed);
-                Ok("cat".into())
+                Ok(dictionary("cat"))
             })
         };
-        let mut model = Spelling::default();
+        let mut model = Spelling::new(Default::default());
         model
             .begin(VERSION, Arc::from("older"), 0..5, counted.clone())
             .unwrap();
@@ -1327,7 +1423,7 @@ mod tests {
             let calls = calls.clone();
             Arc::new(move || {
                 calls.fetch_add(1, Ordering::Relaxed);
-                Ok("cat".into())
+                Ok(dictionary("cat"))
             })
         };
         model
@@ -1348,13 +1444,13 @@ mod tests {
     fn cancel_frees_ready_dictionary_and_shared_snapshot_without_another_poll() {
         let snapshot: Arc<str> = Arc::from("cot");
         let weak_text = Arc::downgrade(&snapshot);
-        let mut model = Spelling::default();
+        let mut model = Spelling::new(Default::default());
         model
             .begin(VERSION, snapshot, 0..3, provider("cat"))
             .unwrap();
         let loaded = dictionary("cat");
         let weak_dictionary = Arc::downgrade(&loaded);
-        model.running.as_mut().unwrap().task = Some(ReadTask::ready(Ok(Answer::Found {
+        model.running.as_mut().unwrap().task = Some(OperationTask::ready(Ok(Answer::Found {
             dictionary: loaded,
             range: Some(0..3),
         })));
@@ -1399,7 +1495,7 @@ mod tests {
         model.request_suggestions(VERSION, &selected).unwrap();
         // Inject an already-failed receiver: failure order is explicit too.
         model.running.as_mut().unwrap().task =
-            Some(ReadTask::ready(Err("late worker error".into())));
+            Some(OperationTask::ready(Err("late worker error".into())));
         model.cancel();
         assert!(!model.poll(VERSION));
         assert!(matches!(model.state(), ReviewState::Closed));
@@ -1421,10 +1517,10 @@ mod tests {
             let calls = calls.clone();
             Arc::new(move || {
                 calls.fetch_add(1, Ordering::Relaxed);
-                Ok("cat".into())
+                Ok(dictionary("cat"))
             })
         };
-        let mut model = Spelling::default();
+        let mut model = Spelling::new(Default::default());
         assert!(!model.poll(VERSION));
         assert_eq!(calls.load(Ordering::Relaxed), 0);
         model
@@ -1438,14 +1534,17 @@ mod tests {
         assert_eq!(calls.load(Ordering::Relaxed), 1);
         assert!(model.running.is_none());
         assert!(model.waiting.is_none());
-        let failing: DictionaryProvider = Arc::new(|| Err("opaque provider detail".into()));
+        let failing = provider("cat\ntwo words");
         model
             .begin(VERSION, Arc::from("draft"), 0..5, failing)
             .unwrap();
         assert!(model.poll(VERSION));
-        assert!(
-            matches!(model.state(), ReviewState::Failed(SpellingFailure::Provider(error)) if error == "opaque provider detail")
-        );
+        assert!(matches!(
+            model.state(),
+            ReviewState::Failed(SpellingFailure::Dictionary(DictionaryError::InvalidLine {
+                line: 2
+            }))
+        ));
         assert_eq!(&*model.active.as_ref().unwrap().text, "draft");
         assert!(model.active.as_ref().unwrap().dictionary.is_none());
         model
@@ -1460,7 +1559,7 @@ mod tests {
             .begin(VERSION, Arc::from("draft"), 0..5, provider("cat"))
             .unwrap();
         model.running.as_mut().unwrap().task =
-            Some(ReadTask::ready(Err("opaque worker detail".into())));
+            Some(OperationTask::ready(Err("opaque worker detail".into())));
         model.finish_for_test(VERSION);
         assert!(
             matches!(model.state(), ReviewState::Failed(SpellingFailure::Worker(error)) if error == "opaque worker detail")
@@ -1470,21 +1569,23 @@ mod tests {
     /// A tiny independent full matrix checks the band, without performance or
     /// scheduling assertions. Strings are self-written exhaustive binary words.
     #[test]
-    fn banded_distance_agrees_with_full_levenshtein_for_every_small_input_pair() {
+    fn banded_distance_agrees_with_full_alignment_for_every_small_input_pair() {
         fn full(a: &[char], b: &[char]) -> usize {
-            let mut row: Vec<usize> = (0..=a.len()).collect();
-            for (i, b) in b.iter().enumerate() {
-                let mut next = vec![i + 1];
-                for (j, a) in a.iter().enumerate() {
-                    next.push(
-                        (row[j + 1] + 1)
-                            .min(next[j] + 1)
-                            .min(row[j] + usize::from(a != b)),
-                    );
+            let mut rows: Vec<Vec<usize>> = vec![(0..=a.len()).collect()];
+            for i in 1..=b.len() {
+                let mut next = vec![i];
+                for j in 1..=a.len() {
+                    let mut least = (rows[i - 1][j] + 1)
+                        .min(next[j - 1] + 1)
+                        .min(rows[i - 1][j - 1] + usize::from(a[j - 1] != b[i - 1]));
+                    if i > 1 && j > 1 && a[j - 1] == b[i - 2] && a[j - 2] == b[i - 1] {
+                        least = least.min(rows[i - 2][j - 2] + 1);
+                    }
+                    next.push(least);
                 }
-                row = next;
+                rows.push(next);
             }
-            row[a.len()]
+            rows[b.len()][a.len()]
         }
         let mut words = vec![Vec::<char>::new()];
         for length in 1..=4 {
@@ -1496,20 +1597,15 @@ mod tests {
                 );
             }
         }
-        let stop = AtomicBool::new(false);
         for a in &words {
             for b in &words {
                 let expected = full(a, b);
                 assert_eq!(
-                    distance_two(a, b.iter().copied(), &stop),
-                    Some((expected <= 2).then_some(expected as u8)),
+                    distance_two(a, b.iter().copied()),
+                    (expected <= 2).then_some(expected as u8),
                     "{a:?} {b:?}"
                 );
             }
         }
-        assert_eq!(
-            distance_two(&['a'], "a".chars(), &AtomicBool::new(true)),
-            None
-        );
     }
 }

@@ -1,12 +1,13 @@
 //! Mutator adapter for shared shaping. Derived geometry and masks have bounded
 //! working sets; source bytes belong to the editor or retained transcript.
 use super::*;
+use seeddesk_ui::appearance::theme::FaceKey;
 use seeddesk_ui::text_layout::{self, fonts, FaceId, FontFace, LineLayout};
 use std::collections::VecDeque;
 
 #[derive(Default)]
 pub(super) struct Layouts {
-    entries: VecDeque<(Face, u32, String, Arc<LineLayout>)>,
+    entries: VecDeque<(FaceKey, u32, String, Arc<LineLayout>)>,
     bytes: usize,
     editors: VecDeque<EditorLayout>,
     frame: u64,
@@ -41,7 +42,7 @@ fn shaping_language() -> text_layout::Language<'static> {
     }
 }
 struct EditorLayout {
-    key: (u64, Face, u32),
+    key: (u64, FaceKey, u32),
     owner: usize,
     frame: u64,
     stepped: u64,
@@ -195,11 +196,7 @@ impl Font {
         size: f32,
     ) -> Arc<LineLayout> {
         use crate::shaping;
-        let key = (
-            editor.content_key(),
-            seeddesk_ui::appearance::face(self.role),
-            size.to_bits(),
-        );
+        let key = (editor.content_key(), self.chosen_face_key(), size.to_bits());
         let mut cache = self.layouts.lock().unwrap_or_else(|e| e.into_inner());
         cache.follow_preferred_han();
         let frame = cache.frame;
@@ -246,7 +243,7 @@ impl Font {
         if entry.stepped != frame && !entry.failed && !entry.complete {
             entry.stepped = frame;
             if editor.text().len() <= 4096 {
-                entry.line = Arc::new(self.shape_fixed(editor.text(), size, key.1));
+                entry.line = Arc::new(self.shape_fixed(editor.text(), size, key.1.face));
                 // Small source geometry is cheap, immutable and active too.
                 entry.complete = true;
                 entry.previous = None;
@@ -307,7 +304,7 @@ impl Font {
                             if let Ok(ticket) = worker.views.line(shaping::LineRequest {
                                 source: source.clone(),
                                 size,
-                                face: key.1,
+                                face: key.1.face,
                                 font: self.layout_worker_font(),
                             }) {
                                 entry.ticket = Some(ticket);
@@ -332,9 +329,10 @@ impl Font {
     ) -> Arc<LineLayout> {
         let line = self.editor_layout(editor, size);
         let mut cache = self.layouts.lock().unwrap_or_else(|e| e.into_inner());
+        let face_key = self.chosen_face_key();
         let Some(entry) = cache.editors.iter().position(|entry| {
             entry.key.0 == editor.content_key()
-                && entry.key.1 == seeddesk_ui::appearance::face(self.role)
+                && entry.key.1 == face_key
                 && entry.key.2 == size.to_bits()
         }) else {
             return line;
@@ -397,12 +395,20 @@ impl Font {
         paint
     }
     pub fn shape_fixed(&self, text: &str, size: f32, chosen: Face) -> LineLayout {
+        let bundled = self.active_bundle_face();
         let mut faces = Vec::new();
+        if let Some(face) = bundled.as_ref().and_then(text_layout::OwnedFace::face) {
+            faces.push(face);
+        }
         if let Some(face) = theme_shape(chosen) {
-            faces.push(face.clone());
+            if faces.first().map(|f| f.id) != Some(face.id) {
+                faces.push(face.clone());
+            }
         }
         if let Some(face) = self.shape.face() {
-            faces.push(face);
+            if !faces.iter().any(|f| f.id == face.id) {
+                faces.push(face);
+            }
         }
         faces.extend(fonts::fallbacks());
         text_layout::shape_line(
@@ -416,7 +422,7 @@ impl Font {
     /// A private work owner shares immutable face metadata, while its derived
     /// caches and captured theme choice stay independent of the UI thread.
     pub fn layout_worker_font(&self) -> Self {
-        Self::of(self.shape.clone(), self.role)
+        Self::of_worker(self.shape.clone(), self.role, self.active_bundle_face())
     }
     pub fn paragraph_line(
         &self,
@@ -426,11 +432,20 @@ impl Font {
         chosen: Face,
         objects: &[(char, f32)],
     ) -> Option<LineLayout> {
+        let bundled = self.active_bundle_face();
         let mut faces = Vec::new();
-        if let Some(face) = theme_shape(chosen) {
-            faces.push(face.clone());
+        if let Some(face) = bundled.as_ref().and_then(text_layout::OwnedFace::face) {
+            faces.push(face);
         }
-        faces.push(self.shape.face()?);
+        if let Some(face) = theme_shape(chosen) {
+            if faces.first().map(|f| f.id) != Some(face.id) {
+                faces.push(face.clone());
+            }
+        }
+        let own = self.shape.face()?;
+        if !faces.iter().any(|f| f.id == own.id) {
+            faces.push(own);
+        }
         faces.extend(fonts::fallbacks());
         let mut line = paragraph.shape_range(source.clone(), &faces, size, shaping_language())?;
         // This adapter's row consumers address bytes relative to their retained
@@ -450,7 +465,11 @@ impl Font {
         Some(place_objects(&paragraph.text()[source], line, objects))
     }
     pub fn layout_line(&self, text: &str, size: f32) -> Arc<LineLayout> {
-        let chosen = seeddesk_ui::appearance::face(self.role);
+        let bundled = self.active_bundle_face();
+        let chosen = FaceKey {
+            face: seeddesk_ui::appearance::face(self.role),
+            bundle: bundled.as_ref().map(text_layout::OwnedFace::id),
+        };
         let mut cache = self.layouts.lock().unwrap_or_else(|e| e.into_inner());
         let preferred_han = cache.follow_preferred_han();
         if let Some((_, _, _, line)) = cache.entries.iter().find(|(face, px, source, _)| {
@@ -459,11 +478,18 @@ impl Font {
             return line.clone();
         }
         let mut faces = Vec::new();
-        if let Some(face) = theme_shape(chosen) {
-            faces.push(face.clone());
+        if let Some(face) = bundled.as_ref().and_then(text_layout::OwnedFace::face) {
+            faces.push(face);
+        }
+        if let Some(face) = theme_shape(chosen.face) {
+            if faces.first().map(|f| f.id) != Some(face.id) {
+                faces.push(face.clone());
+            }
         }
         if let Some(face) = self.shape.face() {
-            faces.push(face);
+            if !faces.iter().any(|f| f.id == face.id) {
+                faces.push(face);
+            }
         }
         faces.extend(fonts::fallbacks());
         let line = Arc::new(text_layout::shape_line(
@@ -517,7 +543,20 @@ impl Font {
         }
         Arc::new(place_objects(text, (*original).clone(), objects))
     }
-    fn with_indexed_face<T>(&self, id: FaceId, f: impl FnOnce(&FontFace<'_>) -> T) -> Option<T> {
+    pub(super) fn resolve_bundled_face(&self, id: FaceId) -> Option<text_layout::OwnedFace> {
+        if seeddesk_ui::appearance::TrustedSurface::active() {
+            return None;
+        }
+        self.active_bundle_face()
+            .filter(|bundled| bundled.id() == id)
+            .or_else(|| seeddesk_ui::appearance::theme::cached_bundle_face_by_id(id))
+    }
+
+    fn with_builtin_indexed_face<T>(
+        &self,
+        id: FaceId,
+        f: impl FnOnce(&FontFace<'_>) -> T,
+    ) -> Option<T> {
         if id == self.shape.id() {
             return self.shape.face().map(|face| f(&face));
         }
@@ -534,13 +573,27 @@ impl Font {
         }
         None
     }
+
     pub fn indexed_metrics(&self, face: FaceId, glyph: u16, size: f32) -> GlyphMetrics {
         self.run(size).indexed(face, glyph)
     }
+
+    #[cfg(test)]
     pub(super) fn measure_indexed(&self, face: FaceId, glyph: u16, size: f32) -> GlyphMetrics {
+        let bundled = self.resolve_bundled_face(face);
+        self.measure_indexed_resolved(face, bundled.as_ref(), glyph, size)
+    }
+
+    pub(super) fn measure_indexed_resolved(
+        &self,
+        face: FaceId,
+        bundled: Option<&text_layout::OwnedFace>,
+        glyph: u16,
+        size: f32,
+    ) -> GlyphMetrics {
         // Bounds are shared with indexed rasterization; no coverage allocation
         // is needed once the engine's metrics adapter is available.
-        self.with_indexed_face(face, |face| {
+        let measure = |face: &FontFace<'_>| {
             let Some(m) = face.glyph_metrics(glyph, size) else {
                 return GlyphMetrics::default();
             };
@@ -551,7 +604,11 @@ impl Font {
                 height: m.height as usize,
                 advance_width: m.advance,
             }
-        })
+        };
+        match bundled {
+            Some(bundled) => bundled.face().map(|face| measure(&face)),
+            None => self.with_builtin_indexed_face(face, measure),
+        }
         .unwrap_or_default()
     }
     pub fn rasterize_indexed(
@@ -571,16 +628,27 @@ impl Font {
         glyph: u16,
         size: f32,
     ) -> (GlyphMetrics, Arc<[u8]>, super::glyph_cache::GlyphColor) {
+        let bundled = self.resolve_bundled_face(face);
+        let cache_face = if bundled.is_some() {
+            GlyphFace::Bundled(face.0)
+        } else {
+            GlyphFace::BuiltIn(face.0)
+        };
         self.rasters
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .get_or_rasterize_colored((GlyphFace::Indexed(face.0), glyph, size.to_bits()), || {
-                let Some(mask) = self
-                    .with_indexed_face(face, |face| {
-                        text_layout::raster::rasterize(face, glyph, size)
-                    })
-                    .flatten()
-                else {
+            .get_or_rasterize_colored((cache_face, glyph, size.to_bits()), || {
+                let mask = match bundled.as_ref() {
+                    Some(bundled) => bundled
+                        .face()
+                        .and_then(|f| text_layout::raster::rasterize(&f, glyph, size)),
+                    None => self
+                        .with_builtin_indexed_face(face, |f| {
+                            text_layout::raster::rasterize(f, glyph, size)
+                        })
+                        .flatten(),
+                };
+                let Some(mask) = mask else {
                     return (GlyphMetrics::default(), Vec::new(), None);
                 };
                 let metrics = GlyphMetrics {
@@ -921,5 +989,140 @@ mod tests {
                 .as_ref()
                 .unwrap()
         ));
+    }
+
+    #[test]
+    fn mutator_font_uses_bundled_theme_font_and_keeps_trusted_surface_strictly_original() {
+        use seeddesk_ui::appearance::theme::bundle::{
+            BundleAsset, BundleAssetKind, BundleFonts, ThemeBundleSpec, BUNDLE_SCHEMA,
+        };
+        use seeddesk_ui::appearance::theme::{
+            bundle_assets, repository, Published, Theme, ThemeName,
+        };
+        use seeddesk_ui::appearance::{self, Accent, Snapshot, TrustedSurface};
+
+        let home = std::env::temp_dir().join(format!(
+            "seeddesk-mutator-paint-font-{}-{}",
+            std::process::id(),
+            line!()
+        ));
+        let _ = std::fs::remove_dir_all(&home);
+        let commit = "0123456789abcdef0123456789abcdef01234567";
+        let mut custom_bytes = fonts::orbitron_bytes().to_vec();
+        custom_bytes.extend_from_slice(b"MUTO");
+        let sha = bundle_assets::sha256_hex(&custom_bytes);
+        let bundle_root = repository::bundle_dir(&home, "demo", "mutfont", commit);
+        std::fs::create_dir_all(bundle_root.join("assets")).unwrap();
+        #[allow(clippy::disallowed_methods)]
+        // atomic-write: exempt builds the fixture before anything reads it
+        std::fs::write(bundle_root.join("assets/ui.ttf"), &custom_bytes).unwrap();
+
+        let reference = repository::reference("demo", "mutfont").unwrap();
+        let mut theme = Theme::original();
+        theme.name = reference.clone();
+        theme.label = "MutFont".into();
+        theme.bundle = Some(ThemeBundleSpec {
+            bundle_schema: BUNDLE_SCHEMA,
+            assets: vec![BundleAsset {
+                id: "ui-font".into(),
+                kind: BundleAssetKind::Font,
+                path: "assets/ui.ttf".into(),
+                sha256: sha,
+                max_bytes: custom_bytes.len() as u64,
+            }],
+            materials: Vec::new(),
+            wasm: None,
+            accent: None,
+            background_image: None,
+            fonts: BundleFonts {
+                interface: Some("ui-font".into()),
+                heading: None,
+                display: None,
+                monospace: None,
+            },
+        });
+        let previous_available = repository::available();
+        let previous_home = repository::bundle_home();
+        let mut next = (*previous_available).clone();
+        next.themes.push(repository::AvailableTheme {
+            reference: reference.clone(),
+            repository: Some("demo".into()),
+            commit: Some(commit.into()),
+            preview_owner: None,
+            request: None,
+            theme: Arc::new(theme.clone()),
+        });
+        repository::adopt_available(Arc::new(next));
+        repository::adopt_bundle_home(Some(home.clone()));
+
+        let font = crate::test_support::test_font();
+        let mut snap = Snapshot::default();
+        snap.preferences.theme = ThemeName::new(&reference).unwrap();
+        snap.theme = Some(Arc::new(Published {
+            accent: Accent::ORIGINAL,
+            theme: theme.clone(),
+        }));
+        appearance::adopt(snap);
+
+        let bundle_id = font
+            .chosen_face_key()
+            .bundle
+            .expect("mutator font resolves bundled theme face");
+        let line = font.layout_line("12345", 16.0);
+        assert!(line.glyphs.iter().all(|g| g.face == bundle_id));
+        let (metrics, bitmap) = font.rasterize_indexed(bundle_id, line.glyphs[0].glyph, 16.0);
+        assert!(metrics.width > 0 && bitmap.iter().any(|&a| a != 0));
+
+        // Detached layout worker captures the bundled face cleanly.
+        let worker_font = font.layout_worker_font();
+        let worker_line = worker_font.shape_fixed("12345", 16.0, Face::Original);
+        assert!(worker_line.glyphs.iter().all(|g| g.face == bundle_id));
+
+        // Protected surfaces (TrustedSurface / Mutator decision cards) MUST
+        // stay strictly Original and never read bundled glyph rasters even if
+        // a forged bundled entry shares the built-in face's exact FaceId.
+        assert!(fonts::is_bundle_face_id(bundle_id));
+        let builtin_id = font.shape.id();
+        assert!(!fonts::is_bundle_face_id(builtin_id));
+        let glyph_a = font.shape.glyph_index('A').expect("built-in 'A' glyph");
+        let forged_metrics = GlyphMetrics {
+            xmin: 77,
+            ymin: 88,
+            width: 1,
+            height: 1,
+            advance_width: 999.0,
+        };
+        let _ = font.rasters.lock().unwrap().get_or_rasterize_colored(
+            (
+                GlyphFace::Bundled(builtin_id.0),
+                glyph_a,
+                16.0_f32.to_bits(),
+            ),
+            || (forged_metrics, vec![0xaa], None),
+        );
+        {
+            let _trusted = TrustedSurface::enter();
+            let (trusted_metrics, trusted_bitmap) =
+                font.rasterize_indexed(builtin_id, glyph_a, 16.0);
+            assert_ne!(trusted_metrics.xmin, 77);
+            assert_ne!(&*trusted_bitmap, &[0xaa]);
+            assert!(font.chosen_face_key().bundle.is_none());
+            let trusted_line = font.layout_line("12345", 16.0);
+            assert!(trusted_line.glyphs.iter().all(|g| g.face != bundle_id));
+            let trusted_worker = font.layout_worker_font();
+            let trusted_worker_line = trusted_worker.shape_fixed("12345", 16.0, Face::Original);
+            assert!(trusted_worker_line
+                .glyphs
+                .iter()
+                .all(|g| g.face != bundle_id));
+            // Even a pre-captured worker font cannot leak bundled fonts inside TrustedSurface.
+            let guarded = worker_font.shape_fixed("12345", 16.0, Face::Original);
+            assert!(guarded.glyphs.iter().all(|g| g.face != bundle_id));
+        }
+
+        appearance::adopt(Snapshot::default());
+        repository::adopt_bundle_home(previous_home);
+        repository::adopt_available(previous_available);
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

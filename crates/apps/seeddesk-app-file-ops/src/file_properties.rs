@@ -1,12 +1,17 @@
-//! Read-only file facts with lifetime-scoped async requests; names and links retain raw bytes, and
-//! links are never read or executed.
-//! Directory size is the entry's own metadata size; recursive totals belong to the sizes worker.
+//! What a file, a link, a folder or several of them are, read without opening their contents. Names
+//! and links keep their raw bytes, and nothing a link leads to is read or run.
+//! Everything here can wait on a disk that does not answer, so it runs on a worker and stops when
+//! the dialog that asked is gone.
 
+use crate::deletion::Paths;
+use seeddesk_app_file_listing::size_memory::SizeMemory;
+use seeddesk_app_file_listing::sizes;
 use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -50,10 +55,21 @@ pub struct Properties {
     pub path: PathBuf,
     pub name: OsString,
     pub metadata: Result<Metadata, String>,
-    /// The exact target as stored in a symlink, possibly relative or non-UTF8.
-    pub link_target: Option<Result<PathBuf, String>>,
-    /// Facts about the target, or its failure (including a dangling link).
-    pub target_metadata: Option<Result<Metadata, String>>,
+    /// The account and group names this machine's own lists give the numbers.
+    pub owner: Option<String>,
+    pub group: Option<String>,
+    /// What a link says and leads to.
+    pub link: Option<Link>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Link {
+    /// The exact target as stored, possibly relative or no UTF-8.
+    pub target: Result<PathBuf, String>,
+    /// Where that entry itself stands, for a window to go there.
+    pub place: Option<PathBuf>,
+    /// Facts about the target, or why there are none, as for a dangling link.
+    pub metadata: Result<Metadata, String>,
 }
 
 fn facts(data: fs::Metadata) -> Metadata {
@@ -100,274 +116,326 @@ fn facts(data: fs::Metadata) -> Metadata {
     }
 }
 
-/// Read one entry without opening its contents. Call on a worker, not an input
-/// dispatch: even metadata may wait on a remote or failing filesystem.
+/// The name `id` has in an account list such as `/etc/passwd`: `name:x:id:…`.
+fn listed_name(list: &str, id: u32) -> Option<String> {
+    list.lines().find_map(|line| {
+        let mut columns = line.split(':');
+        let name = columns.next()?;
+        (columns.nth(1)?.parse() == Ok(id) && !name.is_empty()).then(|| name.to_owned())
+    })
+}
+
+fn account_name(list: &str, id: u32) -> Option<String> {
+    listed_name(&fs::read_to_string(list).ok()?, id)
+}
+
+/// Read one entry without opening its contents.
 pub fn read(path: &Path) -> Properties {
     let metadata = fs::symlink_metadata(path)
         .map(facts)
         .map_err(|e| e.to_string());
-    let link = metadata
-        .as_ref()
-        .is_ok_and(|data| data.kind == Kind::Symlink);
+    let known = metadata.as_ref().ok();
+    let link = known
+        .is_some_and(|data| data.kind == Kind::Symlink)
+        .then(|| {
+            let target = fs::read_link(path).map_err(|e| e.to_string());
+            Link {
+                place: target
+                    .as_ref()
+                    .ok()
+                    .and_then(|target| place_of(&path.parent()?.join(target))),
+                target,
+                metadata: fs::metadata(path).map(facts).map_err(|e| e.to_string()),
+            }
+        });
     Properties {
         path: path.to_path_buf(),
         name: path.file_name().unwrap_or(path.as_os_str()).to_os_string(),
+        owner: known.and_then(|data| account_name("/etc/passwd", data.uid)),
+        group: known.and_then(|data| account_name("/etc/group", data.gid)),
         metadata,
-        link_target: link.then(|| fs::read_link(path).map_err(|e| e.to_string())),
-        target_metadata: link.then(|| fs::metadata(path).map(facts).map_err(|e| e.to_string())),
+        link,
     }
 }
 
+/// `path` without links or `..` on the way to its last name, which is kept as it is.
+fn place_of(path: &Path) -> Option<PathBuf> {
+    match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) => Some(fs::canonicalize(parent).ok()?.join(name)),
+        _ => fs::canonicalize(path).ok(),
+    }
+}
+
+/// What several entries are together, without what the folders among them hold.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Several {
+    pub files: usize,
+    pub folders: usize,
+    pub others: usize,
+    pub unreadable: usize,
+    /// The folder every one of them stands in, when that is one.
+    pub parent: Option<PathBuf>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Subject {
+    One(Box<Properties>),
+    Several(Several),
+}
+
+/// How much is in a folder, or in everything several entries are.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Total {
+    pub bytes: u64,
+    /// Files and folders counted.
+    pub items: u64,
+    pub done: bool,
+    /// Whether all of it could be read. A floor when not.
+    pub complete: bool,
+    /// Whether part of it is what an earlier count found.
+    pub remembered: bool,
+}
+
+/// What a running inspection has to say, under the identity it was asked with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Found {
+    Read { inspection: u64, subject: Subject },
+    Counted { inspection: u64, total: Total },
+}
+
+/// Held by the dialog that asked. Dropping it ends the inspection at its next entry.
+#[derive(Debug)]
+pub struct Interest(Arc<AtomicU64>);
+impl Drop for Interest {
+    fn drop(&mut self) {
+        self.0.store(0, Ordering::Relaxed);
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Inspect {
+    pub inspection: u64,
+    paths: Paths,
+    /// Whether what folders hold is added up as well.
+    count: bool,
+    /// The running inspection's identity; another value ends it.
+    current: Arc<AtomicU64>,
+}
+impl PartialEq for Inspect {
+    fn eq(&self, other: &Self) -> bool {
+        self.inspection == other.inspection
+    }
+}
+impl Eq for Inspect {}
+
+impl Inspect {
+    pub fn new(inspection: u64, paths: Paths, count: bool) -> (Interest, Self) {
+        assert_ne!(inspection, 0, "an inspection that can be told from none");
+        let current = Arc::new(AtomicU64::new(inspection));
+        (
+            Interest(Arc::clone(&current)),
+            Self {
+                inspection,
+                paths,
+                count,
+                current,
+            },
+        )
+    }
+
+    pub fn paths(&self) -> &[PathBuf] {
+        self.paths.as_slice()
+    }
+
+    /// The answer when no worker could be started for it.
+    pub fn unstarted(&self, reason: &str) -> Found {
+        let subject = match self.paths() {
+            [path] => Subject::One(Box::new(Properties {
+                path: path.clone(),
+                name: path.file_name().unwrap_or(path.as_os_str()).to_os_string(),
+                metadata: Err(reason.to_owned()),
+                owner: None,
+                group: None,
+                link: None,
+            })),
+            paths => Subject::Several(Several {
+                unreadable: paths.len(),
+                ..Several::default()
+            }),
+        };
+        Found::Read {
+            inspection: self.inspection,
+            subject,
+        }
+    }
+
+    pub fn run(self, send: &dyn Fn(Found) -> bool) {
+        // A test neither reads nor teaches what this account's folders hold.
+        #[cfg(any(test, feature = "test-support"))]
+        self.run_with(send, &nothing_remembered());
+        #[cfg(not(any(test, feature = "test-support")))]
+        self.run_with(send, SizeMemory::global());
+    }
+
+    fn run_with(self, send: &dyn Fn(Found) -> bool, memory: &SizeMemory) {
+        let inspection = self.inspection;
+        let wanted = || self.current.load(Ordering::Relaxed) == inspection;
+        let mut folders = Vec::new();
+        let mut total = Total {
+            complete: true,
+            ..Total::default()
+        };
+        let subject = if let [path] = self.paths() {
+            let read = read(path);
+            if read
+                .metadata
+                .as_ref()
+                .is_ok_and(|data| data.kind == Kind::Directory)
+            {
+                folders.push(path.clone());
+            }
+            Subject::One(Box::new(read))
+        } else {
+            let mut several = Several {
+                parent: self
+                    .paths()
+                    .first()
+                    .and_then(|path| path.parent())
+                    .map(Path::to_owned),
+                ..Several::default()
+            };
+            for path in self.paths() {
+                if !wanted() {
+                    return;
+                }
+                if path.parent() != several.parent.as_deref() {
+                    several.parent = None;
+                }
+                let Ok(data) = fs::symlink_metadata(path) else {
+                    several.unreadable += 1;
+                    total.complete = false;
+                    continue;
+                };
+                total.items += 1;
+                if data.is_dir() {
+                    several.folders += 1;
+                    folders.push(path.clone());
+                } else {
+                    if data.is_file() {
+                        several.files += 1;
+                    } else {
+                        several.others += 1;
+                    }
+                    total.bytes = total.bytes.saturating_add(data.len());
+                }
+            }
+            Subject::Several(several)
+        };
+        let counted = self.count && (self.paths().len() != 1 || !folders.is_empty());
+        if !wanted()
+            || !send(Found::Read {
+                inspection,
+                subject,
+            })
+            || !counted
+        {
+            return;
+        }
+        let say = |total| send(Found::Counted { inspection, total });
+        // What earlier counts found stands in for every folder until this one is through it.
+        let mut before = memory.recall(&folders);
+        if before.iter().any(Option::is_some) && !say(ahead(total, &before)) {
+            return;
+        }
+        for (index, folder) in folders.iter().enumerate() {
+            let known = before[index].take();
+            let rest = &before[index + 1..];
+            let measured = sizes::measure_remembering(
+                folder,
+                inspection,
+                &self.current,
+                &mut |now| {
+                    // A count still below what is known would only shrink the number and let it
+                    // grow back.
+                    if known.as_ref().is_some_and(|known| known.bytes > now.bytes) {
+                        return wanted();
+                    }
+                    say(ahead(
+                        Total {
+                            bytes: total.bytes.saturating_add(now.bytes),
+                            items: total.items.saturating_add(now.items),
+                            ..total
+                        },
+                        rest,
+                    ))
+                },
+                memory,
+            );
+            match measured {
+                Some(now) => {
+                    total.bytes = total.bytes.saturating_add(now.bytes);
+                    total.items = total.items.saturating_add(now.items);
+                    total.complete &= now.complete;
+                }
+                None if !wanted() => return,
+                // Gone since it was looked at, or unreadable as a whole.
+                None => total.complete = false,
+            }
+        }
+        total.done = true;
+        say(total);
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn nothing_remembered() -> SizeMemory {
+    use seeddesk_app_file_listing::size_memory::Places;
+    SizeMemory::new(
+        Places {
+            home: None,
+            cache: None,
+            uid: 0,
+        },
+        Box::new(|| None),
+        Box::new(|_| None),
+        Box::new(|_| None),
+        || 0,
+    )
+}
+
+/// `total` and what is remembered of the folders still to be counted.
+fn ahead(
+    total: Total,
+    rest: &[Option<seeddesk_app_file_listing::size_memory::Remembered>],
+) -> Total {
+    rest.iter().flatten().fold(total, |total, known| Total {
+        bytes: total.bytes.saturating_add(known.bytes),
+        items: total.items.saturating_add(known.items),
+        remembered: true,
+        ..total
+    })
+}
+
+/// Another program's request to show the properties of some files.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Request {
-    /// An application-owned dialog lifetime, unique even when the same path
-    /// is requested again. Closing the dialog cancels exactly this identity.
+    /// The asking program's request, unique even when it names the same files again. Cancelling
+    /// and closing name exactly this one.
     pub lifetime: u64,
     pub paths: Vec<PathBuf>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Completion {
-    pub lifetime: u64,
-    pub entries: Vec<Properties>,
-}
-
-/// The later GUI owns this controller and draws only `completion()`. A late
-/// reply for a closed or replaced dialog can never populate its replacement.
-#[derive(Default)]
-pub struct Controller {
-    request: Option<Request>,
-    completion: Option<Completion>,
-}
-
-impl Controller {
-    pub fn begin(&mut self, request: Request) -> Result<(), String> {
-        if request.lifetime == 0
-            || request.paths.is_empty()
-            || request.paths.len() > seeddesk_ui::file_manager::MAX_PATHS
-            || request
-                .paths
-                .iter()
-                .any(|p| !seeddesk_ui::file_manager::valid_path(p.as_os_str().as_encoded_bytes()))
-        {
-            return Err("The properties request does not name valid local files.".into());
-        }
-        self.request = Some(request);
-        self.completion = None;
-        Ok(())
+impl Request {
+    pub fn valid(&self) -> bool {
+        self.lifetime != 0
+            && !self.paths.is_empty()
+            && self.paths.len() <= seeddesk_ui::file_manager::MAX_PATHS
+            && self.paths.iter().all(|path| {
+                seeddesk_ui::file_manager::valid_path(path.as_os_str().as_encoded_bytes())
+            })
     }
-
-    pub fn cancel(&mut self, lifetime: u64) {
-        if self
-            .request
-            .as_ref()
-            .is_some_and(|r| r.lifetime == lifetime)
-        {
-            self.request = None;
-            self.completion = None;
-        }
-    }
-
-    pub fn apply(&mut self, completion: Completion) -> bool {
-        let Some(request) = &self.request else {
-            return false;
-        };
-        if request.lifetime != completion.lifetime
-            || request.paths.len() != completion.entries.len()
-            || !request
-                .paths
-                .iter()
-                .zip(&completion.entries)
-                .all(|(p, e)| *p == e.path)
-        {
-            return false;
-        }
-        self.completion = Some(completion);
-        true
-    }
-
-    pub fn completion(&self) -> Option<&Completion> {
-        self.completion.as_ref()
-    }
-}
-
-#[derive(Default)]
-struct Waiting {
-    latest: Option<Request>,
-    active: Option<u64>,
-    closed: bool,
-    completion: Option<Completion>,
-}
-
-/// One metadata thread with one queued request (newer requests replace queued work) and one active
-/// read; cancellation fences replies before and after each read.
-/// An OS metadata syscall already in progress is uninterruptible and never blocks the cancelling
-/// caller.
-pub struct Worker {
-    shared: Arc<(Mutex<Waiting>, Condvar)>,
-}
-
-impl Worker {
-    pub fn spawn(wake: impl Fn() + Send + 'static) -> std::io::Result<Self> {
-        let shared = Arc::new((Mutex::new(Waiting::default()), Condvar::new()));
-        let worker = shared.clone();
-        std::thread::Builder::new()
-            .name("file-properties".into())
-            .spawn(move || loop {
-                let request = {
-                    let (mutex, ready) = &*worker;
-                    let mut state = mutex.lock().unwrap_or_else(|e| e.into_inner());
-                    while state.latest.is_none() && !state.closed {
-                        state = ready.wait(state).unwrap_or_else(|e| e.into_inner());
-                    }
-                    if state.closed {
-                        return;
-                    }
-                    state.latest.take().expect("a pending request")
-                };
-                let current = || {
-                    let state = worker.0.lock().unwrap_or_else(|e| e.into_inner());
-                    !state.closed && state.active == Some(request.lifetime)
-                };
-                if let Some(completion) = collect(&request, current, read) {
-                    let mut state = worker.0.lock().unwrap_or_else(|e| e.into_inner());
-                    if !state.closed && state.active == Some(completion.lifetime) {
-                        state.completion = Some(completion);
-                        drop(state);
-                        wake();
-                    }
-                }
-            })?;
-        Ok(Self { shared })
-    }
-
-    pub fn submit(&self, request: Request) {
-        let mut state = self.shared.0.lock().unwrap_or_else(|e| e.into_inner());
-        if state.closed {
-            return;
-        }
-        state.active = Some(request.lifetime);
-        state.latest = Some(request);
-        state.completion = None;
-        self.shared.1.notify_one();
-    }
-
-    pub fn cancel(&self, lifetime: u64) {
-        let mut state = self.shared.0.lock().unwrap_or_else(|e| e.into_inner());
-        if state.active == Some(lifetime) {
-            state.active = None;
-            state.latest = None;
-            state.completion = None;
-        }
-    }
-
-    pub fn poll(&self) -> Option<Completion> {
-        self.shared
-            .0
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .completion
-            .take()
-    }
-}
-
-impl Drop for Worker {
-    fn drop(&mut self) {
-        let mut state = self.shared.0.lock().unwrap_or_else(|e| e.into_inner());
-        state.closed = true;
-        state.active = None;
-        state.latest = None;
-        self.shared.1.notify_one();
-    }
-}
-
-fn collect(
-    request: &Request,
-    current: impl Fn() -> bool,
-    mut reader: impl FnMut(&Path) -> Properties,
-) -> Option<Completion> {
-    let mut entries = Vec::with_capacity(request.paths.len());
-    for path in &request.paths {
-        if !current() {
-            return None;
-        }
-        entries.push(reader(path));
-        if !current() {
-            return None;
-        }
-    }
-    Some(Completion {
-        lifetime: request.lifetime,
-        entries,
-    })
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::os::unix::ffi::OsStringExt;
-
-    #[test]
-    fn properties_keep_byte_names_links_and_failures_without_reading_contents() {
-        let scratch = crate::test_support::Directory::new("properties-bytes");
-        let name = OsString::from_vec(b"name-\xff".to_vec());
-        let path = scratch.path.join(&name);
-        seeddesk_atomic_file::write(&path, b"hello").unwrap();
-        let data = read(&path);
-        assert_eq!(data.name, name);
-        assert_eq!(data.metadata.unwrap().bytes, 5);
-        let link = scratch.path.join("link");
-        std::os::unix::fs::symlink(&name, &link).unwrap();
-        let data = read(&link);
-        assert_eq!(data.metadata.unwrap().kind, Kind::Symlink);
-        assert_eq!(data.link_target.unwrap().unwrap(), PathBuf::from(name));
-        assert_eq!(data.target_metadata.unwrap().unwrap().bytes, 5);
-        fs::remove_file(path).unwrap();
-        assert!(read(&link).target_metadata.unwrap().is_err());
-        assert!(read(&scratch.path.join("missing")).metadata.is_err());
-    }
-
-    #[test]
-    fn replaced_closed_and_misordered_properties_never_populate_a_dialog() {
-        let mut state = Controller::default();
-        let one = Request {
-            lifetime: 1,
-            paths: vec!["/one".into()],
-        };
-        let two = Request {
-            lifetime: 2,
-            paths: vec!["/two".into()],
-        };
-        state.begin(one.clone()).unwrap();
-        let old = collect(&one, || true, read).unwrap();
-        state.begin(two.clone()).unwrap();
-        assert!(!state.apply(old));
-        let new = collect(&two, || true, read).unwrap();
-        assert!(state.apply(new.clone()));
-        state.cancel(1);
-        assert!(state.completion().is_some());
-        state.cancel(2);
-        assert!(!state.apply(new));
-    }
-
-    #[test]
-    fn cancelled_metadata_work_stops_before_the_next_path_and_after_a_read() {
-        let request = Request {
-            lifetime: 1,
-            paths: vec!["/one".into(), "/two".into()],
-        };
-        let active = std::cell::Cell::new(true);
-        let mut reads = 0;
-        assert!(collect(
-            &request,
-            || active.get(),
-            |path| {
-                reads += 1;
-                active.set(false);
-                read(path)
-            }
-        )
-        .is_none());
-        assert_eq!(reads, 1);
-    }
-}
+#[path = "file_properties_tests.rs"]
+mod tests;

@@ -18,6 +18,8 @@ pub(super) const FLEET_REPLY_RESERVE: std::time::Duration = std::time::Duration:
 const FLEET_ROWS_BYTES: usize = 64 * 1024;
 pub(super) const MAX_FLEET_ROW_BYTES: usize = 4096;
 const MAX_OPEN_QUESTIONS: usize = 8;
+/// Enough of a report to recognise it; the delivered report carries the rest.
+const MAX_ROW_SUMMARY_BYTES: usize = 240;
 
 /// The same snapshot and provider-account lists the merge manager uses. No
 /// provider is polled by this read, and stale/failing readings remain unknown.
@@ -244,7 +246,9 @@ fn fleet_row_with_git(
         .as_ref()
         .is_some_and(|s| s.background_tasks_overdue && s.live_subordinate_agents == 0);
     let mut row = json!({
-        "identity": child, "model": header.as_ref().map(|h| PickerChoice::of_agent(h.agent).diagnostic_name()),
+        "identity": child,
+        "title": store.read_chat_name(child),
+        "model": header.as_ref().map(|h| PickerChoice::of_agent(h.agent).diagnostic_name()),
         "state": state, "taken_over_unix_ms": taken_over, "parked_on": parked_on,
         "last_turn_error": last_turn_error,
         "branch_tip": tip, "ahead": distance.map(|d| d.0), "behind": distance.map(|d| d.1),
@@ -255,6 +259,7 @@ fn fleet_row_with_git(
             "last_verdict": last_verdict},
         "latest_report": report.as_ref().map(|report| json!({"mode": report.mode,
             "interim": report.interim,
+            "summary": bounded(&report.summary, MAX_ROW_SUMMARY_BYTES),
             "status": if report.is_findings_only() { "review_completed" } else { "implementation_reported" },
             "merge_offered": !report.is_findings_only(), "reviewed_revision": report.reviewed_revision,
             "commit": report.commit,
@@ -283,6 +288,12 @@ fn fleet_row_with_git(
     if too_large(&row) {
         row["truncation_note"] =
             json!("Question, wait, gate, plan or report details omitted to keep this row bounded.");
+        // The delivered report still carries its summary, so it goes before any fact read here.
+        if row["latest_report"].is_object() {
+            row["latest_report"]["summary"] = Value::Null;
+        }
+    }
+    if too_large(&row) {
         row["open_questions"] = json!([]);
         row["open_questions_omitted"] = json!(question_count);
         row["parked_on"] =
@@ -306,6 +317,11 @@ fn fleet_row_with_git(
         }
         if too_large(&row) && row["latest_report"].is_object() {
             row["latest_report"]["evidence_manifest"] = Value::Null;
+        }
+        if too_large(&row) {
+            if let Some(title) = row["title"].as_str().map(|title| bounded(title, 48)) {
+                row["title"] = json!(title);
+            }
         }
     }
     row
@@ -407,7 +423,7 @@ fn fleet_reply(
     )
 }
 fn unknown_fleet_row(identity: &str) -> Value {
-    json!({"identity":identity,"model":null,"state":"unknown","taken_over_unix_ms":null,
+    json!({"identity":identity,"title":null,"model":null,"state":"unknown","taken_over_unix_ms":null,
         "parked_on":null,"last_turn_error":null,"branch_tip":null,"ahead":null,"behind":null,
         "git_unknown_reason":"This row was not completed within the fleet observation budget.",
         "gate":{"mode":null,"running":null,"accepted_commit":null,"accepted_commit_source":null,"last_verdict":"unknown"},
@@ -942,5 +958,76 @@ mod tests {
         );
         assert!(serde_json::to_vec(&tight).unwrap().len() <= 1024, "{tight}");
         assert!(tight["truncation_note"].is_string());
+    }
+
+    #[test]
+    fn fleet_row_names_the_child_and_drops_its_report_summary_first() {
+        let rig = HostTestRig::single(6250);
+        let store = rig.store.clone();
+        let child = rig.identity.clone();
+        store
+            .write_child_setting(
+                &child,
+                &ChildSetting::new(
+                    "1111111111111111111111111111111a",
+                    ChildGateMode::Mandatory,
+                    true,
+                ),
+            )
+            .unwrap();
+        let row = |bytes: usize| {
+            fleet_row_with_git(&store, None, &child, false, bytes, None, &mut |arguments| {
+                crate::checkout_git_stdout(rig.worktree(), arguments, "observe a child's branch")
+            })
+        };
+        assert_eq!(unknown_fleet_row(&child)["title"], Value::Null);
+        assert_eq!(row(MAX_FLEET_ROW_BYTES)["title"], Value::Null);
+        assert_eq!(row(MAX_FLEET_ROW_BYTES)["latest_report"], Value::Null);
+
+        store.write_chat_name(&child, "Parser für Zeiten").unwrap();
+        let mut report = ChildReport {
+            evidence_manifest: None,
+            mode: crate::ChildReportMode::Implementation,
+            interim: false,
+            reviewed_revision: None,
+            commit: Some("b".repeat(40)),
+            repositories: Vec::new(),
+            summary: "The parser is done.".to_owned(),
+            verified: String::new(),
+            open_risks: String::new(),
+            accepted: false,
+            reported_unix_ms: 7,
+        };
+        store.write_child_report(&child, &report).unwrap();
+        let short = row(MAX_FLEET_ROW_BYTES);
+        assert_eq!(short["title"], "Parser für Zeiten");
+        assert_eq!(short["latest_report"]["summary"], "The parser is done.");
+
+        // The cut falls inside a two-byte letter and moves to the boundary before it.
+        report.summary = format!("x{}", "ü".repeat(500));
+        store.write_child_report(&child, &report).unwrap();
+        let long = row(MAX_FLEET_ROW_BYTES);
+        assert_eq!(
+            long["latest_report"]["summary"],
+            format!("x{}…", "ü".repeat((MAX_ROW_SUMMARY_BYTES - 1) / 2))
+        );
+        assert!(long.get("truncation_note").is_none());
+
+        // One byte too little costs the summary and nothing else.
+        let size = serde_json::to_vec(&long).unwrap().len();
+        let tight = row(size - 1);
+        assert!(serde_json::to_vec(&tight).unwrap().len() < size, "{tight}");
+        assert!(tight["truncation_note"].is_string());
+        assert_eq!(tight["title"], "Parser für Zeiten");
+        assert_eq!(tight["latest_report"]["summary"], Value::Null);
+        assert_eq!(tight["latest_report"]["commit"], "b".repeat(40));
+        assert_eq!(tight["parked_on"], long["parked_on"]);
+
+        // The store bounds a name; a row with no room left cuts it further.
+        store.write_chat_name(&child, &"T".repeat(100)).unwrap();
+        assert_eq!(row(MAX_FLEET_ROW_BYTES)["title"], "T".repeat(100));
+        let smallest = row(1);
+        assert_eq!(smallest["identity"], child);
+        assert_eq!(smallest["title"], format!("{}…", "T".repeat(48)));
     }
 }

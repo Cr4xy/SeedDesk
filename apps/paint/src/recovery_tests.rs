@@ -40,7 +40,7 @@ fn canvas_resize_undo_and_escape_keep_lifted_and_pasted_pixels_floating() {
                 assert_eq!(floating.x, -5 - area.x);
                 assert_eq!(floating.y, -4 - area.y);
                 if escape {
-                    app.run_window_command(301);
+                    app.run_window_command(WindowCommand::Cancel.id());
                 } else {
                     app.undo_step();
                 }
@@ -108,14 +108,14 @@ fn recovery_keeps_floating_pixels_position_and_lift_origin_and_escape_behavior()
             });
             assert_eq!(recovered.image, expected_image);
             assert_eq!(recovered.floating, expected_piece);
-            recovered.run_window_command(301);
+            recovered.run_window_command(WindowCommand::Cancel.id());
             if resized {
                 assert!(recovered.floating.is_some());
                 assert_eq!(
                     (recovered.image.width(), recovered.image.height()),
                     (20, 16)
                 );
-                recovered.run_window_command(301);
+                recovered.run_window_command(WindowCommand::Cancel.id());
             }
             assert!(recovered.floating.is_none());
             assert_eq!(recovered.image.pixel(2, 3), RED);
@@ -224,4 +224,102 @@ fn a_recovery_copy_needing_more_memory_than_is_free_is_refused_plainly_both_ways
     let read = with_free(Some(GIB), || Copy::decode(&bytes)).unwrap();
     assert_eq!(read.image, copy.image);
     assert_eq!(read.shape.unwrap().bounds(), copy.shape.unwrap().bounds());
+}
+
+#[test]
+fn resizing_the_canvas_under_a_lifted_piece_keeps_one_copy_of_what_it_was_lifted_off() {
+    let mut app = floating_picture(true);
+    app.recanvas_to(Rect::new(-8, -6, 28, 22));
+    let copy = app.recovery_copy();
+    let origin = |floating: &Option<Floating>| {
+        let (origin, _) = floating.as_ref().unwrap().origin.as_ref().unwrap();
+        origin.storage_identity()
+    };
+    let before = copy.before.as_ref().expect("the canvas before the resize");
+    assert_eq!(origin(&copy.floating), origin(&before.floating));
+    let decoded = Copy::decode(&copy.encode().unwrap()).unwrap();
+    assert_eq!(
+        origin(&decoded.floating),
+        origin(&decoded.before.unwrap().floating)
+    );
+}
+
+#[test]
+fn carrying_a_piece_counts_as_a_change_when_it_begins_and_when_it_is_let_go_of() {
+    use crate::test_support::{at, moved};
+    for lifted in [false, true] {
+        let mut app = floating_picture(false);
+        app.choose_tool(Tool::Select);
+        let from = (3, 4);
+        if lifted {
+            app.floating = None;
+            app.selection = Some(Rect::new(2, 3, 4, 5));
+        } else {
+            app.floating.as_mut().unwrap().x = 2;
+            app.floating.as_mut().unwrap().y = 3;
+        }
+        let (x, y) = at(&app, from.0, from.1);
+        app.pointer_moved(x, y);
+        app.pointer_pressed(x, y, false);
+        let held = app.document.revision();
+        moved(&mut app, from.0, from.1);
+        assert_eq!(app.document.revision(), held, "held, and not yet carried");
+        moved(&mut app, 5, 6);
+        let begun = app.document.revision();
+        assert_ne!(begun, held);
+        for step in 6..12 {
+            moved(&mut app, step, step);
+        }
+        assert_eq!(app.document.revision(), begun, "the steps between are one");
+        let (x, y) = at(&app, 12, 10);
+        app.pointer_moved(x, y);
+        app.pointer_released(x, y, 0);
+        assert_ne!(app.document.revision(), begun);
+        let piece = app.floating.as_ref().unwrap();
+        assert_eq!((piece.x, piece.y), (11, 9));
+        let kept = app.recovery_copy().floating.unwrap();
+        assert_eq!((kept.x, kept.y), (11, 9));
+        // Held and let go of again where it is, nothing has changed.
+        let rest = app.document.revision();
+        app.pointer_pressed(x, y, false);
+        app.pointer_released(x, y, 0);
+        assert_eq!(app.document.revision(), rest);
+    }
+}
+
+#[test]
+fn a_copy_that_cannot_be_kept_wakes_a_window_that_waits_for_nothing() {
+    use seeddesk_app_storage::test_support::Directory;
+    let scratch = Directory::new("paint-recovery-wake");
+    let blocked = scratch.path.join("a-file");
+    seeddesk_atomic_file::write(&blocked, b"kept").unwrap();
+    let mut app = tests::app();
+    app.document = Flow::keeping(
+        document_kind(),
+        document::Recent::unkept(),
+        document::Autosave::in_directory(Some(blocked.join("unsaved"))),
+    );
+    let (rang, rings) = std::sync::mpsc::channel();
+    let wake: crate::work::Wake = Arc::new(move || {
+        let _ = rang.send(());
+    });
+    app.wake_with(&wake);
+    app.image.set(0, 0, RED);
+    app.touched();
+    let due = Instant::now() + std::time::Duration::from_secs(60);
+    app.set_clock(due);
+    app.tick(0);
+    assert_ne!(
+        app.wait(1),
+        Some(WORK_POLL),
+        "the window does not keep looking for the writer's answer"
+    );
+    rings.recv().expect("the writer rings once it could not");
+    app.tick(2);
+    assert!(app.status.is_trouble(), "{}", app.status.text());
+    app.run(Command::RetryRecovery);
+    assert!(!app.status.is_trouble());
+    rings.recv().expect("and again for the retry");
+    app.tick(3);
+    assert!(app.status.is_trouble(), "{}", app.status.text());
 }

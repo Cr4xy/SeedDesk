@@ -9,14 +9,18 @@ pub mod paint;
 #[cfg(test)]
 mod browser_inventory_tests;
 #[cfg(test)]
+mod filter_list_tests;
+#[cfg(test)]
 mod listing_tests;
 
 use std::path::{Path, PathBuf};
 
 use crate::app::App;
+use crate::combobox::Combobox;
 
 use crate::field::Field;
 use crate::files;
+use crate::frames::Damage;
 use crate::geom::Rect;
 use crate::keys::Key;
 use crate::listing_model::{Handle, PathFilter, Query};
@@ -74,10 +78,24 @@ pub enum Target {
     PlaceCopy,
     NameField,
     Filter(usize),
+    /// The closed list of filters, one of its open rows, and the rest of the
+    /// open list.
+    FilterBox,
+    FilterOption(usize),
+    FilterList,
     Confirm,
     Cancel,
     /// The dimmed window behind the panel, which dismisses it.
     Scrim,
+}
+
+/// Where Tab stops in the panel, in this order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TabStop {
+    Name,
+    Files,
+    Retry,
+    Filter,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -132,6 +150,12 @@ struct Inspecting {
     request: u64,
     path: PathBuf,
     choice: PathBuf,
+}
+
+/// What the window says while [`CheckingReplacements`] is asked, told apart from any other notice
+/// by which message it is and never by its words.
+fn checking_destinations() -> crate::regional::OwnedMessage {
+    crate::explorer_locale::owned("Checking destinations…", &[])
 }
 
 #[derive(Clone, Debug)]
@@ -226,6 +250,12 @@ pub struct Chooser {
     following_name: Option<FollowingName>,
     filters: Vec<files::Filter>,
     active_filter: usize,
+    filter_list: Combobox,
+    /// Whether Tab stands on the closed list of filters.
+    filter_focused: bool,
+    filter_wheel: crate::scroll_view::ScrollView,
+    /// Whether something the host added to the panel has the keys.
+    pub keys_elsewhere: bool,
     places: Vec<Place>,
     place_states: Vec<PlaceState>,
     place_retry: Option<String>,
@@ -307,7 +337,10 @@ impl Chooser {
         Self::around(browser, purpose, Worker::Window)
     }
 
-    fn around(browser: App, purpose: Purpose, worker: Worker) -> Self {
+    fn around(mut browser: App, purpose: Purpose, worker: Worker) -> Self {
+        browser.look_confirm = look_confirm(purpose, purpose.verb());
+        // Until it is told otherwise the question takes one answer.
+        browser.allow_marquee(false);
         let initial_listing = browser
             .listing_identity()
             .filter(|_| browser.directory != browser.home)
@@ -326,6 +359,10 @@ impl Chooser {
             following_name: None,
             filters: vec![files::Filter::everything()],
             active_filter: 0,
+            filter_list: Combobox::new(),
+            filter_focused: false,
+            filter_wheel: crate::scroll_view::ScrollView::new(),
+            keys_elsewhere: false,
             places: Vec::new(),
             place_states: Vec::new(),
             place_retry: None,
@@ -432,6 +469,7 @@ impl Chooser {
     pub fn check_replacements_when_choosing_folder(&mut self, names: Vec<std::ffi::OsString>) {
         self.replacement_names = Some(names);
         self.answers_several = false;
+        self.browser.allow_marquee(false);
         self.stop_checking_replacements();
     }
 
@@ -518,7 +556,7 @@ impl Chooser {
 
     fn stop_checking_replacements(&mut self) {
         if self.checking_replacements.take().is_some()
-            && self.browser.notice.text() == "Checking destinations…"
+            && self.browser.notice.descriptor() == Some(&checking_destinations())
         {
             self.browser.notice.clear();
         }
@@ -562,6 +600,7 @@ impl Chooser {
         self.answers_several = several
             && matches!(self.purpose, Purpose::Open | Purpose::Folder)
             && self.replacement_names.is_none();
+        self.browser.allow_marquee(self.answers_several);
     }
 
     #[must_use]
@@ -945,7 +984,12 @@ impl Chooser {
             }
         }
         let enabled = match target {
-            Target::Browser | Target::Place(_) | Target::Filter(_) | Target::Cancel => true,
+            Target::Browser
+            | Target::Place(_)
+            | Target::Filter(_)
+            | Target::FilterBox
+            | Target::FilterOption(_)
+            | Target::Cancel => true,
             Target::PlaceRetry => self.retry_enabled(),
             Target::PlaceCopy => {
                 self.place_state()
@@ -955,9 +999,11 @@ impl Chooser {
                         .enabled(&Target::PlaceCopy, self.browser.control_now())
             }
             Target::Confirm => self.confirm_enabled(),
-            Target::Item(_) | Target::PlaceScrollbar | Target::NameField | Target::Scrim => {
-                return None
-            }
+            Target::Item(_)
+            | Target::PlaceScrollbar
+            | Target::NameField
+            | Target::FilterList
+            | Target::Scrim => return None,
         };
         Some(self.press.state(&target, Some(&target), enabled))
     }
@@ -966,20 +1012,50 @@ impl Chooser {
     /// browser's sidebar divider; prefer this over `Chooser::hovered_button_state`.
     #[must_use]
     pub fn cursor(&self) -> seeddesk_app_ui::CursorShape {
-        self.browser.sidebar_split.cursor().unwrap_or_else(|| {
-            seeddesk_app_ui::CursorShape::for_button(self.hovered_button_state())
-        })
+        if let Some(divider) = self.browser.divider_cursor() {
+            return divider;
+        }
+        if self.hovered() == Some(Target::Browser)
+            && self.showing_place().is_none()
+            && self.browser.over_column_divider()
+        {
+            return seeddesk_app_ui::CursorShape::ColumnResize;
+        }
+        seeddesk_app_ui::CursorShape::for_button(self.hovered_button_state())
     }
 
     /// Updates the pointer position and returns `true` if hover state changed and a redraw is
     /// needed.
     pub fn pointer_moved(&mut self, at: Option<(i32, i32)>) -> bool {
+        self.move_pointer(at) != Damage::Nothing
+    }
+
+    /// [`Self::pointer_moved`], answering what of the panel looks different: a
+    /// pointer going from row to row of the browser repaints those two rows.
+    pub fn move_pointer(&mut self, at: Option<(i32, i32)>) -> Damage {
         if self.pointer == at {
-            return false;
+            return Damage::Nothing;
         }
-        let before = self.hovered();
+        let whole = |redraw: bool| {
+            if redraw {
+                Damage::Everything
+            } else {
+                Damage::Nothing
+            }
+        };
+        // The browser answers for what is lit in it, and behind the panel
+        // nothing ever is.
+        let lit = |panel: &Self| {
+            panel
+                .hovered()
+                .filter(|target| !matches!(target, Target::Browser | Target::Scrim))
+        };
+        let before = lit(self);
         self.pointer = at;
-        let mut moved = before != self.hovered();
+        let mut moved = whole(before != lit(self));
+        if let Some(Target::FilterOption(index)) = self.hovered() {
+            moved = moved.with(whole(self.filter_list.highlight(index, self.filters.len())));
+        }
         if self.showing_place().is_some() {
             if let Some((x, y)) = at {
                 if self.place_scroll.drag(
@@ -989,10 +1065,10 @@ impl Chooser {
                     self.laid_out.place_extent,
                 ) {
                     self.finish_place_scroll();
-                    moved = true;
+                    moved = Damage::Everything;
                 }
             } else {
-                moved |= self.place_scroll.release();
+                moved = moved.with(whole(self.place_scroll.release()));
             }
         }
         match (at, self.showing_place()) {
@@ -1000,35 +1076,42 @@ impl Chooser {
             // sidebar divider or a browser press is held, so row drags and held scrollbars/dividers
             // track until release.
             (Some((x, y)), None)
-                if self.laid_out.browser.holds(f64::from(x), f64::from(y))
+                if (self.laid_out.browser.holds(f64::from(x), f64::from(y))
+                    && !self.filter_list_holds(f64::from(x), f64::from(y)))
                     || self.browser.sidebar_split.is_held()
                     || self.press.armed() == Some(&Target::Browser) =>
             {
-                moved |= self.browser.pointer_moved(f64::from(x), f64::from(y));
+                moved = moved.with(self.browser.move_pointer(f64::from(x), f64::from(y)));
                 if self.question_stands() {
                     // Behind an in-panel question the divider is out of
                     // reach, so it is not lit as though it could be held.
-                    moved |= self.browser.sidebar_split.leave();
+                    moved = moved.with(whole(self.browser.sidebar_split.leave()));
                 }
             }
             _ => {
-                moved |= self.browser.sidebar_split.leave();
+                moved = moved.with(whole(self.browser.sidebar_split.leave()));
                 if self.browser.pointer.is_some() {
-                    moved |= self.browser.pointer_left();
+                    moved = moved.with(self.browser.leave_pointer());
                 }
             }
         }
-        moved | self.settle_place()
+        moved.with(whole(self.settle_place()))
     }
 
     pub fn pointer_left(&mut self) -> bool {
-        let moved = self.pointer_moved(None);
-        moved | self.browser.pointer_left()
+        self.leave_pointer() != Damage::Nothing
+    }
+
+    /// The pointer left the panel, answered like [`Self::move_pointer`].
+    pub fn leave_pointer(&mut self) -> Damage {
+        let panel = self.move_pointer(None);
+        panel.with(self.browser.leave_pointer())
     }
 
     pub fn call_it(&mut self, heading: impl Into<String>, verb: impl Into<String>) {
         self.heading = Some(heading.into());
         self.verb = Some(verb.into());
+        self.browser.look_confirm = look_confirm(self.purpose, self.verb());
     }
 
     #[must_use]
@@ -1236,6 +1319,7 @@ impl Chooser {
         }
         self.filters = filters;
         self.active_filter = 0;
+        self.close_filter_list();
         self.browser.show_only(self.filters[0].clone());
     }
 
@@ -1436,6 +1520,177 @@ impl Chooser {
         self.selected_item
     }
 
+    /// Whether typing goes into the name field just now.
+    #[must_use]
+    pub const fn name_has_keys(&self) -> bool {
+        self.naming && !self.keys_elsewhere && !self.filter_has_keys()
+    }
+
+    /// Whether the list of filters has the keys, open or closed.
+    #[must_use]
+    pub const fn filter_has_keys(&self) -> bool {
+        self.filter_focused || self.filter_list.is_open()
+    }
+
+    /// Whether the list of filters stands open, so that the next press
+    /// belongs to it wherever it falls.
+    #[must_use]
+    pub const fn filter_list_open(&self) -> bool {
+        self.laid_out.filter_options.is_some()
+    }
+
+    /// Whether a point lies on the open list of filters.
+    #[must_use]
+    pub fn filter_list_holds(&self, x: f64, y: f64) -> bool {
+        self.laid_out
+            .filter_options
+            .is_some_and(|list| list.frame.holds(x, y))
+    }
+
+    fn close_filter_list(&mut self) -> bool {
+        self.laid_out.filter_options = None;
+        self.filter_wheel.reset_wheel();
+        self.filter_list.close()
+    }
+
+    fn open_filter_list(&mut self) {
+        let count = self.filters.len();
+        // How far it scrolls to the chosen filter depends on how many rows it
+        // has room for, which is known once it stands somewhere.
+        self.filter_list.open(self.active_filter, count, count);
+        if let Some(list) = layout::filter_options(self, &self.laid_out) {
+            self.filter_list.open(self.active_filter, count, list.rows);
+        }
+        self.place_filter_list();
+    }
+
+    fn place_filter_list(&mut self) {
+        self.laid_out.filter_options = layout::filter_options(self, &self.laid_out);
+    }
+
+    /// A key for the list of filters, and whether it was one. Enter and
+    /// Escape belong to it only while it is open.
+    fn filter_key(
+        &mut self,
+        key: Key,
+        modifiers: seeddesk_ui::TextFieldModifiers,
+        typed: Option<&str>,
+    ) -> bool {
+        let (key, typed) = match key {
+            Key::Space => (Key::Character, Some(" ")),
+            key => (key, typed),
+        };
+        if let Some(list) = self.laid_out.filter_options {
+            if let Some(meant) = crate::combobox::key(key, typed) {
+                let response = self.filter_list.key(meant, list.count(), list.rows);
+                if let crate::combobox::Response::Chosen(index) = response {
+                    self.use_filter(index);
+                }
+                self.place_filter_list();
+                return true;
+            }
+            self.close_filter_list();
+        }
+        if !self.filter_focused || modifiers.control || modifiers.alt {
+            return false;
+        }
+        match key {
+            Key::Down | Key::Right => self.use_filter(self.active_filter + 1),
+            Key::Up | Key::Left => self.use_filter(self.active_filter.saturating_sub(1)),
+            Key::Character if typed == Some(" ") => self.open_filter_list(),
+            // Nothing typed here may reach the files or the name behind.
+            Key::Character
+            | Key::Backspace
+            | Key::Delete
+            | Key::Home
+            | Key::End
+            | Key::PageUp
+            | Key::PageDown => {}
+            _ => return false,
+        }
+        true
+    }
+
+    fn tab_stops(&self) -> Vec<TabStop> {
+        let mut stops = Vec::new();
+        if self.purpose.names_a_file() {
+            stops.push(TabStop::Name);
+        }
+        stops.push(TabStop::Files);
+        if self.place_state().is_some_and(|state| state.retry) {
+            stops.push(TabStop::Retry);
+        }
+        if !self.laid_out.filter_box.is_empty() {
+            stops.push(TabStop::Filter);
+        }
+        stops
+    }
+
+    fn tab_stop(&self) -> TabStop {
+        if self.filter_focused {
+            TabStop::Filter
+        } else if self.retry_focused {
+            TabStop::Retry
+        } else if self.naming {
+            TabStop::Name
+        } else {
+            TabStop::Files
+        }
+    }
+
+    fn stand_on(&mut self, stop: TabStop) {
+        self.filter_focused = stop == TabStop::Filter;
+        self.retry_focused = stop == TabStop::Retry;
+        match stop {
+            TabStop::Name => self.naming = true,
+            TabStop::Files => self.naming = false,
+            // Enter goes on meaning what it meant in the name or the files.
+            TabStop::Retry | TabStop::Filter => {}
+        }
+    }
+
+    /// Tab, or Shift+Tab: to the next place in the panel that takes keys.
+    /// False at the last one, for a host with more to walk to.
+    pub fn step_by_tab(&mut self, backwards: bool) -> bool {
+        self.close_filter_list();
+        let stops = self.tab_stops();
+        let at = stops
+            .iter()
+            .position(|stop| *stop == self.tab_stop())
+            .unwrap_or(0);
+        let next = if backwards {
+            at.checked_sub(1)
+        } else {
+            Some(at + 1)
+        };
+        match next.and_then(|next| stops.get(next)) {
+            Some(stop) => {
+                self.stand_on(*stop);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Tab, or Shift+Tab, comes into the panel from what stands beside it.
+    pub fn enter_by_tab(&mut self, backwards: bool) {
+        let stops = self.tab_stops();
+        if let Some(stop) = if backwards {
+            stops.last()
+        } else {
+            stops.first()
+        } {
+            self.stand_on(*stop);
+        }
+    }
+
+    /// The keys went to something the host added.
+    pub fn give_up_keys(&mut self) {
+        self.close_filter_list();
+        self.filter_focused = false;
+        self.retry_focused = false;
+    }
+
     /// Whether the name field has the keys rather than the browser.
     #[must_use]
     pub const fn naming(&self) -> bool {
@@ -1504,12 +1759,11 @@ impl Chooser {
         let previous = self.filters[self.active_filter].clone();
         self.active_filter = index;
         self.browser.show_only(self.filters[index].clone());
-        // Strip the previous filter's extension before applying the new one so switching filters
-        // does not produce double extensions like `holiday.png.mp4`.
         if self.purpose.names_a_file() && !self.name.is_empty() {
-            let stem = previous.without_its_ending(self.name.text()).to_owned();
-            let renamed = self.filters[index].ended_the_right_way(&stem);
-            self.name.set(renamed);
+            let renamed = self.filters[index].renamed_from(&previous, self.name.text());
+            if renamed != self.name.text() {
+                self.name.set(renamed);
+            }
         }
     }
 
@@ -2089,7 +2343,8 @@ impl Chooser {
     fn confirm_with_path(&mut self, opened: Option<PathBuf>) -> Outcome {
         self.retire_changed_inspection();
         if opened.is_some() && self.purpose.names_a_folder() {
-            self.browser.say("Choose a folder.");
+            self.browser
+                .say(crate::localization::text("Choose a folder."));
             return Outcome::Nothing;
         }
         if self.confirm_busy()
@@ -2204,9 +2459,10 @@ impl Chooser {
                         folder: path.clone(),
                         directory: self.browser.directory.clone(),
                     });
-                    self.browser
+                    let _ = self
+                        .browser
                         .notice
-                        .say(crate::status_line::Words::quiet("Checking destinations…"));
+                        .say_owned(checking_destinations(), crate::status_line::Tone::Quiet);
                     if self
                         .send_to_worker(crate::app::Request::InspectReplacements {
                             request,
@@ -2258,6 +2514,18 @@ impl Chooser {
             };
             self.place_states[index].stable.press(identity);
         }
+        let on_filters = matches!(
+            hovered,
+            Some(Target::FilterBox | Target::FilterOption(_) | Target::FilterList)
+        );
+        if !on_filters {
+            self.filter_focused = false;
+            if self.close_filter_list() {
+                // It only puts the list away: nothing behind it is pressed.
+                self.press.cancel();
+                return true;
+            }
+        }
         if hovered == Some(Target::PlaceScrollbar) {
             if let Some((x, y)) = self.pointer {
                 self.place_scroll.press(
@@ -2276,7 +2544,13 @@ impl Chooser {
         let mut changed = self.press.press(hovered);
         if hovered == Some(Target::Browser) && self.showing_place().is_none() {
             self.naming = false;
-            self.browser.press_with_modifiers(modifiers);
+            let taken = self.browser.press_with_modifiers(modifiers);
+            if !taken && self.browser.dialog.is_some() {
+                // Words of a question nothing can be pressed on: the press is
+                // left for selecting them.
+                self.press.cancel();
+                return false;
+            }
         } else {
             // A press anywhere but on the divider beside the browser's
             // sidebar gives back the keys it may have had.
@@ -2297,6 +2571,28 @@ impl Chooser {
             return self.browser.secondary_press();
         }
         self.browser.context_menu.take().is_some()
+    }
+
+    /// Go back or forward in the browser, as a mouse's side buttons do.
+    /// Nothing moves behind a question or behind an app's own list.
+    pub fn step_history(&mut self, forward: bool) -> bool {
+        if self.question_stands() || self.showing_place().is_some() {
+            return false;
+        }
+        self.initial_listing = None;
+        self.stop_checking_replacements();
+        self.browser.history_button(forward)
+    }
+
+    /// The answer a confirmed larger look gives, under the same rules as a
+    /// double click on the file.
+    fn finish_look(&mut self) -> Outcome {
+        match self.browser.take_look_choice() {
+            Some(path) if self.browser.remote_readable_path(&path) => {
+                self.confirm_with_path(Some(path))
+            }
+            _ => Outcome::Nothing,
+        }
     }
 
     pub fn middle_press(&mut self) -> bool {
@@ -2355,7 +2651,7 @@ impl Chooser {
             return if opened_file.is_some() {
                 self.confirm_with_path(opened_file)
             } else {
-                Outcome::Nothing
+                self.finish_look()
             };
         }
         self.activate(target)
@@ -2385,12 +2681,33 @@ impl Chooser {
 
     pub fn reset_wheel(&mut self) {
         self.place_scroll.reset_wheel();
+        self.filter_wheel.reset_wheel();
         self.browser.reset_wheel_routing();
     }
 
     pub fn wheel(&mut self, wheel: crate::scroll_view::Wheel) -> bool {
         if self.question_stands() {
             return false;
+        }
+        if let Some(list) = self.laid_out.filter_options.filter(|list| {
+            self.pointer
+                .is_some_and(|(x, y)| list.frame.holds(f64::from(x), f64::from(y)))
+        }) {
+            let extent = crate::scroll_view::Extent::new(list.count(), list.rows);
+            if self.filter_wheel.offset() != list.first {
+                self.filter_wheel.set(list.first, extent);
+            }
+            let row = list
+                .option(list.first)
+                .map_or(theme::row_height(), |row| row.height);
+            self.filter_wheel.wheel(wheel, 3, f64::from(row), extent);
+            self.filter_list.scroll(
+                self.filter_wheel.offset() as isize - list.first as isize,
+                list.count(),
+                list.rows,
+            );
+            self.place_filter_list();
+            return true;
         }
         if self.showing_place().is_some() {
             let moved = self.place_scroll.wheel(
@@ -2441,6 +2758,9 @@ impl Chooser {
                     | Target::PlaceCopy
                     | Target::NameField
                     | Target::Filter(_)
+                    | Target::FilterBox
+                    | Target::FilterOption(_)
+                    | Target::FilterList
                     | Target::Scrim,
                 ) => Outcome::Nothing,
             };
@@ -2466,11 +2786,20 @@ impl Chooser {
                 self.naming = true;
                 Outcome::Nothing
             }
-            Target::Filter(index) => {
+            Target::Filter(index) | Target::FilterOption(index) => {
                 self.initial_listing = None;
+                self.close_filter_list();
                 self.use_filter(index);
                 Outcome::Nothing
             }
+            Target::FilterBox => {
+                self.initial_listing = None;
+                if !self.close_filter_list() {
+                    self.open_filter_list();
+                }
+                Outcome::Nothing
+            }
+            Target::FilterList => Outcome::Nothing,
             Target::Place(index) => {
                 self.show_place(index);
                 Outcome::Nothing
@@ -2721,21 +3050,29 @@ impl Chooser {
         if self.showing == Showing::Disk && self.browser.divider_key(key, modifiers.control) {
             return (Outcome::Nothing, None);
         }
+        if !self.browser_in_front() {
+            if self.filter_key(key, modifiers, typed) {
+                return (Outcome::Nothing, None);
+            }
+            // With nowhere else to go, Tab walks the browser's own fields.
+            if key == Key::Tab && !modifiers.control && !modifiers.alt && self.tab_stops().len() > 1
+            {
+                if !self.step_by_tab(modifiers.shift) {
+                    self.enter_by_tab(modifiers.shift);
+                }
+                return (Outcome::Nothing, None);
+            }
+        }
         // Focused browser controls get Enter and Escape before the panel does, so pressing Enter in
         // the path bar navigates instead of saving into the folder being left.
-        if self.showing_place().is_some() && self.place_state().is_some_and(|state| state.retry) {
-            if key == Key::Tab {
-                self.retry_focused = !self.retry_focused;
-                return (Outcome::Nothing, None);
-            }
-            if self.retry_focused
-                && (key == Key::Enter || key == Key::Character && typed == Some(" "))
-            {
-                // A moved pointer target is guarded; keyboard input to the
-                // focused control keeps reaching it during the interval.
-                self.request_place_retry();
-                return (Outcome::Nothing, None);
-            }
+        if self.retry_focused
+            && self.place_state().is_some_and(|state| state.retry)
+            && (key == Key::Enter || key == Key::Character && typed == Some(" "))
+        {
+            // A moved pointer target is guarded; keyboard input to the
+            // focused control keeps reaching it during the interval.
+            self.request_place_retry();
+            return (Outcome::Nothing, None);
         }
         if self.showing == Showing::Disk
             && self.browser.dialog.is_none()
@@ -2748,9 +3085,22 @@ impl Chooser {
             self.browser.focus_search(modifiers.shift);
             return (Outcome::Nothing, None);
         }
+        // Enter alone answers the question; with Alt it is about the chosen files.
+        if key == Key::Enter
+            && modifiers.alt
+            && !(modifiers.control || modifiers.logo)
+            && self.showing == Showing::Disk
+            && !self.browser_in_front()
+        {
+            self.browser.open_properties();
+            return (Outcome::Nothing, None);
+        }
         if self.browser_takes(key) {
+            let before = self.browser.choices();
             let clipboard = self.browser_key(key, modifiers, typed, window);
-            return (Outcome::Nothing, clipboard);
+            // Stepping a larger look from file to file chooses each of them.
+            self.name_follows_choice(before);
+            return (self.finish_look(), clipboard);
         }
         if key == Key::Escape && self.showing == Showing::Disk && self.browser.searching() {
             self.browser.clear_search();
@@ -2761,10 +3111,6 @@ impl Chooser {
         }
         if let Some(action) = self.matching_command(key, modifiers) {
             return (self.command(action), None);
-        }
-        if key == Key::Tab && self.purpose.names_a_file() {
-            self.naming = !self.naming;
-            return (Outcome::Nothing, None);
         }
         if self.naming {
             return (self.name_key(key, modifiers, typed), None);
@@ -2867,6 +3213,9 @@ impl Chooser {
         if self.browser.dialog.is_some() || self.browser.context_menu.is_some() {
             return true;
         }
+        if key == Key::Escape && self.browser.carrying_tab() {
+            return true;
+        }
         if self.naming {
             return false;
         }
@@ -2938,6 +3287,16 @@ impl Chooser {
     }
 }
 
+/// What a larger look at a file can answer: an **Open** question is about the
+/// file itself; a name to save under or a folder is not.
+fn look_confirm(purpose: Purpose, verb: &str) -> crate::app::LookConfirm {
+    if purpose == Purpose::Open {
+        crate::app::LookConfirm::Choose(verb.to_owned())
+    } else {
+        crate::app::LookConfirm::Nothing
+    }
+}
+
 /// Size the panel to 6/7 of the window (clamped to maximums) so the parent app remains visible
 /// behind it and does not look replaced.
 #[must_use]
@@ -2994,9 +3353,10 @@ impl Chooser {
         if self.browser_in_front() {
             return FieldOwner::Browser;
         }
-        // While the divider beside the browser's sidebar has the keys, no
-        // field has them: the arrows, Home and End move the divider.
-        if self.browser.sidebar_split.has_keys() {
+        // While the divider beside the browser's sidebar or the list of
+        // filters has the keys, no field has them: the arrows, Home and End
+        // move the divider or through the list.
+        if self.browser.sidebar_split.has_keys() || self.filter_has_keys() {
             return FieldOwner::Nothing;
         }
         if self.naming && self.purpose.names_a_file() {
@@ -3017,13 +3377,14 @@ impl crate::field_input::Host for Chooser {
             FieldOwner::Name => Some(crate::field_input::View {
                 field: &self.name,
                 text: &self.browser.text,
-                area: self.laid_out.name,
+                area: crate::controls::field_text_area(self.laid_out.name),
                 size: crate::theme::text_size(),
             }),
         }
     }
     fn focus_text_field_at(&mut self, x: f64, y: f64) -> bool {
-        if self.question_stands() {
+        // A press beside the open list of filters only puts it away.
+        if self.question_stands() || self.filter_list_open() {
             return false;
         }
         // Whatever stands in front of the panel takes a press for its own
@@ -3037,7 +3398,7 @@ impl crate::field_input::Host for Chooser {
         self.browser.sidebar_split.give_keys_back();
         if self.purpose.names_a_file() && self.laid_out.name.holds(x, y) {
             self.initial_listing = None;
-            self.naming = true;
+            self.stand_on(TabStop::Name);
             return true;
         }
         if self.showing == Showing::Disk
@@ -3045,7 +3406,7 @@ impl crate::field_input::Host for Chooser {
             && self.browser.focus_text_field_at(x, y)
         {
             self.initial_listing = None;
-            self.naming = false;
+            self.stand_on(TabStop::Files);
             true
         } else {
             false
@@ -4001,7 +4362,7 @@ mod tests {
         assert!(focused
             .nodes
             .iter()
-            .any(|node| node.role == "field" && node.interaction.focused == Some(true)));
+            .any(|node| node.role == "text-field" && node.interaction.focused == Some(true)));
         chooser.name.set("notes.txt");
         saving(&mut chooser, Chooser::confirm);
         let overwrite = inventory(&chooser);
@@ -4019,6 +4380,152 @@ mod tests {
             super::inspect::nodes(&chooser, &mut hierarchy, x, y);
             hierarchy.finish(x, y)
         });
+    }
+
+    #[test]
+    fn a_panel_over_its_apps_window_covers_the_words_behind_it() {
+        use crate::text::Align;
+        let (_scratch, chooser) = panel("panel-covers", Purpose::Open);
+        assert!(!chooser.fills_the_window());
+        let scrim = chooser.layout().scrim;
+        let (width, height) = (WINDOW.width, WINDOW.height);
+        let mut bytes = vec![0_u8; (width * height * 4) as usize];
+        let shown = |with_panel: bool, bytes: &mut Vec<u8>| {
+            crate::shown_text::recording(Vec::new(), (1, (width, height)), || {
+                let mut canvas = Canvas::new(bytes, width, height, 1);
+                chooser.browser.text.draw_in(
+                    &mut canvas,
+                    crate::geom::Rect::new(scrim.x, scrim.y, 100, 20),
+                    Align::Left,
+                    "Behind",
+                    crate::theme::text_size(),
+                    0xffff_ffff,
+                );
+                if with_panel {
+                    crate::chooser::paint::frame(&mut canvas, &chooser);
+                }
+            })
+            .1
+        };
+        let over = |shown: &seeddesk_ui::shown_text::ShownText| {
+            shown
+                .stack_at(scrim.x as f32 + 5.0, scrim.y as f32 + 10.0)
+                .join("\n")
+        };
+        let alone = over(&shown(false, &mut bytes));
+        assert!(alone.contains("Behind"), "{alone}");
+        let covered = shown(true, &mut bytes);
+        assert!(
+            !seeddesk_ui::shown_text::TextSelection::takes_press(
+                &covered,
+                scrim.x as f32 + 5.0,
+                scrim.y as f32 + 10.0,
+                true
+            ),
+            "{}",
+            over(&covered)
+        );
+    }
+
+    #[test]
+    fn the_name_field_stands_in_a_frame_and_takes_the_caret_where_its_letters_are() {
+        use crate::field_input::Host as _;
+        let (_scratch, mut chooser) = panel("name-frame", Purpose::Save);
+        chooser.name.set("holiday.png");
+        let area = chooser.layout().name;
+        assert!(chooser.focus_text_field_at(f64::from(area.x + 1), f64::from(area.centre_y())));
+        let content = chooser.text_field().unwrap().area;
+        assert_eq!(content, crate::controls::field_text_area(area));
+        assert!(content.x > area.x && content.right() < area.right());
+
+        let (width, height) = (WINDOW.width, WINDOW.height);
+        let mut bytes = vec![0_u8; (width * height * 4) as usize];
+        crate::chooser::paint::frame(&mut Canvas::new(&mut bytes, width, height, 1), &chooser);
+        crate::frame_png::keep(&bytes, width, height, 1);
+        let pixel = |x: i32, y: i32| {
+            let at = ((y * width + x) * 4) as usize;
+            u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
+        };
+        assert_eq!(
+            pixel(area.centre_x(), area.y),
+            crate::theme::field_edge_focused(),
+            "the field being typed in has its frame lit"
+        );
+        // The gap between the frame and the first letter stays empty.
+        let inside = pixel(area.x + 3, area.centre_y());
+        assert!((area.y + 4..area.bottom() - 4).all(|y| pixel(area.x + 3, y) == inside));
+    }
+
+    #[test]
+    fn a_larger_look_answers_an_open_question_with_the_file_looked_at() {
+        use crate::test_helpers::plain;
+        for by_pointer in [false, true] {
+            let (scratch, mut chooser) = panel("chooser-look-open", Purpose::Open);
+            chooser.call_it("Attach a file", "Attach");
+            select(&mut chooser, "clip.mp4");
+            assert_eq!(chooser.press_char(plain(), " "), Outcome::Nothing);
+            assert_eq!(chooser.press_key(Key::Right), Outcome::Nothing);
+            chooser.browser.work_now();
+            let dialog = chooser.browser.dialog.as_ref().expect("the look");
+            assert_eq!(dialog.title, "holiday.png");
+            assert_eq!(dialog.buttons(), ["Close", "Attach"]);
+            chooser.browser.take_requests();
+            let outcome = if by_pointer {
+                let frame = chooser.browser.layout_now().dialog.unwrap().frame;
+                chooser.click_rect(frame.buttons[1], 1)
+            } else {
+                chooser.press_key(Key::Enter)
+            };
+            assert_eq!(
+                outcome,
+                Outcome::Chose(Chosen::Path(scratch.join("holiday.png")))
+            );
+            assert!(chooser.browser.dialog.is_none());
+            assert!(
+                !chooser
+                    .browser
+                    .has_request(|request| matches!(request, crate::app::Request::Open { .. })),
+                "no program is started"
+            );
+        }
+    }
+
+    #[test]
+    fn a_larger_look_in_a_save_question_only_closes_and_names_the_file_stepped_to() {
+        use crate::test_helpers::plain;
+        let (_scratch, mut chooser) = panel("chooser-look-save", Purpose::Save);
+        chooser.press_key(Key::Tab);
+        select(&mut chooser, "clip.mp4");
+        chooser.press_char(plain(), " ");
+        chooser.press_key(Key::Right);
+        chooser.browser.work_now();
+        assert_eq!(chooser.name.text(), "holiday.png");
+        let dialog = chooser.browser.dialog.as_ref().expect("the look");
+        assert_eq!(dialog.buttons(), ["Close"]);
+        chooser.browser.take_requests();
+        assert_eq!(chooser.press_key(Key::Enter), Outcome::Nothing);
+        assert!(chooser.browser.dialog.is_none());
+        assert!(chooser.replacing().is_none() && !chooser.inspecting_choice());
+        assert!(!chooser
+            .browser
+            .has_request(|request| matches!(request, crate::app::Request::Open { .. })));
+    }
+
+    #[test]
+    fn side_buttons_walk_the_browsers_history_but_not_behind_a_question() {
+        let (scratch, mut chooser) = panel("chooser-side-buttons", Purpose::Folder);
+        assert!(!chooser.step_history(false), "nowhere to go back to");
+        chooser.browser.go(&scratch.join("Bilder"));
+        chooser.browser.finish_fixture_checks();
+        assert!(chooser.step_history(false));
+        assert_eq!(chooser.browser.directory, scratch.path);
+        assert!(chooser.step_history(true));
+        assert_eq!(chooser.browser.directory, scratch.join("Bilder"));
+        chooser.browser.finish_fixture_listing();
+        chooser.ask_to_replace(scratch.join("Bilder"), vec![scratch.join("Bilder/notes")]);
+        assert!(chooser.question_stands());
+        assert!(!chooser.step_history(false));
+        assert_eq!(chooser.browser.directory, scratch.join("Bilder"));
     }
 
     fn names(chooser: &Chooser) -> Vec<String> {

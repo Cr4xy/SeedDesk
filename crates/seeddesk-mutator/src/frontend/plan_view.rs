@@ -87,7 +87,7 @@ struct PlanViewLayoutKey {
     top: i32,
     find_open: bool,
     font_identity: usize,
-    interface_font: seeddesk_ui::appearance::theme::Face,
+    interface_font: seeddesk_ui::appearance::theme::FaceKey,
     chinese_characters: seeddesk_locale::ChineseCharacters,
     text_size: seeddesk_ui::appearance::TextSize,
     plan_text_bits: u32,
@@ -217,7 +217,7 @@ impl Mutator {
                 top: self.content_top(),
                 find_open: panel.find.is_some(),
                 font_identity: std::ptr::from_ref(&self.font).addr(),
-                interface_font: seeddesk_ui::appearance::face(
+                interface_font: seeddesk_ui::appearance::face_key(
                     seeddesk_ui::appearance::theme::FaceRole::Interface,
                 ),
                 chinese_characters: seeddesk_locale::presentation::chinese_characters(),

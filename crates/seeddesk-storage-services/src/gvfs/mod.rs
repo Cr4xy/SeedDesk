@@ -97,7 +97,18 @@ enum Pending {
         reply: mpsc::Sender<Enumeration>,
         lease: Option<Arc<LeaseEndpoint>>,
         abandoned: bool,
+        /// The listing its first part opened, whose pages the caller now asks
+        /// for. Gone from `listings` once the caller let go of it.
+        listing: Option<Handle>,
     },
+}
+/// One listing and the caller standing at its end while it is still read.
+struct Listing {
+    object: ObjectRef,
+    entries: Vec<Entry>,
+    /// Nothing until the backend ended the listing.
+    ended: Option<Completeness>,
+    waiting: Option<(ListingCursor, mpsc::Sender<Enumeration>)>,
 }
 struct Service {
     host: Arc<dyn Host>,
@@ -117,7 +128,7 @@ struct Service {
     preparing: BTreeMap<Handle, ObjectRef>,
     pending: BTreeMap<u64, Pending>,
     sinks: BTreeMap<Handle, Arc<runtime::Sink>>,
-    listings: BTreeMap<Handle, Enumeration>,
+    listings: BTreeMap<Handle, Listing>,
     listing_leases: BTreeMap<Handle, Arc<LeaseEndpoint>>,
     attempts: BTreeMap<Handle, (Transport, String, String, bool, Handle)>,
     reserved_attempts: BTreeMap<Handle, ReservedAttempt>,

@@ -212,6 +212,7 @@ fn operation_lifecycle_already_stopped_copy_creates_no_destination() {
         std::slice::from_ref(&source),
         &destination,
         None,
+        &mut crate::recovery::History::default(),
         &|event| {
             events.lock().unwrap().push(event);
             true

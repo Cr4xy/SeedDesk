@@ -11,24 +11,26 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
-use seeddesk_app_file_browser::animation::Beat;
+use seeddesk_app_file_browser::animation::{self, Beat};
 use seeddesk_app_file_browser::app::{App, Clip, DropAction, Request, WindowClipboard};
 use seeddesk_app_file_browser::drag::Drag;
+use seeddesk_app_file_browser::frames::Damage;
 use seeddesk_app_file_browser::shell::calloop::{
     channel,
     timer::{TimeoutAction, Timer},
+    LoopHandle,
 };
 use seeddesk_app_file_browser::shell::{
     self, Application, CursorShape, Desk, DndAction, DragEnd, DropTaking, DropWish, Frame,
-    FrameTrigger, Key, Launches, PointerEvent, PointerEventKind, Shell, WindowId, BTN_LEFT,
-    BTN_MIDDLE, BTN_RIGHT,
+    FrameTrigger, Key, Launches, PointerEvent, PointerEventKind, Shell, WindowId, BTN_EXTRA,
+    BTN_LEFT, BTN_MIDDLE, BTN_RIGHT, BTN_SIDE,
 };
 use seeddesk_app_file_browser::status_line::Words;
 use seeddesk_app_file_browser::watch::WatchBatch;
 use seeddesk_app_file_browser::worker::Event;
 use seeddesk_app_file_browser::{
-    drag, inspect, owned_work, paint, places, preview, queue, sizes, split_pane, text, theme,
-    worker,
+    drag, inspect, owned_work, paint, pinned, places, preferences, preview, sizes, split_pane,
+    text, theme, trash, watch, worker,
 };
 use seeddesk_app_file_browser::{notifications, tray};
 use seeddesk_app_ui::clipboard::{
@@ -39,15 +41,27 @@ use seeddesk_app_ui::inventory::InventoryAnswer;
 
 mod chooser_locale;
 mod chooser_window;
+#[cfg(test)]
+mod conflict_window_tests;
 mod directory_follow;
 mod file_lists;
 mod file_manager_host;
 #[cfg(test)]
+mod hover_window_tests;
+#[cfg(test)]
 mod keymap_tests;
 #[cfg(test)]
+mod marquee_window_tests;
+#[cfg(test)]
 mod performance;
+#[cfg(test)]
+mod pinned_window_tests;
 mod portal_chooser;
-mod properties_view;
+#[cfg(test)]
+mod properties_window_tests;
+mod reading;
+#[cfg(test)]
+mod reading_window_tests;
 // Part of the backend's API (Refresh, poll without a clock, the request
 // variable's name) serves its tests rather than the task window.
 #[allow(dead_code)]
@@ -61,10 +75,8 @@ use seeddesk_app_file_browser::shell::{Keysym, Modifiers};
 /// The window label, which matches the catalog title.
 const TITLE: &str = "File Explorer";
 const SPACE_POLL: Duration = Duration::from_secs(60);
-/// Also serves as the bounded fallback refresh interval when no kernel watch is active (Trash,
-/// network locations, or unwatchable folders).
-const DIRECTORY_WATCH_RETRY: Duration = Duration::from_secs(2);
-const SPINNER_STEP: Duration = Duration::from_millis(60);
+/// How long the waiting mark takes to turn once.
+const SPINNER_TURN: Duration = Duration::from_millis(2400);
 const STATE_DIRECTORY: &str = "seeddesk-file-explorer";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,6 +86,9 @@ enum PointerButton {
     /// The wheel pressed down: a folder opened in a tab behind, or a tab
     /// closed.
     Middle,
+    /// The two buttons at the side of a mouse.
+    Back,
+    Forward,
 }
 
 const fn pointer_button(button: u32) -> Option<PointerButton> {
@@ -81,6 +96,8 @@ const fn pointer_button(button: u32) -> Option<PointerButton> {
         BTN_LEFT => Some(PointerButton::Primary),
         BTN_RIGHT => Some(PointerButton::Secondary),
         BTN_MIDDLE => Some(PointerButton::Middle),
+        BTN_SIDE => Some(PointerButton::Back),
+        BTN_EXTRA => Some(PointerButton::Forward),
         _ => None,
     }
 }
@@ -128,22 +145,52 @@ fn main() {
     shell::finish("file-explorer", outcome);
 }
 
+/// Where this session mounts remote places. A look at one can wait for its
+/// server, so nothing is asked of it before the window is up.
+const MOUNTED: &str = "/run/seeddesk-filesystems";
+
+/// What a window opens on: a folder, and the file in it to choose.
+#[derive(Debug, PartialEq, Eq)]
+struct Start {
+    folder: PathBuf,
+    file: Option<PathBuf>,
+}
+
+impl Start {
+    const fn folder(folder: PathBuf) -> Self {
+        Self { folder, file: None }
+    }
+
+    /// A folder opens itself and an ordinary file the folder it lies in.
+    /// Anything else, a socket, a pipe or a device included, is refused.
+    fn at(path: &Path) -> std::io::Result<Self> {
+        let path = std::path::absolute(path)?;
+        if path.starts_with(MOUNTED) || path.is_dir() {
+            return Ok(Self::folder(path));
+        }
+        match path.parent() {
+            Some(folder) if path.is_file() => Ok(Self {
+                folder: folder.to_path_buf(),
+                file: Some(path),
+            }),
+            _ => Err(std::io::Error::new(
+                std::io::ErrorKind::NotADirectory,
+                format!("{} is not a directory or an ordinary file", path.display()),
+            )),
+        }
+    }
+}
+
 fn run(requested_start: Option<&Path>) -> Result<(), Box<dyn std::error::Error>> {
     let home = places::home();
-    let start = if let Some(path) = requested_start {
-        if !path.starts_with("/run/seeddesk-filesystems") && !path.is_dir() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::NotADirectory,
-                format!("{} is not a directory", path.display()),
-            )
-            .into());
-        }
-        path.to_path_buf()
-    } else {
-        std::env::current_dir()
-            .ok()
-            .filter(|path| path.starts_with("/run/seeddesk-filesystems") || path.is_dir())
-            .unwrap_or_else(|| home.clone())
+    let start = match requested_start {
+        Some(path) => Start::at(path)?,
+        None => Start::folder(
+            std::env::current_dir()
+                .ok()
+                .filter(|path| path.starts_with(MOUNTED) || path.is_dir())
+                .unwrap_or_else(|| home.clone()),
+        ),
     };
 
     let title = window_title();
@@ -171,17 +218,37 @@ fn window_title() -> String {
         )
 }
 
-fn browser(
-    text: text::Text,
-    home: PathBuf,
-    start: PathBuf,
-    memory: Option<&split_pane::Memory>,
-) -> App {
+fn browser(text: text::Text, home: PathBuf, start: PathBuf, kept: &Kept) -> App {
     let mut app = App::new(text, home, start);
-    if let Some(memory) = memory {
-        app.remember_sidebar_in(memory);
+    if let Some(preferences) = &kept.preferences {
+        app.remember_preferences_in(preferences);
+    }
+    if let Some(sidebar) = &kept.sidebar {
+        app.remember_sidebar_in(sidebar);
+    }
+    if let Some(pinned) = &kept.pinned {
+        app.remember_pinned_in(pinned);
     }
     app
+}
+
+/// What every window of File Explorer keeps for the next one, whether it
+/// browses or answers another program's file question.
+#[derive(Default)]
+struct Kept {
+    sidebar: Option<split_pane::Memory>,
+    preferences: Option<preferences::Memory>,
+    pinned: Option<pinned::Store>,
+}
+
+impl Kept {
+    fn of_session() -> Self {
+        Self {
+            sidebar: split_pane::Memory::of_session(STATE_DIRECTORY),
+            preferences: preferences::Memory::of_session(STATE_DIRECTORY),
+            pinned: pinned::Store::of_session(STATE_DIRECTORY),
+        }
+    }
 }
 
 /// Both variants drive the same underlying browser so toolbar, threads, watch, drags, and clipboard
@@ -295,25 +362,41 @@ enum ClipboardAction {
     Files(file_lists::Retained<Clip>),
 }
 
+/// What the tray icon of work in progress says.
+#[derive(PartialEq)]
+struct TrayWork {
+    busy: String,
+    percent: Option<u8>,
+    can_stop: bool,
+    colour: u32,
+}
+
 struct Explorer {
     notifications: notifications::Client,
     tray: Option<tray::Item>,
+    tray_shows: Option<TrayWork>,
+    #[cfg(test)]
+    tray_made: usize,
     app: Browser,
     /// Present only for ordinary browsing windows, never a file question.
     file_manager: Option<file_manager_host::Connection>,
-    /// The properties another program asked to see, in front of the browser
-    /// while the file-manager host holds such a request.
-    properties: properties_view::View,
     window: WindowId,
     commands: Sender<Request>,
     measures: std::sync::Arc<seeddesk_app_file_browser::size_frontier::Frontier<sizes::WorkJob>>,
     size_bound: usize,
     sizes_available: bool,
-    pictures: std::sync::Arc<queue::Queue<preview::Job>>,
+    pictures: std::sync::Arc<preview::Frontier>,
     /// What follows changes to the directory currently shown, with an owner
-    /// of its own for each navigation. While it follows nothing the retry
-    /// timer polls.
+    /// of its own for each navigation.
     follower: directory_follow::Follower<Shell<Self>>,
+    /// When that directory is read, and read again.
+    reading: reading::Reading,
+    /// The frame on screen was drawn while the folder was being read, which a
+    /// screen reader was told.
+    drawn_reading: bool,
+    /// Hears when another window pins something. Kept for as long as it is
+    /// to hear.
+    _pinned_watch: Option<watch::AsyncWatcher>,
     clipboard_actions: Vec<ClipboardAction>,
     file_lists: file_lists::FileLists,
     copy_intent: Option<CopyIntent>,
@@ -339,11 +422,10 @@ struct Explorer {
     /// Exact source offer retained until its stable drop owner settles.
     dropped_completion: Option<(u64, shell::DropCompletion)>,
     dirty: bool,
-    /// The beat turning the waiting mark, and how many of its steps the mark
-    /// has turned for. It runs when something starts and stops when nothing
-    /// is waiting, so an idle window wakes for nothing.
+    /// The beat turning the waiting marks, and when they were last drawn. It
+    /// runs while one is on screen, so an idle window wakes for nothing.
     spinner: Beat,
-    turned: u64,
+    turned: Option<Instant>,
 }
 
 #[cfg(test)]
@@ -366,14 +448,12 @@ impl Explorer {
         desk: &mut Desk<Self>,
         window: WindowId,
         home: PathBuf,
-        start: PathBuf,
+        start: Start,
     ) -> Result<Self, Box<dyn std::error::Error>> {
-        let app = browser(
-            text::Text::new()?,
-            home,
-            start,
-            split_pane::Memory::of_session(STATE_DIRECTORY).as_ref(),
-        );
+        let mut app = browser(text::Text::new()?, home, start.folder, &Kept::of_session());
+        if let Some(file) = &start.file {
+            app.choose_when_listed(file);
+        }
         Self::start(desk, window, Browser::Own(Box::new(app)))
     }
 
@@ -384,7 +464,7 @@ impl Explorer {
         home: PathBuf,
         start: PathBuf,
     ) -> Result<Self, Box<dyn std::error::Error>> {
-        let mut app = browser(text::Text::new()?, home, start, None);
+        let mut app = browser(text::Text::new()?, home, start, &Kept::default());
         finish_fixture_listing(&mut app);
         Self::start(desk, window, Browser::Own(Box::new(app)))
     }
@@ -462,12 +542,20 @@ impl Explorer {
                 }
             })
             .map_err(|error| format!("cannot listen for previews: {error}"))?;
+        let pinned_watch = app.pinned_document().and_then(|document| {
+            follow_pinned(handle, document)
+                .inspect_err(|error| {
+                    eprintln!("file-explorer: cannot follow the pinned folders: {error}");
+                })
+                .ok()
+        });
         let follower = directory_follow::Follower::new(
             handle.clone(),
             seeddesk_app_file_browser::network_locations_protocol::path_needs_worker,
             |shell: &mut Shell<Self>, generation, batch| {
-                shell.app.directory_changed(generation, &batch);
-                shell.app.noted(&shell.desk, FrameTrigger::Service);
+                let now = shell.desk.now();
+                shell.app.directory_changed(generation, &batch, now);
+                shell.app.flush_requests(&mut shell.desk);
             },
         );
         handle
@@ -481,24 +569,6 @@ impl Explorer {
                 },
             )
             .map_err(|error| format!("cannot watch this filesystem's free space: {error}"))?;
-        handle
-            .insert_source(
-                Timer::from_duration(DIRECTORY_WATCH_RETRY),
-                |_, _, shell: &mut Shell<Self>| {
-                    let explorer = &mut shell.app;
-                    if !explorer.directory_watch_active() {
-                        explorer.follow_directory(true);
-                        if !explorer.directory_watch_active() {
-                            explorer.app.reload();
-                            explorer.dirty = true;
-                            explorer.noted(&shell.desk, FrameTrigger::Clock);
-                        }
-                    }
-                    TimeoutAction::ToDuration(DIRECTORY_WATCH_RETRY)
-                },
-            )
-            .map_err(|error| format!("cannot schedule directory refresh: {error}"))?;
-
         let notifications =
             notifications::Client::listen(desk, ui::text(TITLE), |_: &mut Explorer, _, event| {
                 // The finished transfer the notice is about is shown in this
@@ -528,9 +598,11 @@ impl Explorer {
         let mut explorer = Self {
             notifications,
             tray: None,
+            tray_shows: None,
+            #[cfg(test)]
+            tray_made: 0,
             app,
             file_manager,
-            properties: properties_view::View::new(),
             window,
             commands,
             measures,
@@ -538,6 +610,9 @@ impl Explorer {
             sizes_available: true,
             pictures,
             follower,
+            reading: reading::Reading::default(),
+            drawn_reading: false,
+            _pinned_watch: pinned_watch,
             clipboard_actions: Vec::new(),
             file_lists: file_lists::FileLists::new(file_lists_done),
             copy_intent: None,
@@ -552,10 +627,9 @@ impl Explorer {
             preparing_drag: None,
             dropped_completion: None,
             dirty: false,
-            spinner: Beat::new(SPINNER_STEP),
-            turned: 0,
+            spinner: Beat::new(Duration::ZERO),
+            turned: None,
         };
-        explorer.follow_directory(true);
         explorer.flush_requests(desk);
         Ok(explorer)
     }
@@ -568,32 +642,60 @@ impl Explorer {
         }
     }
 
-    /// Move the directory watch after navigation (or retry via fallback timer when unfollowed).
-    /// Only Trash is excluded here; symlink-prefix and other eligibility checks belong to the owner
-    /// and must never run on the window thread.
-    fn follow_directory(&mut self, force: bool) {
-        let followable = !self.app.in_trash();
-        self.follower.follow(&self.app.directory, followable, force);
-    }
-
-    fn directory_watch_active(&self) -> bool {
-        self.follower.active(&self.app.directory)
+    /// Move the directory watch after navigation, or with `force` try again what could not be
+    /// followed.
+    /// Symlink-prefix and other eligibility checks belong to the owner and must never run on the
+    /// window thread.
+    fn follow_directory(&mut self, now: Instant, force: bool) {
+        let directory = &self.app.directory;
+        let places = || {
+            if self.app.in_trash() {
+                trash::home_folders()
+            } else {
+                vec![directory.clone()]
+            }
+        };
+        if self.follower.follow(directory, places, force) {
+            self.reading.opened(now);
+        }
     }
 
     /// One batch from the owner of navigation `generation`. Superseded
     /// navigations cannot refresh or claim the newly opened folder.
-    fn directory_changed(&mut self, generation: u64, batch: &WatchBatch) {
-        if self
-            .follower
-            .changed(generation, batch, &self.app.directory)
-        {
-            self.app.reload();
-            // A file written, added or removed here may change what Git
-            // says about this folder, and a `.git` made here starts a
-            // repository.
-            self.app.refresh_git();
-            self.dirty = true;
+    fn directory_changed(&mut self, generation: u64, batch: &WatchBatch, now: Instant) {
+        let heard = self.follower.heard(generation, batch, &self.app.directory);
+        if heard.followed && self.reading.followed() {
+            self.read_again();
+        } else if heard.changed {
+            self.reading.changed(now);
         }
+    }
+
+    /// Read the open folder again because it may have changed. Nothing is
+    /// drawn for that until the answer differs from what is shown.
+    fn read_again(&mut self) {
+        self.app.reload();
+        // A file written, added or removed here may change what Git says
+        // about this folder, and a `.git` made here starts a repository.
+        self.app.refresh_git();
+    }
+
+    /// Whether the open folder is shown, read and followed by nothing, so
+    /// that only reading it again finds out what changed. The Trash of other
+    /// volumes is followed by nothing either, but a Trash changes rarely
+    /// enough that coming back to the window is soon enough for it.
+    fn unfollowed(&self) -> bool {
+        !self.follower.arming() && !self.follower.active(&self.app.directory) && self.disk_shown()
+    }
+
+    /// The panel shows the disk rather than an app's own place, and no
+    /// reading of it is under way.
+    fn disk_shown(&self) -> bool {
+        !self.app.reading_directory()
+            && self
+                .app
+                .answering()
+                .is_none_or(|answering| answering.chooser.showing_place().is_none())
     }
 
     /// Start either an internal listing drag or a Wayland external drag carried out by the window
@@ -752,6 +854,15 @@ impl Explorer {
             )),
             action => ClipboardAction::Window(action),
         });
+    }
+
+    /// Take up what a menu row just chosen asks of the clipboard, while the
+    /// press or key that chose it is still the window's newest input.
+    fn capture_menu_clipboard(&mut self) {
+        let Some((wanted, cleanup)) = self.app.take_menu_clipboard() else {
+            return;
+        };
+        self.queue_clipboard(wanted, cleanup);
     }
 
     fn capture_listing_copy(&mut self, desk: &mut Desk<Self>) {
@@ -1188,7 +1299,16 @@ impl Explorer {
     fn flush_requests_from_input(&mut self, desk: &mut Desk<Self>, from_input: bool) {
         self.settle_file_manager(desk);
         self.flush_launches();
-        let requests = self.app.take_requests();
+        let now = desk.now();
+        self.follow_directory(now, false);
+        let mut requests = self.app.take_requests();
+        requests.extend(self.app.take_git_question());
+        let requests = self.reading.admit(
+            requests,
+            self.follower.arming(),
+            self.follower.active(&self.app.directory),
+            now,
+        );
         let launching = requests
             .iter()
             .any(|request| matches!(request, Request::Open { .. } | Request::Run { .. }));
@@ -1199,9 +1319,6 @@ impl Explorer {
         } else {
             self.send_requests(requests, None);
         }
-        if let Some(question) = self.app.take_git_question() {
-            self.request(question);
-        }
         self.settle_drop();
         self.app.queue_visible_work();
         // What is on screen is asked for first, so a window scrolled past a
@@ -1211,7 +1328,7 @@ impl Explorer {
             self.app
                 .admit_visible_sizes(&self.measures, self.size_bound);
         }
-        self.pictures.push_all(self.app.take_preview_jobs());
+        self.app.admit_visible_previews(&self.pictures);
     }
 
     /// Hand over the launch work whose token has arrived, or that has waited
@@ -1239,25 +1356,89 @@ impl Explorer {
         }
     }
 
-    fn follow_spinner(&mut self, desk: &mut Desk<Self>, now: Instant) {
-        if !self.app.spinning()
-            && !self
-                .app
-                .answering()
-                .is_some_and(|answer| answer.chooser.confirm_busy())
+    /// Keep the tray icon of work in progress in step with it. It is made
+    /// again only when what it says changed, not on every turn of the loop.
+    fn show_work_in_tray(&mut self, desk: &mut Desk<Self>) {
+        let Some(busy) = &self.app.busy else {
+            self.tray = None;
+            self.tray_shows = None;
+            return;
+        };
+        let shows = TrayWork {
+            busy: busy.clone(),
+            percent: self.app.busy_progress,
+            can_stop: self.app.transfer_active,
+            colour: seeddesk_ui::appearance::theme::with(|t| {
+                t.palette.widgets.app_file_explorer_tray_busy.argb()
+            }),
+        };
+        if self.tray.is_some() && self.tray_shows.as_ref() == Some(&shows) {
+            return;
+        }
+        let badge = shows
+            .percent
+            .map_or("…".into(), seeddesk_app_file_browser::regional::integer);
+        let mut state = tray::State::new(
+            "file-explorer",
+            format!("{} · {}", ui::text(TITLE), shows.busy),
+            tray::Icon::badge(&badge, shows.colour),
+        );
+        state.item_is_menu = true;
+        state.tooltip.clone_from(&shows.busy);
+        if shows.can_stop {
+            state.menu = self.app.command_table().tray_menu([(1, 111)]);
+        }
+        if let Some(item) = &self.tray {
+            item.update(state);
+        } else {
+            self.tray = tray::Item::listen(desk, state, |explorer: &mut Explorer, desk, event| {
+                if matches!(event, tray::Event::Menu(1)) {
+                    explorer.app.window_command(111);
+                    desk.redraw(explorer.window);
+                }
+            })
+            .ok();
+        }
+        self.tray_shows = Some(shows);
+        #[cfg(test)]
         {
+            self.tray_made += 1;
+        }
+    }
+
+    /// Turn the waiting marks that are on screen, at the rate of the display
+    /// showing them, and draw nothing but them.
+    fn follow_spinner(&mut self, desk: &mut Desk<Self>, now: Instant) {
+        let marks = match &self.app {
+            Browser::Own(app) => paint::spinners(app),
+            Browser::Answering(answering) => {
+                seeddesk_app_file_browser::chooser::paint::spinners(&answering.chooser)
+            }
+        };
+        if marks.is_empty() {
             self.spinner.stop();
-            self.turned = 0;
+            self.turned = None;
             return;
         }
         self.spinner.run(now);
-        let steps = self.spinner.steps(now);
-        if steps != self.turned {
-            self.turned = steps;
-            self.app.advance_spinner();
-            desk.note(self.window, FrameTrigger::Animation);
-            desk.redraw(self.window);
+        if self
+            .turned
+            .is_some_and(|turned| now.saturating_duration_since(turned) < animation::frame())
+        {
+            return;
         }
+        self.turned = Some(now);
+        self.app
+            .turn_spinner(f64::from(self.spinner.phase(now, SPINNER_TURN)));
+        desk.note(self.window, FrameTrigger::Animation);
+        for mark in marks {
+            desk.damage_look(self.window, Damage::Area(mark));
+        }
+    }
+
+    fn spinner_wait(&self, now: Instant) -> Option<Duration> {
+        let turned = self.turned?;
+        Some((turned + animation::frame()).saturating_duration_since(now))
     }
 
     /// Forward a worker event to the browser and emit a desktop notification for finished transfers
@@ -1278,6 +1459,10 @@ impl Explorer {
                 }
             }
         }
+        if self.drawn_reading && !self.app.reading_directory() {
+            self.drawn_reading = false;
+            self.dirty = true;
+        }
         self.noted(desk, FrameTrigger::Service);
         self.flush_requests(desk);
     }
@@ -1293,14 +1478,12 @@ impl Application for Explorer {
             .app
             .answering()
             .is_some_and(chooser_window::Answering::question_stands);
-        (self.app.dialog.is_none()
-            && !self.app.network.panel_open()
-            && !question_stands
-            && !self.showing_properties())
-        .then(|| seeddesk_app_file_browser::commands::ToolbarArea {
-            area: seeddesk_app_file_browser::layout::command_strip(&self.app),
-            icons_only: true,
-        })
+        (self.app.dialog.is_none() && !self.app.network.panel_open() && !question_stands).then(
+            || seeddesk_app_file_browser::commands::ToolbarArea {
+                area: seeddesk_app_file_browser::layout::command_strip(&self.app),
+                icons_only: true,
+            },
+        )
     }
 
     fn commands(&self, _: WindowId) -> seeddesk_app_file_browser::commands::Table<u32> {
@@ -1311,9 +1494,6 @@ impl Application for Explorer {
         table
     }
     fn command(&mut self, desk: &mut Desk<Self>, _: WindowId, action: u32) -> bool {
-        if self.showing_properties() {
-            return false;
-        }
         if let Some(answering) = self.app.answering_mut() {
             if let Some(changed) = answering.command(desk, self.window, action) {
                 return changed;
@@ -1363,7 +1543,6 @@ impl Application for Explorer {
         if window != self.window || !startup_state::restore(app, &state) {
             return;
         }
-        self.follow_directory(false);
         self.flush_requests(desk);
         desk.redraw(window);
     }
@@ -1377,17 +1556,26 @@ impl Application for Explorer {
         let strip = self
             .app
             .answering()
-            .is_some_and(chooser_window::Answering::strip_has_keys);
-        (!strip && !self.showing_properties()).then_some(&mut self.app)
+            .is_some_and(chooser_window::Answering::questions_have_keys);
+        (!strip).then_some(&mut self.app)
     }
 
-    fn paint(&mut self, _: WindowId, frame: &mut Frame<'_>) {
+    fn paint(&mut self, window: WindowId, frame: &mut Frame<'_>) {
+        // The shell paints the same buttons once this returns.
+        self.app.host_paints_commands = self.command_toolbar(window).is_some();
+        self.drawn_reading = self.app.reading_directory();
         let mut canvas = frame.canvas();
         match &mut self.app {
             Browser::Own(app) => paint::frame(&mut canvas, app),
             Browser::Answering(answering) => answering.paint(&mut canvas),
         }
-        self.paint_properties(&mut canvas);
+        let shown = match &self.app {
+            Browser::Own(app) => app.file_manager_properties(),
+            Browser::Answering(_) => None,
+        };
+        if let Some(connection) = &mut self.file_manager {
+            connection.painted(shown);
+        }
     }
 
     fn resized(&mut self, _: &mut Desk<Self>, _: WindowId, width: i32, height: i32) {
@@ -1413,12 +1601,6 @@ impl Application for Explorer {
         }
     }
 
-    /// Every key while the properties panel stands, before any command or
-    /// field could act on the browser behind it.
-    fn key_before_commands(&mut self, desk: &mut Desk<Self>, _: WindowId, key: &Key<'_>) -> bool {
-        self.properties_key(desk, key)
-    }
-
     /// A key while the asking program's own extra questions have the
     /// keyboard, which no field is offered.
     fn key_before_fields(
@@ -1430,7 +1612,7 @@ impl Application for Explorer {
         if !self
             .app
             .answering()
-            .is_some_and(chooser_window::Answering::strip_has_keys)
+            .is_some_and(chooser_window::Answering::questions_have_keys)
         {
             return false;
         }
@@ -1440,9 +1622,16 @@ impl Application for Explorer {
         true
     }
 
-    fn key(&mut self, desk: &mut Desk<Self>, _: WindowId, key: &Key<'_>) -> bool {
+    fn key(&mut self, desk: &mut Desk<Self>, window: WindowId, key: &Key<'_>) -> bool {
         let Some((pressed, typed)) = key.pressed() else {
-            return false;
+            // A function key the browser has no name for can still be the
+            // shortcut of one of its commands, as F4 is.
+            let action = self
+                .commands(window)
+                .matching(&key.press(), key.command_keysym())
+                .filter(|command| command.enabled && !key.repeat)
+                .map(|command| command.action);
+            return action.is_some_and(|action| self.command(desk, window, action));
         };
         // A held Enter opens once, however long it is held.
         if key.repeat && !pressed.repeats_while_held() {
@@ -1470,19 +1659,11 @@ impl Application for Explorer {
         if let Some(clipboard) = clipboard {
             self.queue_clipboard(clipboard, cleanup);
         }
+        self.capture_menu_clipboard();
         self.flush_requests_from_input(desk, true);
         // Settle clipboard now while this key's Wayland serial is current.
         self.settle_clipboard(desk);
         handled
-    }
-
-    fn pointer_before_fields(
-        &mut self,
-        desk: &mut Desk<Self>,
-        window: WindowId,
-        event: &PointerEvent,
-    ) -> bool {
-        self.properties_pointer(desk, window, event)
     }
 
     fn pointer(&mut self, desk: &mut Desk<Self>, _: WindowId, event: &PointerEvent) -> bool {
@@ -1503,38 +1684,47 @@ impl Application for Explorer {
             }
             _ => {}
         }
+        let hovering = matches!(
+            event.kind,
+            PointerEventKind::Enter { .. }
+                | PointerEventKind::Motion { .. }
+                | PointerEventKind::Leave { .. }
+        );
+        if hovering {
+            let (x, y) = event.position;
+            let left = matches!(event.kind, PointerEventKind::Leave { .. });
+            let repaint = match &mut self.app {
+                Browser::Answering(answering) => answering.hover(event),
+                Browser::Own(app) if left => app.leave_pointer(),
+                Browser::Own(app) => app.move_pointer(x, y),
+            };
+            if !left {
+                // Walking away from a row that is being held is what turns
+                // holding it into carrying it somewhere else.
+                self.begin_drag(desk);
+            }
+            if matches!(repaint, Damage::Area(_)) {
+                // Only what is lit under the pointer changed, which a screen
+                // reader is not told about.
+                desk.damage_look(self.window, repaint);
+            } else {
+                desk.damage(self.window, repaint);
+            }
+            return false;
+        }
         if let Some(answering) = self.app.answering_mut() {
             let changed = answering.pointer(desk, self.window, event);
-            match &event.kind {
-                // Walking away from a row that is being held is what turns
-                // holding it into carrying it somewhere else, here as in the
-                // browsing window.
-                PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
-                    self.begin_drag(desk);
-                }
+            if matches!(event.kind, PointerEventKind::Release { .. }) {
                 // What a release opens is vouched for by the press it ends.
-                PointerEventKind::Release { .. } => self.flush_requests_from_input(desk, true),
-                _ => {}
+                self.capture_listing_copy(desk);
+                self.capture_menu_clipboard();
+                self.flush_requests_from_input(desk, true);
+                self.settle_clipboard(desk);
             }
             return changed;
         }
         let (x, y) = event.position;
         match &event.kind {
-            PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
-                let repaint = self.app.move_pointer(x, y);
-                // Walking away from a row that is being held is what turns
-                // holding it into carrying it somewhere else.
-                self.begin_drag(desk);
-                if matches!(repaint, seeddesk_app_file_browser::frames::Damage::Area(_)) {
-                    // Use damage_look for row-hover Damage::Area to skip screen-reader
-                    // re-description.
-                    desk.damage_look(self.window, repaint);
-                } else {
-                    desk.damage(self.window, repaint);
-                }
-                false
-            }
-            PointerEventKind::Leave { .. } => self.app.pointer_left(),
             PointerEventKind::Press { button, .. } => match pointer_button(*button) {
                 Some(PointerButton::Primary) => {
                     self.app.pointer_moved(x, y) | self.app.press_with_modifiers(desk.modifiers())
@@ -1545,27 +1735,30 @@ impl Application for Explorer {
                 Some(PointerButton::Middle) => {
                     self.app.pointer_moved(x, y) | self.app.middle_press()
                 }
+                Some(side @ (PointerButton::Back | PointerButton::Forward)) => {
+                    self.app.pointer_moved(x, y)
+                        | self.app.history_button(side == PointerButton::Forward)
+                }
                 None => false,
             },
             PointerEventKind::Release { button, time, .. } if *button == BTN_LEFT => {
                 let changed = self.app.pointer_moved(x, y) | self.app.release(*time);
                 self.capture_listing_copy(desk);
+                self.capture_menu_clipboard();
                 // What a release opens is vouched for by the press it ends.
                 self.flush_requests_from_input(desk, true);
+                self.settle_clipboard(desk);
                 changed
             }
             PointerEventKind::Axis { .. } if self.app.sidebar_split.is_held() => false,
             PointerEventKind::Axis { vertical, .. } => self
                 .app
                 .scroll_wheel(seeddesk_app_file_browser::scroll_view::Wheel::of(vertical)),
-            PointerEventKind::Release { .. } => false,
+            _ => false,
         }
     }
 
     fn cursor(&self, _: WindowId) -> CursorShape {
-        if let Some(cursor) = self.properties_cursor() {
-            return cursor;
-        }
         match &self.app {
             Browser::Own(app) => app.cursor(),
             Browser::Answering(answering) => answering.cursor(),
@@ -1577,7 +1770,12 @@ impl Application for Explorer {
     /// may have changed what Git says about the folder that leads to it.
     fn keyboard_focus(&mut self, desk: &mut Desk<Self>, _: WindowId, focused: bool) -> bool {
         if focused {
+            if self.unfollowed() || (self.app.in_trash() && self.disk_shown()) {
+                self.app.reload();
+            }
             self.app.refresh_git();
+            // A drive may have come or gone, and a pinned folder with it.
+            self.app.refresh_pinned();
             self.flush_requests(desk);
         }
         true
@@ -1587,11 +1785,15 @@ impl Application for Explorer {
         [
             self.launches.wait(now),
             self.app.status_wait(now),
-            self.spinner.wait(now),
+            self.spinner_wait(now),
+            self.reading.wait(now),
             self.app
                 .answering()
                 .and_then(|answering| answering.place_source_wait(now)),
-            self.properties_wait(),
+            self.file_manager
+                .as_ref()
+                .is_some_and(file_manager_host::Connection::report_waits)
+                .then_some(Duration::ZERO),
         ]
         .into_iter()
         .flatten()
@@ -1599,49 +1801,25 @@ impl Application for Explorer {
     }
 
     fn poll(&mut self, desk: &mut Desk<Self>, now: Instant) {
-        self.report_properties_shown(desk);
-        self.dirty |= self.app.expire_status_controls(now) | self.app.poll_network_close();
-        if let Some(busy) = &self.app.busy {
-            let badge = self
-                .app
-                .busy_progress
-                .map_or("…".into(), seeddesk_app_file_browser::regional::integer);
-            let mut state = tray::State::new(
-                "file-explorer",
-                format!("{} · {}", ui::text(TITLE), busy),
-                tray::Icon::badge(
-                    &badge,
-                    seeddesk_ui::appearance::theme::with(|t| {
-                        t.palette.widgets.app_file_explorer_tray_busy.argb()
-                    }),
-                ),
-            );
-            state.item_is_menu = true;
-            state.tooltip = busy.clone();
-            if self.app.transfer_active {
-                state.menu = self.app.command_table().tray_menu([(1, 111)]);
-            }
-            if let Some(item) = &self.tray {
-                item.update(state);
-            } else {
-                self.tray =
-                    tray::Item::listen(desk, state, |explorer: &mut Explorer, desk, event| {
-                        if matches!(event, tray::Event::Menu(1)) {
-                            explorer.app.window_command(111);
-                            desk.redraw(explorer.window);
-                        }
-                    })
-                    .ok();
-            }
-        } else {
-            self.tray = None;
+        if let Some(connection) = &mut self.file_manager {
+            connection.report_shown(desk, self.window);
         }
+        self.dirty |= self.app.expire_status_controls(now) | self.app.poll_network_close();
+        self.show_work_in_tray(desk);
         if let Some(answering) = self.app.answering_mut() {
             self.dirty |= answering.poll(desk, self.window);
         }
         self.settle_clipboard(desk);
         self.begin_drag(desk);
-        self.follow_directory(false);
+        if self.reading.settled(now) {
+            self.read_again();
+        }
+        let wanted = desk.keyboard_focus() == Some(self.window) && self.unfollowed();
+        if self.reading.refresh(wanted, now) {
+            // It may have become possible to follow it since.
+            self.follow_directory(now, true);
+            self.app.reload();
+        }
         if self.app.exit {
             self.refuse_drop();
             if self.app.request_file_close() {
@@ -1654,6 +1832,12 @@ impl Application for Explorer {
         // What is about to be drawn is what the background threads are asked
         // about, so this happens before the frame rather than after
         // whichever event happened to change it.
+        let moved = self.app.advance_marquee(now);
+        if moved != Damage::Nothing {
+            desk.note(self.window, FrameTrigger::Animation);
+            // What is chosen is told once the box is let go of, not for every frame it is drawn.
+            desk.damage_look(self.window, moved);
+        }
         self.flush_requests(desk);
         self.follow_spinner(desk, now);
         if std::mem::take(&mut self.dirty) {
@@ -1677,19 +1861,23 @@ impl Application for Explorer {
         y: f64,
         offered: &[String],
     ) -> Option<DropWish> {
-        if self.showing_properties() {
-            return None;
-        }
-        self.dirty |= self.app.drag_moved(x, y);
         let question_stands = self
             .app
             .answering()
             .is_some_and(chooser_window::Answering::question_stands);
-        let landing = self.app.drop_target().is_some() && !question_stands;
-        let format = drag::FILE_LIST.choose(offered).filter(|_| landing)?;
+        let Some(format) = drag::FILE_LIST.choose(offered).filter(|_| !question_stands) else {
+            // Only files can land here, so nothing shows where they would.
+            self.dirty |= self.app.drag_left();
+            return None;
+        };
+        self.dirty |= self.app.drag_moved(x, y);
+        self.app.drop_target()?;
         // Files dropped on the Trash are moved to Trash; nothing is copied
         // there.
         let trash = self.app.drop_target().is_some_and(|target| target.trash());
+        // Pinned folders stay where they are, so nothing is told to let go of
+        // them as after a move.
+        let pins = self.app.drop_target().is_some_and(|target| target.pins());
         Some(DropWish {
             format: format.to_owned(),
             actions: if trash {
@@ -1697,7 +1885,11 @@ impl Application for Explorer {
             } else {
                 DndAction::Move | DndAction::Copy
             },
-            preferred: DndAction::Move,
+            preferred: if pins {
+                DndAction::Copy
+            } else {
+                DndAction::Move
+            },
         })
     }
 
@@ -1762,6 +1954,7 @@ impl Application for Explorer {
 
     fn drag_ended(&mut self, _: &mut Desk<Self>, _: DragEnd) {
         drop(self.carried.take());
+        self.app.drag_ended();
     }
 
     fn close_requested(&mut self, desk: &mut Desk<Self>, window: WindowId) {
@@ -1785,6 +1978,7 @@ impl Application for Explorer {
 
     fn closing(&mut self, _: &mut Desk<Self>) {
         self.measures.close();
+        self.pictures.close();
         self.refuse_drop();
         if let Some(mut connection) = self.file_manager.take() {
             connection.close();
@@ -1801,9 +1995,6 @@ impl Application for Explorer {
         x: f64,
         y: f64,
     ) -> Option<impl serde::Serialize> {
-        if let Some(panel) = self.properties_inspect(x, y) {
-            return panel;
-        }
         match &self.app {
             Browser::Own(app) => inspect::payload(app, x, y),
             Browser::Answering(answering) => answering.inspect(x, y),
@@ -1811,14 +2002,26 @@ impl Application for Explorer {
     }
 
     fn inventory(&mut self, _: &Desk<Self>, _: WindowId, max_nodes: u32) -> impl InventoryAnswer {
-        if let Some(panel) = self.properties_inventory(max_nodes) {
-            return panel;
-        }
         match &self.app {
             Browser::Own(app) => inspect::inventory(app, max_nodes),
             Browser::Answering(answering) => answering.inventory(max_nodes),
         }
     }
+}
+
+/// Read the pinned folders again whenever their document changes. Asking to
+/// follow it answers once as well, which closes the gap since it was read.
+fn follow_pinned(
+    handle: &LoopHandle<'static, Shell<Explorer>>,
+    document: &Path,
+) -> std::io::Result<watch::AsyncWatcher> {
+    let watcher = watch::AsyncWatcher::new()?;
+    watcher.on_loop(handle, |_, shell: &mut Shell<Explorer>| {
+        shell.app.app.refresh_pinned();
+        shell.app.flush_requests(&mut shell.desk);
+    })?;
+    watcher.file(0, document);
+    Ok(watcher)
 }
 
 /// Treat anything other than an explicit Move—including an empty negotiated action—as Copy so files
@@ -1834,7 +2037,9 @@ fn drop_action(action: DndAction) -> DropAction {
 #[cfg(test)]
 mod tests {
     include!("style_gallery.rs");
-    use super::{drag, pointer_button, PointerButton, BTN_LEFT, BTN_MIDDLE, BTN_RIGHT};
+    use super::{
+        drag, pointer_button, PointerButton, BTN_EXTRA, BTN_LEFT, BTN_MIDDLE, BTN_RIGHT, BTN_SIDE,
+    };
 
     #[test]
     fn a_paste_into_the_list_takes_the_form_that_says_whether_to_move() {
@@ -2297,7 +2502,142 @@ mod tests {
         assert_eq!(pointer_button(BTN_LEFT), Some(PointerButton::Primary));
         assert_eq!(pointer_button(BTN_RIGHT), Some(PointerButton::Secondary));
         assert_eq!(pointer_button(BTN_MIDDLE), Some(PointerButton::Middle));
-        assert_eq!(pointer_button(BTN_MIDDLE + 1), None);
+        assert_eq!(pointer_button(BTN_SIDE), Some(PointerButton::Back));
+        assert_eq!(pointer_button(BTN_EXTRA), Some(PointerButton::Forward));
+        assert_eq!(pointer_button(BTN_EXTRA + 1), None);
+    }
+
+    #[test]
+    fn f4_opens_a_terminal_in_the_open_folder_once_and_not_behind_a_question() {
+        use seeddesk_app_file_browser::shell::{self, test::TestWindow, Keysym};
+        let scratch = seeddesk_app_file_browser::test_support::Directory::new("explorer-f4");
+        scratch.write("notes.txt", "hello");
+        let mut window = TestWindow::open(
+            seeddesk_app_ui::this_application!(),
+            shell::Window::new(super::TITLE, 720, 480),
+            |desk, window| {
+                super::Explorer::fixture_open(
+                    desk,
+                    window,
+                    scratch.path.clone(),
+                    scratch.path.clone(),
+                )
+                .unwrap()
+            },
+        );
+        let (commands, requests) = std::sync::mpsc::channel();
+        let _worker =
+            window.with(|explorer, _| std::mem::replace(&mut explorer.commands, commands));
+        let terminals = || {
+            requests
+                .try_iter()
+                .filter(|request| {
+                    matches!(request, super::Request::OpenSeedTerm { directory }
+                        if *directory == scratch.path)
+                })
+                .count()
+        };
+        window.press_key(seeddesk_app_file_browser::keys::Key::F2);
+        assert!(window.app().app.renaming());
+        window.key(Keysym::F4);
+        assert_eq!(terminals(), 0, "a name is being typed");
+        window.key(Keysym::Escape);
+        window.key(Keysym::F4);
+        assert_eq!(terminals(), 1);
+    }
+
+    #[test]
+    fn preferences_hold_for_both_windows_and_a_saved_window_keeps_its_own_view() {
+        use seeddesk_app_file_browser::{files, preferences, views::View};
+        let scratch = seeddesk_app_file_browser::test_support::Directory::new("explorer-prefs");
+        let file = scratch.join("preferences.json");
+        let open = || {
+            super::browser(
+                super::text::Text::new().unwrap(),
+                scratch.path.clone(),
+                scratch.path.clone(),
+                &super::Kept {
+                    preferences: Some(preferences::Memory::at(&file)),
+                    ..super::Kept::default()
+                },
+            )
+        };
+        let memory = preferences::Memory::at(&file);
+        let mut first = super::browser(
+            super::text::Text::new().unwrap(),
+            scratch.path.clone(),
+            scratch.path.clone(),
+            &super::Kept {
+                preferences: Some(memory.clone()),
+                ..super::Kept::default()
+            },
+        );
+        first.set_view(View::Preview);
+        first.sort_by(files::Column::Modified);
+        memory.finish_for_test();
+        let chooser = super::chooser_window::panel_for_test(
+            &scratch.path,
+            &super::Kept {
+                preferences: Some(preferences::Memory::at(&file)),
+                ..super::Kept::default()
+            },
+        );
+        let mut next = open();
+        for app in [&chooser.browser, &next] {
+            assert_eq!(app.view, View::Preview);
+            assert_eq!(app.sort, files::Sort::new(files::Column::Modified, false));
+        }
+        let before = std::fs::read(&file).unwrap();
+        let saved = serde_json::json!({"v": 1, "tabs": [], "front": 0, "view": "grid"});
+        assert!(super::startup_state::restore(&mut next, &saved));
+        assert_eq!(next.view, View::Grid, "the saved window's view wins");
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+        assert_eq!(open().view, View::Preview, "and is not kept for others");
+    }
+
+    #[test]
+    fn a_file_opens_its_folder_with_that_file_chosen_and_special_files_are_refused() {
+        use super::Start;
+        let scratch = seeddesk_app_file_browser::test_support::Directory::new("start-at-file");
+        for name in ["a.txt", "notes.txt", ".profile"] {
+            scratch.write(name, "hello");
+        }
+        assert_eq!(
+            Start::at(&scratch.path).unwrap(),
+            Start::folder(scratch.path.clone())
+        );
+        for name in ["notes.txt", ".profile"] {
+            let start = Start::at(&scratch.join(name)).unwrap();
+            assert_eq!(start.folder, scratch.path);
+            let mut app = super::browser(
+                super::text::Text::new().unwrap(),
+                scratch.path.clone(),
+                start.folder,
+                &super::Kept::default(),
+            );
+            app.choose_when_listed(start.file.as_deref().unwrap());
+            super::finish_fixture_listing(&mut app);
+            let chosen: Vec<_> = app.selections().map(|entry| entry.name.clone()).collect();
+            assert_eq!(chosen, [name]);
+        }
+        let _socket = std::os::unix::net::UnixListener::bind(scratch.join("socket")).unwrap();
+        for refused in [
+            scratch.join("socket"),
+            scratch.join("missing"),
+            "/dev/null".into(),
+        ] {
+            assert_eq!(
+                Start::at(&refused).unwrap_err().kind(),
+                std::io::ErrorKind::NotADirectory,
+                "{}",
+                refused.display()
+            );
+        }
+        assert_eq!(
+            Start::at(std::path::Path::new("/run/seeddesk-filesystems/x")).unwrap(),
+            Start::folder("/run/seeddesk-filesystems/x".into()),
+            "a remote place is looked at once the window is up"
+        );
     }
 
     #[test]
@@ -2311,7 +2651,10 @@ mod tests {
                 super::text::Text::new().expect("the font"),
                 scratch.path.clone(),
                 scratch.path.clone(),
-                Some(&memory),
+                &super::Kept {
+                    sidebar: Some(memory.clone()),
+                    ..super::Kept::default()
+                },
             )
         };
         let mut first = open();

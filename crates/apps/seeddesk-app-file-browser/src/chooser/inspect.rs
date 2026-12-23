@@ -8,7 +8,9 @@ use crate::chooser::layout::{
 use crate::chooser::paint::{
     ANSWER_DRAW, FOOTER_DRAW, ITEMS_DRAW, NAME_DRAW, PANEL_DRAW, REPLACEMENT_DRAW, SOURCES_DRAW,
 };
-use crate::chooser::{Chooser, Item};
+use crate::chooser::Chooser;
+use crate::combobox;
+use crate::geom::Rect;
 use crate::inspect::browser_nodes_in;
 use crate::widget::{Hierarchy, WidgetSource};
 
@@ -60,6 +62,35 @@ pub fn nodes_in(
                 &[REPLACEMENT_DRAW, Layout::HIT_TEST, Chooser::PRESS_ACTION],
             );
         });
+        return true;
+    }
+
+    if let Some(list) = layout.filter_options.filter(|list| list.frame.holds(x, y)) {
+        hierarchy.push_rect(
+            chooser.filters()[chooser.active_filter()].label.clone(),
+            "menu",
+            false,
+            list.frame.into(),
+            &[FOOTER_DEFINITION, combobox::LIST_DRAW, Layout::HIT_TEST],
+        );
+        if let Some((filter, row)) = list.option_at(x, y).and_then(|index| {
+            Some((
+                chooser.filters().get(index)?,
+                combobox::option(&list, index)?,
+            ))
+        }) {
+            hierarchy.push_rect(
+                filter.label.clone(),
+                "menu-item",
+                true,
+                row,
+                &hit(
+                    FOOTER_DEFINITION,
+                    combobox::LIST_DRAW,
+                    Chooser::PRESS_ACTION,
+                ),
+            );
+        }
         return true;
     }
 
@@ -133,10 +164,12 @@ pub fn nodes_in(
         if !rect.holds(x, y) {
             continue;
         }
-        let label = chooser
-            .items()
-            .get(*index)
-            .map_or_else(String::new, |item: &Item| item.label.clone());
+        let mut label = chooser.item_label(*index).unwrap_or_default();
+        if let Some(item) = chooser.items().get(*index) {
+            if !item.detail.is_empty() {
+                label = format!("{label} {}", item.detail);
+            }
+        }
         hierarchy.push_rect(
             label,
             "row",
@@ -154,7 +187,7 @@ pub fn nodes_in(
             } else {
                 chooser.name.text().to_owned()
             },
-            "field",
+            "text-field",
             true,
             layout.name,
             &hit(FOOTER_DEFINITION, NAME_DRAW, Chooser::TYPING_ACTION),
@@ -193,6 +226,21 @@ pub fn nodes_in(
         return true;
     }
 
+    if layout.filter_box.holds(x, y) {
+        hierarchy.push_rect(
+            chooser.filters()[chooser.active_filter()].label.clone(),
+            "combobox",
+            true,
+            layout.filter_box,
+            &hit(
+                FOOTER_DEFINITION,
+                combobox::FIELD_DRAW,
+                Chooser::PRESS_ACTION,
+            ),
+        );
+        return true;
+    }
+
     for (rect, label) in [
         (layout.cancel, chooser.cancellation_label()),
         (layout.confirm, chooser.action_label()),
@@ -205,6 +253,36 @@ pub fn nodes_in(
                 rect,
                 &[FOOTER_DRAW, Layout::HIT_TEST, Chooser::PRESS_ACTION],
             );
+            return true;
+        }
+    }
+
+    let nothing_there = || {
+        let place = chooser.places().get(chooser.showing_place()?)?;
+        Some(place.when_empty.clone())
+    };
+    for (rect, words, draw) in [
+        (
+            layout.title,
+            Some(super::paint::title_of(chooser)),
+            PANEL_DRAW,
+        ),
+        (layout.when_empty, nothing_there(), ITEMS_DRAW),
+        (
+            layout.name_label,
+            Some(crate::localization::text("Name").to_owned()),
+            NAME_DRAW,
+        ),
+        (
+            layout.answer_label,
+            Some(crate::localization::text("Folder").to_owned()),
+            ANSWER_DRAW,
+        ),
+    ] {
+        if rect.holds(x, y) {
+            if let Some(words) = words {
+                hierarchy.push_rect(words, "text", false, rect, &[PANEL_DEFINITION, draw]);
+            }
             return true;
         }
     }
@@ -231,24 +309,50 @@ pub fn inventory<P: serde::Serialize>(
         crate::inspect::leaf_roles(&browser),
         |node| inventory_interaction_in(chooser, &browser, node),
     );
-    attach_panel_identity(chooser, &mut answer);
-    crate::inspect::attach_all_inventory_in(&chooser.browser, &browser, &mut answer, false);
+    attach_inventory_in(chooser, &browser, &mut answer);
     answer.bound();
     answer
 }
 
-/// The panel stays the same container while its directory label changes.
-/// Window hosts that collect their own chrome attach this identity too, so
-/// descendants remain bound to this panel rather than its displayed folder.
-pub fn attach_panel_identity(
+/// Names and values everything of the panel and its browser that was
+/// collected. Window hosts that collect their own chrome attach this too,
+/// from the browser layout they collected with.
+pub fn attach_inventory_in(
+    chooser: &Chooser,
+    browser: &crate::layout::Layout,
+    answer: &mut seeddesk_app_ui::inventory::Inventory,
+) {
+    crate::inspect::attach_all_inventory_in(&chooser.browser, browser, answer);
+    attach_panel_inventory(chooser, answer);
+}
+
+/// The panel's own controls. It stays the same container while its directory
+/// label changes, so descendants remain bound to this panel rather than its
+/// displayed folder. After the browser's, which may name every dialog.
+pub fn attach_panel_inventory(
     chooser: &Chooser,
     answer: &mut seeddesk_app_ui::inventory::Inventory,
 ) {
+    use seeddesk_app_ui::inventory::Value;
+    use seeddesk_app_ui::inventory_is_rect as is_rect;
+    let layout = chooser.layout();
     for node in &mut answer.nodes {
-        if node.role == "dialog"
-            && seeddesk_app_ui::inventory_is_rect!(node, chooser.layout().panel)
-        {
-            node.control_id = Some("file-chooser-panel".to_owned());
+        match node.role.as_str() {
+            "dialog" if is_rect!(node, layout.panel) => {
+                node.control_id = Some("file-chooser-panel".to_owned());
+            }
+            "text-field" if is_rect!(node, layout.name) => {
+                node.control_id = Some("file-chooser-name".to_owned());
+                node.value = chooser.name.inventory_value();
+            }
+            "combobox" if is_rect!(node, layout.filter_box) => {
+                node.control_id = Some("file-chooser-filter".to_owned());
+                node.value = chooser
+                    .filters()
+                    .get(chooser.active_filter())
+                    .map(|filter| Value::text(&filter.label, None));
+            }
+            _ => {}
         }
     }
 }
@@ -286,12 +390,19 @@ pub fn inventory_points_in(chooser: &Chooser, browser: &crate::layout::Layout) -
             layout.answer,
             layout.cancel,
             layout.confirm,
+            layout.filter_box,
             layout.place_status,
             layout.place_retry,
             layout.place_copy
         );
         for area in layout.sources.iter().chain(&layout.filters) {
             probe!(&mut points, window, *area);
+        }
+        if let Some(list) = layout.filter_options {
+            probe!(&mut points, window, Rect::from(list.frame));
+            for (_, row) in list.shown() {
+                probe!(&mut points, window, Rect::from(row));
+            }
         }
         if !layout.place_bar.thumb.is_empty() {
             probe!(
@@ -335,7 +446,18 @@ pub fn inventory_interaction_in(
     let layout = chooser.layout();
     let mut state = crate::inspect::inventory_interaction_in(&chooser.browser, browser, node);
     if is_rect!(node, layout.name) && state.interactive {
-        state.focused = Some(chooser.naming());
+        state.focused = Some(chooser.name_has_keys());
+    }
+    if is_rect!(node, layout.filter_box) && state.interactive {
+        state.focused = Some(chooser.filter_has_keys() && !chooser.keys_elsewhere);
+        state.expanded = Some(layout.filter_options.is_some());
+    }
+    if let Some(list) = layout.filter_options.filter(|_| node.role == "menu-item") {
+        for (index, row) in list.shown() {
+            if is_rect!(node, Rect::from(row)) {
+                state.selected = Some(index == chooser.active_filter());
+            }
+        }
     }
     for (index, area) in layout.filters.iter().enumerate() {
         if is_rect!(node, *area) && state.interactive {

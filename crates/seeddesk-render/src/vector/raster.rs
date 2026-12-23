@@ -385,6 +385,138 @@ pub fn rasterize_and_cache_vector(
     })
 }
 
+/// The most tiles one scene `VectorPath` is drawn with at its full scale.
+/// A path needing more, even within what shows of it, is drawn as one tile
+/// at a smaller scale instead.
+pub const MAX_VECTOR_TILES_PER_PATH: usize = 16;
+
+/// A scene `VectorPath`'s tiles, each with the rectangle, in the node's local
+/// units, it covers. A path that fits one tile at its scale is drawn with
+/// [`cache_scene_vector`]'s single tile. A larger one, such as a hill or a
+/// curtain spanning a large display, is drawn at its full scale with a grid
+/// of tiles, keeping only those meeting `visible` (in local units, where
+/// known), rather than as one tile stretched from a smaller scale, which
+/// shows its pixels and blurs its edges.
+#[allow(clippy::too_many_arguments)]
+pub fn cache_scene_vector_tiles(
+    atlas: &mut TextureAtlas,
+    commands: &[VectorPathCommand],
+    fill: Option<VectorFill>,
+    stroke: Option<VectorStroke>,
+    fill_rule: FillRule,
+    scale_percent: u16,
+    visible: Option<seeddesk_scene::RectF>,
+    stats: &mut VectorCacheStats,
+) -> Result<Vec<(CachedVector, seeddesk_scene::RectF)>> {
+    let mut request = VectorRasterRequest::new(commands)
+        .with_fill_rule(fill_rule)
+        .with_scale(f32::from(scale_percent.max(1)) / 100.0);
+    request.fill = fill;
+    request.stroke = stroke;
+    let bounds = vector_paint_bounds(&request)?;
+    let quantized = self::scale_percent(request.scale);
+    let scale = f64::from(quantized) / 100.0;
+    let limit = f64::from(MAX_VECTOR_TILE_DIMENSION);
+    let extent = (bounds[2] - bounds[0]).max(bounds[3] - bounds[1]) * scale;
+    let single = |atlas: &mut TextureAtlas, stats: &mut VectorCacheStats| {
+        cache_scene_vector(
+            atlas,
+            commands,
+            fill,
+            stroke,
+            fill_rule,
+            scale_percent,
+            stats,
+        )
+        .map(|tile| vec![tile])
+    };
+    if extent + 2.0 <= limit {
+        return single(atlas, stats);
+    }
+    let device = bounds.map(|v| v * scale);
+    ensure!(
+        device.iter().all(|v| v.abs() <= MAX_DEVICE_COORDINATE),
+        "the vector path lies too far from the origin to rasterise"
+    );
+    let mut area = [
+        device[0].floor(),
+        device[1].floor(),
+        device[2].ceil(),
+        device[3].ceil(),
+    ];
+    if let Some(visible) = visible {
+        // One pixel more each way, for the edges' smoothing.
+        let shown = [
+            (f64::from(visible.x) * scale).floor() - 1.0,
+            (f64::from(visible.y) * scale).floor() - 1.0,
+            (f64::from(visible.right()) * scale).ceil() + 1.0,
+            (f64::from(visible.bottom()) * scale).ceil() + 1.0,
+        ];
+        area = [
+            area[0].max(shown[0]),
+            area[1].max(shown[1]),
+            area[2].min(shown[2]),
+            area[3].min(shown[3]),
+        ];
+        if area[2] <= area[0] || area[3] <= area[1] {
+            return Ok(Vec::new());
+        }
+    }
+    let columns = ((area[2] - area[0]) / limit).ceil() as usize;
+    let rows = ((area[3] - area[1]) / limit).ceil() as usize;
+    if columns.saturating_mul(rows) > MAX_VECTOR_TILES_PER_PATH {
+        return single(atlas, stats);
+    }
+    let mut tiles = Vec::with_capacity(columns * rows);
+    for row in 0..rows {
+        for column in 0..columns {
+            let x0 = area[0] + column as f64 * limit;
+            let y0 = area[1] + row as f64 * limit;
+            let layout = VectorTileLayout {
+                width: (area[2] - x0).min(limit) as u32,
+                height: (area[3] - y0).min(limit) as u32,
+                device_origin: [x0 as i32, y0 as i32],
+                scale: scale as f32,
+                scale_percent: quantized,
+            };
+            // Tiles of one path may share a size: their place tells them apart.
+            let mut key = vector_cache_key(&request, &layout);
+            for word in layout.device_origin {
+                key.path_hash =
+                    (key.path_hash ^ u64::from(word as u32)).wrapping_mul(0x0000_0100_0000_01b3);
+            }
+            let (region, hit) = match atlas.get_vector(key) {
+                Some(region) => {
+                    stats.hits += 1;
+                    (region, true)
+                }
+                None => {
+                    let pixels = rasterize_with_layout(&request, &layout);
+                    let region = atlas.insert_vector(key, layout.width, layout.height, &pixels)?;
+                    stats.misses += 1;
+                    (region, false)
+                }
+            };
+            let local = seeddesk_scene::RectF::new(
+                (x0 / scale) as f32,
+                (y0 / scale) as f32,
+                (f64::from(layout.width) / scale) as f32,
+                (f64::from(layout.height) / scale) as f32,
+            );
+            tiles.push((
+                CachedVector {
+                    key,
+                    region,
+                    layout,
+                    hit,
+                },
+                local,
+            ));
+        }
+    }
+    Ok(tiles)
+}
+
 /// A scene `VectorPath`'s tile through [`rasterize_and_cache_vector`]: the
 /// cached tile and the rectangle, in the node's local units, it covers.
 /// Every tier draws a vector node this way, so fill rules, gradients and

@@ -218,12 +218,14 @@ change_set! {
             capture_presentations: Vec<ScenePresentation> = capture_presentations,
             windows: Vec<WindowVisualTransform> = windows,
             effect: Option<FullScreenEffect> = effect,
-            window_effects: Vec<String> = window_effects,
             particles: Vec<ParticleEmitter> = particles,
+            custom_particle_sprites: Vec<CustomParticleSprite> = custom_particle_sprites,
             background_program: Option<BackgroundProgram> = background_program,
             retained_scene: Option<RetainedScenePayload> = retained_scene,
             capture_retained_scene: Option<RetainedScenePayload> = capture_retained_scene,
             theme_hint: Option<ActiveThemeHint> = theme_hint,
+            chrome_slots: Vec<DesktopChromeSlot> = chrome_slots,
+            control_impulses: Vec<DesktopControlImpulse> = control_impulses,
         }
         outputs {}
     }
@@ -885,6 +887,7 @@ mod tests {
             is_full_reset: false,
             has_active_animations: false,
             delta_bytes: std::sync::Arc::from([1u8, 2, 3, 4]),
+            chrome_windows: Vec::new(),
         });
         next.appearance.decorative_overlay.elements = vec![SolidSceneElement {
             rectangle: SceneRect {

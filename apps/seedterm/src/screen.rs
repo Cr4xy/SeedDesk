@@ -2,11 +2,35 @@
 //! font dependencies so terminal rules are unit-tested directly.
 
 use seeddesk_app_drawing::widget_source;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::path::PathBuf;
+use std::sync::OnceLock;
 
 use crate::colour::{Attributes, Cell, Colour, Style};
-use crate::grid::{character_width, wide_tail, Extensions, Line};
-use crate::parser::{Handler, Parameters, Parser};
+use crate::grid::{
+    character_width, wide_tail, Extensions, Line, COMMAND_FINISHED, COMMAND_START, OUTPUT_START,
+    PROMPT_START,
+};
+use crate::parser::{Handler, OscTerminator, Parameters, Parser};
+
+/// Kitty keyboard protocol Level 1: disambiguate Escape, modified Enter/Tab/Backspace,
+/// and Ctrl/Alt/Super chords via `CSI u`.
+pub const KITTY_DISAMBIGUATE: u8 = 1 << 0;
+const MAX_KITTY_STACK: usize = 16;
+
+/// Bounded count of live interned `OSC 8` hyperlinks per screen so hostile output cannot grow
+/// memory without bound.
+const MAX_SCREEN_LINKS: usize = 4096;
+const MAX_OSC8_URI_CHARS: usize = 2048;
+const MAX_OSC8_ID_CHARS: usize = 256;
+const MAX_OSC7_BYTES: usize = 4096;
+
+/// One interned `OSC 8` hyperlink destination owned by `Screen`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkTarget {
+    pub uri: String,
+    pub id: Option<String>,
+}
 
 /// How many lines of scrollback are kept. Beyond this the oldest line is
 /// dropped, because a window that never forgets is a window that eventually
@@ -96,6 +120,12 @@ pub struct Modes {
     pub mouse_encoding: MouseEncoding,
     pub focus_events: bool,
     pub alternate: bool,
+    /// `DEC 2026`: buffer repaints until the program finishes an atomic frame update.
+    pub synchronized_output: bool,
+    /// Active top-of-stack Kitty keyboard flags for the current screen.
+    pub kitty_keyboard: u8,
+    /// Xterm `modifyOtherKeys` level (`0`, `1`, or `2`).
+    pub modify_other_keys: u8,
 }
 
 impl Modes {
@@ -135,6 +165,9 @@ impl Default for Modes {
             mouse_encoding: MouseEncoding::Legacy,
             focus_events: false,
             alternate: false,
+            synchronized_output: false,
+            kitty_keyboard: 0,
+            modify_other_keys: 0,
         }
     }
 }
@@ -217,12 +250,21 @@ pub struct Screen {
     saved: Cursor,
     /// The cursor of whichever screen is not showing.
     saved_other: Cursor,
+    /// Per-screen Kitty keyboard protocol flag stacks (primary and alternate stay independent).
+    kitty_stack: Vec<u8>,
+    kitty_stack_other: Vec<u8>,
     /// The scrolling region, as inclusive row indices.
     top: usize,
     bottom: usize,
     tabs: Vec<bool>,
     pub modes: Modes,
     pub title: Option<String>,
+    /// Current working directory last reported by the shell via `OSC 7`.
+    pub cwd: Option<PathBuf>,
+    /// Interned `OSC 8` hyperlink targets keyed by non-zero span IDs stored on lines.
+    links: BTreeMap<u32, LinkTarget>,
+    next_link_id: u32,
+    active_link: u32,
     /// How far up the scrollback the view is: zero is the live screen.
     pub view: usize,
     /// A reader can hold the live edge without first scrolling upwards.
@@ -262,11 +304,17 @@ impl Screen {
             cursor: Cursor::default(),
             saved: Cursor::default(),
             saved_other: Cursor::default(),
+            kitty_stack: Vec::new(),
+            kitty_stack_other: Vec::new(),
             top: 0,
             bottom: rows - 1,
             tabs: default_tabs(columns),
             modes: Modes::default(),
             title: None,
+            cwd: None,
+            links: BTreeMap::new(),
+            next_link_id: 1,
+            active_link: 0,
             view: 0,
             reading_hold: false,
             dropped: 0,
@@ -744,6 +792,10 @@ impl Screen {
         if width == 2 {
             self.line_mut(row).set(column + 1, wide_tail(style));
         }
+        if self.active_link != 0 {
+            let id = self.active_link;
+            self.line_mut(row).set_link(column, width, id);
+        }
 
         if column + width >= self.columns {
             self.cursor.column = self.columns - 1;
@@ -954,6 +1006,7 @@ impl Screen {
             return;
         }
         self.reading_hold = false;
+        self.active_link = 0;
         self.epoch = next_epoch();
         self.attachment = None;
         self.prefix = None;
@@ -973,11 +1026,15 @@ impl Screen {
             });
             self.modes.alternate = true;
             self.view = 0;
+            self.kitty_stack_other = std::mem::take(&mut self.kitty_stack);
+            self.modes.kitty_keyboard = 0;
         } else {
             if let Some(stored) = self.stored.take() {
                 self.lines = stored.lines;
             }
             self.modes.alternate = false;
+            self.kitty_stack = std::mem::take(&mut self.kitty_stack_other);
+            self.modes.kitty_keyboard = self.kitty_stack.last().copied().unwrap_or(0);
             if save_cursor {
                 self.cursor = self.saved_other;
                 self.cursor.row = self.cursor.row.min(self.rows - 1);
@@ -1045,6 +1102,7 @@ impl Screen {
             }
             1049 => self.use_alternate(on, true, true),
             2004 => self.modes.bracketed_paste = on,
+            2026 => self.modes.synchronized_output = on,
             _ => {}
         }
     }
@@ -1065,6 +1123,11 @@ impl Screen {
         self.modes.cursor_visible = true;
         self.modes.application_cursor = false;
         self.modes.application_keypad = false;
+        self.modes.synchronized_output = false;
+        self.modes.modify_other_keys = 0;
+        self.kitty_stack.clear();
+        self.modes.kitty_keyboard = 0;
+        self.active_link = 0;
         self.top = 0;
         self.bottom = self.rows - 1;
         self.cursor.style = Style::PLAIN;
@@ -1074,6 +1137,94 @@ impl Screen {
         self.goto(0, 0);
     }
 
+    #[must_use]
+    pub fn link_target(&self, id: u32) -> Option<&LinkTarget> {
+        if id == 0 {
+            return None;
+        }
+        self.links.get(&id)
+    }
+
+    fn gc_links(&mut self) {
+        let mut live = HashSet::new();
+        if self.active_link != 0 {
+            live.insert(self.active_link);
+        }
+        for line in self
+            .lines
+            .iter()
+            .chain(self.scrollback.iter())
+            .chain(self.stored.iter().flat_map(|s| s.lines.iter()))
+        {
+            for span in line.link_spans() {
+                live.insert(span.id);
+            }
+        }
+        self.links.retain(|id, _| live.contains(id));
+    }
+
+    fn intern_link(&mut self, uri: String, id: Option<String>) -> u32 {
+        if let Some((&existing, _)) = self
+            .links
+            .iter()
+            .find(|(_, target)| target.uri == uri && target.id == id)
+        {
+            return existing;
+        }
+        if self.links.len() >= MAX_SCREEN_LINKS {
+            self.gc_links();
+            if self.links.len() >= MAX_SCREEN_LINKS {
+                return 0;
+            }
+        }
+        loop {
+            let candidate = self.next_link_id;
+            self.next_link_id = self.next_link_id.wrapping_add(1).max(1);
+            if candidate != 0 && !self.links.contains_key(&candidate) {
+                self.links.insert(candidate, LinkTarget { uri, id });
+                return candidate;
+            }
+        }
+    }
+
+    /// Jump the viewport so the previous `OSC 133 ; A` prompt starts at the top of the screen.
+    pub fn jump_previous_prompt(&mut self) -> bool {
+        if self.modes.alternate {
+            return false;
+        }
+        let current = self.first_visible_row();
+        let Some(target) = (0..current)
+            .rev()
+            .find(|&row| self.line(row).is_some_and(Line::has_prompt_start))
+        else {
+            return false;
+        };
+        self.jump_to_first_visible(target)
+    }
+
+    /// Jump the viewport down to the next `OSC 133 ; A` prompt (or the live bottom if none below).
+    pub fn jump_next_prompt(&mut self) -> bool {
+        if self.modes.alternate {
+            return false;
+        }
+        let current = self.first_visible_row();
+        let max_top = self.maximum_view();
+        if let Some(target) = ((current + 1)..self.total_rows())
+            .find(|&row| self.line(row).is_some_and(Line::has_prompt_start))
+        {
+            return self.jump_to_first_visible(target.min(max_top));
+        }
+        self.scroll_to_bottom()
+    }
+
+    fn jump_to_first_visible(&mut self, target: usize) -> bool {
+        let max_top = self.maximum_view();
+        let desired_view = max_top.saturating_sub(target.min(max_top));
+        let delta =
+            isize::try_from(desired_view).unwrap_or(0) - isize::try_from(self.view).unwrap_or(0);
+        self.scroll_view(delta)
+    }
+
     /// Deliberate display recovery. Keep both buffers, their history and the
     /// current alternate-screen membership. This never changes child termios.
     pub fn reset_display(&mut self) {
@@ -1081,6 +1232,7 @@ impl Screen {
         let view = self.view;
         let held = self.reading_hold;
         self.soft_reset();
+        self.kitty_stack_other.clear();
         self.modes = Modes {
             alternate,
             ..Modes::default()
@@ -1126,9 +1278,16 @@ impl Screen {
                 1 => self.cursor.style.attributes.insert(Attributes::BOLD),
                 2 => self.cursor.style.attributes.insert(Attributes::DIM),
                 3 => self.cursor.style.attributes.insert(Attributes::ITALIC),
-                // Doubly underlined is drawn as underlined; the distinction is
-                // not one this window's single rule can carry.
-                4 | 21 => self.cursor.style.attributes.insert(Attributes::UNDERLINE),
+                // Colon subparameter `4:0` turns underline off; `4` and `4:1..=5`
+                // turn it on (all drawn with SeedTerm's single underline rule).
+                4 => match parameter.and_then(|parameter| parameter.part(1)) {
+                    Some(0) => self.cursor.style.attributes.remove(Attributes::UNDERLINE),
+                    None | Some(1..=5) => {
+                        self.cursor.style.attributes.insert(Attributes::UNDERLINE)
+                    }
+                    _ => {}
+                },
+                21 => self.cursor.style.attributes.insert(Attributes::UNDERLINE),
                 5 | 6 => self.cursor.style.attributes.insert(Attributes::BLINK),
                 7 => self.cursor.style.attributes.insert(Attributes::REVERSE),
                 8 => self.cursor.style.attributes.insert(Attributes::HIDDEN),
@@ -1173,6 +1332,13 @@ impl Screen {
                     index += used;
                 }
                 49 => self.cursor.style.background = Colour::Default,
+                // Consume underline colour arguments (both `58:2:...` and `58;2;r;g;b`)
+                // so their numeric components are never parsed as separate SGR attributes.
+                58 => {
+                    let (_, used) = extended_colour(parameters, index, parameter);
+                    index += used;
+                }
+                59 => {}
                 90..=97 => {
                     self.cursor.style.foreground = Colour::Indexed(index_of(value - 90) + 8);
                 }
@@ -1512,6 +1678,113 @@ impl Handler for Screen {
                 }
             }
             (None, [], b'm') => self.select_graphic_rendition(parameters),
+            // Xterm `XTMODKEYS` (`CSI > 4 ; Ps m` / `CSI ? 4 m`).
+            (Some(b'>'), [], b'm') => {
+                if parameters.is_empty() || parameters.get(0, 0) == 4 {
+                    self.modes.modify_other_keys = match parameters.get(1, 0) {
+                        1 => 1,
+                        2 => 2,
+                        _ => 0,
+                    };
+                }
+            }
+            (Some(b'?'), [], b'm') => {
+                if parameters.get(0, 0) == 4 {
+                    let answer = format!("\x1b[>4;{}m", self.modes.modify_other_keys);
+                    self.reply(answer.as_bytes());
+                }
+            }
+            // Kitty keyboard protocol: query (`?`), push (`>`), pop (`<`), set (`=`).
+            (Some(b'?'), [], b'u') => {
+                let answer = format!("\x1b[?{}u", self.modes.kitty_keyboard);
+                self.reply(answer.as_bytes());
+            }
+            (Some(b'>'), [], b'u') => {
+                let flags = u8::try_from(parameters.get(0, 0)).unwrap_or(0) & KITTY_DISAMBIGUATE;
+                if self.kitty_stack.len() == MAX_KITTY_STACK {
+                    self.kitty_stack.remove(0);
+                }
+                self.kitty_stack.push(flags);
+                self.modes.kitty_keyboard = flags;
+            }
+            (Some(b'<'), [], b'u') => {
+                let count = first(1);
+                let keep = self.kitty_stack.len().saturating_sub(count);
+                self.kitty_stack.truncate(keep);
+                self.modes.kitty_keyboard = self.kitty_stack.last().copied().unwrap_or(0);
+            }
+            (Some(b'='), [], b'u') => {
+                let flags = u8::try_from(parameters.get(0, 0)).unwrap_or(0) & KITTY_DISAMBIGUATE;
+                let mode = parameters.get(1, 1);
+                match mode {
+                    1 => {
+                        if let Some(top) = self.kitty_stack.last_mut() {
+                            *top = flags;
+                        } else {
+                            self.kitty_stack.push(flags);
+                        }
+                    }
+                    2 => {
+                        if let Some(top) = self.kitty_stack.last_mut() {
+                            *top |= flags;
+                        } else {
+                            self.kitty_stack.push(flags);
+                        }
+                    }
+                    3 => {
+                        if let Some(top) = self.kitty_stack.last_mut() {
+                            *top &= !flags;
+                        } else {
+                            self.kitty_stack.push(0);
+                        }
+                    }
+                    _ => {}
+                }
+                self.modes.kitty_keyboard = self.kitty_stack.last().copied().unwrap_or(0);
+            }
+            // `DECRQM`: report whether a private or ANSI mode is set (1), reset (2), or unknown (0).
+            (Some(b'?'), [b'$'], b'p') => {
+                let mode = parameters.get(0, 0);
+                let state = match mode {
+                    1 => Some(self.modes.application_cursor),
+                    5 => Some(self.modes.reverse_video),
+                    6 => Some(self.modes.origin),
+                    7 => Some(self.modes.wrap),
+                    12 => Some(self.modes.cursor_blinks),
+                    25 => Some(self.modes.cursor_visible),
+                    47 | 1047 | 1049 => Some(self.modes.alternate),
+                    1000 => Some(self.modes.mouse_buttons),
+                    1002 => Some(self.modes.mouse_drag),
+                    1003 => Some(self.modes.mouse_motion),
+                    1004 => Some(self.modes.focus_events),
+                    1006 => Some(self.modes.mouse_encoding == MouseEncoding::Sgr),
+                    2004 => Some(self.modes.bracketed_paste),
+                    2026 => Some(self.modes.synchronized_output),
+                    _ => None,
+                };
+                let code = match state {
+                    Some(true) => 1,
+                    Some(false) => 2,
+                    None => 0,
+                };
+                let answer = format!("\x1b[?{mode};{code}$y");
+                self.reply(answer.as_bytes());
+            }
+            (None, [b'$'], b'p') => {
+                let mode = parameters.get(0, 0);
+                let state = match mode {
+                    4 => Some(self.modes.insert),
+                    20 => Some(self.modes.newline),
+                    _ => None,
+                };
+                let code = match state {
+                    Some(true) => 1,
+                    Some(false) => 2,
+                    None => 0,
+                };
+                let answer = format!("\x1b[{mode};{code}$y");
+                self.reply(answer.as_bytes());
+            }
             (None, [], b'n') => match parameters.get(0, 0) {
                 5 => self.reply(b"\x1b[0n"),
                 6 => {
@@ -1559,7 +1832,7 @@ impl Handler for Screen {
         }
     }
 
-    fn command(&mut self, parts: &[&[u8]]) {
+    fn command(&mut self, parts: &[&[u8]], terminator: OscTerminator) {
         let Some(number) = parts.first() else {
             return;
         };
@@ -1578,9 +1851,184 @@ impl Handler for Screen {
                     .collect();
                 self.title = (!title.is_empty()).then_some(title);
             }
+            // `OSC 7 ; file://<host>/<percent-encoded-path>`: shell working directory.
+            b"7" => {
+                let Some(body) = parts.get(1) else {
+                    return;
+                };
+                if let Some(path) = parse_osc7_cwd(body) {
+                    self.cwd = Some(path);
+                }
+            }
+            // `OSC 8 ; params ; uri`: explicit hyperlinks (strictly http/https).
+            b"8" => {
+                let Some(body) = parts.get(1) else {
+                    self.active_link = 0;
+                    return;
+                };
+                let mut split = body.splitn(2, |&byte| byte == b';');
+                let params = split.next().unwrap_or_default();
+                let uri = split.next().unwrap_or_default();
+                if uri.is_empty() {
+                    self.active_link = 0;
+                } else if let Some((validated, id)) = parse_osc8(params, uri) {
+                    self.active_link = self.intern_link(validated, id);
+                } else {
+                    self.active_link = 0;
+                }
+            }
+            // Dynamic colour queries (`OSC 10 ; ?` foreground, `OSC 11 ; ?` background).
+            b"10" | b"11" if parts.get(1) == Some(&b"?".as_slice()) => {
+                let palette = crate::theme::palette();
+                let (code, argb) = if *number == b"10" {
+                    (10, palette.foreground)
+                } else {
+                    (11, palette.background)
+                };
+                let channel = |shift: u32| u16::from(((argb >> shift) & 0xff) as u8) * 0x0101;
+                let mut answer = format!(
+                    "\x1b]{code};rgb:{:04x}/{:04x}/{:04x}",
+                    channel(16),
+                    channel(8),
+                    channel(0)
+                )
+                .into_bytes();
+                answer.extend_from_slice(terminator.bytes());
+                self.reply(&answer);
+            }
+            // `OSC 133 ; A|B|C|D [; ...]`: FinalTerm semantic prompt marks.
+            b"133" => {
+                let Some(body) = parts.get(1) else {
+                    return;
+                };
+                let kind = body.split(|&byte| byte == b';').next().unwrap_or_default();
+                let flag = match kind {
+                    b"A" => PROMPT_START,
+                    b"B" => COMMAND_START,
+                    b"C" => OUTPUT_START,
+                    b"D" => COMMAND_FINISHED,
+                    _ => 0,
+                };
+                if flag != 0 {
+                    let row = self.cursor.row;
+                    self.line_mut(row).mark_prompt(flag);
+                }
+            }
             _ => {}
         }
     }
+}
+
+fn local_hostname() -> &'static str {
+    static HOST: OnceLock<String> = OnceLock::new();
+    HOST.get_or_init(|| {
+        std::fs::read_to_string("/proc/sys/kernel/hostname")
+            .map(|text| text.trim().to_owned())
+            .unwrap_or_default()
+    })
+}
+
+fn parse_osc7_cwd(raw: &[u8]) -> Option<PathBuf> {
+    if raw.is_empty() || raw.len() > MAX_OSC7_BYTES {
+        return None;
+    }
+    let text = std::str::from_utf8(raw).ok()?;
+    if text.chars().any(char::is_control) {
+        return None;
+    }
+    let prefix = text.get(..7)?;
+    if !prefix.eq_ignore_ascii_case("file://") {
+        return None;
+    }
+    let rest = &text[7..];
+    let slash = rest.find('/')?;
+    let host = &rest[..slash];
+    let local = local_hostname();
+    let host_ok = host.is_empty()
+        || host.eq_ignore_ascii_case("localhost")
+        || (!local.is_empty() && host.eq_ignore_ascii_case(local));
+    if !host_ok {
+        return None;
+    }
+    let encoded_path = &rest[slash..];
+    let decoded = percent_decode_path(encoded_path.as_bytes())?;
+    if decoded.contains(&0) {
+        return None;
+    }
+    let path_str = String::from_utf8(decoded).ok()?;
+    let path = PathBuf::from(path_str);
+    path.is_absolute().then_some(path)
+}
+
+fn percent_decode_path(bytes: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hi = hex_nibble(*bytes.get(i + 1)?)?;
+            let lo = hex_nibble(*bytes.get(i + 2)?)?;
+            out.push((hi << 4) | lo);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    Some(out)
+}
+
+const fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn parse_osc8(params: &[u8], uri_bytes: &[u8]) -> Option<(String, Option<String>)> {
+    let uri = std::str::from_utf8(uri_bytes).ok()?;
+    if uri.is_empty()
+        || uri.chars().count() > MAX_OSC8_URI_CHARS
+        || uri.chars().any(char::is_control)
+    {
+        return None;
+    }
+    let scheme_len = if uri
+        .get(..8)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("https://"))
+    {
+        8
+    } else if uri
+        .get(..7)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("http://"))
+    {
+        7
+    } else {
+        return None;
+    };
+    let after_scheme = &uri[scheme_len..];
+    let host = after_scheme
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or_default();
+    if host.is_empty() || host.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let mut id = None;
+    if let Ok(params_str) = std::str::from_utf8(params) {
+        for pair in params_str.split(':') {
+            if let Some(value) = pair.strip_prefix("id=") {
+                if !value.is_empty()
+                    && value.chars().count() <= MAX_OSC8_ID_CHARS
+                    && !value.chars().any(char::is_control)
+                {
+                    id = Some(value.to_owned());
+                }
+            }
+        }
+    }
+    Some((uri.to_owned(), id))
 }
 
 fn charset_of(byte: u8) -> Charset {
@@ -1593,7 +2041,7 @@ fn charset_of(byte: u8) -> Charset {
 
 /// Wire version byte for carried-tab screens; bump on format changes so mismatched SeedTerm
 /// versions reject rather than misread.
-const CARRIED_SCREEN_VERSION: u8 = 1;
+const CARRIED_SCREEN_VERSION: u8 = 3;
 
 const MAX_CARRIED_ROWS: usize = 1 << 14;
 
@@ -1657,6 +2105,7 @@ impl Modes {
             self.mouse_motion,
             self.focus_events,
             self.alternate,
+            self.synchronized_output,
         ] {
             out.bool(flag);
         }
@@ -1666,14 +2115,16 @@ impl Modes {
             CursorShape::Bar => 2,
         });
         out.bool(self.mouse_encoding == MouseEncoding::Sgr);
+        out.u8(self.kitty_keyboard);
+        out.u8(self.modify_other_keys);
     }
 
     fn decode(input: &mut crate::wire::Reader<'_>) -> crate::wire::Result<Self> {
-        let mut flags = [false; 15];
+        let mut flags = [false; 16];
         for flag in &mut flags {
             *flag = input.bool()?;
         }
-        let [wrap, origin, insert, newline, cursor_visible, cursor_blinks, application_cursor, application_keypad, reverse_video, bracketed_paste, mouse_buttons, mouse_drag, mouse_motion, focus_events, alternate] =
+        let [wrap, origin, insert, newline, cursor_visible, cursor_blinks, application_cursor, application_keypad, reverse_video, bracketed_paste, mouse_buttons, mouse_drag, mouse_motion, focus_events, alternate, synchronized_output] =
             flags;
         let cursor_shape = match input.u8()? {
             0 => CursorShape::Block,
@@ -1686,6 +2137,14 @@ impl Modes {
         } else {
             MouseEncoding::Legacy
         };
+        let kitty_keyboard = input.u8()?;
+        if kitty_keyboard & !KITTY_DISAMBIGUATE != 0 {
+            return Err(crate::wire::Malformed("unknown keyboard protocol flags"));
+        }
+        let modify_other_keys = input.u8()?;
+        if modify_other_keys > 2 {
+            return Err(crate::wire::Malformed("an unknown modifyOtherKeys level"));
+        }
         Ok(Self {
             wrap,
             origin,
@@ -1704,6 +2163,9 @@ impl Modes {
             mouse_encoding,
             focus_events,
             alternate,
+            synchronized_output,
+            kitty_keyboard,
+            modify_other_keys,
         })
     }
 }
@@ -1804,6 +2266,19 @@ impl Screen {
         encode_marker(&mut out, self.attachment);
         encode_marker(&mut out, self.prefix);
         out.bytes(&self.reply);
+        out.bytes(&self.kitty_stack);
+        out.bytes(&self.kitty_stack_other);
+        out.option(
+            self.cwd.as_deref().and_then(|p| p.to_str()),
+            crate::wire::Writer::str,
+        );
+        out.usize(self.links.len());
+        for (&id, target) in &self.links {
+            out.u32(id);
+            out.str(&target.uri);
+            out.option(target.id.as_deref(), crate::wire::Writer::str);
+        }
+        out.u32(self.active_link);
         self.parser.encode(&mut out);
         ScreenSnapshot {
             columns: self.columns,
@@ -1877,6 +2352,61 @@ impl Screen {
             return Err(Malformed("more answers than are held"));
         }
         screen.reply = reply.to_vec();
+        let kitty_stack = meta.bytes()?;
+        let kitty_stack_other = meta.bytes()?;
+        if kitty_stack.len() > MAX_KITTY_STACK
+            || kitty_stack_other.len() > MAX_KITTY_STACK
+            || kitty_stack
+                .iter()
+                .chain(kitty_stack_other)
+                .any(|&flags| flags & !KITTY_DISAMBIGUATE != 0)
+        {
+            return Err(Malformed("an invalid keyboard protocol stack"));
+        }
+        if screen.modes.kitty_keyboard != kitty_stack.last().copied().unwrap_or(0) {
+            return Err(Malformed("keyboard protocol flags do not match stack"));
+        }
+        screen.kitty_stack = kitty_stack.to_vec();
+        screen.kitty_stack_other = kitty_stack_other.to_vec();
+        screen.cwd = match meta.option(crate::wire::Reader::string)? {
+            Some(path) => {
+                let path = PathBuf::from(path);
+                if !path.is_absolute() {
+                    return Err(Malformed("a relative working directory"));
+                }
+                Some(path)
+            }
+            None => None,
+        };
+        let link_count = meta.bounded(12, MAX_SCREEN_LINKS)?;
+        let mut max_link_id = 0_u32;
+        for _ in 0..link_count {
+            let id = meta.u32()?;
+            let uri = meta.string()?;
+            let link_id = meta.option(crate::wire::Reader::string)?;
+            if id == 0
+                || screen.links.contains_key(&id)
+                || parse_osc8(&[], uri.as_bytes()).is_none()
+            {
+                return Err(Malformed("an invalid carried hyperlink target"));
+            }
+            if let Some(ref value) = link_id {
+                if value.is_empty()
+                    || value.chars().count() > MAX_OSC8_ID_CHARS
+                    || value.chars().any(char::is_control)
+                {
+                    return Err(Malformed("an invalid carried hyperlink id"));
+                }
+            }
+            max_link_id = max_link_id.max(id);
+            screen.links.insert(id, LinkTarget { uri, id: link_id });
+        }
+        let active_link = meta.u32()?;
+        if active_link != 0 && !screen.links.contains_key(&active_link) {
+            return Err(Malformed("active hyperlink missing from table"));
+        }
+        screen.active_link = active_link;
+        screen.next_link_id = max_link_id.wrapping_add(1).max(1);
         screen.parser = Parser::decode(&mut meta)?;
         meta.finish()?;
 
@@ -1892,6 +2422,20 @@ impl Screen {
             decode_lines(input, count, &quota)
         })?;
         input.finish()?;
+        for line in screen
+            .lines
+            .iter()
+            .chain(screen.scrollback.iter())
+            .chain(hidden.iter().flatten())
+        {
+            if line
+                .link_spans()
+                .iter()
+                .any(|span| !screen.links.contains_key(&span.id))
+            {
+                return Err(Malformed("line references unknown hyperlink id"));
+            }
+        }
         screen.stored = match (stored, hidden) {
             (Some((cursor, cursor_saved)), Some(lines)) => Some(StoredScreen {
                 lines,
@@ -2790,14 +3334,20 @@ mod tests {
                 &format!("line {n} \x1b[31;1mred\x1b[0m e\u{301}\r\n"),
             );
         }
-        feed(&mut screen, "東京 \x1b[38;2;1;2;3mrgb\x1b[?1049h\x1b[?2004h\x1b[?1000h\x1b[?1006h\x1b[2;3r\x1b[5 qalternate\x1b[3");
+        feed(&mut screen, "\x1b]7;file://localhost/tmp/carried\x07\x1b]133;A\x07\x1b]8;id=doc;https://example.com/carried\x1b\\doc\x1b]8;;\x1b\\ 東京 \x1b[38;2;1;2;3mrgb\x1b[>1u\x1b[?1049h\x1b[>1u\x1b[>4;2m\x1b[?2004h\x1b[?2026h\x1b[?1000h\x1b[?1006h\x1b[2;3r\x1b[5 qalternate\x1b[3");
         let bytes = screen.encode();
 
         let mut carried = Screen::decode(&bytes).expect("valid encoded screen");
         assert_eq!(carried.encode(), bytes);
         assert_ne!(carried.identity(), screen.identity());
         assert_eq!(carried.title.as_deref(), Some("carried title"));
-        assert!(carried.modes.alternate && carried.modes.bracketed_paste);
+        assert!(
+            carried.modes.alternate
+                && carried.modes.bracketed_paste
+                && carried.modes.synchronized_output
+                && carried.modes.kitty_keyboard == super::KITTY_DISAMBIGUATE
+                && carried.modes.modify_other_keys == 2
+        );
         assert_eq!(
             (carried.modes.mouse(), carried.modes.cursor_shape),
             (MouseTracking::Buttons, CursorShape::Bar)
@@ -2824,5 +3374,148 @@ mod tests {
         let mut other = bytes;
         other[0] = other[0].wrapping_add(1);
         assert!(Screen::decode(&other).is_err());
+    }
+
+    #[test]
+    fn sgr_subparameter_underline_and_underline_colour_do_not_corrupt_style() {
+        let s = run(
+            20,
+            1,
+            "\x1b[32;4:3ma\x1b[4:0mb\x1b[4:1mc\x1b[58;2;255;0;0md\x1b[58:2::10:20:30me\x1b[58;5;196mf\x1b[59mg",
+        );
+        let line = s.line(0).unwrap();
+        let has = |col, flag| line.cell(col).style.attributes.holds(flag);
+        assert!(has(0, Attributes::UNDERLINE), "4:3 enables underline");
+        assert!(!has(1, Attributes::UNDERLINE), "4:0 disables underline");
+        assert!(has(2, Attributes::UNDERLINE), "4:1 enables underline");
+        for col in 3..=6 {
+            assert_eq!(
+                line.cell(col).style.foreground,
+                Colour::Indexed(2),
+                "58/59 must preserve foreground colour at col {col}"
+            );
+            assert!(
+                has(col, Attributes::UNDERLINE) && !has(col, Attributes::DIM),
+                "58/59 must not reset style or toggle DIM at col {col}"
+            );
+        }
+    }
+
+    #[test]
+    fn kitty_keyboard_modify_other_keys_decrqm_sync_output_and_osc_colours() {
+        let mut s = terminal(20, 4);
+        feed(&mut s, "\x1b[?u");
+        assert_eq!(s.take_reply(), b"\x1b[?0u");
+        feed(&mut s, "\x1b[>1u\x1b[?u");
+        assert_eq!(s.modes.kitty_keyboard, super::KITTY_DISAMBIGUATE);
+        assert_eq!(s.take_reply(), b"\x1b[?1u");
+        // Alternate screen keeps an independent stack.
+        feed(&mut s, "\x1b[?1049h\x1b[?u");
+        assert_eq!(s.modes.kitty_keyboard, 0);
+        assert_eq!(s.take_reply(), b"\x1b[?0u");
+        feed(&mut s, "\x1b[=1;1u\x1b[?u");
+        assert_eq!(s.take_reply(), b"\x1b[?1u");
+        feed(&mut s, "\x1b[=1;3u\x1b[?u");
+        assert_eq!(s.take_reply(), b"\x1b[?0u");
+        feed(&mut s, "\x1b[?1049l\x1b[?u");
+        assert_eq!(s.take_reply(), b"\x1b[?1u");
+        feed(&mut s, "\x1b[<u\x1b[?u");
+        assert_eq!(s.take_reply(), b"\x1b[?0u");
+
+        // Stack is bounded and latest push wins.
+        for _ in 0..32 {
+            feed(&mut s, "\x1b[>1u");
+        }
+        assert_eq!(s.kitty_stack.len(), super::MAX_KITTY_STACK);
+        feed(&mut s, "\x1b[!p");
+        assert_eq!(s.modes.kitty_keyboard, 0);
+
+        // modifyOtherKeys set & query.
+        feed(&mut s, "\x1b[>4;2m\x1b[?4m");
+        assert_eq!(s.modes.modify_other_keys, 2);
+        assert_eq!(s.take_reply(), b"\x1b[>4;2m");
+        feed(&mut s, "\x1b[>4;0m\x1b[?4m");
+        assert_eq!(s.take_reply(), b"\x1b[>4;0m");
+
+        // Synchronized output + DECRQM.
+        feed(&mut s, "\x1b[?2026$p");
+        assert_eq!(s.take_reply(), b"\x1b[?2026;2$y");
+        feed(&mut s, "\x1b[?2026h\x1b[?2026$p\x1b[?9999$p\x1b[4$p");
+        assert!(s.modes.synchronized_output);
+        assert_eq!(s.take_reply(), b"\x1b[?2026;1$y\x1b[?9999;0$y\x1b[4;2$y");
+        s.reset_display();
+        assert!(!s.modes.synchronized_output);
+
+        // OSC 10 / 11 dynamic colour queries preserve caller's terminator.
+        let palette = crate::theme::palette();
+        let hex = |argb: u32| {
+            let ch = |shift: u32| u16::from(((argb >> shift) & 0xff) as u8) * 0x0101;
+            format!("rgb:{:04x}/{:04x}/{:04x}", ch(16), ch(8), ch(0))
+        };
+        feed(&mut s, "\x1b]10;?\x07");
+        assert_eq!(
+            s.take_reply(),
+            format!("\x1b]10;{}\x07", hex(palette.foreground)).into_bytes()
+        );
+        feed(&mut s, "\x1b]11;?\x1b\\");
+        assert_eq!(
+            s.take_reply(),
+            format!("\x1b]11;{}\x1b\\", hex(palette.background)).into_bytes()
+        );
+    }
+
+    #[test]
+    fn osc8_osc7_and_osc133_validation_and_prompt_navigation() {
+        let mut s = terminal(40, 4);
+
+        // OSC 7 accepts localhost, empty host, percent-encoded paths, and ignores remote/invalid.
+        feed(&mut s, "\x1b]7;file://localhost/tmp/my%20dir\x07");
+        assert_eq!(s.cwd.as_deref(), Some(std::path::Path::new("/tmp/my dir")));
+        feed(&mut s, "\x1b]7;file:///var/log\x1b\\");
+        assert_eq!(s.cwd.as_deref(), Some(std::path::Path::new("/var/log")));
+        feed(&mut s, "\x1b]7;file://remote.example.com/etc\x07");
+        assert_eq!(
+            s.cwd.as_deref(),
+            Some(std::path::Path::new("/var/log")),
+            "remote host OSC 7 must be ignored"
+        );
+        feed(&mut s, "\x1b]7;file://localhost/tmp/bad%00path\x07");
+        assert_eq!(s.cwd.as_deref(), Some(std::path::Path::new("/var/log")));
+
+        // OSC 8 accepts http/https with optional id and rejects unsafe schemes.
+        feed(
+            &mut s,
+            "\x1b]8;id=k1;https://example.com/docs\x1b\\docs\x1b]8;;\x1b\\ \x1b]8;;file:///etc/passwd\x07bad\x1b]8;;\x07 \x1b]8;;javascript:alert(1)\x07js\x1b]8;;\x07",
+        );
+        let line0 = s.visible_line(0).unwrap();
+        let id = line0.link_at(0);
+        assert_ne!(id, 0);
+        assert_eq!(line0.link_at(3), id);
+        assert_eq!(line0.link_at(4), 0);
+        assert_eq!(line0.link_at(5), 0, "file:// OSC 8 must be rejected");
+        assert_eq!(line0.link_at(9), 0, "javascript: OSC 8 must be rejected");
+        let target = s.link_target(id).unwrap();
+        assert_eq!(target.uri, "https://example.com/docs");
+        assert_eq!(target.id.as_deref(), Some("k1"));
+
+        // OSC 133 marks prompts and jumps between them across scrollback.
+        let mut p = terminal(20, 3);
+        for i in 0..4 {
+            feed(&mut p, &format!("\x1b]133;A\x07$ cmd{i}\x1b]133;B\x07\r\n"));
+            feed(
+                &mut p,
+                &format!("\x1b]133;C\x07out{i}-1\r\nout{i}-2\r\n\x1b]133;D;0\x07"),
+            );
+        }
+        assert!(p.at_bottom());
+        assert!(p.jump_previous_prompt());
+        let first_jump = p.first_visible_row();
+        assert!(p.line(first_jump).unwrap().has_prompt_start());
+        assert!(p.jump_previous_prompt());
+        let second_jump = p.first_visible_row();
+        assert!(second_jump < first_jump);
+        assert!(p.line(second_jump).unwrap().has_prompt_start());
+        assert!(p.jump_next_prompt());
+        assert_eq!(p.first_visible_row(), first_jump);
     }
 }

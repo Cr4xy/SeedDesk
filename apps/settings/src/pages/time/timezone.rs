@@ -5,7 +5,7 @@ use jiff::{
     Timestamp,
 };
 use seeddesk_locale::Civil;
-use std::{fs::File, io::Read, path::Path};
+use std::{cell::RefCell, fs::File, io::Read, path::Path};
 
 const UNAVAILABLE: &str = "The selected time zone is unavailable.";
 const INVALID: &str = "Enter a valid date and time.";
@@ -112,31 +112,76 @@ pub fn resolve(
         )),
     }
 }
-pub fn at(name: &str, microseconds: i64) -> Result<Civil, crate::service_locale::DeferredText> {
-    let t = Timestamp::from_microsecond(microseconds)
-        .map_err(|_| crate::service_locale::deferred(INVALID, &[]))?;
-    let d = zone(name)?.to_datetime(t);
-    Ok(Civil {
-        year: d.year().into(),
-        month: d.month() as u8,
-        day: d.day() as u8,
-        hour: d.hour() as u8,
-        minute: d.minute() as u8,
-        second: d.second() as u8,
-    })
+/// The machine's clock now, in microseconds since 1970.
+pub fn now() -> Option<i64> {
+    Timestamp::try_from(std::time::SystemTime::now())
+        .ok()
+        .map(Timestamp::as_microsecond)
 }
-pub fn offset_label(
-    name: &str,
-    microseconds: i64,
-) -> Result<String, crate::service_locale::DeferredText> {
-    let t = Timestamp::from_microsecond(microseconds)
-        .map_err(|_| crate::service_locale::deferred(INVALID, &[]))?;
-    Ok(format!("UTC{}", zone(name)?.to_offset(t)))
+
+/// The rules of the zone the page shows, read from disk once: the page is described again every
+/// time its clock moves. What the person sets or looks up reads them anew instead.
+#[derive(Default)]
+pub struct Shown(RefCell<Option<(String, TimeZone)>>);
+
+impl Shown {
+    fn zone(&self, name: &str) -> Result<TimeZone, crate::service_locale::DeferredText> {
+        let mut kept = self.0.borrow_mut();
+        if let Some((_, rules)) = kept.as_ref().filter(|(kept, _)| kept == name) {
+            return Ok(rules.clone());
+        }
+        let rules = zone(name)?;
+        *kept = Some((name.to_owned(), rules.clone()));
+        Ok(rules)
+    }
+
+    pub fn at(
+        &self,
+        name: &str,
+        microseconds: i64,
+    ) -> Result<Civil, crate::service_locale::DeferredText> {
+        let t = Timestamp::from_microsecond(microseconds)
+            .map_err(|_| crate::service_locale::deferred(INVALID, &[]))?;
+        Ok(snapshot_in(name, self.zone(name)?, t).civil)
+    }
+
+    pub fn offset_label(
+        &self,
+        name: &str,
+        microseconds: i64,
+    ) -> Result<String, crate::service_locale::DeferredText> {
+        let t = Timestamp::from_microsecond(microseconds)
+            .map_err(|_| crate::service_locale::deferred(INVALID, &[]))?;
+        Ok(snapshot_in(name, self.zone(name)?, t).offset)
+    }
+
+    /// Stand rules in for a zone, as if they had been read.
+    #[cfg(test)]
+    pub fn keep(&self, name: &str, rules: &str) {
+        let rules = TimeZone::posix(rules).unwrap();
+        self.0.replace(Some((name.to_owned(), rules)));
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn at(name: &str, t: i64) -> Result<Civil, crate::service_locale::DeferredText> {
+        Shown::default().at(name, t)
+    }
+    #[test]
+    fn the_shown_zones_rules_are_read_once_and_again_for_another_zone() {
+        let shown = Shown::default();
+        // A name no database has: only kept rules can answer for it.
+        shown.keep("Fixture/Zone", "JST-9");
+        for _ in 0..2 {
+            assert_eq!(shown.at("Fixture/Zone", 0).unwrap().hour, 9);
+            assert_eq!(shown.offset_label("Fixture/Zone", 0).unwrap(), "UTC+09");
+        }
+        assert_eq!(shown.at("UTC", 0).unwrap().hour, 0);
+        assert!(shown.at("Fixture/Zone", 0).is_err(), "one zone is kept");
+        assert_eq!(shown.at("UTC", 0).unwrap().hour, 0);
+    }
     #[test]
     fn named_zone_snapshots_use_one_fixed_instant_and_controlled_rules() {
         let utc: Timestamp = "2028-12-31T23:30:00Z".parse().unwrap();

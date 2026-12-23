@@ -15,6 +15,20 @@ pub use ambient::{
     MAX_AMBIENT_GAIN, RATE as STREAM_RATE,
 };
 
+#[path = "sound_synth_voices.rs"]
+mod synth_voices;
+pub use synth_voices::{
+    render_synth_voice, SynthMixer, SynthVoice, SynthWaveform, MAX_SYNTH_VOICES_AT_ONCE,
+    SYNTH_DURATION_MS, SYNTH_FREQUENCY_HZ, SYNTH_GAIN,
+};
+
+#[path = "sound_stream.rs"]
+mod stream;
+pub use super::sound_wav::{
+    theme_sample_fingerprint, DecodedAudio, SampleBank, ThemeBundleAudio, ThemeSampleFingerprint,
+};
+pub use stream::{BedTarget, ThemeStream, MAX_EVENT_SOUNDS_AT_ONCE};
+
 pub const MAX_MILLISECONDS: u32 = 3_000;
 pub const MAX_GAIN: f64 = 0.5;
 pub const MAX_NOTES: usize = 16;
@@ -164,6 +178,54 @@ impl Sounds {
         Ok(())
     }
 
+    /// Returns `(slot_name, asset_id)` for every [`Sound::Sample`] declared
+    /// across event slots, typing sounds, and ambient scheduled layers.
+    #[must_use]
+    pub fn referenced_sample_assets(&self) -> Vec<(&'static str, &str)> {
+        let mut refs = Vec::new();
+        for event in Event::ALL {
+            if let Sound::Sample { asset, .. } = self.get(event) {
+                refs.push((event.name(), asset.as_str()));
+            }
+        }
+        if let Some(typing) = &self.typing {
+            if let Sound::Sample { asset, .. } = &typing.ordinary {
+                refs.push((Keystroke::Ordinary.name(), asset.as_str()));
+            }
+            for (key, sound) in [
+                (Keystroke::Enter, &typing.enter),
+                (Keystroke::Backspace, &typing.backspace),
+                (Keystroke::Space, &typing.space),
+            ] {
+                if let Some(Sound::Sample { asset, .. }) = sound {
+                    refs.push((key.name(), asset.as_str()));
+                }
+            }
+        }
+        if let Some(ambient) = &self.ambient {
+            for layer in &ambient.layers {
+                for sound in &layer.sounds {
+                    if let Sound::Sample { asset, .. } = sound {
+                        refs.push(("ambient", asset.as_str()));
+                    }
+                }
+            }
+        }
+        refs
+    }
+
+    #[must_use]
+    pub fn references_sample_asset(&self, asset_id: &str) -> bool {
+        self.referenced_sample_assets()
+            .iter()
+            .any(|(_, id)| *id == asset_id)
+    }
+
+    #[must_use]
+    pub fn has_sample_assets(&self) -> bool {
+        !self.referenced_sample_assets().is_empty()
+    }
+
     /// The media-key waveform and Stopwatch chime that preceded themes.
     pub fn original() -> Self {
         let resumed = Sound::Synthesized(Synth {
@@ -254,7 +316,41 @@ pub enum Sound {
     Bundled {
         file: String,
         gain: f64,
+        /// How far one playing may differ from the next; absent plays the file as recorded.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        variation: Option<Retake>,
+        /// Whether it sounds from where its event happened on the screen.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        stereo: bool,
     },
+    /// A verified `BundleAssetKind::Audio` WAV sample declared in `theme.bundle.assets`.
+    Sample {
+        asset: String,
+        gain: f64,
+        /// How far one playing may differ from the next; absent plays the file as recorded.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        variation: Option<Retake>,
+        /// Whether it sounds from where its event happened on the screen.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        stereo: bool,
+    },
+}
+
+/// What a recording heard many times a day changes from one playing to the next.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Retake {
+    /// The farthest its pitch, and its pace with it, moves up or down.
+    pub pitch_cents: f64,
+    /// The most of its gain it may lose.
+    pub gain: f64,
+}
+
+/// The farthest a recording's pitch may move: past a semitone it stops being the same thing.
+const MAX_RETAKE_CENTS: f64 = 100.0;
+
+fn pace(cents: f64) -> f64 {
+    (cents / 1_200.0).exp2()
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -357,11 +453,64 @@ impl Sound {
     pub fn validate(&self) -> Result<(), String> {
         match self {
             Self::Silent => Ok(()),
-            Self::Bundled { file, gain } => {
-                if !between(*gain, 0.0, MAX_GAIN) {
-                    return Err("gain must be between 0 and 0.5".into());
+            Self::Bundled {
+                file,
+                gain,
+                variation,
+                stereo,
+            } => {
+                // A side panned to alone carries both sides' power.
+                let most = if *stereo {
+                    MAX_GAIN * std::f64::consts::FRAC_1_SQRT_2
+                } else {
+                    MAX_GAIN
+                };
+                if !between(*gain, 0.0, most) {
+                    return Err("gain must be between 0 and 0.5, or 0.35 in stereo".into());
                 }
-                bundled(file).map(|_| ())
+                let recorded = bundled(file)?;
+                let Some(retake) = variation else {
+                    return Ok(());
+                };
+                if !between(retake.pitch_cents, 0.0, MAX_RETAKE_CENTS)
+                    || !between(retake.gain, 0.0, 0.25)
+                {
+                    return Err(
+                        "a recording may vary by 0–100 cents and lose 0–0.25 of its gain".into(),
+                    );
+                }
+                let longest = recorded.samples.len() as f64 / pace(-retake.pitch_cents);
+                if longest > f64::from(recorded.rate * MAX_MILLISECONDS / 1_000) {
+                    return Err("the bundled sound varied exceeds the event-sound bounds".into());
+                }
+                Ok(())
+            }
+            Self::Sample {
+                asset,
+                gain,
+                variation,
+                stereo,
+            } => {
+                super::bundle::validate_id(asset, "audio asset")?;
+                let most = if *stereo {
+                    MAX_GAIN * std::f64::consts::FRAC_1_SQRT_2
+                } else {
+                    MAX_GAIN
+                };
+                if !between(*gain, 0.0, most) {
+                    return Err("gain must be between 0 and 0.5, or 0.35 in stereo".into());
+                }
+                if let Some(retake) = variation {
+                    if !between(retake.pitch_cents, 0.0, MAX_RETAKE_CENTS)
+                        || !between(retake.gain, 0.0, 0.25)
+                    {
+                        return Err(
+                            "a recording may vary by 0–100 cents and lose 0–0.25 of its gain"
+                                .into(),
+                        );
+                    }
+                }
+                Ok(())
             }
             Self::Synthesized(synth) => {
                 if ![44_100, 48_000].contains(&synth.rate)
@@ -418,6 +567,16 @@ impl Sound {
 
     /// A supplied seed makes variation repeatable. Mono legacy sounds ignore pan.
     pub fn render_with(&self, options: RenderOptions) -> Result<Option<Rendered>, String> {
+        self.render_with_samples(options, None)
+    }
+
+    /// Renders this sound, resolving [`Sound::Sample`] clips from `samples`
+    /// (falling back cleanly to silence when absent at runtime).
+    pub fn render_with_samples(
+        &self,
+        options: RenderOptions,
+        samples: Option<&SampleBank>,
+    ) -> Result<Option<Rendered>, String> {
         self.validate()?;
         if !between(options.pan, -1.0, 1.0) {
             return Err("event pan must be finite and between -1 and 1".into());
@@ -429,13 +588,81 @@ impl Sound {
             } else {
                 synth.render()
             })),
-            Self::Bundled { file, gain } => {
-                let mut rendered = bundled(file)?;
-                for value in &mut rendered.samples {
-                    *value = (f64::from(*value) * gain).round() as i16;
-                }
-                Ok(Some(rendered))
+            Self::Bundled {
+                file,
+                gain,
+                variation,
+                stereo,
+            } => {
+                let recorded = bundled(file)?;
+                let mut random = synthesis::Random(options.seed);
+                let (step, gain) = variation.map_or((1.0, *gain), |retake| {
+                    (
+                        pace(retake.pitch_cents * random.signed()),
+                        gain * (1.0 - retake.gain * random.unit()),
+                    )
+                });
+                let sides = if *stereo {
+                    synthesis::pan_gains(options.pan)
+                        .map(|side| side * std::f64::consts::SQRT_2 * gain)
+                        .to_vec()
+                } else {
+                    vec![gain]
+                };
+                let frames = (recorded.samples.len() as f64 / step) as usize;
+                let samples = (0..frames)
+                    .flat_map(|frame| {
+                        let value = heard_at(&recorded.samples, frame as f64 * step);
+                        sides.iter().map(move |side| (value * side).round() as i16)
+                    })
+                    .collect();
+                Ok(Some(Rendered {
+                    rate: recorded.rate,
+                    channels: if *stereo { 2 } else { 1 },
+                    samples,
+                }))
             }
+            Self::Sample {
+                asset,
+                gain,
+                variation,
+                stereo,
+            } => {
+                let Some(decoded) = samples.and_then(|bank| bank.get(asset)) else {
+                    return Ok(None);
+                };
+                Ok(render_decoded_sample(
+                    decoded, *gain, *variation, *stereo, options,
+                ))
+            }
+        }
+    }
+
+    /// Renders this sound in the context of `theme`, verifying and decoding a
+    /// [`Sound::Sample`] asset under `home` (falling back to silence if the
+    /// sample cannot be verified or decoded at runtime).
+    pub fn render_for_theme(
+        &self,
+        theme: &super::Theme,
+        options: RenderOptions,
+        home: Option<&std::path::Path>,
+    ) -> Result<Option<Rendered>, String> {
+        self.validate()?;
+        if !between(options.pan, -1.0, 1.0) {
+            return Err("event pan must be finite and between -1 and 1".into());
+        }
+        match self {
+            Self::Sample { asset, .. } => {
+                let Some(audio) = ThemeBundleAudio::for_theme_with_home(theme, asset, home) else {
+                    return Ok(None);
+                };
+                let Ok(decoded) = audio.load_decoded(home) else {
+                    return Ok(None);
+                };
+                let bank = SampleBank::from_entries([(asset.clone(), decoded)]);
+                self.render_with_samples(options, Some(&bank))
+            }
+            _ => self.render_with_samples(options, None),
         }
     }
 }
@@ -562,11 +789,125 @@ impl Synth {
     }
 }
 
+/// Renders a verified 48 kHz [`DecodedAudio`] clip with gain, optional seeded
+/// retake pitch/gain variation, and optional stereo panning, capping duration
+/// strictly at [`MAX_MILLISECONDS`].
+fn render_decoded_sample(
+    decoded: &DecodedAudio,
+    gain: f64,
+    variation: Option<Retake>,
+    stereo: bool,
+    options: RenderOptions,
+) -> Option<Rendered> {
+    let src_channels = usize::from(decoded.channels);
+    let src_frames = decoded.frame_count();
+    if src_frames == 0 || (src_channels != 1 && src_channels != 2) {
+        return None;
+    }
+    let mut random = synthesis::Random(options.seed);
+    let (step, gain) = variation.map_or((1.0, gain), |retake| {
+        (
+            pace(retake.pitch_cents * random.signed()),
+            gain * (1.0 - retake.gain * random.unit()),
+        )
+    });
+    let max_frames = (STREAM_RATE * MAX_MILLISECONDS / 1_000) as usize;
+    let out_frames = ((src_frames as f64 / step).floor() as usize).min(max_frames);
+    if out_frames == 0 {
+        return None;
+    }
+
+    let sample_at = |frame: usize, ch: usize| -> f64 {
+        let pos = frame as f64 * step;
+        if (step - 1.0).abs() <= f64::EPSILON {
+            return f64::from(decoded.samples[frame * src_channels + ch]);
+        }
+        let idx = (pos.floor() as usize).min(src_frames - 1);
+        let next = (idx + 1).min(src_frames - 1);
+        let frac = pos - idx as f64;
+        let s0 = f64::from(decoded.samples[idx * src_channels + ch]);
+        let s1 = f64::from(decoded.samples[next * src_channels + ch]);
+        s0 + (s1 - s0) * frac
+    };
+    let to_i16 = |value: f64| -> i16 {
+        (value.clamp(-1.0, 1.0) * f64::from(i16::MAX))
+            .round()
+            .clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i16
+    };
+
+    if src_channels == 2 {
+        let (left_scale, right_scale) = if stereo {
+            (
+                gain * (1.0 - options.pan.max(0.0)),
+                gain * (1.0 + options.pan.min(0.0)),
+            )
+        } else {
+            (gain, gain)
+        };
+        let mut samples = Vec::with_capacity(out_frames * 2);
+        for frame in 0..out_frames {
+            samples.push(to_i16(sample_at(frame, 0) * left_scale));
+            samples.push(to_i16(sample_at(frame, 1) * right_scale));
+        }
+        Some(Rendered {
+            rate: STREAM_RATE,
+            channels: 2,
+            samples,
+        })
+    } else if stereo {
+        let [left_pan, right_pan] = synthesis::pan_gains(options.pan);
+        let (left_scale, right_scale) = (left_pan * gain, right_pan * gain);
+        let mut samples = Vec::with_capacity(out_frames * 2);
+        for frame in 0..out_frames {
+            let value = sample_at(frame, 0);
+            samples.push(to_i16(value * left_scale));
+            samples.push(to_i16(value * right_scale));
+        }
+        Some(Rendered {
+            rate: STREAM_RATE,
+            channels: 2,
+            samples,
+        })
+    } else {
+        let mut samples = Vec::with_capacity(out_frames);
+        for frame in 0..out_frames {
+            samples.push(to_i16(sample_at(frame, 0) * gain));
+        }
+        Some(Rendered {
+            rate: STREAM_RATE,
+            channels: 1,
+            samples,
+        })
+    }
+}
+
+/// A recording between two of its samples, on the curve through the four around.
+fn heard_at(samples: &[i16], at: f64) -> f64 {
+    let first = at.floor();
+    let t = at - first;
+    let sample = |offset: isize| {
+        (first as isize + offset)
+            .try_into()
+            .ok()
+            .and_then(|index: usize| samples.get(index))
+            .map_or(0.0, |value| f64::from(*value))
+    };
+    let (before, from, to, after) = (sample(-1), sample(0), sample(1), sample(2));
+    if t == 0.0 {
+        return from;
+    }
+    let bend = 2.0 * before - 5.0 * from + 4.0 * to - after;
+    let turn = 3.0 * (from - to) + after - before;
+    (from + 0.5 * t * (to - before + t * (bend + t * turn)))
+        .clamp(f64::from(i16::MIN), f64::from(i16::MAX))
+}
+
 /// A deliberately small registry: registering a file embeds it in standalone
 /// apps too. Its licence is declared through the ordinary material policy.
 fn bundled(name: &str) -> Result<Rendered, String> {
     let bytes: &[u8] = match name {
         "soft-click" => include_bytes!("../../../data/soft-click.wav"),
+        "paper-fire" => include_bytes!("../../../data/paper-fire.wav"),
         _ => return Err("choose a sound file bundled with this build".into()),
     };
     // Registered files are canonical mono PCM16 WAVs; arbitrary codecs and

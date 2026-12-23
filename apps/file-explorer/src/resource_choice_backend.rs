@@ -1,6 +1,7 @@
 //! The application-choice task's complete UI-facing backend. It owns no
 //! widgets, browser navigation, layout or launch policy. A later window feeds
 //! commands into this model and paints its state.
+use crate::chooser_locale as locale;
 use seeddesk_app_file_browser::{
     desktop_service,
     owned_work::RunWorkers,
@@ -104,10 +105,10 @@ impl Backend {
             };
         }
         if self.cancelled.load(Ordering::Acquire) {
-            return Err("This application choice was cancelled.".into());
+            return Err(locale::text("This application choice was cancelled.").into());
         }
         if self.busy() {
-            return Err("The application choice is still being checked.".into());
+            return Err(locale::text("The application choice is still being checked.").into());
         }
         let operation = match command {
             Command::Claim if !self.claimed => ChoiceOperation::Claim,
@@ -118,7 +119,12 @@ impl Backend {
             {
                 ChoiceOperation::Acknowledge
             }
-            _ => return Err("That action is not available for this application choice.".into()),
+            _ => {
+                return Err(locale::text(
+                    "That action is not available for this application choice.",
+                )
+                .into())
+            }
         };
         self.start(operation)
     }
@@ -138,7 +144,12 @@ impl Backend {
                 let _ = tx.send(reply);
                 wake();
             })
-            .map_err(|error| format!("The application choice could not be checked: {error}"))?;
+            .map_err(|error| {
+                locale::detail(
+                    "The application choice could not be checked.",
+                    &error.to_string(),
+                )
+            })?;
         self.work = Some(rx);
         if let ChoiceOperation::Select { .. } = sent {
             let State::Choosing { question, .. } = &self.state else {
@@ -161,7 +172,7 @@ impl Backend {
         persist: bool,
     ) -> Result<(), String> {
         if self.busy() {
-            return Err("This application choice is still being checked.".into());
+            return Err(locale::text("The application choice is still being checked.").into());
         }
         self.select(index, persist)?;
         self.launches
@@ -179,7 +190,7 @@ impl Backend {
     /// Update the local highlight without performing a launch or a save.
     pub fn select(&mut self, index: usize, persist: bool) -> Result<(), String> {
         if self.busy() {
-            return Err("This application choice is still being checked.".into());
+            return Err(locale::text("The application choice is still being checked.").into());
         }
         let State::Choosing {
             question,
@@ -187,10 +198,10 @@ impl Backend {
             persist: remember,
         } = &mut self.state
         else {
-            return Err("This choice is not ready yet.".into());
+            return Err(locale::text("This choice is not ready yet.").into());
         };
         if index >= question.handlers.len() {
-            return Err("Choose an application from the list.".into());
+            return Err(locale::text("Choose an application from the list.").into());
         }
         *selected = Some(index);
         *remember = persist;
@@ -219,7 +230,7 @@ impl Backend {
                         confirmation.persist,
                         token,
                     ),
-                    _ => Err("This application choice is no longer ready.".into()),
+                    _ => Err(locale::text("This application choice is no longer ready.").into()),
                 };
                 if let Err(reason) = operation.and_then(|operation| self.start(operation)) {
                     self.state = State::Failed { reason };
@@ -233,7 +244,7 @@ impl Backend {
             Ok(reply) => reply,
             Err(TryRecvError::Empty) => return changed,
             Err(TryRecvError::Disconnected) => Err(desktop_service::NoAnswer::Unreachable(
-                "The application choice worker stopped.".into(),
+                locale::text("The application choice could not be checked.").into(),
             )),
         };
         self.work = None;
@@ -248,10 +259,16 @@ impl Backend {
             {
                 self.refresh_at = Some(now + STATUS_INTERVAL);
             }
-            Err(error) => {
+            Err(desktop_service::NoAnswer::StillWorking(_)) => {
                 self.state = State::Failed {
-                    reason: error.to_string(),
+                    reason: locale::text(
+                        "SeedDesk did not answer in time. Close this window and open it again.",
+                    )
+                    .into(),
                 }
+            }
+            Err(desktop_service::NoAnswer::Unreachable(reason)) => {
+                self.state = State::Failed { reason }
             }
         }
         true
@@ -269,7 +286,10 @@ impl Backend {
             }
             ChoiceReply::Asked { .. } => {
                 self.state = State::Failed {
-                    reason: "The desktop returned an invalid application list.".into(),
+                    reason: locale::text(
+                        "SeedDesk sent a list of applications that cannot be used.",
+                    )
+                    .into(),
                 }
             }
             ChoiceReply::HandingOff => {
@@ -305,7 +325,7 @@ fn confirmation_operation(
     let handler = question
         .handlers
         .get(index)
-        .ok_or("Choose an application from the list.")?;
+        .ok_or_else(|| locale::text("Choose an application from the list."))?;
     Ok(ChoiceOperation::Select {
         kind: handler.kind,
         program: handler.program.clone(),
@@ -336,8 +356,23 @@ fn exchange(
         operation,
     })
     .map_err(|error| desktop_service::NoAnswer::Unreachable(error.to_string()))?;
-    let reply = desktop_service::call_for_answer(&body)?;
-    serde_json::from_slice(&reply).map_err(|_|desktop_service::NoAnswer::Unreachable("This desktop answers application choices differently. Close this window and try again.".into()))
+    let reply = desktop_service::call_for_answer(&body).map_err(|error| match error {
+        desktop_service::NoAnswer::Unreachable(reason) => {
+            desktop_service::NoAnswer::Unreachable(locale::detail(
+                "SeedDesk could not be reached about this application choice.",
+                &reason,
+            ))
+        }
+        working @ desktop_service::NoAnswer::StillWorking(_) => working,
+    })?;
+    serde_json::from_slice(&reply).map_err(|_| {
+        desktop_service::NoAnswer::Unreachable(
+            locale::text(
+                "This SeedDesk answers application choices differently than File Explorer expects. Close this window and try again.",
+            )
+            .into(),
+        )
+    })
 }
 
 #[cfg(test)]

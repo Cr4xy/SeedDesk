@@ -2745,13 +2745,14 @@ fn every_solid_of_an_open_menu_on_three_scaled_displays_reaches_the_retained_sce
         &state.scene,
         &state.scene_rasters,
         &state.appearance.gpu_scene.scene_boxes,
+        &[],
     );
     let last = painted
         .iter()
         .rev()
         .find_map(|node| match node {
             PaintedChrome::Solid(bounds) => Some(*bounds),
-            PaintedChrome::Plate(_) | PaintedChrome::Raster(_) => None,
+            PaintedChrome::Plate(_) | PaintedChrome::Raster(_) | PaintedChrome::Window(..) => None,
         })
         .expect("the chrome paints solids");
     let unit = SCENE_UNITS_PER_PIXEL as f32;

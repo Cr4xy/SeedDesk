@@ -1,5 +1,6 @@
 //! Worker-only inspection and admitted access changes for one exact selection.
 use super::{next_foreground_identity, App, Request};
+use crate::explorer_locale as ui;
 use crate::file_permissions::{Details, Selection};
 use std::path::PathBuf;
 
@@ -54,7 +55,6 @@ impl App {
     /// Inspect/refresh explicitly; later requests retire older read authority.
     pub fn inspect_file_permissions(&mut self, path: PathBuf) -> bool {
         if !self.worker_available
-            || self.pending_work.is_some()
             || self
                 .file_permissions
                 .as_ref()
@@ -112,8 +112,7 @@ impl App {
         let view = self.file_permissions.as_mut().expect("editable view");
         view.draft_mode = Some(mode);
         view.applied = false;
-        view.error =
-            (mode & !0o777 != 0).then(|| "Choose only read, write and execute permissions.".into());
+        view.error = (mode & !0o777 != 0).then(|| ui::text("permissions.error.bits").to_owned());
         true
     }
 
@@ -166,14 +165,7 @@ impl App {
                 view.phase = PermissionPhase::Ready;
             }
             Ok(_) => {
-                let actor = if applied {
-                    "file helper"
-                } else {
-                    "file reader"
-                };
-                view.error = Some(format!(
-                    "The {actor} answered for another item. Inspect it again."
-                ));
+                view.error = Some(ui::text("permissions.error.other_item").to_owned());
                 view.phase = PermissionPhase::Failed;
             }
             Err(reason) => {
@@ -198,7 +190,10 @@ impl App {
         inspection: u64,
         result: Result<Selection, String>,
     ) {
-        self.finish_permission_result(inspection, None, result);
+        let applied = result.is_ok();
+        if self.finish_permission_result(inspection, None, result) && applied {
+            self.reread_properties(false);
+        }
     }
 
     pub(crate) fn permissions_unconfirmed(&mut self) {
@@ -207,10 +202,7 @@ impl App {
                 view.phase,
                 PermissionPhase::Inspecting | PermissionPhase::Applying
             ) {
-                view.error = Some(
-                    "The file helper stopped before confirming the result. Inspect the item again."
-                        .into(),
-                );
+                view.error = Some(ui::text("permissions.error.unconfirmed").to_owned());
                 view.phase = PermissionPhase::Failed;
             }
         }

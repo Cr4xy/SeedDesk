@@ -365,6 +365,14 @@ pub struct AccountsStore {
     directory: PathBuf,
 }
 
+/// One state of a stored sign-in file. Holds nothing the file says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SignInStamp {
+    file: (u64, u64, u64),
+    modified: (i64, i64),
+    changed: (i64, i64),
+}
+
 pub fn codex_home_directory() -> Result<PathBuf> {
     let path = match std::env::var_os("CODEX_HOME") {
         Some(path) => PathBuf::from(path),
@@ -402,15 +410,41 @@ impl AccountsStore {
         self.provider.label()
     }
 
+    /// What tells a watcher that the account list or the CLI's own login changed. The login file is
+    /// here because a person signs in again in a terminal, which touches nothing else.
     pub fn observed_paths(&self) -> Vec<PathBuf> {
-        let mut paths = vec![self.directory.join("accounts.json")];
-        match self.provider {
-            AccountProvider::Claude => paths.push(self.default_account_record.clone()),
-            AccountProvider::Gemini => paths.push(gemini_default_token_path(&self.default_home)),
-            AccountProvider::Codex => {}
+        let mut paths = vec![
+            self.directory.join("accounts.json"),
+            self.sign_in_file(&self.default_home),
+        ];
+        if self.provider == AccountProvider::Claude {
+            paths.push(self.default_account_record.clone());
         }
         paths
     }
+
+    /// Where the provider CLI keeps the sign-in of the profile at `home`, whether or not there is
+    /// one now.
+    fn sign_in_file(&self, home: &Path) -> PathBuf {
+        match self.provider {
+            AccountProvider::Codex => home.join("auth.json"),
+            AccountProvider::Claude => home.join(".credentials.json"),
+            AccountProvider::Gemini if home == self.default_home => gemini_default_token_path(home),
+            AccountProvider::Gemini => gemini_profile_token_path(home),
+        }
+    }
+
+    /// Identifies the stored sign-in of one account as it stands now; none while it has none. Any
+    /// replacement or rewrite of the file makes another value.
+    pub(crate) fn sign_in_stamp(&self, id: &str) -> Option<SignInStamp> {
+        let metadata = fs::metadata(self.sign_in_file(&self.profile(id).ok()?)).ok()?;
+        Some(SignInStamp {
+            file: (metadata.dev(), metadata.ino(), metadata.size()),
+            modified: (metadata.mtime(), metadata.mtime_nsec()),
+            changed: (metadata.ctime(), metadata.ctime_nsec()),
+        })
+    }
+
     pub fn profile(&self, id: &str) -> Result<PathBuf> {
         ensure!(
             valid_account_id(id),
@@ -741,6 +775,7 @@ impl AccountsStore {
                     cli.enabled = true;
                     cli.priority |= replaced.priority;
                     cli.signed_out = None;
+                    cli.model_refusals.clear();
                 }
                 None => {
                     let mut cli = ProviderAccount {
@@ -767,6 +802,30 @@ impl AccountsStore {
                 }
                 account.usage.record_failure(detail, now_unix_ms());
             }
+        })
+    }
+
+    /// Store the refusal before publishing the wait. A replacement host
+    /// must not send the same turn to the login that just refused it.
+    pub fn note_model_refusal(
+        &self,
+        selected: &ProviderAccount,
+        model: AgentModel,
+        observed: u64,
+    ) -> Result<()> {
+        self.update(|accounts| {
+            if let Some(account) = accounts.accounts.iter_mut().find(|a| a.id == selected.id) {
+                // A delayed failure from a replaced login says nothing about its successor.
+                if selected.identity.is_some() && selected.identity != account.identity {
+                    return Ok(());
+                }
+                let recorded = account
+                    .model_refusals
+                    .entry(model.context_key().to_owned())
+                    .or_default();
+                *recorded = (*recorded).max(observed);
+            }
+            Ok(())
         })
     }
 
@@ -803,10 +862,13 @@ impl AccountsStore {
     /// Record what one wait says about the account a chat ran on: a broken
     /// sign-in keeps every model off it, an exhausted window only `model`.
     pub fn note_wait(&self, id: &str, wait: crate::UsageLimitWait) -> Result<()> {
-        if wait.window == crate::UsageLimitWindowKind::Credential {
-            self.note_signed_out(id, wait.observed_unix_ms)
-        } else {
-            self.note_exhausted(id, wait.model, wait.observed_unix_ms)
+        match wait.window {
+            // The refusing client already recorded this for its exact login.
+            crate::UsageLimitWindowKind::ModelAccess => Ok(()),
+            crate::UsageLimitWindowKind::Credential => {
+                self.note_signed_out(id, wait.observed_unix_ms)
+            }
+            _ => self.note_exhausted(id, wait.model, wait.observed_unix_ms),
         }
     }
 
@@ -959,6 +1021,26 @@ impl RecordAccountReading for ProviderAccount {
         if let Some(read) = no_credits_read.filter(|read| credits_returned && *read < observed) {
             self.failures.retain(|_, failed| *failed >= read);
         }
+        // Repeated readings of the same list (even a positive one) must
+        // not continually send a refused turn back to the same account.
+        if self.identity.is_some() && self.identity != reading.identity {
+            self.model_refusals.clear();
+        } else if let Some(access) = reading.model_access.as_ref().filter(|a| a.error.is_none()) {
+            self.model_refusals.retain(|key, refused| {
+                let Some(model) = AgentModel::DURABLE
+                    .into_iter()
+                    .find(|m| m.context_key() == key)
+                else {
+                    return true;
+                };
+                access.read_unix_ms <= *refused
+                    || !access.lists(model.id(), model.codex_access_program())
+                    || self.model_access.as_ref().is_none_or(|previous| {
+                        previous.models.is_empty()
+                            || previous.lists(model.id(), model.codex_access_program())
+                    })
+            });
+        }
         if let Some(mut access) = reading.model_access {
             if access.error.is_some() && self.identity == reading.identity {
                 if let Some(previous) = &self.model_access {
@@ -1088,10 +1170,14 @@ fn account_identity(home: &Path, email: &str) -> Option<String> {
     identity_digest(id)
 }
 
-/// True when another account can resolve the wait (exhausted window, or Claude credential failure).
-/// Codex keeps its own recovery for refused logins, and model-unavailable affects all accounts.
+/// An account can run out of usage or lack model access independently
+/// of other accounts. Provider-wide overload keeps its own retry clock,
+/// and Codex has separate recovery for refused logins.
 pub fn account_handover_wait(wait: crate::UsageLimitWait) -> bool {
     use crate::UsageLimitWindowKind as Window;
+    if wait.window == Window::ModelAccess {
+        return wait.model.backend().is_some();
+    }
     match wait.model.backend() {
         Some(Backend::Codex) => matches!(
             wait.window,

@@ -273,6 +273,7 @@ impl ProviderActivityBlock {
             decoration: None,
             code: None,
             diagram: None,
+            fence: None,
             continuation,
             table: false,
         };

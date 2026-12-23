@@ -62,6 +62,7 @@ REPORTED_REVIEW = re.compile(
 )
 CHILD_REVIEW = re.compile(
     r"\[Child chat\]\(chat:([0-9a-f]{32})\) completed a findings-only review\."
+    r"(?:\n\nReviewed revision: ([0-9a-f]{40,64})\.)?"
 )
 ARCHIVE_REASONS = {
     "Archived automatically after its reported work was integrated into its coordinator's branch.": "after_integration",
@@ -251,17 +252,18 @@ def child_report(
         for began, message in timed(parent.messages):
             if message.speaker != INSTRUCTION:
                 continue
-            review = CHILD_REVIEW.search(message.text)
-            if review and review.group(1) == conversation.identity:
+            # One wake hands over every child's ready news, so this child's
+            # review may stand behind others'.
+            for review in CHILD_REVIEW.finditer(message.text):
+                if review.group(1) != conversation.identity:
+                    continue
                 item = re.fullmatch(rf"child-report:{conversation.identity}:(\d+)", message.item or "")
                 note = next((report for moment, report in reversed(child_notes)
                              if report.mode == "findings_only" and (moment is None or began is None or moment <= began)), None)
                 stamp = int(item.group(1)) if item else (note.reported_unix_ms if note else began)
-                revision = re.search(r"Reviewed revision: ([0-9a-f]{40,64})\.", message.text[review.end():])
                 if note:
-                    note.reported_unix_ms = stamp
-                    note.reviewed_revision = revision.group(1) if revision else None
-                reports.append(ChildReportState(None, stamp, False, False, "findings_only", revision.group(1) if revision else None))
+                    note.reported_unix_ms, note.reviewed_revision = stamp, review.group(2)
+                reports.append(ChildReportState(None, stamp, False, False, "findings_only", review.group(2)))
             for match in CHILD_REPORT.finditer(message.text):
                 if match.group(1) != conversation.identity:
                     continue

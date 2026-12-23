@@ -457,8 +457,9 @@ fn choose_selected_with(
         .map(|bytes| PathBuf::from(std::ffi::OsString::from_vec(bytes.clone())))
         .collect::<Vec<_>>();
     let selected = SelectedFiles::capture(&paths_on_disk, kind, filter).map_err(|error| {
-        Failure::Refused(format!(
-            "The selected objects could not be accepted: {error}"
+        Failure::Refused(crate::chooser_locale::detail(
+            "File Explorer could not prepare this selection.",
+            &error.to_string(),
         ))
     })?;
     let result = terminal(
@@ -616,8 +617,6 @@ fn terminal(
     operation: Operation<'_>,
     call: impl FnOnce(&[u8]) -> Result<Vec<u8>, seeddesk_app_file_browser::desktop_service::NoAnswer>,
 ) -> Result<(), Failure> {
-    let receipt_selection =
-        matches!(&operation, Operation::Choose { receipts, .. } if !receipts.is_empty());
     let grants_consent = matches!(
         operation,
         Operation::Choose { .. } | Operation::ChooseItem { .. }
@@ -632,11 +631,7 @@ fn terminal(
         Failure::refused_message("File Explorer could not prepare its answer to this file request.")
     })?;
     if body.len() > MAX_RELAY_BODY {
-        return Err(if receipt_selection {
-            Failure::Refused("This selected-object answer exceeds the private chooser relay's 64 KiB message limit. No selection was returned; request separate batches.".into())
-        } else {
-            Failure::refused_message(TOO_LARGE)
-        });
+        return Err(Failure::refused_message(TOO_LARGE));
     }
     let answer = call(&body).map_err(|reason| unconfirmed(grants_consent, &reason.to_string()))?;
     match serde_json::from_slice::<Reply>(&answer) {

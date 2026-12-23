@@ -2,7 +2,9 @@
 //! inspect.
 //! Sharing these rects prevents paint and hit-test coordinates from drifting apart.
 
+use crate::localization::text as t;
 use seeddesk_app_drawing::widget_source;
+use seeddesk_app_widgets::choice;
 use seeddesk_app_widgets::scroll_view::Extent;
 use seeddesk_app_widgets::scrollbar::Scrollbar;
 use seeddesk_app_widgets::split_pane::{Split, SplitStyle};
@@ -10,6 +12,7 @@ use seeddesk_app_widgets::status_line::Style;
 
 use crate::keyboard::app::{App, Target};
 use crate::keyboard::geom::Rect;
+use crate::keyboard::layout_memory::Mode;
 use crate::keyboard::theme;
 use crate::keyboard::widget::WidgetSource;
 
@@ -39,15 +42,31 @@ pub struct InUseRow {
     pub remove: Rect,
 }
 
+/// One answer of what the desktop does with the layout when another window is chosen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MemoryAnswer {
+    pub row: Rect,
+    pub ring: Rect,
+    pub label: Rect,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InUseLayout {
     pub area: Rect,
     pub heading: Rect,
+    /// Where everything below the heading is drawn, and the only part of it a press reaches: the
+    /// boxes that follow keep their whole size and stand where the column is scrolled to.
+    pub viewport: Rect,
+    pub bar: Scrollbar,
+    pub extent: Extent,
     pub rows: Vec<InUseRow>,
     /// What is said instead of rows when the desktop has answered nothing.
     pub note: Rect,
     pub switch_heading: Rect,
     pub switch: Rect,
+    pub memory_heading: Rect,
+    /// One answer for each of [`MEMORY_MODES`].
+    pub memory: [MemoryAnswer; 2],
     pub compose_heading: Rect,
     pub compose: Rect,
     pub reset: Rect,
@@ -125,11 +144,26 @@ impl Layout {
                 .find(|row| row.area.holds(x, y))?;
             return Some(Target::Catalogue(row.entry));
         }
+        if self.in_use.bar.press(x, y).is_some() {
+            return Some(Target::InUseScrollbar);
+        }
+        if !self.in_use.viewport.holds(x, y) {
+            return None;
+        }
         if let Some(row) = self.in_use.rows.iter().find(|row| row.area.holds(x, y)) {
             if row.remove.holds(x, y) {
                 return Some(Target::Remove(row.at));
             }
             return Some(Target::InUse(row.at));
+        }
+        if let Some((_, (mode, _))) = self
+            .in_use
+            .memory
+            .iter()
+            .zip(MEMORY_MODES)
+            .find(|(answer, _)| answer.row.holds(x, y))
+        {
+            return Some(Target::LayoutMemory(mode));
         }
         for (area, target) in [
             (self.in_use.switch, Target::Switch),
@@ -173,49 +207,104 @@ pub fn compute(app: &App) -> Layout {
     }
 }
 
+/// The modes in the order the column offers them, and what each is called.
+pub const MEMORY_MODES: [(Mode, &str); 2] = [
+    (Mode::Global, "Use the same layout in all windows"),
+    (Mode::PerWindow, "Remember a layout for each open window"),
+];
+
+/// The two answers of the layout memory, each as tall as its words need in `width`.
+fn memory_answers(app: &App, width: i32) -> [(i32, Rect, Rect); 2] {
+    let style = theme::radio();
+    let line = theme::radio_line();
+    MEMORY_MODES.map(|(_, words)| {
+        let left = style.size + style.gap;
+        let lines = seeddesk_app_drawing::text::wrap(
+            &app.text,
+            t(words),
+            (width - left).max(1),
+            style.label_size,
+        )
+        .len()
+        .max(1) as i32;
+        let height = lines * line + theme::radio_gap();
+        let top = theme::radio_gap() / 2;
+        let ring = choice::ring_in(Rect::new(0, top, style.size, line), &style);
+        let label = Rect::new(left, top, (width - left).max(0), lines * line);
+        (height, ring, label)
+    })
+}
+
 fn in_use(app: &App, area: Rect) -> InUseLayout {
     let (heading, rest) = area.split_top(theme::heading_height());
-    let mut rows = Vec::new();
-    let mut y = rest.y;
-    // The buttons stand at the bottom of the column, so adding a layout moves
-    // nothing already on the window.
-    let buttons_top = (area.bottom()
-        - theme::button_height() * 4
-        - theme::role_gap()
-        - theme::heading_height() * 3)
-        .max(rest.y);
-    for at in 0..app.in_use.len() {
-        let row = Rect::new(rest.x, y, rest.width, theme::in_use_height());
-        if row.bottom() > buttons_top {
-            break;
-        }
-        let inside = row.inset_xy(10, 5);
-        let (rest_of_row, remove) = inside.split_right(theme::remove_size());
-        let (name, note) = rest_of_row.split_top(18);
-        rows.push(InUseRow {
-            at,
-            area: row,
-            name,
-            note,
-            remove: Rect::new(
-                remove.x,
-                remove.y + (remove.height - theme::remove_size()) / 2,
-                theme::remove_size(),
-                theme::remove_size(),
-            ),
-        });
-        y += theme::in_use_height() + theme::role_in_use_gap();
-    }
-    let note = Rect::new(rest.x, rest.y, rest.width, theme::in_use_height());
-    let mut y = buttons_top;
+    // The scrollbar's room is kept whether it is shown or not, so that a layout added never
+    // changes the width of what is pressed.
+    let (viewport, track) = rest.split_right(theme::role_scrollbar_width().min(rest.width));
+    let viewport = Rect::new(
+        viewport.x,
+        viewport.y,
+        (viewport.width - theme::scrollbar_gap()).max(0),
+        viewport.height,
+    );
+    let memory_rows = memory_answers(app, viewport.width);
+
+    let shown_rows = app.in_use.len().max(1) as i32;
+    let rows_height =
+        shown_rows * (theme::in_use_height() + theme::role_in_use_gap()) - theme::role_in_use_gap();
+    let controls_height = theme::button_height() * 4
+        + theme::role_gap()
+        + theme::heading_height() * 4
+        + memory_rows.iter().map(|(height, ..)| height).sum::<i32>();
+    let content = rows_height + theme::role_gap() + controls_height;
+    let extent = Extent::pixels(content, viewport.height);
+    let top = viewport.y - i32::try_from(app.in_use_scroll.within(extent)).unwrap_or(0);
+
+    let mut y = top;
+    let rows = (0..app.in_use.len())
+        .map(|at| {
+            let row = Rect::new(viewport.x, y, viewport.width, theme::in_use_height());
+            y = row.bottom() + theme::role_in_use_gap();
+            let inside = row.inset_xy(10, 5);
+            let (rest_of_row, remove) = inside.split_right(theme::remove_size());
+            let (name, note) = rest_of_row.split_top(18);
+            InUseRow {
+                at,
+                area: row,
+                name,
+                note,
+                remove: Rect::new(
+                    remove.x,
+                    remove.y + (remove.height - theme::remove_size()) / 2,
+                    theme::remove_size(),
+                    theme::remove_size(),
+                ),
+            }
+        })
+        .collect();
+    let note = Rect::new(viewport.x, top, viewport.width, theme::in_use_height());
+
+    // The buttons stand at the bottom of the column, so adding a layout moves nothing already on
+    // the window; only a column with no room left for that scrolls them along after its rows.
+    let mut y = top + content.max(viewport.height) - controls_height;
     let mut stack = |gap: i32, height: i32| {
         y += gap;
-        let box_ = Rect::new(area.x, y, area.width, height);
+        let box_ = Rect::new(viewport.x, y, viewport.width, height);
         y = box_.bottom();
         box_
     };
     let switch_heading = stack(0, theme::heading_height());
     let switch = stack(0, theme::button_height());
+    let memory_heading = stack(0, theme::heading_height());
+    let memory = memory_rows.map(|(height, ring, label)| {
+        let row = stack(0, height);
+        let placed =
+            |part: Rect| Rect::new(row.x + part.x, row.y + part.y, part.width, part.height);
+        MemoryAnswer {
+            row,
+            ring: placed(ring),
+            label: placed(label),
+        }
+    });
     let compose_heading = stack(0, theme::heading_height());
     let compose = stack(0, theme::button_height());
     let reset = stack(theme::role_gap(), theme::button_height());
@@ -224,10 +313,15 @@ fn in_use(app: &App, area: Rect) -> InUseLayout {
     InUseLayout {
         area,
         heading,
+        viewport,
+        bar: app.in_use_scroll.bar(track, extent),
+        extent,
         rows,
         note,
         switch_heading,
         switch,
+        memory_heading,
+        memory,
         compose_heading,
         compose,
         reset,
@@ -333,8 +427,14 @@ mod tests {
         assert_eq!(at(layout.in_use.switch), Some(Target::Switch));
         assert_eq!(at(layout.in_use.reset), Some(Target::Reset));
         assert_eq!(at(layout.in_use.compose), Some(Target::Compose));
+        for (answer, (mode, _)) in layout.in_use.memory.iter().zip(MEMORY_MODES) {
+            assert_eq!(at(answer.row), Some(Target::LayoutMemory(mode)));
+        }
         assert!(
-            layout.in_use.switch.bottom() <= layout.in_use.compose_heading.y
+            layout.in_use.switch.bottom() <= layout.in_use.memory_heading.y
+                && layout.in_use.memory_heading.bottom() <= layout.in_use.memory[0].row.y
+                && layout.in_use.memory[0].row.bottom() <= layout.in_use.memory[1].row.y
+                && layout.in_use.memory[1].row.bottom() <= layout.in_use.compose_heading.y
                 && layout.in_use.compose_heading.bottom() <= layout.in_use.compose.y
                 && layout.in_use.compose.bottom() <= layout.in_use.reset.y,
             "the buttons never stand on each other"
@@ -349,6 +449,102 @@ mod tests {
             layout.in_use.input_method.bottom() <= layout.in_use.area.bottom(),
             "the column holds every button it draws"
         );
+    }
+
+    /// However low the window and however large its words, every layout and every control under
+    /// them can be scrolled to and pressed, and a press reaches nothing scrolled out of sight.
+    #[test]
+    fn every_layout_and_control_of_a_full_column_is_reached_by_scrolling() {
+        use seeddesk_ui::appearance::{self, Snapshot, TextSize};
+        use std::collections::BTreeSet;
+        let _restore = seeddesk_settings_ui::test_support::AppearanceGuard::reset_to_default();
+        for size in TextSize::CHECKED {
+            let mut snapshot = Snapshot::default();
+            snapshot.preferences.text_size = size;
+            appearance::adopt(snapshot);
+            let mut app = fixture::app();
+            app.in_use = fixture::in_use(&app, "de,us,fr,es", ",,,");
+            app.resized(850, 582);
+            let wanted = |layout: &Layout| {
+                let column = &layout.in_use;
+                (column.rows.iter())
+                    .flat_map(|row| {
+                        [
+                            (Target::InUse(row.at), row.name),
+                            (Target::Remove(row.at), row.remove),
+                        ]
+                    })
+                    .chain(
+                        (column.memory.iter().zip(MEMORY_MODES))
+                            .map(|(answer, (mode, _))| (Target::LayoutMemory(mode), answer.row)),
+                    )
+                    .chain([
+                        (Target::Switch, column.switch),
+                        (Target::Compose, column.compose),
+                        (Target::Reset, column.reset),
+                        (Target::InputMethod, column.input_method),
+                    ])
+                    .collect::<Vec<_>>()
+            };
+            let first = compute(&app);
+            assert_eq!(first.in_use.rows.len(), 4, "{size:?}: no layout is dropped");
+            assert_eq!(first.in_use.bar.is_shown(), first.in_use.extent.scrolls());
+            let mut missing: BTreeSet<String> = (wanted(&first).iter())
+                .map(|(target, _)| format!("{target:?}"))
+                .collect();
+            loop {
+                let layout = compute(&app);
+                for (target, area) in wanted(&layout) {
+                    let (x, y) = (f64::from(area.centre_x()), f64::from(area.centre_y()));
+                    if layout.in_use.viewport.intersect(area) == area {
+                        assert_eq!(layout.target(x, y), Some(target), "{size:?}");
+                        missing.remove(&format!("{target:?}"));
+                    } else if !layout.in_use.viewport.holds(x, y) {
+                        assert_ne!(layout.target(x, y), Some(target), "{size:?}");
+                    }
+                }
+                let (x, y) = (
+                    f64::from(layout.in_use.viewport.centre_x()),
+                    f64::from(layout.in_use.viewport.centre_y()),
+                );
+                if !app.scroll_at(x, y, 1) {
+                    break;
+                }
+            }
+            assert!(missing.is_empty(), "{size:?} never showed {missing:?}");
+        }
+    }
+
+    #[test]
+    fn the_layout_memorys_words_are_never_cut_off_in_either_reviewed_language() {
+        use seeddesk_settings_ui::test_support::with_language;
+        for language in [
+            seeddesk_locale::Language::English,
+            seeddesk_locale::Language::German,
+        ] {
+            with_language(language, || {
+                let mut app = fixture::app();
+                app.resized(850, 582);
+                let layout = compute(&app);
+                let style = theme::radio();
+                for (answer, (_, words)) in layout.in_use.memory.iter().zip(MEMORY_MODES) {
+                    let lines = seeddesk_app_drawing::text::wrap(
+                        &app.text,
+                        t(words),
+                        answer.label.width,
+                        style.label_size,
+                    );
+                    assert_eq!(
+                        lines.len() as i32 * theme::radio_line(),
+                        answer.label.height
+                    );
+                    for line in lines {
+                        let width = app.text.measure(&line, style.label_size);
+                        assert!(width <= answer.label.width, "{line}");
+                    }
+                }
+            });
+        }
     }
 
     #[test]
@@ -486,14 +682,12 @@ mod tests {
                 layout.typing_name,
                 layout.body,
                 layout.status,
-                layout.in_use.switch,
-                layout.in_use.compose,
-                layout.in_use.reset,
+                layout.in_use.viewport,
+                layout.in_use.bar.track,
                 layout.catalogue.search,
                 layout.catalogue.panel,
                 layout.catalogue.bar.track,
             ];
-            boxes.extend(layout.in_use.rows.iter().map(|row| row.area));
             boxes.extend(layout.catalogue.rows.iter().map(|row| row.area));
             for area in boxes {
                 assert!(

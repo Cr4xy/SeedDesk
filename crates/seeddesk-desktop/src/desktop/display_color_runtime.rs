@@ -23,6 +23,83 @@ pub(super) struct ColorTrial {
     pub(super) temporary: Option<NightLightOverride>,
 }
 
+/// Display colors to try: what Apply in the panel and every change made in Settings hand over.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(super) struct ColorProposal {
+    pub(super) preferences: DisplayColorPreferences,
+    /// Profiles of monitors without an identity, which last for this session.
+    pub(super) session: Vec<SessionProfileBinding>,
+    /// None leaves a temporary choice standing.
+    pub(super) temporary: Option<TemporaryColorChoice>,
+}
+
+impl ColorProposal {
+    /// The colors in use, which a change made in Settings starts from. What is staged in the
+    /// panel stays there.
+    pub(super) fn in_use(state: &DesktopState) -> Self {
+        Self {
+            preferences: persistent_state(state).display_color.clone(),
+            session: generation_state(state)
+                .display_color
+                .session_profiles
+                .clone(),
+            temporary: None,
+        }
+    }
+
+    /// What the panel has staged.
+    fn staged(state: &DesktopState) -> Self {
+        let color = &generation_state(state).display_color;
+        Self {
+            preferences: color_preferences_for_ui(state),
+            session: color
+                .draft_session_profiles
+                .clone()
+                .unwrap_or_else(|| color.session_profiles.clone()),
+            temporary: color.draft_override,
+        }
+    }
+
+    pub(super) fn references(&self) -> impl Iterator<Item = String> + '_ {
+        self.preferences
+            .profiles
+            .iter()
+            .map(|binding| &binding.profile)
+            .chain(self.session.iter().map(|binding| &binding.profile))
+            .cloned()
+    }
+
+    pub(super) fn profile_for(&self, target: &PhysicalOutputTarget) -> Option<&str> {
+        self.preferences.profile_for(target).or_else(|| {
+            self.session
+                .iter()
+                .find(|binding| binding.target == *target)
+                .map(|binding| binding.profile.as_str())
+        })
+    }
+
+    pub(super) fn remove(&mut self, target: &PhysicalOutputTarget) {
+        self.preferences.profiles.retain(|binding| {
+            !(binding.connector == target.name
+                && target.monitor_fingerprint.as_ref() == Some(&binding.monitor_fingerprint))
+        });
+        self.session.retain(|binding| binding.target != *target);
+    }
+
+    fn assign(&mut self, target: PhysicalOutputTarget, profile: String) {
+        self.remove(&target);
+        if let Some(monitor_fingerprint) = target.monitor_fingerprint {
+            self.preferences.profiles.push(MonitorProfileBinding {
+                connector: target.name,
+                monitor_fingerprint,
+                profile,
+            });
+        } else {
+            self.session.push(SessionProfileBinding { target, profile });
+        }
+    }
+}
+
 #[derive(Clone, PartialEq)]
 struct ColorKey {
     preferences: DisplayColorPreferences,
@@ -112,6 +189,7 @@ pub(super) fn color_references(state: &DesktopState) -> BTreeSet<String> {
                 .iter()
                 .flat_map(|trial| trial.retained.iter().cloned()),
         )
+        .chain(color.imported.iter().flat_map(ColorProposal::references))
         .collect()
 }
 
@@ -132,6 +210,8 @@ pub(super) fn cancel_color_import(state: &mut DesktopState) -> DesktopAction {
         color.import_token = color.import_token.wrapping_add(1);
         color.import_busy = false;
         color.import_target = None;
+        color.import_for_settings = false;
+        color.imported = None;
     });
     DISPLAY_COLORS.with(|held| {
         let mut held = held.borrow_mut();
@@ -303,29 +383,14 @@ pub(super) fn accept_color_profile_completion(
                         });
                         return;
                     }
-                    let mut draft = color_preferences_for_ui(state);
-                    let mut session = color
-                        .draft_session_profiles
-                        .unwrap_or(color.session_profiles);
-                    if let Some(fingerprint) = &target.monitor_fingerprint {
-                        draft.profiles.retain(|binding| {
-                            !(binding.connector == target.name
-                                && binding.monitor_fingerprint == *fingerprint)
-                        });
-                        draft.profiles.push(MonitorProfileBinding {
-                            connector: target.name.clone(),
-                            monitor_fingerprint: fingerprint.clone(),
-                            profile: reference.clone(),
-                        });
+                    let mut proposal = if color.import_for_settings {
+                        ColorProposal::in_use(state)
                     } else {
-                        session.retain(|binding| binding.target != target);
-                        session.push(SessionProfileBinding {
-                            target,
-                            profile: reference.clone(),
-                        });
-                    }
-                    if draft.profiles.len() > MAX_DISPLAY_PROFILES
-                        || session.len() > MAX_DISPLAY_PROFILES
+                        ColorProposal::staged(state)
+                    };
+                    proposal.assign(target, reference.clone());
+                    if proposal.preferences.profiles.len() > MAX_DISPLAY_PROFILES
+                        || proposal.session.len() > MAX_DISPLAY_PROFILES
                     {
                         update_generation_state(state, |generation| {
                             generation.display_color.import_busy = false;
@@ -345,13 +410,19 @@ pub(super) fn accept_color_profile_completion(
                         let color = &mut generation.display_color;
                         color.import_busy = false;
                         color.import_target = None;
-                        color.draft = Some(draft);
-                        color.draft_session_profiles = Some(session);
+                        if std::mem::take(&mut color.import_for_settings) {
+                            color.imported = Some(proposal);
+                            return;
+                        }
+                        color.draft = Some(proposal.preferences);
+                        color.draft_session_profiles = Some(proposal.session);
                         color.notice = Some(
                             ui_static("Profile ready. Apply it, then Keep to save the choice.")
                                 .to_owned(),
                         );
                     });
+                    // What Settings asked for is tried on the next wake.
+                    request_wake(state, MIN_DESKTOP_WAKE_MICROS);
                 }
             }
         }
@@ -359,22 +430,80 @@ pub(super) fn accept_color_profile_completion(
 }
 
 pub(super) fn remove_color_profile(state: &mut DesktopState, target: &PhysicalOutputTarget) {
-    let mut draft = color_preferences_for_ui(state);
-    draft.profiles.retain(|binding| {
-        !(binding.connector == target.name
-            && target.monitor_fingerprint.as_ref() == Some(&binding.monitor_fingerprint))
-    });
+    let mut staged = ColorProposal::staged(state);
+    staged.remove(target);
     update_generation_state(state, |generation| {
         let color = &mut generation.display_color;
-        let mut session = color
-            .draft_session_profiles
-            .clone()
-            .unwrap_or_else(|| color.session_profiles.clone());
-        session.retain(|binding| binding.target != *target);
-        color.draft = Some(draft);
-        color.draft_session_profiles = Some(session);
+        color.draft = Some(staged.preferences);
+        color.draft_session_profiles = Some(staged.session);
         color.notice = None;
     });
+}
+
+/// Reads the profile in `path` for a monitor on the worker, and then tries it. The panel's own
+/// import instead waits there for Apply.
+pub(super) fn import_color_profile_for_settings(
+    state: &mut DesktopState,
+    target: PhysicalOutputTarget,
+    path: &[u8],
+) -> Result<(), String> {
+    let color = &generation_state(state).display_color;
+    if color.import_busy || color.imported.is_some() {
+        return Err(ui_text(
+            "Another color profile is still being read. Try again in a moment.",
+        ));
+    }
+    if !color_controls_ready(state) || color_profile_question_open(state) {
+        return Err(ui_text(
+            "Finish the open file question or display trial before importing.",
+        ));
+    }
+    cancel_color_import(state);
+    let mut generation = owned_generation_state(state);
+    generation.display_color.import_target = Some(target);
+    generation.display_color.import_for_settings = true;
+    start_color_profile_import(state, &mut generation, &[path.to_vec()]);
+    let refusal = (!generation.display_color.import_busy).then(|| {
+        generation.display_color.import_target = None;
+        generation.display_color.import_for_settings = false;
+        generation.display_color.notice.take().unwrap_or_default()
+    });
+    write_generation_state(state, generation);
+    refusal.map_or(Ok(()), Err)
+}
+
+/// Tries the profile Settings imported, once it was read.
+pub(super) fn try_imported_color_profile(state: &mut DesktopState) -> DesktopAction {
+    if generation_state(state).display_color.imported.is_none() {
+        return DesktopAction::None;
+    }
+    let mut imported = None;
+    update_generation_state(state, |generation| {
+        imported = generation.display_color.imported.take();
+    });
+    let outcome = if blocked(state) {
+        Err(ui_text("The desktop is locked or waiting for an answer."))
+    } else if !color_controls_ready(state) {
+        Err(ui_text(
+            "The monitor or display trial changed. Import the profile again.",
+        ))
+    } else {
+        propose_color(state, imported.expect("read a moment ago"))
+    };
+    outcome.unwrap_or_else(|reason| {
+        update_generation_state(state, |generation| {
+            generation.display_color.notice = Some(reason);
+        });
+        DesktopAction::None
+    })
+}
+
+/// Whether the panel's own question which profile to import still stands.
+pub(super) fn color_profile_question_open(state: &DesktopState) -> bool {
+    generation_state(state)
+        .portal_file_chooser
+        .as_ref()
+        .is_some_and(|chooser| chooser.asker == FileQuestionAsker::DisplayColor)
 }
 
 pub(super) fn settle_color_policy(state: &mut DesktopState) {
@@ -623,75 +752,71 @@ fn display_change_id(change: &DisplayChange) -> u64 {
 pub(super) fn apply_color_settings(state: &mut DesktopState) -> DesktopAction {
     if !color_controls_ready(state)
         || generation_state(state).display_color.import_busy
-        || generation_state(state)
-            .portal_file_chooser
-            .as_ref()
-            .is_some_and(|chooser| chooser.asker == FileQuestionAsker::DisplayColor)
+        || color_profile_question_open(state)
     {
         return DesktopAction::None;
     }
-    let prefs = color_preferences_for_ui(state);
-    if let Err(error) = prefs.validate() {
+    let staged = ColorProposal::staged(state);
+    propose_color(state, staged).unwrap_or_else(|reason| {
         update_generation_state(state, |generation| {
-            generation.display_color.notice = Some(error.to_string())
+            generation.display_color.notice = Some(reason);
         });
-        return DesktopAction::None;
-    }
-    let color = generation_state(state).display_color.clone();
-    let session = color
-        .draft_session_profiles
-        .clone()
-        .unwrap_or(color.session_profiles.clone());
+        DesktopAction::None
+    })
+}
+
+/// Hands display colors to the broker, which tries them until the person keeps them, or says why
+/// they cannot be tried. The panel makes way for the question.
+pub(super) fn propose_color(
+    state: &mut DesktopState,
+    proposal: ColorProposal,
+) -> Result<DesktopAction, String> {
+    let mut retained = color_references(state);
+    retained.extend(proposal.references());
+    let ColorProposal {
+        preferences: prefs,
+        session,
+        temporary,
+    } = proposal;
+    prefs
+        .validate()
+        .map_err(|error| ui_text(&error.to_string()))?;
     let time = generation_state(state).clock;
-    let temporary = match color.draft_override {
+    let temporary = match temporary {
         Some(TemporaryColorChoice::Follow) => None,
         Some(choice) => {
-            let Some(time) = time else {
-                update_generation_state(state, |generation| {
-                    generation.display_color.notice = Some(
-                        ui_static("The local clock is not available yet. Try again shortly.")
-                            .to_owned(),
-                    )
-                });
-                return DesktopAction::None;
-            };
+            let time = time.ok_or_else(|| {
+                ui_text("The local clock is not available yet. Try again shortly.")
+            })?;
             Some(NightLightOverride::until_boundary(
                 &prefs,
                 time,
                 choice == TemporaryColorChoice::On,
             ))
         }
-        None => color.temporary,
+        None => generation_state(state).display_color.temporary.clone(),
     };
     let active = prefs.effective(time, temporary.as_ref());
-    let declarations = DISPLAY_COLORS.with(|held| {
-        color_declarations(
-            &prefs,
-            &session,
-            &state.displays,
-            active,
-            &held.borrow().profiles,
-        )
-    });
-    let declarations = match declarations {
-        Ok(declarations) => declarations,
-        Err(error) => {
-            update_generation_state(state, |generation| {
-                generation.display_color.notice = Some(error.to_string())
-            });
-            return DesktopAction::None;
-        }
-    };
+    let declarations = DISPLAY_COLORS
+        .with(|held| {
+            color_declarations(
+                &prefs,
+                &session,
+                &state.displays,
+                active,
+                &held.borrow().profiles,
+            )
+        })
+        .map_err(|error| ui_text(&error.to_string()))?;
     if state.displays.is_empty()
         || state
             .displays
             .iter()
             .any(|display| display.physical_target().is_none())
     {
-        update_generation_state(state, |generation| {
-            generation.display_color.notice = Some(ui_static("Physical monitor information is unavailable. Reconnect the display and try again.").to_owned())
-        });
-        return DesktopAction::None;
+        return Err(ui_text(
+            "Physical monitor information is unavailable. Reconnect the display and try again.",
+        ));
     }
     let displays = state
         .displays
@@ -731,16 +856,12 @@ pub(super) fn apply_color_settings(state: &mut DesktopState) -> DesktopAction {
     proposed.display_color = prefs;
     if let Err(error) = validate_saved_settings(&proposed) {
         eprintln!("display_settings_not_proposed reason={error:#}");
-        return DesktopAction::None;
+        return Err(ui_text("These colors could not be used."));
     }
     let proposed = encode_private(&proposed);
     if serde_json::to_vec(&proposed).map_or(true, |bytes| bytes.len() > 64 * 1024) {
-        update_generation_state(state, |generation| {
-            generation.display_color.notice = Some(ui_static("Saved desktop settings have no room for this profile assignment. Remove an unused assignment first.").to_owned())
-        });
-        return DesktopAction::None;
+        return Err(ui_text("Saved desktop settings have no room for this profile assignment. Remove an unused assignment first."));
     }
-    let retained = color_references(state);
     let previous_id = display_change_id(&state.display_change);
     update_generation_state(state, |generation| {
         generation.display_color.trial = Some(ColorTrial {
@@ -752,12 +873,12 @@ pub(super) fn apply_color_settings(state: &mut DesktopState) -> DesktopAction {
         });
         generation.settings = None;
     });
-    DesktopAction::ConfigureDisplays {
+    Ok(DesktopAction::ConfigureDisplays {
         displays,
         output_colors: Some(declarations),
         timeout_seconds: DISPLAY_CONFIRMATION_SECONDS,
         persistent_state: proposed,
-    }
+    })
 }
 
 pub(super) fn settle_color_trial(state: &mut DesktopState) {
@@ -790,6 +911,9 @@ pub(super) fn settle_color_trial(state: &mut DesktopState) {
                     color.draft = None;
                     color.draft_session_profiles = None;
                     color.draft_override = None;
+                    color.notice = None;
+                } else if outcome == DisplayChangeOutcome::Reverted && !color.staged() {
+                    // Settings asked, and the person turned it down: nothing is left to say.
                     color.notice = None;
                 } else {
                     // Live rollback and durable compensation are separate.
@@ -983,6 +1107,7 @@ pub(super) fn restore_color_policy(state: &mut DesktopState) {
         color.import_token = color.import_token.wrapping_add(1);
         color.import_busy = false;
         color.import_target = None;
+        color.import_for_settings = false;
         color.notice = Some(ui_static("The profile read was interrupted by desktop reload. Import it again; your accepted settings are unchanged.").to_owned());
     });
 }

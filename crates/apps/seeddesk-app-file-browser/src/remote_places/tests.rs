@@ -157,6 +157,7 @@ fn entry(name: &str) -> wire::Entry {
         display_name: name.into(),
         kind: wire::ObjectKind::File,
         size: Some(3),
+        modified: None,
     }
 }
 
@@ -622,4 +623,78 @@ fn discovery_retry_reports_supervisor_handoff_without_certifying_readiness() {
             ..
         })
     ));
+}
+
+#[test]
+fn a_logical_address_keeps_its_form_and_never_leaves_its_mount() {
+    let resolved = |address: &str| {
+        super::resolve_address(Path::new(address)).map(|path| path.to_str().unwrap().to_owned())
+    };
+    for (typed, wanted) in [
+        ("remote://s/m/1", "remote://s/m/1"),
+        ("remote://s/m/1/DCIM/./a", "remote://s/m/1/DCIM/a"),
+        ("remote://s/m/1/DCIM/..", "remote://s/m/1"),
+        ("remote://s/m/1/DCIM/../../../..", "remote://s/m/1"),
+    ] {
+        assert_eq!(resolved(typed).as_deref(), Some(wanted), "{typed}");
+    }
+    assert_eq!(resolved("/home/me"), None);
+}
+
+/// The service's side of one listing: a page for every request, each entry
+/// dated by its place in the folder.
+fn huge_folder(count: usize, request: &wire::Request) -> wire::Reply {
+    let wire::Request::Enumerate { cursor, .. } = request else {
+        panic!("wrong request")
+    };
+    let start = cursor.as_ref().map_or(0, |cursor| cursor.offset as usize);
+    let end = (start + wire::PAGE_SIZE).min(count);
+    let entries = (start..end)
+        .map(|at| wire::Entry {
+            modified: (at != 7).then_some(1_600_000_000 + at as i64),
+            ..entry(&format!("IMG_{at:06}.jpg"))
+        })
+        .collect();
+    let cursor = (end < count).then(|| wire::ListingCursor {
+        handle: gvfs_handle(SERVICE, '3', 1),
+        offset: end as u32,
+    });
+    let completeness = if cursor.is_some() {
+        wire::Completeness::Partial { failure: None }
+    } else {
+        wire::Completeness::Complete
+    };
+    reply(page(entries, cursor, completeness))
+}
+
+#[test]
+fn a_folder_of_any_size_lists_with_its_dates() {
+    const COUNT: usize = 20_000;
+    let listing = list_with(Path::new("/mapped"), &object(), &|| false, |request| {
+        Ok(huge_folder(COUNT, request))
+    })
+    .unwrap()
+    .unwrap();
+    assert_eq!(listing.completeness, wire::Completeness::Complete);
+    assert_eq!(listing.entries.len(), COUNT);
+    for (at, entry) in listing.entries.iter().enumerate() {
+        let date = (at != 7).then_some(1_600_000_000 + at as i64);
+        assert_eq!(entry.modified, date, "{}", entry.name);
+    }
+}
+
+#[test]
+fn leaving_a_huge_folder_stops_asking_for_its_pages() {
+    let pages = std::cell::Cell::new(0);
+    let listing = list_with(
+        Path::new("/mapped"),
+        &object(),
+        &|| pages.get() == 40,
+        |request| {
+            pages.set(pages.get() + 1);
+            Ok(huge_folder(20_000, request))
+        },
+    );
+    assert_eq!(listing.unwrap(), None);
+    assert_eq!(pages.get(), 40);
 }

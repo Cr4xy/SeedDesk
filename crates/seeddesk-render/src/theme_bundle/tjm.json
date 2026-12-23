@@ -1,4 +1,16 @@
 {
+  "archipelago_world_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-render",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-render",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ],
+    "flake": true
+  },
   "atomic_switch.rs": {
     "jobs": [
       "fmt-seeddesk-render",
@@ -10,7 +22,115 @@
       "tests-root-nd-lib-seeddesk-render"
     ]
   },
+  "bobbin_world_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-render",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-render",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ],
+    "flake": true
+  },
+  "cyanotype_world_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-render",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-render",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ],
+    "flake": true
+  },
+  "deform_physics_world_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-render",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-render",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ],
+    "flake": true
+  },
+  "deform_transitions_world_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-render",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-render",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ],
+    "flake": true
+  },
+  "drafting_room_world_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-render",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-render",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ],
+    "flake": true
+  },
+  "escapement_world_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-render",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-render",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ],
+    "flake": true
+  },
   "headroom_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-render",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-render",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ],
+    "flake": true
+  },
+  "hourglass_world_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-render",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-render",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ],
+    "flake": true
+  },
+  "lantern_theatre_world_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-render",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-render",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ],
+    "flake": true
+  },
+  "letterpress_world_tests.rs": {
     "jobs": [
       "fmt-seeddesk-render",
       "build-runtime-renderer",
@@ -33,6 +153,30 @@
       "tests-root-nd-lib-seeddesk-render"
     ]
   },
+  "lodestone_world_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-render",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-render",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ],
+    "flake": true
+  },
+  "marquetry_world_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-render",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-render",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ],
+    "flake": true
+  },
   "mod.rs": {
     "jobs": [
       "fmt-seeddesk-render",
@@ -43,6 +187,42 @@
       "tests-root-lib-seeddesk-render",
       "tests-root-nd-lib-seeddesk-render"
     ]
+  },
+  "murmuration_world_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-render",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-render",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ],
+    "flake": true
+  },
+  "night_freight_world_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-render",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-render",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ],
+    "flake": true
+  },
+  "orangery_world_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-render",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-render",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ],
+    "flake": true
   },
   "preparation.rs": {
     "jobs": [
@@ -76,8 +256,33 @@
       "build-rust-root-no-default-features",
       "clippy-seeddesk-render",
       "tests-root-lib-seeddesk-render",
-      "tests-root-nd-lib-seeddesk-render"
+      "tests-root-nd-lib-seeddesk-render",
+      "tests-root-footage"
     ]
+  },
+  "soundboard_world_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-render",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-render",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ],
+    "flake": true
+  },
+  "spectrum_world_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-render",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-render",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ],
+    "flake": true
   },
   "tests.rs": {
     "jobs": [
@@ -91,7 +296,7 @@
     ],
     "flake": true
   },
-  "vitrail_wasm.rs": {
+  "tidepool_world_tests.rs": {
     "jobs": [
       "fmt-seeddesk-render",
       "build-runtime-renderer",
@@ -100,6 +305,19 @@
       "clippy-seeddesk-render",
       "tests-root-lib-seeddesk-render",
       "tests-root-nd-lib-seeddesk-render"
-    ]
+    ],
+    "flake": true
+  },
+  "zoetrope_world_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-render",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-render",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ],
+    "flake": true
   }
 }

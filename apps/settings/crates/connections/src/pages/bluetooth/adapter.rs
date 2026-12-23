@@ -68,9 +68,7 @@ use crate::page::{Page, Preclose};
 use crate::pages::Environment;
 use seeddesk_app_widgets::keys;
 
-/// How often the mark beside a running search moves, and how long it takes to
-/// go round once.
-const TICK: Duration = Duration::from_millis(60);
+/// How long the mark beside running work takes to go round once.
 const TURN: Duration = Duration::from_millis(1100);
 
 pub struct BluetoothPage {
@@ -237,9 +235,8 @@ impl BluetoothPage {
                 continue;
             }
             if intent.action == Action::Back {
-                self.chooser.cancel();
                 input.focus(&mut self.files, false);
-                self.files.set_open(false);
+                self.close_files();
                 input.focus(&mut self.app, true);
                 return;
             }
@@ -258,6 +255,17 @@ impl BluetoothPage {
         }
     }
 
+    fn open_files(&mut self) {
+        self.app.pointer_left();
+        self.files.set_open(true);
+        self.sync_files();
+    }
+
+    fn close_files(&mut self) {
+        self.chooser.cancel();
+        self.files.set_open(false);
+    }
+
     fn settle_effects(&mut self, mut input: Option<&mut Input>) {
         for effect in std::mem::take(&mut self.app.effects) {
             match effect {
@@ -266,9 +274,7 @@ impl BluetoothPage {
                         input.focus(&mut self.app, false);
                         input.focus(&mut self.files, true);
                     }
-                    self.app.pointer_left();
-                    self.files.set_open(true);
-                    self.sync_files();
+                    self.open_files();
                 }
                 Effect::Ask(ask) => {
                     if ask.is_pairing() {
@@ -520,8 +526,10 @@ impl BluetoothPage {
             None => {}
         }
     }
+    /// Whether a mark that turns is on the page, which then draws every frame
+    /// its display shows.
     fn animating(&self) -> bool {
-        self.app.pairing.is_none() && self.app.is_working()
+        self.app.pairing.is_none() && !self.files.open && self.app.is_working()
     }
 }
 
@@ -629,12 +637,13 @@ impl Page for BluetoothPage {
         }
         changed |= self.sync_files();
         if self.animating() {
-            let last = self.turned_at.unwrap_or(now);
-            let elapsed = now.saturating_duration_since(last);
-            if elapsed >= TICK || self.turned_at.is_none() {
-                changed |= self.app.turned(elapsed.as_secs_f64() / TURN.as_secs_f64());
-                self.turned_at = Some(now);
-            }
+            // How far it has turned follows the clock, and the frames say
+            // when to draw it. The first is drawn here: nothing has asked to
+            // hear about a frame yet.
+            let last = self.turned_at.replace(now);
+            changed |= last.is_none();
+            let elapsed = now.saturating_duration_since(last.unwrap_or(now));
+            self.app.turned(elapsed.as_secs_f64() / TURN.as_secs_f64());
         } else {
             self.turned_at = None;
         }
@@ -650,15 +659,7 @@ impl Page for BluetoothPage {
     }
 
     fn wait(&self) -> Option<Duration> {
-        // Measured on the clock the page's polls are given, never the
-        // machine's own, so a test's clock decides when the mark moves next.
-        let animation = self
-            .animating()
-            .then(|| match (self.turned_at, self.app.now()) {
-                (Some(at), Some(now)) => TICK.saturating_sub(now.saturating_duration_since(at)),
-                _ => TICK,
-            });
-        [animation, self.chooser.wait(), self.app.wait()]
+        [self.chooser.wait(), self.app.wait()]
             .into_iter()
             .flatten()
             .min()
@@ -838,6 +839,21 @@ impl Page for BluetoothPage {
         }
     }
 
+    /// Show the list of devices or the file transfers over it, whichever a search result is on. A
+    /// pairing under way keeps the page.
+    fn reveal(&mut self, setting: &str) -> bool {
+        let files = matches!(setting, "File transfers" | "Send files" | "Receive files");
+        if self.app.pairing.is_some() || self.files.open == files {
+            return false;
+        }
+        if files {
+            self.open_files();
+        } else {
+            self.close_files();
+        }
+        true
+    }
+
     fn hovered_button_state(&mut self) -> Option<ButtonState> {
         if self.files.open {
             return self.files.hovered_button_state();
@@ -861,6 +877,14 @@ impl Page for BluetoothPage {
             return self.files.inventory(max_nodes);
         }
         serde_json::to_value(super::inspect::inventory(&self.app, max_nodes)).ok()
+    }
+
+    fn wants_frames(&self) -> bool {
+        self.animating()
+    }
+
+    fn frame_done(&mut self, _: u32) -> bool {
+        self.animating()
     }
 
     fn shown(&mut self, shown: bool) {
@@ -914,5 +938,74 @@ impl BluetoothPage {
             make_link,
             ordinary,
         )
+    }
+}
+
+#[cfg(all(test, feature = "test-support"))]
+mod tests {
+    use super::super::{fixture, layout};
+    use super::{BluetoothPage, TURN};
+    use crate::page::Page;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    fn page() -> BluetoothPage {
+        BluetoothPage::controlled(
+            fixture::app(),
+            mpsc::channel().0,
+            Box::new(|_, _, _, _, _| unreachable!("nothing is paired")),
+            Box::new(|_| Ok(())),
+            Box::new(|_| Ok(())),
+        )
+    }
+
+    #[test]
+    fn the_turning_mark_follows_the_frames_its_display_shows() {
+        let mut turns = Vec::new();
+        for rate in [60_u32, 144, 165] {
+            let mut page = page();
+            assert!(page.app.searching());
+            assert!(page.wants_frames());
+            let start = Instant::now();
+            assert!(page.poll(None, start), "the first frame is asked for");
+            let phase = page.app.phase;
+            for frame in 1..=rate {
+                assert!(page.frame_done(0), "every frame shown draws the next");
+                let before = page.app.phase;
+                let now = start + Duration::from_secs(1) * frame / rate;
+                assert!(
+                    !page.poll(None, now),
+                    "only a frame draws the mark, never a timer"
+                );
+                assert_ne!(page.app.phase, before, "every frame moves it");
+                assert!(
+                    page.wait().is_none_or(|wait| wait > TURN),
+                    "no timer wakes the window to turn it"
+                );
+            }
+            turns.push((page.app.phase - phase).rem_euclid(1.0));
+        }
+        let expected = 1.0 / TURN.as_secs_f64();
+        for turned in turns {
+            assert!((turned - expected).abs() < 1e-6, "{turned} {expected}");
+        }
+    }
+
+    #[test]
+    fn a_page_with_no_mark_turning_asks_for_no_frames() {
+        let mut page = page();
+        page.poll(None, Instant::now());
+        page.files.set_open(true);
+        assert!(!page.wants_frames(), "the mark is not on the file pane");
+        page.files.set_open(false);
+        assert!(page.wants_frames());
+        fixture::discovery_stopped(&mut page.app);
+        assert!(!layout::compute(&page.app).window.is_empty());
+        assert!(!page.wants_frames());
+        assert!(!page.frame_done(0));
+        assert!(!page.poll(None, Instant::now()));
+        let phase = page.app.phase;
+        page.poll(None, Instant::now() + Duration::from_secs(1));
+        assert_eq!(page.app.phase, phase);
     }
 }

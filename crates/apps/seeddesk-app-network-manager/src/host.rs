@@ -49,8 +49,9 @@ const AFTER_A_CHANGE: Duration = Duration::from_millis(250);
 /// be restarted under a running window, so this never gives up.
 const RECONNECT_INTERVAL: Duration = Duration::from_secs(2);
 
-/// The longest this thread sleeps without looking at its orders, so that a
-/// press is acted on straight away however far off the next question is.
+/// The longest this thread sleeps while NetworkManager may ask its credential
+/// agent for a secret: that question arrives on the bus, which a wait for
+/// orders does not see. An order always ends the wait at once.
 const SLICE: Duration = Duration::from_millis(50);
 
 #[derive(Clone, Debug, PartialEq)]
@@ -103,6 +104,24 @@ impl Host {
         self.orders.send(order).is_ok()
     }
 
+    /// Follow the machine, or leave it alone while nobody is looking at it.
+    /// Orders are still carried out meanwhile, an admitted save is followed
+    /// to its end, and following again asks for a description at once.
+    pub fn watch(&self, on: bool) -> bool {
+        self.ask(Order {
+            sequence: 0,
+            command: Command::Watch(on),
+        })
+    }
+
+    /// A host whose orders go to whoever holds the other end, with no thread
+    /// and no bus behind it.
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn controlled(orders: std::sync::mpsc::Sender<Order>) -> Self {
+        Self { orders }
+    }
+
     #[must_use]
     pub fn orders(&self) -> std::sync::mpsc::Sender<Order> {
         self.orders.clone()
@@ -120,17 +139,43 @@ pub fn start(updates: &Wake<Update>, cadence: Cadence) -> io::Result<Host> {
     Ok(Host { orders: sender })
 }
 
+#[derive(Debug)]
 enum Ended {
     NobodyLeft,
     Lost(String),
 }
 
+/// How long to wait for an order. `None` is until one comes: nothing is
+/// being watched, so nothing else is worth waking for.
+fn rest(due: Option<Duration>, agent: bool) -> Option<Duration> {
+    if agent {
+        Some(due.map_or(SLICE, |due| due.min(SLICE)))
+    } else {
+        due
+    }
+}
+
+fn next_order(orders: &Receiver<Order>, wait: Option<Duration>) -> Result<Order, RecvTimeoutError> {
+    match wait {
+        Some(wait) => orders.recv_timeout(wait),
+        None => orders.recv().map_err(|_| RecvTimeoutError::Disconnected),
+    }
+}
+
 fn follow_forever(cadence: Cadence, orders: &Receiver<Order>, updates: &Wake<Update>) {
     let mut applied = 0_u64;
+    let mut watching = true;
     let mut said_it_was_gone = false;
     loop {
         match Client::open() {
-            Ok(mut client) => match follow(&mut client, cadence, orders, updates, &mut applied) {
+            Ok(mut client) => match follow(
+                &mut client,
+                cadence,
+                orders,
+                updates,
+                &mut applied,
+                &mut watching,
+            ) {
                 Ended::NobodyLeft => return,
                 Ended::Lost(reason) => {
                     if updates.send(Update::Gone(reason)).is_err() {
@@ -148,8 +193,12 @@ fn follow_forever(cadence: Cadence, orders: &Receiver<Order>, updates: &Wake<Upd
                 }
             }
         }
-        match orders.recv_timeout(RECONNECT_INTERVAL) {
+        match next_order(orders, watching.then_some(RECONNECT_INTERVAL)) {
             Err(RecvTimeoutError::Disconnected) => return,
+            Ok(Order {
+                command: Command::Watch(on),
+                ..
+            }) => watching = on,
             Ok(order) => {
                 // BlueZ remains independently usable when NetworkManager is down.
                 // A deliberate radio read/change must still return those facts.
@@ -295,8 +344,9 @@ fn follow(
     orders: &Receiver<Order>,
     updates: &Wake<Update>,
     applied: &mut u64,
+    watching: &mut bool,
 ) -> Ended {
-    follow_loop(client, cadence, orders, updates, applied).unwrap_err()
+    follow_loop(client, cadence, orders, updates, applied, watching).unwrap_err()
 }
 
 fn follow_loop(
@@ -305,8 +355,9 @@ fn follow_loop(
     orders: &Receiver<Order>,
     updates: &Wake<Update>,
     applied: &mut u64,
+    watching: &mut bool,
 ) -> Result<std::convert::Infallible, Ended> {
-    client.set_configuration_enabled(cadence == WATCHING_WINDOW);
+    client.set_for_window(cadence == WATCHING_WINDOW);
     let mut due = Instant::now();
     loop {
         let events = client
@@ -315,7 +366,9 @@ fn follow_loop(
         for event in events {
             send_update(client, updates, Update::Enterprise(event))?;
         }
-        if Instant::now() >= due {
+        // An admitted save is settled by what the machine says next.
+        let describing = *watching || client.holds_custody();
+        if describing && Instant::now() >= due {
             let machine = client.describe().map_err(|error| match error {
                 Error::Transport(reason) => Ended::Lost(reason),
                 error => Ended::Lost(error.to_string()),
@@ -330,8 +383,21 @@ fn follow_loop(
         for event in client.take_configuration_events() {
             send_update(client, updates, Update::Configuration(event))?;
         }
-        let wait = due.saturating_duration_since(Instant::now()).min(SLICE);
-        match orders.recv_timeout(wait) {
+        let describing = *watching || client.holds_custody();
+        let wait = rest(
+            describing.then(|| due.saturating_duration_since(Instant::now())),
+            client.answers_for_secrets(),
+        );
+        match next_order(orders, wait) {
+            Ok(Order {
+                command: Command::Watch(on),
+                ..
+            }) => {
+                if on && !*watching {
+                    due = Instant::now();
+                }
+                *watching = on;
+            }
             Ok(order) => {
                 let changes = order.command.changes_the_machine();
                 let result = match &order.command {
@@ -430,7 +496,87 @@ mod tests {
     use super::{Cadence, Order, Update, WATCHING_SESSION, WATCHING_WINDOW};
     use crate::client::Command;
     use crate::fixture;
+    use crate::test_support::Fixture;
     use std::time::Duration;
+
+    #[test]
+    fn only_a_credential_agent_shortens_the_wait_for_the_next_description() {
+        for cadence in [WATCHING_SESSION, WATCHING_WINDOW] {
+            for settling in [false, true] {
+                let whole = cadence.of(settling);
+                assert_eq!(super::rest(Some(whole), false), Some(whole));
+                assert_eq!(super::rest(Some(whole), true), Some(super::SLICE));
+            }
+        }
+        let soon = Duration::from_millis(3);
+        assert_eq!(super::rest(Some(soon), true), Some(soon));
+        assert_eq!(super::rest(None, true), Some(super::SLICE));
+        assert_eq!(
+            super::rest(None, false),
+            None,
+            "nothing watched wakes for nothing but an order"
+        );
+    }
+
+    /// How often the machine is described while these orders, all waiting
+    /// from the start, are dealt with and then the window goes.
+    fn descriptions(client: &mut crate::client::Client, commands: &[Command]) -> usize {
+        let (sender, orders) = std::sync::mpsc::channel();
+        for (at, command) in commands.iter().enumerate() {
+            let sequence = at as u64 + 1;
+            sender
+                .send(Order {
+                    sequence,
+                    command: command.clone(),
+                })
+                .unwrap();
+        }
+        drop(sender);
+        let (updates, received) =
+            seeddesk_app_storage::wake_channel::channel(std::sync::Arc::new(|| {}));
+        let mut watching = true;
+        let ended = super::follow(
+            client,
+            WATCHING_WINDOW,
+            &orders,
+            &updates,
+            &mut 0,
+            &mut watching,
+        );
+        assert!(matches!(ended, super::Ended::NobodyLeft), "{ended:?}");
+        received
+            .try_iter()
+            .filter(|update| matches!(update, Update::Described(..)))
+            .count()
+    }
+
+    #[test]
+    fn a_page_nobody_is_looking_at_asks_nothing_until_it_is_shown_again() {
+        let mut fixture = Fixture::new();
+        let client = &mut fixture.client;
+        assert!(!client.answers_for_secrets());
+        // A reading asked for is due at once, so each is a description unless
+        // the machine is not being watched.
+        assert_eq!(descriptions(client, &[Command::Reread]), 2);
+        assert_eq!(
+            descriptions(client, &[Command::Watch(false), Command::Reread]),
+            1,
+            "only the one from before it was hidden"
+        );
+        assert_eq!(
+            descriptions(
+                client,
+                &[Command::Watch(false), Command::Reread, Command::Watch(true)]
+            ),
+            2,
+            "shown again, it is described at once"
+        );
+        assert_eq!(
+            descriptions(client, &[Command::Watch(true)]),
+            1,
+            "still shown is not a reason to ask early"
+        );
+    }
 
     #[test]
     fn captive_requests_keep_their_completion_identity_when_unavailable() {

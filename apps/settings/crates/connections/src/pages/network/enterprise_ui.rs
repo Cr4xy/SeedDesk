@@ -64,6 +64,8 @@ pub enum Control {
     PrivateKey,
     KeyKind,
     Password,
+    /// Shows or hides what is typed into [`Control::Password`].
+    Reveal,
     Remember,
     Back,
     Next,
@@ -116,6 +118,7 @@ pub struct Row {
     pub label: String,
     pub value: String,
     pub area: Rect,
+    /// Empty for the button beside a field, which its own words name.
     pub caption: Rect,
 }
 
@@ -200,6 +203,18 @@ impl Editor {
         config.anonymous = self.fields[1].text().into();
         config.domain = self.fields[2].text().into();
         config
+    }
+
+    /// Empty the credential and cover whatever is typed next.
+    fn clear_secret(&mut self) {
+        self.fields[3].set("");
+        self.hide_secret();
+    }
+
+    pub fn hide_secret(&mut self) {
+        if !self.fields[3].is_secret() {
+            self.fields[3].set_secret(true);
+        }
     }
 
     pub fn secret(&self) -> Secret {
@@ -391,22 +406,36 @@ impl Editor {
             &dialog::DialogStyle::standard(),
         );
         let mut rest = layout.frame.content;
-        layout.rows = self
-            .entries()
-            .into_iter()
-            .map(|(control, label, value)| {
-                let (row, below) = rest.split_top(row_height());
-                rest = below.split_top(theme::role_gap()).1;
-                let (caption, area) = row.split_left(caption_width().min(row.width));
-                Row {
-                    control,
-                    label: label.into(),
-                    value,
-                    caption,
-                    area: area.split_left(theme::role_gap().min(area.width)).1,
-                }
-            })
-            .collect();
+        for (control, label, value) in self.entries() {
+            let (row, below) = rest.split_top(row_height());
+            rest = below.split_top(theme::role_gap()).1;
+            let (caption, area) = row.split_left(caption_width().min(row.width));
+            let mut area = area.split_left(theme::role_gap().min(area.width)).1;
+            let mut reveal = None;
+            if control == Control::Password {
+                let faces = [loc::text("Show"), loc::text("Hide")];
+                let widest = faces.map(|face| ui::button_width(text, face));
+                let (field, button) =
+                    area.split_right(widest[0].max(widest[1]).min(area.width / 2));
+                area = field.split_right(theme::role_gap().min(field.width)).0;
+                let face = faces[usize::from(!self.fields[3].is_secret())];
+                reveal = Some(Row {
+                    control: Control::Reveal,
+                    label: format!("{face} · {label}"),
+                    value: face.into(),
+                    area: button,
+                    caption: Rect::EMPTY,
+                });
+            }
+            layout.rows.push(Row {
+                control,
+                label: label.into(),
+                value,
+                caption,
+                area,
+            });
+            layout.rows.extend(reveal);
+        }
         layout
     }
 
@@ -448,7 +477,7 @@ impl Editor {
                 self.config.client_cert.clear();
                 self.config.private_key.clear();
                 self.config.unencrypted_key = false;
-                self.fields[3].set("");
+                self.clear_secret();
                 if self.config.method == Some(Method::Tls) {
                     self.fields[1].set("");
                 }
@@ -472,9 +501,14 @@ impl Editor {
             Control::DomainKind => self.config.suffix = !self.config.suffix,
             Control::KeyKind => {
                 self.config.unencrypted_key = !self.config.unencrypted_key;
-                self.fields[3].set("");
+                self.clear_secret();
             }
             Control::Remember => self.config.remember = !self.config.remember,
+            Control::Reveal => {
+                let shown = !self.fields[3].is_secret();
+                self.fields[3].set_secret(shown);
+                self.focused = Some(Control::Reveal);
+            }
             Control::Back => self.page = self.page.saturating_sub(1),
             Control::Next => self.page = (self.page + 1).min(2),
             Control::Ca | Control::ClientCert | Control::PrivateKey => {
@@ -535,12 +569,14 @@ impl Editor {
         );
         let mut d = ui::Draw(canvas, text);
         for row in &layout.rows {
-            d.text(
-                row.caption,
-                &row.label,
-                theme::small_size(),
-                theme::role_text(),
-            );
+            if !row.caption.is_empty() {
+                d.text(
+                    row.caption,
+                    &row.label,
+                    theme::small_size(),
+                    theme::role_text(),
+                );
+            }
             let focused = self.focused == Some(row.control);
             if let Some(i) = row.control.field() {
                 d.field(
@@ -590,7 +626,7 @@ impl Editor {
             let on_caption = hit.holds(row.caption);
             if on_area || on_caption {
                 // Field contents, including all secret text, are absent from inspection.
-                let label = if row.control.field().is_some() {
+                let label = if row.control.field().is_some() || row.caption.is_empty() {
                     row.label.clone()
                 } else {
                     loc::format(
@@ -805,7 +841,7 @@ impl App {
             Event::Finished { token, result } if token == editor.token => match result {
                 Ok(active) => {
                     editor.active = Some(active);
-                    editor.fields[3].set("");
+                    editor.clear_secret();
                     editor.baseline = editor.configuration();
                     editor.note = loc::deferred(
                         "Connecting… NetworkManager is verifying the server and credentials.",

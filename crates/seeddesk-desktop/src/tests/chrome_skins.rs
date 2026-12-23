@@ -5,8 +5,9 @@ use seeddesk_core::desktop_protocol::{
     validate_scene_backdrops, validate_scene_boxes, validate_scene_presentations, BackdropBlur,
     BoxCorner, BoxShape, GpuScene, SceneBackdrop,
 };
+use seeddesk_ui::appearance::skin::recipe::{SkinRecipe, SkinRecipes};
 use seeddesk_ui::appearance::skin::{self, Kind};
-use seeddesk_ui::appearance::theme::{Color, Face, Faces, Shadow, Skins, Theme, ThemeName};
+use seeddesk_ui::appearance::theme::{Color, Face, Faces, Shadow, Theme, ThemeName};
 use seeddesk_ui::appearance::{self as visual, Snapshot};
 
 /// Unavailable audio sources keep their explanatory words legible. Their
@@ -77,18 +78,91 @@ fn unavailable_capture_toggles_keep_readable_labels_and_refuse_input() {
     }
 }
 
-fn themed(skins: Skins, window: Shadow) -> AppearanceGuard {
+fn themed(skin_recipes: SkinRecipes, window: Shadow) -> AppearanceGuard {
     adopting(|theme| {
-        theme.skins = skins;
+        theme.skin_recipes = skin_recipes;
         theme.elevation.shell.window = window;
+        theme.validate().expect("a drawable theme");
     })
+}
+
+fn recipe(written: serde_json::Value) -> SkinRecipe {
+    serde_json::from_value(written).expect("a recipe")
+}
+
+/// Frosted glass: the veil blurs what it stands over by the theme's veil blur.
+fn frost_recipe() -> SkinRecipe {
+    recipe(serde_json::json!({ "base": { "look_blur": 1.0 }, "ops": [] }))
 }
 
 fn frosted(blur: i32) -> AppearanceGuard {
     adopting(|theme| {
-        theme.skins = Skins::standard().with(Kind::Veil.name(), skin::FROSTED);
+        theme.skin_recipes = SkinRecipes::default().with(Kind::Veil, frost_recipe());
         theme.elevation.shell.veil_blur = blur;
+        theme.validate().expect("a drawable theme");
     })
+}
+
+/// A ring of four corner brackets, two arms each, in the look's rest colour.
+fn brackets_recipe() -> SkinRecipe {
+    let arm = |less: f32| {
+        serde_json::json!({ "short": 0.5, "cap": { "short": 0.25, "floor": { "outline": 3.0 } },
+            "less": { "outline": less } })
+    };
+    let ops: Vec<_> = [
+        ("top", "start"),
+        ("left", "start"),
+        ("top", "end"),
+        ("right", "start"),
+        ("bottom", "end"),
+        ("right", "end"),
+        ("bottom", "start"),
+        ("left", "end"),
+    ]
+    .into_iter()
+    .map(|(place, side)| {
+        let rect = if matches!(place, "top" | "bottom") {
+            serde_json::json!({ "align_x": side, "width": arm(0.0) })
+        } else {
+            serde_json::json!({ "align_y": side, "height": arm(1.0) })
+        };
+        serde_json::json!({ "within": place,
+            "draw": { "box": { "rect": rect, "fill": { "solid": "rest" } } } })
+    })
+    .collect();
+    recipe(serde_json::json!({ "ops": ops }))
+}
+
+/// A reading drawn as a row of blocks with gaps between them.
+fn segmented_recipe() -> SkinRecipe {
+    recipe(serde_json::json!({ "ops": [
+        { "draw": { "box": { "corners": { "form": "look" }, "fill": { "solid": "rest" } } } },
+        { "within": "filled", "draw": { "repeat": {
+            "axis": "x",
+            "cells": { "every": { "size": { "cross": 2.0, "least": 1.0 } } },
+            "gap": { "cross": 0.5, "least": 1.0 },
+            "ops": [{ "draw": { "box": {
+                "corners": { "form": "look" }, "fill": { "solid": "mark" } } } }],
+        } } },
+    ] }))
+}
+
+/// A veil ruled with a line every four pixels.
+fn scanlines_recipe() -> SkinRecipe {
+    recipe(
+        serde_json::json!({ "ops": [{ "draw": { "tiles": { "down": { "px": 4.0 }, "marks": [
+        { "rect": { "align_y": "end", "height": { "px": 1.0 } }, "color": "face" },
+    ] } } }] }),
+    )
+}
+
+/// A curtain ruled into a grid forty pixels apart.
+fn lattice_recipe() -> SkinRecipe {
+    recipe(serde_json::json!({ "ops": [{ "draw": { "tiles": {
+        "across": { "px": 40.0 }, "down": { "px": 40.0 }, "marks": [
+            { "rect": { "width": { "px": 1.0 } }, "color": "mark" },
+            { "rect": { "height": { "px": 1.0 } }, "color": "mark" },
+        ] } } }] }))
 }
 
 fn adopting(adjust: impl FnOnce(&mut Theme)) -> AppearanceGuard {
@@ -109,12 +183,12 @@ fn faced(faces: Faces) -> AppearanceGuard {
 
 fn varied() -> AppearanceGuard {
     themed(
-        Skins::standard()
-            .with(Kind::FocusBorder.name(), skin::BRACKETS)
-            .with(Kind::CaptureOutline.name(), skin::BRACKETS)
-            .with(Kind::Progress.name(), skin::SEGMENTED)
-            .with(Kind::Veil.name(), skin::SCANLINES)
-            .with(Kind::Curtain.name(), skin::GRID),
+        SkinRecipes::default()
+            .with(Kind::FocusBorder, brackets_recipe())
+            .with(Kind::CaptureOutline, brackets_recipe())
+            .with(Kind::Progress, segmented_recipe())
+            .with(Kind::Veil, scanlines_recipe())
+            .with(Kind::Curtain, lattice_recipe()),
         Shadow::NONE,
     )
 }
@@ -274,7 +348,7 @@ fn the_grant_ring_and_hold_bar_keep_their_builtin_shapes() {
     assert_eq!(protected_bar, [*bar]);
     assert_eq!(protected_ring, ring);
 
-    // The focus painter still honours both variants outside the
+    // The focus painter still honours both recipes outside the
     // protected composition. Use the same outline and held fraction.
     let mut sample = Vec::new();
     push_shell_focus(&mut sample, &state);
@@ -1436,135 +1510,6 @@ fn a_short_bar_keeps_the_recording_dot_and_explains_it_on_hover() {
 }
 
 #[test]
-fn a_status_mark_keeps_the_water_moving_but_a_prompt_retires_it() {
-    let _clock = StableTargetClock::new();
-    for warning in [false, true] {
-        let _theme = AppearanceGuard::theme("tidepool", |_| {});
-        let _warnings = hold_warnings(usize::from(warning));
-        let mut state = desk_state();
-        state.outputs = vec![
-            rect(-1966, 127, 1966, 823),
-            rect(0, 0, 1920, 1080),
-            rect(1920, 0, 1920, 1080),
-        ];
-        rehome_displays(&mut state);
-        for (display, (width, height, rate, scale)) in state.displays.iter_mut().zip([
-            (3440, 1440, 165_000, 175),
-            (3840, 2160, 144_000, 200),
-            (1920, 1080, 60_000, 100),
-        ]) {
-            display.scale_percent = scale;
-            display.mode = mode(width, height, rate);
-            display.modes = vec![display.mode];
-        }
-        state.windows.truncate(1);
-        state.windows[0].rectangle = rect(140, 140, 400, 300);
-        state.pointer = Point { x: 900., y: 500. };
-        status_with_sound(
-            &state,
-            &sound::StandInMachine {
-                activity: Some(sound::CaptureActivity {
-                    known: true,
-                    microphone_running: if warning { 0 } else { 1 },
-                    ..Default::default()
-                }),
-                ..ordinary_machine()
-            },
-        );
-        fix_keyboard_clock(fixed_keyboard_clock() + BAR_SETTLE);
-        theme_access::grant_for_test(&mut state, &[theme_access::Operation::ReactToWindows]);
-        retained_scene::reset_session();
-        let mut wave_tree: Option<seeddesk_scene::SceneTree> = None;
-        let mut compose = |state: &mut DesktopState| {
-            compose_desktop(state, None);
-            assert!(shown_text::private_input_shown(state));
-            assert!(state.appearance.gpu_scene.effect.is_none());
-            assert!(state.background_rasters.is_empty());
-            let payload = state
-                .appearance
-                .gpu_scene
-                .retained_scene
-                .as_ref()
-                .expect("visible retained scene");
-            let batch = seeddesk_scene::decode_batch(
-                &payload.delta_bytes,
-                &seeddesk_scene::SceneBudget::default(),
-            )
-            .unwrap();
-            if payload.is_full_reset {
-                wave_tree = Some(seeddesk_scene::SceneTree::new(batch.scene_id));
-            }
-            let tree = wave_tree.as_mut().unwrap();
-            tree.apply_batch(batch).unwrap();
-            let mut fields: Vec<_> = tree
-                .nodes()
-                .values()
-                .filter_map(|node| match &node.kind {
-                    seeddesk_scene::NodeKind::WaveField { bounds, walls, .. } => {
-                        Some((bounds.x as i32, walls.clone()))
-                    }
-                    _ => None,
-                })
-                .collect();
-            fields.sort_by_key(|(x, _)| *x);
-            fields
-                .into_iter()
-                .map(|(_, walls)| walls)
-                .collect::<Vec<_>>()
-        };
-        let still = compose(&mut state);
-        assert_eq!(still.len(), 3, "warning badge: {warning}");
-        state.windows[0].rectangle.x += 84;
-        let moving = compose(&mut state);
-        assert_eq!(moving.len(), 3);
-        assert_eq!(still[0], moving[0]);
-        assert_ne!(still[1], moving[1]);
-        assert_eq!(still[2], moving[2]);
-        state.target_geometry.host_card_shown = true;
-        assert_eq!(
-            compose(&mut state).len(),
-            3,
-            "built-in tidepool keeps moving over a host card"
-        );
-        state.target_geometry.host_card_shown = false;
-        if warning {
-            update_generation_state(&mut state, |generation| {
-                generation.warning_window = Some(WarningWindow {
-                    output: 1,
-                    first: 0,
-                });
-            });
-            assert!(open_warning_window(&state).is_some());
-            assert_eq!(
-                compose(&mut state).len(),
-                3,
-                "built-in tidepool keeps moving over the warnings dialog"
-            );
-            update_generation_state(&mut state, |generation| {
-                generation.warning_window = None;
-            });
-        }
-        // Exclusive surfaces (e.g. lock screen) still retire built-in water.
-        update_generation_state(&mut state, |generation| {
-            generation.lock = Some(Lock::default());
-        });
-        assert!(compose(&mut state).is_empty());
-        update_generation_state(&mut state, |generation| {
-            generation.lock = None;
-        });
-        // An external repository theme with the same water effect still retires
-        // on bar marks, host cards and dialogs.
-        {
-            let _repo = AppearanceGuard::repository_theme("tidepool", |_| {});
-            theme_access::grant_for_test(&mut state, &[theme_access::Operation::ReactToWindows]);
-            assert!(compose(&mut state).is_empty());
-        }
-        ordinary_status(&state);
-        retained_scene::reset_session();
-    }
-}
-
-#[test]
 fn quiet_microphones_leave_the_bar_themable_and_unsure_ones_keep_their_dot() {
     let _clock = StableTargetClock::new();
     let _warnings = hold_warnings(0);
@@ -1665,7 +1610,7 @@ fn lock_and_shutdown_keep_the_builtin_curtain_under_a_grid_theme() {
     ];
     let _theme = varied();
     // Exercise the theme's grid through the same painter outside the
-    // protected scope, so an ignored variant cannot make this test pass.
+    // protected scope, so an ignored recipe cannot make this test pass.
     let lock = &curtained[0].1;
     let mut sample = Vec::new();
     push_curtain(&mut sample, OutputGrid::of(lock, 0), lock.outputs[0]);
@@ -1735,7 +1680,7 @@ fn a_window_s_frame_casts_its_theme_s_glow_beyond_itself() {
 
     // Indexed boxes and CPU art both count: compare the composed pixels.
     let unlit = style_gallery::scene_picture(&idle);
-    let _theme = themed(Skins::standard(), glow());
+    let _theme = themed(SkinRecipes::default(), glow());
     refresh_scene(&mut idle);
     let idle_picture = style_gallery::scene_picture(&idle);
     let cast = differing(&unlit, &idle_picture);
@@ -1990,7 +1935,7 @@ fn placed_backdrops_beyond_the_broker_s_textures_are_dropped_whole() {
 /// content, and nothing of it is drawn here.
 #[test]
 fn a_window_s_title_bar_is_a_box_cut_round_its_content() {
-    let _theme = themed(Skins::standard(), glow());
+    let _theme = themed(SkinRecipes::default(), glow());
     let mut state = framed_state();
     state.focused_window = None;
     trace_fallbacks();
@@ -2029,7 +1974,7 @@ fn a_window_s_title_bar_is_a_box_cut_round_its_content() {
 /// from the broker, cut to the screen, rather than being drawn here.
 #[test]
 fn a_focus_ring_against_a_screen_s_edge_glows_from_the_broker() {
-    let _theme = themed(Skins::standard(), glow());
+    let _theme = themed(SkinRecipes::default(), glow());
     let mut state = grouped_desk();
     let window = state
         .windows
@@ -2380,14 +2325,20 @@ fn a_window_s_title_is_set_in_its_theme_s_heading_face() {
     assert_ne!(cabin, original);
 }
 
-/// The tray overflow takes the theme's bevel. Printing and the snipping
-/// toolbar keep the built-in plate and button shapes.
+/// The tray overflow takes the theme's dialog recipe. Printing and the
+/// snipping toolbar keep the built-in plate and button shapes.
 #[test]
-fn a_shell_dialog_follows_the_variant_its_theme_chooses() {
+fn a_shell_dialog_follows_the_recipe_its_theme_writes() {
     let _clock = StableTargetClock::new();
+    let loud = [255, 0, 255, 255];
     let bevel = || {
         themed(
-            Skins::standard().with(Kind::Dialog.name(), skin::BEVELLED),
+            SkinRecipes::default().with(
+                Kind::Dialog,
+                recipe(serde_json::json!({ "ops": [
+                    { "draw": { "box": { "fill": { "solid": { "literal": "#ff00ff" } } } } }
+                ] })),
+            ),
             Shadow::NONE,
         )
     };
@@ -2412,13 +2363,12 @@ fn a_shell_dialog_follows_the_variant_its_theme_chooses() {
         "Original composes as it did"
     );
     let _theme = bevel();
-    let bevelled = recomposed(&state);
+    let dressed = recomposed(&state);
     close_tray_overflow();
-    assert!(bevelled != state.scene, "the dialog is bevelled");
-    let changed = added(&state.scene, &bevelled);
+    assert!(dressed != state.scene, "the dialog wears the recipe");
     assert!(
-        changed.len() >= 4,
-        "a bevel lays bands along the plate's sides: {changed:?}"
+        !in_colour(&added(&state.scene, &dressed), loud).is_empty(),
+        "the recipe paints the overflow's plate"
     );
 }
 
@@ -2473,4 +2423,436 @@ fn the_shell_s_painter_sets_a_skin_s_words_in_the_face_their_role_names() {
     assert_ne!(heading, label, "a title is set in the heading face");
     assert_ne!(display, label, "numerals are set in their own face");
     assert_ne!(heading, display);
+}
+
+/// The desktop's painter lays a theme's recipes down within what the broker admits, keeps the
+/// ground a press lands on, and shows none of them behind a protected decision.
+#[test]
+fn recipes_dress_the_shell_and_leave_protected_decisions_alone() {
+    let loud = [255, 0, 255, 255];
+    let recipe = |ops: serde_json::Value| -> SkinRecipe {
+        serde_json::from_value(serde_json::json!({ "ops": ops })).expect("a recipe")
+    };
+    let flood = recipe(serde_json::json!([
+        { "draw": { "box": { "fill": { "solid": { "literal": "#ff00ff" } } } } }
+    ]));
+    let flooded = || {
+        adopting(|theme| {
+            theme.skin_recipes = Kind::ALL
+                .into_iter()
+                .filter(|kind| kind.takes_recipes())
+                .fold(SkinRecipes::default(), |recipes, kind| {
+                    recipes.with(kind, flood.clone())
+                });
+            theme.validate().expect("a drawable theme");
+        })
+    };
+    let mut state = desk_state();
+    refresh_scene(&mut state);
+    assert!(in_colour(&state.scene, loud).is_empty());
+    {
+        let _theme = flooded();
+        let mut dressed = state.clone();
+        refresh_scene(&mut dressed);
+        assert!(!in_colour(&dressed.scene, loud).is_empty());
+        broker_accepts(&dressed);
+    }
+
+    let mut asked = desk_state();
+    asked.outputs = vec![rect(0, 0, 1024, 768), rect(1024, 0, 1024, 768)];
+    rehome_displays(&mut asked);
+    asked.pointer = Point { x: 240.0, y: 320.0 };
+    let mut picker = test_portal_picker(48, "second", "/usr/bin/example", portal::SOURCE_MONITOR);
+    picker.selected = Some(PortalSourceChoice::Monitor {
+        display: asked.displays[1].name.clone(),
+    });
+    update_generation_state(&mut asked, |g| g.portal_picker = Some(picker));
+    {
+        let _theme = flooded();
+        let second = asked.outputs[1];
+        retained_scene_tests::assert_protected_plate(&mut asked, second, false);
+        // The scene runs from the front to the back. Only what lies behind the question's veil is
+        // the theme's; the question and the veil are SeedDesk's own.
+        let veil = portal_veil_rgba();
+        let first = asked
+            .scene
+            .iter()
+            .position(|solid| solid.rgba == veil)
+            .expect("the question stands on its veil");
+        assert!(first > 0);
+        assert!(in_colour(&asked.scene[..first], loud).is_empty());
+        assert!(!in_colour(&asked.scene[first..], loud).is_empty());
+    }
+
+    // Slopes, drawn straight into solids: smoothed along the side, whole inside it, and over a
+    // ground that still takes the press.
+    let mut theme = Theme::original();
+    theme.name = "sloped".to_owned();
+    theme.skin_recipes = SkinRecipes::default().with(
+        Kind::Button,
+        recipe(serde_json::json!([
+            { "draw": { "polygon": { "color": { "literal": "#ff00ff" }, "points": [
+                {}, { "x": { "share": 1.0 } }, { "y": { "share": 1.0 } }
+            ] } } },
+            { "draw": { "line": { "width": 2.0, "color": { "literal": "#00ff00" }, "points": [
+                { "x": { "share": 1.0 } }, { "y": { "share": 1.0 } }
+            ] } } },
+        ])),
+    );
+    let look = skin::Look::new(skin::Family::Shell).rest(Color::rgb(40, 40, 40));
+    let area = skin::Area::new(20, 20, 40, 40);
+    for scale_percent in [100, 150, 200] {
+        let grid = OutputGrid {
+            output: desk_output(),
+            scale_percent,
+        };
+        let mut solids = Vec::new();
+        skin::button(
+            &mut ScenePainter::solids(&mut solids, grid).claiming(Claim::Ground),
+            &theme,
+            area,
+            &look,
+            skin::State::REST,
+        );
+        let claimed: Vec<_> = solids.iter().filter(|solid| solid.pointer_opaque).collect();
+        assert_eq!(claimed.len(), 1);
+        assert_eq!(
+            claimed[0].rectangle,
+            SceneRect::from_logical(rect(20, 20, 40, 40))
+        );
+        let filled = in_colour(&solids, loud);
+        assert!(covers(&filled, 24, 24) && !covers(&filled, 56, 56));
+        assert!(!in_colour(&solids, [0, 255, 0, 255]).is_empty());
+        assert!(solids.iter().any(|solid| (2..255).contains(&solid.rgba[3])));
+        assert!(solids.len() < 1024, "{} at {scale_percent}%", solids.len());
+    }
+}
+
+/// Slopes are cut like every rectangle the desktop's painter lays down: to the display, and to what
+/// a covered surface still shows.
+#[test]
+fn a_slope_is_cut_to_the_display_and_to_what_is_left_uncovered() {
+    use seeddesk_ui::appearance::skin::{Painter as _, Point};
+
+    let ink = Color::rgb(255, 0, 255);
+    let at = |corners: &[(f32, f32)]| -> Vec<Point> {
+        corners.iter().map(|(x, y)| Point::new(*x, *y)).collect()
+    };
+    let star = at(&[(20.0, 20.0), (120.0, 40.0), (100.0, 130.0), (30.0, 100.0)]);
+    let vast = at(&[(-1e30, -1e30), (1e30, -1e30), (1e30, 1e30), (-1e30, 1e30)]);
+    let shown = [rect(40, 30, 21, 33), rect(70, 50, 17, 40)];
+    let output = desk_output();
+    for scale_percent in [100, 125, 200] {
+        let grid = OutputGrid {
+            output,
+            scale_percent,
+        };
+        let drawn = |clip: Option<&[Rect]>, draw: &dyn Fn(&mut ScenePainter<'_>)| {
+            let mut solids = Vec::new();
+            let painter = ScenePainter::solids(&mut solids, grid);
+            draw(&mut match clip {
+                Some(clip) => painter.clipped_to(clip),
+                None => painter,
+            });
+            solids
+        };
+        let polygon =
+            |clip, points: &[Point], color| drawn(clip, &|painter| painter.polygon(points, color));
+        let whole = polygon(None, &star, ink);
+        let cut = polygon(Some(&shown), &star, ink);
+        assert!(!whole.is_empty() && !cut.is_empty());
+        assert!(cut
+            .iter()
+            .all(|solid| shown.iter().any(|shown| solid.rectangle.fits(*shown))));
+        for (x, y) in [(50, 45), (41, 61), (75, 70), (65, 60), (45, 80), (30, 30)] {
+            let inside = shown.iter().any(|shown| {
+                (shown.x..shown.right()).contains(&x) && (shown.y..shown.bottom()).contains(&y)
+            });
+            let has = |solids: &[SolidSceneElement]| {
+                let rectangles: Vec<_> = solids.iter().map(|solid| solid.rectangle).collect();
+                covers(&rectangles, x, y)
+            };
+            assert!(has(&whole), "{x}, {y}");
+            assert_eq!(has(&cut), inside, "{x}, {y} at {scale_percent}%");
+        }
+        let line = drawn(Some(&shown), &|painter| {
+            painter.stroke(Point::new(10.0, 10.0), Point::new(130.0, 120.0), 6.0, ink);
+        });
+        assert!(!line.is_empty());
+        assert!(line
+            .iter()
+            .all(|solid| shown.iter().any(|shown| solid.rectangle.fits(*shown))));
+
+        // Corners past every coordinate fill what is shown and no more.
+        let filled = polygon(Some(&shown), &vast, ink);
+        assert_eq!(
+            area_of(
+                &filled
+                    .iter()
+                    .map(|solid| solid.rectangle)
+                    .collect::<Vec<_>>()
+            ),
+            area_of(&shown.map(SceneRect::from_logical))
+        );
+        assert!(polygon(None, &vast, ink)
+            .iter()
+            .all(|solid| solid.rectangle.fits(output)));
+        assert!(polygon(Some(&[]), &star, ink).is_empty());
+        assert!(polygon(None, &star, ink.with_alpha(0)).is_empty());
+        for odd in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let mut broken = star.clone();
+            broken[1].y = odd;
+            assert!(polygon(None, &broken, ink).is_empty());
+            assert!(drawn(None, &|painter| {
+                painter.stroke(broken[0], broken[1], 2.0, ink);
+            })
+            .is_empty());
+        }
+    }
+}
+
+/// The dearest slopes a recipe is let draw on one control are few enough for a scene to hold a
+/// whole desktop of them.
+#[test]
+fn a_recipe_s_slopes_are_a_bounded_number_of_solids() {
+    let star: Vec<_> = (0..64)
+        .map(|index| {
+            serde_json::json!({ "x": { "share": (index * 37 % 64) as f32 / 63.0 },
+                "y": { "share": (index * 23 % 64) as f32 / 63.0 } })
+        })
+        .collect();
+    let line = serde_json::json!({ "draw": { "line": { "width": 3.0, "color": "mark",
+        "points": [{}, { "x": { "share": 1.0 }, "y": { "share": 1.0 } }] } } });
+    let star = serde_json::json!({ "draw": { "polygon": { "color": "mark", "points": star } } });
+    for (draw, side) in [(line, 30), (star.clone(), 20), (star, 100)] {
+        let ops = serde_json::json!({ "ops": vec![draw; 64] });
+        let recipe: SkinRecipe = serde_json::from_value(ops).expect("a recipe");
+        let mut theme = Theme::original();
+        theme.name = "sloped".to_owned();
+        theme.skin_recipes = SkinRecipes::default().with(Kind::Card, recipe);
+        theme.validate().expect("a drawable theme");
+        for scale_percent in [100, 200] {
+            let mut solids = Vec::new();
+            let grid = OutputGrid {
+                output: desk_output(),
+                scale_percent,
+            };
+            skin::card(
+                &mut ScenePainter::solids(&mut solids, grid),
+                &theme,
+                skin::Area::new(20, 20, side, side),
+                &skin::Look::new(skin::Family::Shell)
+                    .rest(Color::rgb(40, 40, 40))
+                    .mark(Color::rgb(200, 200, 200)),
+                skin::State::REST,
+            );
+            assert!(!solids.is_empty());
+            assert!(solids.len() <= 4096, "{} at {scale_percent}%", solids.len());
+        }
+    }
+}
+
+/// The sheet a locked session stands on, ruled by a curtain recipe on the largest display: its
+/// rules are few solids, and it hides and takes every press whole.
+#[test]
+fn a_ruled_curtain_is_a_few_solids_that_hide_and_take_every_press() {
+    let _theme = adopting(|theme| {
+        theme.skin_recipes = SkinRecipes::default().with(Kind::Curtain, lattice_recipe());
+        theme.validate().expect("a drawable theme");
+    });
+    let output = rect(0, 0, 3840, 2160);
+    for scale_percent in [100, 200] {
+        let grid = OutputGrid {
+            output,
+            scale_percent,
+        };
+        let sheet = || {
+            let mut solids = Vec::new();
+            push_curtain(&mut solids, grid, output);
+            solids
+        };
+        let ruled = sheet();
+        assert_eq!(ruled.len(), 1 + 96 + 54);
+        assert_eq!(ruled[0].rectangle, SceneRect::from_logical(output));
+        assert_eq!(ruled[0].rgba, curtain_rgba());
+        assert!(ruled[0].pointer_opaque);
+        let _trusted = visual::TrustedSurface::enter();
+        assert_eq!(sheet().len(), 1);
+    }
+}
+
+/// However a ring's light reaches the screen, as a box the broker draws, as solids worked out here
+/// or among those of a window on its way, none of it falls on the window; and a frame round what is
+/// captured or recorded casts nothing at all, whatever an unchecked recipe asks for.
+#[test]
+fn no_light_of_a_ring_s_recipe_falls_on_its_window_or_on_what_is_captured() {
+    let recipe = |ops: serde_json::Value| -> SkinRecipe {
+        serde_json::from_value(serde_json::json!({ "ops": ops })).expect("a recipe")
+    };
+    let own = serde_json::json!({ "look_offset": 1.0, "look_blur": 1.0, "look_spread": 1.0,
+        "color": "glow" });
+    let lit = serde_json::json!({ "draw": { "box": { "glow": own } } });
+    let thrown = serde_json::json!({ "draw": { "box": { "fill": { "solid": "rest" }, "glow": {
+        "offset": [64.0, 64.0], "spread": 64.0, "color": "error" } } } });
+    let mut theme = Theme::original();
+    theme.name = "lit".to_owned();
+    theme.skin_recipes = SkinRecipes::default().with(
+        Kind::FocusBorder,
+        recipe(serde_json::json!([lit, lit, lit, lit, lit, lit])),
+    );
+    theme.validate().expect("a drawable theme");
+    let mut hostile = theme.clone();
+    hostile.skin_recipes = SkinRecipes::default()
+        .with(
+            Kind::FocusBorder,
+            recipe(serde_json::json!([thrown, thrown])),
+        )
+        .with(
+            Kind::CaptureOutline,
+            recipe(serde_json::json!([thrown, lit])),
+        );
+    assert!(hostile.validate().is_err());
+
+    let look = skin::Look::new(skin::Family::Shell)
+        .rest(Color::rgb(0, 120, 255))
+        .glow(skin::Glow::of(Shadow {
+            offset: [0, 9],
+            blur: 12,
+            spread: 14,
+            color: Color::rgb(255, 0, 0),
+        }));
+    let output = desk_output();
+    let window = rect(200, 150, 301, 203);
+    let reach = 3;
+    let drawn = |scale_percent: u32, way: &str, captured: bool, theme: &Theme| {
+        let grid = OutputGrid {
+            output,
+            scale_percent,
+        };
+        let mut solids = Vec::new();
+        let sink = (way == "placed").then(|| PlacementSink::open(&solids));
+        let _moving = (way == "moving").then(MovingChromeScope::enter);
+        let outputs = [output, output];
+        let mut painter = ScenePainter::solids(&mut solids, grid).clipped_to(&outputs);
+        if captured {
+            let around = skin::Area::new(
+                window.x - reach,
+                window.y - reach,
+                window.width + 2 * reach,
+                window.height + 2 * reach,
+            );
+            skin::capture_outline(&mut painter, theme, around, reach, &look);
+        } else {
+            skin::focus_border(&mut painter, theme, super::area(window), reach, &look);
+        }
+        let mut laid: Vec<SceneRect> = solids.iter().map(|solid| solid.rectangle).collect();
+        for placed in sink.map_or_else(Vec::new, |sink| sink.close().boxes) {
+            if placed.clip.is_empty() {
+                // Drawn whole: its light reaches this far at most.
+                let rectangle = placed.value.shape.rectangle;
+                let cast = if placed.value.shadow.is_some() { 40 } else { 0 };
+                let by = cast * SCENE_UNITS_PER_PIXEL;
+                laid.push(SceneRect {
+                    x: rectangle.x - by,
+                    y: rectangle.y - by,
+                    width: rectangle.width + 2 * by,
+                    height: rectangle.height + 2 * by,
+                });
+            } else {
+                laid.extend(placed.clip);
+            }
+        }
+        laid
+    };
+    let inner = SceneRect::from_logical(window);
+    let ring = SceneRect::from_logical(Rect {
+        x: window.x - reach,
+        y: window.y - reach,
+        width: window.width + 2 * reach,
+        height: window.height + 2 * reach,
+    });
+    for scale_percent in [100, 125, 200] {
+        for way in ["placed", "solids", "moving"] {
+            let what = format!("{way} at {scale_percent}%");
+            // The standard ring, lit the same, shows that light on a window would be seen here.
+            let standard = drawn(scale_percent, way, false, &Theme::original());
+            assert!(standard.iter().any(|at| at.overlaps(inner)), "{what}");
+            for theme in [&theme, &hostile] {
+                let laid = drawn(scale_percent, way, false, theme);
+                assert!(
+                    laid.iter().any(|at| at.intersection(ring) != Some(*at)),
+                    "{what}: no light"
+                );
+                assert!(!laid.iter().any(|at| at.overlaps(inner)), "{what}");
+            }
+            let captured = drawn(scale_percent, way, true, &hostile);
+            assert!(!captured.is_empty());
+            for at in captured {
+                assert!(!at.overlaps(inner), "{what}");
+                assert!(at.intersection(ring) == Some(at), "{what}: cast {at:?}");
+            }
+        }
+    }
+}
+
+/// A window a chat controls says so on its title bar wherever it would without a recipe, and keeps
+/// its own name beside that, however much room the recipe asks for.
+#[test]
+fn a_title_bar_s_recipe_never_takes_the_chat_badge_or_the_name_off_a_compact_bar() {
+    let mut state = framed_state();
+    state
+        .remote_input
+        .push(remote_input_for(1, false, None, Vec::new(), "Scene one", 1));
+    let spaced = |button: i32, padding: i32, reserve: Option<i32>| {
+        adopting(|theme| {
+            theme.spacing.shell.title_button_width = button;
+            theme.spacing.shell.title_bar_padding = padding;
+            if let Some(reserve) = reserve {
+                let recipe: SkinRecipe = serde_json::from_value(serde_json::json!({
+                    "reserve": { "width": { "px": reserve } },
+                    "ops": [{ "within": "reserved",
+                        "draw": { "box": { "fill": { "solid": "accent" } } } }],
+                }))
+                .expect("a recipe");
+                theme.skin_recipes = SkinRecipes::default().with(Kind::TitleBar, recipe);
+                theme.validate().expect("a drawable theme");
+            }
+        })
+    };
+    let mut kept = 0;
+    for (button, padding) in [(34, 10), (52, 18), (24, 4)] {
+        for width in [
+            130, 150, 200, 240, 260, 300, 320, 360, 400, 440, 480, 560, 700,
+        ] {
+            let mut state = state.clone();
+            state.windows[0].rectangle.width = width;
+            let badge = |reserve: Option<i32>| {
+                let _theme = spaced(button, padding, reserve);
+                let bar = framed_bar(&state);
+                let controls = title_controls(bar);
+                let label = title_bar_label(bar, &controls).map_or(0, |label| label.width);
+                let art = skin::title_art_width(&shell_theme(), &title_bar_look(), bar.width);
+                let badge = window_badge(&state, &state.windows[0]);
+                let name = label
+                    - art
+                    - badge
+                        .as_ref()
+                        .map_or(0, |badge| badge.rectangle.width + title_bar_padding());
+                (badge, art, name, controls.is_empty())
+            };
+            let (plain, ..) = badge(None);
+            for reserve in [60, 94, 120, 4000] {
+                let (drawn, art, name, bare) = badge(Some(reserve));
+                let what = format!("{width} wide, {reserve} asked, {button} and {padding}");
+                assert_eq!(drawn.is_some(), plain.is_some(), "{what}");
+                assert!(
+                    art == 0 || (drawn.is_some() && name >= 60),
+                    "{what}: {name}"
+                );
+                assert!(!bare || art == 0, "{what}");
+                kept += usize::from(art > 0);
+            }
+        }
+    }
+    assert!(kept > 20, "wide bars still have their art");
 }

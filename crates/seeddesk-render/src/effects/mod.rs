@@ -1,12 +1,15 @@
-//! GLSL ES 1.00 templates in seeddesk_appearance are the spec; WGSL compiles to SPIR-V (Tier 2),
-//! GLSL ES 3.00 (Tier 1), and a CPU mirror (Tier 0). Effects read textures via four manual texel
-//! fetches (bilinear), never a GPU sampler, so all tiers match within rounding.
+//! Built-in effect WGSL shaders compile to SPIR-V (Tier 2), GLSL ES 3.00 (Tier 1), and a CPU
+//! mirror (Tier 0). Effects read textures via four manual texel fetches (bilinear), never a GPU
+//! sampler, so all tiers match within rounding.
 
 use std::time::Instant;
 
 use anyhow::Context;
 use bytemuck::{Pod, Zeroable};
-use seeddesk_scene::{FrameEvalContext, MaterialInput, NodeKind, ShaderId};
+use seeddesk_scene::{
+    EvaluatedNode, FrameEvalContext, MaterialInput, NodeKind, RectF, ResourceId, ShaderId,
+    SurfaceEffectPass, SurfaceId, Transform3D,
+};
 use sha2::{Digest, Sha256};
 
 use crate::quality::AccessibilityOverrides;
@@ -14,30 +17,22 @@ use crate::wgsl::{
     validate_and_compile_with_policy, CompiledShader, DiskShaderCache, ShaderPolicy,
 };
 
-pub mod background;
 pub mod deform;
 pub mod particles;
-pub mod screen;
-pub mod window;
 
 /// The bit of a built-in effect's [`ShaderId`] that holds its clock at
-/// zero: set by a builder for a layer or background that does not move, so
+/// zero: set by a builder for a pass that does not move, so
 /// what it draws never depends on the time of the frame that draws it.
 pub const STILL_CLOCK_BIT: u64 = 1 << 63;
 
-/// Living-background ShaderId bit used solely by the readability checker to draw only the ground
-/// without thin specks (stars, grid lines, fibres, rain streaks) under desktop labels.
-pub const GROUND_ONLY_BIT: u64 = 1 << 62;
-
-const FLAG_BITS: u64 = STILL_CLOCK_BIT | GROUND_ONLY_BIT;
+/// Reserved top flag bits cleared from built-in effect hashes so remaining
+/// effect shader IDs stay stable alongside [`STILL_CLOCK_BIT`].
+const FLAG_BITS: u64 = STILL_CLOCK_BIT | (1 << 62);
 
 /// The family a built-in effect belongs to, which decides how a pass of it
 /// is drawn and what the accessibility overrides do to it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum EffectFamily {
-    Screen,
-    Background,
-    Window,
     Particles,
     /// Draws one window's surface bent through a lattice.
     Deform,
@@ -45,27 +40,6 @@ pub enum EffectFamily {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum BuiltinEffect {
-    Scanlines,
-    Vignette,
-    Grain,
-    Aberration,
-    Crt,
-    Sweep,
-    Cathedral,
-    Starfield,
-    DeskLight,
-    Lava,
-    Lagoon,
-    Kintsugi,
-    Vitrail,
-    Burn,
-    Wipe,
-    Hologram,
-    Slices,
-    Glitch,
-    Materialise,
-    Fold,
-    Prism,
     Particles,
     Deform,
 }
@@ -84,55 +58,10 @@ const fn name_hash(name: &str) -> u64 {
 }
 
 impl BuiltinEffect {
-    pub const ALL: [Self; 23] = [
-        Self::Scanlines,
-        Self::Vignette,
-        Self::Grain,
-        Self::Aberration,
-        Self::Crt,
-        Self::Sweep,
-        Self::Cathedral,
-        Self::Starfield,
-        Self::DeskLight,
-        Self::Lava,
-        Self::Lagoon,
-        Self::Kintsugi,
-        Self::Vitrail,
-        Self::Burn,
-        Self::Wipe,
-        Self::Hologram,
-        Self::Slices,
-        Self::Glitch,
-        Self::Materialise,
-        Self::Fold,
-        Self::Prism,
-        Self::Particles,
-        Self::Deform,
-    ];
+    pub const ALL: [Self; 2] = [Self::Particles, Self::Deform];
 
     pub const fn name(self) -> &'static str {
         match self {
-            Self::Scanlines => "seeddesk:screen/scanlines",
-            Self::Vignette => "seeddesk:screen/vignette",
-            Self::Grain => "seeddesk:screen/grain",
-            Self::Aberration => "seeddesk:screen/aberration",
-            Self::Crt => "seeddesk:screen/crt",
-            Self::Sweep => "seeddesk:screen/sweep",
-            Self::Cathedral => "seeddesk:screen/cathedral",
-            Self::Starfield => "seeddesk:background/starfield",
-            Self::DeskLight => "seeddesk:background/desk_light",
-            Self::Lava => "seeddesk:background/lava",
-            Self::Lagoon => "seeddesk:background/lagoon",
-            Self::Kintsugi => "seeddesk:background/kintsugi",
-            Self::Vitrail => "seeddesk:background/vitrail",
-            Self::Burn => "seeddesk:window/burn",
-            Self::Wipe => "seeddesk:window/wipe",
-            Self::Hologram => "seeddesk:window/hologram",
-            Self::Slices => "seeddesk:window/slices",
-            Self::Glitch => "seeddesk:window/glitch",
-            Self::Materialise => "seeddesk:window/materialise",
-            Self::Fold => "seeddesk:window/fold",
-            Self::Prism => "seeddesk:window/prism",
             Self::Particles => "seeddesk:particles",
             Self::Deform => "seeddesk:window/deform",
         }
@@ -152,11 +81,6 @@ impl BuiltinEffect {
         ShaderId(name_hash(self.name()) | STILL_CLOCK_BIT)
     }
 
-    pub const fn ground_shader_id(self, still: bool) -> ShaderId {
-        let id = name_hash(self.name()) | GROUND_ONLY_BIT;
-        ShaderId(if still { id | STILL_CLOCK_BIT } else { id })
-    }
-
     pub fn from_shader_id(id: ShaderId) -> Option<(Self, bool)> {
         let still = id.0 & STILL_CLOCK_BIT != 0;
         let named = id.0 & !FLAG_BITS;
@@ -172,43 +96,13 @@ impl BuiltinEffect {
 
     pub const fn family(self) -> EffectFamily {
         match self {
-            Self::Scanlines
-            | Self::Vignette
-            | Self::Grain
-            | Self::Aberration
-            | Self::Crt
-            | Self::Sweep
-            | Self::Cathedral => EffectFamily::Screen,
-            Self::Starfield
-            | Self::DeskLight
-            | Self::Lava
-            | Self::Lagoon
-            | Self::Kintsugi
-            | Self::Vitrail => EffectFamily::Background,
-            Self::Burn
-            | Self::Wipe
-            | Self::Hologram
-            | Self::Slices
-            | Self::Glitch
-            | Self::Materialise
-            | Self::Fold
-            | Self::Prism => EffectFamily::Window,
             Self::Particles => EffectFamily::Particles,
             Self::Deform => EffectFamily::Deform,
         }
     }
 
-    /// Whether a screen layer of it is left out under Reduce motion rather
-    /// than held at time zero: one whose whole point is moving.
-    pub const fn moving_only(self) -> bool {
-        matches!(self, Self::Sweep)
-    }
-
     pub fn wgsl(self) -> String {
         let body = match self.family() {
-            EffectFamily::Screen => screen::wgsl(self),
-            EffectFamily::Background => background::wgsl(self),
-            EffectFamily::Window => window::wgsl(self),
             EffectFamily::Particles => particles::WGSL.to_owned(),
             EffectFamily::Deform => return format!("{SHARED_WGSL}{}", deform::WGSL),
         };
@@ -229,24 +123,8 @@ impl BuiltinEffect {
         }
     }
 
-    /// Whether its pass replaces what is under it, as a screen effect does,
-    /// rather than being composited over it.
-    pub const fn replaces(self) -> bool {
-        matches!(self.family(), EffectFamily::Screen)
-    }
-
-    pub const fn reads_backdrop(self) -> bool {
-        matches!(self.family(), EffectFamily::Screen)
-    }
-
-    /// Whether a screen layer of it reads the screen elsewhere than the
-    /// point it draws, as a colour fringe or a curved glass does.
-    pub const fn reads_backdrop_elsewhere(self) -> bool {
-        matches!(self, Self::Aberration | Self::Crt)
-    }
-
     pub const fn reads_surface(self) -> bool {
-        matches!(self.family(), EffectFamily::Window | EffectFamily::Deform)
+        matches!(self.family(), EffectFamily::Deform)
     }
 }
 
@@ -260,47 +138,27 @@ pub enum Gate {
     Plain,
 }
 
-/// A protected output cuts off material passes, including all custom
-/// shaders. Only an independently verified built-in wallpaper can remain.
+/// Applies quality budget and accessibility overrides to a built-in pass.
 pub(crate) fn budgeted_gate(
     effect: BuiltinEffect,
     overrides: AccessibilityOverrides,
     materials: bool,
 ) -> Gate {
-    // A cheaper frame can shed optional passes, but the base wallpaper
-    // must match the broker's background even at the bottom of the ladder.
-    // gate still enforces contrast, effects off and protected surfaces.
-    if materials || effect.family() == EffectFamily::Background {
+    if materials {
         gate(effect, overrides)
-    } else if effect.family() == EffectFamily::Window {
+    } else if effect.family() == EffectFamily::Deform {
         Gate::Plain
     } else {
         Gate::Skip
     }
 }
 
-/// Applies accessibility overrides over theme settings: disables screen/background passes on
-/// screen-effects-off or high-contrast, drops moving-only/particle passes on reduce-motion, and
-/// degrades window effects/bends to Plain without hiding the window.
+/// Applies accessibility overrides over theme settings: drops particle passes on
+/// screen-effects-off, high-contrast, or reduce-motion, and degrades bends to Plain without
+/// hiding the window.
 pub fn gate(effect: BuiltinEffect, overrides: AccessibilityOverrides) -> Gate {
     let off = overrides.screen_effects_off || overrides.high_contrast;
     match effect.family() {
-        EffectFamily::Screen => {
-            if off || (overrides.reduce_motion && effect.moving_only()) {
-                Gate::Skip
-            } else {
-                Gate::Run
-            }
-        }
-        EffectFamily::Background => {
-            if overrides.high_contrast
-                || (overrides.screen_effects_off && !overrides.protected_wallpaper)
-            {
-                Gate::Skip
-            } else {
-                Gate::Run
-            }
-        }
         EffectFamily::Particles => {
             if off || overrides.reduce_motion {
                 Gate::Skip
@@ -308,25 +166,14 @@ pub fn gate(effect: BuiltinEffect, overrides: AccessibilityOverrides) -> Gate {
                 Gate::Run
             }
         }
-        EffectFamily::Window => {
+        EffectFamily::Deform => {
             if off || overrides.reduce_motion {
                 Gate::Plain
             } else {
                 Gate::Run
             }
         }
-        EffectFamily::Deform => {
-            if overrides.reduce_motion {
-                Gate::Plain
-            } else {
-                Gate::Run
-            }
-        }
     }
-}
-
-pub const fn ground_only(id: ShaderId) -> bool {
-    id.0 & GROUND_ONLY_BIT != 0
 }
 
 pub fn builtin_of(kind: &NodeKind) -> Option<(BuiltinEffect, bool)> {
@@ -341,30 +188,104 @@ pub fn builtin_of(kind: &NodeKind) -> Option<(BuiltinEffect, bool)> {
     }
 }
 
-/// Returns an ExternalSurface fallback when a window effect/deform pipeline is not yet compiled so
-/// a missing pipeline never hides a window (a bend uses its unbent lattice frame). Returns None for
-/// decorative passes, which are omitted.
-pub fn plain_window_stand_in(kind: &NodeKind) -> Option<NodeKind> {
-    let (effect, _) = builtin_of(kind)?;
-    let (frame, surface_id) = match (effect.family(), kind) {
+/// Whether `kind` is a custom (non-built-in) `MaterialPass` wrapping a live client surface.
+#[must_use]
+pub fn is_custom_window_effect(kind: &NodeKind) -> bool {
+    matches!(
+        kind,
+        NodeKind::MaterialPass { inputs, .. }
+            if builtin_of(kind).is_none() && surface_input(inputs).is_some()
+    )
+}
+
+/// Whether `node` combines a `BuiltinEffect::Deform` lattice mesh with a custom `WindowEffect`
+/// pre-pass ([`SurfaceEffectPass`]).
+#[must_use]
+pub fn is_combined_deform_effect(node: &EvaluatedNode) -> bool {
+    node.surface_effect.is_some()
+        && matches!(builtin_of(&node.kind), Some((BuiltinEffect::Deform, _)))
+}
+
+/// Returns a plain `ExternalSurface` stand-in for `node`, recovering the unbent un-margined
+/// window rectangle when `node` carries a [`SurfaceEffectPass`].
+#[must_use]
+pub fn plain_window_stand_in_for_node(
+    node: &EvaluatedNode,
+    frames: &std::collections::BTreeMap<u64, RectF>,
+) -> Option<NodeKind> {
+    if let Some(effect) = node.surface_effect.as_deref() {
+        if let NodeKind::Mesh3D { material, .. } = &node.kind {
+            if matches!(builtin_of(&node.kind), Some((BuiltinEffect::Deform, _))) {
+                let surface_id = deform::surface_of(material)?;
+                return Some(NodeKind::ExternalSurface {
+                    bounds: effect.window_bounds,
+                    surface_id,
+                    buffer_id: 0,
+                    source_rect: RectF::new(0.0, 0.0, 0.0, 0.0),
+                    opacity: 1.0,
+                    color_description_id: None,
+                });
+            }
+        }
+    }
+    plain_window_stand_in(&node.kind, frames)
+}
+
+/// Degrades a combined `Deform` + `WindowEffect` node into a standalone unbent `MaterialPass`,
+/// returning `(pass_kind, world_transform, surface_id, local_window_frame)` so the shader keeps
+/// its exact `mp.window_size` and scaled margins when `Deform` is suppressed or unready.
+#[must_use]
+pub fn window_effect_only_stand_in(
+    kind: &NodeKind,
+    effect: &SurfaceEffectPass,
+    world_transform: Transform3D,
+) -> Option<(NodeKind, Transform3D, SurfaceId, RectF)> {
+    let NodeKind::Mesh3D { material, .. } = kind else {
+        return None;
+    };
+    let surface_id = deform::surface_of(material)?;
+    let wb = effect.window_bounds;
+    let [uw, uh] = effect.unscaled_size;
+    let (local_frame, new_world) = if (uw - wb.width).abs() > 1e-3 || (uh - wb.height).abs() > 1e-3
+    {
+        let scale = Transform3D::translation(wb.x, wb.y, 0.0).then(Transform3D::scale(
+            wb.width / uw,
+            wb.height / uh,
+            1.0,
+        ));
+        (RectF::new(0.0, 0.0, uw, uh), world_transform.then(scale))
+    } else {
+        (wb, world_transform)
+    };
+    let pass = window_effect_node(
+        effect.shader_id,
+        local_frame,
+        effect.margin,
+        surface_id,
+        effect.uniforms,
+        effect.reads_backdrop,
+        effect.quality_cost,
+    );
+    Some((pass, new_world, surface_id, local_frame))
+}
+
+/// Returns an ExternalSurface fallback when a window effect/deform pipeline is not yet compiled,
+/// missing, or suppressed so a window can never vanish (a bend uses its unbent lattice frame; a
+/// custom window effect recovers its un-margined window frame). Returns None for decorative
+/// passes, which are omitted.
+///
+/// `frames` holds each wrapped window's frame ([`FrameEvalContext::transition_frames`]).
+pub fn plain_window_stand_in(
+    kind: &NodeKind,
+    frames: &std::collections::BTreeMap<u64, RectF>,
+) -> Option<NodeKind> {
+    let (frame, surface_id) = match (builtin_of(kind), kind) {
         (
-            EffectFamily::Window,
-            NodeKind::MaterialPass {
-                bounds,
-                uniforms,
-                inputs,
-                ..
-            },
-        ) => (
-            window::frame_of(effect, *bounds, uniforms),
-            surface_input(inputs)?,
-        ),
-        (
-            EffectFamily::Deform,
+            Some((effect, _)),
             NodeKind::Mesh3D {
                 vertices, material, ..
             },
-        ) => {
+        ) if effect.family() == EffectFamily::Deform => {
             let surface_id = deform::surface_of(material)?;
             let mut low = [f32::INFINITY; 2];
             let mut high = [f32::NEG_INFINITY; 2];
@@ -378,9 +299,13 @@ pub fn plain_window_stand_in(kind: &NodeKind) -> Option<NodeKind> {
                 return None;
             }
             (
-                seeddesk_scene::RectF::new(low[0], low[1], high[0] - low[0], high[1] - low[1]),
+                RectF::new(low[0], low[1], high[0] - low[0], high[1] - low[1]),
                 surface_id,
             )
+        }
+        (None, NodeKind::MaterialPass { bounds, inputs, .. }) => {
+            let surface = surface_input(inputs)?;
+            (window_frame(frames, Some(surface), *bounds), surface)
         }
         _ => return None,
     };
@@ -388,15 +313,132 @@ pub fn plain_window_stand_in(kind: &NodeKind) -> Option<NodeKind> {
         bounds: frame,
         surface_id,
         buffer_id: 0,
-        source_rect: seeddesk_scene::RectF::new(0.0, 0.0, 0.0, 0.0),
+        source_rect: RectF::new(0.0, 0.0, 0.0, 0.0),
         opacity: 1.0,
         color_description_id: None,
     })
 }
 
-pub fn surface_input(inputs: &[MaterialInput]) -> Option<seeddesk_scene::SurfaceId> {
+/// Intersects world-space `clip` with the world-space morph-cropped rectangle of `frame`
+/// (node-local un-margined window bounds) when `morph_reach` crops `surface` on either axis
+/// (`rx < 1.0 || ry < 1.0`). Used whenever a margined morph `MaterialPass` or combined
+/// `Deform`+`WindowEffect` degrades to a representation that does not run the WGSL shader
+/// (`ExternalSurface` or `Deform` alone), so an expanded margin clip never leaks uncropped window
+/// pixels past the morph front without squashing the window texture.
+#[must_use]
+pub fn morph_stand_in_clip(
+    clip: Option<RectF>,
+    frame: RectF,
+    world_transform: Transform3D,
+    surface: SurfaceId,
+    morph_reach: &std::collections::BTreeMap<u64, [f32; 2]>,
+) -> Option<RectF> {
+    let Some(reach) = morph_reach
+        .get(&surface.0)
+        .copied()
+        .filter(|r| r.iter().all(|v| v.is_finite()))
+    else {
+        return clip;
+    };
+    let rx = reach[0].clamp(0.0, 1.0);
+    let ry = reach[1].clamp(0.0, 1.0);
+    if rx >= 1.0 && ry >= 1.0 {
+        return clip;
+    }
+    if rx <= 0.0 || ry <= 0.0 || frame.width <= 0.0 || frame.height <= 0.0 {
+        return Some(RectF::EMPTY);
+    }
+    let local_crop = RectF::new(frame.x, frame.y, frame.width * rx, frame.height * ry);
+    let world_crop = world_transform.transform_rect_aabb(local_crop);
+    Some(match clip {
+        Some(existing) => existing.intersect(world_crop).unwrap_or(RectF::EMPTY),
+        None => world_crop,
+    })
+}
+
+/// Maximum logical-pixel pass margin around a window effect's inner frame.
+pub const WINDOW_MARGIN_MAX: f32 = 256.0;
+
+/// The frame of the window a pass of `bounds` wraps: what `frames` holds for `surface` while it
+/// lies within `bounds`, else the whole pass.
+#[must_use]
+pub fn window_frame(
+    frames: &std::collections::BTreeMap<u64, RectF>,
+    surface: Option<SurfaceId>,
+    bounds: RectF,
+) -> RectF {
+    // An edge worked out by adding a margin and taking it off again may round past the pass.
+    const SLACK: f32 = 0.01;
+    surface
+        .and_then(|surface| frames.get(&surface.0).copied())
+        .filter(|frame| {
+            frame.width > 0.0
+                && frame.height > 0.0
+                && frame.x >= bounds.x - SLACK
+                && frame.y >= bounds.y - SLACK
+                && frame.right() <= bounds.right() + SLACK
+                && frame.bottom() <= bounds.bottom() + SLACK
+        })
+        .unwrap_or(bounds)
+}
+
+/// Builds the [`NodeKind::MaterialPass`] drawing the live client `surface`, which stands at
+/// `frame`, through the registered window shader `shader_id`, reaching past it by `margin`
+/// (`[left, top, right, bottom]` logical pixels). The pass finds `frame` again in
+/// [`FrameEvalContext::transition_frames`], where the caller puts it for `surface`.
+///
+/// The shader reads, beside its own sixteen `mp.params`:
+/// - `mp.window_rect`: the window's frame inside the pass, in `uv`.
+/// - `mp.window_size.xy`: that frame in logical pixels.
+/// - `mp.window_size.zw`: live visible morph reach `[rx, ry]` in `0.0..=1.0` (`[1.0, 1.0]` outside morphs).
+/// - `mp.time.x` / `mp.time.y`: the effect's clock in seconds and its progress from 0 to 1.
+/// - `input0`: the window, and with `reads_backdrop` `input1`: what stands behind it.
+#[must_use]
+pub fn window_effect_node(
+    shader_id: ShaderId,
+    frame: RectF,
+    margin: [f32; 4],
+    surface: SurfaceId,
+    uniforms: [f32; 16],
+    reads_backdrop: bool,
+    quality_cost: u16,
+) -> NodeKind {
+    let [left, top, right, bottom] = margin.map(|side| {
+        if side.is_finite() {
+            side.clamp(0.0, WINDOW_MARGIN_MAX)
+        } else {
+            0.0
+        }
+    });
+    let mut inputs = vec![MaterialInput::Surface(surface)];
+    if reads_backdrop {
+        inputs.push(MaterialInput::Backdrop);
+    }
+    NodeKind::MaterialPass {
+        bounds: RectF::new(
+            frame.x - left,
+            frame.y - top,
+            (frame.width + left + right).max(0.0),
+            (frame.height + top + bottom).max(0.0),
+        ),
+        shader_id,
+        uniforms,
+        inputs,
+        ping_pong_id: None,
+        quality_cost,
+    }
+}
+
+pub fn surface_input(inputs: &[MaterialInput]) -> Option<SurfaceId> {
     inputs.iter().find_map(|input| match input {
         MaterialInput::Surface(id) => Some(*id),
+        _ => None,
+    })
+}
+
+pub fn resource_input(inputs: &[MaterialInput]) -> Option<ResourceId> {
+    inputs.iter().find_map(|input| match input {
+        MaterialInput::Resource(id) => Some(*id),
         _ => None,
     })
 }
@@ -406,6 +448,14 @@ pub struct FrameInputs {
     pub seconds: f32,
     /// Window transition progress, by window surface number.
     pub progress: std::collections::BTreeMap<u64, f32>,
+    /// Optional per-surface effect-local clock in seconds (`WindowEffect::time_ms / 1000.0`).
+    pub surface_seconds: std::collections::BTreeMap<u64, f32>,
+    /// Per surface, its window's frame inside the effect pass that wraps it
+    /// ([`FrameEvalContext::transition_frames`]).
+    pub frames: std::collections::BTreeMap<u64, RectF>,
+    /// Per morphing surface, its live visible morph reach `[rx, ry]` in `0.0..=1.0`
+    /// ([`FrameEvalContext::transition_morph_reach`]).
+    pub morph_reach: std::collections::BTreeMap<u64, [f32; 2]>,
 }
 
 impl FrameInputs {
@@ -418,12 +468,42 @@ impl FrameInputs {
         } else {
             seeddesk_scene::shader_clock_seconds(present_time_ns)
         };
+        let surface_seconds = if reduce_motion {
+            std::collections::BTreeMap::new()
+        } else {
+            ctx.map(|ctx| ctx.transition_time_seconds.clone())
+                .unwrap_or_default()
+        };
         Self {
             seconds,
             progress: ctx
                 .map(|ctx| ctx.transition_progress.clone())
                 .unwrap_or_default(),
+            surface_seconds,
+            frames: ctx
+                .map(|ctx| ctx.transition_frames.clone())
+                .unwrap_or_default(),
+            morph_reach: ctx
+                .map(|ctx| ctx.transition_morph_reach.clone())
+                .unwrap_or_default(),
         }
+    }
+
+    /// The frame of the window an effect pass of `bounds` wraps ([`window_frame`]).
+    pub fn window_frame(&self, surface: Option<SurfaceId>, bounds: RectF) -> RectF {
+        window_frame(&self.frames, surface, bounds)
+    }
+
+    /// Live visible morph reach `[rx, ry]` in `0.0..=1.0` for `surface` (`[1.0, 1.0]` outside
+    /// morphs, exposed to custom `WindowEffect` shaders in `mp.window_size.zw`).
+    #[must_use]
+    pub fn morph_reach_of(&self, surface: Option<SurfaceId>) -> [f32; 2] {
+        surface
+            .and_then(|surface| self.morph_reach.get(&surface.0).copied())
+            .filter(|reach| reach.iter().all(|v| v.is_finite()))
+            .map_or([1.0, 1.0], |[rx, ry]| {
+                [rx.clamp(0.0, 1.0), ry.clamp(0.0, 1.0)]
+            })
     }
 
     pub fn clock(&self, still: bool) -> f32 {
@@ -434,7 +514,22 @@ impl FrameInputs {
         }
     }
 
-    pub fn progress_of(&self, surface: Option<seeddesk_scene::SurfaceId>) -> f32 {
+    /// Effect clock in seconds for a window surface: `0.0` when `still`, else the surface's
+    /// explicit `transition_time_seconds` when supplied (and finite/non-negative), else `seconds`.
+    pub fn window_seconds(&self, surface: Option<SurfaceId>, still: bool) -> f32 {
+        if still {
+            return 0.0;
+        }
+        if let Some(secs) = surface
+            .and_then(|s| self.surface_seconds.get(&s.0).copied())
+            .filter(|&s| s.is_finite() && s >= 0.0)
+        {
+            return secs;
+        }
+        self.seconds
+    }
+
+    pub fn progress_of(&self, surface: Option<SurfaceId>) -> f32 {
         surface
             .and_then(|surface| self.progress.get(&surface.0).copied())
             .unwrap_or(1.0)
@@ -577,24 +672,8 @@ fn written_premul(c: vec4<f32>) -> vec4<f32> {
     return vec4<f32>(srgb_to_linear(straight) * k.a, k.a);
 }
 
-fn written_straight(c: vec4<f32>) -> vec4<f32> {
-    let k = clamp(c, vec4<f32>(0.0), vec4<f32>(1.0));
-    if is_linear() {
-        return vec4<f32>(srgb_to_linear(k.rgb) * k.a, k.a);
-    }
-    return k;
-}
-
 fn clipped(p: vec2<f32>) -> bool {
     return any(p < fx.clip.xy) || any(p >= fx.clip.zw);
-}
-
-fn sd_mod(x: f32, y: f32) -> f32 {
-    return x - y * floor((x + 0.5) / y);
-}
-
-fn glsl_mod(x: f32, y: f32) -> f32 {
-    return x - y * floor(x / y);
 }
 
 fn sstep(e0: f32, e1: f32, x: f32) -> f32 {
@@ -681,24 +760,8 @@ pub(crate) fn sstep(e0: f32, e1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-pub(crate) fn fract(x: f32) -> f32 {
-    x - x.floor()
-}
-
-pub(crate) fn sd_mod(x: f32, y: f32) -> f32 {
-    x - y * ((x + 0.5) / y).floor()
-}
-
-pub(crate) fn glsl_mod(x: f32, y: f32) -> f32 {
-    x - y * (x / y).floor()
-}
-
 pub(crate) fn mix(x: f32, y: f32, a: f32) -> f32 {
     x * (1.0 - a) + y * a
-}
-
-pub(crate) fn mix3(x: [f32; 3], y: [f32; 3], a: f32) -> [f32; 3] {
-    [0, 1, 2].map(|i| mix(x[i], y[i], a))
 }
 
 pub(crate) fn stepf(edge: f32, x: f32) -> f32 {
@@ -742,6 +805,49 @@ impl Texels<'_> {
             }
         };
         let (a, b, c, d) = (fetch(0, 0), fetch(1, 0), fetch(0, 1), fetch(1, 1));
+        let lerp = |u: [f32; 4], v: [f32; 4], t: f32| -> [f32; 4] {
+            std::array::from_fn(|i| u[i] * (1.0 - t) + v[i] * t)
+        };
+        lerp(lerp(a, b, f[0]), lerp(c, d, f[0]), f[1])
+    }
+}
+
+/// Zero-allocation RGBA8 view sampled directly on Tier 0 CPU (matching WGSL `bilinear(p, false)`).
+#[derive(Clone, Copy)]
+pub(crate) struct Rgba8Texels<'a> {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: &'a [u8],
+}
+
+impl Rgba8Texels<'_> {
+    fn texel(&self, x: i32, y: i32) -> [f32; 4] {
+        let expected_len = (self.width as usize)
+            .checked_mul(self.height as usize)
+            .and_then(|n| n.checked_mul(4));
+        if self.width == 0 || self.height == 0 || expected_len != Some(self.rgba.len()) {
+            return [0.0; 4];
+        }
+        let x = x.clamp(0, self.width as i32 - 1) as usize;
+        let y = y.clamp(0, self.height as i32 - 1) as usize;
+        let idx = (y * self.width as usize + x) * 4;
+        [
+            f32::from(self.rgba[idx]) / 255.0,
+            f32::from(self.rgba[idx + 1]) / 255.0,
+            f32::from(self.rgba[idx + 2]) / 255.0,
+            f32::from(self.rgba[idx + 3]) / 255.0,
+        ]
+    }
+
+    pub fn bilinear(&self, p: [f32; 2]) -> [f32; 4] {
+        let q = [p[0] - 0.5, p[1] - 0.5];
+        let low = [q[0].floor(), q[1].floor()];
+        let f = [q[0] - low[0], q[1] - low[1]];
+        let (x, y) = (low[0] as i32, low[1] as i32);
+        let a = self.texel(x, y);
+        let b = self.texel(x + 1, y);
+        let c = self.texel(x, y + 1);
+        let d = self.texel(x + 1, y + 1);
         let lerp = |u: [f32; 4], v: [f32; 4], t: f32| -> [f32; 4] {
             std::array::from_fn(|i| u[i] * (1.0 - t) + v[i] * t)
         };

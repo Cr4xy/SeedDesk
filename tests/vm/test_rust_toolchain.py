@@ -59,6 +59,18 @@ version = "0.3.2600-standalone (b940084d7 2026-09-28)"
 """
 
 
+#: A staged target of these tests' own: what SeedDesk stages at the moment is
+#: not theirs to know.
+STAGED = "riscv64gc-unknown-none-elf"
+SHIPPED_STAGE = rust_toolchain.STAGED_TARGETS
+
+
+def stage(case: unittest.TestCase, *targets: str) -> None:
+    patcher = mock.patch.object(rust_toolchain, "STAGED_TARGETS", targets)
+    patcher.start()
+    case.addCleanup(patcher.stop)
+
+
 class PinTests(unittest.TestCase):
     def test_the_repository_pins_one_exact_release_with_what_the_gate_needs(self) -> None:
         pin = rust_toolchain.read_pin(ROOT)
@@ -88,9 +100,24 @@ class PinTests(unittest.TestCase):
 
         root = temp_dir(self)
         write_attempt_project(root)
-        for text in (rust_toolchain.read_pin(ROOT).release, None, "stable", "1.97", "1.97.1-beta.2"):
-            pin = PIN.replace('"1.97.1"', f'"{text}"') if text else None
-            with self.subTest(text=text):
+        current_release = rust_toolchain.read_pin(ROOT).release
+        installed = rust_toolchain.installed_targets(current_release)
+        self.assertTrue(installed, f"expected at least one installed target for Rust {current_release}")
+        host_target = sorted(installed)[0]
+        cases = [
+            (current_release, PIN.replace('"1.97.1"', f'"{current_release}"')),
+            (
+                current_release,
+                PIN.replace('"1.97.1"', f'"{current_release}"')
+                + f'targets = ["{host_target}"]\n',
+            ),
+            (None, None),
+            ("stable", PIN.replace('"1.97.1"', '"stable"')),
+            ("1.97", PIN.replace('"1.97.1"', '"1.97"')),
+            ("1.97.1-beta.2", PIN.replace('"1.97.1"', '"1.97.1-beta.2"')),
+        ]
+        for text, pin in cases:
+            with self.subTest(text=text, pin=pin):
                 if pin is None:
                     (root / rust_toolchain.PIN_FILE).unlink(missing_ok=True)
                 else:
@@ -108,6 +135,71 @@ class PinTests(unittest.TestCase):
                 if accepted:
                     self.assertEqual(completed.returncode, 0, completed.stderr)
                     self.assertTrue(completed.stdout.startswith(f"cargo {text} "), completed.stdout)
+
+        # A valid pinned target absent from the host toolchain must be refused with the repair command.
+        write_file(
+            root / rust_toolchain.PIN_FILE,
+            PIN.replace('"1.97.1"', f'"{current_release}"')
+            + 'targets = ["nonexistent-unknown-none"]\n',
+        )
+        missing = fixture_run(
+            [os.fspath(root / "scripts/cargo.sh"), "version"],
+            capture_output=True, text=True, check=False, timeout=120,
+        )
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("missing pinned target nonexistent-unknown-none", missing.stderr)
+        self.assertIn("scripts/cargo.sh install-toolchain", missing.stderr)
+
+    def test_optional_targets_are_parsed_validated_and_preserved(self) -> None:
+        omitted = rust_toolchain.parse_pin(PIN)
+        self.assertEqual(omitted.targets, ())
+        self.assertEqual(
+            omitted,
+            rust_toolchain.Pin("1.97.1", "minimal", ("clippy", "rustfmt", "llvm-tools")),
+        )
+        self.assertEqual(rust_toolchain.parse_pin(PIN + "targets = []\n").targets, ())
+
+        single = rust_toolchain.parse_pin(PIN + 'targets = ["wasm32-unknown-unknown"]\n')
+        self.assertEqual(single.targets, ("wasm32-unknown-unknown",))
+
+        pin_with_targets = PIN + 'targets = ["wasm32-unknown-unknown", "x86_64-unknown-linux-gnu"]\n'
+        multi = rust_toolchain.parse_pin(pin_with_targets)
+        self.assertEqual(multi.targets, ("wasm32-unknown-unknown", "x86_64-unknown-linux-gnu"))
+
+        max_target = "a" * 64
+        self.assertEqual(
+            rust_toolchain.parse_pin(f'[toolchain]\nchannel = "1.97.1"\ntargets = ["{max_target}"]\n').targets,
+            (max_target,),
+        )
+
+        for refused in (
+            '[toolchain]\nchannel = "1.97.1"\ntargets = ["wasm32-unknown-unknown", "wasm32-unknown-unknown"]\n',
+            '[toolchain]\nchannel = "1.97.1"\ntargets = [""]\n',
+            '[toolchain]\nchannel = "1.97.1"\ntargets = ["-wasm32-unknown-unknown"]\n',
+            '[toolchain]\nchannel = "1.97.1"\ntargets = ["_wasm32-unknown-unknown"]\n',
+            '[toolchain]\nchannel = "1.97.1"\ntargets = ["Wasm32-unknown-unknown"]\n',
+            '[toolchain]\nchannel = "1.97.1"\ntargets = ["wasm32.unknown"]\n',
+            '[toolchain]\nchannel = "1.97.1"\ntargets = ["wasm32/unknown"]\n',
+            '[toolchain]\nchannel = "1.97.1"\ntargets = ["wasm32 unknown"]\n',
+            '[toolchain]\nchannel = "1.97.1"\ntargets = ["all"]\n',
+            f'[toolchain]\nchannel = "1.97.1"\ntargets = ["{"a" * 65}"]\n',
+            '[toolchain]\nchannel = "1.97.1"\ntargets = "wasm32-unknown-unknown"\n',
+            '[toolchain]\nchannel = "1.97.1"\ntargets = [7]\n',
+        ):
+            with self.subTest(refused=refused), self.assertRaises(rust_toolchain.PinError):
+                rust_toolchain.parse_pin(refused)
+
+        moved = rust_toolchain.with_release(pin_with_targets, "1.99.0")
+        self.assertEqual(moved, pin_with_targets.replace('"1.97.1"', '"1.99.0"'))
+        self.assertEqual(rust_toolchain.parse_pin(moved).targets,
+                         ("wasm32-unknown-unknown", "x86_64-unknown-linux-gnu"))
+
+        root = temp_dir(self)
+        write_file(root / rust_toolchain.PIN_FILE, pin_with_targets)
+        rust_toolchain.write_release(root, "1.100.0")
+        reloaded = rust_toolchain.read_pin(root)
+        self.assertEqual(reloaded.release, "1.100.0")
+        self.assertEqual(reloaded.targets, ("wasm32-unknown-unknown", "x86_64-unknown-linux-gnu"))
 
     def test_moving_the_pin_changes_its_channel_line_and_nothing_else(self) -> None:
         moved = rust_toolchain.with_release(PIN, "1.99.0")
@@ -271,13 +363,110 @@ class RunPathTests(unittest.TestCase):
             self.assertEqual(rust_toolchain.run_path(Path(bin_directory)), bin_directory + ":" + rust_toolchain.PATH)
 
 
+class StagedTargetTests(unittest.TestCase):
+    """A staged target is installed beside the pin's own and asked for by nothing else."""
+
+    def setUp(self) -> None:
+        stage(self, STAGED, "wasm32-unknown-unknown")
+        self.pin = rust_toolchain.parse_pin(PIN + 'targets = ["wasm32-unknown-unknown"]\n')
+
+    def prepare(self, installed, *, fails=()):
+        """Runs a launch's preparation over a store holding the release and `installed`."""
+
+        store, commands = set(installed), []
+
+        def run(step, command):
+            commands.append(command)
+            added = command[command.index("--toolchain") + 2:] if "target" in command else []
+            if set(fails) & set(command):
+                raise rust_toolchain.ToolchainError(f"rustup failed while {step}")
+            store.update(added)
+
+        with patch_attrs(
+            rust_toolchain,
+            has_rustup_store=mock.Mock(return_value=True),
+            installed_release=mock.Mock(return_value=self.pin.release),
+            installed_targets=mock.Mock(side_effect=lambda *a: frozenset(store)),
+        ), capture_streams() as (_, stderr):
+            rust_toolchain.prepare_for_launch(self.pin, {}, run)
+        return commands, stderr.getvalue()
+
+    def test_the_shipped_stage_names_only_targets_a_pin_could_name(self) -> None:
+        for target in SHIPPED_STAGE:
+            self.assertRegex(target, rust_toolchain.TARGET)
+            self.assertNotEqual(target, "all")
+
+    def test_each_desired_target_is_named_once_with_the_pins_first(self) -> None:
+        self.assertEqual(rust_toolchain.desired_targets(self.pin), ("wasm32-unknown-unknown", STAGED))
+        stage(self)
+        self.assertEqual(rust_toolchain.desired_targets(self.pin), self.pin.targets)
+        self.assertEqual(rust_toolchain.staged_pin(self.pin), self.pin)
+
+    def test_a_missing_staged_target_is_no_problem_of_the_pin(self) -> None:
+        with patch_attrs(
+            rust_toolchain,
+            has_rustup_store=mock.Mock(return_value=True),
+            installed_release=mock.Mock(return_value=self.pin.release),
+            installed_targets=mock.Mock(return_value=frozenset({"wasm32-unknown-unknown"})),
+        ):
+            self.assertTrue(rust_toolchain.pin_complete(self.pin, {}))
+            self.assertFalse(rust_toolchain.pin_complete(rust_toolchain.staged_pin(self.pin), {}))
+
+    def test_cargo_sh_is_told_only_the_pins_own_targets(self) -> None:
+        root = temp_dir(self)
+        write_file(root / rust_toolchain.PIN_FILE, PIN)
+        with redirect_stdout(io.StringIO()) as said:
+            self.assertEqual(rust_toolchain.main(["targets", "--root", str(root)]), 0)
+        self.assertEqual(said.getvalue(), "")
+
+    def test_preparing_a_toolchain_installs_and_rechecks_the_staged_targets(self) -> None:
+        run = mock.Mock()
+        with patch_attrs(
+            rust_toolchain,
+            installed_release=mock.Mock(side_effect=[None, "1.99.0"]),
+            installed_targets=mock.Mock(return_value=frozenset({"wasm32-unknown-unknown"})),
+        ), self.assertRaisesRegex(rust_toolchain.ToolchainError, STAGED):
+            rust_toolchain.prepare_toolchain(self.pin, "1.99.0", {}, run)
+        [call] = run.call_args_list
+        self.assertEqual(call.args[1], rust_toolchain.install_command(rust_toolchain.staged_pin(self.pin), "1.99.0"))
+        self.assertEqual(call.args[1][-4:], ["--target", "wasm32-unknown-unknown", "--target", STAGED])
+
+    def test_a_launch_adds_the_staged_targets_after_the_pin(self) -> None:
+        commands, _ = self.prepare(())
+        target_add = rust_toolchain.rustup_command("target", "add", "--toolchain", self.pin.release)
+        self.assertEqual(commands[1:], [[*target_add, "wasm32-unknown-unknown"], [*target_add, STAGED]])
+
+    def test_only_a_staged_target_may_fail_a_launchs_preparation(self) -> None:
+        _, said = self.prepare(("wasm32-unknown-unknown",), fails=(STAGED,))
+        self.assertIn(f"adding {STAGED}", said)
+        for needed in ("clippy", "wasm32-unknown-unknown"):
+            with self.subTest(needed=needed), self.assertRaises(rust_toolchain.ToolchainError):
+                self.prepare((), fails=(needed,))
+
+
 class RustupTests(unittest.TestCase):
+    def setUp(self) -> None:
+        stage(self)
+
     def test_an_install_names_the_release_and_everything_the_pin_declares(self) -> None:
+        command = rust_toolchain.install_command(rust_toolchain.parse_pin(PIN), "1.99.0")
         self.assertEqual(
-            rust_toolchain.install_command(rust_toolchain.parse_pin(PIN), "1.99.0"),
+            command,
             rust_toolchain.rustup_command("toolchain", "install", "1.99.0", "--profile", "minimal",
                                           "--no-self-update", "--component", "clippy", "--component", "rustfmt",
                                           "--component", "llvm-tools"),
+        )
+        self.assertNotIn("--target", command)
+
+        pin_with_targets = rust_toolchain.parse_pin(
+            PIN + 'targets = ["wasm32-unknown-unknown", "x86_64-unknown-linux-gnu"]\n'
+        )
+        self.assertEqual(
+            rust_toolchain.install_command(pin_with_targets, "1.99.0"),
+            rust_toolchain.rustup_command("toolchain", "install", "1.99.0", "--profile", "minimal",
+                                          "--no-self-update", "--component", "clippy", "--component", "rustfmt",
+                                          "--component", "llvm-tools", "--target", "wasm32-unknown-unknown",
+                                          "--target", "x86_64-unknown-linux-gnu"),
         )
 
     def test_an_installed_compiler_still_gets_every_component_and_is_rechecked(self) -> None:
@@ -292,8 +481,116 @@ class RustupTests(unittest.TestCase):
                 else:
                     with self.assertRaises(rust_toolchain.ToolchainError):
                         rust_toolchain.prepare_toolchain(pin, pin.release, {}, run)
-                self.assertEqual(run.call_args.args[1], command)
+                self.assertEqual([call.args[1] for call in run.call_args_list], [command])
                 self.assertEqual(probe.call_count, 2)
+
+    def test_an_installed_compiler_also_gets_every_pinned_target(self) -> None:
+        pin = rust_toolchain.parse_pin(
+            PIN + 'targets = ["wasm32-unknown-unknown", "x86_64-unknown-linux-gnu"]\n'
+        )
+        expected_commands = [
+            rust_toolchain.rustup_command("component", "add", "--toolchain", pin.release, *pin.components),
+            rust_toolchain.rustup_command("target", "add", "--toolchain", pin.release, *pin.targets),
+        ]
+        with mock.patch.object(rust_toolchain, "installed_release", side_effect=[pin.release, pin.release]), \
+                mock.patch.object(rust_toolchain, "installed_targets",
+                                  return_value=frozenset(pin.targets)):
+            run = mock.Mock()
+            rust_toolchain.prepare_toolchain(pin, pin.release, {}, run)
+        self.assertEqual([call.args[1] for call in run.call_args_list], expected_commands)
+
+        # Still missing a pinned target after preparing fails explicitly.
+        with mock.patch.object(rust_toolchain, "installed_release", side_effect=[pin.release, pin.release]), \
+                mock.patch.object(rust_toolchain, "installed_targets",
+                                  return_value=frozenset({"x86_64-unknown-linux-gnu"})):
+            with self.assertRaisesRegex(rust_toolchain.ToolchainError, "wasm32-unknown-unknown"):
+                rust_toolchain.prepare_toolchain(pin, pin.release, {}, mock.Mock())
+
+        targets_only = rust_toolchain.parse_pin(
+            '[toolchain]\nchannel = "1.97.1"\ntargets = ["wasm32-unknown-unknown"]\n'
+        )
+        with mock.patch.object(rust_toolchain, "installed_release", side_effect=["1.97.1", "1.97.1"]), \
+                mock.patch.object(rust_toolchain, "installed_targets",
+                                  return_value=frozenset({"wasm32-unknown-unknown"})):
+            run = mock.Mock()
+            rust_toolchain.prepare_toolchain(targets_only, "1.97.1", {}, run)
+        self.assertEqual(
+            [call.args[1] for call in run.call_args_list],
+            [rust_toolchain.rustup_command("target", "add", "--toolchain", "1.97.1", "wasm32-unknown-unknown")],
+        )
+
+        with mock.patch.object(rust_toolchain, "installed_release", side_effect=[None, pin.release]), \
+                mock.patch.object(rust_toolchain, "installed_targets",
+                                  return_value=frozenset(pin.targets)):
+            run = mock.Mock()
+            rust_toolchain.prepare_toolchain(pin, pin.release, {}, run)
+        self.assertEqual(
+            [call.args[1] for call in run.call_args_list],
+            [rust_toolchain.install_command(pin, pin.release)],
+        )
+
+    def test_readiness_checks_verify_pinned_targets_without_mutating_missing_stores(self) -> None:
+        empty_home = temp_dir(self)
+        env_without_store = rust_toolchain.rustup_environment(empty_home)
+        pin_with_target = rust_toolchain.parse_pin(PIN + 'targets = ["wasm32-unknown-unknown"]\n')
+        pin_without_target = rust_toolchain.parse_pin(PIN)
+
+        with mock.patch.object(rust_toolchain.subprocess, "run",
+                               side_effect=AssertionError("must not invoke rustup without settings.toml")):
+            self.assertIsNone(rust_toolchain.installed_targets("1.97.1", env_without_store))
+            self.assertEqual(
+                rust_toolchain.missing_targets(pin_with_target, env_without_store),
+                ("wasm32-unknown-unknown",),
+            )
+            self.assertEqual(rust_toolchain.missing_targets(pin_without_target, env_without_store), ())
+            self.assertFalse(rust_toolchain.pin_complete(pin_with_target, env_without_store))
+            self.assertIn("1.97.1", rust_toolchain.pin_problem(pin_with_target, env_without_store))
+        self.assertFalse((empty_home / ".rustup").exists())
+
+        write_file(empty_home / ".rustup/settings.toml", 'version = "12"\n')
+        with mock.patch.object(rust_toolchain, "installed_release", return_value="1.97.1"), \
+                mock.patch.object(rust_toolchain.subprocess, "run", return_value=subprocess.CompletedProcess(
+                    [], 0, stdout="x86_64-unknown-linux-gnu\n", stderr="")) as run:
+            self.assertEqual(
+                rust_toolchain.missing_targets(pin_with_target, env_without_store),
+                ("wasm32-unknown-unknown",),
+            )
+            self.assertFalse(rust_toolchain.pin_complete(pin_with_target, env_without_store))
+            self.assertIn("wasm32-unknown-unknown",
+                          rust_toolchain.pin_problem(pin_with_target, env_without_store))
+            self.assertEqual(
+                run.call_args.args[0],
+                rust_toolchain.rustup_command("target", "list", "--installed", "--toolchain", "1.97.1"),
+            )
+            self.assertEqual(run.call_args.kwargs["env"]["RUSTUP_AUTO_INSTALL"], "0")
+
+        with mock.patch.object(rust_toolchain, "installed_release", return_value="1.97.1"), \
+                mock.patch.object(rust_toolchain.subprocess, "run", return_value=subprocess.CompletedProcess(
+                    [], 0, stdout="x86_64-unknown-linux-gnu\nwasm32-unknown-unknown\n", stderr="")):
+            self.assertEqual(rust_toolchain.missing_targets(pin_with_target, env_without_store), ())
+            self.assertTrue(rust_toolchain.pin_complete(pin_with_target, env_without_store))
+            self.assertIsNone(rust_toolchain.pin_problem(pin_with_target, env_without_store))
+
+        with mock.patch.object(rust_toolchain, "installed_release", return_value="1.97.1"), \
+                mock.patch.object(rust_toolchain, "installed_targets",
+                                  side_effect=AssertionError("empty targets needs no target probe")):
+            self.assertTrue(rust_toolchain.pin_complete(pin_without_target, env_without_store))
+
+        checkout = temp_dir(self)
+        write_file(checkout / rust_toolchain.PIN_FILE,
+                   PIN + 'targets = ["wasm32-unknown-unknown", "x86_64-unknown-linux-gnu"]\n')
+        with capture_streams() as (stdout, stderr):
+            self.assertEqual(rust_toolchain.main(["targets", "--root", str(checkout)]), 0)
+        self.assertEqual(stdout.getvalue().splitlines(),
+                         ["wasm32-unknown-unknown", "x86_64-unknown-linux-gnu"])
+        self.assertEqual(stderr.getvalue(), "")
+
+        with mock.patch.object(rust_toolchain, "pin_problem", return_value="Rust 1.97.1 is missing pinned target(s) wasm32-unknown-unknown"), \
+                capture_streams() as (_, stderr):
+            self.assertEqual(rust_toolchain.main(["check", "--root", str(checkout)]), 1)
+        self.assertIn("wasm32-unknown-unknown", stderr.getvalue())
+        with mock.patch.object(rust_toolchain, "pin_problem", return_value=None):
+            self.assertEqual(rust_toolchain.main(["check", "--root", str(checkout)]), 0)
 
     def test_install_treats_component_failure_as_setup_failure(self) -> None:
         with patch_attrs(
@@ -303,6 +600,21 @@ class RustupTests(unittest.TestCase):
             installed_release=mock.Mock(return_value="1.97.1"),
         ), mock.patch.object(rust_toolchain.subprocess, "run", return_value=mock.Mock(returncode=1)):
             with self.assertRaisesRegex(rust_toolchain.ToolchainError, "components"):
+                rust_toolchain.install(ROOT)
+
+    def test_install_treats_target_failure_as_setup_failure(self) -> None:
+        pin = rust_toolchain.parse_pin(PIN + 'targets = ["wasm32-unknown-unknown"]\n')
+        with patch_attrs(
+            rust_toolchain,
+            read_pin=mock.Mock(return_value=pin),
+            rustup_environment=mock.Mock(return_value={}),
+            installed_release=mock.Mock(return_value="1.97.1"),
+        ), mock.patch.object(
+            rust_toolchain.subprocess,
+            "run",
+            side_effect=[mock.Mock(returncode=0), mock.Mock(returncode=1)],
+        ):
+            with self.assertRaisesRegex(rust_toolchain.ToolchainError, "targets"):
                 rust_toolchain.install(ROOT)
 
     def test_only_exact_releases_are_listed_for_removal(self) -> None:
@@ -431,6 +743,7 @@ class ScanTests(unittest.TestCase):
 
 class UpgradeProgramTests(unittest.TestCase):
     def setUp(self) -> None:
+        stage(self)
         self.directory = temp_dir(self)
         self.repo = FixtureRepo(
             self.directory / "checkout",
@@ -559,6 +872,7 @@ class UpgradeProgramTests(unittest.TestCase):
 class HostPreparationTests(unittest.TestCase):
 
     def setUp(self) -> None:
+        stage(self)
         self.root = temp_dir(self)
         write_file(self.root / rust_toolchain.PIN_FILE, PIN)
         self.servers = self.root / "gate-runner-servers.json"
@@ -612,6 +926,86 @@ class HostPreparationTests(unittest.TestCase):
         self.prepare()
         self.assertEqual(len(self.commands), 1)
 
+    def test_pinned_targets_are_completed_here_and_on_servers_without_a_release_bump(self) -> None:
+        pin_text = PIN + 'targets = ["wasm32-unknown-unknown"]\n'
+        write_file(self.root / rust_toolchain.PIN_FILE, pin_text)
+        self.write_servers({"alias": "builder"}, {"alias": "resting", "enabled": False})
+        pin = rust_toolchain.parse_pin(pin_text)
+
+        def record(command, **kwargs):
+            self.commands.append(command)
+            self.assertIs(kwargs["stdin"], subprocess.DEVNULL)
+            self.assertIs(kwargs["stdout"], sys.stderr)
+            return subprocess.CompletedProcess(command, 0)
+
+        # Case 1: release already installed locally, pinned target missing locally; no newer upstream release.
+        self.commands.clear()
+        with patch_attrs(
+            rust_toolchain,
+            fetch_published=mock.Mock(return_value="1.97.1"),
+            has_rustup_store=mock.Mock(return_value=True),
+            installed_release=mock.Mock(return_value="1.97.1"),
+            installed_targets=mock.Mock(side_effect=[
+                frozenset({"x86_64-unknown-linux-gnu"}),
+                frozenset({"x86_64-unknown-linux-gnu", "wasm32-unknown-unknown"}),
+            ]),
+            rustup_environment=mock.Mock(return_value={"HOME": "/home/a"}),
+        ), mock.patch.object(rust_toolchain_hosts.subprocess, "run", side_effect=record), \
+                redirect_stdout(io.StringIO()):
+            rust_toolchain_hosts.prepare(self.root, self.servers)
+        self.assertEqual(
+            self.commands[0],
+            rust_toolchain.rustup_command("component", "add", "--toolchain", "1.97.1", *pin.components),
+        )
+        self.assertEqual(
+            self.commands[1],
+            rust_toolchain.rustup_command("target", "add", "--toolchain", "1.97.1", "wasm32-unknown-unknown"),
+        )
+        self.assertEqual(self.commands[2], [*rust_toolchain_hosts.SSH, "--", "builder", "true"])
+        self.assertEqual(self.commands[3][:-1], [*rust_toolchain_hosts.SSH, "--", "builder"])
+        remote_line = self.commands[3][-1]
+        self.assertIn('test -f "$HOME/.rustup/settings.toml"', remote_line)
+        self.assertIn("target list --installed --toolchain 1.97.1", remote_line)
+        self.assertIn("--target wasm32-unknown-unknown", remote_line)
+        self.assertEqual(len(self.commands), 4)
+
+        # Case 2: local host already complete; skips local install and still checks enabled servers.
+        self.commands.clear()
+        with patch_attrs(
+            rust_toolchain,
+            fetch_published=mock.Mock(return_value="1.97.1"),
+            has_rustup_store=mock.Mock(return_value=True),
+            installed_release=mock.Mock(return_value="1.97.1"),
+            installed_targets=mock.Mock(return_value=frozenset({"wasm32-unknown-unknown"})),
+            rustup_environment=mock.Mock(return_value={"HOME": "/home/a"}),
+        ), mock.patch.object(rust_toolchain_hosts.subprocess, "run", side_effect=record), \
+                redirect_stdout(io.StringIO()):
+            rust_toolchain_hosts.prepare(self.root, self.servers)
+        self.assertEqual(len(self.commands), 2)
+        self.assertEqual(self.commands[0], [*rust_toolchain_hosts.SSH, "--", "builder", "true"])
+
+        # Case 3: --pinned mode never queries the upstream release manifest.
+        self.commands.clear()
+        with patch_attrs(
+            rust_toolchain,
+            fetch_published=mock.Mock(side_effect=AssertionError("--pinned must not fetch upstream manifest")),
+            has_rustup_store=mock.Mock(return_value=True),
+            installed_release=mock.Mock(return_value="1.97.1"),
+            installed_targets=mock.Mock(side_effect=[
+                frozenset({"x86_64-unknown-linux-gnu"}),
+                frozenset({"x86_64-unknown-linux-gnu", "wasm32-unknown-unknown"}),
+            ]),
+            rustup_environment=mock.Mock(return_value={"HOME": "/home/a"}),
+        ), mock.patch.object(rust_toolchain_hosts.subprocess, "run", side_effect=record), \
+                redirect_stdout(io.StringIO()):
+            rust_toolchain_hosts.prepare(self.root, self.servers, pinned_only=True,
+                                         synced_path=self.root / "synced.json")
+        self.assertEqual(
+            self.commands[1],
+            rust_toolchain.rustup_command("target", "add", "--toolchain", "1.97.1", "wasm32-unknown-unknown"),
+        )
+        self.assertEqual(self.commands[2], [*rust_toolchain_hosts.SSH, "--", "builder", "true"])
+
     def test_an_unreachable_server_is_named_and_skipped(self) -> None:
         self.write_servers({"alias": "away"}, {"alias": "waiting"}, {"alias": "dropped"}, {"alias": "builder"})
         said = self.prepare(outcomes={
@@ -650,6 +1044,254 @@ class HostPreparationTests(unittest.TestCase):
         with mock.patch.object(rust_toolchain, "trusted_home", return_value=Path("/home/a")):
             self.assertEqual(rust_toolchain_hosts.servers_file({"XDG_CONFIG_HOME": ""}),
                              Path("/home/a/.config/seeddesk/gate-runner-servers.json"))
+
+
+class PinnedServerTests(unittest.TestCase):
+    """`--pinned`, as every launch runs it."""
+
+    def setUp(self) -> None:
+        stage(self, STAGED)
+        self.root = temp_dir(self)
+        self.servers = self.root / "gate-runner-servers.json"
+        self.synced = self.root / "cache/seeddesk/synced.json"
+        self.write_pin()
+        self.write_servers("one", "two")
+        #: What an SSH command to this alias ends with; 0 without an entry.
+        self.outcomes: dict[tuple[str, bool], int] = {}
+        self.local_targets = {STAGED}
+        self.local_failure = False
+
+    def write_pin(self, release="1.97.1", extra="") -> None:
+        write_file(self.root / rust_toolchain.PIN_FILE, PIN.replace("1.97.1", release) + extra)
+
+    def write_servers(self, *aliases, disabled=()) -> None:
+        write_json(self.servers, {"schema": 1, "servers": [
+            {"alias": alias, "enabled": alias not in disabled} for alias in aliases]})
+
+    def launch(self, *, cached=True, best_effort=True):
+        """One launch: the servers reached, in order, and everything said."""
+
+        reached, local = [], []
+
+        def run(command, **kwargs):
+            if command[0] != "ssh":
+                local.append(command)
+                if self.local_failure:
+                    return subprocess.CompletedProcess(command, 1)
+                if "target" in command:
+                    self.local_targets.update(command[command.index("--toolchain") + 2:])
+                return subprocess.CompletedProcess(command, 0)
+            login = command[-1] == "true"
+            if login:
+                reached.append(command[-2])
+            return subprocess.CompletedProcess(command, self.outcomes.get((command[-2], login), 0))
+
+        with patch_attrs(
+            rust_toolchain,
+            fetch_published=mock.Mock(side_effect=AssertionError("a launch asks for no newer release")),
+            has_rustup_store=mock.Mock(return_value=True),
+            installed_release=mock.Mock(side_effect=lambda release, *a: release),
+            installed_targets=mock.Mock(side_effect=lambda *a: frozenset(self.local_targets)),
+            rustup_environment=mock.Mock(return_value={"HOME": "/home/a"}),
+        ), mock.patch.object(rust_toolchain_hosts.subprocess, "run", side_effect=run), \
+                capture_streams() as (stdout, stderr):
+            try:
+                rust_toolchain_hosts.prepare(self.root, self.servers, pinned_only=True, cached=cached,
+                                             best_effort_servers=best_effort, synced_path=self.synced)
+            finally:
+                self.local = local
+                self.said = stdout.getvalue() + stderr.getvalue()
+        return reached
+
+    def test_verified_servers_are_not_reached_again_and_nothing_is_said(self) -> None:
+        self.assertEqual(self.launch(), ["one", "two"])
+        self.assertEqual(self.launch(), [])
+        self.assertEqual((self.local, self.said), ([], ""))
+        self.assertEqual(read_json(self.synced)["servers"]["one"], {
+            "release": "1.97.1", "profile": "minimal", "components": ["clippy", "rustfmt", "llvm-tools"],
+            "targets": [STAGED]})
+        self.assertEqual(self.launch(cached=False), ["one", "two"], "without --cached every server is asked")
+
+    def test_this_accounts_store_is_always_asked(self) -> None:
+        self.launch()
+        self.local_targets.clear()
+        self.assertEqual(self.launch(), [])
+        self.assertEqual(self.local[-1],
+                         rust_toolchain.rustup_command("target", "add", "--toolchain", "1.97.1", STAGED))
+
+    def test_anything_else_the_pin_names_reaches_every_server_again(self) -> None:
+        for change in (lambda: self.write_pin("1.99.0"),
+                       lambda: self.write_pin("1.99.0", 'targets = ["wasm32-unknown-unknown"]\n'),
+                       lambda: stage(self, STAGED, "aarch64-unknown-none")):
+            self.launch()
+            change()
+            self.assertEqual(self.launch(), ["one", "two"])
+            self.assertEqual(self.launch(), [])
+
+    def test_moving_a_staged_target_into_the_pin_reaches_no_server(self) -> None:
+        self.launch()
+        self.write_pin(extra=f'targets = ["{STAGED}"]\n')
+        stage(self)
+        self.assertEqual(self.launch(), [])
+
+    def test_a_changed_server_list_or_an_unusable_record_is_verified_again(self) -> None:
+        self.write_servers("one", "two", disabled=("two",))
+        self.assertEqual(self.launch(), ["one"])
+        self.write_servers("one", "two")
+        self.assertIn("two", self.launch())
+        self.assertEqual(self.launch(), [])
+        for text in ("", "[]", '{"schema": 2}', '{"schema": 1, "servers": []}'):
+            with self.subTest(text=text):
+                write_file(self.synced, text)
+                self.assertEqual(self.launch(), ["one", "two"])
+                self.assertEqual(self.launch(), [])
+
+    def test_an_unreachable_server_is_tried_by_the_next_launch(self) -> None:
+        self.outcomes = {("one", True): 255}
+        self.assertEqual(self.launch(), ["one", "two"])
+        self.assertIn("one could not be reached", self.said)
+        self.assertEqual(self.launch(), ["one"])
+        self.outcomes = {("one", False): 255}
+        self.assertEqual(self.launch(), ["one"], "a connection lost meanwhile verified nothing")
+        self.outcomes = {}
+        self.assertEqual(self.launch(), ["one"])
+        self.assertEqual(self.launch(), [])
+
+    def test_a_server_that_cannot_install_it_stops_only_a_strict_run(self) -> None:
+        self.outcomes = {("one", False): 1}
+        self.local_targets.clear()
+        self.assertEqual(self.launch(), ["one", "two"])
+        self.assertIn(STAGED, self.local_targets, "this account is prepared all the same")
+        self.assertIn("could not be installed on the gate runner server one", self.said)
+        self.assertNotIn("one", read_json(self.synced)["servers"])
+        self.assertEqual(self.launch(), ["one"])
+        with self.assertRaisesRegex(rust_toolchain.ToolchainError, "server one"):
+            self.launch(best_effort=False)
+
+    def test_a_failure_forgets_what_an_earlier_launch_verified(self) -> None:
+        self.launch()
+        self.outcomes = {("one", False): 1}
+        self.assertEqual(self.launch(cached=False), ["one", "two"])
+        self.outcomes = {}
+        self.assertEqual(self.launch(), ["one"])
+
+    def test_a_server_list_that_cannot_be_used_stops_only_a_strict_run(self) -> None:
+        write_file(self.servers, "not json")
+        self.assertEqual(self.launch(), [])
+        self.assertIn("cannot be used", self.said)
+        with self.assertRaises(rust_toolchain.ToolchainError):
+            self.launch(best_effort=False)
+
+    def test_what_the_pin_itself_misses_here_stops_a_launch(self) -> None:
+        self.write_pin(extra='targets = ["wasm32-unknown-unknown"]\n')
+        self.local_failure = True
+        with self.assertRaises(rust_toolchain.ToolchainError):
+            self.launch()
+
+    def test_a_server_missing_only_a_component_is_completed(self) -> None:
+        bin_directory = self.root / "bin"
+        bin_directory.mkdir()
+        installed = self.root / "installed"
+        rustup = write_script(bin_directory / "rustup", (
+            "#!/bin/sh\n"
+            f"echo \"$*\" >> '{installed}'\n"  # atomic-write: exempt a call log read after the shell ends
+            "case \"$*\" in\n"
+            "'run '*) echo 'rustc 1.97.1 (fixture)' ;;\n"
+            f"'target list '*) echo {STAGED} ;;\n"
+            "'component list '*) printf 'clippy-x86_64-unknown-linux-gnu\\nrustfmt-preview\\n'\n"
+            f"    grep -q '^toolchain install' '{installed}' && echo llvm-tools-x86_64-unknown-linux-gnu || : ;;\n"
+            "esac\n"))
+        write_file(self.root / ".rustup/settings.toml", "")
+        pin = rust_toolchain.staged_pin(rust_toolchain.read_pin(self.root))
+        real = subprocess.run
+
+        def run(command, **kwargs):
+            # The server's own shell, with this fixture as its home.
+            return real(["/bin/sh", "-c", command[-1]], env={"HOME": str(self.root), "PATH": "/usr/bin:/bin"},
+                        stdin=subprocess.DEVNULL, capture_output=True, check=False)
+
+        with mock.patch.object(rust_toolchain, "select", return_value=rust_toolchain.Selector(str(rustup))), \
+                mock.patch.object(rust_toolchain_hosts.subprocess, "run", side_effect=run), \
+                redirect_stdout(io.StringIO()):
+            for installs in (1, 1):
+                self.assertTrue(rust_toolchain_hosts.prepare_server("one", pin, pin.release, only_if_incomplete=True))
+                self.assertEqual(sum(line.startswith("toolchain install")
+                                     for line in installed.read_text(encoding="utf-8").splitlines()), installs)
+
+    def test_a_link_or_a_pipe_in_the_records_place_is_never_followed_nor_replaced(self) -> None:
+        self.launch()
+        record = self.synced.read_bytes()
+        precious = write_file(self.root / "precious", record.decode())
+        self.synced.unlink()
+        for kind, place in (("link", lambda: self.synced.symlink_to(precious)),
+                            ("dangling", lambda: self.synced.symlink_to(self.root / "absent")),
+                            ("pipe", lambda: os.mkfifo(self.synced)),
+                            ("directory", self.synced.mkdir)):
+            with self.subTest(kind=kind):
+                place()
+                before = self.synced.lstat()
+                self.assertEqual(self.launch(), ["one", "two"], "what lies there vouches for no server")
+                self.assertIn("could not be written", self.said)
+                self.assertEqual(self.synced.lstat().st_ino, before.st_ino)
+                self.assertEqual(precious.read_bytes(), record)
+                self.assertFalse((self.root / "absent").exists())
+                self.assertEqual(os.listdir(self.synced.parent), [self.synced.name])
+                self.synced.rmdir() if kind == "directory" else self.synced.unlink()
+
+    def test_a_linked_cache_directory_is_written_to_by_nothing(self) -> None:
+        elsewhere = self.root / "elsewhere"
+        elsewhere.mkdir()
+        self.synced.parent.parent.mkdir()
+        self.synced.parent.symlink_to(elsewhere, target_is_directory=True)
+        self.assertEqual(self.launch(), ["one", "two"])
+        self.assertIn("could not be written", self.said)
+        self.assertEqual(os.listdir(elsewhere), [])
+
+    def test_two_launches_keep_what_each_other_verified(self) -> None:
+        pin = rust_toolchain.staged_pin(rust_toolchain.read_pin(self.root))
+        _, digest = rust_toolchain_hosts.read_servers(self.servers)
+        first, second = (rust_toolchain_hosts.Synced.read(self.synced, self.servers, digest) for _ in range(2))
+        first.note("one", pin, True)
+        second.note("two", pin, True)
+        self.assertEqual(self.launch(), [])
+        first.note("one", pin, False)
+        self.assertEqual(self.launch(), ["one"])
+
+    def test_neither_root_nor_a_foreign_store_is_prepared(self) -> None:
+        arguments = ["--root", str(self.root), "--pinned", "--cached", "--best-effort-servers"]
+        with mock.patch.object(rust_toolchain_hosts, "prepare") as prepare, capture_streams() as (_, stderr):
+            for variable in ("SEEDDESK_MERGE_TOOLCHAIN_ROOT", "SEEDDESK_JOB_ID"):
+                with mock.patch.dict(os.environ, {variable: "set"}, clear=True):
+                    self.assertEqual(rust_toolchain_hosts.main(arguments), 0)
+            with mock.patch.dict(os.environ, {}, clear=True), \
+                    mock.patch.object(rust_toolchain_hosts.os, "geteuid", return_value=0):
+                self.assertEqual(rust_toolchain_hosts.main(arguments), 1)
+            prepare.assert_not_called()
+            self.assertIn("without sudo", stderr.getvalue())
+            with mock.patch.dict(os.environ, {}, clear=True), \
+                    mock.patch.object(rust_toolchain_hosts.os, "geteuid", return_value=1000):
+                self.assertEqual(rust_toolchain_hosts.main(arguments), 0)
+            prepare.assert_called_once()
+
+    def test_a_relative_xdg_directory_is_ignored(self) -> None:
+        with mock.patch.object(rust_toolchain, "trusted_home", return_value=Path("/home/a")):
+            for relative in ("cache", "./cache", "../cache"):
+                self.assertEqual(rust_toolchain_hosts.synced_file({"XDG_CACHE_HOME": relative}),
+                                 Path("/home/a/.cache/seeddesk/rust-toolchain-hosts-synced.json"))
+                self.assertEqual(rust_toolchain_hosts.servers_file({"XDG_CONFIG_HOME": relative}),
+                                 Path("/home/a/.config/seeddesk/gate-runner-servers.json"))
+
+    def test_the_record_lies_in_the_accounts_cache(self) -> None:
+        self.assertEqual(rust_toolchain_hosts.synced_file({"XDG_CACHE_HOME": "/cache"}),
+                         Path("/cache/seeddesk/rust-toolchain-hosts-synced.json"))
+        with mock.patch.object(rust_toolchain, "trusted_home", return_value=Path("/home/a")):
+            self.assertEqual(rust_toolchain_hosts.synced_file({}),
+                             Path("/home/a/.cache/seeddesk/rust-toolchain-hosts-synced.json"))
+
+    def test_the_launch_options_belong_to_the_pinned_release_only(self) -> None:
+        for option in ("--cached", "--best-effort-servers"):
+            with self.subTest(option=option), capture_streams(), self.assertRaises(SystemExit):
+                rust_toolchain_hosts.main(["--root", str(self.root), option])
 
 
 class ProjectUpgradeProgramTests(unittest.TestCase):

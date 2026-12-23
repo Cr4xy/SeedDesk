@@ -25,14 +25,15 @@ use crate::color::{
 use crate::effects::{self, BuiltinEffect, EffectFamily, FrameInputs};
 use crate::engine::{ExternalGpuTexture, ExternalSurfaceBuffer, FramePassTimings, SurfaceAlpha};
 use crate::gpu_common::{
-    cache_scene_vectors, clip_to_viewport, custom_pass_quad, lower_scene, prepare_effect,
-    referenced_surfaces, BatchOp, BlurUniform, LoweredScene, PresentUniform, QuadInstance,
-    ResolvedSurface, ScreenUniform, SdfBoxInstance, TextureRef,
+    cache_scene_vectors, clip_to_viewport, custom_pass_quad, lower_scene,
+    prepare_combined_deform_mesh, prepare_effect, referenced_surfaces, BatchOp, BlurUniform,
+    LoweredScene, PresentUniform, QuadInstance, ResolvedSurface, ScreenUniform, SdfBoxInstance,
+    TextureRef,
 };
 use crate::pass3d::{
-    self, CustomPassPlan, Pass3dFrame, PingPongPool, RegisteredMaterialShader,
-    ResourceTextureStore, MATERIAL_PASS_FRAGMENT_ENTRY, MATERIAL_PASS_VERTEX_ENTRY,
-    MESH_FRAGMENT_ENTRY, MESH_VERTEX_ENTRY,
+    self, CombinedDeformEffectPlan, CustomPassPlan, Pass3dFrame, PingPongFormat, PingPongPool,
+    RegisteredMaterialShader, ResourceTextureStore, MATERIAL_PASS_FRAGMENT_ENTRY,
+    MATERIAL_PASS_VERTEX_ENTRY, MESH_FRAGMENT_ENTRY, MESH_VERTEX_ENTRY,
 };
 use crate::pipeline_builder::{
     BackgroundBuilder, PipelineCache, PipelinePreparation, PipelineReadiness, PipelineWaker,
@@ -49,28 +50,13 @@ enum PipelineKey {
     Effect(BuiltinEffect, bool),
     /// The PBR-lite mesh pipeline, into the FP16 target or not.
     Mesh(bool),
-    /// A custom material shader by id and registration generation.
-    Material(ShaderId, u64),
-    /// Single-pass Verlet wave-field simulation into an `RGBA32F` target.
-    WaveStep,
-    /// Native-resolution cubic B-spline wave-field display shader.
-    WaveDisplay(bool),
-    /// Optical-bench spectral ribbon shader (Screen blend into `RGBA8`).
-    OpticsRibbon,
-    /// Optical-bench oriented-capsule stroke shader (premultiplied SrcOver into `RGBA8`).
-    OpticsStroke,
-    /// Native-resolution analytical nautical contour chart shader.
-    ContourChart(bool),
-    /// Native-resolution magnetic iron filings shader.
-    MagneticFilings(bool),
-    /// Native-resolution glowing magnetic flux ribbons shader.
-    MagneticFlux(bool),
+    /// A custom material shader by id and registration generation, into targets of a format.
+    Material(ShaderId, u64, PingPongFormat),
 }
 
 /// What building one pipeline needs, owned so it can run on the build thread.
 struct PipelineJob {
     device: Arc<wgpu::Device>,
-    sdf_layout: wgpu::PipelineLayout,
     effect_layout: wgpu::PipelineLayout,
     dual_layout: wgpu::PipelineLayout,
     mesh_shader: wgpu::ShaderModule,
@@ -90,30 +76,12 @@ impl PipelineJob {
                 &self.mesh_shader,
                 fp16,
             )),
-            PipelineKey::Material(..) => build_material_pipeline(
+            PipelineKey::Material(_, _, format) => build_material_pipeline(
                 &self.device,
                 &self.dual_layout,
                 self.material_wgsl.as_deref().unwrap_or_default(),
+                texture_format(format),
             ),
-            PipelineKey::WaveStep => build_wave_step_pipeline(&self.device, &self.dual_layout),
-            PipelineKey::WaveDisplay(fp16) => {
-                build_wave_display_pipeline(&self.device, &self.effect_layout, fp16)
-            }
-            PipelineKey::OpticsRibbon => {
-                build_optics_ribbon_pipeline(&self.device, &self.sdf_layout)
-            }
-            PipelineKey::OpticsStroke => {
-                build_optics_stroke_pipeline(&self.device, &self.sdf_layout)
-            }
-            PipelineKey::ContourChart(fp16) => {
-                build_contour_chart_pipeline(&self.device, &self.sdf_layout, fp16)
-            }
-            PipelineKey::MagneticFilings(fp16) => {
-                build_magnetic_filings_pipeline(&self.device, &self.sdf_layout, fp16)
-            }
-            PipelineKey::MagneticFlux(fp16) => {
-                build_magnetic_flux_pipeline(&self.device, &self.sdf_layout, fp16)
-            }
         }
     }
 }
@@ -148,7 +116,8 @@ struct GpuTexture {
     texture: wgpu::Texture,
     view: wgpu::TextureView,
     texture_bind_group: wgpu::BindGroup,
-    sampled_bind_group: wgpu::BindGroup,
+    /// For filtered sampling, which a 32-bit float texture does not have.
+    sampled_bind_group: Option<wgpu::BindGroup>,
     width: u32,
     height: u32,
 }
@@ -265,19 +234,6 @@ struct GpuExternalBinding {
     alpha: SurfaceAlpha,
 }
 
-/// Per-target GPU state for `NodeKind::WaveField`: ping-pong `RGBA32F` state textures
-/// (`r = h_curr, g = h_prev, b = dry`), `RGBA8` wall mask, and pre-built bind groups.
-struct WaveFieldGpuState {
-    sim_size: [u32; 2],
-    _state_textures: [wgpu::Texture; 2],
-    state_views: [wgpu::TextureView; 2],
-    _mask_texture: wgpu::Texture,
-    mask_view: wgpu::TextureView,
-    step_bind_groups: [wgpu::BindGroup; 2],
-    display_bind_groups: [wgpu::BindGroup; 2],
-    read: usize,
-}
-
 pub struct VulkanBackend {
     adapter: Option<wgpu::Adapter>,
     device: Arc<wgpu::Device>,
@@ -310,8 +266,6 @@ pub struct VulkanBackend {
     /// when an output's LUTs change.
     encode_lut_group: Option<([TransferLut; 3], wgpu::BindGroup)>,
 
-    /// Group 0 a uniform block alone: SDF boxes and uniform-driven background passes.
-    sdf_layout: wgpu::PipelineLayout,
     /// Group 0 a uniform block, group 1 one texture read with exact loads:
     /// the layout of every built-in effect pipeline.
     effect_layout: wgpu::PipelineLayout,
@@ -346,12 +300,8 @@ pub struct VulkanBackend {
     /// Registered resource textures on the GPU, by id, with the upload
     /// generation they hold.
     resource_textures: BTreeMap<ResourceId, (u64, GpuTexture)>,
-    /// Persistent RGBA8 ping-pong simulation targets.
+    /// Persistent ping-pong simulation targets, each in its own format.
     ping_pong: PingPongPool<GpuTexture>,
-    /// Persistent `RGBA32F` GPU wave-field simulation targets by render target key.
-    wave_fields: BTreeMap<u64, WaveFieldGpuState>,
-    /// Cached ray-traced optical-bench geometry reused across stationary frames.
-    optics_cache: Mutex<crate::optics::OpticsCache>,
 }
 
 struct CustomPassDraw<'a, 'p> {
@@ -776,7 +726,6 @@ impl VulkanBackend {
             lut_layout,
             identity_lut_group,
             encode_lut_group: None,
-            sdf_layout,
             effect_layout,
             pipelines: PipelineCache::new("pipeline"),
             fallback_texture,
@@ -800,8 +749,6 @@ impl VulkanBackend {
             depth_tick: 0,
             resource_textures: BTreeMap::new(),
             ping_pong: PingPongPool::new(),
-            wave_fields: BTreeMap::new(),
-            optics_cache: Mutex::new(crate::optics::OpticsCache::default()),
         })
     }
 
@@ -939,12 +886,6 @@ impl VulkanBackend {
         self.working_targets.retain(|entry| entry.owner != key);
         self.current_working = None;
         drop(self.ping_pong.forget_target(key));
-        self.wave_fields.remove(&key);
-    }
-
-    /// Drops the persistent wave-field simulation textures for render target `key`.
-    pub fn forget_wave_field(&mut self, key: u64) {
-        self.wave_fields.remove(&key);
     }
 
     /// How many working targets are kept for render targets.
@@ -1246,7 +1187,6 @@ impl VulkanBackend {
             external_surfaces,
             frame,
             &Pass3dFrame::empty(overrides),
-            None,
         )
     }
 
@@ -1266,7 +1206,6 @@ impl VulkanBackend {
         external_surfaces: &BTreeMap<SurfaceId, ExternalSurfaceBuffer>,
         frame: &FrameInputs,
         pass3d_frame: &Pass3dFrame<'_>,
-        wave_plan: Option<&crate::wave_field::WaveUpdatePlan>,
     ) -> anyhow::Result<(Vec<u8>, FramePassTimings)> {
         let [width, height] = viewport;
         #[allow(clippy::disallowed_methods)]
@@ -1290,7 +1229,6 @@ impl VulkanBackend {
             frame,
             &mut encoder,
             pass3d_frame,
-            wave_plan,
         )?;
 
         // The working target holds premultiplied colour; the present pass
@@ -1362,7 +1300,6 @@ impl VulkanBackend {
             target_format,
             encoder,
             &Pass3dFrame::empty(overrides),
-            None,
         )
     }
 
@@ -1386,7 +1323,6 @@ impl VulkanBackend {
         target_format: wgpu::TextureFormat,
         encoder: &mut wgpu::CommandEncoder,
         pass3d_frame: &Pass3dFrame<'_>,
-        wave_plan: Option<&crate::wave_field::WaveUpdatePlan>,
     ) -> anyhow::Result<FramePassTimings> {
         #[allow(clippy::disallowed_methods)]
         let frame_start = Instant::now();
@@ -1404,7 +1340,6 @@ impl VulkanBackend {
             frame,
             encoder,
             pass3d_frame,
-            wave_plan,
         )?;
 
         self.ensure_present_pipeline(target_format);
@@ -1553,7 +1488,6 @@ impl VulkanBackend {
         frame: &FrameInputs,
         encoder: &mut wgpu::CommandEncoder,
         pass3d_frame: &Pass3dFrame<'_>,
-        wave_plan: Option<&crate::wave_field::WaveUpdatePlan>,
     ) -> anyhow::Result<bool> {
         let [width, height] = viewport;
         ensure!(
@@ -1575,7 +1509,14 @@ impl VulkanBackend {
         let linear_flag = if use_fp16 { 1.0 } else { 0.0 };
         self.pipelines.begin_frame(drop);
 
-        let vector_regions = cache_scene_vectors(evaluated, atlas, self.scale_percent);
+        // Nothing this frame places is evicted for what it places later.
+        atlas.begin_frame();
+        let _ = crate::sandbox::text_decor::rasterize_evaluated_background_glyphs(
+            evaluated,
+            atlas,
+            self.scale_percent,
+        );
+        let vector_regions = cache_scene_vectors(evaluated, atlas, self.scale_percent, viewport);
         self.sync_atlas(atlas);
 
         self.ensure_working_target(width, height, working_format);
@@ -1586,6 +1527,7 @@ impl VulkanBackend {
             sdfs,
             ops,
             custom_plans,
+            combined_plans,
             has_mesh,
             needed_resources,
         } = {
@@ -1628,20 +1570,11 @@ impl VulkanBackend {
                 BatchOp::Effect { effect, .. } => {
                     self.ensure_pipeline(PipelineKey::Effect(*effect, use_fp16), None)?;
                 }
-                BatchOp::WaveField { .. } => {
-                    self.ensure_pipeline(PipelineKey::WaveStep, None)?;
-                    self.ensure_pipeline(PipelineKey::WaveDisplay(use_fp16), None)?;
-                }
-                BatchOp::Optics { .. } => {
-                    self.ensure_pipeline(PipelineKey::OpticsRibbon, None)?;
-                    self.ensure_pipeline(PipelineKey::OpticsStroke, None)?;
-                }
-                BatchOp::ContourChart { .. } => {
-                    self.ensure_pipeline(PipelineKey::ContourChart(use_fp16), None)?;
-                }
-                BatchOp::MagneticField { .. } => {
-                    self.ensure_pipeline(PipelineKey::MagneticFilings(use_fp16), None)?;
-                    self.ensure_pipeline(PipelineKey::MagneticFlux(use_fp16), None)?;
+                BatchOp::CombinedDeformEffect { .. } => {
+                    self.ensure_pipeline(
+                        PipelineKey::Effect(BuiltinEffect::Deform, use_fp16),
+                        None,
+                    )?;
                 }
                 _ => {}
             }
@@ -1652,19 +1585,27 @@ impl VulkanBackend {
         }
         self.prune_material_pipelines(pass3d_frame);
         for plan in &custom_plans {
-            let key = PipelineKey::Material(plan.shader.shader_id, plan.shader.generation);
+            let key = material_key(plan);
             if let Err(error) = self.ensure_pipeline(key, Some(plan.shader)) {
                 // The pass is skipped; the rest of the frame still draws.
                 tracing::warn!(error = %error, "custom material pass skipped");
             }
             if let Some(id) = plan.ping_pong {
-                self.ensure_ping_pong(id, plan.target_size);
+                self.ensure_ping_pong(id, plan.target_size, plan.format);
+            }
+        }
+        for plan in &combined_plans {
+            let key = PipelineKey::Material(
+                plan.shader.shader_id,
+                plan.shader.generation,
+                PingPongFormat::Rgba8,
+            );
+            if let Err(error) = self.ensure_pipeline(key, Some(plan.shader)) {
+                tracing::warn!(error = %error, "combined window effect shader skipped");
             }
         }
         self.sync_resource_textures(pass3d_frame.resources, &needed_resources);
         let mut ping_pong = std::mem::take(&mut self.ping_pong);
-        let mut wave_fields = std::mem::take(&mut self.wave_fields);
-        let mut wave_plan_applied = false;
 
         let screen_bg = self.create_uniform_bind_group(&ScreenUniform {
             size: [width as f32, height as f32, 0.0, linear_flag],
@@ -1815,12 +1756,9 @@ impl VulkanBackend {
                             }
                             BatchOp::BackdropBlur(_)
                             | BatchOp::Effect { .. }
+                            | BatchOp::CombinedDeformEffect { .. }
                             | BatchOp::Mesh { .. }
                             | BatchOp::CustomPass { .. }
-                            | BatchOp::WaveField { .. }
-                            | BatchOp::Optics { .. }
-                            | BatchOp::ContourChart { .. }
-                            | BatchOp::MagneticField { .. }
                             | BatchOp::LayerBegin(_)
                             | BatchOp::LayerEnd { .. } => break,
                         }
@@ -1881,7 +1819,6 @@ impl VulkanBackend {
                     self.encode_effect(
                         encoder,
                         target,
-                        working_format,
                         EffectDraw {
                             node,
                             opacity,
@@ -1896,45 +1833,24 @@ impl VulkanBackend {
                     );
                     cursor += 1;
                 }
-                BatchOp::WaveField { node, opacity } => {
+                BatchOp::CombinedDeformEffect {
+                    node,
+                    plan,
+                    opacity,
+                } => {
                     let node = &evaluated.nodes[node];
-                    if let Some(plan) = wave_plan {
-                        self.encode_wave_field(
-                            encoder,
-                            target,
-                            node,
-                            opacity,
-                            viewport,
-                            use_fp16,
-                            plan,
-                            &mut wave_fields,
-                            &mut wave_plan_applied,
-                        );
-                    }
-                    cursor += 1;
-                }
-                BatchOp::Optics { node, opacity } => {
-                    let node = &evaluated.nodes[node];
-                    self.encode_optics(
+                    self.encode_combined_deform_effect(
                         encoder,
                         target,
                         node,
-                        opacity,
+                        &combined_plans[plan],
+                        opacity.clamp(0.0, 1.0),
                         viewport,
-                        linear_flag,
-                        quad_pipeline,
-                        &screen_bg.1,
+                        use_fp16,
+                        clip_to_viewport(node.clip, viewport),
+                        frame,
+                        pass3d_frame,
                     );
-                    cursor += 1;
-                }
-                BatchOp::ContourChart { node, opacity } => {
-                    let node = &evaluated.nodes[node];
-                    self.encode_contour_chart(encoder, target, node, opacity, viewport, use_fp16);
-                    cursor += 1;
-                }
-                BatchOp::MagneticField { node, opacity } => {
-                    let node = &evaluated.nodes[node];
-                    self.encode_magnetic_field(encoder, target, node, opacity, viewport, use_fp16);
                     cursor += 1;
                 }
                 BatchOp::BackdropBlur(blur_op) => {
@@ -1967,7 +1883,7 @@ impl VulkanBackend {
                         );
                         pass.set_pipeline(blur_replace);
                         pass.set_bind_group(0, &horiz_u.1, &[]);
-                        pass.set_bind_group(1, &scratch_src.sampled_bind_group, &[]);
+                        pass.set_bind_group(1, scratch_src.sampled_bind_group.as_ref(), &[]);
                         pass.draw(0..6, 0..1);
                     }
                     let vert_u = self.create_uniform_bind_group(&BlurUniform::vertical(
@@ -1981,7 +1897,7 @@ impl VulkanBackend {
                         let mut pass = begin_pass(encoder, &target.view, wgpu::LoadOp::Load);
                         pass.set_pipeline(blur_blend);
                         pass.set_bind_group(0, &vert_u.1, &[]);
-                        pass.set_bind_group(1, &scratch_h.sampled_bind_group, &[]);
+                        pass.set_bind_group(1, scratch_h.sampled_bind_group.as_ref(), &[]);
                         pass.draw(0..6, 0..1);
                     }
                     cursor += 1;
@@ -1990,425 +1906,13 @@ impl VulkanBackend {
         }
         debug_assert!(layers.is_empty(), "every group layer closes");
         self.ping_pong = ping_pong;
-        self.wave_fields = wave_fields;
 
         Ok(use_fp16)
-    }
-
-    fn create_wave_field_state(&self, sim_size: [u32; 2]) -> WaveFieldGpuState {
-        let [w, h] = sim_size;
-        let make_state_tex = |label: &str| {
-            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: wgpu::Extent3d {
-                    width: w,
-                    height: h,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba32Float,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING
-                    | wgpu::TextureUsages::RENDER_ATTACHMENT,
-                view_formats: &[],
-            });
-            let view = texture.create_view(&Default::default());
-            (texture, view)
-        };
-        let (state0, view0) = make_state_tex("seeddesk wave state 0");
-        let (state1, view1) = make_state_tex("seeddesk wave state 1");
-        let mask_texture = self.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("seeddesk wave wall mask"),
-            size: wgpu::Extent3d {
-                width: w,
-                height: h,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-        });
-        let mask_view = mask_texture.create_view(&Default::default());
-        self.texture_allocations.fetch_add(3, Ordering::Relaxed);
-
-        let make_step_bg = |state_view: &wgpu::TextureView| {
-            self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("seeddesk wave step textures"),
-                layout: &self.dual_texture_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(state_view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::TextureView(&mask_view),
-                    },
-                ],
-            })
-        };
-        let make_display_bg = |state_view: &wgpu::TextureView| {
-            self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("seeddesk wave display texture"),
-                layout: &self.texture_layout,
-                entries: &[wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(state_view),
-                }],
-            })
-        };
-        let step_bind_groups = [make_step_bg(&view0), make_step_bg(&view1)];
-        let display_bind_groups = [make_display_bg(&view0), make_display_bg(&view1)];
-        WaveFieldGpuState {
-            sim_size,
-            _state_textures: [state0, state1],
-            state_views: [view0, view1],
-            _mask_texture: mask_texture,
-            mask_view,
-            step_bind_groups,
-            display_bind_groups,
-            read: 0,
-        }
-    }
-
-    fn rasterize_wave_mask(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        wf: &WaveFieldGpuState,
-        wall_cells: &[[u32; 4]],
-    ) {
-        let [sw, sh] = wf.sim_size;
-        let sim_w = sw as f32;
-        let sim_h = sh as f32;
-        if wall_cells.is_empty() {
-            drop(begin_pass(
-                encoder,
-                &wf.mask_view,
-                wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-            ));
-            return;
-        }
-        let quads: Vec<QuadInstance> = wall_cells
-            .iter()
-            .map(|&[l, t, r, b]| QuadInstance {
-                rect: [l as f32, t as f32, r as f32, b as f32],
-                clip: [0.0, 0.0, sim_w, sim_h],
-                color: [1.0, 1.0, 1.0, 1.0],
-                source: [0.0; 4],
-                options: [0.0, 0.0, 0.0, 0.0],
-            })
-            .collect();
-        let screen_bg = self.create_uniform_bind_group(&ScreenUniform {
-            size: [sim_w, sim_h, 0.0, 0.0],
-        });
-        let vbuf = self.create_vertex_buffer(bytemuck::cast_slice(&quads));
-        let mut pass = begin_pass(
-            encoder,
-            &wf.mask_view,
-            wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-        );
-        pass.set_pipeline(&self.quad_pipeline_rgba8_replace);
-        pass.set_bind_group(0, &screen_bg.1, &[]);
-        pass.set_bind_group(1, &self.fallback_texture.texture_bind_group, &[]);
-        pass.set_vertex_buffer(0, vbuf.slice(..));
-        pass.draw(0..6, 0..quads.len() as u32);
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn encode_wave_field(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        target: &GpuTexture,
-        node: &seeddesk_scene::EvaluatedNode,
-        opacity: f32,
-        viewport: [u32; 2],
-        use_fp16: bool,
-        plan: &crate::wave_field::WaveUpdatePlan,
-        wave_fields: &mut BTreeMap<u64, WaveFieldGpuState>,
-        wave_plan_applied: &mut bool,
-    ) {
-        if node.id != plan.node_id {
-            return;
-        }
-        let (Some(step_pipeline), Some(display_pipeline)) = (
-            self.pipelines.get(&PipelineKey::WaveStep),
-            self.pipelines.get(&PipelineKey::WaveDisplay(use_fp16)),
-        ) else {
-            return;
-        };
-        let Some(active) = crate::wave_field::active_from_node(node, viewport, opacity) else {
-            return;
-        };
-
-        let needs_alloc = wave_fields
-            .get(&self.render_target_key)
-            .is_none_or(|wf| wf.sim_size != plan.sim_size);
-        if needs_alloc {
-            wave_fields.insert(
-                self.render_target_key,
-                self.create_wave_field_state(plan.sim_size),
-            );
-        }
-        let wf = wave_fields
-            .get_mut(&self.render_target_key)
-            .expect("wave field state allocated");
-
-        if !*wave_plan_applied {
-            *wave_plan_applied = true;
-            if needs_alloc || plan.init {
-                self.rasterize_wave_mask(encoder, wf, &plan.wall_cells);
-                let init_u = self.create_uniform_bind_group(&crate::wave_field::step_uniform(
-                    plan.sim_size,
-                    plan.hz,
-                    &active,
-                    crate::wave_field::STEP_MODE_INIT,
-                ));
-                let mut pass = begin_pass(
-                    encoder,
-                    &wf.state_views[0],
-                    wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                );
-                pass.set_pipeline(step_pipeline);
-                pass.set_bind_group(0, &init_u.1, &[]);
-                pass.set_bind_group(1, &wf.step_bind_groups[1], &[]);
-                pass.draw(0..6, 0..1);
-                wf.read = 0;
-            } else {
-                if plan.reset_before_walls {
-                    let write = 1 - wf.read;
-                    let clear_u = self.create_uniform_bind_group(&crate::wave_field::step_uniform(
-                        plan.sim_size,
-                        plan.hz,
-                        &active,
-                        crate::wave_field::STEP_MODE_CLEAR_WAVES,
-                    ));
-                    let mut pass = begin_pass(
-                        encoder,
-                        &wf.state_views[write],
-                        wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                    );
-                    pass.set_pipeline(step_pipeline);
-                    pass.set_bind_group(0, &clear_u.1, &[]);
-                    pass.set_bind_group(1, &wf.step_bind_groups[wf.read], &[]);
-                    pass.draw(0..6, 0..1);
-                    wf.read = write;
-                } else if plan.steps_before_walls > 0 {
-                    let adv_u = self.create_uniform_bind_group(&crate::wave_field::step_uniform(
-                        plan.sim_size,
-                        plan.hz,
-                        &active,
-                        crate::wave_field::STEP_MODE_ADVANCE,
-                    ));
-                    for _ in 0..plan.steps_before_walls {
-                        let write = 1 - wf.read;
-                        let mut pass = begin_pass(
-                            encoder,
-                            &wf.state_views[write],
-                            wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                        );
-                        pass.set_pipeline(step_pipeline);
-                        pass.set_bind_group(0, &adv_u.1, &[]);
-                        pass.set_bind_group(1, &wf.step_bind_groups[wf.read], &[]);
-                        pass.draw(0..6, 0..1);
-                        wf.read = write;
-                    }
-                }
-                if plan.displace {
-                    self.rasterize_wave_mask(encoder, wf, &plan.wall_cells);
-                    let write = 1 - wf.read;
-                    let disp_u = self.create_uniform_bind_group(&crate::wave_field::step_uniform(
-                        plan.sim_size,
-                        plan.hz,
-                        &active,
-                        crate::wave_field::STEP_MODE_DISPLACE,
-                    ));
-                    let mut pass = begin_pass(
-                        encoder,
-                        &wf.state_views[write],
-                        wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                    );
-                    pass.set_pipeline(step_pipeline);
-                    pass.set_bind_group(0, &disp_u.1, &[]);
-                    pass.set_bind_group(1, &wf.step_bind_groups[wf.read], &[]);
-                    pass.draw(0..6, 0..1);
-                    wf.read = write;
-                }
-            }
-        }
-
-        let disp_u = self.create_uniform_bind_group(&crate::wave_field::display_uniform(
-            viewport,
-            use_fp16,
-            &active,
-            plan.sim_size,
-            plan.fraction,
-        ));
-        let mut pass = begin_pass(encoder, &target.view, wgpu::LoadOp::Load);
-        pass.set_pipeline(display_pipeline);
-        pass.set_bind_group(0, &disp_u.1, &[]);
-        pass.set_bind_group(1, &wf.display_bind_groups[wf.read], &[]);
-        pass.draw(0..6, 0..1);
-    }
-
-    fn encode_contour_chart(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        target: &GpuTexture,
-        node: &seeddesk_scene::EvaluatedNode,
-        opacity: f32,
-        viewport: [u32; 2],
-        use_fp16: bool,
-    ) {
-        let Some(pipeline) = self.pipelines.get(&PipelineKey::ContourChart(use_fp16)) else {
-            return;
-        };
-        let Some(active) = crate::contour_chart::active_from_node(node, viewport, opacity) else {
-            return;
-        };
-        let uniform = self.create_uniform_bind_group(&crate::contour_chart::chart_uniform(
-            viewport, use_fp16, &active,
-        ));
-        let mut pass = begin_pass(encoder, &target.view, wgpu::LoadOp::Load);
-        pass.set_pipeline(pipeline);
-        pass.set_bind_group(0, &uniform.1, &[]);
-        pass.draw(0..6, 0..1);
-    }
-
-    fn encode_magnetic_field(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        target: &GpuTexture,
-        node: &seeddesk_scene::EvaluatedNode,
-        opacity: f32,
-        viewport: [u32; 2],
-        use_fp16: bool,
-    ) {
-        let Some(filings_pipeline) = self.pipelines.get(&PipelineKey::MagneticFilings(use_fp16))
-        else {
-            return;
-        };
-        let Some(active) = crate::magnetic_field::active_from_node(node, viewport, opacity) else {
-            return;
-        };
-        let filings_u = self.create_uniform_bind_group(&crate::magnetic_field::filings_uniform(
-            viewport, use_fp16, &active,
-        ));
-        {
-            let mut pass = begin_pass(encoder, &target.view, wgpu::LoadOp::Load);
-            pass.set_pipeline(filings_pipeline);
-            pass.set_bind_group(0, &filings_u.1, &[]);
-            pass.draw(0..6, 0..1);
-        }
-
-        let Some(flux_pipeline) = self.pipelines.get(&PipelineKey::MagneticFlux(use_fp16)) else {
-            return;
-        };
-        let vertices = crate::magnetic_field::build_flux_ribbons(&active);
-        if vertices.is_empty() {
-            return;
-        }
-        let flux_u = self.create_uniform_bind_group(&crate::magnetic_field::flux_uniform(
-            viewport, use_fp16, &active,
-        ));
-        let vbuf = self.create_vertex_buffer(bytemuck::cast_slice(&vertices));
-        let mut pass = begin_pass(encoder, &target.view, wgpu::LoadOp::Load);
-        pass.set_pipeline(flux_pipeline);
-        pass.set_bind_group(0, &flux_u.1, &[]);
-        pass.set_vertex_buffer(0, vbuf.slice(..));
-        pass.draw(0..vertices.len() as u32, 0..1);
     }
 
     pub fn effect_pipeline_count(&self) -> usize {
         self.pipelines
             .count_matching(|k| matches!(k, PipelineKey::Effect(..)))
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn encode_optics(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        working: &GpuTexture,
-        node: &seeddesk_scene::EvaluatedNode,
-        opacity: f32,
-        viewport: [u32; 2],
-        linear_flag: f32,
-        quad_pipeline: &wgpu::RenderPipeline,
-        screen_group: &wgpu::BindGroup,
-    ) {
-        let (Some(ribbon_pipeline), Some(stroke_pipeline)) = (
-            self.pipelines.get(&PipelineKey::OpticsRibbon),
-            self.pipelines.get(&PipelineKey::OpticsStroke),
-        ) else {
-            return;
-        };
-        let Some(active) = crate::optics::active_from_node(node, viewport, opacity) else {
-            return;
-        };
-        let geom = self
-            .optics_cache
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get_or_build(&active);
-        if geom.is_empty() {
-            return;
-        }
-        let [width, height] = viewport;
-        let scratch = self.scratch_texture(
-            width,
-            height,
-            wgpu::TextureFormat::Rgba8Unorm,
-            "seeddesk optics beams",
-        );
-        let uniform = crate::optics::optics_uniform(viewport, &active);
-        let uniform_bg = self.create_uniform_bind_group(&uniform);
-        let ribbon_vbuf = (!geom.ribbons.is_empty())
-            .then(|| self.create_vertex_buffer(bytemuck::cast_slice(&geom.ribbons)));
-        let stroke_vbuf = (!geom.strokes.is_empty())
-            .then(|| self.create_vertex_buffer(bytemuck::cast_slice(&geom.strokes)));
-        {
-            let mut pass = begin_pass(
-                encoder,
-                &scratch.view,
-                wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-            );
-            pass.set_bind_group(0, &uniform_bg.1, &[]);
-            for &batch in &geom.batches {
-                match batch {
-                    crate::optics::OpticsDrawBatch::Ribbons { first, end } => {
-                        if let Some(vbuf) = ribbon_vbuf.as_ref() {
-                            pass.set_pipeline(ribbon_pipeline);
-                            pass.set_vertex_buffer(0, vbuf.slice(..));
-                            pass.draw(first..end, 0..1);
-                        }
-                    }
-                    crate::optics::OpticsDrawBatch::Strokes { first, end } => {
-                        if let Some(vbuf) = stroke_vbuf.as_ref() {
-                            pass.set_pipeline(stroke_pipeline);
-                            pass.set_vertex_buffer(0, vbuf.slice(..));
-                            pass.draw(0..6, first..end);
-                        }
-                    }
-                }
-            }
-        }
-        let quad = QuadInstance {
-            rect: [0.0, 0.0, width as f32, height as f32],
-            clip: active.clip,
-            color: [1.0, 1.0, 1.0, active.opacity],
-            source: [0.0, 0.0, width as f32, height as f32],
-            options: [1.0, 0.0, linear_flag, 1.0],
-        };
-        let quad_vbuf = self.create_vertex_buffer(bytemuck::bytes_of(&quad));
-        let mut pass = begin_pass(encoder, &working.view, wgpu::LoadOp::Load);
-        pass.set_pipeline(quad_pipeline);
-        pass.set_bind_group(0, screen_group, &[]);
-        pass.set_bind_group(1, &scratch.texture_bind_group, &[]);
-        pass.set_vertex_buffer(0, quad_vbuf.slice(..));
-        pass.draw(0..6, 0..1);
     }
 
     /// Builds pipelines away from the drawing thread from now on, as
@@ -2433,18 +1937,11 @@ impl VulkanBackend {
         } else {
             &[false]
         };
-        self.request_pipeline(PipelineKey::WaveStep, None);
-        self.request_pipeline(PipelineKey::OpticsRibbon, None);
-        self.request_pipeline(PipelineKey::OpticsStroke, None);
         for &fp16 in formats {
             for effect in BuiltinEffect::ALL {
                 self.request_pipeline(PipelineKey::Effect(effect, fp16), None);
             }
             self.request_pipeline(PipelineKey::Mesh(fp16), None);
-            self.request_pipeline(PipelineKey::WaveDisplay(fp16), None);
-            self.request_pipeline(PipelineKey::ContourChart(fp16), None);
-            self.request_pipeline(PipelineKey::MagneticFilings(fp16), None);
-            self.request_pipeline(PipelineKey::MagneticFlux(fp16), None);
         }
     }
 
@@ -2453,7 +1950,7 @@ impl VulkanBackend {
     pub fn prepare_material_pipeline(&mut self, shader: &RegisteredMaterialShader) {
         if self.pipelines.is_background() {
             self.request_pipeline(
-                PipelineKey::Material(shader.shader_id, shader.generation),
+                PipelineKey::Material(shader.shader_id, shader.generation, PingPongFormat::Rgba8),
                 Some(shader),
             );
         }
@@ -2484,9 +1981,32 @@ impl VulkanBackend {
     ) -> PipelineReadiness {
         let use_fp16 = color_mode == ColorSpaceMode::LinearFp16 && self.fp16_supported;
         let key = PipelineKey::Effect(effect, use_fp16);
-        let (device, sdf_layout, effect_layout, dual_layout, mesh_shader) = (
+        let (device, effect_layout, dual_layout, mesh_shader) = (
             &self.device,
-            &self.sdf_layout,
+            &self.effect_layout,
+            &self.dual_layout,
+            &self.mesh_shader,
+        );
+        self.pipelines.readiness(
+            key,
+            || {
+                let job = make_pipeline_job(device, effect_layout, dual_layout, mesh_shader, None);
+                move |()| job.build(key).map_err(|e| format!("{e:#}"))
+            },
+            drop,
+        )
+    }
+
+    /// Whether a frame can draw custom material `shader` in `format` now, requesting its
+    /// pipeline (and a wake once it is built) when it cannot yet.
+    pub(crate) fn material_readiness(
+        &mut self,
+        shader: &RegisteredMaterialShader,
+        format: PingPongFormat,
+    ) -> PipelineReadiness {
+        let key = PipelineKey::Material(shader.shader_id, shader.generation, format);
+        let (device, effect_layout, dual_layout, mesh_shader) = (
+            &self.device,
             &self.effect_layout,
             &self.dual_layout,
             &self.mesh_shader,
@@ -2496,11 +2016,10 @@ impl VulkanBackend {
             || {
                 let job = make_pipeline_job(
                     device,
-                    sdf_layout,
                     effect_layout,
                     dual_layout,
                     mesh_shader,
-                    None,
+                    Some(shader),
                 );
                 move |()| job.build(key).map_err(|e| format!("{e:#}"))
             },
@@ -2519,22 +2038,14 @@ impl VulkanBackend {
     }
 
     fn request_pipeline(&mut self, key: PipelineKey, material: Option<&RegisteredMaterialShader>) {
-        let (device, sdf_layout, effect_layout, dual_layout, mesh_shader) = (
+        let (device, effect_layout, dual_layout, mesh_shader) = (
             &self.device,
-            &self.sdf_layout,
             &self.effect_layout,
             &self.dual_layout,
             &self.mesh_shader,
         );
         self.pipelines.request(key, || {
-            let job = make_pipeline_job(
-                device,
-                sdf_layout,
-                effect_layout,
-                dual_layout,
-                mesh_shader,
-                material,
-            );
+            let job = make_pipeline_job(device, effect_layout, dual_layout, mesh_shader, material);
             move |()| job.build(key).map_err(|e| format!("{e:#}"))
         });
     }
@@ -2546,9 +2057,8 @@ impl VulkanBackend {
         key: PipelineKey,
         material: Option<&RegisteredMaterialShader>,
     ) -> anyhow::Result<()> {
-        let (device, sdf_layout, effect_layout, dual_layout, mesh_shader) = (
+        let (device, effect_layout, dual_layout, mesh_shader) = (
             &self.device,
-            &self.sdf_layout,
             &self.effect_layout,
             &self.dual_layout,
             &self.mesh_shader,
@@ -2556,26 +2066,13 @@ impl VulkanBackend {
         self.pipelines.ensure(
             key,
             || {
-                let job = make_pipeline_job(
-                    device,
-                    sdf_layout,
-                    effect_layout,
-                    dual_layout,
-                    mesh_shader,
-                    material,
-                );
+                let job =
+                    make_pipeline_job(device, effect_layout, dual_layout, mesh_shader, material);
                 move |()| job.build(key).map_err(|e| format!("{e:#}"))
             },
             || {
-                make_pipeline_job(
-                    device,
-                    sdf_layout,
-                    effect_layout,
-                    dual_layout,
-                    mesh_shader,
-                    material,
-                )
-                .build(key)
+                make_pipeline_job(device, effect_layout, dual_layout, mesh_shader, material)
+                    .build(key)
             },
             drop,
         )
@@ -2665,7 +2162,6 @@ impl VulkanBackend {
         &self,
         encoder: &mut wgpu::CommandEncoder,
         working: &GpuTexture,
-        working_format: wgpu::TextureFormat,
         draw: EffectDraw<'_>,
         frame: &FrameInputs,
     ) {
@@ -2678,7 +2174,6 @@ impl VulkanBackend {
         let Some(mut prepared) = prepare_effect(
             draw.node,
             draw.opacity,
-            draw.effect,
             draw.still,
             draw.plain,
             draw.viewport,
@@ -2692,46 +2187,39 @@ impl VulkanBackend {
         ) else {
             return;
         };
-        let [width, height] = draw.viewport;
         let mut surface = None;
         let mut external_gpu_bg: Option<&wgpu::BindGroup> = None;
-        let mut backdrop = None;
         match draw.effect.family() {
-            EffectFamily::Screen => {
-                let copy =
-                    self.scratch_texture(width, height, working_format, "seeddesk effect backdrop");
-                encoder.copy_texture_to_texture(
-                    working.texture.as_image_copy(),
-                    copy.texture.as_image_copy(),
-                    wgpu::Extent3d {
-                        width,
-                        height,
-                        depth_or_array_layers: 1,
-                    },
-                );
-                backdrop = Some(copy);
-            }
-            EffectFamily::Window | EffectFamily::Deform => {
+            EffectFamily::Deform => {
                 let source = prepared.surface;
                 if let Some(gpu_ext) = source.and_then(|id| self.external_gpu_textures.get(&id)) {
                     if gpu_ext.width > 0 && gpu_ext.height > 0 {
-                        prepared.uniforms.source =
-                            [gpu_ext.width as f32, gpu_ext.height as f32, 0.0, 0.0];
-                        if draw.effect.family() == EffectFamily::Window && gpu_ext.y_inverted {
-                            surface = Some(self.flip_external_gpu_texture_y(encoder, gpu_ext));
-                        } else {
-                            external_gpu_bg = Some(&gpu_ext.texture_bind_group);
-                        }
+                        prepared.uniforms.source[0] = gpu_ext.width as f32;
+                        prepared.uniforms.source[1] = gpu_ext.height as f32;
+                        external_gpu_bg = Some(&gpu_ext.texture_bind_group);
                     }
                 } else {
                     surface = self.uploaded_surface(source);
                     if let Some(gpu) = &surface {
-                        prepared.uniforms.source = [gpu.width as f32, gpu.height as f32, 0.0, 0.0];
+                        prepared.uniforms.source[0] = gpu.width as f32;
+                        prepared.uniforms.source[1] = gpu.height as f32;
                     }
                 }
                 prepared.uniforms.flags = [1.0, 0.0, self.surface_alpha(source).shader_flag(), 0.0];
             }
-            EffectFamily::Background | EffectFamily::Particles => {}
+            EffectFamily::Particles => {
+                if let Some((_, gpu)) = prepared
+                    .resource
+                    .and_then(|id| self.resource_textures.get(&id))
+                {
+                    if gpu.width > 0 && gpu.height > 0 {
+                        prepared.uniforms.source[0] = gpu.width as f32;
+                        prepared.uniforms.source[1] = gpu.height as f32;
+                        prepared.uniforms.flags = [1.0, 0.0, 0.0, 0.0];
+                        external_gpu_bg = Some(&gpu.texture_bind_group);
+                    }
+                }
+            }
         }
         let mesh = prepared.mesh.map(|(placed, valid)| {
             let index_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -2749,9 +2237,8 @@ impl VulkanBackend {
             )
         });
         let uniform_group = self.create_uniform_bind_group(&prepared.uniforms);
-        let source_group = backdrop
+        let source_group = surface
             .as_ref()
-            .or(surface.as_ref())
             .map(|gpu| &gpu.texture_bind_group)
             .or(external_gpu_bg)
             .unwrap_or(&self.fallback_texture.texture_bind_group);
@@ -2824,34 +2311,25 @@ impl VulkanBackend {
     fn prune_material_pipelines(&mut self, pass3d_frame: &Pass3dFrame<'_>) {
         self.pipelines.retain(
             |key| match *key {
-                PipelineKey::Material(id, generation) => pass3d_frame
+                PipelineKey::Material(id, generation, _) => pass3d_frame
                     .registry
                     .get(id)
                     .is_some_and(|s| s.generation == generation),
-                PipelineKey::Effect(..)
-                | PipelineKey::Mesh(_)
-                | PipelineKey::WaveStep
-                | PipelineKey::WaveDisplay(_)
-                | PipelineKey::OpticsRibbon
-                | PipelineKey::OpticsStroke
-                | PipelineKey::ContourChart(_)
-                | PipelineKey::MagneticFilings(_)
-                | PipelineKey::MagneticFlux(_) => true,
+                PipelineKey::Effect(..) | PipelineKey::Mesh(_) => true,
             },
             drop,
         );
     }
 
-    /// Allocates simulation `id`'s two RGBA8 targets of `size` when it has
-    /// none of that size (wgpu clears new textures to transparent).
-    fn ensure_ping_pong(&mut self, id: pass3d::PingPongId, size: [u32; 2]) {
-        if self.ping_pong.get_mut(id, size).is_some() {
+    /// Allocates simulation `id`'s two targets of `size` in `format` when it
+    /// has none such (wgpu clears new textures to transparent).
+    fn ensure_ping_pong(&mut self, id: pass3d::PingPongId, size: [u32; 2], format: PingPongFormat) {
+        if self.ping_pong.get_mut(id, size, format).is_some() {
             return;
         }
-        let make =
-            |label| self.make_texture(size[0], size[1], wgpu::TextureFormat::Rgba8Unorm, label);
+        let make = |label| self.make_texture(size[0], size[1], texture_format(format), label);
         let pair = [make("seeddesk ping-pong a"), make("seeddesk ping-pong b")];
-        drop(self.ping_pong.insert(id, size, pair));
+        drop(self.ping_pong.insert(id, size, format, pair));
     }
 
     fn sync_resource_textures(&mut self, store: &ResourceTextureStore, needed: &[ResourceId]) {
@@ -2871,7 +2349,7 @@ impl VulkanBackend {
             let gpu = self.make_texture(
                 texture.width,
                 texture.height,
-                wgpu::TextureFormat::Rgba8Unorm,
+                texture_format(texture.format),
                 "seeddesk resource texture",
             );
             write_texture_2d(
@@ -2880,7 +2358,7 @@ impl VulkanBackend {
                 [0, 0],
                 texture.width,
                 texture.height,
-                4,
+                texture.format.bytes_per_pixel() as u32,
                 &texture.rgba,
             );
             self.resource_textures
@@ -3018,10 +2496,7 @@ impl VulkanBackend {
         pass3d_frame: &Pass3dFrame<'_>,
     ) {
         let plan = draw.plan;
-        let Some(pipeline) = self.pipelines.get(&PipelineKey::Material(
-            plan.shader.shader_id,
-            plan.shader.generation,
-        )) else {
+        let Some(pipeline) = self.pipelines.get(&material_key(plan)) else {
             return;
         };
         let size = plan.target_size;
@@ -3155,8 +2630,7 @@ impl VulkanBackend {
                 [view_of(&sources[0].0), view_of(&sources[1].0)];
             let sizes = [0, 1]
                 .map(|slot| bound[slot].map(|(_, [w, h])| [w as f32, h as f32, sources[slot].1]));
-            let uniforms =
-                plan.uniforms(frame.seconds, iterations, draw.opacity, pass3d_frame, sizes);
+            let uniforms = plan.uniforms(frame, iterations, draw.opacity, pass3d_frame, sizes);
             let uniform_group = self.create_uniform_bind_group(&uniforms);
             let textures = self.dual_texture_group(
                 bound[0].map_or(&self.fallback_texture.view, |(v, _)| v),
@@ -3182,13 +2656,15 @@ impl VulkanBackend {
                 pass.draw(0..6, 0..1);
             }
             if let Some(id) = plan.ping_pong {
-                if let Some(entry) = ping_pong.get_mut(id, size) {
+                if let Some(entry) = ping_pong.get_mut(id, size, plan.format) {
                     entry.swap();
                 }
             }
         }
 
+        // Float state is no picture: a pass showing it reads it, and the step shows nothing.
         let shown = match (plan.ping_pong, &scratch) {
+            (Some(_), _) if plan.format != PingPongFormat::Rgba8 => None,
             (Some(id), _) => ping_pong.peek(id).map(|e| e.read_prev()),
             (None, Some(t)) => Some(t.as_ref()),
             (None, None) => None,
@@ -3227,16 +2703,41 @@ impl VulkanBackend {
         linear: bool,
         opaque: bool,
     ) -> Arc<GpuTexture> {
-        let [width, height] = size;
+        self.straight_encoded_input_region(
+            encoder,
+            source,
+            size,
+            [0.0, 0.0],
+            [1.0, 1.0],
+            size,
+            linear,
+            opaque,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn straight_encoded_input_region(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        source: &wgpu::BindGroup,
+        src_size: [u32; 2],
+        src_origin: [f32; 2],
+        inv_scale: [f32; 2],
+        dst_size: [u32; 2],
+        linear: bool,
+        opaque: bool,
+    ) -> Arc<GpuTexture> {
+        let [dst_w, dst_h] = dst_size;
         let format = wgpu::TextureFormat::Rgba8Unorm;
-        let converted = self.scratch_texture(width, height, format, "seeddesk material input");
+        let converted = self.scratch_texture(dst_w, dst_h, format, "seeddesk material input");
         let pipeline = self
             .present_pipelines
             .get(&format)
             .expect("RGBA8 present pipeline built as the backend starts");
-        let params = self.create_uniform_bind_group(&PresentUniform::straight_encoded_input(
-            size, linear, opaque,
-        ));
+        let params =
+            self.create_uniform_bind_group(&PresentUniform::straight_encoded_input_region(
+                src_size, src_origin, inv_scale, linear, opaque,
+            ));
         {
             let mut pass = begin_pass(
                 encoder,
@@ -3250,6 +2751,232 @@ impl VulkanBackend {
             pass.draw(0..6, 0..1);
         }
         converted
+    }
+
+    /// Evaluates a combined `WindowEffect` into a bounded pooled offscreen RGBA8 texture and
+    /// warps that image through `BuiltinEffect::Deform` onto `working`.
+    #[allow(clippy::too_many_arguments)]
+    fn encode_combined_deform_effect(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        working: &GpuTexture,
+        node: &seeddesk_scene::EvaluatedNode,
+        plan: &CombinedDeformEffectPlan<'_>,
+        opacity: f32,
+        viewport: [u32; 2],
+        use_fp16: bool,
+        clip: [f32; 4],
+        frame: &FrameInputs,
+        pass3d_frame: &Pass3dFrame<'_>,
+    ) {
+        let Some(deform_pipeline) = self
+            .pipelines
+            .get(&PipelineKey::Effect(BuiltinEffect::Deform, use_fp16))
+        else {
+            return;
+        };
+        let mat_key = PipelineKey::Material(
+            plan.shader.shader_id,
+            plan.shader.generation,
+            PingPongFormat::Rgba8,
+        );
+        let Some(mat_pipeline) = self.pipelines.get(&mat_key) else {
+            // Defense-in-depth fallback if the custom shader pipeline was unavailable.
+            if let Some(effect) = node.surface_effect.as_deref() {
+                if let Some(deform_only) =
+                    crate::effects::deform::deform_only_stand_in(&node.kind, effect)
+                {
+                    let mut fallback = node.clone();
+                    if let NodeKind::Mesh3D { material, .. } = &deform_only {
+                        if let Some(surface_id) = crate::effects::deform::surface_of(material) {
+                            fallback.clip = crate::effects::morph_stand_in_clip(
+                                node.clip,
+                                effect.window_bounds,
+                                node.world_transform,
+                                surface_id,
+                                &frame.morph_reach,
+                            );
+                        }
+                    }
+                    fallback.kind = deform_only;
+                    fallback.surface_effect = None;
+                    let fallback_clip = clip_to_viewport(fallback.clip, viewport);
+                    self.encode_effect(
+                        encoder,
+                        working,
+                        EffectDraw {
+                            node: &fallback,
+                            opacity,
+                            effect: BuiltinEffect::Deform,
+                            still: false,
+                            plain: false,
+                            viewport,
+                            use_fp16,
+                            clip: fallback_clip,
+                        },
+                        frame,
+                    );
+                }
+            }
+            return;
+        };
+        let Some(prepared) =
+            prepare_combined_deform_mesh(node, plan, opacity, viewport, use_fp16, clip)
+        else {
+            return;
+        };
+
+        let [pw, ph] = plan.target_size;
+        let effect_target = self.scratch_texture(
+            pw,
+            ph,
+            wgpu::TextureFormat::Rgba8Unorm,
+            "seeddesk combined effect target",
+        );
+
+        let mut temporaries: Vec<Arc<GpuTexture>> = Vec::new();
+        let mut sources: [(InputSource, f32); 2] =
+            [(InputSource::None, 0.0), (InputSource::None, 0.0)];
+        for (slot, input) in plan.inputs.iter().take(2).enumerate() {
+            let source = match *input {
+                MaterialInput::Surface(id) => {
+                    let alpha = self.surface_alpha(Some(id));
+                    if let Some(gpu_ext) = self.external_gpu_textures.get(&id) {
+                        let flipped = gpu_ext
+                            .y_inverted
+                            .then(|| self.flip_external_gpu_texture_y(encoder, gpu_ext));
+                        match alpha {
+                            SurfaceAlpha::Premultiplied => {
+                                let group = flipped
+                                    .as_ref()
+                                    .map_or(&gpu_ext.texture_bind_group, |f| &f.texture_bind_group);
+                                temporaries.push(self.straight_encoded_input(
+                                    encoder,
+                                    group,
+                                    [gpu_ext.width, gpu_ext.height],
+                                    false,
+                                    false,
+                                ));
+                                InputSource::Temporary(temporaries.len() - 1)
+                            }
+                            SurfaceAlpha::Opaque => {
+                                if let Some(flipped) = flipped {
+                                    temporaries.push(flipped);
+                                } else {
+                                    temporaries.push(self.straight_encoded_input(
+                                        encoder,
+                                        &gpu_ext.texture_bind_group,
+                                        [gpu_ext.width, gpu_ext.height],
+                                        false,
+                                        true,
+                                    ));
+                                }
+                                InputSource::Temporary(temporaries.len() - 1)
+                            }
+                            SurfaceAlpha::Straight => {
+                                if let Some(flipped) = flipped {
+                                    temporaries.push(flipped);
+                                    InputSource::Temporary(temporaries.len() - 1)
+                                } else {
+                                    InputSource::ExternalGpu(id)
+                                }
+                            }
+                        }
+                    } else if let Some(gpu) = self.uploaded_surface(Some(id)) {
+                        let gpu = match alpha {
+                            SurfaceAlpha::Straight => gpu,
+                            SurfaceAlpha::Premultiplied => self.straight_encoded_input(
+                                encoder,
+                                &gpu.texture_bind_group,
+                                [gpu.width, gpu.height],
+                                false,
+                                false,
+                            ),
+                            SurfaceAlpha::Opaque => self.straight_encoded_input(
+                                encoder,
+                                &gpu.texture_bind_group,
+                                [gpu.width, gpu.height],
+                                false,
+                                true,
+                            ),
+                        };
+                        temporaries.push(gpu);
+                        InputSource::Temporary(temporaries.len() - 1)
+                    } else {
+                        InputSource::None
+                    }
+                }
+                MaterialInput::Backdrop => {
+                    temporaries.push(self.straight_encoded_input_region(
+                        encoder,
+                        &working.texture_bind_group,
+                        viewport,
+                        plan.target_origin,
+                        plan.backdrop_inv_scale(),
+                        plan.target_size,
+                        use_fp16,
+                        false,
+                    ));
+                    InputSource::Temporary(temporaries.len() - 1)
+                }
+                _ => InputSource::None,
+            };
+            sources[slot] = (source, pass3d::input_kind(*input));
+        }
+
+        let view_of = |source: &InputSource| -> Option<(&wgpu::TextureView, [u32; 2])> {
+            match source {
+                InputSource::ExternalGpu(id) => self
+                    .external_gpu_textures
+                    .get(id)
+                    .map(|b| (b.view.as_ref(), [b.width, b.height])),
+                InputSource::Temporary(i) => {
+                    temporaries.get(*i).map(|t| (&t.view, [t.width, t.height]))
+                }
+                _ => None,
+            }
+        };
+        let bound = [view_of(&sources[0].0), view_of(&sources[1].0)];
+        let sizes =
+            [0, 1].map(|slot| bound[slot].map(|(_, [w, h])| [w as f32, h as f32, sources[slot].1]));
+        let mat_uniforms = plan.uniforms(frame, pass3d_frame, sizes);
+        let mat_uniform_group = self.create_uniform_bind_group(&mat_uniforms);
+        let textures = self.dual_texture_group(
+            bound[0].map_or(&self.fallback_texture.view, |(v, _)| v),
+            bound[1].map_or(&self.fallback_texture.view, |(v, _)| v),
+        );
+        {
+            let mut pass = begin_pass(
+                encoder,
+                &effect_target.view,
+                wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+            );
+            pass.set_pipeline(mat_pipeline);
+            pass.set_bind_group(0, &mat_uniform_group.1, &[]);
+            pass.set_bind_group(1, &textures, &[]);
+            pass.draw(0..6, 0..1);
+        }
+
+        let Some((placed, valid)) = prepared.mesh else {
+            return;
+        };
+        let index_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("seeddesk combined bend indices"),
+            size: (valid.len() as u64 * 4).max(16),
+            usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        self.queue
+            .write_buffer(&index_buffer, 0, bytemuck::cast_slice(&valid));
+        let vertex_buffer = self.create_vertex_buffer(bytemuck::cast_slice(&placed));
+        let deform_uniform_group = self.create_uniform_bind_group(&prepared.uniforms);
+        let mut pass = begin_pass(encoder, &working.view, wgpu::LoadOp::Load);
+        pass.set_pipeline(deform_pipeline);
+        pass.set_bind_group(0, &deform_uniform_group.1, &[]);
+        pass.set_bind_group(1, &effect_target.texture_bind_group, &[]);
+        pass.set_vertex_buffer(0, vertex_buffer.slice(..));
+        pass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+        pass.draw_indexed(0..valid.len() as u32, 0, 0..1);
     }
 
     fn flip_external_gpu_texture_y(
@@ -3457,19 +3184,21 @@ fn create_gpu_texture(
             resource: wgpu::BindingResource::TextureView(&view),
         }],
     });
-    let sampled_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: None,
-        layout: sampled_texture_layout,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(&view),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: wgpu::BindingResource::Sampler(linear_sampler),
-            },
-        ],
+    let sampled_bind_group = (format != wgpu::TextureFormat::Rgba32Float).then(|| {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: sampled_texture_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(linear_sampler),
+                },
+            ],
+        })
     });
     GpuTexture {
         texture,
@@ -3548,10 +3277,6 @@ const SDF_ATTRS: [wgpu::VertexAttribute; 11] = wgpu::vertex_attr_array![
 ];
 const MESH_ATTRS: [wgpu::VertexAttribute; 3] =
     wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2];
-const OPTICS_RIBBON_ATTRS: [wgpu::VertexAttribute; 2] =
-    wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4];
-const OPTICS_STROKE_ATTRS: [wgpu::VertexAttribute; 3] =
-    wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4];
 
 struct RenderPipelineSpec<'a> {
     label: &'a str,
@@ -3606,7 +3331,6 @@ fn vertex_layout<T>(
 
 fn make_pipeline_job(
     device: &Arc<wgpu::Device>,
-    sdf_layout: &wgpu::PipelineLayout,
     effect_layout: &wgpu::PipelineLayout,
     dual_layout: &wgpu::PipelineLayout,
     mesh_shader: &wgpu::ShaderModule,
@@ -3614,7 +3338,6 @@ fn make_pipeline_job(
 ) -> PipelineJob {
     PipelineJob {
         device: Arc::clone(device),
-        sdf_layout: sdf_layout.clone(),
         effect_layout: effect_layout.clone(),
         dual_layout: dual_layout.clone(),
         mesh_shader: mesh_shader.clone(),
@@ -3647,234 +3370,6 @@ fn make_builtin_pipeline(
     )
 }
 
-fn build_wave_step_pipeline(
-    device: &wgpu::Device,
-    dual_layout: &wgpu::PipelineLayout,
-) -> anyhow::Result<wgpu::RenderPipeline> {
-    let compiled = crate::wave_field::compile_wave_step(None)?;
-    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("seeddesk wave step"),
-        source: wgpu::ShaderSource::Wgsl(compiled.normalized_wgsl.into()),
-    });
-    Ok(create_pipeline(
-        device,
-        RenderPipelineSpec {
-            label: "seeddesk wave step pipeline",
-            layout: dual_layout,
-            shader: &module,
-            vertex_entry: crate::wave_field::WAVE_STEP_VERTEX_ENTRY,
-            fragment_entry: crate::wave_field::WAVE_STEP_FRAGMENT_ENTRY,
-            buffers: &[],
-            format: wgpu::TextureFormat::Rgba32Float,
-            blend: None,
-            depth_stencil: None,
-        },
-    ))
-}
-
-fn build_wave_display_pipeline(
-    device: &wgpu::Device,
-    effect_layout: &wgpu::PipelineLayout,
-    fp16: bool,
-) -> anyhow::Result<wgpu::RenderPipeline> {
-    let compiled = crate::wave_field::compile_wave_display(None)?;
-    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("seeddesk wave display"),
-        source: wgpu::ShaderSource::Wgsl(compiled.normalized_wgsl.into()),
-    });
-    let format = if fp16 {
-        wgpu::TextureFormat::Rgba16Float
-    } else {
-        wgpu::TextureFormat::Rgba8Unorm
-    };
-    Ok(create_pipeline(
-        device,
-        RenderPipelineSpec {
-            label: "seeddesk wave display pipeline",
-            layout: effect_layout,
-            shader: &module,
-            vertex_entry: crate::wave_field::WAVE_DISPLAY_VERTEX_ENTRY,
-            fragment_entry: crate::wave_field::WAVE_DISPLAY_FRAGMENT_ENTRY,
-            buffers: &[],
-            format,
-            blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-            depth_stencil: None,
-        },
-    ))
-}
-
-const FLUX_ATTRS: [wgpu::VertexAttribute; 2] = wgpu::vertex_attr_array![
-    0 => Float32x2,
-    1 => Float32x2,
-];
-
-fn build_optics_ribbon_pipeline(
-    device: &wgpu::Device,
-    sdf_layout: &wgpu::PipelineLayout,
-) -> anyhow::Result<wgpu::RenderPipeline> {
-    let compiled = crate::optics::compile_optics_ribbon(None)?;
-    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("seeddesk optics ribbon"),
-        source: wgpu::ShaderSource::Wgsl(compiled.normalized_wgsl.into()),
-    });
-    let buffers = vertex_layout::<crate::optics::OpticsRibbonVertex>(
-        wgpu::VertexStepMode::Vertex,
-        &OPTICS_RIBBON_ATTRS,
-    );
-    let screen_blend = wgpu::BlendState {
-        color: wgpu::BlendComponent {
-            src_factor: wgpu::BlendFactor::One,
-            dst_factor: wgpu::BlendFactor::OneMinusSrc,
-            operation: wgpu::BlendOperation::Add,
-        },
-        alpha: wgpu::BlendComponent {
-            src_factor: wgpu::BlendFactor::One,
-            dst_factor: wgpu::BlendFactor::One,
-            operation: wgpu::BlendOperation::Add,
-        },
-    };
-    Ok(create_pipeline(
-        device,
-        RenderPipelineSpec {
-            label: "seeddesk optics ribbon pipeline",
-            layout: sdf_layout,
-            shader: &module,
-            vertex_entry: crate::optics::OPTICS_RIBBON_VERTEX_ENTRY,
-            fragment_entry: crate::optics::OPTICS_RIBBON_FRAGMENT_ENTRY,
-            buffers: &buffers,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            blend: Some(screen_blend),
-            depth_stencil: None,
-        },
-    ))
-}
-
-fn build_optics_stroke_pipeline(
-    device: &wgpu::Device,
-    sdf_layout: &wgpu::PipelineLayout,
-) -> anyhow::Result<wgpu::RenderPipeline> {
-    let compiled = crate::optics::compile_optics_stroke(None)?;
-    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("seeddesk optics stroke"),
-        source: wgpu::ShaderSource::Wgsl(compiled.normalized_wgsl.into()),
-    });
-    let buffers = vertex_layout::<crate::optics::OpticsStrokeInstance>(
-        wgpu::VertexStepMode::Instance,
-        &OPTICS_STROKE_ATTRS,
-    );
-    Ok(create_pipeline(
-        device,
-        RenderPipelineSpec {
-            label: "seeddesk optics stroke pipeline",
-            layout: sdf_layout,
-            shader: &module,
-            vertex_entry: crate::optics::OPTICS_STROKE_VERTEX_ENTRY,
-            fragment_entry: crate::optics::OPTICS_STROKE_FRAGMENT_ENTRY,
-            buffers: &buffers,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-            depth_stencil: None,
-        },
-    ))
-}
-
-fn build_contour_chart_pipeline(
-    device: &wgpu::Device,
-    sdf_layout: &wgpu::PipelineLayout,
-    fp16: bool,
-) -> anyhow::Result<wgpu::RenderPipeline> {
-    let compiled = crate::contour_chart::compile_contour_chart(None)?;
-    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("seeddesk contour chart"),
-        source: wgpu::ShaderSource::Wgsl(compiled.normalized_wgsl.into()),
-    });
-    let format = if fp16 {
-        wgpu::TextureFormat::Rgba16Float
-    } else {
-        wgpu::TextureFormat::Rgba8Unorm
-    };
-    Ok(create_pipeline(
-        device,
-        RenderPipelineSpec {
-            label: "seeddesk contour chart pipeline",
-            layout: sdf_layout,
-            shader: &module,
-            vertex_entry: crate::contour_chart::CONTOUR_VERTEX_ENTRY,
-            fragment_entry: crate::contour_chart::CONTOUR_FRAGMENT_ENTRY,
-            buffers: &[],
-            format,
-            blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-            depth_stencil: None,
-        },
-    ))
-}
-
-fn build_magnetic_filings_pipeline(
-    device: &wgpu::Device,
-    sdf_layout: &wgpu::PipelineLayout,
-    fp16: bool,
-) -> anyhow::Result<wgpu::RenderPipeline> {
-    let compiled = crate::magnetic_field::compile_magnetic_filings(None)?;
-    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("seeddesk magnetic filings"),
-        source: wgpu::ShaderSource::Wgsl(compiled.normalized_wgsl.into()),
-    });
-    let format = if fp16 {
-        wgpu::TextureFormat::Rgba16Float
-    } else {
-        wgpu::TextureFormat::Rgba8Unorm
-    };
-    Ok(create_pipeline(
-        device,
-        RenderPipelineSpec {
-            label: "seeddesk magnetic filings pipeline",
-            layout: sdf_layout,
-            shader: &module,
-            vertex_entry: crate::magnetic_field::FILINGS_VERTEX_ENTRY,
-            fragment_entry: crate::magnetic_field::FILINGS_FRAGMENT_ENTRY,
-            buffers: &[],
-            format,
-            blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-            depth_stencil: None,
-        },
-    ))
-}
-
-fn build_magnetic_flux_pipeline(
-    device: &wgpu::Device,
-    sdf_layout: &wgpu::PipelineLayout,
-    fp16: bool,
-) -> anyhow::Result<wgpu::RenderPipeline> {
-    let compiled = crate::magnetic_field::compile_magnetic_flux(None)?;
-    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("seeddesk magnetic flux"),
-        source: wgpu::ShaderSource::Wgsl(compiled.normalized_wgsl.into()),
-    });
-    let format = if fp16 {
-        wgpu::TextureFormat::Rgba16Float
-    } else {
-        wgpu::TextureFormat::Rgba8Unorm
-    };
-    let flux_layout = vertex_layout::<crate::magnetic_field::FluxVertex>(
-        wgpu::VertexStepMode::Vertex,
-        &FLUX_ATTRS,
-    );
-    Ok(create_pipeline(
-        device,
-        RenderPipelineSpec {
-            label: "seeddesk magnetic flux pipeline",
-            layout: sdf_layout,
-            shader: &module,
-            vertex_entry: crate::magnetic_field::FLUX_VERTEX_ENTRY,
-            fragment_entry: crate::magnetic_field::FLUX_FRAGMENT_ENTRY,
-            buffers: &flux_layout,
-            format,
-            blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-            depth_stencil: None,
-        },
-    ))
-}
-
 fn build_effect_pipeline(
     device: &wgpu::Device,
     effect_layout: &wgpu::PipelineLayout,
@@ -3893,7 +3388,7 @@ fn build_effect_pipeline(
     };
     // Every pass that composites hands premultiplied colour, whose light
     // may exceed its opacity, as a window effect's glow does.
-    let blend = (!effect.replaces()).then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
+    let blend = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
     let mesh_layout =
         vertex_layout::<seeddesk_scene::Vertex3D>(wgpu::VertexStepMode::Vertex, &MESH_ATTRS);
     let buffers: &[Option<wgpu::VertexBufferLayout<'_>>] = if effect == BuiltinEffect::Deform {
@@ -3961,10 +3456,25 @@ fn build_mesh_pipeline(
 /// Builds a custom material shader pipeline targeting RGBA8 with no blending; shaders are
 /// pre-validated at
 /// registration, so a device refusal returns an error and causes only that pass to be skipped.
+/// The pipeline `plan` is drawn with.
+fn material_key(plan: &CustomPassPlan<'_>) -> PipelineKey {
+    PipelineKey::Material(plan.shader.shader_id, plan.shader.generation, plan.format)
+}
+
+/// The GPU texture format holding `format`.
+fn texture_format(format: PingPongFormat) -> wgpu::TextureFormat {
+    match format {
+        PingPongFormat::Rgba8 => wgpu::TextureFormat::Rgba8Unorm,
+        PingPongFormat::Rgba16f => wgpu::TextureFormat::Rgba16Float,
+        PingPongFormat::Rgba32f => wgpu::TextureFormat::Rgba32Float,
+    }
+}
+
 fn build_material_pipeline(
     device: &wgpu::Device,
     dual_layout: &wgpu::PipelineLayout,
     wgsl: &str,
+    format: wgpu::TextureFormat,
 ) -> anyhow::Result<wgpu::RenderPipeline> {
     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -3980,7 +3490,7 @@ fn build_material_pipeline(
             vertex_entry: MATERIAL_PASS_VERTEX_ENTRY,
             fragment_entry: MATERIAL_PASS_FRAGMENT_ENTRY,
             buffers: &[],
-            format: wgpu::TextureFormat::Rgba8Unorm,
+            format,
             blend: None,
             depth_stencil: None,
         },
@@ -4037,7 +3547,6 @@ fn create_encode_lut_group(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::effects::BuiltinEffect;
     use crate::test_support::{
         assert_pixel_close, create_wgpu_target, external_surface_node, material_pass_node,
         open_shared_software_vulkan, px as px_at, quadrant_rgba,
@@ -4169,7 +3678,7 @@ mod tests {
     }
 
     #[test]
-    fn external_gpu_texture_sampling_supports_y_inverted_and_window_effects() {
+    fn external_gpu_texture_sampling_supports_y_inverted_surfaces() {
         let (device, queue) = open_shared_software_vulkan("seeddesk tier2 shared test device");
 
         let mut backend =
@@ -4263,42 +3772,14 @@ mod tests {
         assert_eq!(px_at(&inv_px, 16, 3, 12), [255, 0, 0, 255]);
         assert_eq!(px_at(&inv_px, 16, 12, 12), [0, 255, 0, 255]);
 
-        // Window effect MaterialPass reading the Y-inverted GPU surface directly (progress = 1.0 -> full window).
-        let fx_tree = single_node_scene(
-            903,
-            material_pass_node(
-                1,
-                RectF::new(0.0, 0.0, 16.0, 16.0),
-                BuiltinEffect::Wipe.shader_id(),
-                vec![MaterialInput::Surface(SurfaceId(77))],
-                0,
-            )
-            .kind,
-        );
-        let fx_eval = fx_tree.evaluate(&FrameEvalContext::default());
-        let fx_px = encode_target_and_read(
-            &mut backend,
-            &device,
-            &queue,
-            &fx_eval,
-            [16, 16],
-            wgpu::TextureFormat::Rgba8Unorm,
-            &mut atlas,
-            &cpu_surfaces,
-            &frame_inputs,
-            "ext-window-fx",
-        );
-        assert_eq!(px_at(&fx_px, 16, 3, 3), [0, 0, 255, 255]);
-        assert_eq!(px_at(&fx_px, 16, 12, 12), [0, 255, 0, 255]);
-
         assert!(backend.unregister_external_gpu_texture(SurfaceId(77)));
         assert_eq!(backend.external_gpu_texture_count(), 0);
         assert!(!backend.unregister_external_gpu_texture(SurfaceId(77)));
     }
 
     /// `SurfaceAlpha::Opaque` GPU textures (e.g. XR24/XB24/XB4H DMA-BUFs) must render opaque
-    /// regardless of 4th-channel 0 or NaN across composite, Y-flip, effects, deform, and material
-    /// passes (sRGB & FP16).
+    /// regardless of 4th-channel 0 or NaN across composite, Y-flip, deform, and material passes
+    /// (sRGB & FP16), as does a straight one whose own alpha is full.
     #[test]
     fn opaque_external_gpu_texture_draws_opaque_across_every_pass() {
         use seeddesk_appearance::appearance::window_deform::Lattice;
@@ -4343,6 +3824,8 @@ mod tests {
         // with zero padding byte in every pixel.
         let mut xr24_bytes = Vec::with_capacity(8 * 8 * 4);
         let mut xb24_bytes = Vec::with_capacity(8 * 8 * 4);
+        // A client's own full opacity, which a pass reads without converting it.
+        let mut ab24_bytes = Vec::with_capacity(8 * 8 * 4);
         for y in 0..8 {
             let (r, g, b) = if y < 4 {
                 (200u8, 40, 20)
@@ -4352,6 +3835,7 @@ mod tests {
             for _ in 0..8 {
                 xr24_bytes.extend_from_slice(&[b, g, r, 0]);
                 xb24_bytes.extend_from_slice(&[r, g, b, 0]);
+                ab24_bytes.extend_from_slice(&[r, g, b, 255]);
             }
         }
         // `XB4H` (`Rgba16Float`): 0.75 = 0x3A00, 0.25 = 0x3400, 0.5 = 0x3800,
@@ -4373,21 +3857,31 @@ mod tests {
         let cases = [
             (
                 "XR24",
+                SurfaceAlpha::Opaque,
                 upload(wgpu::TextureFormat::Bgra8Unorm, 4, &xr24_bytes),
                 [200u8, 40, 20, 255],
                 [20u8, 200, 40, 255],
             ),
             (
                 "XB24",
+                SurfaceAlpha::Opaque,
                 upload(wgpu::TextureFormat::Rgba8Unorm, 4, &xb24_bytes),
                 [200u8, 40, 20, 255],
                 [20u8, 200, 40, 255],
             ),
             (
                 "XB4H",
+                SurfaceAlpha::Opaque,
                 upload(wgpu::TextureFormat::Rgba16Float, 8, &xb4h_bytes),
                 [191u8, 64, 128, 255],
                 [64u8, 191, 128, 255],
+            ),
+            (
+                "AB24",
+                SurfaceAlpha::Straight,
+                upload(wgpu::TextureFormat::Rgba8Unorm, 4, &ab24_bytes),
+                [200u8, 40, 20, 255],
+                [20u8, 200, 40, 255],
             ),
         ];
 
@@ -4401,17 +3895,6 @@ mod tests {
         let half_opacity_tree = single_node_scene(
             911,
             external_surface_node(1, surface_id, rect8, rect8, 0.5).kind,
-        );
-        let wipe_tree = single_node_scene(
-            912,
-            material_pass_node(
-                1,
-                rect8,
-                BuiltinEffect::Wipe.shader_id(),
-                vec![MaterialInput::Surface(surface_id)],
-                0,
-            )
-            .kind,
         );
         let deform_tree = single_node_scene(
             913,
@@ -4429,7 +3912,7 @@ mod tests {
             .kind,
         );
 
-        for (name, (tex, view), top_want, bot_want) in cases {
+        for (name, alpha, (tex, view), top_want, bot_want) in cases {
             for y_inverted in [false, true] {
                 let (want_top, want_bot) = if y_inverted {
                     (bot_want, top_want)
@@ -4443,7 +3926,7 @@ mod tests {
                     8,
                     8,
                     y_inverted,
-                    SurfaceAlpha::Opaque,
+                    alpha,
                 );
                 for color_mode in [ColorSpaceMode::EncodedSrgb, ColorSpaceMode::LinearFp16] {
                     renderer.set_color_mode(color_mode);
@@ -4483,20 +3966,6 @@ mod tests {
                             &format!("{tag} half-opacity composite"),
                         );
                     }
-
-                    let wipe = renderer.render_scene(&wipe_tree, &ctx, [8, 8]).unwrap();
-                    assert_pixel_close(
-                        px_at(&wipe.pixels, 8, 2, 1),
-                        want_top,
-                        2,
-                        &format!("{tag} wipe top"),
-                    );
-                    assert_pixel_close(
-                        px_at(&wipe.pixels, 8, 2, 6),
-                        want_bot,
-                        2,
-                        &format!("{tag} wipe bot"),
-                    );
 
                     let deform = renderer.render_scene(&deform_tree, &ctx, [8, 8]).unwrap();
                     assert_pixel_close(

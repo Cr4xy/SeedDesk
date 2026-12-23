@@ -2,14 +2,17 @@ use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::hash::{Hash, Hasher};
-use std::io::{Read, Write};
+use std::io::Read;
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 
-use super::cancelled;
+use super::{cancelled, say, say_at};
+use crate::explorer_locale::Presented;
+use crate::file_bytes::Bytes;
 use crate::filesystem_scope::MountTable;
+use crate::transfer::{Report, Step};
 use rustix::fs::{
     open, openat, openat2, AtFlags, Mode, OFlags, ResolveFlags, StatxFlags, Timestamps,
 };
@@ -109,20 +112,16 @@ impl Directory {
     pub fn path(&self) -> PathBuf {
         anchor(&self.file)
     }
-    pub fn open(path: &Path, table: &MountTable) -> Result<Self, String> {
-        Self::open_optional(path, table)?.ok_or_else(|| {
-            format!(
-                "Could not open {}: the directory is missing.",
-                path.display()
-            )
-        })
+    pub fn open(path: &Path, table: &MountTable) -> Result<Self, Presented> {
+        Self::open_optional(path, table)?
+            .ok_or_else(|| say_at("cross_volume.directory_missing", path))
     }
     /// Missing is decided from the no-follow kernel observation, before an
     /// error becomes display text. Refused storage is never probed again.
-    pub fn open_optional(path: &Path, table: &MountTable) -> Result<Option<Self>, String> {
+    pub fn open_optional(path: &Path, table: &MountTable) -> Result<Option<Self>, Presented> {
         Self::resolve(path, table, false)
     }
-    fn resolve(path: &Path, table: &MountTable, create: bool) -> Result<Option<Self>, String> {
+    fn resolve(path: &Path, table: &MountTable, create: bool) -> Result<Option<Self>, Presented> {
         let logical = lexical(path)?;
         let mut point = PathBuf::from("/");
         local(table, &point)?;
@@ -138,23 +137,40 @@ impl Directory {
         check_fd_mount(table, &point, &file, None)?;
         for component in logical.components().skip(1) {
             let Component::Normal(name) = component else {
-                return Err("Choose an ordinary absolute directory without '..'.".into());
+                return Err(say("cross_volume.ordinary_path"));
             };
             point.push(name);
             local(table, &point)?;
-            file = match openat2(&file, name, OFlags::PATH|OFlags::DIRECTORY|OFlags::NOFOLLOW|OFlags::CLOEXEC, Mode::empty(), ResolveFlags::BENEATH|ResolveFlags::NO_SYMLINKS|ResolveFlags::NO_MAGICLINKS) {
+            file = match openat2(
+                &file,
+                name,
+                OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::empty(),
+                ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
+            ) {
                 Ok(next) => next.into(),
                 Err(rustix::io::Errno::NOENT) if create => {
                     // Mutation addresses only the admitted held parent.
                     check_fd_mount(table, point.parent().expect("parent"), &file, None)?;
                     rustix::fs::mkdirat(&file, name, Mode::from_raw_mode(0o700)).map_err(err)?;
-                    let next: File = openat2(&file, name, OFlags::PATH|OFlags::DIRECTORY|OFlags::NOFOLLOW|OFlags::CLOEXEC, Mode::empty(), safe_resolve()).map_err(err)?.into();
+                    let next: File = openat2(
+                        &file,
+                        name,
+                        OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                        Mode::empty(),
+                        safe_resolve(),
+                    )
+                    .map_err(err)?
+                    .into();
                     check_fd_mount(table, &point, &next, None)?;
                     directory_reader(&file)?.sync_all().map_err(err)?;
                     next
                 }
                 Err(rustix::io::Errno::NOENT) => return Ok(None),
-                Err(e) => return Err(format!("Could not safely open {}: {e}. Symlinked directories need an explicit Copy instead.", point.display())),
+                Err(e) => {
+                    return Err(say_at("cross_volume.linked_directory", &point)
+                        .with_raw_prefix(e.to_string()))
+                }
             };
             check_fd_mount(table, &point, &file, None)?;
         }
@@ -179,20 +195,18 @@ pub(super) struct Source {
     _held: File,
 }
 impl Source {
-    pub fn open(path: &Path, table: &MountTable) -> Result<Self, String> {
+    pub fn open(path: &Path, table: &MountTable) -> Result<Self, Presented> {
         let logical = lexical(path)?;
         let name = logical
             .file_name()
-            .ok_or("The filesystem root cannot be moved.")?
+            .ok_or_else(|| say("cross_volume.root"))?
             .to_owned();
-        let parent = Directory::open(logical.parent().ok_or("No original parent.")?, table)?;
+        let parent = Directory::open(logical.parent().ok_or_else(lost)?, table)?;
         if table
             .mount_for(&logical)
             .is_some_and(|m| m.point == logical)
         {
-            return Err(
-                "A mounted volume itself cannot be moved. Copy selected files instead.".into(),
-            );
+            return Err(say("cross_volume.volume_itself"));
         }
         local(table, &logical)?;
         let held: File = openat2(
@@ -227,10 +241,18 @@ pub(super) fn anchor(file: &File) -> PathBuf {
     // inode through it
     PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()))
 }
-fn err(e: impl std::fmt::Display) -> String {
-    e.to_string()
+/// A name or folder this module itself was working with is gone: nothing a person could choose
+/// differently.
+fn lost() -> Presented {
+    say("cross_volume.lost_place")
 }
-pub(super) fn lexical(path: &Path) -> Result<PathBuf, String> {
+fn changed() -> Presented {
+    say("cross_volume.source_changed")
+}
+fn err(e: impl std::fmt::Display) -> Presented {
+    e.to_string().into()
+}
+pub(super) fn lexical(path: &Path) -> Result<PathBuf, Presented> {
     let absolute = if path.is_absolute() {
         path.to_owned()
     } else {
@@ -240,16 +262,16 @@ pub(super) fn lexical(path: &Path) -> Result<PathBuf, String> {
         .components()
         .any(|c| matches!(c, Component::ParentDir))
     {
-        return Err("Choose a path without '..' before moving between filesystems.".into());
+        return Err(say("cross_volume.ordinary_path"));
     }
     Ok(absolute.components().collect())
 }
-fn local(table: &MountTable, path: &Path) -> Result<u64, String> {
+fn local(table: &MountTable, path: &Path) -> Result<u64, Presented> {
     let mount = table
         .mount_for(path)
-        .ok_or("Could not identify this filesystem; the original was kept.")?;
+        .ok_or_else(|| say("Could not identify this filesystem."))?;
     if !mount.local_files() {
-        return Err(format!("{} is not supported local storage. Use Copy and decide separately how to remove the original.",path.display()));
+        return Err(say_at("cross_volume.unsupported_storage", path));
     }
     Ok(mount.id)
 }
@@ -259,7 +281,7 @@ fn safe_resolve() -> ResolveFlags {
         | ResolveFlags::NO_SYMLINKS
         | ResolveFlags::NO_MAGICLINKS
 }
-fn directory_reader(file: &File) -> Result<File, String> {
+fn directory_reader(file: &File) -> Result<File, Presented> {
     openat2(
         file,
         ".",
@@ -275,16 +297,13 @@ pub(super) fn admit_mount(
     logical: &Path,
     observed: Option<u64>,
     root: Option<u64>,
-) -> Result<u64, String> {
+) -> Result<u64, Presented> {
     let expected = local(table, logical)?;
     if root.is_some_and(|id| id != expected) {
-        return Err(format!("{} contains another mounted filesystem. Copy its files separately; the original was kept.",logical.display()));
+        return Err(say_at("cross_volume.nested_mount", logical));
     }
     if observed != Some(expected) {
-        return Err(format!(
-            "The mounted storage at {} changed or could not be confirmed. The original was kept.",
-            logical.display()
-        ));
+        return Err(say_at("cross_volume.mount_changed", logical));
     }
     Ok(expected)
 }
@@ -293,7 +312,7 @@ fn check_fd_mount(
     logical: &Path,
     file: &File,
     root: Option<u64>,
-) -> Result<u64, String> {
+) -> Result<u64, Presented> {
     let actual =
         rustix::fs::statx(file, "", AtFlags::EMPTY_PATH, StatxFlags::MNT_ID).map_err(err)?;
     admit_mount(
@@ -303,27 +322,27 @@ fn check_fd_mount(
         root,
     )
 }
-pub(super) fn check_directory(directory: &Directory) -> Result<(), String> {
+pub(super) fn check_directory(directory: &Directory) -> Result<(), Presented> {
     let table = MountTable::read()?;
     let current = Directory::open(&directory.logical, &table)?;
     if current.stamp.object() != directory.stamp.object() || current.mount != directory.mount {
-        return Err("The destination directory changed. The original was kept.".into());
+        return Err(say("cross_volume.destination_changed"));
     }
     Ok(())
 }
-pub(super) fn check_alias(source: &Source, into: &Directory) -> Result<(), String> {
+pub(super) fn check_alias(source: &Source, into: &Directory) -> Result<(), Presented> {
     if !source.stamp.directory() {
         return Ok(());
     }
     if into.logical.starts_with(&source.logical) {
-        return Err("A directory cannot be moved into itself.".into());
+        return Err(say("A directory cannot be moved into itself."));
     }
     // Check held ancestor identities too: bind aliases need not share text.
     let mut current: File = into.file.try_clone().map_err(err)?;
     loop {
         let identity = Stamp::of(&current.metadata().map_err(err)?).object();
         if identity == source.stamp.object() {
-            return Err("The destination is inside the source through a mounted alias.".into());
+            return Err(say("cross_volume.alias"));
         }
         let parent: File = openat(
             &current,
@@ -340,13 +359,13 @@ pub(super) fn check_alias(source: &Source, into: &Directory) -> Result<(), Strin
     }
     Ok(())
 }
-pub(super) fn check_trash_storage(source: &Source, table: &MountTable) -> Result<(), String> {
+pub(super) fn check_trash_storage(source: &Source, table: &MountTable) -> Result<(), Presented> {
     let data = crate::homes::Home::Data
         .of_session()
-        .ok_or("The session has no Trash storage.")?;
+        .ok_or_else(|| say("cross_volume.no_trash"))?;
     let volume = &table
         .mount_for(&source.logical)
-        .ok_or("Could not identify source-volume Trash storage.")?
+        .ok_or_else(|| say("Could not identify this filesystem."))?
         .point;
     let uid = rustix::process::geteuid().as_raw().to_string();
     let shared = volume.join(".Trash");
@@ -377,22 +396,22 @@ struct Located {
     entry: File,
     path: PathBuf,
 }
-fn parent_for(path: &Path) -> Result<(File, OsString), String> {
-    let name = path.file_name().ok_or("No anchored entry name")?.to_owned();
-    let parent = path.parent().ok_or("No anchored parent")?;
+fn parent_for(path: &Path) -> Result<(File, OsString), Presented> {
+    let name = path.file_name().ok_or_else(lost)?.to_owned();
+    let parent = path.parent().ok_or_else(lost)?;
     let mut parts = parent.components();
     if parts.next() != Some(Component::RootDir)
         || parts.next() != Some(Component::Normal(OsStr::new("proc")))
         || parts.next() != Some(Component::Normal(OsStr::new("self")))
         || parts.next() != Some(Component::Normal(OsStr::new("fd")))
     {
-        return Err("An operation path lost its held parent.".into());
+        return Err(lost());
     }
     let Some(Component::Normal(number)) = parts.next() else {
-        return Err("No held descriptor".into());
+        return Err(lost());
     };
     if !number.as_bytes().iter().all(u8::is_ascii_digit) {
-        return Err("Invalid held descriptor".into());
+        return Err(lost());
     }
     // This trusted magic link names a descriptor still held by the operation.
     // Every component below it uses NO_XDEV and NO_SYMLINKS.
@@ -406,7 +425,7 @@ fn parent_for(path: &Path) -> Result<(File, OsString), String> {
     .into();
     for part in parts {
         let Component::Normal(name) = part else {
-            return Err("Invalid anchored parent component".into());
+            return Err(lost());
         };
         file = openat2(
             &file,
@@ -420,13 +439,13 @@ fn parent_for(path: &Path) -> Result<(File, OsString), String> {
     }
     Ok((file, name))
 }
-fn locate(root: &Path, relative: &Path) -> Result<Located, String> {
+fn locate(root: &Path, relative: &Path) -> Result<Located, Presented> {
     let (mut held, name) = parent_for(root)?;
     let combined = PathBuf::from(name).join(relative);
     let mut components = combined.components().peekable();
     while let Some(component) = components.next() {
         let Component::Normal(name) = component else {
-            return Err("Invalid relative tree name.".into());
+            return Err(lost());
         };
         if components.peek().is_none() {
             let entry = openat2(
@@ -454,11 +473,11 @@ fn locate(root: &Path, relative: &Path) -> Result<Located, String> {
         .map_err(err)?
         .into();
     }
-    Err("No tree name.".into())
+    Err(lost())
 }
 type XattrList = Vec<(Vec<u8>, Vec<u8>)>;
 
-fn attrs_fd(file: &File) -> Result<XattrList, String> {
+fn attrs_fd(file: &File) -> Result<XattrList, Presented> {
     let path = anchor(file);
     let count = match rustix::fs::listxattr_query(&path) {
         Ok(n) => n,
@@ -471,7 +490,7 @@ fn attrs_fd(file: &File) -> Result<XattrList, String> {
     let size = match rustix::fs::listxattr(&path, names.as_mut_slice()) {
         Ok(size) => size,
         Err(rustix::io::Errno::OPNOTSUPP) => return Ok(Vec::new()),
-        Err(e) => return Err(format!("Could not read file attributes: {e}")),
+        Err(e) => return Err(say("cross_volume.attributes").with_raw_prefix(e.to_string())),
     };
     names.truncate(size);
     let mut out = Vec::new();
@@ -488,15 +507,12 @@ fn attrs_fd(file: &File) -> Result<XattrList, String> {
     out.sort();
     Ok(out)
 }
-fn node(path: &Path, relative: PathBuf) -> Result<Node, String> {
+fn node(path: &Path, relative: PathBuf) -> Result<Node, Presented> {
     let located = locate(path, Path::new(""))?;
     let m = located.entry.metadata().map_err(err)?;
     let stamp = Stamp::of(&m);
     if !(stamp.regular() || stamp.directory() || stamp.link()) {
-        return Err(
-            "Only regular files, folders, and symbolic links can be moved between filesystems."
-                .into(),
-        );
+        return Err(say("cross_volume.kinds"));
     }
     let link = if stamp.link() {
         Some(
@@ -510,7 +526,7 @@ fn node(path: &Path, relative: PathBuf) -> Result<Node, String> {
     let attrs = attrs_fd(&located.entry)?;
     let after = Stamp::of(&located.entry.metadata().map_err(err)?);
     if !stamp.stable(&after) {
-        return Err("The source changed while being inspected.".into());
+        return Err(changed());
     }
     Ok(Node {
         relative,
@@ -524,7 +540,7 @@ enum Visit<'a> {
     Enter(&'a Located, &'a Node),
     Leave(&'a Node),
 }
-type Visitor<'a> = dyn FnMut(Visit<'_>, &mut dyn FnMut(u64) -> bool) -> Result<(), String> + 'a;
+type Visitor<'a> = dyn FnMut(Visit<'_>, &mut Report<'_>) -> Result<(), Presented> + 'a;
 
 /// Depth-first, no-follow walk on the original's local filesystem holding only the active folder fd
 /// chain; nested mounts, self-containing dirs, or concurrent dir changes abort it. Unchanged trees
@@ -532,9 +548,9 @@ type Visitor<'a> = dyn FnMut(Visit<'_>, &mut dyn FnMut(u64) -> bool) -> Result<(
 fn walk(
     source: &Source,
     table: &MountTable,
-    progress: &mut dyn FnMut(u64) -> bool,
+    progress: &mut Report<'_>,
     visit: &mut Visitor<'_>,
-) -> Result<u64, String> {
+) -> Result<u64, Presented> {
     struct Frame {
         directory: File,
         children: fs::ReadDir,
@@ -560,20 +576,20 @@ fn walk(
             )?;
             let n = node(&input.path, relative)?;
             if n.relative.as_os_str().is_empty() && !source.stamp.stable(&n.stamp) {
-                return Err("The source was replaced or changed.".into());
+                return Err(changed());
             }
             n.fold(&mut fingerprint);
             visit(Visit::Enter(&input, &n), progress)?;
             if n.stamp.directory() {
                 if !active.insert(n.stamp.object()) {
-                    return Err("The directory contains a mounted alias or cycle.".into());
+                    return Err(say("cross_volume.cycle"));
                 }
                 let directory = directory_reader(&input.entry)?;
                 if !n
                     .stamp
                     .stable(&Stamp::of(&directory.metadata().map_err(err)?))
                 {
-                    return Err("The source directory was replaced while copying.".into());
+                    return Err(changed());
                 }
                 let children = fs::read_dir(anchor(&directory)).map_err(err)?;
                 frames.try_reserve(1).map_err(err)?;
@@ -599,7 +615,7 @@ fn walk(
                 .stamp
                 .stable(&Stamp::of(&frame.directory.metadata().map_err(err)?))
             {
-                return Err("The source directory changed during copying.".into());
+                return Err(changed());
             }
             visit(Visit::Leave(&frame.node), progress)?;
             active.remove(&frame.node.stamp.object());
@@ -617,11 +633,16 @@ fn below(root: &Path, relative: &Path) -> PathBuf {
     }
 }
 
+/// The name the person knows `node` by: its own, or the moved item's.
+fn entry_name<'a>(source: &'a Source, node: &'a Node) -> &'a OsStr {
+    node.relative.file_name().unwrap_or(&source.name)
+}
+
 pub(super) fn size(
     source: &Source,
     table: &MountTable,
-    progress: &mut dyn FnMut(u64) -> bool,
-) -> Result<u64, String> {
+    progress: &mut Report<'_>,
+) -> Result<u64, Presented> {
     let mut total = 0u64;
     walk(source, table, progress, &mut |visit, _| {
         if let Visit::Enter(_, n) = visit {
@@ -649,11 +670,11 @@ pub(super) fn copy(
     source: &Source,
     payload: &Path,
     table: &MountTable,
-    progress: &mut dyn FnMut(u64) -> bool,
-) -> Result<Copied, String> {
+    progress: &mut Report<'_>,
+) -> Result<Copied, Presented> {
     let mut kept = true;
     let mut hard_links = false;
-    let mut buffer = vec![0; 64 * 1024];
+    let mut bytes = Bytes::default();
     let digest = walk(
         source,
         table,
@@ -666,17 +687,20 @@ pub(super) fn copy(
             }
             Visit::Enter(input, n) => {
                 hard_links |= n.stamp.links > 1;
+                if !progress(Step::Copying(entry_name(source, n))) {
+                    return Err(super::stopped());
+                }
                 let output = below(payload, &n.relative);
                 let (parent, name) = parent_for(&output)?;
                 if let Some(target) = &n.link {
                     rustix::fs::symlinkat(OsStr::from_bytes(target), &parent, &name)
                         .map_err(err)?;
                 } else {
-                    let mut input = readable(&input.path)?;
+                    let input = readable(&input.path)?;
                     if !n.stamp.stable(&Stamp::of(&input.metadata().map_err(err)?)) {
-                        return Err("The source changed before reading.".into());
+                        return Err(changed());
                     }
-                    let mut written: File = openat2(
+                    let written: File = openat2(
                         &parent,
                         &name,
                         OFlags::WRONLY
@@ -689,18 +713,15 @@ pub(super) fn copy(
                     )
                     .map_err(err)?
                     .into();
-                    loop {
-                        let count = input.read(&mut buffer).map_err(err)?;
-                        if count == 0 {
-                            break;
+                    bytes.copy(&input, &written, write_error, &mut |count| {
+                        if progress(Step::Wrote(count)) {
+                            Ok(())
+                        } else {
+                            Err(super::stopped())
                         }
-                        written.write_all(&buffer[..count]).map_err(write_error)?;
-                        if !progress(count as u64) {
-                            return Err("Cancelled; the original was kept.".into());
-                        }
-                    }
+                    })?;
                     if !n.stamp.stable(&Stamp::of(&input.metadata().map_err(err)?)) {
-                        return Err("The source changed while being read.".into());
+                        return Err(changed());
                     }
                 }
                 apply(&output, n, &mut kept)
@@ -714,9 +735,9 @@ pub(super) fn copy(
     })
 }
 
-fn write_error(error: std::io::Error) -> String {
+fn write_error(error: std::io::Error) -> Presented {
     if error.raw_os_error() == Some(rustix::io::Errno::NOSPC.raw_os_error()) {
-        crate::space_reserve::not_enough_space().text
+        crate::space_reserve::not_enough_space()
     } else {
         err(error)
     }
@@ -730,15 +751,18 @@ pub(super) fn verify(
     payload: &Path,
     table: &MountTable,
     digest: u64,
-    progress: &mut dyn FnMut(u64) -> bool,
-) -> Result<(), String> {
-    let mut left = vec![0; 64 * 1024];
-    let mut right = vec![0; 64 * 1024];
-    let unverified = || "The copy could not be verified.".to_owned();
+    progress: &mut Report<'_>,
+) -> Result<(), Presented> {
+    let mut left = vec![0; 1024 * 1024];
+    let mut right = vec![0; 1024 * 1024];
+    let unverified = || say("cross_volume.unverified");
     let found = walk(source, table, progress, &mut |visit, progress| {
         let Visit::Enter(input, n) = visit else {
             return Ok(());
         };
+        if !n.stamp.directory() && !progress(Step::Verifying(entry_name(source, n))) {
+            return Err(super::stopped());
+        }
         let copy = locate(&below(payload, &n.relative), Path::new(""))?;
         let made = node(&copy.path, n.relative.clone())?;
         if made.stamp.kind() != n.stamp.kind() || made.link != n.link {
@@ -754,18 +778,20 @@ pub(super) fn verify(
                 let size = read_chunk(&mut original, &mut left)?;
                 let other = read_chunk(&mut copied, &mut right)?;
                 if size != other || left[..size] != right[..other] {
-                    return Err("The copy's bytes do not match the original.".into());
+                    return Err(say("cross_volume.mismatch"));
                 }
                 if size == 0 {
                     break;
                 }
-                cancelled(progress)?;
+                if !progress(Step::Compared(size as u64)) {
+                    return Err(super::stopped());
+                }
             }
         }
         Ok(())
     })?;
     if found != digest {
-        return Err("The original changed while it was being copied.".into());
+        return Err(changed());
     }
     Ok(())
 }
@@ -776,26 +802,26 @@ pub(super) fn check_unchanged(
     source: &Source,
     table: &MountTable,
     digest: u64,
-) -> Result<(), String> {
+) -> Result<(), Presented> {
     let current = Source::open(&source.logical, &MountTable::read()?)?;
     if current.mount != source.mount
         || current.parent.stamp.object() != source.parent.stamp.object()
         || current.stamp.object() != source.stamp.object()
     {
-        return Err("The original's storage or folder changed.".into());
+        return Err(say("cross_volume.original_moved"));
     }
     if walk(source, table, &mut |_| true, &mut |_, _| Ok(()))? != digest {
-        return Err("The original changed after it was copied.".into());
+        return Err(say("cross_volume.changed_after"));
     }
     Ok(())
 }
-pub(super) fn readable(path: &Path) -> Result<File, String> {
+pub(super) fn readable(path: &Path) -> Result<File, Presented> {
     let located = locate(path, Path::new(""))?;
     let before = located.entry.metadata().map_err(err)?;
     if !before.is_file() {
-        return Err("A file was replaced by another kind of item.".into());
+        return Err(changed());
     }
-    let name = path.file_name().ok_or("No file name")?;
+    let name = path.file_name().ok_or_else(lost)?;
     let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     let fd = match openat2(
         &located._parent,
@@ -813,7 +839,7 @@ pub(super) fn readable(path: &Path) -> Result<File, String> {
     let file: File = fd.into();
     let after = file.metadata().map_err(err)?;
     if !after.is_file() || (before.dev(), before.ino()) != (after.dev(), after.ino()) {
-        return Err("A file was replaced by another kind of item.".into());
+        return Err(changed());
     }
     Ok(file)
 }
@@ -825,11 +851,11 @@ fn personal(attrs: &XattrList) -> impl Iterator<Item = &(Vec<u8>, Vec<u8>)> {
 
 /// FAT/exFAT/NTFS ignore owner/mode/xattrs and round times; record mismatches in kept without
 /// failing.
-fn apply(path: &Path, node: &Node, kept: &mut bool) -> Result<(), String> {
+fn apply(path: &Path, node: &Node, kept: &mut bool) -> Result<(), Presented> {
     let located = locate(path, Path::new(""))?;
     let actual = Stamp::of(&located.entry.metadata().map_err(err)?);
     if actual.mode & 0o170000 != node.stamp.mode & 0o170000 {
-        return Err("The private copy was replaced; the original was kept.".into());
+        return Err(say("cross_volume.copy_replaced"));
     }
     let held: Option<File> = if node.stamp.link() {
         None
@@ -895,10 +921,8 @@ fn apply(path: &Path, node: &Node, kept: &mut bool) -> Result<(), String> {
         *kept = false;
     }
     if !node.stamp.link() {
-        let held = held.as_ref().ok_or("No held copy")?;
-        held.sync_all().map_err(|e| {
-            format!("The filesystem could not confirm the copy: {e}. The original was kept.")
-        })?;
+        let held = held.as_ref().ok_or_else(lost)?;
+        held.sync_all().map_err(super::unconfirmed)?;
     }
     Ok(())
 }
@@ -924,7 +948,7 @@ fn set_times(entry: &File, held: Option<&File>, stamp: &Stamp) -> rustix::io::Re
         ),
     }
 }
-fn read_chunk(reader: &mut File, bytes: &mut [u8]) -> Result<usize, String> {
+fn read_chunk(reader: &mut File, bytes: &mut [u8]) -> Result<usize, Presented> {
     let mut filled = 0;
     while filled < bytes.len() {
         match reader.read(&mut bytes[filled..]) {
@@ -937,15 +961,13 @@ fn read_chunk(reader: &mut File, bytes: &mut [u8]) -> Result<usize, String> {
     Ok(filled)
 }
 
-fn child_count(path: &Path) -> Result<u64, String> {
+fn child_count(path: &Path) -> Result<u64, Presented> {
     let located = locate(path, Path::new(""))?;
     let held = directory_reader(&located.entry)?;
     let mut count = 0u64;
     for child in fs::read_dir(anchor(&held)).map_err(err)? {
         child.map_err(err)?;
-        count = count
-            .checked_add(1)
-            .ok_or("The directory entry count overflowed.")?;
+        count = count.checked_add(1).ok_or_else(lost)?;
     }
     Ok(count)
 }
@@ -957,19 +979,13 @@ pub(super) fn undo_record(
     source: &Source,
     item: &crate::trash::Item,
     destination: &Path,
-) -> Result<crate::recovery::Record, String> {
+) -> Result<crate::recovery::Record, Presented> {
     let snapshot = crate::recovery::Snapshot::held(source._held.try_clone().map_err(err)?)?;
-    crate::recovery::Record::from_verified_trash(
+    Ok(crate::recovery::Record::from_verified_trash(
         source.logical.clone(),
         source.parent.file.try_clone().map_err(err)?,
         snapshot,
         item.clone(),
         destination.to_owned(),
-    )
-}
-
-/// Make the stage 0700 where supported; FAT, exFAT, and NTFS ignore chmod and enforce mount-wide
-/// permissions, so errors are ignored as in Copy.
-pub(super) fn restrict_stage(file: &File) {
-    let _ = file.set_permissions(fs::Permissions::from_mode(0o700));
+    )?)
 }

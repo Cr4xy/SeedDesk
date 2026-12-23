@@ -180,3 +180,75 @@ fn missing_disk_pressure_words_follow_live_language_without_changing_the_reading
         });
     }
 }
+
+#[test]
+fn ages_are_counted_in_the_language_shown() {
+    use crate::format::ago;
+    assert_eq!(ago(0, 7_200), "2 hours ago");
+    regional::with_preferences(&german(), || {
+        for (elapsed, said) in [
+            (0, "gerade eben"),
+            (1, "vor 1 Sekunde"),
+            (42, "vor 42 Sekunden"),
+            (60, "vor 1 Minute"),
+            (3_599, "vor 59 Minuten"),
+            (3_600, "vor 1 Stunde"),
+            (9_000, "vor 2 Stunden"),
+        ] {
+            assert_eq!(ago(0, elapsed), said);
+        }
+    });
+}
+
+#[test]
+fn one_process_is_no_plural_and_a_paused_one_is_looked_for_under_status() {
+    let count = |count: u64| {
+        crate::locale::plural("{count} processes", count, &[("count", &count.to_string())])
+    };
+    assert_eq!(count(1), "1 process");
+    assert_eq!(count(2), "2 processes");
+    let paused = crate::locale::message(
+        "{name} was told to pause. Its Status column shows Stopped once it has.",
+        &[("name", "firefox")],
+    );
+    assert!(paused.contains(crate::app::Column::Status.title()));
+}
+
+#[test]
+fn german_addresses_the_person_formally_and_shares_its_terms() {
+    let german: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(include_str!("locale.de.json")).unwrap();
+    for (key, value) in &german {
+        let words = value.to_string();
+        for informal in [
+            "du",
+            "Du",
+            "dein",
+            "deine",
+            "deinem",
+            "deinen",
+            "Schließe",
+            "Versuche",
+        ] {
+            assert!(
+                !words
+                    .split(|letter: char| !letter.is_alphabetic())
+                    .any(|word| word == informal),
+                "{key}: {words}"
+            );
+        }
+        for replaced in [
+            "Bildverzögerung",
+            "Verzögerte Frames",
+            "Laufwerkwarnung",
+            "...",
+        ] {
+            assert!(!words.contains(replaced), "{key}: {words}");
+        }
+    }
+    let english: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(include_str!("locale.en.json")).unwrap();
+    assert!(english
+        .iter()
+        .all(|(key, value)| !key.contains("...") && !value.to_string().contains("...")));
+}

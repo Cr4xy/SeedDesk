@@ -15,5 +15,8 @@
   "unconfirmed": "The desktop did not answer in time, so it is not known whether your last change was made. Refresh to see what applies now.",
   "invalid-reply": "The desktop's answer could not be read. Refresh to try again.",
   "invalid-selection": "That choice no longer matches what the desktop shows. Refresh, then choose again.",
-  "desktop-problem": "The desktop reported a problem with screen sharing:"
+  "desktop-problem": "The desktop reported a problem with screen sharing:",
+  "programs-heading": "Remembered programs",
+  "remember-keep": "Keep remembering",
+  "remember-forget-all": "Yes, turn off and forget every program"
 }

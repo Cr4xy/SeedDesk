@@ -100,6 +100,16 @@
     ],
     "flake": true
   },
+  "preferences.rs": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin",
+      "build-app-task-manager",
+      "check-app-task-manager"
+    ]
+  },
   "priority.rs": {
     "jobs": [
       "fmt-app-task-manager",

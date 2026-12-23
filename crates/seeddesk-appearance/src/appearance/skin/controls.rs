@@ -1,9 +1,9 @@
 //! The skins of the controls a person works: buttons, fields, check boxes,
 //! switches, sliders, tabs, scrollbars and progress tracks.
 //!
-//! Each kind's painter matches the variant the theme chooses against every
-//! variant it carries ([`Kind::variants`]), standard last; a kind that
-//! carries standard alone matches nothing else yet.
+//! Each kind's painter matches the variant its surface resolves ([`Kind::variant_for`]) against
+//! every variant it carries ([`Kind::variants`]), standard last; a kind that carries standard
+//! alone matches nothing else.
 //!
 //! A standard skin draws what its family always drew: where the shell and
 //! the applications drew the same kind of control differently, it asks the
@@ -12,10 +12,10 @@
 
 use super::super::theme::Theme;
 use super::bevelled;
-use super::vitrail;
+use super::recipe::{content_offset, drawn, Subject};
 use super::{
     mutator, Area, Corner, Corners, Family, Icon, Kind, Look, Painter, Part, Shaped, State,
-    BEVELLED, SEGMENTED, VITRAIL,
+    BEVELLED,
 };
 
 /// Whether a look belongs to the applications — their shared widgets, their
@@ -47,45 +47,21 @@ pub(super) fn face(painter: &mut dyn Painter, area: Area, look: &Look, state: St
     }
 }
 
-/// Keep the control's own edge, focus and state colours. The two pointed
-/// corners face each other across the diagonal, like the ends of a leaf.
-pub(super) fn lotus(painter: &mut dyn Painter, area: Area, look: &Look, state: State) {
-    let corners = look.corners.only([true, false, true, false]);
-    face(painter, area, &look.corners(corners), state);
-}
-
 pub fn button(painter: &mut dyn Painter, theme: &Theme, area: Area, look: &Look, state: State) {
     let look = &painter.settle(Kind::Button, area, look, state);
+    let subject = Subject::new(Kind::Button, std::slice::from_ref(&area), look, state);
+    let mut standard =
+        |painter: &mut dyn Painter| button_variant(painter, theme, area, look, state);
+    if !drawn(painter, theme, &subject, Some(&mut standard)) {
+        button_variant(painter, theme, area, look, state);
+    }
+}
+
+fn button_variant(painter: &mut dyn Painter, theme: &Theme, area: Area, look: &Look, state: State) {
     match Kind::Button.variant_for(theme, look) {
-        super::LOTUS if !super::super::high_contrast() => lotus(painter, area, look, state),
         BEVELLED => {
             let bevel = look.bevel_in(theme);
             bevelled::raised(painter, area, look.face(state), bevel, state.pressed);
-            // Leave a gap inside the bevel so it cannot swallow the high-contrast focus outline.
-            let inset = look.button_outline_inset(theme);
-            if inset > 0 {
-                let ring = if state.focused {
-                    look.focus.or(look.edge)
-                } else {
-                    look.edge
-                };
-                if let Some(edge) = ring {
-                    let inner = area.inset(inset);
-                    let width = (edge.width as i32).min((inner.width.min(inner.height) - 1) / 2);
-                    if width > 0 {
-                        painter.part(Part::Edge);
-                        painter.outline(inner, width, edge.color);
-                    }
-                }
-            }
-        }
-        super::WOVEN => {
-            face(painter, area, look, state);
-            super::woven::hem(painter, theme, area, look, state);
-        }
-        VITRAIL => {
-            face(painter, area, look, state);
-            vitrail::button_overlay(painter, theme, area, look, state);
         }
         _ => face(painter, area, look, state),
     }
@@ -93,7 +69,7 @@ pub fn button(painter: &mut dyn Painter, theme: &Theme, area: Area, look: &Look,
 
 /// The box a button drawn by [`button`] carries its label or mark in: its
 /// own box, which a held bevelled button carries a step down and right with
-/// its face.
+/// its face, and a theme's recipe wherever it says.
 #[must_use]
 pub fn button_inside(theme: &Theme, area: Area, look: &Look, state: State) -> Area {
     match Kind::Button.variant_for(theme, look) {
@@ -102,7 +78,14 @@ pub fn button_inside(theme: &Theme, area: Area, look: &Look, state: State) -> Ar
             y: area.y + 1,
             ..area
         },
-        _ => area,
+        _ => {
+            let (x, y) = content_offset(Kind::Button, theme, area, look, state);
+            Area {
+                x: area.x.saturating_add(x),
+                y: area.y.saturating_add(y),
+                ..area
+            }
+        }
     }
 }
 
@@ -111,27 +94,20 @@ pub fn button_inside(theme: &Theme, area: Area, look: &Look, state: State) -> Ar
 /// hovered.
 pub fn field(painter: &mut dyn Painter, theme: &Theme, area: Area, look: &Look, state: State) {
     let look = &painter.settle(Kind::Field, area, look, state);
+    let subject = Subject::new(Kind::Field, std::slice::from_ref(&area), look, state);
+    let mut standard = |painter: &mut dyn Painter| field_variant(painter, theme, area, look, state);
+    if !drawn(painter, theme, &subject, Some(&mut standard)) {
+        field_variant(painter, theme, area, look, state);
+    }
+}
+
+fn field_variant(painter: &mut dyn Painter, theme: &Theme, area: Area, look: &Look, state: State) {
     match Kind::Field.variant_for(theme, look) {
         BEVELLED => {
             bevelled::sunken(painter, area, look.face(state), look.bevel_in(theme));
             if let (true, Some(edge)) = (state.focused || state.hovered, look.edge) {
-                // Respect the extra keyboard line of an outlined field.
-                // Hover and the surface's own bevel keep their fine rule.
-                let width = if state.focused && Kind::Field.variant(theme) == BEVELLED {
-                    (edge.width as i32).clamp(1, 2)
-                } else {
-                    1
-                };
-                bevelled::bands(painter, area, width, edge.color, edge.color);
+                bevelled::bands(painter, area, 1, edge.color, edge.color);
             }
-        }
-        super::WOVEN => {
-            face(painter, area, look, state);
-            super::woven::hem(painter, theme, area, look, state);
-        }
-        VITRAIL => {
-            face(painter, area, look, state);
-            vitrail::field_overlay(painter, theme, area, look, state);
         }
         _ => face(painter, area, look, state),
     }
@@ -177,10 +153,25 @@ pub mod field {
 /// applications draw a rounded edged face with tick; Mutator ticks across the whole box.
 pub fn check_box(painter: &mut dyn Painter, theme: &Theme, area: Area, look: &Look, state: State) {
     let look = &painter.settle(Kind::CheckBox, area, look, state);
+    let subject = Subject {
+        icon: Some(Icon::Check),
+        ..Subject::new(Kind::CheckBox, std::slice::from_ref(&area), look, state)
+    };
+    let mut standard =
+        |painter: &mut dyn Painter| check_box_variant(painter, theme, area, look, state);
+    if !drawn(painter, theme, &subject, Some(&mut standard)) {
+        check_box_variant(painter, theme, area, look, state);
+    }
+}
+
+fn check_box_variant(
+    painter: &mut dyn Painter,
+    theme: &Theme,
+    area: Area,
+    look: &Look,
+    state: State,
+) {
     match Kind::CheckBox.variant_for(theme, look) {
-        VITRAIL if !super::super::high_contrast() => {
-            vitrail::check_box_draw(painter, theme, area, look, state)
-        }
         _ if look.family == Family::Mutator => mutator::check_box(painter, area, look, state),
         _ if applications(look) => {
             face(painter, area, look, state);
@@ -207,10 +198,58 @@ pub fn check_box(painter: &mut dyn Painter, theme: &Theme, area: Area, look: &Lo
 /// knob (`SWITCH_KNOB_INSET`); Mutator centers its round knob when `state.mixed`.
 pub fn switch(painter: &mut dyn Painter, theme: &Theme, area: Area, look: &Look, state: State) {
     let look = &painter.settle(Kind::Switch, area, look, state);
+    let knob = switch_knob(area, look, state);
+    let subject = Subject {
+        thumb: Some(knob),
+        filled: state.selected.then(|| {
+            let inset = area.right().saturating_sub(knob.right());
+            let x = area.x.saturating_add(inset);
+            Area {
+                x,
+                width: knob.x.saturating_sub(x),
+                ..knob
+            }
+        }),
+        ..Subject::new(Kind::Switch, std::slice::from_ref(&area), look, state)
+    };
+    let mut standard = |painter: &mut dyn Painter| {
+        switch_variant(painter, theme, area, look, state);
+    };
+    if !drawn(painter, theme, &subject, Some(&mut standard)) {
+        switch_variant(painter, theme, area, look, state);
+    }
+}
+
+/// Where a switch's knob stands in each family's track, held between the two ends while mixed.
+pub(super) fn switch_knob(area: Area, look: &Look, state: State) -> Area {
+    let inset = match look.family {
+        Family::Mutator => mutator::SWITCH_KNOB_INSET,
+        Family::Widgets | Family::Forms | Family::Settings => SWITCH_KNOB_INSET,
+        Family::Shell => 2,
+    };
+    let side = area.height.saturating_sub(inset * 2).max(1);
+    let x = if state.selected {
+        area.right().saturating_sub(inset).saturating_sub(side)
+    } else if state.mixed {
+        area.x.saturating_add(area.width.saturating_sub(side) / 2)
+    } else {
+        area.x.saturating_add(inset)
+    };
+    Area::new(x, area.y.saturating_add(inset), side, side)
+}
+
+/// The corners a control's own outline runs round, which the applications give a switch whatever
+/// its look's corners.
+pub(super) fn outline_corners(kind: Kind, area: Area, look: &Look) -> Corners {
+    if matches!(kind, Kind::Switch) && applications(look) {
+        pill(area)
+    } else {
+        look.corners
+    }
+}
+
+fn switch_variant(painter: &mut dyn Painter, theme: &Theme, area: Area, look: &Look, state: State) {
     match Kind::Switch.variant_for(theme, look) {
-        VITRAIL if !super::super::high_contrast() => {
-            vitrail::switch_draw(painter, theme, area, look, state)
-        }
         _ if look.family == Family::Mutator => mutator::switch(painter, theme, area, look, state),
         _ if applications(look) => {
             face(
@@ -274,19 +313,32 @@ pub fn slider(
     look: &Look,
     state: State,
 ) {
+    let subject = Subject {
+        filled: (filled > 0).then(|| Area {
+            width: filled.min(track.width),
+            ..track
+        }),
+        thumb: Some(handle),
+        ..Subject::new(Kind::Slider, std::slice::from_ref(&track), look, state)
+    };
+    let mut standard = |painter: &mut dyn Painter| {
+        slider_variant(painter, theme, track, filled, handle, look, state);
+    };
+    if !drawn(painter, theme, &subject, Some(&mut standard)) {
+        slider_variant(painter, theme, track, filled, handle, look, state);
+    }
+}
+
+fn slider_variant(
+    painter: &mut dyn Painter,
+    theme: &Theme,
+    track: Area,
+    filled: i32,
+    handle: Area,
+    look: &Look,
+    state: State,
+) {
     match Kind::Slider.variant_for(theme, look) {
-        VITRAIL if !super::super::high_contrast() => {
-            let filled_area = if filled > 0 {
-                Area {
-                    width: filled.min(track.width),
-                    ..track
-                }
-            } else {
-                Area::new(track.x, track.y, 0, track.height)
-            };
-            vitrail::slider_track_draw(painter, theme, track, filled_area, look);
-            vitrail::slider_handle_draw(painter, theme, handle, look, state);
-        }
         _ => {
             face(painter, track, look, State::REST);
             if let (Some(color), true) = (look.selected, filled > 0) {
@@ -320,10 +372,31 @@ pub fn slider_track(
     filled: Area,
     look: &Look,
 ) {
+    let subject = Subject {
+        filled: Some(filled).filter(|filled| !filled.is_empty()),
+        ..Subject::new(
+            Kind::Slider,
+            std::slice::from_ref(&track),
+            look,
+            State::REST,
+        )
+    };
+    let mut standard = |painter: &mut dyn Painter| {
+        slider_track_variant(painter, theme, track, filled, look);
+    };
+    if !drawn(painter, theme, &subject, Some(&mut standard)) {
+        slider_track_variant(painter, theme, track, filled, look);
+    }
+}
+
+fn slider_track_variant(
+    painter: &mut dyn Painter,
+    theme: &Theme,
+    track: Area,
+    filled: Area,
+    look: &Look,
+) {
     match Kind::Slider.variant_for(theme, look) {
-        VITRAIL if !super::super::high_contrast() => {
-            vitrail::slider_track_draw(painter, theme, track, filled, look)
-        }
         _ => {
             let corners = if applications(look) {
                 pill(track)
@@ -352,10 +425,26 @@ pub fn slider_handle(
     look: &Look,
     state: State,
 ) {
+    let subject = Subject {
+        thumb: Some(handle),
+        ..Subject::new(Kind::Slider, &[], look, state)
+    };
+    let mut standard = |painter: &mut dyn Painter| {
+        slider_handle_variant(painter, theme, handle, look, state);
+    };
+    if !drawn(painter, theme, &subject, Some(&mut standard)) {
+        slider_handle_variant(painter, theme, handle, look, state);
+    }
+}
+
+fn slider_handle_variant(
+    painter: &mut dyn Painter,
+    theme: &Theme,
+    handle: Area,
+    look: &Look,
+    state: State,
+) {
     match Kind::Slider.variant_for(theme, look) {
-        VITRAIL if !super::super::high_contrast() => {
-            vitrail::slider_handle_draw(painter, theme, handle, look, state)
-        }
         _ => {
             painter.part(if applications(look) {
                 Part::Ground
@@ -381,6 +470,14 @@ fn pill(area: Area) -> Corners {
 /// tab open along its foot into the page below.
 pub fn tab(painter: &mut dyn Painter, theme: &Theme, area: Area, look: &Look, state: State) {
     let look = &painter.settle(Kind::Tab, area, look, state);
+    let subject = Subject::new(Kind::Tab, std::slice::from_ref(&area), look, state);
+    let mut standard = |painter: &mut dyn Painter| tab_variant(painter, theme, area, look, state);
+    if !drawn(painter, theme, &subject, Some(&mut standard)) {
+        tab_variant(painter, theme, area, look, state);
+    }
+}
+
+fn tab_variant(painter: &mut dyn Painter, theme: &Theme, area: Area, look: &Look, state: State) {
     match Kind::Tab.variant_for(theme, look) {
         BEVELLED => {
             let bevel = look.bevel_in(theme);
@@ -400,14 +497,6 @@ pub fn tab(painter: &mut dyn Painter, theme: &Theme, area: Area, look: &Look, st
                 );
             }
         }
-        super::WOVEN => {
-            face(painter, area, look, state);
-            super::woven::hem(painter, theme, area, look, state);
-        }
-        VITRAIL => {
-            face(painter, area, look, state);
-            vitrail::tab_overlay(painter, theme, area, look, state);
-        }
         _ => face(painter, area, look, state),
     }
 }
@@ -420,6 +509,26 @@ pub const APPLICATIONS_SCROLL_TRACK_RADIUS: i32 = 0;
 /// applications keep track square regardless of `look.corners` while rounding the thumb, and
 /// bevelled thumbs stand raised.
 pub fn scrollbar(
+    painter: &mut dyn Painter,
+    theme: &Theme,
+    track: Area,
+    thumb: Area,
+    look: &Look,
+    state: State,
+) {
+    let subject = Subject {
+        thumb: Some(thumb),
+        ..Subject::new(Kind::Scrollbar, std::slice::from_ref(&track), look, state)
+    };
+    let mut standard = |painter: &mut dyn Painter| {
+        scrollbar_variant(painter, theme, track, thumb, look, state);
+    };
+    if !drawn(painter, theme, &subject, Some(&mut standard)) {
+        scrollbar_variant(painter, theme, track, thumb, look, state);
+    }
+}
+
+fn scrollbar_variant(
     painter: &mut dyn Painter,
     theme: &Theme,
     track: Area,
@@ -441,9 +550,6 @@ pub fn scrollbar(
                 look.bevel_in(theme),
                 false,
             );
-        }
-        VITRAIL if !super::super::high_contrast() => {
-            vitrail::scrollbar_draw(painter, theme, track, thumb, look, state)
         }
         _ if applications(look) => {
             if let Some(color) = look.rest {
@@ -480,56 +586,34 @@ pub fn scrollbar(
 /// `look`'s resting face and the length done (`filled`, in the painter's
 /// units from its start) in its mark colour.
 pub fn progress(painter: &mut dyn Painter, theme: &Theme, track: Area, filled: i32, look: &Look) {
+    let subject = Subject {
+        filled: (filled > 0).then(|| Area {
+            width: filled.min(track.width),
+            ..track
+        }),
+        ..Subject::new(
+            Kind::Progress,
+            std::slice::from_ref(&track),
+            look,
+            State::REST,
+        )
+    };
+    let mut standard = |painter: &mut dyn Painter| {
+        progress_variant(painter, theme, track, filled, look);
+    };
+    if !drawn(painter, theme, &subject, Some(&mut standard)) {
+        progress_variant(painter, theme, track, filled, look);
+    }
+}
+
+fn progress_variant(
+    painter: &mut dyn Painter,
+    theme: &Theme,
+    track: Area,
+    filled: i32,
+    look: &Look,
+) {
     match Kind::Progress.variant_for(theme, look) {
-        SEGMENTED => {
-            if let Some(color) = look.rest {
-                painter.part(Part::Ground);
-                painter.shaped(&Shaped {
-                    corners: look.corners,
-                    ..Shaped::plain(track, color)
-                });
-            }
-            let end = track.x + filled.min(track.width);
-            let block = (2 * track.height).max(painter.unit());
-            let gap = (track.height / 2).max(painter.unit());
-            painter.part(Part::State);
-            let mut x = track.x;
-            while x < end {
-                painter.shaped(&Shaped {
-                    corners: look.corners,
-                    ..Shaped::plain(
-                        Area {
-                            x,
-                            width: block.min(end - x),
-                            ..track
-                        },
-                        look.mark,
-                    )
-                });
-                x += block + gap;
-            }
-        }
-        VITRAIL => {
-            if let Some(color) = look.rest {
-                painter.part(Part::Ground);
-                painter.shaped(&Shaped {
-                    corners: look.corners,
-                    ..Shaped::plain(track, color)
-                });
-            }
-            if filled > 0 {
-                vitrail::progress_mosaic(
-                    painter,
-                    theme,
-                    Area {
-                        width: filled.min(track.width),
-                        ..track
-                    },
-                    look.corners,
-                    look,
-                );
-            }
-        }
         _ => {
             if let Some(color) = look.rest {
                 painter.part(Part::Ground);
@@ -565,17 +649,32 @@ pub fn progress_parts(
     done_corners: Corners,
     look: &Look,
 ) {
+    let subject = Subject {
+        filled: Some(done).filter(|done| !done.is_empty()),
+        ..Subject::new(
+            Kind::Progress,
+            std::slice::from_ref(&track),
+            look,
+            State::REST,
+        )
+    };
+    let mut standard = |painter: &mut dyn Painter| {
+        progress_parts_variant(painter, theme, track, done, done_corners, look);
+    };
+    if !drawn(painter, theme, &subject, Some(&mut standard)) {
+        progress_parts_variant(painter, theme, track, done, done_corners, look);
+    }
+}
+
+fn progress_parts_variant(
+    painter: &mut dyn Painter,
+    theme: &Theme,
+    track: Area,
+    done: Area,
+    done_corners: Corners,
+    look: &Look,
+) {
     match Kind::Progress.variant_for(theme, look) {
-        VITRAIL => {
-            if let (Some(color), false) = (look.rest, track.is_empty()) {
-                painter.part(Part::Ground);
-                painter.shaped(&Shaped {
-                    corners: look.corners,
-                    ..Shaped::plain(track, color)
-                });
-            }
-            vitrail::progress_mosaic(painter, theme, done, done_corners, look);
-        }
         _ => {
             if let (Some(color), false) = (look.rest, track.is_empty()) {
                 painter.part(Part::Ground);

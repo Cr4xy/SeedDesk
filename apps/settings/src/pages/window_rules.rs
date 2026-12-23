@@ -3,8 +3,7 @@
 //! Runs on the form's own actor, never the window thread, so slow desktop replies never stall UI
 //! input.
 
-use super::startup_windows::StartupWindows;
-use crate::localization::{message, text as t, Failure};
+use crate::localization::{message, text as t, Failure, Failures};
 use seeddesk_app_services::desktop_service::NoAnswer;
 use seeddesk_control_ui::dropdown::MAX_OPTIONS;
 use seeddesk_control_ui::{Action, DropdownOption, Model, Row, UnsavedForm, View};
@@ -301,7 +300,6 @@ fn relay(_: &[u8]) -> Result<Vec<u8>, NoAnswer> {
     ))
 }
 
-const HEADING: &str = "window-rules-heading";
 const EXPLAINED: &str = "window-rules-explained";
 const NONE: &str = "window-rules-none";
 const FULL: &str = "window-rules-full";
@@ -365,12 +363,7 @@ pub struct WindowRules {
     relay: Relay,
     standing: Option<Standing>,
     draft: Draft,
-    error: Option<Failure>,
-    /// Whether the notice says why a change was refused. The form's timed
-    /// re-reading leaves that standing until the person acts again; any other
-    /// notice goes once the desktop answers.
-    refused: bool,
-    startup: StartupWindows,
+    failures: Failures,
 }
 
 impl Default for WindowRules {
@@ -390,9 +383,7 @@ impl WindowRules {
             relay,
             standing: None,
             draft: Draft::default(),
-            error: None,
-            refused: false,
-            startup: StartupWindows::with_relay(Box::new(super::startup_windows::relay)),
+            failures: Failures::default(),
         }
     }
 
@@ -401,18 +392,20 @@ impl WindowRules {
         match self.answer(request, changes) {
             Ok(standing) => {
                 self.standing = Some(standing);
-                if changes || !self.refused {
-                    self.error = None;
-                    self.refused = false;
+                self.failures.read(Ok(()));
+                if changes {
+                    self.failures.acted();
                 }
                 true
             }
+            Err(failure) if changes => {
+                self.failures.refuse(failure);
+                false
+            }
+            // The rules read last stay in view beside the notice: a desktop
+            // that did not answer once has not lost them.
             Err(failure) => {
-                if !changes {
-                    self.standing = None;
-                }
-                self.error = Some(failure);
-                self.refused = changes;
+                self.failures.read(Err(failure));
                 false
             }
         }
@@ -477,13 +470,6 @@ impl WindowRules {
             version: SERVICE_VERSION,
             rules,
         })
-    }
-
-    fn acted(&mut self) {
-        if self.refused {
-            self.error = None;
-            self.refused = false;
-        }
     }
 
     fn rule_programs(&self) -> Vec<Program> {
@@ -618,11 +604,11 @@ impl WindowRules {
             .enumerate()
             .any(|(index, held)| held.program == rule.program && Some(index) != editing);
         if taken {
-            self.error = Some(Failure::owned(
+            let refusal = Failure::owned(
                 "window-rules-already-ruled",
                 &[("program", &self.name(&rule.program))],
-            ));
-            self.refused = true;
+            );
+            self.failures.refuse(refusal);
             return;
         }
         match editing {
@@ -890,12 +876,12 @@ impl WindowRules {
     fn choose(&mut self, id: &str) {
         if let Some(rest) = id.strip_prefix(EDIT) {
             if let Some(program) = targeted(rest, &self.rule_programs()) {
-                self.acted();
+                self.failures.acted();
                 self.edit(&program);
             }
         } else if let Some(rest) = id.strip_prefix(REMOVE) {
             if let Some(program) = targeted(rest, &self.rule_programs()) {
-                self.acted();
+                self.failures.acted();
                 self.remove(&program);
             }
         } else if let Some(rest) = id.strip_prefix(PROGRAM_CHOICE) {
@@ -927,23 +913,19 @@ impl WindowRules {
 
 impl Model for WindowRules {
     fn view(&self) -> View {
-        let mut rows = vec![
-            Row::heading(HEADING, t("Window rules")),
-            Row::text(
-                EXPLAINED,
-                t("A rule decides where a program's new windows open. Windows already open stay where they are."),
-            ),
-        ];
+        let mut rows = vec![Row::text(
+            EXPLAINED,
+            t("A rule decides where a program's new windows open. Windows already open stay where they are."),
+        )];
         if let Some(standing) = &self.standing {
             self.rule_rows(standing, &mut rows);
         }
         self.editor_rows(&mut rows);
-        self.startup.rows(&mut rows);
         rows.push(Row::button(REFRESH, t("Refresh"), true));
         View {
             title: t("Window Rules").into(),
             rows,
-            notice: self.error.as_ref().map(Failure::render),
+            notice: self.failures.notice(),
         }
     }
 
@@ -956,8 +938,7 @@ impl Model for WindowRules {
             }
             Action::Activate { id, fields } => match id.as_str() {
                 REFRESH => {
-                    self.error = None;
-                    self.refused = false;
+                    self.failures.acted();
                     self.refresh();
                 }
                 SAVE => {
@@ -965,16 +946,12 @@ impl Model for WindowRules {
                     self.save();
                 }
                 CANCEL => {
-                    self.acted();
+                    self.failures.acted();
                     self.draft = Draft::default();
                 }
                 ABOVE => self.draft.keep_above = true,
                 NOT_ABOVE => self.draft.keep_above = false,
-                chosen => {
-                    if !self.startup.choose(chosen) {
-                        self.choose(chosen);
-                    }
-                }
+                chosen => self.choose(chosen),
             },
         }
     }
@@ -984,7 +961,11 @@ impl Model for WindowRules {
             service: SERVICE,
             version: SERVICE_VERSION,
         });
-        self.startup.refresh();
+    }
+
+    /// Read as the page opens or comes back into view, by its own changes and by Refresh.
+    fn refresh_within(&self) -> Option<std::time::Duration> {
+        None
     }
 
     /// A rule written but not saved is asked about before the window closes
@@ -1097,7 +1078,13 @@ mod tests {
             *sent.lock().unwrap(),
             [r#"{"operation":"query","service":"window_rules","version":1}"#]
         );
-        assert_eq!(page.view().title, "Window Rules");
+        let view = page.view();
+        assert_eq!(view.title, "Window Rules");
+        assert_eq!(
+            view.rows[0].id, EXPLAINED,
+            "the window's header names the page already"
+        );
+        crate::test_support::keep_form_at_every_size(&view);
         assert_eq!(
             row(&page, "window-rules-rule#0").label,
             "Files: desktop 3, maximized"
@@ -1363,7 +1350,7 @@ mod tests {
     }
 
     #[test]
-    fn save_waits_for_room_and_the_page_fits_the_most_rules_the_desktop_keeps() {
+    fn save_waits_for_room_and_the_page_lists_the_most_rules_the_desktop_keeps() {
         let mut kept = standing();
         let rules: Vec<_> = (0..32)
             .map(|index| {
@@ -1377,11 +1364,8 @@ mod tests {
         let (mut page, _) = desktop_answering(kept);
         page.refresh();
         let view = page.view();
-        assert!(
-            view.rows.len() <= 128,
-            "{} rows is more than a form shows",
-            view.rows.len()
-        );
+        let rules = view.rows.iter().filter(|row| row.id.starts_with(SUMMARY));
+        assert_eq!(rules.count(), 32);
         assert_eq!(
             row(&page, FULL).label,
             "The desktop keeps at most 32 rules. Remove one to add another."
@@ -1469,5 +1453,28 @@ mod tests {
         assert_eq!(connector_of("card0-DP-1"), "DP-1");
         assert_eq!(connector_of("card12-HDMI-A-1"), "HDMI-A-1");
         assert_eq!(connector_of("virtual"), "virtual");
+    }
+
+    #[test]
+    fn a_desktop_that_misses_one_reading_keeps_its_rules_in_view() {
+        let mut readings = 0;
+        let mut page = WindowRules::with_relay(Box::new(move |_| {
+            readings += 1;
+            if readings == 2 {
+                return Err(NoAnswer::Unreachable("reloading".into()));
+            }
+            Ok(serde_json::to_vec(&standing()).unwrap())
+        }));
+        page.refresh();
+        assert_eq!(page.refresh_within(), None);
+        let rules = page.view().rows;
+        page.refresh();
+        assert_eq!(page.view().rows, rules);
+        assert!(page
+            .view()
+            .notice
+            .is_some_and(|notice| notice.contains("could not be reached")));
+        page.refresh();
+        assert!(page.view().notice.is_none());
     }
 }

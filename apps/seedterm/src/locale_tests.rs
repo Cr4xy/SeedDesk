@@ -91,7 +91,7 @@ fn long_pty_names_keep_complete_close_instruction_and_live_opaque_detail() {
         window.regional_changed(true);
         let app = &window.app().panes[0].app;
         let confirm = app.confirm.as_ref().unwrap();
-        assert!(confirm.question.starts_with("Möchten Sie diesen Reiter"));
+        assert!(confirm.question.starts_with("Diesen Tab schließen?"));
         assert!(confirm.question.ends_with(&title));
         assert!(confirm.detail.contains("wird es beendet"));
         assert!(confirm.detail.ends_with(&program));

@@ -7,5 +7,13 @@
       "build-runtime-renderer",
       "clippy-seeddesk-ui"
     ]
+  },
+  "seeddesk-theme-convert.rs": {
+    "jobs": [
+      "fmt-seeddesk-ui",
+      "clippy-seeddesk-ui",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features"
+    ]
   }
 }

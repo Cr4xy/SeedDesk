@@ -437,10 +437,70 @@ class ChatTranscriptTest(unittest.TestCase):
                      (CHAT, "--first-only"), ("--all", "--include-unknown"),
                      ("--all", "--with-context"), ("--all", "--person-only", "--answers-only"),
                      ("--all", "--since", when(2), "--until", when(2)),
-                     ("--all", "--max-chars", "0")):
+                     ("--all", "--max-chars", "0"), (), ("--status", CHAT, "--grep", "x"),
+                     (CHAT, "--grep", "(unclosed")):
             with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
                 self.run_reader(*argv)
             self.assertEqual(error.exception.code, 2)
+
+    def test_one_chat_is_read_as_json_with_each_message_bounded(self) -> None:
+        self.write(CHAT, CONVERSATION, UNFINISHED)
+        status, out, err = self.run_reader(CHAT, "--json", "--max-chars", "6")
+        self.assertEqual((status, err), (0, ""))
+        rows = [json.loads(line) for line in out.splitlines()]
+        _, text, _ = self.run_reader(CHAT)
+        self.assertEqual(len(rows), text.count("\n=== "))
+        self.assertEqual({row["chat"] for row in rows}, {CHAT})
+        self.assertEqual((rows[0]["speaker"], rows[0]["text"], rows[0]["truncated"], rows[0]["at_unix_ms"]),
+                         ("user", "Review\n[truncated]", True, at(1)))
+        self.assertEqual((rows[-1]["text"], rows[-1]["truncated"]), ("Thanks\n[truncated]", True))
+        _, whole, _ = self.run_reader(CHAT, "--json", "--answers-only", "--last", "1")
+        [answer] = [json.loads(line) for line in whole.splitlines()]
+        self.assertEqual((answer["speaker"], answer["truncated"]), ("agent", False))
+        self.assertIn("here is the report", answer["text"])
+        _, plain, _ = self.run_reader(CHAT, "--max-chars", "6")
+        self.assertTrue(plain.startswith(HEADING))
+        self.assertIn(f"=== User · {when(1)} ===\nReview\n[truncated]\n", plain)
+
+    def test_grep_is_a_case_insensitive_expression_and_last_counts_its_matches(self) -> None:
+        self.write(CHAT, CONVERSATION, UNFINISHED)
+
+        def texts(*argv: str) -> list[str]:
+            status, out, err = self.run_reader(CHAT, "--json", *argv)
+            self.assertEqual((status, err), (0, ""))
+            return [json.loads(line)["text"].strip() for line in out.splitlines()]
+
+        self.assertEqual(texts("--grep", "SECOND answer"), ["Second answer."])
+        self.assertEqual(texts("--grep", "^(thanks|review)"), ["Review the linked chat.", "Thanks."])
+        self.assertEqual(texts("--grep", "^(thanks|review)", "--last", "1"), ["Thanks."])
+        self.assertEqual(texts("--grep", "elapsed"), [])
+        self.assertEqual(texts("--grep", "elapsed", "--notices"), ["Agent parked while its gate runs. Elapsed: 9s"])
+        self.assertEqual(texts("--grep", "no such words"), [])
+
+    def test_grep_filters_the_cross_chat_history_too(self) -> None:
+        self.history_fixture()
+        rows, _ = self.history_rows("--include-archived", "--grep", "OPENING")
+        self.assertTrue(rows)
+        self.assertTrue(all("opening" in row["text"].lower() for row in rows), rows)
+        people, _ = self.history_rows("--include-archived", "--person-only", "--grep", "follow-up")
+        self.assertEqual([row["text"] for row in people], ["Archived person's follow-up"])
+
+    def test_several_chats_are_read_one_after_another_in_the_order_named(self) -> None:
+        self.write(CHAT, CONVERSATION, UNFINISHED)
+        self.write(OTHER, [{**HEADER, "uuid": OTHER, "chat": 8},
+                           {"kind": "user", "text": "Other opening", "at_unix_ms": at(0)},
+                           {"kind": "delta", "item": "o", "text": "Other report", "at_unix_ms": at(1)}])
+        singles = [self.run_reader(name)[1] for name in (OTHER, CHAT)]
+        status, out, err = self.run_reader(OTHER[:8], f"chat:{CHAT}", OTHER)
+        self.assertEqual((status, err), (0, ""))
+        self.assertEqual(out, "\n".join(singles))
+        # --last is each chat's own: this prints every chat's final report.
+        _, reports, _ = self.run_reader(CHAT, OTHER, "--answers-only", "--last", "1", "--json")
+        self.assertEqual([(row["chat"], row["text"].strip()) for row in map(json.loads, reports.splitlines())],
+                         [(CHAT, "Gate passed; here is the report."), (OTHER, "Other report")])
+        status, out, err = self.run_reader(CHAT, "a" * 32)
+        self.assertEqual((status, out), (1, ""))
+        self.assertIn("has a transcript", err)
 
     def test_missing_or_invalid_provenance_never_proves_a_person_wrote_an_opening(self) -> None:
         self.write(CHAT, [HEADER,

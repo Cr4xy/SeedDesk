@@ -1258,6 +1258,7 @@ fn fleet_status_reports_an_absent_exact_child_branch_without_a_git_error() {
     let rows = reply.data["children"].as_array().unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0]["identity"], child);
+    assert_eq!(rows[0]["title"], "Parser");
     assert_eq!(rows[0]["branch_tip"], Value::Null);
     assert_eq!(rows[0]["ahead"], Value::Null);
     assert_eq!(rows[0]["behind"], Value::Null);
@@ -1359,6 +1360,7 @@ fn fleet_status_reads_reports_integration_archiving_and_branch_distance() {
         assert_eq!(row["behind"], 1, "{row}");
         assert_eq!(row["gate"]["mode"], "no_gates");
         assert_eq!(row["latest_report"]["commit"], work);
+        assert_eq!(row["latest_report"]["summary"], "The work.");
         assert_eq!(
             row["latest_report"]["repositories"],
             json!([{"repository": "our-apps", "commit": "a".repeat(40)}])
@@ -2920,13 +2922,6 @@ fn a_worktreeless_coordinator_spawns_lands_itself_children_and_reads_them_landed
     make_coordinator(&runtime, &[model()]);
     store.write_chat_auto_merge(&identity, true).unwrap();
 
-    // Non-self-landing children still require the coordinator's SeedDesk worktree.
-    refused(
-        spawn(&mut runtime, model(), None),
-        "no SeedDesk worktree for its children to branch from",
-    );
-    assert!(store.coordinator_children(&identity).unwrap().is_empty());
-
     // Self-landing children branch from canonical and succeed without a coordinator worktree.
     let (_, canonical, canonical_branch) =
         crate::ChatWorkspace::canonical_base(&workspace.canonical_root).unwrap();
@@ -3113,4 +3108,102 @@ fn a_worktreeless_coordinator_spawns_lands_itself_children_and_reads_them_landed
             .standing,
         crate::plan::ChildStanding::Reported
     );
+}
+
+#[test]
+fn a_worktreeless_coordinator_starts_children_where_its_own_worktree_would_open() {
+    seeddesk_test_seal::seal_test!();
+    let (_temporary, mut runtime) = fixture();
+    let store = store(&runtime);
+    let (_original, workspace) = switch_to_worktreeless_child(&mut runtime, 946, OTHER);
+    let identity = runtime.own_identity();
+    make_coordinator(&runtime, &[model()]);
+    let recorded = workspace.base_oid.clone();
+    // Canonical moved on after this chat was created.
+    run_git(
+        &workspace.canonical_root,
+        &["commit", "--allow-empty", "-m", "Landed since"],
+    );
+    let (_, newest, _) = crate::ChatWorkspace::canonical_base(&workspace.canonical_root).unwrap();
+    assert_ne!(newest, recorded);
+
+    let spawn_at = |runtime: &mut ChatHostRuntime, request: &str, start_commit: Option<String>| {
+        runtime.answer_coordinator_tool(&CoordinatorToolCall::SpawnChild {
+            request_id: request.to_owned(),
+            title: "Parser".to_owned(),
+            opening: "Build the parser.".to_owned(),
+            model: model().context_key().to_owned(),
+            start_commit,
+            gate_mode: ChildGateMode::NoGates,
+            coordinator_models: None,
+            keep_after_integration: false,
+            lands_itself: false,
+            path_access: Vec::new(),
+        })
+    };
+    refused(
+        spawn_at(&mut runtime, "missing", Some("f".repeat(40))),
+        "There is no commit",
+    );
+    assert!(store.coordinator_children(&identity).unwrap().is_empty());
+
+    let by_default = spawn_at(&mut runtime, "default", None).unwrap();
+    assert!(by_default.summary.contains("open_worktree"));
+    let named = spawn_at(&mut runtime, "named", Some(recorded.clone())).unwrap();
+    for (reply, start) in [(&by_default, &newest), (&named, &recorded)] {
+        assert_eq!(reply.data["start_commit"], **start);
+        let child = reply.data["chat"].as_str().unwrap();
+        let header = chat_header(&store, child);
+        assert_eq!(&header.base_oid, start);
+        // The coordinator's branch marks a child, whose work comes back instead of landing.
+        assert_eq!(header.base_branch, workspace.branch);
+        assert_eq!(
+            crate::parent_chat_of(&header.base_branch),
+            Some(identity.as_str())
+        );
+        assert!(!child_setting(&store, child).lands_itself);
+
+        // The child can work and be measured before its coordinator's branch exists.
+        let opened =
+            crate::ChatWorkspace::open_stored_directory(&store, &workspace.canonical_root, &header)
+                .unwrap()
+                .open_worktree_at(&header.base_oid, &header.base_branch, &header.base_oid)
+                .unwrap();
+        let head = git_head(&opened.path);
+        assert_eq!(&head, start);
+        let assessment = opened.inspect().unwrap();
+        assert_eq!(&assessment.proposal_base_oid, start);
+        assert!(assessment.changed_paths.is_empty());
+    }
+    let fleet = runtime
+        .answer_coordinator_tool(&CoordinatorToolCall::SpawnChildren {
+            shared: "Shared.".to_owned(),
+            children: vec![
+                json!({"title": "One", "opening": "Do one.", "model": model().context_key()}),
+                json!({"title": "Two", "opening": "Do two.", "model": model().context_key(),
+                    "start_commit": recorded}),
+            ],
+            request_id: "fleet".to_owned(),
+        })
+        .unwrap();
+    assert_eq!(fleet.outcome, VmPortalOutcome::Ok, "{}", fleet.data);
+    assert_eq!(fleet.data["children"][0]["start_commit"], newest);
+    assert_eq!(fleet.data["children"][1]["start_commit"], recorded);
+    assert!(!runtime.host.session.workspace.has_worktree());
+
+    // A replay keeps the start it was given, though canonical moved again.
+    run_git(
+        &workspace.canonical_root,
+        &["commit", "--allow-empty", "-m", "Landed later"],
+    );
+    let replayed = spawn_at(&mut runtime, "default", None).unwrap();
+    assert_eq!(replayed.data["chat"], by_default.data["chat"]);
+    assert_eq!(replayed.data["start_commit"], newest);
+
+    // A child coordinator's own worktree would open at its recorded base, so its children start
+    // there rather than on a canonical commit its parent may not hold.
+    runtime.host.session.workspace.base_branch = format!("mutator/{LEAF}/chat-9");
+    let below = spawn_at(&mut runtime, "below", None).unwrap();
+    assert_eq!(below.data["start_commit"], recorded);
+    assert_eq!(below.data["base_branch"], workspace.branch);
 }

@@ -25,11 +25,16 @@
 //! starts it; portal processes only read.
 
 use super::generated::{self, Kind};
-use seeddesk_ui::appearance::theme::{self, Face, FaceRole, Theme};
-use seeddesk_ui::appearance::Snapshot;
+use seeddesk_ui::appearance::theme::{
+    self, repository, theme_bundle_fonts_key, Face, FaceRole, Faces, Theme, ThemeBundleFont,
+    ThemeBundleFontsKey,
+};
+use seeddesk_ui::appearance::{Snapshot, TrustedSurface};
+use seeddesk_ui::text_layout::font_family_name;
 use std::{
+    borrow::Cow,
     cell::RefCell,
-    collections::HashMap,
+    collections::{BTreeSet, HashMap, VecDeque},
     io,
     path::{Path, PathBuf},
     sync::{mpsc, Arc},
@@ -46,39 +51,211 @@ const KIND: Kind = Kind {
     marker: MARKER,
 };
 
-struct Generated {
+struct OwnedFile {
     name: String,
-    files: Vec<generated::File<'static>>,
+    bytes: Cow<'static, [u8]>,
 }
 
-fn generated(theme: &Theme) -> Option<Generated> {
+struct Generated {
+    name: String,
+    files: Vec<OwnedFile>,
+}
+
+impl Generated {
+    fn refs(&self) -> Vec<generated::File<'_>> {
+        self.files
+            .iter()
+            .map(|file| (file.name.as_str(), file.bytes.as_ref()))
+            .collect()
+    }
+}
+
+fn font_extension(bytes: &[u8]) -> &'static str {
+    match bytes.get(0..4) {
+        Some(b"OTTO") => "otf",
+        Some(b"ttcf") => "ttc",
+        _ => "ttf",
+    }
+}
+
+/// Safe, flat, content-addressed filename inside the managed fontconfig staging
+/// directory derived solely from the validated asset ID, SHA-256 prefix, and
+/// SFNT magic header (never trusting the bundle's relative path).
+fn sanitized_bundle_font_filename(asset_id: &str, sha256: &str, bytes: &[u8]) -> String {
+    let mut stem: String = asset_id
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric() || *ch == '-' || *ch == '_')
+        .take(40)
+        .collect();
+    if stem.is_empty() {
+        stem.push_str("font");
+    }
+    let prefix: String = sha256
+        .chars()
+        .filter(|ch| ch.is_ascii_hexdigit())
+        .take(12)
+        .collect();
+    let ext = font_extension(bytes);
+    format!("bundle-{stem}-{prefix}.{ext}")
+}
+
+fn collect_bundle_fonts(theme: &Theme, home: Option<&Path>) -> Vec<OwnedFile> {
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for role in FaceRole::ALL {
+        let Some(font) = ThemeBundleFont::for_theme_with_home(theme, role, home) else {
+            continue;
+        };
+        if !seen.insert((font.asset_id.clone(), font.sha256.clone())) {
+            continue;
+        }
+        let Ok(bytes) = font.read_bytes(home) else {
+            continue;
+        };
+        if font_family_name(&bytes, 0).is_none() {
+            continue;
+        }
+        let name = sanitized_bundle_font_filename(&font.asset_id, &font.sha256, &bytes);
+        out.push(OwnedFile { name, bytes });
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
+}
+
+fn generated(theme: &Theme, home: Option<&Path>) -> Option<Generated> {
     let faces = theme.typography.faces.installed();
-    if faces.is_empty() {
+    let bundled = collect_bundle_fonts(theme, home);
+    if faces.is_empty() && bundled.is_empty() {
         return None;
     }
-    let mut files = vec![(MARKER_FILE, MARKER_TEXT.as_bytes())];
+    let mut files = vec![OwnedFile {
+        name: MARKER_FILE.to_owned(),
+        bytes: Cow::Borrowed(MARKER_TEXT.as_bytes()),
+    }];
     for file in faces
         .iter()
         .copied()
         .filter_map(Face::installed_files)
         .flatten()
     {
-        files.push((file.name, file.bytes));
+        files.push(OwnedFile {
+            name: file.name.to_owned(),
+            bytes: Cow::Borrowed(file.bytes),
+        });
     }
-    // The files are the faces' own compiled-in bytes, so the faces decide
-    // the name; a portal asking several times a second hashes them once.
-    let name = NAMES.with(|names| {
-        names
-            .borrow_mut()
-            .entry(faces)
-            .or_insert_with(|| KIND.name(&files))
-            .clone()
-    });
+    let has_bundled = !bundled.is_empty();
+    files.extend(bundled);
+    let name = if !has_bundled {
+        // The files are the faces' own compiled-in bytes, so the faces decide
+        // the name; a portal asking several times a second hashes them once.
+        let file_refs: Vec<generated::File<'_>> = files
+            .iter()
+            .map(|file| (file.name.as_str(), file.bytes.as_ref()))
+            .collect();
+        NAMES.with(|names| {
+            names
+                .borrow_mut()
+                .entry(faces)
+                .or_insert_with(|| KIND.name(&file_refs))
+                .clone()
+        })
+    } else {
+        let file_refs: Vec<generated::File<'_>> = files
+            .iter()
+            .map(|file| (file.name.as_str(), file.bytes.as_ref()))
+            .collect();
+        KIND.name(&file_refs)
+    };
     Some(Generated { name, files })
+}
+
+/// Staging identity combining built-in faces and every resolved bundled font's
+/// asset ID, path, SHA-256, and repository commit/source. Comparing this key
+/// catches font-only theme switches and same-theme font updates even when
+/// published `theme.json` (which omits `bundle`) stayed byte-identical.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct StagingKey {
+    theme_name: String,
+    faces: Faces,
+    bundled: ThemeBundleFontsKey,
+}
+
+fn staging_key(theme: &Theme, home: Option<&Path>) -> StagingKey {
+    StagingKey {
+        theme_name: theme.name.clone(),
+        faces: theme.typography.faces,
+        bundled: theme_bundle_fonts_key(theme, home),
+    }
+}
+
+/// Cached portal metadata for one `(StagingKey, home)` pair so repeated D-Bus
+/// reads of `font-name`, `monospace-font-name`, and `fontconfig/serial` do not
+/// re-read or re-hash bundled font files on disk.
+#[derive(Clone)]
+struct PortalFontMeta {
+    dir_name: String,
+    file_sizes: Vec<(String, u64)>,
+    interface_family: Option<String>,
+    monospace_family: Option<String>,
+}
+
+const MAX_PORTAL_FONT_META: usize = 16;
+
+#[derive(Default)]
+struct PortalFontMetaCache {
+    entries: VecDeque<((StagingKey, PathBuf), PortalFontMeta)>,
+}
+
+impl PortalFontMetaCache {
+    fn get(&mut self, key: &(StagingKey, PathBuf)) -> Option<PortalFontMeta> {
+        let pos = self.entries.iter().position(|(k, _)| k == key)?;
+        let (k, meta) = self.entries.remove(pos)?;
+        let cloned = meta.clone();
+        self.entries.push_back((k, meta));
+        Some(cloned)
+    }
+
+    fn insert(&mut self, key: (StagingKey, PathBuf), meta: PortalFontMeta) {
+        let existing = self.entries.iter().position(|(k, _)| k == &key);
+        if let Some(pos) = existing {
+            self.entries.remove(pos);
+        }
+        while self.entries.len() >= MAX_PORTAL_FONT_META {
+            self.entries.pop_front();
+        }
+        self.entries.push_back((key, meta));
+    }
 }
 
 thread_local! {
     static NAMES: RefCell<HashMap<Vec<Face>, String>> = RefCell::new(HashMap::new());
+    static PORTAL_META: RefCell<PortalFontMetaCache> = RefCell::new(PortalFontMetaCache::default());
+}
+
+fn cached_portal_meta(theme: &Theme, home: &Path) -> Option<PortalFontMeta> {
+    let key = (staging_key(theme, Some(home)), home.to_path_buf());
+    if let Some(meta) = PORTAL_META.with(|cache| cache.borrow_mut().get(&key)) {
+        return Some(meta);
+    }
+    let wanted = generated(theme, Some(home))?;
+    let file_sizes: Vec<(String, u64)> = wanted
+        .files
+        .iter()
+        .map(|file| (file.name.clone(), file.bytes.len() as u64))
+        .collect();
+    let extract_family = |role: FaceRole| -> Option<String> {
+        let font = ThemeBundleFont::for_theme_with_home(theme, role, Some(home))?;
+        let bytes = font.read_bytes(Some(home)).ok()?;
+        font_family_name(&bytes, 0)
+    };
+    let meta = PortalFontMeta {
+        dir_name: wanted.name,
+        file_sizes,
+        interface_family: extract_family(FaceRole::Interface),
+        monospace_family: extract_family(FaceRole::Monospace),
+    };
+    PORTAL_META.with(|cache| cache.borrow_mut().insert(key, meta.clone()));
+    Some(meta)
 }
 
 /// Where fontconfig looks for a person's own faces.
@@ -88,9 +265,10 @@ fn directory(home: &Path) -> PathBuf {
 
 fn install(home: &Path, theme: &Theme) -> io::Result<Option<String>> {
     let root = directory(home);
-    let wanted = generated(theme);
+    let wanted = generated(theme, Some(home));
     if let Some(wanted) = &wanted {
-        KIND.install(&root, &wanted.name, &wanted.files)?;
+        let refs = wanted.refs();
+        KIND.install(&root, &wanted.name, &refs)?;
     }
     // A failed cleanup must not hide complete, readable new faces.
     if let Err(error) = KIND.retire(&root, wanted.as_ref().map(|wanted| wanted.name.as_str())) {
@@ -102,8 +280,10 @@ fn install(home: &Path, theme: &Theme) -> io::Result<Option<String>> {
 /// The directory `theme`'s faces are installed in under `home`, when it is in
 /// place: the portal's read-only check, which can neither install nor retire.
 pub fn installed_for(theme: &Theme, home: Option<&Path>) -> Option<String> {
-    let wanted = generated(theme)?;
-    generated::present(&directory(home?).join(&wanted.name), &wanted.files).then_some(wanted.name)
+    let home = home?;
+    let meta = cached_portal_meta(theme, home)?;
+    generated::present_sizes(&directory(home).join(&meta.dir_name), &meta.file_sizes)
+        .then_some(meta.dir_name)
 }
 
 /// Derives a fontconfig serial from the installed directory digest so every installation changes
@@ -119,6 +299,35 @@ pub fn serial(installed: Option<&str>) -> i32 {
         })
 }
 
+fn installed_bundle_family(
+    snapshot: &Snapshot,
+    role: FaceRole,
+    installed: bool,
+    home: Option<&Path>,
+) -> Option<String> {
+    if !installed || TrustedSurface::active() {
+        return None;
+    }
+    // Respect explicit user interface/monospace font overrides before checking
+    // cached theme family metadata.
+    let font = ThemeBundleFont::for_snapshot_with_home(snapshot, role, home)?;
+    if let Some(home) = home {
+        let theme = Theme::chosen(&snapshot.preferences, snapshot.theme.as_deref());
+        if let Some(meta) = cached_portal_meta(&theme, home) {
+            let cached = match role {
+                FaceRole::Interface => meta.interface_family,
+                FaceRole::Monospace => meta.monospace_family,
+                FaceRole::Heading | FaceRole::Display => None,
+            };
+            if cached.is_some() {
+                return cached;
+            }
+        }
+    }
+    let face = font.load_face(home).ok()?;
+    face.family_name()
+}
+
 fn installed_face(snapshot: &Snapshot, role: FaceRole, installed: bool) -> Option<&'static str> {
     let face = snapshot.face(role);
     installed
@@ -126,41 +335,67 @@ fn installed_face(snapshot: &Snapshot, role: FaceRole, installed: bool) -> Optio
         .flatten()
 }
 
-pub fn interface_font_name(snapshot: &Snapshot, installed: bool) -> &'static str {
-    installed_face(snapshot, FaceRole::Interface, installed).unwrap_or_else(|| {
-        match snapshot.interface_font() {
-            seeddesk_ui::appearance::InterfaceFont::Original => "Sans",
-            font => font.label(),
-        }
-    })
+pub fn interface_font_name(snapshot: &Snapshot, installed: bool) -> Cow<'static, str> {
+    let home = repository::bundle_home();
+    interface_font_name_with_home(snapshot, installed, home.as_deref())
 }
 
-pub fn monospace_font_name(snapshot: &Snapshot, installed: bool) -> &'static str {
-    installed_face(snapshot, FaceRole::Monospace, installed)
-        .unwrap_or_else(|| snapshot.monospace_font().label())
+pub fn interface_font_name_with_home(
+    snapshot: &Snapshot,
+    installed: bool,
+    home: Option<&Path>,
+) -> Cow<'static, str> {
+    if let Some(family) = installed_bundle_family(snapshot, FaceRole::Interface, installed, home) {
+        return Cow::Owned(family);
+    }
+    Cow::Borrowed(
+        installed_face(snapshot, FaceRole::Interface, installed).unwrap_or_else(|| match snapshot
+            .interface_font()
+        {
+            seeddesk_ui::appearance::InterfaceFont::Original => "Sans",
+            font => font.label(),
+        }),
+    )
+}
+
+pub fn monospace_font_name(snapshot: &Snapshot, installed: bool) -> Cow<'static, str> {
+    let home = repository::bundle_home();
+    monospace_font_name_with_home(snapshot, installed, home.as_deref())
+}
+
+pub fn monospace_font_name_with_home(
+    snapshot: &Snapshot,
+    installed: bool,
+    home: Option<&Path>,
+) -> Cow<'static, str> {
+    if let Some(family) = installed_bundle_family(snapshot, FaceRole::Monospace, installed, home) {
+        return Cow::Owned(family);
+    }
+    Cow::Borrowed(
+        installed_face(snapshot, FaceRole::Monospace, installed)
+            .unwrap_or_else(|| snapshot.monospace_font().label()),
+    )
 }
 
 struct Job {
-    theme: Arc<Theme>,
+    key: StagingKey,
     result: mpsc::Receiver<io::Result<Option<String>>>,
 }
 
 #[derive(Default)]
 struct Publication {
-    theme: Option<Arc<Theme>>,
+    key: Option<StagingKey>,
     installed: Option<String>,
     job: Option<Job>,
 }
 
 impl Publication {
-    /// The directory in place for `theme`: nothing until the installation
-    /// for that very theme has finished.
-    fn installed(&self, theme: &Theme) -> Option<&str> {
-        self.installed.as_deref().filter(|_| {
-            self.theme
-                .as_deref()
-                .is_some_and(|held| std::ptr::eq(held, theme) || held == theme)
-        })
+    /// The directory in place for `key`: nothing until the installation for
+    /// that exact theme + bundled font set has finished.
+    fn installed(&self, key: &StagingKey) -> Option<&str> {
+        self.installed
+            .as_deref()
+            .filter(|_| self.key.as_ref() == Some(key))
     }
 
     fn complete(&mut self) {
@@ -176,7 +411,7 @@ impl Publication {
             }
             Err(mpsc::TryRecvError::Disconnected) => self.installed = None,
         }
-        self.theme = Some(Arc::clone(&job.theme));
+        self.key = Some(job.key.clone());
         self.job = None;
     }
 }
@@ -187,7 +422,9 @@ thread_local! {
 
 pub fn active() -> Option<String> {
     let theme = theme::current();
-    PUBLICATION.with(|held| held.borrow().installed(&theme).map(str::to_owned))
+    let home = repository::bundle_home();
+    let key = staging_key(&theme, home.as_deref());
+    PUBLICATION.with(|held| held.borrow().installed(&key).map(str::to_owned))
 }
 
 /// Call only on active Key/Event requests, never candidate restoration; returns whether installed
@@ -197,33 +434,37 @@ pub fn refresh(home: Option<&Path>) -> bool {
         return false;
     };
     let theme = theme::current();
+    let key = staging_key(&theme, Some(home));
     PUBLICATION.with(|held| {
         let mut publication = held.borrow_mut();
-        let before = publication.installed(&theme).map(str::to_owned);
+        let before = publication.installed(&key).map(str::to_owned);
         publication.complete();
-        if publication.job.is_none() && publication.theme.as_deref() != Some(theme.as_ref()) {
+        if publication.job.is_none() && publication.key.as_ref() != Some(&key) {
             let (send, result) = mpsc::channel();
             let home = home.to_owned();
             let written = Arc::clone(&theme);
+            let available = repository::available();
             match std::thread::Builder::new()
                 .name("theme-fonts".into())
                 .spawn(move || {
+                    repository::adopt_available(available);
+                    repository::adopt_bundle_home(Some(home.clone()));
                     let _ = send.send(install(&home, &written));
                 }) {
                 Ok(_) => {
                     publication.job = Some(Job {
-                        theme: Arc::clone(&theme),
+                        key: key.clone(),
                         result,
                     });
                 }
                 Err(error) => {
-                    publication.theme = Some(Arc::clone(&theme));
+                    publication.key = Some(key.clone());
                     publication.installed = None;
                     eprintln!("theme_fonts_unavailable kind=spawn error={error}");
                 }
             }
         }
-        before.as_deref() != publication.installed(&theme)
+        before.as_deref() != publication.installed(&key)
     })
 }
 

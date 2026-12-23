@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use seeddesk_app_drawing::canvas::Canvas;
 use seeddesk_app_drawing::geom::Rect;
 use seeddesk_app_drawing::icon::Common;
+use seeddesk_app_drawing::shown_text;
 use seeddesk_app_drawing::text::Text;
 use seeddesk_app_drawing::widget::{
     build_id, Hierarchy, WidgetInteractionState, WidgetInventoryNode, WidgetInventoryPayload,
@@ -23,6 +24,7 @@ use seeddesk_app_widgets::field_input::Input;
 use seeddesk_app_widgets::keys::Key;
 use seeddesk_app_widgets::split_pane::{Memory, SplitPane};
 use seeddesk_app_widgets::tabs::{self, Described, Part, Placement, Step, TabStrip, TabStyle};
+use seeddesk_ui::accessibility::pointer::{PointerOperation, PointerTarget};
 use seeddesk_ui::appearance::metric;
 use seeddesk_ui::ButtonState;
 use serde_json::Value;
@@ -70,6 +72,9 @@ pub struct Tabbed {
     height: i32,
     scale: i32,
     keyboard: bool,
+    /// Whether the window follows what an assisted pointer could press here, which only the
+    /// chosen tab is told.
+    pointer_assistance: bool,
     /// Outer visibility is distinct from keyboard focus or the selected tab.
     shown: bool,
     /// Tracks which tabs think they have keyboard focus; updates defer until a call provides &mut
@@ -88,6 +93,8 @@ pub struct Tabbed {
     /// once.
     pixels: Vec<u8>,
     pending_tab: Option<usize>,
+    /// The setting to show on the tab being waited for, once its turn comes.
+    pending_reveal: Option<String>,
     leave_requested: bool,
 }
 
@@ -111,6 +118,7 @@ impl Tabbed {
             height: 1,
             scale: 1,
             keyboard: true,
+            pointer_assistance: false,
             shown: false,
             believes: vec![true; count],
             hovered: None,
@@ -120,6 +128,7 @@ impl Tabbed {
             capture: None,
             pixels: Vec::new(),
             pending_tab: None,
+            pending_reveal: None,
             leave_requested: false,
         }
     }
@@ -130,6 +139,12 @@ impl Tabbed {
         self.pages
             .iter_mut()
             .find_map(|page| page.as_any_mut().downcast_mut::<T>())
+    }
+
+    /// The tab at `index` as its own type, for a test of a page with several alike.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn tab_mut<T: Page>(&mut self, index: usize) -> Option<&mut T> {
+        self.pages.get_mut(index)?.as_any_mut().downcast_mut::<T>()
     }
 
     fn top(&self) -> i32 {
@@ -210,6 +225,9 @@ impl Tabbed {
             return true;
         }
         self.pages[self.chosen].leaving();
+        if self.pointer_assistance {
+            self.pages[self.chosen].observe_pointer_assistance(false);
+        }
         self.pages[self.chosen].shown(false);
         for divider in self.pages[self.chosen].dividers() {
             divider.give_keys_back();
@@ -224,6 +242,9 @@ impl Tabbed {
             self.capture = None;
         }
         self.chosen = index;
+        if self.pointer_assistance {
+            self.pages[self.chosen].observe_pointer_assistance(true);
+        }
         self.pages[self.chosen].shown(self.shown);
         true
     }
@@ -290,6 +311,12 @@ impl Tabbed {
         chosen
     }
 
+    /// What the chosen tab's pointer targets are named by here, so a control of another tab
+    /// standing in the same place is another target.
+    fn target_prefix(&self) -> String {
+        format!("tab-{}-", self.chosen)
+    }
+
     fn own_nodes(&self) -> Vec<WidgetInventoryNode> {
         let strip = self.strip();
         let label = self.list_label();
@@ -335,6 +362,43 @@ fn lowered(mut node: Value, dy: i32) -> Value {
 }
 
 impl Page for Tabbed {
+    fn observe_pointer_assistance(&mut self, enabled: bool) {
+        self.pointer_assistance = enabled;
+        self.pages[self.chosen].observe_pointer_assistance(enabled);
+    }
+
+    /// The chosen tab's target, moved from its coordinates into this page's. The strip offers
+    /// none of its own.
+    fn pointer_target(&self, x: f64, y: f64) -> Option<PointerTarget> {
+        let top = self.top();
+        if y < f64::from(top) {
+            return None;
+        }
+        let mut target = self.pages[self.chosen].pointer_target(x, y - f64::from(top))?;
+        target.identity.insert_str(0, &self.target_prefix());
+        target.rectangle.y = target.rectangle.y.checked_add(top)?;
+        Some(target)
+    }
+
+    fn assist_pointer(
+        &mut self,
+        target: &PointerTarget,
+        operation: PointerOperation,
+        (x, y): (f64, f64),
+    ) -> bool {
+        let top = self.top();
+        let Some(identity) = target.identity.strip_prefix(&self.target_prefix()) else {
+            return false;
+        };
+        let Some(local_y) = target.rectangle.y.checked_sub(top) else {
+            return false;
+        };
+        let mut local = target.clone();
+        local.identity = identity.to_owned();
+        local.rectangle.y = local_y;
+        self.pages[self.chosen].assist_pointer(&local, operation, (x, y - f64::from(top)))
+    }
+
     /// The chosen tab's focus, moved from its coordinates into this page's,
     /// and named by the tab, so a focus on another tab is another target.
     fn focus_geometry(&self) -> Option<seeddesk_ui::accessibility::geometry::FocusGeometry> {
@@ -382,13 +446,16 @@ impl Page for Tabbed {
         let Some(tab) = self.pending_tab.take() else {
             return false;
         };
+        let reveal = self.pending_reveal.take();
         if !self.pages[self.chosen].can_leave() {
             return false;
         }
-        self.choose(tab) | self.catch_up(input, Modifiers::default())
+        let chosen = self.choose(tab) | self.catch_up(input, Modifiers::default());
+        reveal.is_some_and(|setting| self.pages[tab].reveal(&setting)) | chosen
     }
     fn cancel_leave(&mut self) {
         self.pending_tab = None;
+        self.pending_reveal = None;
         self.leave_requested = false;
     }
 
@@ -541,11 +608,12 @@ impl Page for Tabbed {
         let scale = self.scale;
         let (width, height) = (below.width * scale, below.height * scale);
         let bytes = usize::try_from(width * height * 4).unwrap_or(0);
-        self.pixels.clear();
+        // Keeps what the last frame left: the clear below writes every pixel.
         self.pixels.resize(bytes, 0);
         {
             let mut inner = Canvas::new(&mut self.pixels, width, height, scale);
             inner.clear(crate::theme::role_background());
+            let _in_page = shown_text::translated(below.x, below.y);
             self.pages[self.chosen].paint(&mut inner);
         }
         let stride = usize::try_from(width).unwrap_or(0) * 4;
@@ -559,6 +627,17 @@ impl Page for Tabbed {
                 target.copy_from_slice(source);
             }
         }
+    }
+
+    fn key_before_commands(
+        &mut self,
+        input: &mut Input,
+        key: &seeddesk_app_window::shell::Key<'_>,
+    ) -> bool {
+        // Only a key the tab takes is answered for: a tab catching up here was chosen by
+        // something that has already asked for a redraw.
+        self.catch_up(input, key.seat);
+        self.pages[self.chosen].key_before_commands(input, key)
     }
 
     fn key(&mut self, input: &mut Input, event: &KeyEvent, modifiers: Modifiers) -> bool {
@@ -775,12 +854,17 @@ impl Page for Tabbed {
     }
 
     fn reveal(&mut self, setting: &str) -> bool {
-        let tab = self
-            .entry
-            .tabs
+        let tabs = self.entry.tabs;
+        // A search lists a tab by its title beside the settings on it.
+        let tab = tabs
             .iter()
-            .position(|tab| tab.settings.contains(&setting));
+            .position(|tab| tab.title == setting)
+            .or_else(|| tabs.iter().position(|tab| tab.settings.contains(&setting)));
         let chosen = tab.is_some_and(|tab| self.choose(tab));
+        if self.pending_tab.is_some() {
+            self.pending_reveal = Some(setting.to_owned());
+            return chosen;
+        }
         self.pages[self.chosen].reveal(setting) || chosen
     }
 

@@ -1,4 +1,5 @@
-//! Text owned by the file chooser; ticket and provider values stay opaque.
+//! Text owned by the file chooser and the window that asks which program to open something with;
+//! ticket and provider values stay opaque.
 use seeddesk_app_file_browser::regional::{self, Catalog, OwnedMessage};
 pub static CATALOG: Catalog = Catalog::new(
     "file-chooser",
@@ -82,6 +83,18 @@ pub static CATALOG: Catalog = Catalog::new(
 pub fn text(key: &str) -> &'static str {
     regional::text(&CATALOG, key)
 }
+/// A sentence with `arguments` in it. Values too long for a sentence stand below it instead.
+pub fn format(key: &str, arguments: &[(&str, &str)]) -> String {
+    regional::format_message(&CATALOG, key, arguments, None).unwrap_or_else(|_| {
+        let values: Vec<&str> = arguments.iter().map(|(_, value)| *value).collect();
+        detail(key, &values.join("\n"))
+    })
+}
+pub fn plural(key: &str, count: usize) -> String {
+    let shown = regional::integer(count);
+    regional::plural_message(&CATALOG, key, count as u64, &[("count", &shown)])
+        .unwrap_or_else(|_| detail(key, &shown))
+}
 pub fn owned(key: &'static str) -> OwnedMessage {
     OwnedMessage::new(&CATALOG, key, &[], None)
 }
@@ -96,6 +109,31 @@ mod tests {
     #[test]
     fn chooser_component_catalog_is_complete() {
         super::CATALOG.validate().unwrap();
+    }
+    #[test]
+    fn every_message_is_translated_into_every_language() {
+        let english = include_str!("chooser_locales/en.json");
+        for (language, translation) in [
+            ("de", include_str!("chooser_locales/de.json")),
+            ("fr", include_str!("chooser_locales/fr.json")),
+            ("es", include_str!("chooser_locales/es.json")),
+            ("pt_BR", include_str!("chooser_locales/pt_BR.json")),
+            ("it", include_str!("chooser_locales/it.json")),
+            ("nl", include_str!("chooser_locales/nl.json")),
+            ("pl", include_str!("chooser_locales/pl.json")),
+            ("ru", include_str!("chooser_locales/ru.json")),
+            ("uk", include_str!("chooser_locales/uk.json")),
+            ("tr", include_str!("chooser_locales/tr.json")),
+            ("zh_CN", include_str!("chooser_locales/zh_CN.json")),
+            ("ko", include_str!("chooser_locales/ko.json")),
+            ("ja", include_str!("chooser_locales/ja.json")),
+        ] {
+            assert_eq!(
+                seeddesk_app_file_browser::regional::untranslated(english, translation).unwrap(),
+                Vec::<String>::new(),
+                "missing in {language}; see scripts/localization_catalogs.py --pending {language}"
+            );
+        }
     }
     #[test]
     fn external_failure_bytes_and_fixed_diagnostic_display_are_preserved() {

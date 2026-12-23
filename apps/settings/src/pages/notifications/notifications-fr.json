@@ -29,5 +29,6 @@
   "unconfirmed": "Le bureau n'a pas répondu à temps : on ne sait donc pas si votre dernière modification a été effectuée. Actualisez pour voir ce qui s'applique maintenant.",
   "invalid-reply": "La réponse du bureau n'a pas pu être lue. Actualisez pour réessayer.",
   "invalid-selection": "Ce choix ne correspond plus à ce que le bureau affiche. Actualisez, puis choisissez à nouveau.",
-  "desktop-problem": "Le bureau a signalé un problème avec les choix de notification :"
+  "desktop-problem": "Le bureau a signalé un problème avec les choix de notification :",
+  "unsaved-what": "les choix de notifications"
 }

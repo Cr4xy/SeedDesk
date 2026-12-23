@@ -215,7 +215,12 @@ impl App {
         }
         let Some(result) = &reply.holders else {
             view.result = None;
-            view.error = Some("The device did not return a holder inspection. Ask again.".into());
+            view.error = Some(
+                crate::explorer_locale::text(
+                    "The device did not return a holder inspection. Ask again.",
+                )
+                .into(),
+            );
             view.phase = HolderPhase::Failed;
             return;
         };
@@ -255,7 +260,10 @@ impl App {
                 || reply.plan.is_some()
                 || reply.holders.is_some()
             {
-                return Err("The cancellation reply belongs to another device request.".into());
+                return Err(crate::explorer_locale::text(
+                    "The cancellation reply belongs to another device request.",
+                )
+                .into());
             }
             if let Some(error) = &reply.error {
                 return Err(error.clone());
@@ -287,7 +295,7 @@ impl App {
         self.holder_recovery.busy.clear();
         self.holder_recovery.controls.clear();
         if let Some(identity) = self.holder_recovery.view.as_ref().map(|view| view.identity) {
-            self.holder_operation_failed(identity, "The device connection changed before inspection finished. Ask again for the current volume.");
+            self.holder_operation_failed(identity, crate::explorer_locale::text("The device connection changed before inspection finished. Ask again for the current volume."));
         }
         changed
     }

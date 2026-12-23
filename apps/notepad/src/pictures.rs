@@ -58,6 +58,9 @@ fn zoom() -> ZoomPan {
     .fitted(Fit::new().with_margin(8.).no_larger().following())
 }
 
+/// The closest a change is shown when the person goes to it.
+const REGION_ZOOM: f64 = 16.;
+
 pub const DEFINITION: WidgetSource = widget_source!(Definition);
 pub struct View {
     source: Source,
@@ -65,6 +68,8 @@ pub struct View {
     index: usize,
     data: Option<Loaded>,
     frame: Option<Frame>,
+    /// The memory of the frame before, which the next of its size is drawn into.
+    spare: Vec<u8>,
     error: Option<String>,
     lane: OwnedWorkLane<Result<Reply, String>>,
     mode: Mode,
@@ -108,6 +113,7 @@ impl View {
             index: 0,
             data: None,
             frame: None,
+            spare: Vec::new(),
             error: None,
             lane,
             mode: Mode::Split,
@@ -149,8 +155,9 @@ impl View {
                     return;
                 }
                 let cache = data.cache.clone();
+                let spare = std::mem::take(&mut self.spare);
                 self.lane.start(true, move || {
-                    image_gpu::render(pair, scene, &cache).map(|f| Reply::Drawn(Box::new(f)))
+                    image_gpu::render(pair, scene, &cache, spare).map(|f| Reply::Drawn(Box::new(f)))
                 });
             }
         } else {
@@ -203,7 +210,10 @@ impl View {
                     data.analysis = analysis;
                 }
             }
-            Ok(Reply::Drawn(frame)) => self.frame = Some(*frame),
+            Ok(Reply::Drawn(frame)) => {
+                let before = self.frame.replace(*frame);
+                self.spare = before.map_or_else(Vec::new, |frame| frame.bytes);
+            }
             Err(error) => self.error = Some(error),
         }
         true
@@ -239,6 +249,11 @@ impl View {
         match c {
             PreviousDiffPart => self.index > 0 && !self.busy(),
             NextDiffPart => self.index + 1 < self.history.len() && !self.busy(),
+            // A picture added or removed has nothing beside it to mix it with.
+            Wipe | Blend | Difference => self
+                .data
+                .as_ref()
+                .is_some_and(|d| d.pair.left.is_some() && d.pair.right.is_some()),
             NextRegion | PreviousRegion => self.data.as_ref().is_some_and(|d| {
                 d.analysis.tolerance == self.tolerance && !d.analysis.regions.is_empty()
             }),
@@ -291,11 +306,20 @@ impl View {
                 };
                 self.region = Some(index);
                 let r = regions[index];
-                self.zoom.fit(
-                    &scene.first,
-                    Extent::new(r.x.into(), r.y.into(), r.width.into(), r.height.into()),
-                    Fit::new().with_margin(f64::from(24 * self.scale)),
-                );
+                let region = Extent::new(r.x.into(), r.y.into(), r.width.into(), r.height.into());
+                let margin = f64::from(24 * self.scale);
+                self.zoom
+                    .fit(&scene.first, region, Fit::new().with_margin(margin));
+                // A change of a pixel or two keeps what stands around it in view.
+                if let Some(Scene { first, .. }) = self.scene() {
+                    if first.scale().0 > REGION_ZOOM {
+                        self.zoom.zoom_to(
+                            &first,
+                            (REGION_ZOOM, REGION_ZOOM),
+                            first.to_window(region.middle()),
+                        );
+                    }
+                }
             }
             _ => {}
         }
@@ -321,9 +345,17 @@ impl View {
             area.width / 2
         };
         let (left, right) = if mode == Mode::Split {
-            let (left, mut right) = area.split_left(cut);
-            right.width = left.width;
-            (left, right)
+            // Both as wide as the wider half, so they show the same part alike: in an odd width
+            // the first reaches one pixel under the second.
+            let width = area.width - cut;
+            (
+                Rect { width, ..area },
+                Rect {
+                    x: area.x + cut,
+                    width,
+                    ..area
+                },
+            )
         } else {
             (area, area)
         };
@@ -393,7 +425,10 @@ impl View {
             &[
                 ("count", &integer(a.count)),
                 ("total", &integer(a.total)),
-                ("share", &decimal(100. * a.count as f64 / a.total as f64, 3)),
+                (
+                    "share",
+                    &decimal(100. * a.count as f64 / a.total.max(1) as f64, 3),
+                ),
                 ("regions", &regions),
             ],
         )
@@ -462,6 +497,21 @@ impl View {
             b.as_deref().unwrap_or("—")
         ))
     }
+    /// The colours under the pointer, or what the view shows and takes.
+    fn hint(&self) -> String {
+        self.probe()
+            .filter(|_| self.peek.is_none())
+            .unwrap_or_else(|| {
+                let background = text(["Checkerboard", "Black", "White"][self.background]);
+                let action = match self.peek.unwrap_or(self.mode) {
+                    Mode::Before => text("Before"),
+                    Mode::Difference => text("Pink changed · Green added · Orange removed"),
+                    Mode::Wipe => text("Drag the divider"),
+                    _ => text("Hold Space for before"),
+                };
+                format!("{action}  ·  {background}")
+            })
+    }
     fn label(&self, i: usize, side: &Option<Image>) -> String {
         let caption = match &self.source {
             Source::Local(paths) => seeddesk_ui::hidden_characters::on_one_line(
@@ -485,11 +535,7 @@ impl View {
         self.zoom.drop_hold();
     }
     pub fn release_space(&mut self) -> bool {
-        if self.peek != Some(Mode::Before) {
-            return false;
-        }
-        self.peek = Some(Mode::After);
-        true
+        self.peek.take().is_some()
     }
     pub fn key(&mut self, key: &Key<'_>) -> bool {
         if key.keysym() == 32 && !key.modifiers.control && !key.modifiers.alt {
@@ -709,21 +755,7 @@ impl View {
                 )),
                 &SliderStyle::standard(),
             );
-            let hint = self
-                .probe()
-                .filter(|_| self.peek.is_none())
-                .unwrap_or_else(|| {
-                    let background = text(["Checkerboard", "Black", "White"][self.background]);
-                    let action = match self.peek.unwrap_or(self.mode) {
-                        Mode::Before => text("Before"),
-                        Mode::After => text("After"),
-                        Mode::Difference => text("Pink changed · Green added · Orange removed"),
-                        Mode::Wipe => text("Drag the divider"),
-                        _ => text("Hold Space for before, release for after"),
-                    };
-                    format!("{action}  ·  {background}")
-                });
-            draw(canvas, readout, &hint);
+            draw(canvas, readout, &self.hint());
         });
     }
 }
@@ -732,6 +764,7 @@ impl View {
 mod tests {
     use super::*;
     use crate::{
+        image_diff::sample,
         test_support::{open_viewer, run_window_command, ScratchStore},
         Notepad,
     };
@@ -755,6 +788,53 @@ mod tests {
         assert!(view.error.is_none(), "{:?}", view.error);
         assert!(view.frame.is_some());
     }
+
+    #[test]
+    fn a_picture_too_large_for_the_window_is_shown_smooth_and_at_its_size_exact() {
+        let dir = ScratchStore::new("picture-smaller");
+        let pair = [dir.path("before.png"), dir.path("after.png")];
+        // A screenshot's worth of thin upright, level and slanting lines on white.
+        let (width, height) = (1900, 1100);
+        let line = |x: i32, y: i32| x % 12 == 0 || y % 12 == 0 || (x + 2 * y) % 90 == 0;
+        for (path, ink) in pair.iter().zip([[0, 0, 0, 255], [0, 60, 160, 255]]) {
+            let rgba: Vec<u8> = (0..width * height)
+                .flat_map(|i| {
+                    if line(i % width, i / width) {
+                        ink
+                    } else {
+                        [255; 4]
+                    }
+                })
+                .collect();
+            let png = seeddesk_app_media::png::encode(1900, 1100, &rgba).unwrap();
+            seeddesk_atomic_file::write(path, png).unwrap();
+        }
+        let mut window = open_viewer(None);
+        window
+            .app
+            .open_pictures("pictures".into(), String::new(), Source::Local(pair))
+            .unwrap();
+        settle(&mut window);
+        assert!(run_window_command(&mut window, Command::Wipe as u32));
+        settle(&mut window);
+        let scene = window.app.picture().unwrap().scene().unwrap();
+        assert!(scene.first.scale().0 < 1.);
+        let (x, y) = scene.first.to_window((0., 0.));
+        let shown = Rect::new(x as i32 + 20, y as i32 + 20, 300, 200);
+        let shades = window.frame().colours(shown);
+        assert!(shades.len() > 4, "the lines are mixed in: {shades:x?}");
+
+        assert!(run_window_command(
+            &mut window,
+            Command::ActualPixels as u32
+        ));
+        settle(&mut window);
+        let area = window.app.picture().unwrap().scene().unwrap().area;
+        let shown = Rect::new(area.x + 10, area.y + 10, 300, 200);
+        let exact: Vec<_> = window.frame().colours(shown).into_iter().collect();
+        assert_eq!(exact, [0xff00_0000, 0xffff_ffff]);
+    }
+
     #[test]
     fn image_window_shares_zoom_scans_regions_and_reveals_each_side() {
         let dir = ScratchStore::new("picture-window");
@@ -830,18 +910,13 @@ mod tests {
         );
         window.key_up(Keysym::space);
         settle(&mut window);
-        assert!(
-            window
-                .app
-                .picture()
-                .unwrap()
-                .frame
-                .as_ref()
-                .unwrap()
-                .scene
-                .mode
-                == Mode::After
-        );
+        let view = window.app.picture().unwrap();
+        assert!(view.frame.as_ref().unwrap().scene.mode == Mode::Blend);
+        assert!(view.peek.is_none() && view.checked(Command::Blend));
+        let (x, y) = view.parts().1.middle();
+        window.move_to(x, y);
+        let hint = window.app.picture().unwrap().hint();
+        assert!(hint.contains('#'), "the pointer's colours are back: {hint}");
         assert!(run_window_command(&mut window, Command::Difference as u32));
         assert!(run_window_command(
             &mut window,
@@ -863,6 +938,91 @@ mod tests {
         assert!(!view
             .status()
             .contains(text("File changed, pixels identical")));
+    }
+
+    /// A view of `left` and `right` in a window `width` pixels wide, with nothing left to load.
+    fn loaded(left: Option<Image>, right: Option<Image>, width: i32) -> View {
+        let pair = Arc::new(Pair {
+            left,
+            right,
+            same_file: false,
+        });
+        let mut view = View::new(Source::Local(Default::default()), Arc::new(|| {}));
+        view.editor = Rect::new(0, 0, width, 500);
+        view.data = Some(Loaded {
+            analysis: pair.analyze(0).unwrap(),
+            pair,
+            cache: Arc::default(),
+        });
+        view
+    }
+
+    #[test]
+    fn going_to_a_tiny_change_keeps_what_stands_around_it_in_view() {
+        let before = vec![0xff10_2030; 200 * 200];
+        let mut after = before.clone();
+        after[100 * 200 + 100] = 0xffff_ffff;
+        let mut view = loaded(sample(200, &before), sample(200, &after), 800);
+        for command in [Command::NextRegion, Command::PreviousRegion] {
+            view.command(command);
+            let scene = view.scene().unwrap();
+            assert_eq!(view.region, Some(0));
+            assert!(
+                scene.first.scale().0 <= 16.,
+                "{} times as large",
+                scene.first.scale().0
+            );
+            let seen = scene.first.visible();
+            assert!(seen.width > 20. && seen.holds(100.5, 100.5));
+        }
+        // Zooming in by hand still reaches single pixels.
+        let scene = view.scene().unwrap();
+        view.zoom
+            .zoom(&scene.first, 1000., scene.first.area.middle());
+        assert_eq!(view.scene().unwrap().first.scale().0, 128.);
+    }
+
+    #[test]
+    fn a_picture_added_or_removed_offers_only_the_view_it_can_fill() {
+        let both = [
+            Command::SideBySide,
+            Command::Wipe,
+            Command::Blend,
+            Command::Difference,
+        ];
+        let picture = || sample(2, &[0xff00_00ff; 4]);
+        let view = loaded(picture(), picture(), 800);
+        assert!(both.iter().all(|command| view.enabled(*command)));
+        for (left, right) in [(None, picture()), (picture(), None)] {
+            let view = loaded(left, right, 800);
+            assert_eq!(
+                both.map(|command| view.enabled(command)),
+                [true, false, false, false]
+            );
+        }
+    }
+
+    #[test]
+    fn the_two_sides_fill_a_view_of_any_width() {
+        for width in [800, 801] {
+            let picture = || sample(20, &[0xff00_00ff; 400]);
+            let view = loaded(picture(), picture(), width);
+            let scene = view.scene().unwrap();
+            assert_eq!(scene.second.area.x, scene.cut);
+            assert_eq!(scene.second.area.right(), width);
+            assert_eq!(scene.first.area.width, scene.second.area.width);
+            assert!(scene.first.area.right() >= scene.cut);
+        }
+    }
+
+    #[test]
+    fn a_comparison_without_pixels_states_no_impossible_share() {
+        let mut view = loaded(None, None, 800);
+        view.tolerance = 5;
+        let data = view.data.as_mut().unwrap();
+        data.analysis = data.pair.analyze(5).unwrap();
+        assert_eq!(data.analysis.total, 0);
+        assert!(!view.status().contains("NaN"), "{}", view.status());
     }
 
     #[test]

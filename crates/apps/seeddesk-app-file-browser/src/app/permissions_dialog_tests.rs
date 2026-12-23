@@ -25,7 +25,7 @@ impl Fixture {
         let now = std::time::Instant::now();
         app.set_control_clock_for_test(now);
         app.select(0);
-        app.begin_permissions();
+        app.begin_properties();
         Self {
             _root: root,
             path,
@@ -37,7 +37,14 @@ impl Fixture {
     fn read(&mut self) {
         let view = self.app.file_permissions().unwrap();
         let identity = view.identity;
-        self.app.take_requests();
+        let asked = self
+            .app
+            .take_requests()
+            .into_iter()
+            .filter(|request| matches!(request, crate::app::Request::InspectProperties(_)));
+        for event in crate::test_helpers::run_worker_requests(asked) {
+            self.app.worker_event(event);
+        }
         self.app.worker_event(Event::FilePermissionsInspected {
             inspection: identity,
             path: self.path.clone(),
@@ -207,7 +214,7 @@ fn permission_inventory_tracks_apply_success_refusal_and_complete_modal_scope() 
         .nodes
         .iter()
         .any(|node| node.control_id == saved));
-    f.app.begin_permissions();
+    f.app.begin_properties();
     assert!(!inspect::inventory(&f.app, 128)
         .nodes
         .iter()

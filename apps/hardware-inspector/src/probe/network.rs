@@ -80,7 +80,6 @@ pub fn interface(
         state.clone().unwrap_or_else(|| "unknown".to_owned()),
         match state.as_deref() {
             Some("up") => Tone::Good,
-            Some("down") => Tone::Bad,
             _ => Tone::Normal,
         },
     );
@@ -249,18 +248,44 @@ fn expand_ipv6(digits: &str) -> Option<String> {
     if digits.len() != 32 || !digits.chars().all(|c| c.is_ascii_hexdigit()) {
         return None;
     }
-    let groups: Vec<String> = (0..8)
-        .map(|index| {
-            let group = &digits[index * 4..index * 4 + 4];
-            let trimmed = group.trim_start_matches('0');
-            if trimmed.is_empty() {
-                "0".to_owned()
-            } else {
-                trimmed.to_owned()
-            }
-        })
-        .collect();
-    Some(groups.join(":"))
+    let mut words = [0_u16; 8];
+    for (index, word) in words.iter_mut().enumerate() {
+        *word = u16::from_str_radix(&digits[index * 4..index * 4 + 4], 16).ok()?;
+    }
+    // RFC 5952 compression: collapse the longest run of two or more consecutive zero fields
+    // (leftmost wins ties).
+    let (mut best_start, mut best_len) = (0_usize, 0_usize);
+    let mut index = 0;
+    while index < words.len() {
+        if words[index] != 0 {
+            index += 1;
+            continue;
+        }
+        let start = index;
+        while index < words.len() && words[index] == 0 {
+            index += 1;
+        }
+        let len = index - start;
+        if len >= 2 && len > best_len {
+            best_start = start;
+            best_len = len;
+        }
+    }
+    let mut out = String::new();
+    let mut pos = 0;
+    while pos < words.len() {
+        if best_len >= 2 && pos == best_start {
+            out.push_str("::");
+            pos += best_len;
+            continue;
+        }
+        if !out.is_empty() && !out.ends_with("::") {
+            out.push(':');
+        }
+        out.push_str(&format!("{:x}", words[pos]));
+        pos += 1;
+    }
+    Some(out)
 }
 
 #[cfg(test)]
@@ -342,10 +367,7 @@ mod tests {
         assert_eq!(value(eth, "Vendor"), "Intel (0x8086)");
         assert_eq!(value(eth, "Received"), "10 GiB");
         assert_eq!(value(eth, "Packets received"), "9,876,543");
-        assert_eq!(
-            value(eth, "IPv6 addresses"),
-            "fe80:0:0:0:a1b:2c3d:4e5f:6071/64"
-        );
+        assert_eq!(value(eth, "IPv6 addresses"), "fe80::a1b:2c3d:4e5f:6071/64");
     }
 
     #[test]
@@ -355,7 +377,7 @@ mod tests {
         let wlan = &category.groups[1];
         assert_eq!(wlan.title, "Wi-Fi interface wlp2s0");
         assert_eq!(value(wlan, "State"), "down");
-        assert_eq!(wlan.rows[1].tone, Tone::Bad);
+        assert_eq!(wlan.rows[1].tone, Tone::Normal);
         assert!(
             !wlan.rows.iter().any(|row| row.label == "Link speed"),
             "an interface with no link has no speed to state"
@@ -391,11 +413,21 @@ mod tests {
     fn an_address_is_read_out_of_the_digits_proc_writes_it_as() {
         assert_eq!(
             expand_ipv6("fe800000000000000a1b2c3d4e5f6071").as_deref(),
-            Some("fe80:0:0:0:a1b:2c3d:4e5f:6071")
+            Some("fe80::a1b:2c3d:4e5f:6071")
         );
         assert_eq!(
             expand_ipv6("00000000000000000000000000000001").as_deref(),
-            Some("0:0:0:0:0:0:0:1")
+            Some("::1")
+        );
+        assert_eq!(
+            expand_ipv6("20010db8000000010000000000000002").as_deref(),
+            Some("2001:db8:0:1::2"),
+            "a single zero field stays explicit while the longer run compresses"
+        );
+        assert_eq!(
+            expand_ipv6("20010db8000000000001000000000002").as_deref(),
+            Some("2001:db8::1:0:0:2"),
+            "ties compress the leftmost run"
         );
         assert_eq!(expand_ipv6("short"), None);
         assert_eq!(expand_ipv6(&"z".repeat(32)), None);
@@ -406,7 +438,7 @@ mod tests {
         let scratch = wired("addresses");
         let addresses = ipv6_addresses(&scratch.machine());
         assert_eq!(addresses["enp1s0"].len(), 1);
-        assert_eq!(addresses["lo"], vec!["0:0:0:0:0:0:0:1/128"]);
+        assert_eq!(addresses["lo"], vec!["::1/128"]);
     }
 
     #[test]

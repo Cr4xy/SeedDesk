@@ -3,6 +3,9 @@
 //! Continuation rows draw a hanging indent (narrowing their measured width) without inserting
 //! spaces into text or clipboard copies.
 
+use std::collections::HashMap;
+use std::sync::Arc;
+
 use crate::document::{advance_column, display_width, Document};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -32,6 +35,124 @@ struct Aligned {
     after: bool,
 }
 
+/// The text size, the width in pixels, the face and the width in columns lines were broken at.
+type LinesKey = (i32, i32, u64, usize);
+
+struct ShapedLine {
+    rows: Vec<Row>,
+    /// The last pass that found this line in the document.
+    seen: u64,
+}
+
+/// How many rows each line takes at a width the rows are not kept at: whether a short document
+/// overflows the window is asked of the text's whole width, while the text is drawn beside the
+/// scrollbar that answer brings out. Only a document with fewer lines than the window has rows is
+/// ever counted, and the lines are shared with the ones kept for drawing.
+struct Counted {
+    key: LinesKey,
+    revision: u64,
+    rows: usize,
+    lines: HashMap<Arc<str>, (usize, u64)>,
+}
+
+/// What breaking lines takes: where the text is drawn, and what it is drawn with.
+#[derive(Clone, Debug)]
+pub struct Fit {
+    pub columns: usize,
+    pub pixels: i32,
+    pub size: i32,
+    pub font: crate::editor::EditorFont,
+}
+
+impl Fit {
+    fn key(&self) -> LinesKey {
+        self.font.0.set_scale(1);
+        (
+            self.size,
+            self.pixels,
+            self.font.0.layout_key(),
+            self.columns.max(1),
+        )
+    }
+}
+
+/// Breaks single lines for one pass over a document.
+struct Breaker<'a> {
+    fit: &'a Fit,
+    document: &'a Document,
+    cache: &'a std::cell::RefCell<crate::editor::Cache>,
+    grid: Option<crate::editor::AsciiGrid>,
+    cell: i32,
+}
+
+impl<'a> Breaker<'a> {
+    fn new(
+        fit: &'a Fit,
+        document: &'a Document,
+        cache: &'a std::cell::RefCell<crate::editor::Cache>,
+    ) -> Self {
+        fit.font.0.set_scale(1);
+        Self {
+            fit,
+            document,
+            cache,
+            grid: crate::editor::AsciiGrid::of(&fit.font, fit.size),
+            cell: fit
+                .font
+                .0
+                .layout_line("0", fit.size as f32)
+                .width
+                .round()
+                .max(1.0) as i32,
+        }
+    }
+
+    fn rows(&self, index: usize) -> Vec<Row> {
+        let source = self.document.line(index);
+        let Fit {
+            columns,
+            pixels,
+            size,
+            font,
+        } = self.fit;
+        let indent = hanging_indent(source, (*columns).max(1));
+        let row = |span: std::ops::Range<usize>, start, end| Row {
+            line: 0,
+            start,
+            start_byte: span.start,
+            end,
+            indent: if span.start == 0 { 0 } else { indent },
+            filler: false,
+        };
+        // A printable ASCII line has one column to a byte, so it needs no
+        // paragraph analysis at all.
+        if let Some(spans) = self
+            .grid
+            .and_then(|grid| grid.wrap(source, *pixels, indent, self.cell))
+        {
+            return spans
+                .into_iter()
+                .map(|span| row(span.clone(), span.start, span.end))
+                .collect();
+        }
+        let paragraph =
+            self.cache
+                .borrow_mut()
+                .paragraph(self.document.revision(), index, source, font);
+        paragraph
+            .wrap(source, font, *size, *pixels, indent, self.cell)
+            .into_iter()
+            .map(|span| {
+                row(
+                    span.clone(),
+                    paragraph.column(span.start),
+                    paragraph.column(span.end),
+                )
+            })
+            .collect()
+    }
+}
+
 pub struct Rows {
     /// The width, in display columns, the lines were broken at. Nothing while
     /// they are drawn whole.
@@ -45,10 +166,14 @@ pub struct Rows {
     broken: Vec<Row>,
     // Retain only row breaks and source text, not every shaped paragraph.
     // Unchanged lines (including repeated lines) need no shaping after an edit.
-    shaped_lines: std::collections::HashMap<String, Vec<Row>>,
-    shaped_lines_key: Option<(i32, i32, u64, usize)>,
+    shaped_lines: HashMap<Arc<str>, ShapedLine>,
+    shaped_lines_key: Option<LinesKey>,
+    /// Which pass over the document is under way, to tell the lines it still
+    /// holds from those an edit took away.
+    pass: u64,
+    counted: Option<Counted>,
     #[cfg(test)]
-    shaped_line_builds: usize,
+    pub(crate) shaped_line_builds: usize,
     aligned: Vec<Aligned>,
     line_rows: Vec<usize>,
 }
@@ -60,8 +185,10 @@ impl Rows {
             shaped: None,
             measured: None,
             broken: Vec::new(),
-            shaped_lines: std::collections::HashMap::new(),
+            shaped_lines: HashMap::new(),
             shaped_lines_key: None,
+            pass: 0,
+            counted: None,
             #[cfg(test)]
             shaped_line_builds: 0,
             aligned: Vec::new(),
@@ -90,8 +217,7 @@ impl Rows {
         self.broken.clear();
         let Some(width) = width.filter(|width| *width > 0) else {
             self.width = None;
-            self.shaped_lines.clear();
-            self.shaped_lines_key = None;
+            self.forget_lines();
             self.broken.shrink_to_fit();
             return;
         };
@@ -99,11 +225,11 @@ impl Rows {
             .shaped_lines_key
             .is_some_and(|(_, _, _, columns)| columns == width);
         for index in 0..document.line_count() {
-            if let Some(rows) = reuse
+            if let Some(kept) = reuse
                 .then(|| self.shaped_lines.get(document.line(index)))
                 .flatten()
             {
-                self.broken.extend(rows.iter().map(|row| Row {
+                self.broken.extend(kept.rows.iter().map(|row| Row {
                     line: index,
                     ..*row
                 }));
@@ -119,69 +245,154 @@ impl Rows {
     pub fn measure_shaped(
         &mut self,
         document: &Document,
-        columns: usize,
-        font: &crate::editor::EditorFont,
-        size: i32,
-        pixels: i32,
+        fit: &Fit,
         cache: &std::cell::RefCell<crate::editor::Cache>,
     ) {
-        font.0.set_scale(1);
-        let face = font.0.layout_key();
+        let lines_key = fit.key();
+        let (size, pixels, face, columns) = lines_key;
         let key = (document.revision(), size, pixels, face);
-        if self.shaped == Some(key) && self.width == Some(columns.max(1)) && !self.aligning() {
+        if self.shaped == Some(key) && self.width == Some(columns) && !self.aligning() {
             return;
         }
-        let cache_key = (size, pixels, face, columns.max(1));
-        let reusable = self.shaped_lines_key == Some(cache_key);
-        self.shaped_lines_key = Some(cache_key);
-        let mut previous = if reusable {
-            std::mem::take(&mut self.shaped_lines)
-        } else {
-            std::collections::HashMap::new()
-        };
-        self.shaped_lines.clear();
+        if self.shaped_lines_key != Some(lines_key) {
+            self.shaped_lines.clear();
+            self.shaped_lines_key = Some(lines_key);
+        }
         self.aligned.clear();
         self.line_rows.clear();
         self.broken.clear();
         self.shaped = Some(key);
-        self.width = Some(columns.max(1));
+        self.width = Some(columns);
         self.measured = Some((document.revision(), self.width));
-        let cell = font.0.layout_line("0", size as f32).width.round().max(1.0) as i32;
+        self.pass = self.pass.wrapping_add(1);
+        let breaker = Breaker::new(fit, document, cache);
+        let mut held = 0;
         for index in 0..document.line_count() {
             let source = document.line(index);
-            if !self.shaped_lines.contains_key(source) {
-                let (owned, rows) = previous.remove_entry(source).unwrap_or_else(|| {
-                    #[cfg(test)]
-                    {
-                        self.shaped_line_builds += 1;
-                    }
-                    let indent = hanging_indent(source, columns.max(1));
-                    let paragraph =
-                        cache
-                            .borrow_mut()
-                            .paragraph(document.revision(), index, source, font);
-                    let rows = paragraph
-                        .wrap(source, font, size, pixels, indent, cell)
-                        .into_iter()
-                        .map(|span| Row {
-                            line: 0,
-                            start: paragraph.column(span.start),
-                            start_byte: span.start,
-                            end: paragraph.column(span.end),
-                            indent: if span.start == 0 { 0 } else { indent },
-                            filler: false,
-                        })
-                        .collect();
-                    (source.to_owned(), rows)
-                });
-                self.shaped_lines.insert(owned, rows);
+            let place = |row: &Row| Row {
+                line: index,
+                ..*row
+            };
+            if let Some(kept) = self.shaped_lines.get_mut(source) {
+                held += usize::from(kept.seen != self.pass);
+                kept.seen = self.pass;
+                self.broken.extend(kept.rows.iter().map(place));
+                continue;
             }
-            self.broken
-                .extend(self.shaped_lines[source].iter().map(|row| Row {
-                    line: index,
-                    ..*row
-                }));
+            #[cfg(test)]
+            {
+                self.shaped_line_builds += 1;
+            }
+            let rows = breaker.rows(index);
+            self.broken.extend(rows.iter().map(place));
+            let line = self
+                .counted
+                .as_ref()
+                .and_then(|counted| counted.lines.get_key_value(source))
+                .map_or_else(|| Arc::from(source), |(line, _)| line.clone());
+            self.shaped_lines.insert(
+                line,
+                ShapedLine {
+                    rows,
+                    seen: self.pass,
+                },
+            );
+            held += 1;
         }
+        if held < self.shaped_lines.len() {
+            let pass = self.pass;
+            self.shaped_lines.retain(|_, kept| kept.seen == pass);
+        }
+        if self.shaped_lines.capacity() / 4 > held {
+            self.shaped_lines.shrink_to_fit();
+        }
+    }
+
+    /// How many rows the document takes at `fit`, leaving the rows kept for drawing at whatever
+    /// width they are kept at.
+    ///
+    /// Rows already kept at `fit` are measured as they are. Once they turn out to be more than
+    /// `fits`, the text will be drawn narrower, so what they counted stays known here: neither
+    /// width is then broken again until a line changes, and then only that line is.
+    pub fn count_shaped(
+        &mut self,
+        document: &Document,
+        fit: &Fit,
+        fits: usize,
+        cache: &std::cell::RefCell<crate::editor::Cache>,
+    ) -> usize {
+        let key = fit.key();
+        let revision = document.revision();
+        if let Some(counted) = self
+            .counted
+            .as_ref()
+            .filter(|counted| counted.key == key && counted.revision == revision)
+        {
+            return counted.rows;
+        }
+        if self.shaped_lines_key.is_none_or(|kept| kept == key) {
+            self.measure_shaped(document, fit, cache);
+            let rows = self.count(document);
+            self.counted = (rows > fits).then(|| Counted {
+                key,
+                revision,
+                rows,
+                lines: self
+                    .shaped_lines
+                    .iter()
+                    .map(|(line, kept)| (line.clone(), (kept.rows.len(), kept.seen)))
+                    .collect(),
+            });
+            return rows;
+        }
+        self.pass = self.pass.wrapping_add(1);
+        let mut lines = self
+            .counted
+            .take()
+            .filter(|counted| counted.key == key)
+            .map(|counted| counted.lines)
+            .unwrap_or_default();
+        let breaker = Breaker::new(fit, document, cache);
+        let mut rows = 0;
+        for index in 0..document.line_count() {
+            let source = document.line(index);
+            if let Some((count, seen)) = lines.get_mut(source) {
+                *seen = self.pass;
+                rows += *count;
+                continue;
+            }
+            #[cfg(test)]
+            {
+                self.shaped_line_builds += 1;
+            }
+            let count = breaker.rows(index).len();
+            let line = self
+                .shaped_lines
+                .get_key_value(source)
+                .map_or_else(|| Arc::from(source), |(line, _)| line.clone());
+            lines.insert(line, (count, self.pass));
+            rows += count;
+        }
+        lines.retain(|_, (_, seen)| *seen == self.pass);
+        // A count that fits is drawn at this very width next, whose own rows then answer.
+        self.counted = (rows > fits).then_some(Counted {
+            key,
+            revision,
+            rows,
+            lines,
+        });
+        rows
+    }
+
+    /// Give back the row counts of a document whose lines alone fill the window.
+    pub fn forget_counts(&mut self) {
+        self.counted = None;
+    }
+
+    fn forget_lines(&mut self) {
+        self.shaped_lines = HashMap::new();
+        self.shaped_lines_key = None;
+        self.counted = None;
     }
 
     /// What this index keeps of what [`index_bytes`] counts: `broken` and the
@@ -192,11 +403,16 @@ impl Rows {
         let cached: usize = self
             .shaped_lines
             .iter()
-            .map(|(line, rows)| line.capacity() + rows.capacity() * row)
+            .map(|(line, kept)| line.len() + kept.rows.capacity() * row)
             .sum();
+        // The lines counted are the same ones, held once.
+        let counted = self.counted.as_ref().map_or(0, |counted| {
+            counted.lines.capacity() * std::mem::size_of::<(Arc<str>, (usize, u64))>()
+        });
         (self.broken.capacity() * row
             + cached
-            + self.shaped_lines.capacity() * std::mem::size_of::<(String, Vec<Row>)>())
+            + counted
+            + self.shaped_lines.capacity() * std::mem::size_of::<(Arc<str>, ShapedLine)>())
             as u64
     }
 
@@ -208,8 +424,7 @@ impl Rows {
         self.shaped = None;
         self.width = None;
         self.broken = Vec::new();
-        self.shaped_lines.clear();
-        self.shaped_lines_key = None;
+        self.forget_lines();
         self.aligned = Vec::with_capacity(lines.len().max(1));
         self.line_rows = vec![0; document.line_count()];
         let first_real = lines.iter().flatten().next().copied().unwrap_or(0);
@@ -262,8 +477,7 @@ impl Rows {
         self.shaped = None;
         self.width = None;
         self.broken = Vec::new();
-        self.shaped_lines.clear();
-        self.shaped_lines_key = None;
+        self.forget_lines();
         self.aligned = Vec::new();
         self.line_rows = Vec::new();
     }
@@ -764,36 +978,41 @@ mod shaped_reuse_tests {
     #[test]
     fn edits_reuse_only_unchanged_rows_and_width_changes_rebuild_them() {
         let fonts = crate::font::Fonts::load().unwrap();
-        let font = fonts.editor_font();
+        let fit = |columns: usize| super::Fit {
+            columns,
+            pixels: columns as i32 * 8,
+            size: 15,
+            font: fonts.editor_font(),
+        };
         let cache = std::cell::RefCell::new(crate::editor::Cache::default());
         let mut document = crate::document::Document::new(
             &"ordinary prose that wraps around the edge\n".repeat(2048),
             crate::document::LineEnding::Lf,
         );
         let mut rows = super::Rows::new();
-        rows.measure_shaped(&document, 20, &font, 15, 160, &cache);
+        rows.measure_shaped(&document, &fit(20), &cache);
         assert_eq!(
             rows.shaped_line_builds, 2,
             "identical lines share their break measurements"
         );
         document.insert("x");
         rows.measure(&document, Some(20));
-        rows.measure_shaped(&document, 20, &font, 15, 160, &cache);
+        rows.measure_shaped(&document, &fit(20), &cache);
         assert_eq!(
             rows.shaped_line_builds, 3,
             "only the edited line is shaped again"
         );
         let mut cold = super::Rows::new();
-        cold.measure_shaped(&document, 20, &font, 15, 160, &cache);
+        cold.measure_shaped(&document, &fit(20), &cache);
         assert_eq!(rows.broken, cold.broken);
-        rows.measure_shaped(&document, 40, &font, 15, 320, &cache);
+        rows.measure_shaped(&document, &fit(40), &cache);
         assert_eq!(
             rows.shaped_line_builds, 6,
             "a different width invalidates all retained breaks"
         );
         document.insert("\n");
-        rows.measure_shaped(&document, 40, &font, 15, 320, &cache);
-        cold.measure_shaped(&document, 40, &font, 15, 320, &cache);
+        rows.measure_shaped(&document, &fit(40), &cache);
+        cold.measure_shaped(&document, &fit(40), &cache);
         assert_eq!(
             rows.broken, cold.broken,
             "line numbers are reapplied after inserting a line"
@@ -806,7 +1025,12 @@ mod estimate_tests {
     #[test]
     fn a_wrap_index_keeps_at_most_its_estimate() {
         let fonts = crate::font::Fonts::load().unwrap();
-        let font = fonts.editor_font();
+        let fit = |columns: usize| super::Fit {
+            columns,
+            pixels: columns as i32 * 8,
+            size: 15,
+            font: fonts.editor_font(),
+        };
         let cache = std::cell::RefCell::new(crate::editor::Cache::default());
         let mut text = String::new();
         for line in 0..500 {
@@ -820,7 +1044,7 @@ mod estimate_tests {
         let longest = text.split('\n').map(str::len).max().unwrap_or(0) as u64;
         for columns in [20, 80] {
             let mut rows = super::Rows::new();
-            rows.measure_shaped(&document, columns, &font, 15, columns as i32 * 8, &cache);
+            rows.measure_shaped(&document, &fit(columns), &cache);
             let estimate = super::index_bytes(
                 text.len() as u64,
                 document.line_count() as u64,

@@ -1,5 +1,6 @@
 //! The streaming search lane is independent of file and network mutations.
-use crate::file_search::{self, Coverage, Options, Problem, Walk};
+use crate::file_search::{self, Coverage, Options, Problem};
+use crate::files::{Entry, Kind};
 use crate::search::Query;
 use crate::worker::{Event, WorkerSource};
 use std::path::PathBuf;
@@ -15,7 +16,8 @@ pub enum Command {
         root: PathBuf,
         options: Options,
     },
-    /// Tighten the active search query without restarting the walk from disk.
+    /// Tighten the active search query without restarting the walk from disk,
+    /// or narrow what a finished search inside files found.
     Refine {
         generation: u64,
         query: Query,
@@ -94,6 +96,34 @@ impl Lane {
         }
     }
 
+    /// Whether a still newer wording waits for the search being worked on.
+    fn refining(&self, generation: u64) -> bool {
+        self.lock_state()
+            .refine
+            .as_ref()
+            .is_some_and(|(queued, _)| *queued == generation)
+    }
+
+    /// The next narrower wording for a search whose walk is over, or nothing
+    /// once other work, a cancellation or the window's end replaces it.
+    fn wait_refine(&self, generation: u64) -> Option<Query> {
+        let mut state = self.lock_state();
+        loop {
+            if state.closed || state.command.is_some() || !self.current(generation) {
+                return None;
+            }
+            if let Some((queued, query)) = state.refine.take() {
+                if queued == generation {
+                    return Some(query);
+                }
+            }
+            state = self
+                .changed
+                .wait(state)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+    }
+
     pub(crate) fn close(&self) {
         self.current.store(0, Ordering::Relaxed);
         let mut state = self.lock_state();
@@ -136,38 +166,91 @@ impl Drop for Retirement<'_> {
     }
 }
 
-fn apply_refine(
-    walk: &mut Walk,
-    query: Query,
-    include_contents: bool,
-    content_only: &mut Vec<PathBuf>,
-    cancelled: &impl Fn() -> bool,
-) -> Vec<PathBuf> {
-    walk.refine(query.clone());
-    if !include_contents || content_only.is_empty() {
-        return Vec::new();
+/// What a search inside files has shown so far, so that a narrower wording is
+/// answered from these files alone.
+#[derive(Default)]
+struct Found(Vec<Hit>);
+
+struct Hit {
+    path: PathBuf,
+    /// Only an ordinary file is ever opened for its text.
+    readable: bool,
+}
+
+impl Found {
+    fn add(&mut self, entries: &[Entry]) {
+        self.0.extend(entries.iter().map(|entry| Hit {
+            path: entry.path.clone(),
+            readable: entry.kind == Kind::File && !entry.link,
+        }));
     }
-    let mut kept = Vec::with_capacity(content_only.len());
-    let mut pruned = Vec::new();
-    for path in content_only.drain(..) {
-        if cancelled() {
+
+    /// Forget and return every file that `query`, by name or text, no longer
+    /// finds. Files not reached before `interrupted` stay for the next pass.
+    fn narrow(
+        &mut self,
+        query: &Query,
+        mut text_matches: impl FnMut(&std::path::Path) -> bool,
+        interrupted: &impl Fn() -> bool,
+    ) -> Vec<PathBuf> {
+        let mut gone = Vec::new();
+        let mut stopped = false;
+        self.0.retain_mut(|hit| {
+            stopped = stopped || interrupted();
+            let named = || {
+                hit.path
+                    .file_name()
+                    .is_some_and(|name| query.matches(&name.to_string_lossy()))
+            };
+            if stopped || named() || (hit.readable && text_matches(&hit.path)) {
+                return true;
+            }
+            gone.push(std::mem::take(&mut hit.path));
+            false
+        });
+        gone
+    }
+}
+
+/// Answer narrower wordings of a finished search inside files until something
+/// else is asked of the lane. The folder is closed while nothing is asked, so
+/// that a resting search never keeps a drive from being ejected.
+fn narrow_finished(
+    lane: &Lane,
+    send: &impl Fn(Event) -> bool,
+    generation: u64,
+    (root, mut options): (PathBuf, Options),
+    coverage: &Coverage,
+    found: &mut Found,
+) -> bool {
+    while let Some(query) = lane.wait_refine(generation) {
+        options.query = query.clone();
+        let mut walk = match file_search::start(root.clone(), options.clone()) {
+            Ok(walk) => walk,
+            Err(reason) => {
+                return !lane.current(generation)
+                    || send(Event::SearchFailed { generation, reason });
+            }
+        };
+        let pruned = found.narrow(&query, |path| walk.still_matches_contents(path), &|| {
+            !lane.current(generation) || lane.refining(generation)
+        });
+        drop(walk);
+        if !lane.current(generation) {
             break;
         }
-        let name_matches = path
-            .file_name()
-            .is_some_and(|n| query.matches(&n.to_string_lossy()));
-        if name_matches {
-            // Now a filename match: stays in results, no longer content-only.
-            continue;
-        }
-        if walk.still_matches_contents(&path) {
-            kept.push(path);
-        } else {
-            pruned.push(path);
+        if !send(Event::SearchBatch {
+            generation,
+            entries: Vec::new(),
+            pruned,
+            coverage: coverage.clone(),
+            complete: !lane.refining(generation),
+            first: false,
+        }) {
+            return false;
         }
     }
-    *content_only = kept;
-    pruned
+    true
 }
 
 pub(crate) fn spawn(send: Arc<impl Fn(Event) -> bool + Send + Sync + 'static>) -> Arc<Lane> {
@@ -191,7 +274,7 @@ pub(crate) fn spawn(send: Arc<impl Fn(Event) -> bool + Send + Sync + 'static>) -
                     continue;
                 }
                 let include_contents = options.include_contents;
-                let mut walk = match file_search::start(root, options) {
+                let mut walk = match file_search::start(root.clone(), options.clone()) {
                     Ok(walk) => walk,
                     Err(reason) => {
                         if work.current(generation)
@@ -202,69 +285,61 @@ pub(crate) fn spawn(send: Arc<impl Fn(Event) -> bool + Send + Sync + 'static>) -
                         continue;
                     }
                 };
-                let mut content_only: Vec<PathBuf> = Vec::new();
+                let mut found = Found::default();
                 let mut first = true;
+                let mut finished = None;
                 while work.current(generation) {
-                    if let Some(query) = work.take_refine(generation) {
-                        let pruned = apply_refine(
-                            &mut walk,
-                            query,
-                            include_contents,
-                            &mut content_only,
-                            &|| !work.current(generation),
-                        );
-                        if !pruned.is_empty()
-                            && work.current(generation)
-                            && !send(Event::SearchBatch {
-                                generation,
-                                entries: Vec::new(),
-                                pruned,
-                                coverage: walk.coverage().clone(),
-                                complete: false,
-                                first: false,
-                            })
-                        {
-                            return;
-                        }
-                    }
                     let Some(mut batch) = walk.step(&mut || !work.current(generation)) else {
                         break;
                     };
-                    if include_contents && !batch.content_only.is_empty() {
-                        content_only.extend(batch.content_only);
+                    if include_contents {
+                        found.add(&batch.entries);
                     }
                     let mut pruned = Vec::new();
                     if let Some(query) = work.take_refine(generation) {
-                        batch.entries.retain(|entry| {
-                            query.matches(&entry.name)
-                                || (include_contents && walk.still_matches_contents(&entry.path))
-                        });
-                        pruned = apply_refine(
-                            &mut walk,
-                            query,
-                            include_contents,
-                            &mut content_only,
-                            &|| !work.current(generation),
-                        );
+                        walk.refine(query.clone());
+                        if include_contents {
+                            pruned = found.narrow(
+                                &query,
+                                |path| walk.still_matches_contents(path),
+                                &|| !work.current(generation) || work.refining(generation),
+                            );
+                            batch.entries.retain(|entry| !pruned.contains(&entry.path));
+                        } else {
+                            batch.entries.retain(|entry| query.matches(&entry.name));
+                        }
                     }
                     if !work.current(generation) {
                         break;
                     }
                     let complete = batch.complete;
-                    let coverage: Coverage = batch.coverage;
                     if !send(Event::SearchBatch {
                         generation,
                         entries: batch.entries,
                         pruned,
-                        coverage,
-                        complete,
+                        coverage: batch.coverage.clone(),
+                        complete: complete && !(include_contents && work.refining(generation)),
                         first,
                     }) {
                         return;
                     }
                     first = false;
                     if complete {
+                        finished = Some(batch.coverage);
                         break;
+                    }
+                }
+                drop(walk);
+                if let Some(coverage) = finished.filter(|_| include_contents) {
+                    if !narrow_finished(
+                        &work,
+                        send.as_ref(),
+                        generation,
+                        (root, options),
+                        &coverage,
+                        &mut found,
+                    ) {
+                        return;
                     }
                 }
             }
@@ -328,6 +403,128 @@ mod tests {
         assert_eq!(lane.take_refine(2), None);
         lane.close();
         assert_eq!(lane.next(), None);
+    }
+
+    #[test]
+    fn a_finished_search_inside_files_narrows_what_it_found_without_walking_again() {
+        let place = crate::test_helpers::Directory::new("search-narrow");
+        for (name, text) in [
+            ("harbour plan.txt", "nothing of note"),
+            ("harbour repair.txt", "nothing of note"),
+            ("letter.txt", "the harbour needs a repair"),
+            ("diary.txt", "a day at the harbour"),
+        ] {
+            place.write(name, text);
+        }
+        let (tell, told) = std::sync::mpsc::channel();
+        let lane = spawn(Arc::new(move |event| tell.send(event).is_ok()));
+        let options = |query: &str| Options {
+            include_contents: true,
+            ..Options::names(Query::new(query))
+        };
+        lane.submit(Command::Start {
+            generation: 1,
+            root: place.path.clone(),
+            options: options("harbour"),
+        });
+        // Everything told until the search rests, as (found, pruned) names.
+        let settle =
+            || {
+                let (mut found, mut gone) = (Vec::new(), Vec::new());
+                loop {
+                    match told.recv().unwrap() {
+                        Event::SearchBatch {
+                            entries,
+                            pruned,
+                            complete,
+                            ..
+                        } => {
+                            found.extend(entries.into_iter().map(|entry| entry.name));
+                            gone.extend(pruned.iter().map(|path| {
+                                path.file_name().unwrap().to_str().unwrap().to_owned()
+                            }));
+                            if complete {
+                                found.sort();
+                                gone.sort();
+                                return (found, gone);
+                            }
+                        }
+                        other => panic!("{other:?}"),
+                    }
+                }
+            };
+        assert_eq!(
+            settle().0,
+            [
+                "diary.txt",
+                "harbour plan.txt",
+                "harbour repair.txt",
+                "letter.txt"
+            ]
+        );
+        // A second walk would find this one.
+        place.write("later harbour repair.txt", "");
+        lane.submit(Command::Refine {
+            generation: 1,
+            query: Query::new("harbour repair"),
+        });
+        // The plan was found by its name alone, the diary by its text alone.
+        assert_eq!(
+            settle(),
+            (
+                Vec::new(),
+                vec!["diary.txt".to_owned(), "harbour plan.txt".to_owned()]
+            )
+        );
+        lane.submit(Command::Refine {
+            generation: 1,
+            query: Query::new("harbour repair needs"),
+        });
+        assert_eq!(
+            settle(),
+            (Vec::new(), vec!["harbour repair.txt".to_owned()])
+        );
+        // Other work takes the lane from a resting search.
+        lane.submit(Command::Start {
+            generation: 2,
+            root: place.path.clone(),
+            options: options("later"),
+        });
+        assert_eq!(settle().0, ["later harbour repair.txt"]);
+        lane.close();
+        assert!(matches!(
+            told.recv().unwrap(),
+            Event::WorkerStopped(WorkerSource::Search)
+        ));
+    }
+
+    #[test]
+    fn a_narrowing_that_is_itself_overtaken_leaves_the_rest_for_the_next() {
+        let mut found = Found(
+            ["a", "b", "c"]
+                .map(|name| Hit {
+                    path: name.into(),
+                    readable: true,
+                })
+                .into(),
+        );
+        let read = std::cell::Cell::new(0);
+        let gone = found.narrow(
+            &Query::new("word"),
+            |_| {
+                read.set(read.get() + 1);
+                false
+            },
+            &|| read.get() == 2,
+        );
+        assert_eq!(gone, ["a", "b"].map(PathBuf::from));
+        assert_eq!(found.0.len(), 1);
+        // What is not an ordinary file is never opened for its text.
+        found.0[0].readable = false;
+        assert_eq!(
+            found.narrow(&Query::new("word"), |_| unreachable!(), &|| false),
+            [PathBuf::from("c")]
+        );
     }
 
     #[test]

@@ -8,6 +8,7 @@ use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use rustix::fs::{
     open, openat2, statat, unlinkat, AtFlags, Dir, FileType, Mode, OFlags, ResolveFlags,
@@ -23,6 +24,8 @@ pub enum Error {
         path: PathBuf,
         source: io::Error,
     },
+    /// Told to stop before this entry, which is untouched.
+    Cancelled(PathBuf),
 }
 
 impl Error {
@@ -43,6 +46,7 @@ impl std::fmt::Display for Error {
         match self {
             Self::MountBoundary(path) => write!(f, "Mount boundary at {}", path.display()),
             Self::Io { path, source } => write!(f, "{}: {source}", path.display()),
+            Self::Cancelled(path) => write!(f, "Stopped before {}", path.display()),
         }
     }
 }
@@ -50,7 +54,33 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Io { source, .. } => Some(source),
-            Self::MountBoundary(_) => None,
+            Self::MountBoundary(_) | Self::Cancelled(_) => None,
+        }
+    }
+}
+
+/// How a removal is stopped and followed while it runs. The flag is read before every entry, so a
+/// stop waits for at most the one filesystem request under way.
+pub struct Watch<'a> {
+    pub cancelled: &'a AtomicBool,
+    /// Called once for each entry that is gone.
+    pub removed: &'a mut dyn FnMut(),
+}
+
+impl Watch<'_> {
+    /// Run a removal that nobody stops or follows.
+    pub fn none<R>(run: impl FnOnce(&mut Watch<'_>) -> R) -> R {
+        run(&mut Watch {
+            cancelled: &AtomicBool::new(false),
+            removed: &mut || {},
+        })
+    }
+
+    fn check(&self, path: &Path) -> Result<(), Error> {
+        if self.cancelled.load(Ordering::Relaxed) {
+            Err(Error::Cancelled(path.to_owned()))
+        } else {
+            Ok(())
         }
     }
 }
@@ -60,13 +90,28 @@ impl std::error::Error for Error {
 /// Holds one directory stream per active depth and stops at the first error without rollback,
 /// returning its exact raw path.
 pub fn remove(path: &Path) -> Result<(), Error> {
-    remove_with(path, &mut open_directory)
+    Watch::none(|watch| remove_watched(path, watch))
+}
+
+/// [`remove`], stopped and followed by `watch`. Entries removed before a stop stay removed.
+pub fn remove_watched(path: &Path, watch: &mut Watch<'_>) -> Result<(), Error> {
+    remove_with_watch(path, &mut open_directory, watch)
 }
 
 /// Removes one raw basename relative to a caller-held parent; `path` labels results only and never
 /// reacquires filesystem authority.
 /// Returns the first boundary or filesystem failure, including invalid names.
 pub fn remove_at(parent: BorrowedFd<'_>, name: &OsStr, path: &Path) -> Result<(), Error> {
+    Watch::none(|watch| remove_at_watched(parent, name, path, watch))
+}
+
+/// [`remove_at`], stopped and followed by `watch`. Entries removed before a stop stay removed.
+pub fn remove_at_watched(
+    parent: BorrowedFd<'_>,
+    name: &OsStr,
+    path: &Path,
+    watch: &mut Watch<'_>,
+) -> Result<(), Error> {
     let name = basename(name, path)?;
     remove_from(
         parent,
@@ -75,6 +120,7 @@ pub fn remove_at(parent: BorrowedFd<'_>, name: &OsStr, path: &Path) -> Result<()
         &mut open_directory,
         Policy::default(),
         &mut hold_entry,
+        watch,
     )
 }
 
@@ -101,17 +147,11 @@ fn remove_own_with(
 ) -> Result<(), Error> {
     let name = basename(name, path)?;
     let owner = rustix::process::geteuid().as_raw();
-    remove_from(
-        parent,
-        name,
-        path,
-        &mut open_directory,
-        Policy {
-            root: Some(identity),
-            owner: Some(owner),
-        },
-        hold,
-    )
+    let policy = Policy {
+        root: Some(identity),
+        owner: Some(owner),
+    };
+    Watch::none(|watch| remove_from(parent, name, path, &mut open_directory, policy, hold, watch))
 }
 
 #[derive(Clone, Copy, Default)]
@@ -226,9 +266,18 @@ struct Frame {
     name: CString,
 }
 
+#[cfg(test)]
 fn remove_with(
     path: &Path,
     directories: &mut impl FnMut(BorrowedFd<'_>, &CStr) -> rustix::io::Result<Dir>,
+) -> Result<(), Error> {
+    Watch::none(|watch| remove_with_watch(path, directories, watch))
+}
+
+fn remove_with_watch(
+    path: &Path,
+    directories: &mut impl FnMut(BorrowedFd<'_>, &CStr) -> rustix::io::Result<Dir>,
+    watch: &mut Watch<'_>,
 ) -> Result<(), Error> {
     let name = path.file_name().ok_or_else(|| Error::Io {
         path: path.to_owned(),
@@ -257,6 +306,7 @@ fn remove_with(
         directories,
         Policy::default(),
         &mut hold_entry,
+        watch,
     )
 }
 
@@ -267,7 +317,9 @@ fn remove_from(
     directories: &mut impl FnMut(BorrowedFd<'_>, &CStr) -> rustix::io::Result<Dir>,
     policy: Policy,
     hold: &mut impl FnMut(BorrowedFd<'_>, &CStr) -> rustix::io::Result<OwnedFd>,
+    watch: &mut Watch<'_>,
 ) -> Result<(), Error> {
+    watch.check(path)?;
     let directory = match policy.owner {
         None => enter(parent, &name, directories).map_err(|error| Error::at(path, error))?,
         Some(owner) => match enter_held(parent, &name, owner, policy.root, hold)
@@ -278,6 +330,7 @@ fn remove_from(
         },
     };
     let Some(directory) = directory else {
+        (watch.removed)();
         return Ok(());
     };
     let mut frames = vec![Frame { directory, name }];
@@ -291,6 +344,7 @@ fn remove_from(
                 continue;
             }
             current.push(OsStr::from_bytes(name.to_bytes()));
+            watch.check(&current)?;
             let parent = frame
                 .directory
                 .fd()
@@ -311,6 +365,7 @@ fn remove_from(
                     name: name.to_owned(),
                 }),
                 Ok(None) | Err(Errno::NOENT) => {
+                    (watch.removed)();
                     current.pop();
                 }
                 Err(error) => return Err(Error::at(&current, error)),
@@ -334,7 +389,7 @@ fn remove_from(
                 }
             };
             match unlinkat(parent, &frame.name, AtFlags::REMOVEDIR) {
-                Ok(()) | Err(Errno::NOENT) => (),
+                Ok(()) | Err(Errno::NOENT) => (watch.removed)(),
                 Err(error) => return Err(Error::at(&current, error)),
             }
             current.pop();

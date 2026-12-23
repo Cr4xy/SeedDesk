@@ -1683,3 +1683,106 @@ fn a_dependency_row_keeps_seeddesks_words_apart_from_the_changes() {
         },
     );
 }
+
+#[test]
+fn a_long_dependency_card_scrolls_its_releases_under_a_fixed_header() {
+    seeddesk_test_seal::seal_test!();
+    let mut window = HeadlessMutator::open();
+    window.focus();
+    let commit = "e".repeat(40);
+    let mut question = dependency_question(
+        &commit,
+        (0..20)
+            .map(|index| DependencyApprovalRelease {
+                name: format!("crate-{index}"),
+                ..young_pin_project_release(&"a".repeat(64))
+            })
+            .collect(),
+    );
+    // The last one is told about and not offered for approval.
+    question.releases[19].listed = false;
+    let mut snapshot = test_manager_snapshot(ManagerPhase::ReadyToLand {
+        integration_oid: commit,
+    });
+    snapshot.dependency_approval = Some(question);
+    apply_and_open_manager(&mut window, &snapshot);
+
+    let card = window.mutator.dependency_card().expect("the card");
+    let shown = card.rows.len();
+    assert!(card.first == 0 && shown < 20 && card.furthest() == 20 - shown);
+    let bar = card.scrollbar();
+    assert!(bar.thumb().is_some(), "a card that overflows draws its bar");
+    assert!(
+        bar.x >= card.rows[0].row.x + card.rows[0].row.width
+            && bar.x + crate::scrollbar_width() <= card.card.x + card.card.width,
+        "the bar stands in the card's margin, over no release"
+    );
+    let decline = card.decline.expect("decline");
+    let place = middle(card.rows[0].approve.expect("approve"));
+    assert_eq!(
+        window.mutator.click_target(place),
+        Some(ClickTarget::ApproveDependencyRelease(0))
+    );
+
+    // The wheel moves the releases and nothing else.
+    window.wheel(place, 1);
+    let scrolled = window.mutator.dependency_card().unwrap();
+    assert!(scrolled.first > 0);
+    assert_eq!(
+        (scrolled.card, scrolled.decline),
+        (card.card, Some(decline))
+    );
+    assert_eq!(scrolled.rows[0].row, card.rows[0].row);
+    assert_eq!(
+        window.mutator.click_target(place),
+        Some(ClickTarget::ApproveDependencyRelease(scrolled.first)),
+        "a press acts on the release it is drawn on"
+    );
+    assert_eq!(window.mutator.manager_scroll, 0);
+
+    // The keys reach the end, the release that has no button with it.
+    window.press_key(Keysym::Page_Up, None);
+    assert_eq!(window.mutator.dependency_card().unwrap().first, 0);
+    for _ in 0..4 {
+        window.press_key(Keysym::Page_Down, None);
+    }
+    let end = window.mutator.dependency_card().unwrap();
+    assert_eq!(end.first + end.rows.len(), 20);
+    assert!(end.rows.last().unwrap().approve.is_none());
+
+    // The bar is taken by the pointer like any other.
+    let top = (f64::from(bar.x) + 1.0, f64::from(bar.track_top) + 2.0);
+    assert_eq!(
+        window.mutator.click_target(top),
+        Some(ClickTarget::Scrollbar(
+            crate::ScrollBand::DependencyApproval
+        ))
+    );
+    window.click(top);
+    assert!(window.mutator.dependency_card().unwrap().first < end.first);
+
+    // The ring walks every release in order and brings each into the card
+    // before a held Enter could approve it.
+    window.press_key(Keysym::F6, None);
+    for index in 0..19 {
+        let target = ClickTarget::ApproveDependencyRelease(index);
+        walk_ring_to(&mut window, target);
+        let card = window.mutator.dependency_card().unwrap();
+        let approve = card.row(index).and_then(|row| row.approve);
+        let ring = window.mutator.key_ring.as_ref().unwrap();
+        assert_eq!(
+            Some(ring.control.as_ref().unwrap().area),
+            approve,
+            "release {index} is out of sight under the ring"
+        );
+    }
+
+    // Another commit's question starts at its first release.
+    let mut next = snapshot.clone();
+    next.phase = ManagerPhase::ReadyToLand {
+        integration_oid: "f".repeat(40),
+    };
+    next.dependency_approval.as_mut().unwrap().commit_oid = "f".repeat(40);
+    window.mutator.merge_manager_model.apply_snapshot(&next);
+    assert_eq!(window.mutator.dependency_first(), 0);
+}

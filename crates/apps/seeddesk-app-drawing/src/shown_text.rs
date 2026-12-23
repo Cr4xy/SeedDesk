@@ -20,6 +20,9 @@ struct Recording {
     /// letters without a canvas ([`shown_without_canvas`]).
     scale: i32,
     size: (i32, i32),
+    /// Where the origin of what is drawn now stands in the window, in buffer
+    /// pixels ([`translated`]).
+    origin: (i32, i32),
     /// For a window presenting itself: how much of it the canvases over it
     /// painted.
     presenting: Option<Option<Rect>>,
@@ -35,6 +38,7 @@ thread_local! {
     static BEFORE_PRESENT: Cell<Option<InputMarker>> = const { Cell::new(None) };
     static CONTROLS: Cell<u32> = const { Cell::new(0) };
     static UNRECORDED: Cell<u32> = const { Cell::new(0) };
+    static VALUES: Cell<u32> = const { Cell::new(0) };
     /// The control being drawn now: lines drawn in one control share it.
     static GROUP: Cell<u64> = const { Cell::new(0) };
     /// Monotonic control group ID; never reused on this thread so merged window records never
@@ -144,6 +148,7 @@ fn record_while<T>(
             highlights,
             scale: scale.max(1),
             size,
+            origin: (0, 0),
             presenting: presenting.then_some(None),
         }))
     });
@@ -213,6 +218,54 @@ pub(crate) fn wrapped(source: &str, rows: &[String]) {
     });
 }
 
+/// What is drawn while this lives is drawn into a buffer of its own, whose top left corner the
+/// window shows at logical `(dx, dy)` of the surface around it. Text, control and cover areas are
+/// recorded where the window shows them, and highlights are answered where the buffer needs them.
+/// Scopes nest: a buffer shown inside another adds its corner to the outer one's.
+#[must_use = "the scope ends when this is dropped"]
+pub fn translated(dx: i32, dy: i32) -> Translated {
+    let outer = RECORDING.with(|recording| {
+        recording.borrow_mut().as_mut().map(|recording| {
+            let outer = recording.origin;
+            // The window's own scale, whatever scale a canvas draws at meanwhile.
+            recording.origin = (
+                outer.0 + dx * recording.scale,
+                outer.1 + dy * recording.scale,
+            );
+            outer
+        })
+    });
+    Translated {
+        outer,
+        thread: std::marker::PhantomData,
+    }
+}
+
+/// The scope of [`translated`], which gives the outer origin back when dropped.
+pub struct Translated {
+    /// Nothing while no window is recording.
+    outer: Option<(i32, i32)>,
+    thread: std::marker::PhantomData<std::rc::Rc<()>>,
+}
+
+impl Drop for Translated {
+    fn drop(&mut self) {
+        let Some(outer) = self.outer else {
+            return;
+        };
+        RECORDING.with(|recording| {
+            if let Some(recording) = recording.borrow_mut().as_mut() {
+                recording.origin = outer;
+            }
+        });
+    }
+}
+
+/// `area` of the buffer being drawn, where the window shows it.
+fn in_window(area: Rect, (dx, dy): (i32, i32)) -> Area {
+    Area::new(area.x + dx, area.y + dy, area.width, area.height)
+}
+
 /// What is drawn while this lives is the text of the control standing in
 /// `area`, in buffer pixels ([`crate::canvas::Canvas::control_area`]).
 pub(crate) fn control_in(area: Rect) -> Scope {
@@ -220,9 +273,8 @@ pub(crate) fn control_in(area: Rect) -> Scope {
     let group = GROUP.with(Cell::get);
     RECORDING.with(|recording| {
         if let Some(recording) = recording.borrow_mut().as_mut() {
-            recording
-                .shown
-                .control_area(Area::new(area.x, area.y, area.width, area.height), group);
+            let area = in_window(area, recording.origin);
+            recording.shown.control_area(area, group);
         }
     });
     scope
@@ -240,6 +292,21 @@ pub fn control() -> Scope {
     });
     let mut scope = Scope::enter(&CONTROLS);
     scope.1 = Some(GROUP.with(|current| current.replace(group)));
+    scope
+}
+
+/// Marks text drawn during this scope as one value to read, such as a line of a file's properties:
+/// a plain press and drag selects it like any text, and a right click that the window ignored
+/// offers to copy the whole of it, over as many rows as it wraps.
+#[must_use = "the scope ends when this is dropped"]
+pub fn value() -> Scope {
+    let group = GROUPS.with(|groups| {
+        groups.set(groups.get() + 1);
+        groups.get()
+    });
+    let outer = GROUP.with(|current| current.replace(group));
+    let mut scope = Scope::enter(&VALUES);
+    scope.1 = Some(outer);
     scope
 }
 
@@ -274,9 +341,8 @@ impl Drop for Scope {
 pub(crate) fn cover(area: Rect) {
     RECORDING.with(|recording| {
         if let Some(recording) = recording.borrow_mut().as_mut() {
-            recording
-                .shown
-                .cover(Area::new(area.x, area.y, area.width, area.height));
+            let area = in_window(area, recording.origin);
+            recording.shown.cover(area);
         }
     });
 }
@@ -289,12 +355,16 @@ pub(crate) fn shown_without_canvas(
     line: &Arc<LineLayout>,
     text: &str,
 ) -> Vec<Rect> {
-    let Some((scale, size)) =
-        RECORDING.with(|recording| recording.borrow().as_ref().map(|r| (r.scale, r.size)))
-    else {
+    let Some((scale, size, origin_in_window)) = RECORDING.with(|recording| {
+        recording
+            .borrow()
+            .as_ref()
+            .map(|r| (r.scale, r.size, r.origin))
+    }) else {
         return Vec::new();
     };
-    let view = Rect::new(0, 0, size.0, size.1).intersect(Rect::new(
+    let window = Rect::new(-origin_in_window.0, -origin_in_window.1, size.0, size.1);
+    let view = window.intersect(Rect::new(
         clip.x * scale,
         clip.y * scale,
         clip.width * scale,
@@ -335,14 +405,15 @@ pub(crate) fn record(
         let Some(recording) = recording.as_mut() else {
             return Vec::new();
         };
+        let (dx, dy) = recording.origin;
         let shown = ShownLine {
             layout: Arc::clone(line),
             text: text.into(),
             whole: whole.filter(|whole| *whole != text).map(Into::into),
-            left: (x * f64::from(scale)).round() as f32,
-            baseline: (baseline * f64::from(scale)).round() as f32,
+            left: (x * f64::from(scale)).round() as f32 + dx as f32,
+            baseline: (baseline * f64::from(scale)).round() as f32 + dy as f32,
             scale: scale as f32,
-            clip: Area::new(view.x, view.y, view.width, view.height),
+            clip: in_window(view, recording.origin),
             control: CONTROLS.with(Cell::get) > 0,
             group: GROUP.with(Cell::get),
         };
@@ -352,9 +423,204 @@ pub(crate) fn record(
             .iter()
             .filter(|(line, _)| *line == key)
             .flat_map(|(_, range)| shown.rectangles(range.clone()))
-            .map(|area| Rect::new(area.x, area.y, area.width, area.height))
+            .map(|area| Rect::new(area.x - dx, area.y - dy, area.width, area.height))
             .collect();
         recording.shown.record(shown);
         areas
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{recording, shown_without_canvas, translated};
+    use crate::canvas::Canvas;
+    use crate::geom::Rect;
+    use crate::text::Text;
+    use seeddesk_ui::shown_text::{Area, ShownText};
+
+    const SCALE: i32 = 2;
+    const WINDOW: (i32, i32) = (400, 300);
+    const SIZE: f32 = 16.0;
+    const INK: u32 = 0xff00_0000;
+
+    /// Paint into a buffer of 100 by 60 logical pixels, at the window's scale.
+    fn offscreen<T>(paint: impl FnOnce(&mut Canvas) -> T) -> (T, Vec<u8>) {
+        let (width, height) = (100 * SCALE, 60 * SCALE);
+        let mut bytes = vec![0; (width * height * 4) as usize];
+        let result = paint(&mut Canvas::new(&mut bytes, width, height, SCALE));
+        (result, bytes)
+    }
+
+    fn at(shown: &ShownText, text: &str) -> (f32, f32, Area) {
+        let line = shown
+            .lines()
+            .iter()
+            .find(|line| &*line.text == text)
+            .unwrap_or_else(|| panic!("{text:?} was not recorded"));
+        (line.left, line.baseline, line.clip)
+    }
+
+    #[test]
+    fn nested_buffers_record_text_where_the_window_shows_it() {
+        let text = Text::new().unwrap();
+        let ((), shown) = recording(Vec::new(), (SCALE, WINDOW), || {
+            let _ = offscreen(|canvas| {
+                let page = translated(30, 20);
+                text.draw(canvas, 4, 16, "page", SIZE, INK);
+                {
+                    let _tab = translated(0, 10);
+                    let _ = offscreen(|canvas| text.draw(canvas, 4, 16, "tab", SIZE, INK));
+                }
+                text.draw(canvas, 4, 32, "page again", SIZE, INK);
+                drop(page);
+                text.draw(canvas, 4, 16, "window", SIZE, INK);
+            });
+        });
+        assert_eq!(
+            at(&shown, "page"),
+            (68.0, 72.0, Area::new(60, 40, 200, 120))
+        );
+        assert_eq!(at(&shown, "tab"), (68.0, 92.0, Area::new(60, 60, 200, 120)));
+        assert_eq!(
+            at(&shown, "page again"),
+            (68.0, 104.0, Area::new(60, 40, 200, 120))
+        );
+        assert_eq!(at(&shown, "window"), (8.0, 32.0, Area::new(0, 0, 200, 120)));
+    }
+
+    #[test]
+    fn a_canvas_at_another_scale_keeps_the_buffers_place_in_the_window() {
+        let text = Text::new().unwrap();
+        let ((), shown) = recording(Vec::new(), (SCALE, WINDOW), || {
+            let _page = translated(30, 20);
+            let _ = offscreen(|canvas| {
+                canvas.at_scale(1, |canvas| text.draw(canvas, 4, 16, "snapped", SIZE, INK));
+            });
+        });
+        let (left, baseline, _) = at(&shown, "snapped");
+        assert_eq!((left, baseline), (64.0, 56.0));
+    }
+
+    #[test]
+    fn a_highlight_is_laid_in_the_buffer_behind_its_line() {
+        let text = Text::new().unwrap();
+        let paint = || {
+            let _page = translated(30, 20);
+            offscreen(|canvas| text.draw(canvas, 4, 16, "page", SIZE, INK)).1
+        };
+        let (plain, shown) = recording(Vec::new(), (SCALE, WINDOW), paint);
+        let line = &shown.lines()[0];
+        let [area] = line.rectangles(0..4)[..] else {
+            panic!("one row has one highlight");
+        };
+        let (lit, _) = recording(vec![(line.key(), 0..4)], (SCALE, WINDOW), paint);
+        let changed: Vec<(i32, i32)> = plain
+            .chunks(4)
+            .zip(lit.chunks(4))
+            .enumerate()
+            .filter(|(_, (before, after))| before != after)
+            .map(|(index, _)| (index as i32 % 200, index as i32 / 200))
+            .collect();
+        let local = Rect::new(area.x - 60, area.y - 40, area.width, area.height);
+        assert!(changed.contains(&(local.x, local.y)), "{local:?}");
+        assert!(changed
+            .iter()
+            .all(|(x, y)| local.holds(f64::from(*x), f64::from(*y))));
+    }
+
+    #[test]
+    fn controls_and_covers_stand_where_the_window_shows_them() {
+        let text = Text::new().unwrap();
+        let ((), shown) = recording(Vec::new(), (SCALE, WINDOW), || {
+            let _page = translated(30, 20);
+            let _ = offscreen(|canvas| {
+                {
+                    let _button = canvas.control_area(Rect::new(0, 0, 90, 24));
+                    text.draw(canvas, 4, 16, "button", SIZE, INK);
+                }
+                text.draw(canvas, 4, 46, "hidden", SIZE, INK);
+                canvas.cover(Rect::new(0, 30, 100, 30));
+            });
+        });
+        // The right end of the button, which its own letters do not reach.
+        assert_eq!(
+            shown.control_text_at(230.0, 50.0).as_deref(),
+            Some("button")
+        );
+        assert_eq!(shown.control_text_at(170.0, 10.0), None);
+        let (left, baseline, _) = at(&shown, "hidden");
+        assert!(
+            !seeddesk_ui::shown_text::TextSelection::over_text(
+                &shown,
+                left + 4.0,
+                baseline - 4.0,
+                false
+            ),
+            "a cover of the buffer hides the buffer's text"
+        );
+    }
+
+    #[test]
+    fn a_value_is_selected_by_a_plain_drag_and_copied_whole_by_a_right_click() {
+        use seeddesk_ui::shown_text::TextSelection;
+        let text = Text::new().unwrap();
+        let ((), shown) = recording(Vec::new(), (SCALE, WINDOW), || {
+            let _ = offscreen(|canvas| {
+                {
+                    let _value = super::value();
+                    text.draw(canvas, 4, 16, "Size: 5", SIZE, INK);
+                    text.draw(canvas, 4, 32, "bytes", SIZE, INK);
+                }
+                text.draw(canvas, 4, 50, "plain", SIZE, INK);
+            });
+        });
+        let place = |words: &str| {
+            let (left, baseline, _) = at(&shown, words);
+            (left + 4.0, baseline - 4.0)
+        };
+        let (x, y) = place("bytes");
+        assert!(TextSelection::over_text(&shown, x, y, false));
+        let copied = shown.control_text_at(x, y).unwrap();
+        assert!(copied.starts_with("Size: 5") && copied.ends_with("bytes"));
+        let (x, y) = place("plain");
+        assert_eq!(shown.control_text_at(x, y), None);
+    }
+
+    #[test]
+    fn text_lettered_without_a_canvas_moves_with_its_buffer() {
+        let text = Text::new().unwrap();
+        // The same shaped line a canvas draws.
+        let ((), drawn) = recording(Vec::new(), (SCALE, WINDOW), || {
+            let _ = offscreen(|canvas| text.draw(canvas, 4, 16, "row", SIZE, INK));
+        });
+        let layout = drawn.lines()[0].layout.clone();
+        let paint = || {
+            let _page = translated(30, 20);
+            shown_without_canvas((4.0, 16.0), Rect::new(0, 0, 100, 60), &layout, "row")
+        };
+        let (none, shown) = recording(Vec::new(), (SCALE, WINDOW), paint);
+        assert!(none.is_empty());
+        assert_eq!(at(&shown, "row"), (68.0, 72.0, Area::new(60, 40, 200, 120)));
+        let key = shown.lines()[0].key();
+        let (lit, _) = recording(vec![(key, 0..3)], (SCALE, WINDOW), paint);
+        assert_eq!(lit.len(), 1);
+        assert!(lit[0].x >= 3 && lit[0].x <= 5, "{lit:?}");
+        assert!(lit[0].y < 16 && lit[0].bottom() >= 16, "{lit:?}");
+    }
+
+    #[test]
+    fn another_windows_recording_starts_at_its_own_corner() {
+        let text = Text::new().unwrap();
+        let draw = |words: &str| {
+            let _ = offscreen(|canvas| text.draw(canvas, 4, 16, words, SIZE, INK));
+        };
+        let (inner, outer) = recording(Vec::new(), (SCALE, WINDOW), || {
+            let _page = translated(30, 20);
+            let ((), inner) = recording(Vec::new(), (SCALE, WINDOW), || draw("inner"));
+            draw("outer");
+            inner
+        });
+        assert_eq!(at(&inner, "inner").0, 8.0);
+        assert_eq!(at(&outer, "outer").0, 68.0);
+    }
 }

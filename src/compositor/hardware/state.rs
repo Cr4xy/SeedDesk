@@ -307,6 +307,9 @@ pub(super) struct SurfaceRuntime {
     pub(super) unmagnified_art: ShellArtState,
     pub(super) daemon_upload:
         Option<crate::compositor::rendering::daemon_upload::DaemonFrameTexture>,
+    /// What the broker's own frames stand on while the theme's bundle draws
+    /// behind the desktop.
+    pub(super) daemon_background: crate::compositor::rendering::daemon_background::DaemonBackground,
     pub(super) overlay_planes: usize,
     pub(super) cursor_planes: usize,
     pub(super) scanout: Option<ScanoutBufferFormat>,
@@ -328,6 +331,16 @@ pub(super) struct SurfaceRuntime {
     /// Whether the last frame submitted to the render daemon for this output carried live
     /// particles, so the next vblank schedules at least one clearing frame once particles end.
     pub(super) daemon_had_particles: bool,
+    /// Whether the render daemon said, while drawing this display's current
+    /// frame, that its picture goes on moving without anything else changing:
+    /// a running animation, a world module that just began or asks to be
+    /// stepped again at once. Marking the display damaged at that moment is
+    /// not enough, because composing the frame clears the damage afterwards,
+    /// so this is kept until the frame is out and owes the next one then
+    /// (after its flip, or at once where the frame queued none). Cleared when
+    /// the next frame begins, so it holds only while the daemon keeps saying
+    /// so.
+    pub(super) daemon_owes_frame: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -608,6 +621,67 @@ impl SurfaceRuntime {
         ) / 100.0
     }
 
+    /// The render daemon said its picture of this display moves on by itself:
+    /// the display is drawn again, and owes the frame after this one too.
+    pub(super) fn owe_daemon_frame(&mut self) {
+        self.daemon_owes_frame = true;
+        self.flip.damaged();
+    }
+
+    /// Follows what drawing this display's frame said about animation:
+    /// `daemon_animates` from the daemon, which evaluated the scene at the
+    /// frame's own time, and `scene_animates` from the desktop's scene as it
+    /// was built. Only the daemon's answer owes the frame after this one: the
+    /// desktop's stays true after a finite animation settled, or for a layer
+    /// the daemon does not draw, and asks for this frame alone.
+    pub(super) fn follow_daemon_animation(&mut self, daemon_animates: bool, scene_animates: bool) {
+        if daemon_animates {
+            self.owe_daemon_frame();
+        } else if scene_animates {
+            self.flip.damaged();
+        }
+    }
+
+    /// The broker draws this frame itself, for `reason`, after the daemon was
+    /// asked for it: what the daemon said moves no longer owes a frame, so a
+    /// daemon that cannot show its frame is not asked again at every refresh.
+    /// A flip that was only busy keeps the debt: the daemon's picture goes on
+    /// moving, and the next refresh asks it again.
+    pub(super) fn broker_draws_instead(&mut self, reason: crate::performance::BrokerFrameReason) {
+        self.daemon_had_particles = false;
+        if reason != crate::performance::BrokerFrameReason::FlipBusy {
+            self.daemon_owes_frame = false;
+        }
+    }
+
+    /// The daemon's background behind the broker's frame could not be shown,
+    /// and the broker draws its own: it owes no frame for the daemon's.
+    pub(super) const fn daemon_background_refused(&mut self) {
+        self.daemon_owes_frame = false;
+    }
+
+    /// A frame of this display begins: only what the daemon says while
+    /// drawing it owes another.
+    pub(super) const fn begin_frame(&mut self) {
+        self.daemon_owes_frame = false;
+    }
+
+    /// A frame was composited (`FlipState::rendered`). One that queued no flip
+    /// gets no vblank to owe the next frame at, so a frame the daemon still
+    /// owes stays damaged here, for the next refresh's idle wake to draw.
+    pub(super) const fn frame_rendered(&mut self, queued: bool) {
+        self.flip.rendered(queued);
+        if !queued && self.daemon_owes_frame {
+            self.flip.damaged();
+        }
+    }
+
+    /// Whether a flip that just completed owes this display another frame on
+    /// the daemon's account: its particles were live, or its picture moves.
+    pub(super) const fn daemon_owes_frame_after_flip(&self) -> bool {
+        self.daemon_had_particles || self.daemon_owes_frame
+    }
+
     pub(super) fn grid(&self) -> scene::OutputGrid {
         if let Some(grid) = self.mirror_grid {
             return grid;
@@ -797,6 +871,10 @@ pub(super) struct DeviceRuntime {
     pub(super) cursor_lut: rendering::cursor_lut::CursorLutCache,
     pub(super) render_daemon: Option<rendering::daemon_host::RenderDaemonHost>,
     pub(super) render_daemon_frame_wake: Option<RegistrationToken>,
+    /// When the theme's world module next wants a frame, and the one timer
+    /// that waits for it.
+    pub(super) world_wakes: rendering::world_feed::WorldWakes,
+    pub(super) world_wake_timer: Option<RegistrationToken>,
     /// Failed/missing render daemon binary path; suppresses respawn or restart attempts until a
     /// generation supplies a different renderer.
     pub(super) render_daemon_failed_binary: Option<PathBuf>,
@@ -876,6 +954,11 @@ pub(super) struct ResolvedThemeBundle {
 }
 
 impl ResolvedThemeBundle {
+    /// Whether the daemon is given a bundle to draw at all.
+    pub(super) fn draws(&self) -> bool {
+        self.trust_mode != seeddesk_core::renderer_protocol::ThemeBundleTrustMode::Clear
+    }
+
     pub(super) fn resolved_from(
         &self,
         hint: Option<&crate::desktop_protocol::ActiveThemeHint>,
@@ -931,6 +1014,17 @@ impl DeviceRuntime {
             instancing: has(GlesCapability::Instancing),
             blit: has(GlesCapability::Blit),
             gpu_timing: self.gpu_timer.borrow().available(),
+            renderer: Some(
+                self.render_daemon()
+                    .and_then(rendering::daemon_host::RenderDaemonHost::active_capabilities)
+                    .map_or_else(performance::ActiveRendererReport::default, |daemon| {
+                        performance::ActiveRendererReport::of_daemon(
+                            daemon.transport,
+                            &daemon.build_id,
+                            &daemon.device_identity,
+                        )
+                    }),
+            ),
         }
     }
 }
@@ -1685,6 +1779,8 @@ pub(super) fn create_device(
         cursor_lut: rendering::cursor_lut::CursorLutCache::new(),
         render_daemon: None,
         render_daemon_frame_wake: None,
+        world_wakes: rendering::world_feed::WorldWakes::default(),
+        world_wake_timer: None,
         render_daemon_failed_binary: None,
         render_daemon_wake: None,
         syncobj_supported,

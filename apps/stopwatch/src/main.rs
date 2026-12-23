@@ -4,6 +4,7 @@
 
 #![forbid(unsafe_code)]
 
+mod activation;
 mod app;
 mod art;
 mod background;
@@ -26,6 +27,7 @@ mod paint;
 mod performance;
 mod setter;
 mod sound;
+mod startup_state;
 mod store;
 mod theme;
 mod warn;
@@ -55,6 +57,47 @@ const TITLE: &str = "Stopwatch";
 /// 10 Hz redraw cadence for running clocks: keeps second-precision digits within 0.1s and ring
 /// motion smooth at 1/3 the wakeups of drawing hundredths.
 const TICK: Duration = Duration::from_millis(100);
+
+/// Countdown remaining threshold below which a long timer switches from 1 Hz to 10 Hz wakeups so
+/// the final stretch and zero crossing feel crisp.
+const FAST_COUNTDOWN_REMAINING: u64 = 30_000;
+
+/// Next adaptive wakeup for standalone countdowns (when the stopwatch is not running):
+/// short timers (`<= 60 s` total) or the last 30 s wake at 10 Hz, while longer running timers and
+/// ringing overtime timers wake on whole-second digit transitions and the amber threshold.
+fn countdown_delay(session: &crate::model::Session, now_ms: u64) -> Option<Duration> {
+    let tick_ms = u64::try_from(TICK.as_millis()).unwrap_or(100);
+    let mut earliest: Option<u64> = None;
+    let mut note = |ms: u64| {
+        earliest = Some(earliest.map_or(ms, |current| current.min(ms)));
+    };
+    for timer in &session.countdowns {
+        match timer.countdown {
+            crate::model::Countdown::Running(deadline) => {
+                let remaining = deadline.ends.saturating_sub(now_ms);
+                if remaining == 0
+                    || remaining <= FAST_COUNTDOWN_REMAINING
+                    || deadline.total <= theme::CLOSING_AT_MILLIS
+                {
+                    note(tick_ms);
+                } else {
+                    let mut delay = (remaining % crate::format::SECOND) + 1;
+                    if remaining > theme::CLOSING_AT_MILLIS {
+                        delay = delay.min(remaining - theme::CLOSING_AT_MILLIS);
+                    }
+                    note(delay.max(1));
+                }
+            }
+            crate::model::Countdown::Ringing(ran_out) => {
+                let overtime = now_ms.saturating_sub(ran_out.at);
+                let delay = crate::format::SECOND - (overtime % crate::format::SECOND);
+                note(delay.max(1));
+            }
+            crate::model::Countdown::Idle | crate::model::Countdown::Held(_) => {}
+        }
+    }
+    earliest.map(Duration::from_millis)
+}
 
 fn main() {
     // The half of this app that keeps watching after the window is shut.
@@ -112,6 +155,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         mailbox.1 = false;
                         (mailbox.2.take(), mailbox.0.take())
                     };
+                    clock.app.input_now = desk.now();
+                    clock.countdown_due = None;
                     if let Some(divider) = event.0 {
                         clock.app.clock_event(divider);
                     }
@@ -151,6 +196,20 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             })?;
             let mut clock = Stopwatch::new(app, window);
             clock.app.connected(client);
+            let (asks, asked) = shell::calloop::channel::channel();
+            desk.handle()
+                .insert_source(asked, |event, (), shell: &mut shell::Shell<Stopwatch>| {
+                    if let shell::calloop::channel::Event::Msg(tab) = event {
+                        shell.app.app.input_now = shell.desk.now();
+                        if shell.app.app.activate_tab(tab) {
+                            shell.desk.redraw(shell.app.window);
+                        }
+                    }
+                })
+                .map_err(|error| error.error)?;
+            if let Err(error) = activation::start(&asks) {
+                eprintln!("stopwatch: this window cannot be told which tab to show: {error}");
+            }
             Ok(clock)
         },
     )
@@ -161,6 +220,9 @@ struct Stopwatch {
     window: WindowId,
     beat: Beat,
     stepped: u64,
+    /// Next adaptive wakeup when only countdowns are counting (wakes at whole-second
+    /// boundaries for long timers instead of 10 Hz).
+    countdown_due: Option<Instant>,
 }
 
 #[cfg(test)]
@@ -186,24 +248,43 @@ impl Stopwatch {
             window,
             beat: Beat::new(TICK),
             stepped: 0,
+            countdown_due: None,
         }
     }
 
-    /// Starts or stops the tick beat so idle windows never wake periodically; only a running clock
-    /// or ringing alarm schedules wakeups.
+    fn flush_copy(&mut self, desk: &mut Desk<Self>) {
+        if let Some(text) = self.app.take_copy() {
+            desk.clipboard().copy(text);
+        }
+    }
+
+    /// Starts or stops the tick beat so idle windows never wake periodically; running stopwatches
+    /// wake at 10 Hz, while standalone countdowns adapt to whole-second boundaries for long timers
+    /// and 10 Hz for short or closing countdowns.
     fn follow_the_clock(&mut self, desk: &mut Desk<Self>, now: Instant) {
-        // An alarm that is still sounding is also a reason to keep waking:
-        // each round of the chime is started when the one before it ends.
-        if self.app.is_counting() || self.app.clock_ringing() {
+        if self.app.session.stopwatch.is_running() {
+            self.countdown_due = None;
             self.beat.run(now);
+            let steps = self.beat.steps(now);
+            if steps != self.stepped {
+                self.stepped = steps;
+                self.step(desk);
+            }
+        } else if self.app.is_counting() {
+            self.beat.stop();
+            self.stepped = 0;
+            if self.countdown_due.is_some_and(|due| now >= due) {
+                self.countdown_due = None;
+                self.step(desk);
+            }
+            if self.countdown_due.is_none() && self.app.is_counting() {
+                let now_ms = background::moment(desk.wall());
+                self.countdown_due = countdown_delay(&self.app.session, now_ms).map(|d| now + d);
+            }
         } else {
             self.beat.stop();
             self.stepped = 0;
-        }
-        let steps = self.beat.steps(now);
-        if steps != self.stepped {
-            self.stepped = steps;
-            self.step(desk);
+            self.countdown_due = None;
         }
     }
 
@@ -262,7 +343,31 @@ impl Application for Stopwatch {
                     .divider_key(seeddesk_app_widgets::keys::Key::F8, false)
             };
         }
-        self.app.run_table_command(action)
+        let handled = self.app.run_table_command(action);
+        self.flush_copy(desk);
+        handled
+    }
+    fn keeps_startup_state(&self) -> bool {
+        true
+    }
+    fn startup_state(&self, window: WindowId) -> Option<serde_json::Value> {
+        (window == self.window)
+            .then(|| startup_state::of(&self.app))
+            .flatten()
+    }
+    fn restore_startup_state(
+        &mut self,
+        desk: &mut Desk<Self>,
+        window: WindowId,
+        state: serde_json::Value,
+    ) {
+        if window != self.window {
+            return;
+        }
+        self.app.input_now = desk.now();
+        if startup_state::restore(&mut self.app, &state) {
+            desk.redraw(window);
+        }
     }
     fn functions(&self, _: WindowId) -> Vec<seeddesk_app_window::app_calls::Function> {
         functions::declared()
@@ -371,8 +476,11 @@ impl Application for Stopwatch {
         // taken when the key went down.
         self.app.input_now = desk.now();
         self.app.now = background::moment(desk.wall());
-        key.pressed()
-            .is_some_and(|(pressed, typed)| self.app.key(pressed, key.modifiers, typed.as_deref()))
+        let handled = key
+            .pressed()
+            .is_some_and(|(pressed, typed)| self.app.key(pressed, key.modifiers, typed.as_deref()));
+        self.flush_copy(desk);
+        handled
     }
 
     fn pointer_before_fields(
@@ -475,12 +583,21 @@ impl Application for Stopwatch {
     }
 
     fn wait(&self, now: Instant) -> Option<Duration> {
-        seeddesk_app_widgets::animation::next_frame([self.beat.wait(now), self.app.name_wait(now)])
+        seeddesk_app_widgets::animation::next_frame([
+            self.beat.wait(now),
+            self.countdown_due
+                .map(|due| due.saturating_duration_since(now)),
+            self.app.name_wait(now),
+            self.app.moved_wait(now),
+        ])
     }
     fn poll(&mut self, desk: &mut Desk<Self>, now: Instant) {
         self.app.input_now = now;
         self.follow_the_clock(desk, now);
         self.app.flush_name_at(now);
+        if self.app.expire_moved(now) {
+            desk.redraw(self.window);
+        }
         if self.app.clock_exit() {
             desk.close(self.window);
         }
@@ -607,6 +724,127 @@ mod tests {
     #[test]
     fn a_running_clock_is_drawn_ten_times_a_second() {
         assert_eq!(TICK, std::time::Duration::from_millis(100));
+    }
+
+    #[test]
+    fn countdown_delay_adapts_for_long_short_amber_and_ringing_timers() {
+        use super::countdown_delay;
+        use crate::format::{MINUTE, SECOND};
+        use crate::model::{Countdown, Session};
+        use std::time::Duration;
+
+        // Idle or held countdowns need no periodic wakeup.
+        let mut session = Session::default();
+        assert_eq!(countdown_delay(&session, 0), None);
+        session.countdowns[0].countdown = Countdown::started(5 * MINUTE, 0);
+        assert!(session.countdowns[0].countdown.hold(10 * SECOND));
+        assert_eq!(countdown_delay(&session, 10 * SECOND), None);
+
+        // Long 5-minute countdown wakes at whole-second digit transitions (1 Hz).
+        session.countdowns[0].countdown = Countdown::started(5 * MINUTE, 0);
+        assert_eq!(
+            countdown_delay(&session, 1),
+            Some(Duration::from_millis(1_000))
+        );
+        assert_eq!(
+            countdown_delay(&session, 500),
+            Some(Duration::from_millis(501))
+        );
+
+        // Approaching the 60 s amber transition wakes exactly at 60_000 ms remaining.
+        assert_eq!(
+            countdown_delay(&session, 5 * MINUTE - 60_500),
+            Some(Duration::from_millis(500))
+        );
+
+        // Final 30 s and short <= 60 s countdowns wake at 10 Hz (`TICK`).
+        assert_eq!(countdown_delay(&session, 5 * MINUTE - 25_000), Some(TICK));
+        session.countdowns[0].countdown = Countdown::started(45 * SECOND, 0);
+        assert_eq!(countdown_delay(&session, 1_000), Some(TICK));
+
+        // Ringing overtime wakes at exact whole-second boundaries.
+        session.settle(45 * SECOND);
+        assert_eq!(
+            countdown_delay(&session, 45 * SECOND + 350),
+            Some(Duration::from_millis(650))
+        );
+    }
+
+    #[test]
+    fn copy_laps_puts_chronological_tsv_on_clipboard_with_fixed_decimal_mark() {
+        use seeddesk_app_services::regional;
+        use seeddesk_app_window::shell::test::CTRL_SHIFT;
+        use seeddesk_app_window::shell::Keysym;
+
+        let mut window = crate::fixture::window(crate::fixture::app("copy-laps-empty"));
+        assert!(!window.app.command_table().get(313).unwrap().enabled);
+        window.chord(CTRL_SHIFT, Keysym::c);
+        assert_eq!(window.copied_text(), None);
+
+        let mut app = crate::fixture::app("copy-laps-tsv");
+        app.act(crate::app::Action::StartStop);
+        for at in [4_250, 10_000, 11_050] {
+            app.now = at;
+            app.act(crate::app::Action::Lap);
+        }
+        let mut window = crate::fixture::window(app);
+        assert!(window.app.command_table().get(313).unwrap().enabled);
+        window.chord(CTRL_SHIFT, Keysym::c);
+        assert_eq!(
+            window.copied_text().as_deref(),
+            Some(
+                "Lap\tThis lap\tTotal\n\
+                 1\t00:04.25\t00:04.25\n\
+                 2\t00:05.75\t00:10.00\n\
+                 3\t00:01.05\t00:11.05\n"
+            )
+        );
+        assert_eq!(window.app.status().text, "Copied 3 laps.");
+
+        // German locale localizes headings & confirmation while keeping `.` in timestamps.
+        regional::with_preferences(&crate::fixture::german(), || {
+            window.chord(CTRL_SHIFT, Keysym::c);
+            assert_eq!(
+                window.copied_text().as_deref(),
+                Some(
+                    "Runde\tDiese Runde\tGesamt\n\
+                     1\t00:04.25\t00:04.25\n\
+                     2\t00:05.75\t00:10.00\n\
+                     3\t00:01.05\t00:11.05\n"
+                )
+            );
+            assert_eq!(window.app.status().text, "3 Runden kopiert.");
+        });
+    }
+
+    #[test]
+    fn startup_state_round_trips_and_yields_to_explicit_activation() {
+        use seeddesk_app_window::shell::Application;
+        use serde_json::json;
+
+        let mut window = crate::fixture::window(crate::fixture::app("startup-state-shell"));
+        assert!(window.app().keeps_startup_state());
+        assert_eq!(
+            window.startup_state(window.window()),
+            json!({"v": 1, "tab": "stopwatch"})
+        );
+        window.app_mut().app.show(crate::app::Tab::Countdown);
+        let saved = window.startup_state(window.window());
+        assert_eq!(saved, json!({"v": 1, "tab": "countdown"}));
+
+        let mut restored = crate::fixture::window(crate::fixture::app("startup-state-restore"));
+        restored.restore_startup_state(saved.clone());
+        assert_eq!(restored.app.tab, crate::app::Tab::Countdown);
+        assert_eq!(restored.startup_state(restored.window()), saved);
+
+        // An explicit app_activation wins over a subsequent startup-state restore.
+        let mut activated = crate::fixture::window(crate::fixture::app("startup-state-activated"));
+        activated
+            .app_mut()
+            .app
+            .activate_tab(crate::app::Tab::Stopwatch);
+        activated.restore_startup_state(saved);
+        assert_eq!(activated.app.tab, crate::app::Tab::Stopwatch);
     }
 }
 

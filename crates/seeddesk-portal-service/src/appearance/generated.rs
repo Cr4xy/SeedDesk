@@ -141,12 +141,14 @@ pub fn installed(root: &Path, files: &[File<'_>]) -> bool {
         })
 }
 
-/// Checks only file lengths for repeated polling: because generated names are content-addressed and
-/// atomically installed, matching name and sizes imply exact bytes.
-pub fn present(root: &Path, files: &[File<'_>]) -> bool {
+/// Checks only precomputed `(relative_name, byte_len)` pairs for repeated
+/// polling: because generated names are content-addressed and atomically
+/// installed, matching name and sizes imply exact bytes without re-reading
+/// source bundle files.
+pub fn present_sizes(root: &Path, files: &[(String, u64)]) -> bool {
     fs::symlink_metadata(root).is_ok_and(|metadata| metadata.is_dir())
-        && files.iter().all(|(path, content)| {
+        && files.iter().all(|(path, len)| {
             fs::symlink_metadata(root.join(path))
-                .is_ok_and(|metadata| metadata.is_file() && metadata.len() == content.len() as u64)
+                .is_ok_and(|metadata| metadata.is_file() && metadata.len() == *len)
         })
 }

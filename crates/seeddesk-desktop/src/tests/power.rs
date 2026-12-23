@@ -1559,3 +1559,75 @@ fn power_controls_keep_their_own_capabilities_when_the_sleep_observer_is_unavail
         );
     }
 }
+
+/// The broker asks the host about sleep on no timer, so the desktop has to say when it begins to
+/// show the answers: once for each opening, and never behind the lock screen.
+#[test]
+fn power_sleep_modes_are_asked_for_once_each_time_they_are_shown() {
+    let mut state = power_test_state();
+    let asked = |state: &DesktopState| {
+        let mut response = DesktopResponse::Updated {
+            state: state.clone(),
+            action: DesktopAction::None,
+            samples: Vec::new(),
+        };
+        ask_for_shown_sleep_modes(&mut response);
+        let DesktopResponse::Updated { action, .. } = response else {
+            unreachable!("an answer keeps its kind")
+        };
+        power_operations(action)
+            .into_iter()
+            .filter(|operation| {
+                *operation == seeddesk_core::desktop_protocol::PowerOperation::AskSleepModes
+            })
+            .count()
+    };
+    assert_eq!(asked(&state), 0);
+    open_start_menu(&mut state, 0);
+    assert_eq!(asked(&state), 1);
+    assert_eq!(asked(&state), 0, "the menu is still the same one");
+    update_generation_state(&mut state, |g| g.menu_output = None);
+    assert_eq!(asked(&state), 0);
+    open_start_menu(&mut state, 0);
+    assert_eq!(asked(&state), 1);
+    update_generation_state(&mut state, |g| g.menu_output = None);
+    assert_eq!(asked(&state), 0);
+    update_generation_state(&mut state, |g| g.power.settings_page = true);
+    assert_eq!(asked(&state), 0, "the page is not open without Settings");
+    let _ = lock_desktop(&mut state);
+    update_generation_state(&mut state, |g| g.menu_output = Some(0));
+    assert_eq!(asked(&state), 0, "nothing offers sleep behind the curtain");
+}
+
+/// The journal has to tell a lock somebody asked for from one nobody did.
+#[test]
+fn power_and_idle_locks_name_their_reason_once() {
+    let logged = || LOGGED_LOCKS.with_borrow_mut(std::mem::take);
+    let _ = logged();
+
+    let mut state = power_test_state();
+    let _ = lock_desktop(&mut state);
+    let _ = lock_desktop(&mut state);
+    assert_eq!(
+        logged(),
+        [LockReason::Person],
+        "a standing lock is not a new one"
+    );
+
+    let mut state = power_test_state();
+    let _ = request_suspend(&mut state);
+    assert_eq!(logged(), [LockReason::Sleep]);
+
+    let mut state = power_test_state();
+    state.activity.idle_micros = 24 * 60 * 60 * MICROS_PER_SECOND;
+    let _ = settle_power(&mut state);
+    assert!(generation_state(&state).locked());
+    assert_eq!(logged(), [LockReason::Idle]);
+
+    let mut state = power_test_state();
+    update_persistent_state(&mut state, |p| p.power.lid_battery = LidAction::Lock);
+    state.power.lid_closed = Some(true);
+    let _ = settle_power(&mut state);
+    assert!(generation_state(&state).locked());
+    assert_eq!(logged(), [LockReason::Lid]);
+}

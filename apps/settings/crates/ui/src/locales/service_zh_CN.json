@@ -899,7 +899,6 @@
   "The last official update check failed: {detail}": "上次官方更新检查失败：{detail}",
   "The last status was reported by the app. It does not show process health or whether the app is still running.": "最后的状态由应用自行报告。它不反映进程的健康状况，也不表示应用是否仍在运行。",
   "The last successful check found no incoming official SeedDesk commits.": "上次成功的检查未发现新的 SeedDesk 官方提交。",
-  "The last successful check found {count} incoming official SeedDesk commits. Open Warnings to review and integrate them.": "上次成功的检查发现了 {count} 个新的 SeedDesk 官方提交。打开“警告”以查看并集成它们。",
   "The list already holds the {count} repositories SeedDesk keeps. Remove one first.": "列表中已有 SeedDesk 最多可保留的 {count} 个仓库。请先移除一个。",
   "The list of repositories cannot be used: {error}. Correct or remove {value} to change the list here.": "无法使用仓库列表：{error}。请更正或移除 {value} 后再在此处更改列表。",
   "The machine gave no reason.": "计算机未给出原因。",
@@ -1082,7 +1081,6 @@
   "This window has reached its request limit. Close and reopen the app.": "此窗口已达到请求上限。请关闭并重新打开此应用。",
   "Throughput": "传输速率",
   "Time": "时间",
-  "Time Control": "时间管理",
   "Time: {time}": "时间：{time}",
   "Trust device": "信任设备",
   "Trust source": "信任来源",
@@ -1159,7 +1157,6 @@
   "You cancelled the pairing.": "您已取消配对。",
   "Your default printer and preferences were saved.": "已保存您的默认打印机和偏好设置。",
   "Your jobs": "您的打印作业",
-  "Your keyrings": "您的密钥环",
   "Your print preferences were not saved. {reason} They are still shown here; press {retry} to try again.": "您的打印偏好设置未保存。{reason} 它们仍显示在此处；请点击“{retry}”重试。",
   "Your print preferences were not saved: {value}. They are still shown here; press {retry} to try again.": "您的打印偏好设置未保存：{value}。它们仍显示在此处；请点击“{retry}”重试。",
   "Your print preferences were saved.": "已保存您的打印偏好设置。",
@@ -1474,5 +1471,14 @@
   "The device did not take the change.": "设备未接受此更改。",
   "repository.profile.channel_peer": "{name} 与拥有网络访问权限的应用共用通道“{channel}”，因此数据可能通过它们流出：{apps}。",
   "repository.profile.control_desktop_warning": "警告：{name} 请求“控制桌面”，这会使其无需询问即可在您的应用中获得您的完全访问权限。请仅将其授予您如同信任自己一样信任的应用。",
-  "repository.profile.control_network": "{name} 的网络设置不起作用：凭借“控制桌面”权限，它可以通过您的其他应用发送数据。"
+  "repository.profile.control_network": "{name} 的网络设置不起作用：凭借“控制桌面”权限，它可以通过您的其他应用发送数据。",
+  "SeedDesk found no graphics adapter on this computer, so this choice changes nothing here.": "SeedDesk 在此计算机上未找到图形适配器，因此此选项在这里不起作用。",
+  "The saved graphics preference could not be read, so SeedDesk uses the fastest adapter. Choose an adapter to save it again.": "无法读取已保存的图形偏好设置，因此 SeedDesk 使用最快的适配器。请选择一个适配器以重新保存。",
+  "Clock and synchronization": "时钟与同步",
+  "Date and time": "日期和时间",
+  "Time zone": "时区",
+  "Regional formats": "区域格式",
+  "official.incoming": {
+    "other": "上次成功的检查发现了 {count} 个新的 SeedDesk 官方提交。打开“警告”以查看并集成它们。"
+  }
 }

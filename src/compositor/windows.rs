@@ -801,6 +801,7 @@ pub(super) struct FittedPicture {
 
 #[derive(Clone)]
 pub(super) struct WindowSnapshot {
+    pub(super) id: u64,
     /// Suppress effects for this presentation only. This bit conveys no
     /// authority to the client whose window is protected.
     pub(super) private_input: bool,

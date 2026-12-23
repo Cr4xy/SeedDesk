@@ -4,6 +4,7 @@ use crate::pages::bluetooth::model::{
     DevicePresentation as _, KindPresentation as _, SnapshotPresentation as _,
     StatePresentation as _,
 };
+use seeddesk_app_drawing::geom::Rect;
 use seeddesk_app_services::obex_protocol::{self as p, recovered as r};
 use seeddesk_settings_ui::test_support::{rect_centre as centre, with_language, Frame, PLAIN};
 
@@ -565,6 +566,81 @@ fn deferred_new_rows_do_not_move_buttons_and_old_command_ids_never_select_replac
     panel.update(vec![button_row(9)]);
     assert!(!panel.command(command));
     assert!(panel.effects.is_empty());
+}
+
+fn toolbar() -> Row {
+    let mut row = Row::new(Key::Toolbar, "Bluetooth file transfers");
+    row.button("Back to devices", Action::Back, Availability::disabled());
+    row.button(
+        "Check file access…",
+        Action::CheckFileAccess,
+        Availability::disabled(),
+    );
+    row
+}
+fn arriving(serial: u64, bytes: &str) -> Row {
+    let mut row = button_row(serial);
+    row.detail.push(format!("{bytes} of 8192 bytes"));
+    row
+}
+#[track_caller]
+fn middle_of(panel: &Panel, key: Key) -> (f64, f64) {
+    let at = panel.shown.iter().position(|row| row.key == key).unwrap();
+    let target = Target::Button(key, Box::new(panel.shown[at].buttons[0].action.clone()));
+    centre(panel.layout().area(Some(&target)).unwrap())
+}
+
+#[test]
+fn transfers_arrive_while_the_pointer_rests_off_their_rows() {
+    let before = vec![toolbar(), arriving(3, "10")];
+    let after = vec![toolbar(), arriving(9, "0"), arriving(3, "20")];
+    let on_button = middle_of(&panel(before.clone()), Key::Toolbar);
+    for (x, y) in [on_button, (270.0, 700.0)] {
+        let mut panel = panel(before.clone());
+        panel.pointer_moved(x, y);
+        let pointed = panel.hovered.clone();
+        assert!(panel.update(after.clone()));
+        assert_eq!(panel.shown, after);
+        panel.pointer_moved(x, y);
+        assert_eq!(panel.hovered, pointed, "what is under the pointer stays");
+    }
+}
+
+#[test]
+fn a_transfer_under_the_pointer_holds_its_place_while_its_count_goes_on() {
+    let mut panel = panel(vec![toolbar(), arriving(3, "10")]);
+    let key = Key::Transfer(id(3));
+    let (x, y) = middle_of(&panel, key);
+    panel.pointer_moved(x, y);
+    let held = panel.hovered.clone();
+    assert!(held.is_some());
+    panel.press();
+    // The same rows saying something newer show it, held press and all.
+    assert!(panel.update(vec![toolbar(), arriving(3, "20")]));
+    assert_eq!(panel.shown[1].detail, ["20 of 8192 bytes"]);
+    // A row arriving over it would move it, so it waits; the count does not.
+    let after = vec![toolbar(), arriving(9, "0"), arriving(3, "30")];
+    assert!(panel.update(after.clone()));
+    assert_eq!(panel.shown, [toolbar(), arriving(3, "30")]);
+    assert_eq!(middle_of(&panel, key), (x, y));
+    panel.release();
+    assert_eq!(panel.effects.len(), 1, "the press is still about its file");
+    assert_eq!(panel.shown.len(), 2, "the pointer is still on the row");
+    panel.pointer_moved(270.0, 700.0);
+    assert_eq!(panel.shown, after);
+}
+
+#[test]
+fn a_control_never_appears_under_a_resting_pointer() {
+    let empty = vec![toolbar()];
+    let arrived = vec![toolbar(), arriving(3, "0")];
+    let (x, y) = middle_of(&panel(arrived.clone()), Key::Transfer(id(3)));
+    let mut panel = panel(empty.clone());
+    panel.pointer_moved(x, y);
+    panel.update(arrived.clone());
+    assert_eq!(panel.shown, empty);
+    panel.pointer_moved(270.0, 700.0);
+    assert_eq!(panel.shown, arrived);
 }
 
 #[test]

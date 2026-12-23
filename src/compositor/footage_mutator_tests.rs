@@ -98,7 +98,7 @@ agent claude-opus55: I wrote it, so Codex should review it.
 END
 chat "Weather in the bar" model codex-sol parent "Review together" <<END
 END
-new-chat "Spaceship" model claude-opus55
+new-chat "Spaceship" model claude-opus56
 open "Mutator"
 wait 600ms
 mark opened
@@ -113,7 +113,7 @@ wait 300ms
 mark answered
 click control button "New chat" in "Mutator"
 wait 300ms
-click control button "Opus 5.5" in "Mutator"
+click control button "Opus 5.6" in "Mutator"
 wait 300ms
 type "Make my desktop look like a spaceship!" cadence 40ms
 key enter
@@ -587,7 +587,7 @@ fn maintainer_mode_and_a_waiting_chat_show_as_they_do_for_a_person() {
     for layout in [answered.layout, settling.layout] {
         assert_control_count(layout, "button", "No chats waiting", 1);
     }
-    assert_control_count(waiting.layout, "button", "Chats waiting", 1);
+    assert_control_count(waiting.layout, "button", "Chats waiting: 1", 1);
     assert_control_count(waiting.layout, "button", REVIEW_PR, 1);
 }
 

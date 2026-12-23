@@ -106,6 +106,8 @@ pub(crate) fn lay_out_message(
             advance: &glyph,
             code_advance: &code_glyph,
             line_box: &message_line_box,
+            fences: code_bar_style(font),
+            captions: markdown_captions(),
         };
         let lay_out = || match admission {
             MessageLayoutAdmission::Rich => markdown::layout(source, room, &metrics),
@@ -214,6 +216,8 @@ pub(crate) fn lay_out_message(
             advance: &advance,
             code_advance: &code_advance,
             line_box: &message_line_box,
+            fences: code_bar_style(font),
+            captions: markdown_captions(),
         };
         markdown::layout(&drawn, room, &metrics)
     };
@@ -247,7 +251,9 @@ pub(crate) fn lay_out_message(
         // A line carrying an item is as tall as the tallest of them, with the
         // clear rows every drawn item keeps, and its own words are written
         // along its last row exactly as the message field writes them.
-        let wanted = tallest.saturating_add(MESSAGE_INLAY_INSET * 2);
+        let wanted = tallest
+            .saturating_add(MESSAGE_INLAY_INSET * 2)
+            .saturating_add(line.head());
         if tallest > 0 && wanted > line.height {
             line.baseline = line.baseline.saturating_add(wanted - line.height);
             line.height = wanted;

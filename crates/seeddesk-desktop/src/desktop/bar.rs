@@ -1,17 +1,24 @@
 use super::*;
 
-mod mechanism;
-pub(super) use mechanism::{drive_link, place_link, settle_mechanism, Drive};
+mod spare;
+pub(super) use spare::spare_slot;
 
 /// Span between Menu button and status area; kept even under fullscreen so minimized windows retain
-/// buttons and capacity, omitted only when output lacks a bar or status area.
+/// buttons and capacity, omitted only when output lacks a bar or status area. Moved wherever the
+/// theme puts the window buttons along the bar.
 pub(super) fn window_strip(output: ShellOutput) -> Option<Rect> {
+    let by = bar_section_shift(output, BarSection::Windows);
+    canonical_window_strip(output).map(|strip| moved_along(output.edge, strip, by))
+}
+
+/// The window strip where Original's order of the bar puts it.
+fn canonical_window_strip(output: ShellOutput) -> Option<Rect> {
     if !output.bar {
         return None;
     }
     let edge = output.edge;
     let bar = bar_rect(output);
-    let status = bar_status(output);
+    let status = canonical_bar_status(output);
     let start = virtual_desktop_controls_end(output) + window_button_gap();
     // Stop at the leftmost active status box (recording readout, then tray and status group) so the
     // window strip never overlaps them.

@@ -16,6 +16,7 @@ use seeddesk_app_widgets::scroll_view::{Extent, ScrollView, Wheel};
 use seeddesk_ui::{ButtonState, TextFieldModifiers};
 
 use super::app::{self, App, Key, Target};
+use super::client::{Command, Profile};
 use super::geom::Rect;
 use super::model::{Reach, ReachPresentation as _, SecurityPresentation as _};
 use super::widget::{Hierarchy, WidgetSource};
@@ -60,6 +61,8 @@ pub enum Kind {
     Radios,
     Sharing,
     Sim,
+    /// Asks before a saved network is deleted ([`Sheets::forget`]).
+    Forget,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,6 +81,9 @@ pub enum Control {
     SimSubmit,
     /// One of Unlock SIM's masked fields, by its slot.
     Field(usize),
+    /// Closes a question without doing what it asks about.
+    Cancel,
+    Forget,
 }
 
 impl Control {
@@ -97,6 +103,8 @@ impl Control {
             Self::SimRead => "Read again",
             Self::SimSubmit => "Unlock",
             Self::Field(_) => "SIM code",
+            Self::Cancel => "Cancel",
+            Self::Forget => "Forget",
         })
     }
 }
@@ -104,6 +112,8 @@ impl Control {
 #[derive(Default)]
 pub struct Sheets {
     pub open: Option<Open>,
+    /// What the open question is about, as it was when it was asked: its name and the profile.
+    forget: Option<(String, Profile)>,
     radio_scroll: ScrollView,
     /// What is typed into Unlock SIM, kept only while it is open.
     pub sim: sim_ui::SimForm,
@@ -115,7 +125,8 @@ pub struct Sheets {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Open {
     pub kind: Kind,
-    /// Starts None until Tab is pressed so reflexive Enter cannot reveal or open.
+    /// Starts None until Tab is pressed so reflexive Enter cannot reveal or open; a question
+    /// starts on the answer that changes nothing.
     pub focused: Option<Control>,
     pub refused: Option<sharing::Failure>,
 }
@@ -166,7 +177,7 @@ impl Layout {
         dialog::Spec::new(&self.title, self.message, &self.buttons)
             .note(Some(self.note.as_str()).filter(|n| !n.is_empty()))
             .complaint(Some(self.complaint.as_str()).filter(|w| !w.is_empty()))
-            .steady(STEADY)
+            .steady(if self.kind == Kind::Forget { 0 } else { STEADY })
             .content(content(self.kind))
             .width(sheet_width())
             .focused(
@@ -216,6 +227,7 @@ fn content(kind: Kind) -> dialog::Content {
         }
         Kind::Sharing => dialog::Content::exactly(row * 3 + theme::role_gap() + secret_box()),
         Kind::Sim => dialog::Content::exactly(sim_ui::content_height()),
+        Kind::Forget => dialog::Content::NONE,
     }
 }
 
@@ -227,6 +239,7 @@ pub fn layout(app: &App, window: Rect) -> Option<Layout> {
         Kind::Radios => vec![Control::Reread, Control::Stop, Control::Close],
         Kind::Sharing => vec![Control::Close, Control::StopSharing, Control::Reveal],
         Kind::Sim => vec![Control::Close, Control::SimRead, Control::SimSubmit],
+        Kind::Forget => vec![Control::Cancel, Control::Forget],
     };
     let buttons = answers
         .iter()
@@ -236,6 +249,8 @@ pub fn layout(app: &App, window: Rect) -> Option<Layout> {
                 Control::SignIn | Control::Reveal | Control::SimSubmit
             ) {
                 dialog::Button::primary(control.label())
+            } else if control == Control::Forget {
+                dialog::Button::danger(control.label())
             } else {
                 dialog::Button::plain(control.label())
             };
@@ -267,6 +282,11 @@ pub fn layout(app: &App, window: Rect) -> Option<Layout> {
         Kind::Radios => radios_words(app, &mut laid),
         Kind::Sharing => sharing_words(app, open, &mut laid),
         Kind::Sim => sim_ui::words(app, &mut laid),
+        Kind::Forget => {
+            let name = app.sheets.forget.as_ref().map_or("", |(name, _)| name);
+            laid.title = loc::format("Forget {value}?", &[("value", name)]);
+            laid.message = loc::text("This deletes the saved network from this computer, with any password, sign-in and address settings kept for it. To use it again, you set it up again.");
+        }
     }
     laid.frame = dialog::layout(
         window,
@@ -286,6 +306,7 @@ pub fn layout(app: &App, window: Rect) -> Option<Layout> {
             laid.secret = rest.split_top(secret_box().min(rest.height)).0;
         }
         Kind::Sim => sim_ui::place(app, &mut laid, area),
+        Kind::Forget => {}
     }
     Some(laid)
 }
@@ -797,14 +818,27 @@ impl App {
             }
             Kind::Sharing => refused = self.prepare_sharing().err(),
             Kind::Sim => self.open_sim(),
+            Kind::Forget => {}
         }
         self.sheets.open = Some(Open {
             kind,
-            focused: None,
+            focused: (kind == Kind::Forget).then_some(Control::Cancel),
             refused,
         });
         self.buttons.cancel();
         self.dirty = true;
+    }
+
+    /// Ask before a saved network is deleted. What the list knows of it does not say whether it
+    /// holds an account, certificates or addresses typed by hand, so every one is asked about.
+    pub(super) fn ask_forget(&mut self, name: String, profile: Profile) {
+        if self.sheets.open.is_none() {
+            self.sheets.forget = Some((name, profile));
+        }
+        self.open_panel(Kind::Forget);
+        if self.sheets.open.is_none() {
+            self.sheets.forget = None;
+        }
     }
 
     /// Close the open sheet. Closing Share stops it and hides the passphrase
@@ -818,6 +852,7 @@ impl App {
             Kind::Sharing => self.sharing.cancel(),
             Kind::Radios => self.sheets.radio_unseen = self.radios.pending.is_some(),
             Kind::Sim => self.close_sim(),
+            Kind::Forget => self.sheets.forget = None,
             Kind::Connectivity => {}
         }
         self.buttons.cancel();
@@ -826,14 +861,19 @@ impl App {
     }
 
     /// The page stopped being shown. Share and Unlock SIM close, hiding the
-    /// passphrase and forgetting typed codes at once, as closing them would;
-    /// the other sheets stay open.
+    /// passphrase and forgetting typed codes at once, as closing them would, and
+    /// so does a question; the other sheets stay open. Every secret shown
+    /// while it was typed is hidden again.
     pub fn page_hidden(&mut self) {
+        self.configuration_hidden();
+        if let Some(editor) = &mut self.enterprise {
+            editor.hide_secret();
+        }
         if self
             .sheets
             .open
             .as_ref()
-            .is_some_and(|open| matches!(open.kind, Kind::Sharing | Kind::Sim))
+            .is_some_and(|open| matches!(open.kind, Kind::Sharing | Kind::Sim | Kind::Forget))
         {
             self.close_panel();
         }
@@ -863,7 +903,16 @@ impl App {
         let idle = radios.pending.is_none();
         let shown = &self.sharing;
         match (open.kind, control) {
-            (_, Control::Close) => true,
+            (_, Control::Close | Control::Cancel) => true,
+            // A restarted manager may give the same path to another profile.
+            (Kind::Forget, Control::Forget) => {
+                self.authoritative()
+                    && self
+                        .sheets
+                        .forget
+                        .as_ref()
+                        .is_some_and(|(_, profile)| profile.owner == self.machine.manager_owner)
+            }
             (Kind::Connectivity, Control::Check) => self
                 .captive
                 .can_begin(captive::Action::Check, &self.machine.captive),
@@ -917,7 +966,14 @@ impl App {
             return;
         }
         match control {
-            Control::Close => self.close_panel(),
+            Control::Close | Control::Cancel => self.close_panel(),
+            Control::Forget => {
+                let asked = self.sheets.forget.take();
+                self.close_panel();
+                if let Some((_, profile)) = asked {
+                    self.ask(Command::Forget { profile });
+                }
+            }
             Control::Check => {
                 self.begin_captive(captive::Action::Check);
             }

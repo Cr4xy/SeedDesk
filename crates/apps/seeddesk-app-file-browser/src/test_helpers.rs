@@ -206,7 +206,9 @@ pub fn made_preview(
         stamp,
         preview,
         generation,
+        original: None,
         look: false,
+        whole: true,
     }
 }
 
@@ -401,11 +403,20 @@ pub fn german_preferences() -> crate::regional::Preferences {
 pub fn run_worker_requests(requests: impl IntoIterator<Item = Request>) -> Vec<WorkerEvent> {
     use std::sync::{mpsc, Arc, Mutex};
     let (send, receiver) = mpsc::channel();
+    let events = Arc::new(Mutex::new(Vec::new()));
     for request in requests {
-        send.send(request).unwrap();
+        match request {
+            Request::InspectProperties(command) => command.run(&|found| {
+                events.lock().unwrap().push(WorkerEvent::Properties(found));
+                true
+            }),
+            request => match crate::worker::check_answer(request) {
+                Ok(answer) => events.lock().unwrap().push(answer),
+                Err(request) => send.send(request).unwrap(),
+            },
+        }
     }
     drop(send);
-    let events = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&events);
     crate::worker::run(&receiver, &move |event| {
         seen.lock().unwrap().push(event);

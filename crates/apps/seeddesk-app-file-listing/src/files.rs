@@ -198,6 +198,9 @@ pub enum Column {
     Location,
     Size,
     Modified,
+    /// The folder a trashed item was in, and when it was deleted.
+    Original,
+    Deleted,
 }
 
 impl Column {
@@ -207,6 +210,8 @@ impl Column {
             Self::Location => ui::text("Location"),
             Self::Size => ui::text("Size"),
             Self::Modified => ui::text("Modified"),
+            Self::Original => ui::text("column.original"),
+            Self::Deleted => ui::text("column.deleted"),
         }
     }
 
@@ -214,7 +219,7 @@ impl Column {
     /// names and locations read forwards, sizes and dates read biggest and
     /// newest first.
     pub const fn natural_order(self) -> bool {
-        matches!(self, Self::Name | Self::Location)
+        matches!(self, Self::Name | Self::Location | Self::Original)
     }
 }
 
@@ -229,8 +234,9 @@ pub fn list(directory: &Path) -> Result<Vec<Entry>, String> {
     let listing = list_detailed(directory, LinkPolicy::Follow)?;
     if let Some(problems) = listing.problems() {
         return Err(format!(
-            "{}: not every entry could be read\n{problems}",
-            directory.display()
+            "{}: {}\n{problems}",
+            directory.display(),
+            crate::diagnostics::text("not every entry could be read")
         ));
     }
     Ok(listing.entries)
@@ -410,51 +416,70 @@ const fn runnable(mode: u32) -> bool {
     mode & 0o111 != 0
 }
 
-/// Orders two entries for display; directories always sort before files regardless of sort column
-/// or direction because navigation targets and contents serve different roles.
+/// Orders two entries for display with directories before files regardless of sort column or
+/// direction, the way every list starts out.
 pub fn compare(left: &Entry, right: &Entry, order: Sort) -> Ordering {
-    compare_rooms(left, left.room(), right, right.room(), order)
+    compare_rooms(left, left.room(), right, right.room(), order, true)
 }
 
 /// [`compare`] with each entry's room already worked out, which is how a
-/// listing orders directories by sizes measured after they were read.
+/// listing orders directories by sizes measured after they were read. Unless
+/// `directories_first`, directories stand among the files by the same order.
 pub fn compare_rooms(
     left: &Entry,
     left_room: u64,
     right: &Entry,
     right_room: u64,
     order: Sort,
+    directories_first: bool,
 ) -> Ordering {
-    let folders = right.is_directory().cmp(&left.is_directory());
-    if folders != Ordering::Equal {
-        return folders;
+    compare_by(left, right, order, directories_first, || {
+        match order.column {
+            // Only a Trash listing knows these, and hands over its own answer.
+            Column::Name | Column::Original | Column::Deleted => Ordering::Equal,
+            Column::Location => {
+                let left_dir = left
+                    .path
+                    .parent()
+                    .map(|p| p.to_string_lossy())
+                    .unwrap_or_default();
+                let right_dir = right
+                    .path
+                    .parent()
+                    .map(|p| p.to_string_lossy())
+                    .unwrap_or_default();
+                natural_cmp(&left_dir, &right_dir)
+            }
+            // A directory is ordered by what has been added up inside it, so the
+            // list settles into order as the measurements arrive rather than
+            // filing every folder as nothing.
+            Column::Size => left_room.cmp(&right_room),
+            Column::Modified => left.modified.cmp(&right.modified),
+        }
+    })
+}
+
+/// [`compare_rooms`] where `compared` says how the two stand by the chosen
+/// column, read forwards.
+pub fn compare_by(
+    left: &Entry,
+    right: &Entry,
+    order: Sort,
+    directories_first: bool,
+    compared: impl FnOnce() -> Ordering,
+) -> Ordering {
+    if directories_first {
+        let folders = right.is_directory().cmp(&left.is_directory());
+        if folders != Ordering::Equal {
+            return folders;
+        }
     }
     // Whatever the direction, a size nobody could read sorts after every
     // measured one rather than as nothing.
     if order.column == Column::Size && left.facts_known() != right.facts_known() {
         return right.facts_known().cmp(&left.facts_known());
     }
-    let compared = match order.column {
-        Column::Name => Ordering::Equal,
-        Column::Location => {
-            let left_dir = left
-                .path
-                .parent()
-                .map(|p| p.to_string_lossy())
-                .unwrap_or_default();
-            let right_dir = right
-                .path
-                .parent()
-                .map(|p| p.to_string_lossy())
-                .unwrap_or_default();
-            natural_cmp(&left_dir, &right_dir)
-        }
-        // A directory is ordered by what has been added up inside it, so the
-        // list settles into order as the measurements arrive rather than
-        // filing every folder as nothing.
-        Column::Size => left_room.cmp(&right_room),
-        Column::Modified => left.modified.cmp(&right.modified),
-    };
+    let compared = compared();
     let compared = if compared == Ordering::Equal {
         natural_cmp(&left.name, &right.name)
     } else {
@@ -929,6 +954,23 @@ mod tests {
                 );
             }
         }
+    }
+    #[test]
+    fn directories_stand_among_the_files_when_they_are_not_put_first() {
+        let mut entries = [
+            entry("zebra.txt", Kind::File, 10, 100),
+            entry("omega", Kind::Directory, 4096, 900),
+            entry("alpha", Kind::Directory, 4096, 50),
+            entry("beta.txt", Kind::File, 900, 10),
+        ];
+        let mut names = |directories_first| {
+            entries.sort_by(|left, right| {
+                super::compare_rooms(left, 0, right, 0, Sort::default(), directories_first)
+            });
+            entries.each_ref().map(|entry| entry.name.clone())
+        };
+        assert_eq!(names(false), ["alpha", "beta.txt", "omega", "zebra.txt"]);
+        assert_eq!(names(true), ["alpha", "omega", "beta.txt", "zebra.txt"]);
     }
     #[test]
     fn each_column_orders_by_what_it_shows() {

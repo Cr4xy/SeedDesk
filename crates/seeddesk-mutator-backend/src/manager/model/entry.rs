@@ -239,7 +239,7 @@ pub enum ManagerDetailMode {
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ManagerWrappedRows {
-    pub key: Option<(u64, i32, u32, usize, u8)>,
+    pub key: Option<(u64, i32, u32, usize, u8, Option<u64>)>,
     pub counts: Vec<usize>,
 }
 

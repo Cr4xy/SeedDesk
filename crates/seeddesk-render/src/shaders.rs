@@ -87,7 +87,20 @@ fn unpremul_rgba(c: vec4<f32>) -> vec4<f32> {
     return vec4<f32>(c.rgb / c.a, c.a);
 }
 
-fn decode_texel(raw: vec4<f32>, alpha_mode: f32, linear_mode: f32) -> vec4<f32> {
+// A straight encoded colour held to what 8 bits could say: float simulation state
+// is shown as Tier 0 shows it, 0 for what is no number. That is told by its bits,
+// since a compiler may take `x != x` to be false.
+fn held_texel(raw: vec4<f32>, alpha_mode: f32, linear_mode: f32) -> vec4<f32> {
+    if alpha_mode > 0.5 || linear_mode > 1.5 {
+        return raw;
+    }
+    let size = bitcast<vec4<u32>>(raw) & vec4<u32>(0x7fffffffu);
+    let held = clamp(raw, vec4<f32>(0.0), vec4<f32>(1.0));
+    return select(held, vec4<f32>(0.0), size > vec4<u32>(0x7f800000u));
+}
+
+fn decode_texel(texel: vec4<f32>, alpha_mode: f32, linear_mode: f32) -> vec4<f32> {
+    let raw = held_texel(texel, alpha_mode, linear_mode);
     var straight = raw;
     if alpha_mode > 1.5 {
         straight = vec4<f32>(raw.rgb, 1.0);
@@ -131,7 +144,8 @@ fn fs_quad(input: QuadOutput) -> @location(0) vec4<f32> {
         var count = 0.0;
         for (var y: i32 = first.y; y < last.y; y += 1) {
             for (var x: i32 = first.x; x < last.x; x += 1) {
-                var texel = textureLoad(picture, src_origin + vec2<i32>(x, y), 0);
+                let loaded = textureLoad(picture, src_origin + vec2<i32>(x, y), 0);
+                var texel = held_texel(loaded, alpha_mode, linear_mode);
                 if alpha_mode > 1.5 {
                     texel = vec4<f32>(texel.rgb, 1.0);
                 }
@@ -558,6 +572,7 @@ struct PresentParams {
     row_g: vec4<f32>,       // xyz = matrix row 1, w = 1 when the output transform is not identity sRGB
     row_b: vec4<f32>,       // xyz = matrix row 2, w = 1 when the encode LUTs replace the sRGB curve
     lut_len: vec4<f32>,     // xyz = entries of the red, green and blue encode LUTs, w = 1 when source is opaque (ignore texel.a)
+    src_region: vec4<f32>,  // xy = source origin offset in texels, zw = per-axis source texels per destination pixel
 }
 
 @group(0) @binding(0) var<uniform> present: PresentParams;
@@ -615,7 +630,11 @@ fn lut_sample(row: i32, count: f32, x: f32) -> f32 {
 @fragment
 fn fs_present(input: PresentOut) -> @location(0) vec4<f32> {
     let size = max(vec2<i32>(present.screen_size.xy), vec2<i32>(1));
-    let coord = clamp(vec2<i32>(floor(input.position.xy)), vec2<i32>(0), size - vec2<i32>(1));
+    let coord = clamp(
+        vec2<i32>(floor(input.position.xy * present.src_region.zw + present.src_region.xy)),
+        vec2<i32>(0),
+        size - vec2<i32>(1),
+    );
     let texel = textureLoad(working_tex, coord, 0);
     let opacity = clamp(present.row_r.w, 0.0, 1.0);
     let opaque_source = present.lut_len.w > 0.5;

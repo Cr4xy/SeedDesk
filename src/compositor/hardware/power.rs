@@ -18,12 +18,26 @@ pub(super) struct PowerRuntime {
     resume: u64,
     wake_guard: WakeGuard,
     lock_frame_grace: Option<Instant>,
+    /// The standing lock went up because the machine's services stopped answering. The person is
+    /// told once they are back; it outlives a generation replaced behind the lock.
+    precautionary_lock: bool,
     /// What the last power poll read of the broker's own state
     /// ([`Runtime::follow_power_inputs`]).
     followed: Option<PowerInputs>,
     /// How long the machine had slept at the broker's last wake
     /// ([`Runtime::lock_after_unseen_sleep`]).
     slept: Option<crate::clock::Slept>,
+}
+
+pub(in crate::compositor) const PRECAUTIONARY_LOCK_SUMMARY: &str =
+    "The screen was locked as a precaution";
+pub(in crate::compositor) const PRECAUTIONARY_LOCK_BODY: &str =
+    "A system service stopped answering, so SeedDesk locked the screen to keep your session safe. Nothing was closed, and you can carry on.";
+
+/// Names why the broker locked an unlocked session; the generation names the locks it raises
+/// itself in the same words (`LockReason`).
+fn log_session_lock(reason: &'static str) {
+    info!(event = "session_locked", reason);
 }
 
 /// Everything of the broker's own state a power poll reads. The services'
@@ -104,6 +118,7 @@ impl PowerRuntime {
             resume: 0,
             wake_guard: WakeGuard::default(),
             lock_frame_grace: None,
+            precautionary_lock: false,
             followed: None,
             slept: crate::clock::slept(),
         }
@@ -127,6 +142,17 @@ impl PowerRuntime {
         self.monitor.publications()
     }
 
+    /// Waits until `settled` holds of the power service's queries awaiting an answer.
+    #[cfg(test)]
+    pub(super) fn wait_until_outstanding(
+        &self,
+        what: &str,
+        guard: &impl seeddesk_wait::Bound,
+        settled: impl FnMut(&[&'static str]) -> bool,
+    ) {
+        self.monitor.wait_until_outstanding(what, guard, settled);
+    }
+
     #[cfg(test)]
     pub(super) fn service_checkpoint(&self) -> super::power_service::ServiceCheckpoint {
         self.monitor.checkpoint()
@@ -144,6 +170,7 @@ impl PowerRuntime {
             resume: 0,
             wake_guard: WakeGuard::default(),
             lock_frame_grace: None,
+            precautionary_lock: false,
             followed: None,
             slept: crate::clock::slept(),
         }
@@ -276,7 +303,43 @@ impl Runtime {
 
     pub(super) fn poll_power(&mut self) {
         self.poll_power_once();
+        // An event this poll handed the generation can have yielded to protection raised after the
+        // poll read the power services. The observation naming that boundary is published before
+        // protection is raised, so polling again secures and settles it; restoring first would
+        // meet the protection still pending and give the desktop up.
+        if self.wayland.desktop.protection_interrupted
+            && super::power_service::SESSION_PROTECTION.is_pending()
+        {
+            self.poll_power_once();
+        }
+        self.restore_after_protection();
         self.power.followed = Some(self.power_inputs());
+    }
+
+    /// Replaces a generation whose exchange yielded to session protection once that protection
+    /// stands. Protection raised again since then waits for the poll its publication wakes.
+    fn restore_after_protection(&mut self) {
+        if !self.wayland.desktop.protection_interrupted
+            || super::power_service::SESSION_PROTECTION.is_pending()
+        {
+            return;
+        }
+        // One recovery attempt for this interrupted exchange. Failure keeps the protected curtain
+        // and the ordinary reload escape.
+        self.wayland.desktop.protection_interrupted = false;
+        match self.restore_interrupted_desktop() {
+            Ok(()) => {}
+            Err(error) if super::generation_worker::yielded_to_session_protection(&error) => {
+                // A newer boundary interrupted the restore itself: the poll that protects it
+                // tries again.
+                self.wayland.desktop.protection_interrupted = true;
+                info!(event = "power_desktop_restore_yielded");
+            }
+            Err(error) => {
+                self.clear_failed_locked_restore();
+                error!(event = "power_desktop_restore_failed", error = %error);
+            }
+        }
     }
 
     fn poll_power_once(&mut self) {
@@ -370,14 +433,25 @@ impl Runtime {
         self.wayland.desktop_power = state;
         self.answer_login_requests();
         if preparation || resume {
+            let disturbed = preparation && self.power.monitor.disturbed(self.power.epoch);
+            let locked = self.session_locked();
             let secured = self.protect_power_transition();
             info!(
                 event = "power_sleep_boundary",
                 epoch = self.power.epoch,
-                preparing = preparation,
+                preparing = preparation && !disturbed,
+                disturbed,
                 resumed = resume,
                 secured
             );
+            if !locked {
+                self.power.precautionary_lock = disturbed;
+                log_session_lock(match (disturbed, preparation) {
+                    (true, _) => "disturbance",
+                    (false, true) => "sleep",
+                    (false, false) => "resume",
+                });
+            }
             if preparation && secured {
                 // The hardware curtain and capture revocation stand before
                 // the descriptor can be dropped, without waiting for a worker.
@@ -394,20 +468,38 @@ impl Runtime {
             }
         }
         if previous != self.wayland.desktop_power && self.desktop_restored {
+            #[cfg(test)]
+            if let Some(harness) = self.application_session.harness.as_deref() {
+                harness.before_power_changed();
+            }
             self.dispatch_desktop_event(DesktopEvent::PowerChanged);
         }
         for result in results {
             self.dispatch_desktop_event(DesktopEvent::PowerCompleted { result });
         }
-        if self.wayland.desktop.protection_interrupted {
-            // One recovery attempt for this interrupted exchange. Failure
-            // keeps the protected curtain and the ordinary reload escape.
-            self.wayland.desktop.protection_interrupted = false;
-            if let Err(error) = self.restore_interrupted_desktop() {
-                self.clear_failed_locked_restore();
-                error!(event = "power_desktop_restore_failed", error = %error);
-            }
+        self.tell_precautionary_lock();
+    }
+
+    /// Whether the lock screen, or the protection that raises it, stands.
+    fn session_locked(&self) -> bool {
+        self.wayland.desktop_appearance.lock_screen || self.wayland.desktop_power.lock_required
+    }
+
+    /// Tells the person, once they unlocked, that nobody locked the screen: a lock they did not
+    /// ask for otherwise looks like a crash or an intruder.
+    fn tell_precautionary_lock(&mut self) {
+        if !self.power.precautionary_lock
+            || self.session_locked()
+            || !self.desktop_restored
+            || self.wayland.desktop_error.is_some()
+        {
+            return;
         }
+        self.power.precautionary_lock = false;
+        self.dispatch_desktop_event(DesktopEvent::OperationalNotice {
+            summary: PRECAUTIONARY_LOCK_SUMMARY.to_owned(),
+            body: PRECAUTIONARY_LOCK_BODY.to_owned(),
+        });
     }
 
     /// Fallback lock on resume when [`crate::clock::slept`] grew without a prior power-service
@@ -429,6 +521,7 @@ impl Runtime {
         }
         info!(event = "unseen_sleep_locked", slept_ms = asleep.as_millis());
         self.protect_session_for_lock();
+        log_session_lock("unseen_sleep");
         // The generation raises its lock screen on the protection it is
         // shown, as for a lock the machine asked for.
         if self.desktop_restored && self.wayland.desktop_error.is_none() {
@@ -452,6 +545,7 @@ impl Runtime {
             if !self.wayland.desktop_power.lock_required {
                 if !lock_screen {
                     self.protect_session_for_lock();
+                    log_session_lock("login_request");
                 } else if unlock_pending && !trailing_unlock {
                     // Cancel in-flight unlock without arming lock-frame clear grace over the
                     // standing lock picture.
@@ -639,6 +733,8 @@ impl Runtime {
         // is given up on: the curtain cannot wait for it.
         self.wayland.stop_keyboard_delivery(true, true);
         self.drop_queued_keys();
+        self.drop_queued_world_voices();
+        self.withhold_world_pointer();
         self.interrupt_desktop_work_for_protection();
         self.wayland
             .discard_keyboard_hold(keyboard_hold::HoldDiscard::SessionProtected);
@@ -798,6 +894,7 @@ impl Runtime {
                     PowerOperation::Sensors { subscription } => {
                         self.subscribe_display_sensors(subscription)
                     }
+                    PowerOperation::AskSleepModes => self.power.monitor.desired.ask_sleep_modes(),
                     PowerOperation::ClaimLid { enabled } => {
                         self.power.monitor.desired.set_claim_lid(enabled)
                     }
@@ -933,7 +1030,9 @@ impl Runtime {
                 }
                 PowerOutcome::Busy
             }
-            PowerOperation::ClaimLid { .. } | PowerOperation::Sensors { .. } => unreachable!(),
+            PowerOperation::ClaimLid { .. }
+            | PowerOperation::Sensors { .. }
+            | PowerOperation::AskSleepModes => unreachable!(),
         };
         let result = PowerResult { request, outcome };
         self.wayland.desktop_power.last_result = Some(result);

@@ -51,6 +51,7 @@ fn panel_listing(hits: Vec<ChatSearchHit>) -> ChatSearchPanel {
             archived: hit % 2 == 1,
             voice: "Codex".to_owned(),
             worktree: None,
+            titled: None,
         })
         .collect();
     panel.hits = hits;
@@ -539,4 +540,48 @@ fn a_worktree_id_stands_above_its_cards_quotes() {
             Some((1, 0))
         ]
     );
+}
+
+#[test]
+fn a_title_is_matched_in_either_case_and_marked_in_its_own_bytes() {
+    let marked =
+        |title: &str, query: &str| title_match(title, query).map(|mark| title[mark].to_owned());
+    assert_eq!(
+        marked("Über die MENÜLEISTE", "menü").as_deref(),
+        Some("MENÜ")
+    );
+    assert_eq!(marked("Menu bar", " BAR").as_deref(), Some(" bar"));
+    for nothing in ["", " ", "bar ", "clock"] {
+        assert_eq!(marked("Menu bar", nothing), None);
+    }
+}
+
+/// A title on a matched title's mark is no pair the theme declares.
+#[test]
+fn a_marked_title_reads_in_every_shipped_theme_with_high_contrast_off_and_on() {
+    use seeddesk_ui::appearance::{self, theme, Ink, Snapshot};
+    let original = appearance::current();
+    for shipped in theme::SHIPPED {
+        for high_contrast in [false, true] {
+            let mut snapshot = Snapshot::default();
+            snapshot.preferences.theme = theme::ThemeName::new(shipped.name).unwrap();
+            snapshot.preferences.high_contrast = high_contrast;
+            appearance::adopt(snapshot);
+            let current = mutator_theme();
+            let title = current
+                .color(current.palette().search.title)
+                .presented(Ink::Text);
+            let mark = current
+                .color(current.palette().transcript.find_match)
+                .presented(Ink::Fill);
+            let ratio =
+                appearance::contrast_ratio([title.0, title.1, title.2], [mark.0, mark.1, mark.2]);
+            assert!(
+                ratio >= 4.5,
+                "{} high contrast {high_contrast}: {ratio:.2}:1",
+                shipped.name
+            );
+        }
+    }
+    appearance::adopt(original);
 }

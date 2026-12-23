@@ -1,0 +1,24 @@
+{
+  "lib.rs": {
+    "jobs": [
+      "fmt-seeddesk-theme-wasm",
+      "build-rust-theme-authoring",
+      "clippy-seeddesk-theme-wasm",
+      "tests-theme-wasm",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ],
+    "flake": true
+  },
+  "world.rs": {
+    "jobs": [
+      "fmt-seeddesk-theme-wasm",
+      "build-rust-theme-authoring",
+      "clippy-seeddesk-theme-wasm",
+      "tests-theme-wasm",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ],
+    "flake": true
+  }
+}

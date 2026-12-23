@@ -24,6 +24,7 @@ use super::{
 use anyhow::{bail, ensure, Context, Result};
 use seeddesk_core::renderer_protocol::{
     RendererMessage, SwapchainSlotDesc, RENDERER_PROTOCOL_MAJOR, RENDERER_PROTOCOL_MINOR,
+    RENDERER_WORLD_VM_MINOR,
 };
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use tracing::warn;
@@ -56,6 +57,8 @@ pub(super) struct OutputReplay {
 #[derive(Debug)]
 pub(super) enum ReplayItem {
     Output(OutputReplay),
+    /// The output went away while a round that configured it ran.
+    DropOutput(u32),
     OutputColor(u32, OutputColorState),
     Viewport(u32, (f32, f32, u16)),
     SourceColor(u64, SourceColorState),
@@ -238,6 +241,16 @@ fn replay(
                         color,
                         config.warmup_watchdog,
                     ))?;
+                }
+            }
+            ReplayItem::DropOutput(output_id) => {
+                if instance.protocol_minor >= RENDERER_WORLD_VM_MINOR {
+                    let seq = instance.alloc_seq();
+                    instance.conn.endpoint.send_message(
+                        seq,
+                        &RendererMessage::DropOutput { output_id },
+                        &[],
+                    )?;
                 }
             }
             ReplayItem::OutputColor(output_id, color) => {

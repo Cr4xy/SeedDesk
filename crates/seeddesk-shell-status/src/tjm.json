@@ -544,7 +544,8 @@
       "tests-desktop-lib-seeddesk-shell-status",
       "py-gate-records",
       "tests-root-headless-session",
-      "theme-ratchet"
+      "theme-ratchet",
+      "tests-root-footage-clients"
     ]
   },
   "system_status.rs": {
@@ -586,7 +587,8 @@
       "tests-desktop-bin-seeddesk-desktop",
       "tests-desktop-lib-seeddesk-shell-status",
       "py-gate-records",
-      "theme-ratchet"
+      "theme-ratchet",
+      "tests-root-footage-clients"
     ]
   },
   "tray.rs": {

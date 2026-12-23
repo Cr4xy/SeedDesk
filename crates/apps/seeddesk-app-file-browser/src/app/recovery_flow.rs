@@ -3,8 +3,10 @@
 //! file-recovery (German keymap Ctrl+Y stays in apps/file-explorer/src/keymap_tests.rs).
 
 use super::{
-    App, Clip, ContextMenuAction, DialogKind, DropAction, Focus, Key, Request, WindowClipboard,
+    App, Clip, ContextMenuAction, DialogKind, DialogStop, DropAction, Focus, Key, ListOwner,
+    Request, WindowClipboard,
 };
+use crate::conflict::Choice;
 use crate::layout;
 use crate::test_helpers::{
     alt, carries_colour, connection, control, network_reply as make_network_reply, outcome,
@@ -361,6 +363,16 @@ struct Window {
     /// True when using File Explorer's own routed workers (Window::open_routed), where device and
     /// place services emit independent answers forwarded by the event loop.
     routed: bool,
+    /// What the person will say to each question about a taken name, in order.
+    answers: std::collections::VecDeque<Reply>,
+}
+
+/// One answer, given from the keys: nobody in these tests aims at a button.
+#[derive(Clone, Copy, Debug)]
+enum Reply {
+    One(Choice),
+    All(Choice),
+    Escape,
 }
 
 impl Window {
@@ -411,6 +423,7 @@ impl Window {
             clipboard: None,
             trash_under: trash_under.to_owned(),
             routed,
+            answers: std::collections::VecDeque::new(),
         };
         window.settle();
         window
@@ -471,13 +484,10 @@ impl Window {
                     }
                     request @ Request::PreparePermanentDelete(_) => {
                         self.send_request(request, "deletion preparation");
-                        match self.events.recv_timeout(WORKER_HANG_GUARD) {
-                            Ok(event @ Event::PermanentDeletePrepared { .. }) => {
-                                self.app.worker_event(event);
-                            }
-                            Ok(event) => panic!("deletion preparation answered with {event:?}"),
-                            Err(error) => panic!("deletion preparation did not answer: {error}"),
-                        }
+                        let event = self.next_event("deletion preparation", |event| {
+                            matches!(event, Event::PermanentDeletePrepared { .. })
+                        });
+                        self.app.worker_event(event);
                     }
                     request @ Request::Listing(_)
                         if match &request {
@@ -519,25 +529,69 @@ impl Window {
                         let asked = format!("{operation:?}");
                         self.send_request(Request::FileOperation(operation), "the request");
                         while self.app.file_operation_pending() {
-                            match self.events.recv_timeout(WORKER_HANG_GUARD) {
-                                Ok(Event::FileOperation { identity, event }) => {
-                                    assert!(self.app.file_operation_event(identity, *event));
-                                }
-                                Ok(event) => panic!("file work answered with {event:?}"),
-                                Err(mpsc::RecvTimeoutError::Timeout) => panic!(
-                                    "the worker never answered {asked} within \
-                                 {WORKER_HANG_GUARD:?}: it hangs"
-                                ),
-                                Err(mpsc::RecvTimeoutError::Disconnected) => {
-                                    panic!("the worker ended without answering {asked}")
-                                }
-                            }
+                            // The device service answers whenever it likes on
+                            // File Explorer's own workers.
+                            let Event::FileOperation { identity, event } = self
+                                .next_event(&asked, |event| {
+                                    matches!(event, Event::FileOperation { .. })
+                                })
+                            else {
+                                unreachable!("only file work was waited for");
+                            };
+                            assert!(self.app.file_operation_event(identity, *event));
+                            self.answer_question();
                         }
                     }
                     request => panic!("the recovery flow never asks for {request:?}"),
                 }
             }
         }
+    }
+
+    /// Answer an open question about a taken name, walking to the answer with the arrows.
+    #[track_caller]
+    fn answer_question(&mut self) {
+        if !self
+            .app
+            .dialog
+            .as_ref()
+            .is_some_and(|dialog| dialog.conflict().is_some())
+        {
+            return;
+        }
+        let reply = self
+            .answers
+            .pop_front()
+            .expect("a question nobody has an answer for");
+        let wanted = match reply {
+            Reply::Escape => {
+                self.app.window_key(Key::Escape, plain(), None);
+                return;
+            }
+            Reply::All(choice) => {
+                self.app.window_key(Key::Tab, shift(), None);
+                self.app.window_key(Key::Tab, shift(), None);
+                let dialog = self.app.dialog.as_ref().unwrap();
+                assert_eq!(dialog.key_stop(), Some(DialogStop::Checkbox));
+                self.app.window_key(Key::Character, plain(), Some(" "));
+                assert!(self.app.dialog.as_ref().unwrap().apply_all);
+                choice
+            }
+            Reply::One(choice) => choice,
+        };
+        for _ in 0..5 {
+            let standing = self.app.dialog.as_ref().unwrap().key_stop();
+            if standing == Some(DialogStop::Choice(wanted)) {
+                break;
+            }
+            self.app.window_key(Key::Right, plain(), None);
+        }
+        assert_eq!(
+            self.app.dialog.as_ref().unwrap().key_stop(),
+            Some(DialogStop::Choice(wanted)),
+            "the arrows reach every answer"
+        );
+        self.app.window_key(Key::Enter, plain(), None);
     }
 
     fn key(&mut self, key: Key, modifiers: TextFieldModifiers, text: Option<&str>) {
@@ -679,7 +733,17 @@ impl Window {
     fn action(&mut self, action: ContextMenuAction) {
         self.key(Key::Character, alt(), Some("a"));
         let rows = self.app.menu_rows();
-        assert_eq!(rows, ContextMenuAction::SELECTION_TRASH);
+        assert_eq!(
+            rows,
+            [
+                ContextMenuAction::Restore,
+                ContextMenuAction::RestoreTo,
+                ContextMenuAction::PermanentDelete,
+                ContextMenuAction::EmptyTrash,
+                ContextMenuAction::Undo,
+                ContextMenuAction::DirectoriesFirst,
+            ]
+        );
         let at = rows
             .iter()
             .position(|row| *row == action)
@@ -883,7 +947,9 @@ fn copy_through_the_window_preserves_raw_names_symlinks_and_existing_bytes() {
     window.key(Key::Character, control(), Some("c"));
     window.go(destination.to_str().unwrap());
     window.key(Key::Character, control(), Some("v"));
+    window.answers = [Reply::All(Choice::KeepBoth)].into();
     window.key(Key::Character, control(), Some("v"));
+    assert!(window.answers.is_empty(), "one answer was for all of them");
     assert_eq!(
         fs::read(destination.join("copied.txt")).unwrap(),
         b"from-ui"
@@ -1052,6 +1118,57 @@ fn backspace_chooses_the_folder_just_left_once_the_parent_is_read() {
         "coming up chooses the folder that was left"
     );
     assert_eq!(window.app.selected, Some(window.row_named("child")));
+}
+
+/// Only two links are looked at at once; every later one has its turn after
+/// them, or the folder's links would keep refusing Trash as unread.
+#[test]
+fn every_link_of_a_folder_resolves_and_all_of_them_go_to_trash() {
+    const LINKS: usize = 7;
+    let Some(environment) = isolated_test("recovery-many-links") else {
+        return;
+    };
+    let directory = environment.root.join("files");
+    let elsewhere = environment.root.join("elsewhere");
+    fs::create_dir_all(&directory).unwrap();
+    seeddesk_atomic_file::write(&elsewhere, b"target").unwrap();
+    for index in 0..LINKS {
+        std::os::unix::fs::symlink(&elsewhere, directory.join(format!("link-{index}"))).unwrap();
+    }
+    let mut window = Window::open_routed(&environment.home, &environment.root, &environment.root);
+    window.go(directory.to_str().unwrap());
+    assert!(window.app.uses_listing_model());
+    assert_eq!(window.app.row_count(), LINKS);
+    while window
+        .app
+        .listing
+        .shown
+        .as_ref()
+        .is_none_or(|shown| shown.summary.unverified != 0)
+    {
+        let event = window.next_event("the links", |event| {
+            matches!(event, Event::ListingInputs(_) | Event::ListingReady(_))
+        });
+        window.app.worker_event(event);
+        window.settle();
+    }
+    assert!((0..LINKS).all(|row| window.app.row(row).unwrap().facts_known()));
+
+    window.key(Key::Character, control(), Some("a"));
+    assert_eq!(window.app.selection_count(), LINKS);
+    window.key(Key::Delete, plain(), None);
+    assert_eq!(
+        window.dialog_title(),
+        format!("Move {LINKS} items to Trash?")
+    );
+    window.key(Key::Enter, plain(), None);
+    assert!(
+        window.app.dialog.is_none(),
+        "{:?}",
+        window.app.notice.text()
+    );
+    assert!((0..LINKS).all(|index| gone(&directory.join(format!("link-{index}")))));
+    assert_eq!(fs::read(&elsewhere).unwrap(), b"target");
 }
 
 /// Nothing inside Trash can be moved to Trash, so plain Delete there asks to
@@ -1301,4 +1418,263 @@ fn the_trash_is_drawn_as_where_the_window_is_before_and_after_its_list_arrives()
         window.app.row(0).unwrap().path.parent(),
         Some(parent) if parent.ends_with("Trash/files")
     ));
+}
+
+/// The operations a person starts with Ctrl+C or Ctrl+X and Ctrl+V, with the answers given to
+/// what they meet.
+fn paste_over(window: &mut Window, from: &Path, into: &Path, cut: bool, answers: &[Reply]) {
+    window.go(from.to_str().unwrap());
+    window.key(Key::Character, control(), Some("a"));
+    window.key(Key::Character, control(), Some(if cut { "x" } else { "c" }));
+    window.go(into.to_str().unwrap());
+    window.answers = answers.iter().copied().collect();
+    window.key(Key::Character, control(), Some("v"));
+    assert!(
+        window.answers.is_empty(),
+        "{:?} were not asked for",
+        window.answers
+    );
+    assert!(
+        !window.app.file_operation_pending() && window.app.busy.is_none(),
+        "the operation is over"
+    );
+}
+
+fn in_trash(home: &Path) -> usize {
+    crate::trash::list_under(home).items.len()
+}
+
+#[test]
+fn a_paste_over_taken_names_is_answered_from_the_keys_and_undone_whole() {
+    let Some(environment) = isolated_test("window-conflict") else {
+        return;
+    };
+    let home = &environment.home;
+    let (from, into) = (home.join("from"), home.join("into"));
+    fs::create_dir(&from).unwrap();
+    fs::create_dir(&into).unwrap();
+    let write = |path: PathBuf, words: &str| {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        seeddesk_atomic_file::write(path, words).unwrap();
+    };
+    let read = |path: PathBuf| fs::read_to_string(path).unwrap();
+    for name in ["a.txt", "b.txt"] {
+        write(from.join(name), "new");
+        write(into.join(name), "old");
+    }
+    let mut window = Window::open(home, home, home);
+
+    // Copying over: Enter alone changes nothing that is there.
+    paste_over(
+        &mut window,
+        &from,
+        &into,
+        false,
+        &[Reply::All(Choice::Skip)],
+    );
+    assert!(!window.app.undo_available);
+    assert_eq!(
+        window.app.notice.text(),
+        "2 items were left out because their names are taken."
+    );
+    assert_eq!(fs::read_dir(&into).unwrap().count(), 2);
+
+    paste_over(
+        &mut window,
+        &from,
+        &into,
+        false,
+        &[Reply::All(Choice::Replace)],
+    );
+    assert_eq!(
+        (read(into.join("a.txt")), in_trash(home)),
+        ("new".into(), 2)
+    );
+    assert!(window.app.undo_available);
+    assert!(window.app.notice.text().contains("Undo: Ctrl+Z"));
+    window.key(Key::Character, control(), Some("z"));
+    assert_eq!(read(into.join("a.txt")), "old");
+    assert_eq!(read(into.join("b.txt")), "old");
+    assert_eq!(read(from.join("a.txt")), "new");
+    assert!(!window.app.undo_available);
+
+    // Moving: one replaced, one beside it under a number, and both taken back in one step.
+    paste_over(
+        &mut window,
+        &from,
+        &into,
+        true,
+        &[Reply::One(Choice::Replace), Reply::One(Choice::KeepBoth)],
+    );
+    assert_eq!(fs::read_dir(&from).unwrap().count(), 0);
+    assert_eq!(read(into.join("a.txt")), "new");
+    assert_eq!(read(into.join("b.txt")), "old");
+    assert_eq!(read(into.join("b (2).txt")), "new");
+    window.key(Key::Character, control(), Some("z"));
+    assert_eq!(read(into.join("a.txt")), "old");
+    assert_eq!(read(from.join("a.txt")), "new");
+    assert_eq!(read(from.join("b.txt")), "new");
+    assert!(gone(&into.join("b (2).txt")));
+
+    // Escape at the second question keeps the first answer's work and stops there, with no
+    // further dialog about what the person just did themselves.
+    paste_over(
+        &mut window,
+        &from,
+        &into,
+        false,
+        &[Reply::One(Choice::KeepBoth), Reply::Escape],
+    );
+    assert!(window.app.dialog.is_none());
+    assert!(!gone(&into.join("a (copy).txt")) && gone(&into.join("b (copy).txt")));
+    assert!(
+        window.app.notice.text().contains("1 of 2"),
+        "{}",
+        window.app.notice.text()
+    );
+
+    // Pasting in place asks nothing.
+    window.go(from.to_str().unwrap());
+    window.last_row("b.txt");
+    window.key(Key::Character, control(), Some("c"));
+    window.key(Key::Character, control(), Some("v"));
+    assert_eq!(read(from.join("b (copy).txt")), "new");
+}
+
+#[test]
+fn pasted_folders_merge_with_the_files_inside_asked_about_apart() {
+    let Some(environment) = isolated_test("window-conflict-merge") else {
+        return;
+    };
+    let home = &environment.home;
+    let (from, into) = (home.join("from"), home.join("into"));
+    let write = |path: PathBuf, words: &str| {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        seeddesk_atomic_file::write(path, words).unwrap();
+    };
+    for (path, words) in [("album/one", "new"), ("album/deep/two", "new")] {
+        write(from.join(path), words);
+        write(into.join(path), "old");
+    }
+    let read = |path: PathBuf| fs::read_to_string(path).unwrap();
+    let mut window = Window::open(home, home, home);
+    for cut in [false, true] {
+        paste_over(
+            &mut window,
+            &from,
+            &into,
+            cut,
+            &[Reply::All(Choice::Merge), Reply::All(Choice::Replace)],
+        );
+        assert_eq!(read(into.join("album/one")), "new");
+        assert_eq!(read(into.join("album/deep/two")), "new");
+        assert_eq!(gone(&from.join("album")), cut);
+        window.key(Key::Character, control(), Some("z"));
+        assert_eq!(
+            read(into.join("album/one")),
+            "old",
+            "{}",
+            window.app.notice.text()
+        );
+        assert_eq!(read(into.join("album/deep/two")), "old");
+        assert_eq!(read(from.join("album/deep/two")), "new");
+        assert!(!window.app.undo_available);
+    }
+}
+
+/// File Explorer's own lanes: opening a folder of the sidebar, listing Trash and starting a
+/// program answer while the file worker stands at a question, which is as busy as it gets.
+#[test]
+fn light_work_is_answered_while_a_transfer_holds_the_file_worker() {
+    let Some(environment) = isolated_test("window-conflict-lanes") else {
+        return;
+    };
+    let home = &environment.home;
+    let (from, into) = (home.join("from"), home.join("into"));
+    for (folder, words) in [(&from, "new"), (&into, "old")] {
+        fs::create_dir(folder).unwrap();
+        seeddesk_atomic_file::write(folder.join("a.txt"), words).unwrap();
+    }
+    let (event, events) = mpsc::channel();
+    let event = std::sync::Mutex::new(event);
+    let requests = worker::spawn(move |found| event.lock().unwrap().send(found).is_ok());
+    let wait = |wanted: &dyn Fn(&Event) -> bool| loop {
+        let event = events
+            .recv_timeout(WORKER_HANG_GUARD)
+            .expect("the worker answers");
+        if wanted(&event) {
+            return event;
+        }
+    };
+    let mut app = App::fixture(Text::new().unwrap(), home.clone(), into.clone());
+    app.ask(Request::Copy {
+        from: from.join("a.txt"),
+        into: into.clone(),
+    });
+    let operation = app
+        .take_requests()
+        .into_iter()
+        .find(|request| matches!(request, Request::FileOperation(_)))
+        .expect("the copy is admitted");
+    requests.send(operation).unwrap();
+    let asked = wait(
+        &|event| matches!(event, Event::FileOperation { event, .. } if matches!(**event, Event::Conflict(_))),
+    );
+
+    // The worker stands at its question from here on, and everything below is still answered.
+    for request in [
+        Request::ListDirectory {
+            owner: ListOwner::Tree,
+            request: 71,
+            path: home.clone(),
+        },
+        Request::TrashList { request: 72 },
+        Request::Run {
+            path: home.join("not there"),
+            activation_token: None,
+        },
+        Request::Open {
+            path: home.join("not there"),
+            activation_token: None,
+            checks: crate::open_file::Checks::default(),
+        },
+    ] {
+        requests.send(request).unwrap();
+    }
+    let mut answered = [false; 4];
+    while answered != [true; 4] {
+        match wait(&|event| {
+            matches!(
+                event,
+                Event::DirectoryListed { request: 71, .. }
+                    | Event::TrashListed { request: 72, .. }
+                    | Event::Done(_)
+                    | Event::CouldNotOpen { .. }
+            )
+        }) {
+            Event::DirectoryListed { entries, .. } => {
+                let entries = entries.unwrap().entries;
+                assert!(entries.iter().any(|entry| entry.name == "into"));
+                answered[0] = true;
+            }
+            Event::TrashListed { .. } => answered[1] = true,
+            Event::Done(outcome) => {
+                assert!(outcome.failed);
+                answered[2] = true;
+            }
+            _ => answered[3] = true,
+        }
+    }
+    assert_eq!(fs::read(into.join("a.txt")).unwrap(), b"old");
+
+    // A window that goes away with the question open stops the copy rather than holding it.
+    drop(app);
+    drop(asked);
+    let Event::FileOperation { event, .. } = wait(
+        &|event| matches!(event, Event::FileOperation { event, .. } if matches!(**event, Event::Done(_))),
+    ) else {
+        unreachable!();
+    };
+    assert!(matches!(*event, Event::Done(outcome) if outcome.failed));
+    assert_eq!(fs::read(into.join("a.txt")).unwrap(), b"old");
 }

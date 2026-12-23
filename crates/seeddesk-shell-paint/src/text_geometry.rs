@@ -11,7 +11,11 @@ struct ShapedPreedit {
 
 struct ActivePreeditLayout {
     target: seeddesk_ui::composition::Target,
-    font: (seeddesk_ui::appearance::theme::Face, u32),
+    font: (
+        seeddesk_ui::appearance::theme::Face,
+        Option<seeddesk_ui::text_layout::FaceId>,
+        u32,
+    ),
     source_len: usize,
     replacement: std::ops::Range<usize>,
     preedit: String,
@@ -47,7 +51,7 @@ fn shaped_preedit(
     preedit: &seeddesk_ui::composition::Preedit,
     target: Option<seeddesk_ui::composition::Target>,
 ) -> ShapedPreedit {
-    let font_key = (font.face, font.size.to_bits());
+    let font_key = (font.face, font.effective_bundle_face(), font.size.to_bits());
     if let Some(target) = target {
         if let Some(shaped) = ACTIVE_PREEDIT_LAYOUT.with(|cache| {
             cache

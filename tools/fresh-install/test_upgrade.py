@@ -221,6 +221,7 @@ class UpgradeGuestTests(FreshInstallTestCase):
             (False, settings, {"note.txt": guest_tool.MARKER}, "Settings did not load"),
             (True, {"preferences": {"background": {"kind": "original"}}}, {"note.txt": guest_tool.MARKER}, "Settings change did not survive"),
         )
+        self.patch_object(guest_tool, "open_background")
         self.patch_object(guest_tool, "launch_app")
         self.patch_object(guest_tool, "read_chat")
         for checked, loaded, notes, pattern in cases:

@@ -125,6 +125,7 @@ pub(super) fn entries(count: usize) -> Vec<Entry> {
             display_name: i.to_string(),
             kind: ObjectKind::File,
             size: Some(1),
+            modified: None,
         })
         .collect()
 }

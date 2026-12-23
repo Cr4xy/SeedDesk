@@ -259,6 +259,7 @@ pub fn machine_with_microphone() -> World {
                 "device.description".to_owned(),
                 "Desk Microphone".to_owned(),
             ),
+            ("alsa.card".to_owned(), MICROPHONE_CARD.to_string()),
             (
                 "device.serial".to_owned(),
                 format!("Example_Desk_Microphone_{MICROPHONE_SERIAL}"),
@@ -369,6 +370,7 @@ pub fn machine() -> World {
             active_profile: Some("output:analog-stereo+input:analog-stereo".to_owned()),
             properties: vec![("device.description".to_owned(), "Built-in Audio".to_owned())],
         }],
+        usb_devices: std::collections::BTreeMap::new(),
         unreadable: Vec::new(),
         applied: 0,
     }

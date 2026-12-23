@@ -89,3 +89,99 @@ keywords = ["장치", "장치 관리자", "시스템 정보", "센서", "그래�
 title = "ハードウェアインスペクター"
 description = "プロセッサーからUSB端子1つまで、このコンピューターが自身のハードウェアについて伝えられるすべての情報"
 keywords = ["デバイス", "デバイスマネージャー", "システム情報", "センサー", "グラフィックス", "グラフィックボード", "ディスク", "ドライブ", "ストレージ", "ネットワーク", "ファームウェア", "温度"]
+
+[[places]]
+section = "readiness"
+title = "Drivers and firmware"
+keywords = ["missing driver", "vulkan", "va-api", "fwupd", "hardware fix", "nvidia"]
+[places.locales.de]
+title = "Treiber und Firmware"
+keywords = ["fehlende Treiber", "Vulkan", "fwupd", "Hardware-Korrektur", "Grafiktreiber"]
+
+[[places]]
+section = "processor"
+title = "Processor"
+keywords = ["cpu", "cores", "threads", "cache", "microcode", "frequency"]
+[places.locales.de]
+title = "Prozessor"
+keywords = ["CPU", "Kerne", "Threads", "Cache", "Mikrocode", "Takt"]
+
+[[places]]
+section = "memory"
+title = "Memory"
+keywords = ["ram", "swap", "numa", "huge pages"]
+[places.locales.de]
+title = "Arbeitsspeicher"
+keywords = ["RAM", "Swap", "Auslagerungsspeicher", "NUMA"]
+
+[[places]]
+section = "graphics"
+title = "Graphics"
+keywords = ["gpu", "video card", "vram", "drm", "amdgpu", "nvidia"]
+[places.locales.de]
+title = "Grafik"
+keywords = ["GPU", "Grafikkarte", "VRAM", "Videospeicher"]
+
+[[places]]
+section = "displays"
+title = "Displays"
+keywords = ["monitor", "edid", "connector", "hdmi", "displayport"]
+[places.locales.de]
+title = "Bildschirme"
+keywords = ["Monitor", "EDID", "Anschluss", "HDMI", "DisplayPort"]
+
+[[places]]
+section = "storage"
+title = "Storage"
+keywords = ["disk", "drive", "ssd", "nvme", "partitions", "mounts"]
+[places.locales.de]
+title = "Datenträger"
+keywords = ["Festplatte", "Laufwerk", "SSD", "NVMe", "Partitionen"]
+
+[[places]]
+section = "network"
+title = "Network"
+keywords = ["ethernet", "wifi", "mac address", "ipv6", "nic"]
+[places.locales.de]
+title = "Netzwerk"
+keywords = ["Ethernet", "WLAN", "MAC-Adresse", "IPv6", "Netzwerkkarte"]
+
+[[places]]
+section = "sensors"
+title = "Sensors"
+keywords = ["temperature", "fan", "rpm", "voltage", "hwmon", "thermal"]
+[places.locales.de]
+title = "Sensoren"
+keywords = ["Temperatur", "Lüfter", "Spannung", "Wärmezonen"]
+
+[[places]]
+section = "power"
+title = "Power"
+keywords = ["battery", "health", "backlight", "brightness", "sleep", "rapl"]
+[places.locales.de]
+title = "Energie"
+keywords = ["Akku", "Batterie", "Gesundheit", "Helligkeit", "Ruhezustand"]
+
+[[places]]
+section = "usb"
+title = "USB"
+keywords = ["usb devices", "hub", "controller", "ports"]
+[places.locales.de]
+title = "USB"
+keywords = ["USB-Geräte", "Hub", "Controller", "Anschlüsse"]
+
+[[places]]
+section = "pci"
+title = "PCI devices"
+keywords = ["pcie", "bus", "device id", "vendor", "slots"]
+[places.locales.de]
+title = "PCI-Geräte"
+keywords = ["PCIe", "Bus", "Geräte-ID", "Steckplätze"]
+
+[[places]]
+section = "kernel"
+title = "Kernel"
+keywords = ["modules", "boot arguments", "cmdline", "limits", "tainted"]
+[places.locales.de]
+title = "Kernel"
+keywords = ["Module", "Bootparameter", "Grenzen"]

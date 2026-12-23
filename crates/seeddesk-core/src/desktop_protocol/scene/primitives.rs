@@ -10,14 +10,16 @@ pub const MAX_EFFECT_SOURCE_BYTES: usize = 64 * 1024;
 pub const MAX_PRIMITIVE_EXTENT: i32 = 16384 * SCENE_UNITS_PER_PIXEL;
 pub const MAX_BLUR_RADIUS: u32 = 128 * SCENE_UNITS_PER_PIXEL as u32;
 pub const EFFECT_PARAMETER_COUNT: usize = 16;
-pub const MAX_WINDOW_EFFECTS: usize = 4;
-pub const WINDOW_EFFECT_PARAMETER_COUNT: usize = 8;
-pub const WINDOW_EFFECT_MORE_PARAMETER_COUNT: usize = 8;
+pub const WINDOW_EFFECT_UNIFORM_COUNT: usize = 16;
 /// The latest a window effect's own clock may start, in milliseconds.
 pub const MAX_WINDOW_EFFECT_TIME_MS: u32 = 60_000;
-/// The farthest past its frame, on each side, a window effect's overlay may
+/// The farthest past its frame, on each side, a window effect material may
 /// draw, in logical pixels.
 pub const MAX_WINDOW_OVERLAY_MARGIN: i32 = 256;
+/// The most of a morph's travel one axis may wait before it starts growing, in thousandths.
+pub const MAX_MORPH_STAGGER_PER_MILLE: u16 = 800;
+/// Maximum initial morph reach per axis on the scene's 1/1024 fixed-point grid.
+pub const MAX_MORPH_REACH_FIXED: i32 = 4 * SCENE_UNITS_PER_PIXEL;
 pub const MAX_GPU_TEXTURE_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_GPU_OUTPUT_WORKING_BYTES: u64 = 256 * 1024 * 1024;
 pub const MAX_GPU_DESKTOP_WORKING_BYTES: u64 = 512 * 1024 * 1024;
@@ -25,6 +27,8 @@ pub const MAX_GPU_DESKTOP_WORKING_BYTES: u64 = 512 * 1024 * 1024;
 /// [`GpuScene`]. Fits comfortably inside the 4 MiB `SceneRing` memfd and the
 /// bounded desktop protocol frame budget.
 pub const MAX_RETAINED_SCENE_DELTA_BYTES: usize = 2 * 1024 * 1024;
+/// Maximum number of grouped-chrome window IDs carried on [`RetainedScenePayload::chrome_windows`].
+pub const MAX_RETAINED_CHROME_WINDOWS: usize = 1024;
 
 pub const MAX_THEME_REFERENCE_BYTES: usize = 192;
 
@@ -48,6 +52,9 @@ pub struct ActiveThemeHint {
     pub high_contrast: bool,
     #[serde(default)]
     pub reduce_motion: bool,
+    /// Event sounds is on, so a theme's world module may ask for voices.
+    #[serde(default)]
+    pub event_sounds: bool,
 }
 
 impl ActiveThemeHint {
@@ -107,6 +114,11 @@ pub struct RetainedScenePayload {
         deserialize_with = "crate::desktop_protocol::catalog::deserialize_base64_arc_bytes"
     )]
     pub delta_bytes: Arc<[u8]>,
+    /// Sorted, deduplicated window IDs whose `window_chrome_group` nodes exist in this retained
+    /// scene (empty when the scene has no grouped window chrome, e.g. Original, exclusive plane,
+    /// or while a credential prompt is showing).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chrome_windows: Vec<u64>,
 }
 
 impl RetainedScenePayload {
@@ -121,6 +133,16 @@ impl RetainedScenePayload {
             "retained scene delta length {} is empty or exceeds {} bytes",
             self.delta_bytes.len(),
             MAX_RETAINED_SCENE_DELTA_BYTES
+        );
+        ensure!(
+            self.chrome_windows.len() <= MAX_RETAINED_CHROME_WINDOWS,
+            "retained scene chrome_windows length {} exceeds {}",
+            self.chrome_windows.len(),
+            MAX_RETAINED_CHROME_WINDOWS
+        );
+        ensure!(
+            self.chrome_windows.windows(2).all(|pair| pair[0] < pair[1]),
+            "retained scene chrome_windows must be strictly sorted and deduplicated"
         );
         Ok(())
     }
@@ -240,8 +262,8 @@ pub struct WindowVisualTransform {
     /// Absolute desktop pivot and scene-grid translation.
     pub pivot: [i32; 2],
     pub translation: [i32; 2],
-    /// A program of `GpuScene::window_effects` the window's own surfaces are
-    /// drawn through while it opens or closes.
+    /// Optional theme window-effect material and/or geometric morph crop
+    /// applied to the window's surfaces while it opens, closes or morphs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effect: Option<WindowEffect>,
     /// How the presentation goes on changing by itself, which the broker
@@ -256,6 +278,12 @@ pub struct WindowVisualTransform {
     /// window.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub catch: Option<[i32; 4]>,
+    /// Where the presentation leads, in scene-grid units from the middle of
+    /// the window with its title bar: its button on the bar while it is
+    /// minimised or comes back. It moves nothing by itself; a theme's bend
+    /// may lean toward it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub toward: Option<[i32; 2]>,
 }
 impl WindowVisualTransform {
     #[must_use]
@@ -456,37 +484,173 @@ impl PresentationTrack {
     }
 }
 
-/// Window-effect program drawing each surface pixel via `seeddesk_window_effect` using `frame`,
-/// `progress`, clock, and parameters.
-/// With `overlay` margins, `seeddesk_window_overlay` also draws in front over `frame` widened past
-/// the window's edges.
+const MORPH_HOLDING_END: f32 = 0.499;
+
+/// Encodes holding vs travel phase and pose progress (`1.0` = drawn, `0.0` = far end) into
+/// `0.0..=1.0` morph progress: `< 0.5` while holding, `>= 0.5` while travelling.
+#[must_use]
+pub fn morph_progress(holding: bool, shown: f32) -> f32 {
+    let shown = shown.clamp(0.0, 1.0);
+    if holding {
+        MORPH_HOLDING_END * (1.0 - shown)
+    } else {
+        0.5 + 0.5 * shown
+    }
+}
+
+/// Decodes `0.0..=1.0` morph progress into `(holding, shown)`.
+#[must_use]
+pub fn morph_decoded(progress: f32) -> (bool, f32) {
+    if progress < 0.5 {
+        (true, 1.0 - progress / MORPH_HOLDING_END)
+    } else {
+        (false, progress * 2.0 - 1.0)
+    }
+}
+
+/// Share of travel elapsed along an axis waiting `wait` (`0.0..=0.8`) of the morph's travel.
+#[must_use]
+pub fn morph_travelled(shown: f32, wait: f32) -> f32 {
+    let max_wait = f32::from(MAX_MORPH_STAGGER_PER_MILLE) / 1000.0;
+    let wait = wait.clamp(0.0, max_wait);
+    ((shown - wait) / (1.0 - wait)).max(0.0)
+}
+
+/// Geometric morph crop carried by [`WindowEffect::morph`]: clips the window or moving
+/// chrome to the morph's growing or shrinking reach while the client redraws at its new size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WindowMorphCrop {
+    /// Initial right/bottom reach relative to `frame`, in 1/1024 fixed-point units
+    /// (`0..=MAX_MORPH_REACH_FIXED`).
+    pub reach: [i32; 2],
+    /// How much of the travel each axis (horizontal, vertical) waits before growing,
+    /// in thousandths (`0..=MAX_MORPH_STAGGER_PER_MILLE`).
+    pub stagger: [u16; 2],
+}
+
+impl WindowMorphCrop {
+    fn validate(&self) -> Result<()> {
+        ensure!(
+            self.reach
+                .iter()
+                .all(|value| (0..=MAX_MORPH_REACH_FIXED).contains(value)),
+            "window morph crop reach exceeds its bounds"
+        );
+        ensure!(
+            self.stagger
+                .iter()
+                .all(|value| *value <= MAX_MORPH_STAGGER_PER_MILLE),
+            "window morph crop stagger exceeds its bounds"
+        );
+        Ok(())
+    }
+
+    /// Evaluates `(holding, shown, [cur_reach_x, cur_reach_y])` at per-mille `progress`
+    /// (`0..=1000`). Each reach axis starts at `self.reach` (in 1/1024 fixed-point units) and
+    /// interpolates to `1.0` once its staggered travel starts.
+    #[must_use]
+    pub fn current_reach(&self, progress: u16) -> (bool, f32, [f32; 2]) {
+        let progress = f32::from(progress.min(1000)) / 1000.0;
+        let (holding, shown) = morph_decoded(progress);
+        let reach_x = self.reach[0] as f32 / SCENE_UNITS_PER_PIXEL as f32;
+        let reach_y = self.reach[1] as f32 / SCENE_UNITS_PER_PIXEL as f32;
+        let along_x = if holding {
+            0.0
+        } else {
+            morph_travelled(shown, f32::from(self.stagger[0]) / 1000.0)
+        };
+        let along_y = if holding {
+            0.0
+        } else {
+            morph_travelled(shown, f32::from(self.stagger[1]) / 1000.0)
+        };
+        let cur_reach_x = reach_x + (1.0 - reach_x) * along_x;
+        let cur_reach_y = reach_y + (1.0 - reach_y) * along_y;
+        (holding, shown, [cur_reach_x, cur_reach_y])
+    }
+
+    /// Evaluates `(holding, shown, crop_rect)` at per-mille `progress` (`0..=1000`) over
+    /// scene-grid `frame` (`[x, y, w, h]` in 1/1024 logical pixels). The returned `crop_rect`
+    /// is `[fx, fy, fw * cur_reach.x, fh * cur_reach.y]` in logical desktop pixels before the
+    /// presentation transform.
+    #[must_use]
+    pub fn crop_rect(&self, progress: u16, frame: [i32; 4]) -> (bool, f32, [f32; 4]) {
+        let (holding, shown, [cur_reach_x, cur_reach_y]) = self.current_reach(progress);
+        let [fx, fy, fw, fh] = frame.map(|v| v as f32 / SCENE_UNITS_PER_PIXEL as f32);
+        (
+            holding,
+            shown,
+            [
+                fx,
+                fy,
+                (fw * cur_reach_x).max(0.0),
+                (fh * cur_reach_y).max(0.0),
+            ],
+        )
+    }
+}
+
+/// Window transition effect carrying a theme bundle WGSL shader material and/or a native
+/// geometric morph crop over `frame`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WindowEffect {
-    /// The index of the program in `GpuScene::window_effects`.
-    pub program: u32,
-    /// Fixed-point values divided by 1024 when uploaded.
-    pub parameters: [i32; WINDOW_EFFECT_PARAMETER_COUNT],
-    /// The parameters after those, likewise: `window_parameters[2]` and
-    /// `[3]`. All zero unless written.
-    #[serde(default, skip_serializing_if = "all_zero")]
-    pub more_parameters: [i32; WINDOW_EFFECT_MORE_PARAMETER_COUNT],
-    /// How far the effect stands, 0..1000.
+    /// How far the effect stands, `0..=1000`. When [`Self::morph`] is `Some`, uses
+    /// [`morph_progress`] encoding (`< 500` holding, `>= 500` travelling).
     pub progress: u16,
-    /// Scene-grid [left, top, width, height] before transform.
+    /// Scene-grid `[left, top, width, height]` before transform.
     pub frame: [i32; 4],
     /// Initial effect clock in milliseconds (at most [`MAX_WINDOW_EFFECT_TIME_MS`]); shader
-    /// `window_time` reads it in seconds plus track elapsed time clamped to track end.
+    /// `time` reads it in seconds plus track elapsed time clamped to track end.
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub time_ms: u32,
-    /// Overlay margins [left, top, right, bottom] past frame, capped at MAX_WINDOW_OVERLAY_MARGIN
-    /// logical pixels.
+    /// The theme bundle's own `window_effect` WGSL material run on the render daemon.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub overlay: Option<[i32; 4]>,
+    pub material: Option<WindowEffectMaterial>,
+    /// Native geometric morph crop clipping the surface/chrome to the morph's reach.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub morph: Option<WindowMorphCrop>,
 }
 
-fn all_zero(values: &[i32; WINDOW_EFFECT_MORE_PARAMETER_COUNT]) -> bool {
-    values.iter().all(|value| *value == 0)
+/// A window effect as one `window_effect` material of the active theme bundle. It runs at the
+/// `progress`, on the clock and over the `frame` of the [`WindowEffect`] carrying it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WindowEffectMaterial {
+    /// The material's shader, by the id the render daemon registers it under. One that is no
+    /// window effect of the active bundle leaves the window drawn as it is.
+    pub shader: u64,
+    /// The shader's sixteen uniforms, fixed-point values divided by 1024.
+    pub uniforms: [i32; WINDOW_EFFECT_UNIFORM_COUNT],
+    /// Margins `[left, top, right, bottom]` past `frame` in scene-grid units, capped at
+    /// [`MAX_WINDOW_OVERLAY_MARGIN`] logical pixels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub margin: Option<[i32; 4]>,
+    /// Whether it reads what stands behind its window, which the daemon allows only a theme
+    /// that may see the screen.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reads_backdrop: bool,
+    /// What the material declares it costs to draw.
+    #[serde(default)]
+    pub quality_cost: u16,
+}
+
+impl WindowEffectMaterial {
+    fn validate(&self) -> Result<()> {
+        ensure!(self.shader != 0, "window effect material names no shader");
+        ensure!(
+            self.margin.is_none_or(margin_in_bounds),
+            "window effect material margin exceeds its limit"
+        );
+        Ok(())
+    }
+}
+
+fn margin_in_bounds(margins: [i32; 4]) -> bool {
+    margins
+        .iter()
+        .all(|margin| (0..=MAX_WINDOW_OVERLAY_MARGIN * SCENE_UNITS_PER_PIXEL).contains(margin))
 }
 
 fn is_zero_u32(value: &u32) -> bool {
@@ -503,7 +667,7 @@ impl WindowEffect {
         }
     }
 
-    /// The effect's clock in seconds, as `window_time` reads it.
+    /// The effect's clock in seconds.
     #[must_use]
     pub fn seconds(&self) -> f32 {
         // Within its bounds the clock is far inside an f32's exact range.
@@ -512,14 +676,12 @@ impl WindowEffect {
         seconds
     }
 
-    fn validate(&self, programs: &[String]) -> Result<()> {
-        let program = usize::try_from(self.program)
-            .ok()
-            .and_then(|program| programs.get(program));
+    fn validate(&self) -> Result<()> {
         ensure!(
-            program.is_some() && self.progress <= 1000,
-            "window effect names no program or exceeds its progress"
+            self.material.is_some() || self.morph.is_some(),
+            "window effect carries neither a material nor a morph crop"
         );
+        ensure!(self.progress <= 1000, "window effect exceeds its progress");
         ensure!(
             self.time_ms <= MAX_WINDOW_EFFECT_TIME_MS,
             "window effect clock exceeds its limit"
@@ -535,25 +697,15 @@ impl WindowEffect {
                 && i64::from(top).abs() <= grid,
             "window effect frame is empty or exceeds the desktop grid"
         );
-        if let Some(margins) = self.overlay {
-            ensure!(
-                margins.iter().all(|margin| (0..=MAX_WINDOW_OVERLAY_MARGIN
-                    * SCENE_UNITS_PER_PIXEL)
-                    .contains(margin)),
-                "window effect overlay margin exceeds its limit"
-            );
-            ensure!(
-                program.is_some_and(|source| source.contains(WINDOW_OVERLAY_FUNCTION)),
-                "window effect overlay names a program without seeddesk_window_overlay"
-            );
+        if let Some(morph) = &self.morph {
+            morph.validate()?;
+        }
+        if let Some(material) = &self.material {
+            material.validate()?;
         }
         Ok(())
     }
 }
-
-/// The function a window-effect program defines to draw an overlay:
-/// `vec4 seeddesk_window_overlay(vec2 point)`.
-pub const WINDOW_OVERLAY_FUNCTION: &str = "seeddesk_window_overlay";
 
 /// Shell-art layer (`solid_elements` front-to-back range plus strictly enclosed rasters/boxes)
 /// faded, scaled around `pivot`, and translated; pointer claims stay unmoved.
@@ -572,9 +724,9 @@ pub struct ScenePresentation {
     /// translation after it.
     pub pivot: [i32; 2],
     pub translation: [i32; 2],
-    /// A program of `GpuScene::window_effects` the run is drawn through, as
-    /// a window's surfaces are: its `frame` is laid over the run as it
-    /// stands and moves with the presentation.
+    /// Optional geometric morph crop clipping the shell-art run as it moves
+    /// with the presentation (only morph crops are valid here, never a shader
+    /// material).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effect: Option<WindowEffect>,
     /// How the presentation goes on changing by itself, which the broker
@@ -664,15 +816,13 @@ pub struct GpuScene {
     pub capture_presentations: Vec<ScenePresentation>,
     pub windows: Vec<WindowVisualTransform>,
     pub effect: Option<FullScreenEffect>,
-    /// GLSL ES 1.00 sources defining vec4 seeddesk_window_effect(vec2, vec4) (using
-    /// seeddesk_window_sample, window_parameters[4], window_progress, window_size, window_time) and
-    /// optional seeddesk_window_overlay(vec2).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub window_effects: Vec<String>,
     /// Particle emitters the broker simulates and draws at every refresh
     /// while their particles live ([`ParticleEmitter`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub particles: Vec<ParticleEmitter>,
+    /// Custom particle sprite template bitmaps referenced by [`ParticleEmitter::custom_sprite`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub custom_particle_sprites: Vec<CustomParticleSprite>,
     /// The desktop's own background, drawn by a program beneath the
     /// desktop's art and every window ([`BackgroundProgram`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -689,6 +839,14 @@ pub struct GpuScene {
     /// 2.0 staging on `seeddesk-renderer`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme_hint: Option<ActiveThemeHint>,
+    /// Unused panel-bar and title-bar space of the visible scene the theme's module may
+    /// decorate, only while its bundle asks for it ([`DesktopChromeSlot`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chrome_slots: Vec<DesktopChromeSlot>,
+    /// The bar buttons that completed an action while the event this scene answers was handled
+    /// ([`DesktopControlImpulse`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub control_impulses: Vec<DesktopControlImpulse>,
 }
 impl GpuScene {
     #[must_use]
@@ -836,7 +994,11 @@ impl GpuScene {
                     "presentation pivot exceeds the desktop grid"
                 );
                 if let Some(effect) = &value.effect {
-                    effect.validate(&self.window_effects)?;
+                    effect.validate()?;
+                    ensure!(
+                        effect.material.is_none(),
+                        "scene presentation effect may carry only a morph crop, not a material"
+                    );
                 }
                 if let Some(track) = &value.track {
                     track.validate()?;
@@ -870,7 +1032,7 @@ impl GpuScene {
                 "window pivot exceeds the desktop grid"
             );
             if let Some(effect) = &value.effect {
-                effect.validate(&self.window_effects)?;
+                effect.validate()?;
             }
             if let Some(track) = &value.track {
                 track.validate()?;
@@ -895,31 +1057,29 @@ impl GpuScene {
                     "a window catch area needs a track carrying the window"
                 );
             }
+            if let Some(toward) = value.toward {
+                ensure!(
+                    toward
+                        .iter()
+                        .all(|value| i64::from(*value).abs() <= i64::from(MAX_PRIMITIVE_EXTENT)),
+                    "a window presentation leads past its limit"
+                );
+                ensure!(
+                    value.track.is_some(),
+                    "a window presentation leads somewhere only along a track"
+                );
+            }
         }
         ensure!(
             points <= MAX_DEFORMATION_POINTS,
             "GPU scene's deformations hold too many points"
         );
-        ensure!(
-            self.window_effects.len() <= MAX_WINDOW_EFFECTS,
-            "GPU scene exceeds its window effect limit"
-        );
-        for source in &self.window_effects {
-            ensure!(
-                !source.is_empty()
-                    && source.len() <= MAX_EFFECT_SOURCE_BYTES
-                    && !source.contains('\0'),
-                "window effect source is empty, oversized, or contains NUL"
-            );
-            ensure!(
-                !source.contains("#version") && !source.contains("void main"),
-                "window effect must define seeddesk_window_effect, not a version or main"
-            );
-        }
-        validate_particles(&self.particles)?;
+        validate_particles_with_sprites(&self.particles, &self.custom_particle_sprites)?;
         if let Some(background) = &self.background_program {
             background.validate()?;
         }
+        validate_chrome_slots(&self.chrome_slots)?;
+        validate_control_impulses(&self.control_impulses)?;
         if let Some(effect) = &self.effect {
             ensure!(
                 !effect.source.is_empty()

@@ -18,6 +18,7 @@
 
 #![forbid(unsafe_code)]
 
+mod activation;
 mod app;
 mod fixes;
 mod format;
@@ -39,9 +40,10 @@ mod scratch;
 mod theme;
 mod tooltip;
 
+use seeddesk_app_drawing::frames::Damage;
 use seeddesk_app_drawing::{canvas, geom, text};
 
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use seeddesk_app_storage::owned_work::{Completion, OwnedWorkSlot, WorkerReply};
 use seeddesk_app_ui::inventory::InventoryAnswer;
@@ -85,7 +87,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     replies,
                     move |event, _, shell: &mut shell::Shell<Inspector>| {
                         if matches!(event, channel::Event::Msg(())) {
-                            shell.app.finish_scan();
+                            let wall = shell.desk.wall();
+                            shell.app.finish_scan(Some(wall));
                             shell.app.start_scan();
                             shell.desk.redraw(window);
                         }
@@ -110,11 +113,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 });
                 (memory, recall)
             });
+            let activation = Some(activation::Listener::start(desk.now()));
             let mut inspector = Inspector {
                 app,
                 scanned,
                 scan: OwnedWorkSlot::default(),
                 panes,
+                activation,
             };
             inspector.start_scan();
             Ok(inspector)
@@ -128,6 +133,22 @@ struct Inspector {
     scan: OwnedWorkSlot<(u64, Result<report::Report, app::ScanFailure>)>,
     /// Where the divider beside the sidebar was left, while a worker reads it.
     panes: Option<(split_pane::Memory, split_pane::Recall)>,
+    /// Desktop `app_activation` subscription for opening named sections from Start search.
+    activation: Option<activation::Listener>,
+}
+
+fn dirty_rect(rects: impl IntoIterator<Item = geom::Rect>) -> Option<geom::Rect> {
+    let mut combined = geom::Rect::EMPTY;
+    for rect in rects {
+        if !rect.is_empty() {
+            combined = if combined.is_empty() {
+                rect
+            } else {
+                combined.union(rect)
+            };
+        }
+    }
+    (!combined.is_empty()).then_some(combined)
 }
 
 impl Inspector {
@@ -183,11 +204,11 @@ impl Inspector {
                     error.to_string(),
                 )),
             );
-            self.finish_scan();
+            self.finish_scan(None);
         }
     }
 
-    fn finish_scan(&mut self) {
+    fn finish_scan(&mut self, wall: Option<SystemTime>) {
         let Some(received) = self.scan.try_receive() else {
             return;
         };
@@ -198,7 +219,7 @@ impl Inspector {
                 } else {
                     Completion::Failed
                 };
-                self.app.scan_finished(epoch, result);
+                self.app.scan_finished_at(epoch, result, wall);
                 completion
             }
             WorkerReply::Disconnected => {
@@ -224,7 +245,15 @@ impl Application for Inspector {
     }
 
     fn paint(&mut self, _: WindowId, frame: &mut Frame<'_>) {
-        paint::frame(&mut frame.canvas(), &self.app);
+        let clip = match frame.repaint() {
+            Damage::Area(area) => Some(area),
+            Damage::Nothing | Damage::Everything => None,
+        };
+        paint::window_body(&mut frame.canvas(), &self.app, clip);
+    }
+
+    fn paint_foreground(&mut self, _: WindowId, frame: &mut Frame<'_>) {
+        paint::foreground(&mut frame.canvas(), &self.app);
     }
 
     fn resized(&mut self, _: &mut Desk<Self>, _: WindowId, width: i32, height: i32) {
@@ -338,21 +367,125 @@ impl Application for Inspector {
         pointed.taken
     }
 
-    fn pointer(&mut self, desk: &mut Desk<Self>, _: WindowId, event: &PointerEvent) -> bool {
+    fn pointer(&mut self, desk: &mut Desk<Self>, window: WindowId, event: &PointerEvent) -> bool {
         let (x, y) = event.position;
         match &event.kind {
             PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
-                self.app.pointer_moved_at(x, y, desk.now())
+                let old_control = self.app.hovered();
+                let old_rect =
+                    old_control.map_or(geom::Rect::EMPTY, |control| self.app.control_rect(control));
+                let old_tip = self.app.tooltip.popup.as_ref().map(|popup| popup.area);
+                let changed = self.app.pointer_moved_at(x, y, desk.now());
+                if !changed {
+                    return false;
+                }
+                if self.app.take_report_applied()
+                    || self.app.holding()
+                    || self.app.copy_menu.is_some()
+                {
+                    return true;
+                }
+                let new_control = self.app.hovered();
+                let new_rect =
+                    new_control.map_or(geom::Rect::EMPTY, |control| self.app.control_rect(control));
+                let dirty = dirty_rect([old_rect, new_rect, old_tip.unwrap_or(geom::Rect::EMPTY)]);
+                if old_tip.is_some() {
+                    if let Some(area) = dirty {
+                        desk.damage(window, Damage::Area(area));
+                        return false;
+                    }
+                    return true;
+                }
+                if old_control != new_control {
+                    if let Some(area) = dirty {
+                        desk.damage_look(window, Damage::Area(area));
+                    }
+                }
+                false
             }
-            PointerEventKind::Leave { .. } => self.app.pointer_left(),
+            PointerEventKind::Leave { .. } => {
+                let old_control = self.app.hovered();
+                let old_rect =
+                    old_control.map_or(geom::Rect::EMPTY, |control| self.app.control_rect(control));
+                let old_tip = self.app.tooltip.popup.as_ref().map(|popup| popup.area);
+                let was_armed = self.app.buttons.armed().is_some();
+                let changed = self.app.pointer_left();
+                if !changed {
+                    return false;
+                }
+                if self.app.take_report_applied() || self.app.copy_menu.is_some() {
+                    return true;
+                }
+                let dirty = dirty_rect([old_rect, old_tip.unwrap_or(geom::Rect::EMPTY)]);
+                if old_tip.is_some() || was_armed {
+                    if let Some(area) = dirty {
+                        desk.damage(window, Damage::Area(area));
+                        return false;
+                    }
+                    return true;
+                }
+                if let Some(area) = dirty {
+                    desk.damage_look(window, Damage::Area(area));
+                }
+                false
+            }
             PointerEventKind::Press { button, .. } if *button == BTN_LEFT => {
-                self.app.pointer_moved_at(x, y, desk.now()) | self.app.press()
+                let old_control = self.app.hovered();
+                let old_rect =
+                    old_control.map_or(geom::Rect::EMPTY, |control| self.app.control_rect(control));
+                let old_tip = self.app.tooltip.popup.as_ref().map(|popup| popup.area);
+                let moved = self.app.pointer_moved_at(x, y, desk.now());
+                if self.app.take_report_applied() {
+                    let _ = self.app.press();
+                    return true;
+                }
+                if self.app.is_selectable_press() {
+                    if moved {
+                        let new_rect = self
+                            .app
+                            .hovered()
+                            .map_or(geom::Rect::EMPTY, |control| self.app.control_rect(control));
+                        if let Some(area) =
+                            dirty_rect([old_rect, new_rect, old_tip.unwrap_or(geom::Rect::EMPTY)])
+                        {
+                            self.app.queue_damage(area);
+                        }
+                    }
+                    self.app.press_selectable();
+                    return false;
+                }
+                moved | self.app.press()
             }
             PointerEventKind::Release { button, .. } if *button == BTN_LEFT => {
-                self.app.pointer_moved_at(x, y, desk.now()) | self.app.release()
+                let moved = self.app.pointer_moved_at(x, y, desk.now());
+                let released = self.app.release();
+                moved | released | self.app.take_report_applied()
             }
             PointerEventKind::Press { button, .. } if *button == BTN_RIGHT => {
-                self.app.pointer_moved_at(x, y, desk.now()) | self.app.secondary_press()
+                let old_control = self.app.hovered();
+                let old_rect =
+                    old_control.map_or(geom::Rect::EMPTY, |control| self.app.control_rect(control));
+                let old_tip = self.app.tooltip.popup.as_ref().map(|popup| popup.area);
+                let moved = self.app.pointer_moved_at(x, y, desk.now());
+                if self.app.take_report_applied() {
+                    let _ = self.app.secondary_press();
+                    return true;
+                }
+                if self.app.secondary_press() {
+                    return true;
+                }
+                if moved {
+                    let new_rect = self
+                        .app
+                        .hovered()
+                        .map_or(geom::Rect::EMPTY, |control| self.app.control_rect(control));
+                    if let Some(area) =
+                        dirty_rect([old_rect, new_rect, old_tip.unwrap_or(geom::Rect::EMPTY)])
+                    {
+                        self.app.queue_damage(area);
+                    }
+                }
+                false
             }
             PointerEventKind::Axis { vertical, .. } => self.app.wheel(Wheel::of(vertical)),
             PointerEventKind::Press { .. } | PointerEventKind::Release { .. } => false,
@@ -367,12 +500,35 @@ impl Application for Inspector {
     }
 
     fn wait(&self, now: Instant) -> Option<Duration> {
-        // The caret and the tooltip's moment wake the window; hardware is
-        // read on demand.
-        self.app.tooltip.wait(now)
+        // The caret, tooltip delay and activation listener wake the window;
+        // hardware is read on demand.
+        match (
+            self.app.tooltip.wait(now),
+            self.activation
+                .as_ref()
+                .and_then(|listener| listener.wait(now)),
+        ) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
     }
 
     fn poll(&mut self, desk: &mut Desk<Self>, now: Instant) {
+        if let Some(area) = self.app.take_pending_damage() {
+            for window in desk.windows().collect::<Vec<_>>() {
+                desk.damage(window, Damage::Area(area));
+            }
+        }
+        if let Some(listener) = self.activation.as_mut() {
+            let handle = desk.handle().clone();
+            let mut changed = false;
+            for section in listener.poll(now, &handle) {
+                changed |= self.app.open_section(&section);
+            }
+            if changed {
+                desk.redraw_all();
+            }
+        }
         if let Some(snapshot) = self.app.take_copy_request() {
             let offered = desk.clipboard().copy(snapshot.text);
             self.app.copy_finished(offered);
@@ -385,6 +541,16 @@ impl Application for Inspector {
         if self.app.update_tooltip(now) {
             desk.redraw_all();
         }
+    }
+
+    fn inspect_foreground(
+        &mut self,
+        _: &Desk<Self>,
+        _: WindowId,
+        x: f64,
+        y: f64,
+    ) -> Option<impl serde::Serialize> {
+        inspect::foreground_payload(&self.app, x, y)
     }
 
     fn inspect(
@@ -456,6 +622,7 @@ mod window_tests {
                     scanned,
                     scan: OwnedWorkSlot::default(),
                     panes: Some((memory, recall)),
+                    activation: None,
                 }
             },
         );
@@ -553,5 +720,336 @@ mod window_tests {
         assert_eq!(window.app().app.detail_scroll.offset(), offset);
         window.advance(seeddesk_app_widgets::tooltip::DELAY);
         assert!(window.app().app.tooltip.popup.is_none());
+    }
+
+    #[test]
+    fn plain_drag_and_double_click_select_reading_text_even_with_tooltip_or_sidebar_focus() {
+        let (mut window, _scratch) = window("plain-text-selection");
+        window.app_mut().app.select_id("overview");
+        window.repaint();
+        assert_eq!(window.app().app.focus, app::Focus::Sidebar);
+
+        let index = window
+            .app()
+            .app
+            .lines
+            .iter()
+            .position(|placed| matches!(placed.line, app::Line::Reading { .. }))
+            .expect("a reading row");
+        let frame = layout::frame(&window.app().app);
+        let row = layout::line_row(&frame, &window.app().app, index);
+        let (_, value_area) = layout::reading(row);
+
+        // Trigger a hover tooltip on the reading while focus is still in the sidebar.
+        let y = f64::from(value_area.centre_y());
+        let start_x = f64::from(value_area.x + 2);
+        let end_x = f64::from(value_area.x + 120);
+        window.move_to(start_x, y);
+        window.advance(seeddesk_app_widgets::tooltip::DELAY);
+        assert!(
+            window.app().app.tooltip.popup.is_some(),
+            "tooltip is open before pressing"
+        );
+
+        // Plain drag (no Alt) across the value must select text and clear the tooltip.
+        window.drag((start_x, y), (end_x, y), 6);
+        assert!(
+            window.app().app.tooltip.popup.is_none(),
+            "tooltip dismissed after selection press"
+        );
+        let ctrl = seeddesk_app_window::shell::Modifiers {
+            ctrl: true,
+            ..Default::default()
+        };
+        window.chord(ctrl, shell::Keysym::c);
+        let copied = window
+            .copied_text()
+            .expect("plain drag selected and copied reading text");
+        assert!(!copied.trim().is_empty());
+
+        // Double-clicking a word selects it without needing Alt.
+        window.double_click(f64::from(value_area.x + 12), y);
+        window.chord(ctrl, shell::Keysym::c);
+        let word = window
+            .copied_text()
+            .expect("double-click selected and copied a word");
+        assert!(!word.trim().is_empty());
+    }
+
+    #[test]
+    fn right_click_copy_value_copies_plain_value_and_sidebar_keeps_shell_copy_menu() {
+        let (app, _scratch) = app::tests::app("copy-value");
+        let mut window = scratch::open_inspector(app);
+        let index = window
+            .app()
+            .app
+            .lines
+            .iter()
+            .position(|placed| matches!(placed.line, app::Line::Reading { .. }))
+            .expect("a reading row");
+        let expected_value = match window.app().app.lines[index].line {
+            app::Line::Reading { group, row, .. } => {
+                window.app().app.report.categories[window.app().app.selected].groups[group].rows
+                    [row]
+                    .display_value()
+                    .into_owned()
+            }
+            _ => unreachable!(),
+        };
+        let frame = layout::frame(&window.app().app);
+        let row = layout::line_row(&frame, &window.app().app, index);
+        window.move_to(f64::from(row.centre_x()), f64::from(row.centre_y()));
+        window.press(BTN_RIGHT);
+        window.release(BTN_RIGHT);
+        let menu = layout::copy_menu(&window.app().app).expect("copy menu opened");
+        let value_row = menu
+            .rows
+            .iter()
+            .position(|r| r.action() == Some(app::CopyChoice::Value))
+            .expect("Copy value item");
+        let target = menu.placed.rows[value_row];
+        window.click(f64::from(target.centre_x()), f64::from(target.centre_y()));
+        window.advance(Duration::ZERO);
+        assert_eq!(
+            window.copied_text().as_deref(),
+            Some(expected_value.as_str())
+        );
+
+        // With copy_feedback showing, right-clicking a sidebar item must not be swallowed
+        // so the shell can open its own "Copy text" menu.
+        assert!(window.app().app.copy_feedback.is_some());
+        let first_tree = window.app().app.tree_layout().rows[0].visible;
+        window.move_to(
+            f64::from(first_tree.centre_x()),
+            f64::from(first_tree.centre_y()),
+        );
+        window.press(BTN_RIGHT);
+        window.release(BTN_RIGHT);
+        assert!(window.app().app.copy_menu.is_none());
+    }
+
+    #[test]
+    fn hovering_across_readings_uses_partial_look_damage_without_rewalking_inventory() {
+        let (mut window, _scratch) = window("hover-look-damage");
+        window.screen_reader();
+        let rows: Vec<usize> = window
+            .app()
+            .app
+            .lines
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| matches!(p.line, app::Line::Reading { .. }).then_some(i))
+            .take(2)
+            .collect();
+        assert_eq!(rows.len(), 2);
+        let frame = layout::frame(&window.app().app);
+        let first = layout::line_row(&frame, &window.app().app, rows[0]);
+        let second = layout::line_row(&frame, &window.app().app, rows[1]);
+        window.move_to(f64::from(first.centre_x()), f64::from(first.centre_y()));
+        let inventory_before = inspect::inventory(&window.app().app, 512);
+        let described_before = window.described();
+
+        window.move_to(f64::from(second.centre_x()), f64::from(second.centre_y()));
+        assert!(
+            matches!(window.repainted(), Damage::Area(_)),
+            "row hover should emit partial Area damage, got {:?}",
+            window.repainted()
+        );
+        assert_eq!(
+            window.described(),
+            described_before,
+            "visual-only row hover must not re-walk accessibility inventory"
+        );
+        let inventory_after = inspect::inventory(&window.app().app, 512);
+        assert_eq!(
+            serde_json::to_value(&inventory_before.nodes).unwrap(),
+            serde_json::to_value(&inventory_after.nodes).unwrap()
+        );
+    }
+
+    #[test]
+    fn empty_search_shows_jump_buttons_and_enter_opens_first_matching_section() {
+        let (app, _scratch) = app::tests::app("search-jumps");
+        let mut window = scratch::open_inspector(app);
+        assert_eq!(window.app().app.selected_id(), Some("overview"));
+
+        // "spectre_v1" exists on Processor but not on Overview.
+        window.type_text("spectre_v1");
+        assert!(window.app().app.lines.is_empty());
+        let frame = layout::frame(&window.app().app);
+        let empty = layout::empty_search(&frame, &window.app().app);
+        assert!(
+            !empty.jumps.is_empty(),
+            "empty search should offer jump chips for sections with matches"
+        );
+        let (first_cat, _, first_rect) = empty.jumps[0].clone();
+        assert_eq!(
+            window.app().app.report.categories[first_cat].id,
+            "processor"
+        );
+
+        // Clicking a jump button opens that section.
+        window.click(
+            f64::from(first_rect.centre_x()),
+            f64::from(first_rect.centre_y()),
+        );
+        assert_eq!(window.app().app.selected_id(), Some("processor"));
+        assert!(!window.app().app.lines.is_empty());
+
+        // Switching back to Overview, focusing search, and pressing Enter also jumps.
+        window.app_mut().app.select_id("overview");
+        window.repaint();
+        assert!(window.app().app.lines.is_empty());
+        let search_box = layout::frame(&window.app().app).search.text;
+        window.click(
+            f64::from(search_box.centre_x()),
+            f64::from(search_box.centre_y()),
+        );
+        window.key(shell::Keysym::Return);
+        assert_eq!(window.app().app.selected_id(), Some("processor"));
+        assert!(!window.app().app.lines.is_empty());
+    }
+
+    #[test]
+    fn overview_drivers_and_firmware_open_button_jumps_while_text_stays_selectable() {
+        let (app, _scratch) = app::tests::app("overview-open-link");
+        let mut window = scratch::open_inspector(app);
+        assert_eq!(window.app().app.selected_id(), Some("overview"));
+        let linked_index = window
+            .app()
+            .app
+            .lines
+            .iter()
+            .position(|placed| match placed.line {
+                app::Line::Reading { group, row, .. } => {
+                    window.app().app.report.categories[0].groups[group].rows[row].target
+                        == Some("readiness")
+                }
+                _ => false,
+            })
+            .expect("Overview has a Drivers and firmware link row");
+        let frame = layout::frame(&window.app().app);
+        let row_rect = layout::line_row(&frame, &window.app().app, linked_index);
+        let (_, value_rect, open_rect) =
+            layout::reading_parts(row_rect, &window.app().app.text, true);
+        assert!(!open_rect.is_empty());
+
+        // Clicking the value text does not jump away.
+        window.click(
+            f64::from(value_rect.x + 10),
+            f64::from(value_rect.centre_y()),
+        );
+        assert_eq!(window.app().app.selected_id(), Some("overview"));
+
+        // Clicking the explicit Open button jumps to Drivers and firmware.
+        window.click(
+            f64::from(open_rect.centre_x()),
+            f64::from(open_rect.centre_y()),
+        );
+        assert_eq!(window.app().app.selected_id(), Some("readiness"));
+    }
+
+    #[test]
+    fn copy_for_bug_report_omits_serials_mac_and_host_name() {
+        let (app, _scratch) = app::tests::app("bug-report-copy");
+        let mut window = scratch::open_inspector(app);
+        window.chord(
+            seeddesk_app_window::shell::Modifiers {
+                ctrl: true,
+                shift: true,
+                ..Default::default()
+            },
+            shell::Keysym::p,
+        );
+        window.type_text("bug report");
+        window.key(shell::Keysym::Return);
+        window.advance(Duration::ZERO);
+        let copied = window.copied_text().expect("bug report copied");
+        assert!(copied.contains("Test Linux"));
+        assert!(copied.contains("7.0.0-test"));
+        assert!(copied.contains("A Test Processor"));
+        assert!(copied.contains("amdgpu"));
+        assert!(copied.contains("3440x1440"));
+        assert!(!copied.contains("workbench"), "must omit host name");
+        assert!(
+            !copied.contains("02:00:00:00:00:01"),
+            "must omit MAC address"
+        );
+    }
+
+    #[test]
+    fn scan_records_last_read_time_and_pending_activation_section() {
+        let scratch = app::tests::machine("pending-activation");
+        let machine = scratch.machine();
+        let mut app = App::new(text::Text::new().expect("font parses"), machine.clone());
+        app.resized(1040, 700);
+        app.time_zone = seeddesk_app_services::localtime::TimeZone::utc();
+        assert!(!app.open_section("processor"));
+        assert_eq!(app.pending_section.as_deref(), Some("processor"));
+
+        let (epoch, _) = app.take_scan().expect("initial scan");
+        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(12 * 3600 + 34 * 60);
+        app.scan_finished_at(epoch, Ok(probe::report(&machine)), Some(at));
+        assert_eq!(app.selected_id(), Some("processor"));
+        assert_eq!(app.last_read_text().as_deref(), Some("12:34"));
+
+        let status = paint::status_text(&app);
+        assert!(
+            status.contains("Read at 12:34"),
+            "status bar should show last-read timestamp, got {status:?}"
+        );
+        seeddesk_app_services::regional::with_preferences(&scratch::german(), || {
+            let de_status = paint::status_text(&app);
+            assert!(
+                de_status.contains("Stand 12:34"),
+                "German status bar should show Stand 12:34, got {de_status:?}"
+            );
+            assert_eq!(crate::locale::text("Open"), "Öffnen");
+            assert_eq!(crate::locale::text("Copy value"), "Wert kopieren");
+            assert_eq!(
+                crate::locale::text("Copy for bug report"),
+                "Für Fehlerbericht kopieren"
+            );
+        });
+    }
+
+    #[test]
+    fn hide_gaps_updates_visible_search_match_counts_and_foreground_overlay_inspects() {
+        let (mut app, _scratch) = app::tests::app("gaps-and-overlay");
+        // Add a gap row matching a unique query so we can verify show_gaps changes match counts.
+        let mut group = report::Group::new("Gap check", app::App::PAGE_DEFINITION);
+        group.toned("UniqueGapProbe", "\u{2014}", report::Tone::Absent);
+        group.row("UniqueVisibleProbe", "value");
+        app.report.categories[0].groups.push(group);
+        app.search_for("Unique");
+        assert_eq!(app.category_matches[0], 2);
+        app.show_gaps = false;
+        app.rebuild();
+        assert_eq!(app.category_matches[0], 1);
+
+        let mut window = scratch::open_inspector(app);
+        let row_index = window
+            .app()
+            .app
+            .lines
+            .iter()
+            .position(|placed| matches!(placed.line, app::Line::Reading { .. }))
+            .expect("a visible reading");
+        let frame = layout::frame(&window.app().app);
+        let row = layout::line_row(&frame, &window.app().app, row_index);
+        window.move_to(f64::from(row.centre_x()), f64::from(row.centre_y()));
+        window.press(BTN_RIGHT);
+        window.release(BTN_RIGHT);
+        let menu = layout::copy_menu(&window.app().app).expect("copy menu");
+        let panel = menu.placed.panel;
+        assert!(
+            inspect::foreground_payload(
+                &window.app().app,
+                f64::from(panel.centre_x()),
+                f64::from(panel.centre_y()),
+            )
+            .is_some(),
+            "foreground inspection reports open copy menu"
+        );
     }
 }

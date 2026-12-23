@@ -47,7 +47,10 @@ pub(crate) fn test_window() -> TestWindow<Terminal> {
             terminal.panes.push(Pane {
                 window: first,
                 app: App::for_test(),
-                flash: None,
+                flash_until: None,
+                appearance_stamp: (0, 0, false),
+                last_controls_revision: None,
+                last_text_stamp: None,
             });
             terminal
         },

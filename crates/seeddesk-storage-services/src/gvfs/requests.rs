@@ -1,6 +1,11 @@
 //! Admission is synchronous; native work and human answers never hold the model lock.
 use super::*;
 use std::os::fd::OwnedFd;
+/// The answer to one page request of a listing.
+pub enum Page {
+    Read(Box<Enumeration>),
+    Awaited(mpsc::Receiver<Enumeration>),
+}
 impl Service {
     fn start_mount(
         &mut self,
@@ -111,40 +116,163 @@ impl Service {
         self.released_failures.insert(handle.clone());
         self.changed();
     }
+    /// The next page of a listing, or nothing while its backend has read no
+    /// further than the caller.
     fn list_page(
         &mut self,
-        object: ObjectRef,
-        cursor: ListingCursor,
-    ) -> Result<Enumeration, Failure> {
+        object: &ObjectRef,
+        cursor: &ListingCursor,
+    ) -> Result<Option<Enumeration>, Failure> {
         let listing = self.listings.get(&cursor.handle).ok_or_else(stale)?;
-        if listing.object != object
-            || cursor.offset as usize >= listing.entries.len()
+        let start = cursor.offset as usize;
+        if listing.object != *object
+            || start > listing.entries.len()
             || !self.mounts.contains_key(&object.mount)
         {
             return Err(stale());
         }
-        let start = cursor.offset as usize;
-        let end = (start + PAGE_SIZE).min(listing.entries.len());
-        let more = end < listing.entries.len();
-        let result = Enumeration {
-            object,
-            entries: listing.entries[start..end].to_vec(),
-            cursor: more.then(|| ListingCursor {
-                handle: cursor.handle.clone(),
-                offset: end as u32,
-            }),
-            completeness: if more && matches!(listing.completeness, Completeness::Complete) {
-                Completeness::Partial { failure: None }
-            } else {
-                listing.completeness.clone()
-            },
-        };
-        if !more {
-            self.listings.remove(&cursor.handle);
-            self.listing_leases.remove(&cursor.handle);
-            self.lease_signal.notify();
+        if start == listing.entries.len() && listing.ended.is_none() {
+            return Ok(None);
         }
-        Ok(result)
+        let mut bytes = 0;
+        let entries = listing.entries[start..]
+            .iter()
+            .take(PAGE_SIZE)
+            .take_while(|entry| {
+                let first = bytes == 0;
+                bytes += native_info::entry_bytes(entry);
+                first || bytes <= native_info::PART_BYTES
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        let end = start + entries.len();
+        let more = end < listing.entries.len() || listing.ended.is_none();
+        let completeness = match &listing.ended {
+            None => Completeness::Partial { failure: None },
+            Some(Completeness::Complete) if more => Completeness::Partial { failure: None },
+            Some(ended) => ended.clone(),
+        };
+        let next = if more {
+            Some(ListingCursor {
+                handle: cursor.handle.clone(),
+                offset: u32::try_from(end).map_err(|_| stale())?,
+            })
+        } else {
+            self.end_listing(&cursor.handle);
+            None
+        };
+        Ok(Some(Enumeration {
+            object: object.clone(),
+            entries,
+            cursor: next,
+            completeness,
+        }))
+    }
+    /// The page `cursor` asks for, now or as soon as its backend read on.
+    pub fn next_page(
+        &mut self,
+        object: &ObjectRef,
+        cursor: ListingCursor,
+    ) -> Result<Page, Failure> {
+        if let Some(page) = self.list_page(object, &cursor)? {
+            return Ok(Page::Read(Box::new(page)));
+        }
+        let (tx, rx) = mpsc::sync_channel(1).expect("create GVfs response channel");
+        let listing = self.listings.get_mut(&cursor.handle).ok_or_else(stale)?;
+        listing.waiting = Some((cursor, tx));
+        Ok(Page::Awaited(rx))
+    }
+    fn end_listing(&mut self, handle: &Handle) {
+        self.listings.remove(handle);
+        self.listing_leases.remove(handle);
+        self.lease_signal.notify();
+    }
+    /// Gives a caller waiting at the end of what was read its next page.
+    pub fn answer_waiting(&mut self, handle: &Handle) {
+        let Some((cursor, reply)) = self
+            .listings
+            .get_mut(handle)
+            .and_then(|listing| listing.waiting.take())
+        else {
+            return;
+        };
+        let object = self.listings[handle].object.clone();
+        match self.list_page(&object, &cursor) {
+            Ok(Some(page)) => {
+                if reply.try_send(page).is_err() {
+                    // The caller gave up waiting and asks for no more pages.
+                    self.end_listing(handle);
+                }
+            }
+            Ok(None) => {
+                if let Some(listing) = self.listings.get_mut(handle) {
+                    listing.waiting = Some((cursor, reply));
+                }
+            }
+            Err(_) => {}
+        }
+    }
+    /// Entries of a listing still being read. The first of them answer its
+    /// request; later ones wait for the page that asks for them.
+    pub fn listing_part(&mut self, ticket: u64, entries: Vec<Entry>) {
+        let Some(Pending::Enumeration {
+            object,
+            lease,
+            abandoned,
+            listing,
+            ..
+        }) = self.pending.get(&ticket)
+        else {
+            return;
+        };
+        if let Some(handle) = listing.clone() {
+            if let Some(listing) = self.listings.get_mut(&handle) {
+                listing.entries.extend(entries);
+                self.answer_waiting(&handle);
+            }
+            return;
+        }
+        if *abandoned
+            || lease
+                .as_ref()
+                .is_some_and(|lease| runtime::lease_ended(lease))
+            || !self.mounts.contains_key(&object.mount)
+        {
+            return;
+        }
+        let object = object.clone();
+        let handle = self.identity();
+        let Some(Pending::Enumeration {
+            reply,
+            lease,
+            listing,
+            ..
+        }) = self.pending.get_mut(&ticket)
+        else {
+            return;
+        };
+        *listing = Some(handle.clone());
+        let reply = reply.clone();
+        if let Some(lease) = lease.take() {
+            self.listing_leases.insert(handle.clone(), lease);
+        }
+        self.listings.insert(
+            handle.clone(),
+            Listing {
+                object,
+                entries,
+                ended: None,
+                waiting: Some((
+                    ListingCursor {
+                        handle: handle.clone(),
+                        offset: 0,
+                    },
+                    reply,
+                )),
+            },
+        );
+        self.lease_signal.notify();
+        self.answer_waiting(&handle);
     }
     #[cfg(test)]
     pub fn retain_listing(&mut self, listing: Enumeration) -> Enumeration {
@@ -160,20 +288,39 @@ impl Service {
         }
         let handle = self.identity();
         let object = listing.object.clone();
-        self.listings.insert(handle.clone(), listing);
+        self.listings.insert(
+            handle.clone(),
+            Listing {
+                object: listing.object,
+                entries: listing.entries,
+                ended: Some(listing.completeness),
+                waiting: None,
+            },
+        );
         if let Some(lease) = lease {
             self.listing_leases.insert(handle.clone(), lease);
             self.lease_signal.notify();
         }
-        self.list_page(object, ListingCursor { handle, offset: 0 })
-            .unwrap()
+        self.list_page(&object, &ListingCursor { handle, offset: 0 })
+            .ok()
+            .flatten()
+            .expect("a listing just retained has a first page")
+    }
+    /// Scans and retained listings, each counted once.
+    fn open_listings(&self) -> usize {
+        self.pending.len()
+            + self
+                .listings
+                .values()
+                .filter(|listing| listing.ended.is_some())
+                .count()
     }
     pub fn begin_enumeration(
         &mut self,
         object: ObjectRef,
         lease: Option<Arc<LeaseEndpoint>>,
     ) -> Result<mpsc::Receiver<Enumeration>, Failure> {
-        if self.pending.len() + self.listings.len() >= 8 {
+        if self.open_listings() >= 8 {
             return Err(Failure::new(
                 FailureKind::Limit,
                 "Finish an open folder listing before opening another.",
@@ -192,6 +339,7 @@ impl Service {
                 reply: tx,
                 lease,
                 abandoned: false,
+                listing: None,
             },
         );
         self.lease_signal.notify();
@@ -493,7 +641,10 @@ pub fn dispatch(shared: &Shared, request: Request, mut directory: Option<OwnedFd
                         service.end_lease(&LeaseKey::Listing(cursor.handle));
                         return Err(stale());
                     }
-                    reply.enumeration = Some(service.list_page(object, cursor)?);
+                    match service.next_page(&object, cursor)? {
+                        Page::Read(page) => reply.enumeration = Some(*page),
+                        Page::Awaited(rx) => wait = Some(Wait::Enumeration(rx)),
+                    }
                 } else {
                     let rx = service.begin_enumeration(object, lease)?;
                     wait = Some(Wait::Enumeration(rx));
@@ -583,6 +734,8 @@ pub fn dispatch(shared: &Shared, request: Request, mut directory: Option<OwnedFd
                         .within(std::time::Duration::from_secs(30)),
                 ) {
                     Ok(Ok(Some(e))) => reply.enumeration = Some(e),
+                    // The source or the caller's hold on the listing is gone.
+                    Ok(Err(_)) => reply.failure = Some(stale()),
                     _ => reply.failure = Some(Failure::new(
                         FailureKind::Busy,
                         "The folder has not finished listing. Wait for the device and try again.",

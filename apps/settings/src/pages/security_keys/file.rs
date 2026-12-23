@@ -19,6 +19,7 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use seeddesk_app_storage::homes::Home;
+use sha2::{Digest, Sha256};
 
 /// The most a key file may hold. A line per account with a few keys on each
 /// is a few kilobytes; a file larger than this is no list of keys.
@@ -80,6 +81,31 @@ fn key_handle(credential: &str) -> &str {
     credential.split(',').next().unwrap_or(credential)
 }
 
+/// One registered key as the page names it: never the credential itself, but a digest of it that
+/// stays the same wherever the key stands on the line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Key(String);
+
+impl Key {
+    fn of(credential: &str) -> Self {
+        Self(
+            Sha256::digest(credential.as_bytes())
+                .iter()
+                .map(|byte| format!("{byte:02X}"))
+                .collect(),
+        )
+    }
+
+    pub fn identity(&self) -> &str {
+        &self.0
+    }
+
+    /// The few characters a person tells two keys apart by.
+    pub fn code(&self) -> String {
+        format!("{}-{}", &self.0[..4], &self.0[4..8])
+    }
+}
+
 fn joined<'a>(lines: impl Iterator<Item = &'a str>) -> String {
     lines.map(|line| format!("{line}\n")).collect()
 }
@@ -115,6 +141,33 @@ pub fn with_credential(document: &str, user: &str, credential: &str) -> Option<S
         None => lines.push(format!("{user}:{credential}")),
     }
     Some(joined(lines.iter().map(String::as_str)))
+}
+
+/// `document` without the one key `identity` names, or nothing when the account has no such key.
+/// The account's last key takes all its lines along, as removing every key does: pam_u2f would
+/// otherwise start to read a later one.
+fn without_key(document: &str, user: &str, identity: &str) -> Option<String> {
+    let registered = credentials(document, user);
+    let kept: Vec<&str> = registered
+        .iter()
+        .copied()
+        .filter(|credential| Key::of(credential).identity() != identity)
+        .collect();
+    if kept.len() == registered.len() {
+        return None;
+    }
+    if kept.is_empty() {
+        return Some(without_account(document, user));
+    }
+    let changed = format!("{user}:{}", kept.join(":"));
+    let mut own = true;
+    Some(joined(lines(document).map(|line| {
+        if is_line_of(line, user) && std::mem::take(&mut own) {
+            changed.as_str()
+        } else {
+            line
+        }
+    })))
 }
 
 pub fn without_account(document: &str, user: &str) -> String {
@@ -190,8 +243,16 @@ pub fn write(path: &Path, document: &str) -> Result<(), Refusal> {
         .map_err(|_| Refusal::Unwritable)
 }
 
-pub fn count(path: &Path, user: &str) -> Result<usize, Refusal> {
-    Ok(read(path)?.map_or(0, |document| credentials(&document, user).len()))
+/// The account's keys, in the order they were registered; a key written twice is one key.
+pub fn keys(path: &Path, user: &str) -> Result<Vec<Key>, Refusal> {
+    let mut keys = Vec::new();
+    for credential in credentials(&read(path)?.unwrap_or_default(), user) {
+        let key = Key::of(credential);
+        if !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    Ok(keys)
 }
 
 pub fn register(path: &Path, user: &str, credential: &str) -> Result<Registered, Refusal> {
@@ -213,4 +274,16 @@ pub fn remove(path: &Path, user: &str) -> Result<(), Refusal> {
         return Ok(());
     }
     write(path, &kept)
+}
+
+/// Take the one key `identity` names off `user`'s line. A key that is not there any more is
+/// nothing to do.
+pub fn remove_key(path: &Path, user: &str, identity: &str) -> Result<(), Refusal> {
+    let Some(document) = read(path)? else {
+        return Ok(());
+    };
+    match without_key(&document, user, identity) {
+        Some(kept) => write(path, &kept),
+        None => Ok(()),
+    }
 }

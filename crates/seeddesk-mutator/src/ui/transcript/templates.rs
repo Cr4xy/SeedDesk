@@ -8,7 +8,7 @@ pub(crate) fn save_template_button_area(
 ) -> Area {
     let theme = mutator_theme();
     let spacing = &theme.spacing().transcript;
-    let button_width = theme.metric(spacing.save_template_button_width);
+    let button_width = save_template_button_width();
     let button_height = theme.metric(spacing.save_template_button_height);
     let x = bubble_left(sidebar, width, block);
     Area {
@@ -20,7 +20,7 @@ pub(crate) fn save_template_button_area(
 }
 
 /// Hit area for the expand control under a folded long message; when stacked with the first-message
-/// template or queued-message Delete footer, this sits directly under the text and those stay last.
+/// template, queued-message or prepared-message footer, this sits directly under the text and those stay last.
 pub(crate) fn open_message_button_area(
     sidebar: i32,
     width: i32,
@@ -29,7 +29,7 @@ pub(crate) fn open_message_button_area(
 ) -> Area {
     let theme = mutator_theme();
     let spacing = &theme.spacing().transcript;
-    let button_width = theme.metric(spacing.open_message_button_width);
+    let button_width = open_message_button_width();
     let button_height = theme.metric(spacing.open_message_button_height);
     let x = bubble_left(sidebar, width, block);
     let later_footer = queued_later_footer(block, &theme);
@@ -67,13 +67,33 @@ pub(crate) fn queued_delete_button_area(
     }
 }
 
+/// The controls a prepared message carries until its opening is sent: Edit,
+/// then Delete, where a held message has its own Delete.
+pub(crate) fn prepared_message_button_areas(
+    sidebar: i32,
+    width: i32,
+    block: &MessageBlock,
+    bubble_y: i32,
+) -> [Area; 2] {
+    let delete = queued_delete_button_area(sidebar, width, block, bubble_y);
+    let edit = Area {
+        x: delete.x - PREPARED_MESSAGE_BUTTON_GAP - delete.width,
+        ..delete
+    };
+    [edit, delete]
+}
+
 fn queued_later_footer(block: &MessageBlock, theme: &crate::MutatorTheme) -> i32 {
     let spacing = &theme.spacing().transcript;
     let mut later: i32 = 0;
     if block.offers_template {
         later = later.saturating_add(theme.metric(spacing.save_template_footer_height));
     }
-    if block.standing == MessageStanding::Queued {
+    if matches!(
+        block.standing,
+        MessageStanding::Queued | MessageStanding::Prepared
+    ) && !transcript_in_pane()
+    {
         later = later.saturating_add(theme.metric(spacing.delete_queued_footer_height));
     }
     later
@@ -89,7 +109,7 @@ pub(crate) fn empty_chat_template_area(
 ) -> Option<Area> {
     let theme = mutator_theme();
     let spacing = &theme.spacing().transcript;
-    let button_width = theme.metric(spacing.empty_chat_template_button_width);
+    let button_width = empty_chat_template_button_width();
     let button_height = theme.metric(spacing.empty_chat_template_button_height);
     let room = width.saturating_sub(sidebar);
     let height = band_bottom.saturating_sub(band_top);

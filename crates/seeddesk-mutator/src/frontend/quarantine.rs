@@ -118,7 +118,9 @@ pub(crate) fn quarantine_keeps_menu_item(item: ChatMenuItem) -> bool {
         | ChatMenuItem::Queue(_)
         | ChatMenuItem::AutoMerge(_)
         | ChatMenuItem::KeepWorktree(_) => false,
-        ChatMenuItem::Done(_)
+        ChatMenuItem::Rename
+        | ChatMenuItem::Archive(_)
+        | ChatMenuItem::Done(_)
         | ChatMenuItem::Excuse
         | ChatMenuItem::ExcuseFor(_)
         | ChatMenuItem::Count

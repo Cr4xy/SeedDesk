@@ -117,8 +117,14 @@ def appearance(guest):
     return json.loads(guest.output("cat " + shlex.quote(APPEARANCE)))
 
 
-def seed_settings(f, guest):
+def open_background(f, guest):
+    """Settings opens on its Appearance page, whose tabs have not always opened on the same one."""
     launch_app(f, guest, "Settings", "settings")
+    click_node(f, guest, "settings", role="tab", label="Background")
+
+
+def seed_settings(f, guest):
+    open_background(f, guest)
     click_node(f, guest, "settings", control="appearance-all-screens")
     wait_node(f, guest, "settings", control="appearance-all-screens", checked=True)
     click_node(f, guest, "settings", control="appearance-background-solid")
@@ -204,7 +210,7 @@ def identity(f, guest, expected, name):
 
 
 def verify_state(f, guest, settings, note, chat):
-    launch_app(f, guest, "Settings", "settings")
+    open_background(f, guest)
     chosen = wait_node(f, guest, "settings", control="appearance-background-solid", checked=True)
     if chosen.get("interaction", {}).get("checked") is not True:
         raise f.Failure("Candidate Settings did not load the chosen background.")

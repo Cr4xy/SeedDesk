@@ -399,7 +399,7 @@ fn display_settings_inventory_is_complete_after_mirrored_apply_failure_and_reope
     let panels = reopened
         .nodes
         .iter()
-        .filter(|node| node.role == "panel" && node.label == "Settings")
+        .filter(|node| node.role == "panel" && node.label == "Displays & Power")
         .collect::<Vec<_>>();
     assert_eq!(panels.len(), 1);
     let identity = panels[0]
@@ -418,7 +418,7 @@ fn display_settings_inventory_is_complete_after_mirrored_apply_failure_and_reope
             outputs[0]
         );
     };
-    assert_eq!(modal.title, "Settings");
+    assert_eq!(modal.title, "Displays & Power");
     assert_eq!(modal.identity, identity);
 }
 
@@ -567,7 +567,7 @@ fn display_settings_inventory_preserves_visible_outside_and_covered_window_chrom
     assert!(actual
         .nodes
         .iter()
-        .any(|node| node.role == "panel" && node.label == "Settings"));
+        .any(|node| node.role == "panel" && node.label == "Displays & Power"));
     assert!(!actual.nodes.iter().any(|node| node.role == "title_bar"));
 }
 
@@ -591,7 +591,7 @@ fn display_settings_inventory_does_not_claim_earlier_owner_or_malformed_coverage
     assert!(!inventory
         .nodes
         .iter()
-        .any(|node| node.role == "panel" && node.label == "Settings"));
+        .any(|node| node.role == "panel" && node.label == "Displays & Power"));
 
     let mut state = display_settings_inventory_state();
     let carried = settings_state(&state).unwrap();
@@ -609,7 +609,7 @@ fn display_settings_inventory_does_not_claim_earlier_owner_or_malformed_coverage
     assert!(!inventory
         .nodes
         .iter()
-        .any(|node| node.role == "panel" && node.label == "Settings"));
+        .any(|node| node.role == "panel" && node.label == "Displays & Power"));
 
     let mut malformed = display_settings_inventory_state();
     malformed.outputs.push(rect(2000, 0, 0, 800));
@@ -727,7 +727,7 @@ fn display_settings_inventory_preserves_mirror_owner_and_settling_bar_boundary()
             actual
                 .nodes
                 .iter()
-                .any(|node| node.role == "panel" && node.label == "Settings"),
+                .any(|node| node.role == "panel" && node.label == "Displays & Power"),
             panel
         );
         assert_eq!(bar_blocked_at(&pointing), blocked);

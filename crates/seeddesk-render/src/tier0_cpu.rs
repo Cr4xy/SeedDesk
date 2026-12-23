@@ -1,10 +1,11 @@
 //! Deterministic CPU reference renderer matching `canvas.wgsl`, `reference.rs`, and
 //! `reference_linear.rs` pixel math (17-tap separable blur, exact `source_span` glyphs,
 //! `ControlAnchorNode` no-op).
-//! Supports `EncodedSrgb`/`LinearFp16`, isolated `Group` layers, `TileCache`, and persistent RGBA8
+//! Supports `EncodedSrgb`/`LinearFp16`, isolated `Group` layers, `TileCache`, and persistent
 //! ping-pong targets.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::ensure;
@@ -22,7 +23,8 @@ use crate::color::{
 };
 use crate::engine::{ExternalSurfaceBuffer, FramePassTimings, SurfaceAlpha};
 use crate::group_layers::{isolates, within};
-use crate::pass3d::{self, InputImage, Pass3dFrame, PingPongPool};
+use crate::pass3d::cpu::{run_material_pass_cpu, MaterialKernel};
+use crate::pass3d::{self, InputImage, Pass3dFrame, PingPongFormat, PingPongPool, ResourceTexture};
 use crate::quality::{AccessibilityOverrides, QualityBudget};
 use crate::tiles::{CachedTile, TileCache, TileKey, TilePixels};
 
@@ -111,12 +113,8 @@ pub struct CpuTargetState {
     pub color_mode: ColorSpaceMode,
     pub encoded_rgba8: Vec<u8>,
     pub linear_premul: Vec<[f64; 4]>,
-    /// Persistent RGBA8 ping-pong simulation targets.
+    /// Persistent ping-pong simulation targets, each in its own format.
     pub ping_pong: PingPongPool<Vec<u8>>,
-    /// Persistent CPU wave-field basins by render target key.
-    pub wave_sims: BTreeMap<u64, crate::wave_field::WaveSim>,
-    /// Cached ray-traced optical-bench geometry reused across stationary frames.
-    pub optics_cache: crate::optics::OpticsCache,
 }
 
 pub struct CpuRenderContext<'a> {
@@ -132,10 +130,6 @@ pub struct CpuRenderContext<'a> {
     pub external_surfaces: &'a BTreeMap<SurfaceId, ExternalSurfaceBuffer>,
     pub scale_percent: u16,
     pub pass3d: Pass3dFrame<'a>,
-    /// Current render target key for persistent per-target wave basins.
-    pub render_target_key: u64,
-    /// Planned wave-field simulation step for this frame, if active.
-    pub wave_plan: Option<&'a crate::wave_field::WaveUpdatePlan>,
 }
 
 enum CpuSurface<'a> {
@@ -338,6 +332,20 @@ pub fn render_tree_cpu(
     state: &mut CpuTargetState,
     ctx: &mut CpuRenderContext<'_>,
 ) -> anyhow::Result<(Vec<u8>, FramePassTimings)> {
+    let (pixels, timings, _) = render_tree_cpu_with_damage(tree, eval_ctx, evaluated, state, ctx)?;
+    Ok((pixels, timings))
+}
+
+/// Renders `SceneTree`/`EvaluatedScene` on Tier 0 CPU and additionally reports device-pixel
+/// damage whenever outward pixel rounding or pixel-rect coalescing expanded coverage to include
+/// a backdrop or ping-pong reader beyond `ctx.damage`.
+pub(crate) fn render_tree_cpu_with_damage(
+    tree: &SceneTree,
+    eval_ctx: &FrameEvalContext,
+    evaluated: &EvaluatedScene,
+    state: &mut CpuTargetState,
+    ctx: &mut CpuRenderContext<'_>,
+) -> anyhow::Result<(Vec<u8>, FramePassTimings, Option<Vec<RectF>>)> {
     let [width, height] = ctx.viewport;
     ensure!(
         width > 0 && height > 0,
@@ -364,22 +372,19 @@ pub fn render_tree_cpu(
             ColorSpaceMode::LinearFp16 => state.linear_premul.len() == pixel_count,
         };
 
-    let damage_rects: Vec<[u32; 4]> = if !state_matches || ctx.damage.is_empty() {
-        vec![[0, 0, width, height]]
-    } else {
-        let clamped: Vec<[u32; 4]> = ctx
-            .damage
-            .iter()
-            .filter_map(|r| clamp_rect_u32(*r, width, height))
-            .collect();
-        if clamped.is_empty() {
-            vec![[0, 0, width, height]]
+    let (damage_rects, expanded_damage): (Vec<[u32; 4]>, Option<Vec<RectF>>) =
+        if !state_matches || ctx.damage.is_empty() {
+            (vec![[0, 0, width, height]], None)
         } else {
-            // Rounding outward can make rectangles that were apart overlap;
-            // every pixel is drawn, blended and colour-transformed once.
-            coalesce_pixel_rects(clamped)
-        }
-    };
+            let (resolved, expanded_by_readers) = resolve_pixel_damage_rects(
+                ctx.damage,
+                evaluated,
+                ctx.viewport,
+                ctx.budget.blur_downsample,
+            );
+            let updated = expanded_by_readers.then(|| pixel_rects_to_rectf(&resolved));
+            (resolved, updated)
+        };
 
     if !state_matches {
         state.width = width;
@@ -414,6 +419,14 @@ pub fn render_tree_cpu(
         surface.clear_rect(rect, ctx.background);
     }
 
+    // Nothing this frame places is evicted for what it places later.
+    ctx.atlas.begin_frame();
+    let _ = crate::sandbox::text_decor::rasterize_evaluated_background_glyphs(
+        evaluated,
+        ctx.atlas,
+        ctx.scale_percent,
+    );
+
     let mut draw_ctx = DrawEnv {
         budget: ctx.budget,
         overrides: ctx.overrides,
@@ -431,11 +444,6 @@ pub fn render_tree_cpu(
         viewport: ctx.viewport,
         pass3d: ctx.pass3d,
         ping_pong: &mut state.ping_pong,
-        wave_sims: &mut state.wave_sims,
-        optics_cache: &mut state.optics_cache,
-        render_target_key: ctx.render_target_key,
-        wave_plan: ctx.wave_plan,
-        wave_plan_applied: false,
         groups: evaluated
             .groups
             .iter()
@@ -522,7 +530,7 @@ pub fn render_tree_cpu(
         timings.total_us = frame_start.elapsed().as_micros().min(u128::from(u64::MAX)) as u64;
     }
 
-    Ok((state.encoded_rgba8.clone(), timings))
+    Ok((state.encoded_rgba8.clone(), timings, expanded_damage))
 }
 
 struct DrawEnv<'a> {
@@ -538,11 +546,6 @@ struct DrawEnv<'a> {
     viewport: [u32; 2],
     pass3d: Pass3dFrame<'a>,
     ping_pong: &'a mut PingPongPool<Vec<u8>>,
-    wave_sims: &'a mut BTreeMap<u64, crate::wave_field::WaveSim>,
-    optics_cache: &'a mut crate::optics::OpticsCache,
-    render_target_key: u64,
-    wave_plan: Option<&'a crate::wave_field::WaveUpdatePlan>,
-    wave_plan_applied: bool,
     /// The scene's translucent groups by node, with whether they draw as
     /// one layer (`group_layers::isolates`).
     groups: BTreeMap<NodeId, (&'a EvaluatedGroup, bool)>,
@@ -591,15 +594,17 @@ fn render_tree_node(
                 return Ok(());
             }
 
-            // ExternalSurface pixels change without node invalidation, so exclude from tile cache.
-            let contains_backdrop_dependent = leaves.iter().any(|n| match &n.kind {
-                NodeKind::BackdropBlur { .. }
-                | NodeKind::MaterialPass { .. }
-                | NodeKind::WaveField { .. }
-                | NodeKind::Optics { .. }
-                | NodeKind::ExternalSurface { .. } => true,
-                NodeKind::Mesh3D { lights, .. } => pass3d::has_pointer_light(lights),
-                _ => false,
+            // ExternalSurface and SurfaceEffectPass pixels change without node invalidation or
+            // read the frame backdrop, so exclude from tile cache.
+            let contains_backdrop_dependent = leaves.iter().any(|n| {
+                n.surface_effect.is_some()
+                    || match &n.kind {
+                        NodeKind::BackdropBlur { .. }
+                        | NodeKind::MaterialPass { .. }
+                        | NodeKind::ExternalSurface { .. } => true,
+                        NodeKind::Mesh3D { lights, .. } => pass3d::has_pointer_light(lights),
+                        _ => false,
+                    }
             });
 
             let wants_tile_cache = env.budget.tile_cache_enabled
@@ -948,7 +953,6 @@ fn compute_subtree_fingerprint(
     mix(u64::from(overrides.high_contrast));
     mix(u64::from(overrides.reduce_motion));
     mix(u64::from(overrides.screen_effects_off));
-    mix(u64::from(overrides.protected_wallpaper));
     mix(u64::from(opacity_divisor.to_bits()));
     for leaf in leaves {
         mix(leaf.id.0);
@@ -1057,11 +1061,19 @@ fn draw_evaluated_node(
     surface: &mut CpuSurface<'_>,
     env: &mut DrawEnv<'_>,
 ) -> anyhow::Result<()> {
-    if env.overrides.strips_node(&node.kind) {
-        return Ok(());
-    }
     let effective_opacity = within(node.effective_opacity, opacity_divisor);
     if effective_opacity <= 0.0 {
+        return Ok(());
+    }
+    if env.overrides.strips_node(&node.kind) {
+        draw_plain_window_cpu(
+            node,
+            effective_opacity,
+            damage_rects,
+            surface_origin,
+            surface,
+            env,
+        );
         return Ok(());
     }
 
@@ -1193,32 +1205,47 @@ fn draw_evaluated_node(
             ..
         } => {
             let mut stats = crate::vector::VectorCacheStats::default();
-            match crate::vector::cache_scene_vector(
-                env.atlas,
-                commands,
-                *fill,
-                *stroke,
-                *fill_rule,
-                env.scale_percent,
-                &mut stats,
-            ) {
-                Ok((cached, local)) => {
-                    let region = cached.region;
-                    let dst_world = node.world_transform.transform_rect_aabb(local);
-                    draw_atlas_quad_cpu(
-                        dst_world,
-                        region.page,
-                        [region.x, region.y, region.width, region.height],
-                        ColorRgba::WHITE,
-                        ImageSampling::ExactBox,
-                        true,
-                        node.clip,
-                        effective_opacity,
-                        damage_rects,
-                        surface_origin,
-                        surface,
-                        env.atlas,
-                    );
+            let surface_rect = RectF::new(
+                surface_origin[0] as f32,
+                surface_origin[1] as f32,
+                surface.width() as f32,
+                surface.height() as f32,
+            );
+            let shown = node
+                .clip
+                .map_or(Some(surface_rect), |clip| clip.intersect(surface_rect));
+            let tiles = shown.map_or(Ok(Vec::new()), |shown| {
+                crate::vector::cache_scene_vector_tiles(
+                    env.atlas,
+                    commands,
+                    *fill,
+                    *stroke,
+                    *fill_rule,
+                    env.scale_percent,
+                    crate::gpu_common::visible_in_local(node.world_transform, shown),
+                    &mut stats,
+                )
+            });
+            match tiles {
+                Ok(tiles) => {
+                    for (cached, local) in tiles {
+                        let region = cached.region;
+                        let dst_world = node.world_transform.transform_rect_aabb(local);
+                        draw_atlas_quad_cpu(
+                            dst_world,
+                            region.page,
+                            [region.x, region.y, region.width, region.height],
+                            ColorRgba::WHITE,
+                            ImageSampling::ExactBox,
+                            true,
+                            node.clip,
+                            effective_opacity,
+                            damage_rects,
+                            surface_origin,
+                            surface,
+                            env.atlas,
+                        );
+                    }
                 }
                 Err(error) => {
                     tracing::debug!(error = %error, "vector path skipped");
@@ -1319,18 +1346,29 @@ fn draw_evaluated_node(
             material,
             ..
         } if crate::effects::builtin_of(&node.kind).is_some() => {
-            draw_deform_cpu(
-                vertices,
-                indices,
-                material,
-                node.world_transform,
-                node.clip,
-                effective_opacity,
-                damage_rects,
-                surface_origin,
-                surface,
-                env,
-            );
+            if node.surface_effect.is_some() {
+                draw_combined_deform_effect_cpu(
+                    node,
+                    effective_opacity,
+                    damage_rects,
+                    surface_origin,
+                    surface,
+                    env,
+                );
+            } else {
+                draw_deform_cpu(
+                    vertices,
+                    indices,
+                    material,
+                    node.world_transform,
+                    node.clip,
+                    effective_opacity,
+                    damage_rects,
+                    surface_origin,
+                    surface,
+                    env,
+                );
+            }
             #[allow(clippy::disallowed_methods)]
             {
                 env.timings.window_effect_us = env
@@ -1373,16 +1411,14 @@ fn draw_evaluated_node(
             inputs,
             ..
         } if crate::effects::builtin_of(&node.kind).is_some() => {
-            let (effect, still) = crate::effects::BuiltinEffect::from_shader_id(*shader_id)
+            let (effect, _) = crate::effects::BuiltinEffect::from_shader_id(*shader_id)
                 .expect("builtin_of found it");
             draw_builtin_pass_cpu(
                 BuiltinPass {
                     effect,
-                    still,
-                    ground: crate::effects::ground_only(*shader_id),
                     bounds: *bounds,
                     uniforms,
-                    surface: crate::effects::surface_input(inputs),
+                    inputs,
                     world_transform: node.world_transform,
                     clip: node.clip,
                     opacity: effective_opacity,
@@ -1395,20 +1431,22 @@ fn draw_evaluated_node(
             #[allow(clippy::disallowed_methods)]
             let elapsed = started.elapsed().as_micros().min(u128::from(u64::MAX)) as u64;
             let slot = match effect.family() {
-                crate::effects::EffectFamily::Screen => &mut env.timings.screen_effect_us,
-                crate::effects::EffectFamily::Background => &mut env.timings.living_background_us,
                 crate::effects::EffectFamily::Particles => &mut env.timings.particles_us,
-                crate::effects::EffectFamily::Window | crate::effects::EffectFamily::Deform => {
-                    &mut env.timings.window_effect_us
-                }
+                crate::effects::EffectFamily::Deform => &mut env.timings.window_effect_us,
             };
             *slot = slot.saturating_add(elapsed);
         }
-        NodeKind::MaterialPass { .. } => {
-            if let Some(plan) =
+        NodeKind::MaterialPass { inputs, .. } => {
+            let is_window_pass = crate::effects::surface_input(inputs).is_some();
+            let plan =
                 pass3d::plan_custom_pass(node, env.pass3d.registry, env.budget, env.viewport)
-            {
-                draw_custom_pass_cpu(
+                    .filter(|plan| {
+                        !is_window_pass
+                            || !env.overrides.reduce_motion
+                            || plan.shader.kept_under_reduce_motion
+                    });
+            let drawn = plan.is_some_and(|plan| {
+                let drawn = draw_custom_pass_cpu(
                     &plan,
                     node.clip,
                     effective_opacity,
@@ -1418,50 +1456,19 @@ fn draw_evaluated_node(
                     env,
                 );
                 #[allow(clippy::disallowed_methods)]
-                {
-                    env.timings.screen_effect_us = env.timings.screen_effect_us.saturating_add(
-                        started.elapsed().as_micros().min(u128::from(u64::MAX)) as u64,
-                    );
-                }
-            }
-        }
-        NodeKind::WaveField { .. } => {
-            draw_wave_field_cpu(
-                node,
-                effective_opacity,
-                damage_rects,
-                surface_origin,
-                surface,
-                env,
-            );
-            #[allow(clippy::disallowed_methods)]
-            {
-                env.timings.living_background_us = env
-                    .timings
-                    .living_background_us
-                    .saturating_add(started.elapsed().as_micros().min(u128::from(u64::MAX)) as u64);
-            }
-        }
-        NodeKind::Optics { .. } => {
-            draw_optics_cpu(
-                node,
-                effective_opacity,
-                damage_rects,
-                surface_origin,
-                surface,
-                env,
-            );
-            #[allow(clippy::disallowed_methods)]
-            {
-                env.timings.living_background_us = env
-                    .timings
-                    .living_background_us
-                    .saturating_add(started.elapsed().as_micros().min(u128::from(u64::MAX)) as u64);
-            }
-        }
-        NodeKind::ContourChart { .. } => {
-            if crate::contour_chart::contour_chart_allowed(env.overrides) {
-                draw_contour_chart_cpu(
+                let elapsed = started.elapsed().as_micros().min(u128::from(u64::MAX)) as u64;
+                let slot = if is_window_pass {
+                    &mut env.timings.window_effect_us
+                } else if plan.shader.is_living_background {
+                    &mut env.timings.living_background_us
+                } else {
+                    &mut env.timings.screen_effect_us
+                };
+                *slot = slot.saturating_add(elapsed);
+                drawn
+            });
+            if is_window_pass && !drawn {
+                draw_plain_window_cpu(
                     node,
                     effective_opacity,
                     damage_rects,
@@ -1469,383 +1476,11 @@ fn draw_evaluated_node(
                     surface,
                     env,
                 );
-            }
-            #[allow(clippy::disallowed_methods)]
-            {
-                env.timings.living_background_us = env
-                    .timings
-                    .living_background_us
-                    .saturating_add(started.elapsed().as_micros().min(u128::from(u64::MAX)) as u64);
-            }
-        }
-        NodeKind::MagneticField { .. } => {
-            if crate::magnetic_field::magnetic_field_allowed(env.overrides) {
-                draw_magnetic_field_cpu(
-                    node,
-                    effective_opacity,
-                    damage_rects,
-                    surface_origin,
-                    surface,
-                    env,
-                );
-            }
-            #[allow(clippy::disallowed_methods)]
-            {
-                env.timings.living_background_us = env
-                    .timings
-                    .living_background_us
-                    .saturating_add(started.elapsed().as_micros().min(u128::from(u64::MAX)) as u64);
             }
         }
     }
 
     Ok(())
-}
-
-/// Draws one [`NodeKind::Optics`] node on Tier 0 CPU by rasterizing its beams
-/// into a per-damage `RGBA8` buffer and compositing straight-alpha onto `surface`.
-fn draw_optics_cpu(
-    node: &EvaluatedNode,
-    effective_opacity: f32,
-    damage_rects: &[[u32; 4]],
-    surface_origin: [i32; 2],
-    surface: &mut CpuSurface<'_>,
-    env: &mut DrawEnv<'_>,
-) {
-    if !crate::optics::optics_allowed(env.overrides) {
-        return;
-    }
-    let Some(active) = crate::optics::active_from_node(node, env.viewport, effective_opacity)
-    else {
-        return;
-    };
-    let geom = env.optics_cache.get_or_build(&active);
-    if geom.is_empty() {
-        return;
-    }
-
-    let origin = [surface_origin[0] as f32, surface_origin[1] as f32];
-    let clip_rect = RectF::new(
-        active.clip[0],
-        active.clip[1],
-        active.clip[2] - active.clip[0],
-        active.clip[3] - active.clip[1],
-    );
-    let Some(clamped) = clamp_rect_u32(
-        clip_rect.translate(-origin[0], -origin[1]),
-        surface.width(),
-        surface.height(),
-    ) else {
-        return;
-    };
-    let regions: Vec<[u32; 4]> = damage_rects
-        .iter()
-        .filter_map(|dmg| intersect_u32(clamped, *dmg))
-        .collect();
-    if regions.is_empty() {
-        return;
-    }
-
-    let opacity = f64::from(active.opacity);
-    for region in regions {
-        let [x0, y0, x1, y1] = region;
-        let rw = (x1 - x0) as usize;
-        let pixels =
-            crate::optics::rasterize_region_cpu(&geom, active.clip, region, surface_origin);
-        for y in y0..y1 {
-            let row = (y - y0) as usize * rw;
-            for x in x0..x1 {
-                let px = pixels[row + (x - x0) as usize];
-                if px[3] == 0 {
-                    continue;
-                }
-                let a = f64::from(px[3]) / 255.0;
-                let inv_a = 1.0 / a;
-                let straight = [
-                    (f64::from(px[0]) / 255.0 * inv_a).clamp(0.0, 1.0),
-                    (f64::from(px[1]) / 255.0 * inv_a).clamp(0.0, 1.0),
-                    (f64::from(px[2]) / 255.0 * inv_a).clamp(0.0, 1.0),
-                    (a * opacity).clamp(0.0, 1.0),
-                ];
-                surface.blend_encoded_straight(x, y, straight);
-            }
-        }
-    }
-}
-
-/// Steps (once per frame) and shades one [`NodeKind::WaveField`] on Tier 0 CPU.
-fn draw_wave_field_cpu(
-    node: &EvaluatedNode,
-    effective_opacity: f32,
-    damage_rects: &[[u32; 4]],
-    surface_origin: [i32; 2],
-    surface: &mut CpuSurface<'_>,
-    env: &mut DrawEnv<'_>,
-) {
-    let Some(plan) = env.wave_plan else {
-        return;
-    };
-    if node.id != plan.node_id {
-        return;
-    }
-    let Some(active) = crate::wave_field::active_from_node(node, env.viewport, effective_opacity)
-    else {
-        return;
-    };
-    let sim = if let Some(existing) = env.wave_sims.get_mut(&env.render_target_key) {
-        if !env.wave_plan_applied {
-            existing.apply_plan(plan, &active);
-            env.wave_plan_applied = true;
-        }
-        existing
-    } else {
-        env.wave_plan_applied = true;
-        env.wave_sims
-            .entry(env.render_target_key)
-            .or_insert_with(|| crate::wave_field::WaveSim::new(plan.sim_size, &plan.wall_cells))
-    };
-
-    let origin = [surface_origin[0] as f32, surface_origin[1] as f32];
-    let mut drawn = active.world_rect;
-    if let Some(c) = node.clip {
-        let Some(inter) = drawn.intersect(c) else {
-            return;
-        };
-        drawn = inter;
-    }
-    let Some(clamped) = clamp_rect_u32(
-        drawn.translate(-origin[0], -origin[1]),
-        surface.width(),
-        surface.height(),
-    ) else {
-        return;
-    };
-    let regions: Vec<[u32; 4]> = damage_rects
-        .iter()
-        .filter_map(|dmg| intersect_u32(clamped, *dmg))
-        .collect();
-    if regions.is_empty() {
-        return;
-    }
-
-    let uniform = crate::wave_field::display_uniform(
-        env.viewport,
-        false,
-        &active,
-        plan.sim_size,
-        plan.fraction,
-    );
-    let in_clip = |x: u32, y: u32| {
-        node.clip
-            .is_none_or(|c| c.contains(origin[0] + x as f32 + 0.5, origin[1] + y as f32 + 0.5))
-    };
-    for [x0, y0, x1, y1] in regions {
-        for y in y0..y1 {
-            let py = origin[1] + y as f32 + 0.5;
-            for x in x0..x1 {
-                if !in_clip(x, y) {
-                    continue;
-                }
-                let px = origin[0] + x as f32 + 0.5;
-                let rgba = sim.shade_pixel(&uniform, px, py);
-                surface.blend_encoded_straight(x, y, rgba.map(f64::from));
-            }
-        }
-    }
-}
-
-/// Shades one [`NodeKind::ContourChart`] at native pixel resolution on Tier 0 CPU.
-fn draw_contour_chart_cpu(
-    node: &EvaluatedNode,
-    effective_opacity: f32,
-    damage_rects: &[[u32; 4]],
-    surface_origin: [i32; 2],
-    surface: &mut CpuSurface<'_>,
-    env: &DrawEnv<'_>,
-) {
-    let Some(active) =
-        crate::contour_chart::active_from_node(node, env.viewport, effective_opacity)
-    else {
-        return;
-    };
-    let origin = [surface_origin[0] as f32, surface_origin[1] as f32];
-    let mut drawn = active.world_rect;
-    if let Some(c) = node.clip {
-        let Some(inter) = drawn.intersect(c) else {
-            return;
-        };
-        drawn = inter;
-    }
-    let Some(clamped) = clamp_rect_u32(
-        drawn.translate(-origin[0], -origin[1]),
-        surface.width(),
-        surface.height(),
-    ) else {
-        return;
-    };
-    let regions: Vec<[u32; 4]> = damage_rects
-        .iter()
-        .filter_map(|dmg| intersect_u32(clamped, *dmg))
-        .collect();
-    if regions.is_empty() {
-        return;
-    }
-    let uniform = crate::contour_chart::chart_uniform(env.viewport, false, &active);
-    let in_clip = |x: u32, y: u32| {
-        node.clip
-            .is_none_or(|c| c.contains(origin[0] + x as f32 + 0.5, origin[1] + y as f32 + 0.5))
-    };
-    for [x0, y0, x1, y1] in regions {
-        for y in y0..y1 {
-            let py = origin[1] + y as f32 + 0.5;
-            for x in x0..x1 {
-                if !in_clip(x, y) {
-                    continue;
-                }
-                let px = origin[0] + x as f32 + 0.5;
-                let rgba = crate::contour_chart::shade_pixel(&uniform, px, py);
-                surface.blend_encoded_straight(x, y, rgba.map(f64::from));
-            }
-        }
-    }
-}
-
-/// Shades one [`NodeKind::MagneticField`] (iron filings + glowing flux ribbons) on Tier 0 CPU.
-fn draw_magnetic_field_cpu(
-    node: &EvaluatedNode,
-    effective_opacity: f32,
-    damage_rects: &[[u32; 4]],
-    surface_origin: [i32; 2],
-    surface: &mut CpuSurface<'_>,
-    env: &DrawEnv<'_>,
-) {
-    let Some(active) =
-        crate::magnetic_field::active_from_node(node, env.viewport, effective_opacity)
-    else {
-        return;
-    };
-    let origin = [surface_origin[0] as f32, surface_origin[1] as f32];
-    let mut drawn = active.world_rect;
-    if let Some(c) = node.clip {
-        let Some(inter) = drawn.intersect(c) else {
-            return;
-        };
-        drawn = inter;
-    }
-    let Some(clamped) = clamp_rect_u32(
-        drawn.translate(-origin[0], -origin[1]),
-        surface.width(),
-        surface.height(),
-    ) else {
-        return;
-    };
-    let regions: Vec<[u32; 4]> = damage_rects
-        .iter()
-        .filter_map(|dmg| intersect_u32(clamped, *dmg))
-        .collect();
-    if regions.is_empty() {
-        return;
-    }
-
-    let filings_u = crate::magnetic_field::filings_uniform(env.viewport, false, &active);
-    let in_clip = |px: f32, py: f32| {
-        px >= filings_u.clip[0]
-            && py >= filings_u.clip[1]
-            && px < filings_u.clip[2]
-            && py < filings_u.clip[3]
-            && px >= filings_u.rect[0]
-            && py >= filings_u.rect[1]
-            && px < filings_u.rect[2]
-            && py < filings_u.rect[3]
-    };
-
-    for &[x0, y0, x1, y1] in &regions {
-        for y in y0..y1 {
-            let py = origin[1] + y as f32 + 0.5;
-            for x in x0..x1 {
-                let px = origin[0] + x as f32 + 0.5;
-                if !in_clip(px, py) {
-                    continue;
-                }
-                let rgba = crate::magnetic_field::shade_filings_pixel(&filings_u, px, py);
-                surface.blend_encoded_straight(x, y, rgba.map(f64::from));
-            }
-        }
-    }
-
-    let vertices = crate::magnetic_field::build_flux_ribbons(&active);
-    if vertices.is_empty() {
-        return;
-    }
-    let flux_u = crate::magnetic_field::flux_uniform(env.viewport, false, &active);
-    let edge_fn = |a: [f32; 2], b: [f32; 2], px: f32, py: f32| -> f32 {
-        (b[0] - a[0]) * (py - a[1]) - (b[1] - a[1]) * (px - a[0])
-    };
-    let top_left =
-        |a: [f32; 2], b: [f32; 2]| -> bool { b[1] < a[1] || (b[1] == a[1] && b[0] > a[0]) };
-
-    for tri in vertices.as_chunks::<3>().0 {
-        let v0 = tri[0];
-        let mut v1 = tri[1];
-        let mut v2 = tri[2];
-        let mut area = edge_fn(v0.pos, v1.pos, v2.pos[0], v2.pos[1]);
-        if area.abs() < 1e-6 {
-            continue;
-        }
-        if area < 0.0 {
-            std::mem::swap(&mut v1, &mut v2);
-            area = -area;
-        }
-        let inv_area = area.recip();
-        let min_x = v0.pos[0].min(v1.pos[0]).min(v2.pos[0]);
-        let max_x = v0.pos[0].max(v1.pos[0]).max(v2.pos[0]);
-        let min_y = v0.pos[1].min(v1.pos[1]).min(v2.pos[1]);
-        let max_y = v0.pos[1].max(v1.pos[1]).max(v2.pos[1]);
-        let tri_box = RectF::new(
-            min_x - origin[0],
-            min_y - origin[1],
-            (max_x - min_x).max(0.0),
-            (max_y - min_y).max(0.0),
-        );
-        let Some(tri_clamped) = clamp_rect_u32(tri_box, surface.width(), surface.height()) else {
-            continue;
-        };
-        let tl0 = top_left(v1.pos, v2.pos);
-        let tl1 = top_left(v2.pos, v0.pos);
-        let tl2 = top_left(v0.pos, v1.pos);
-        for &region in &regions {
-            let Some([x0, y0, x1, y1]) = intersect_u32(tri_clamped, region) else {
-                continue;
-            };
-            for y in y0..y1 {
-                let py = origin[1] + y as f32 + 0.5;
-                for x in x0..x1 {
-                    let px = origin[0] + x as f32 + 0.5;
-                    if !in_clip(px, py) {
-                        continue;
-                    }
-                    let e0 = edge_fn(v1.pos, v2.pos, px, py);
-                    let e1 = edge_fn(v2.pos, v0.pos, px, py);
-                    let e2 = edge_fn(v0.pos, v1.pos, px, py);
-                    if (e0 > 0.0 || (e0 == 0.0 && tl0))
-                        && (e1 > 0.0 || (e1 == 0.0 && tl1))
-                        && (e2 > 0.0 || (e2 == 0.0 && tl2))
-                    {
-                        let w0 = e0 * inv_area;
-                        let w1 = e1 * inv_area;
-                        let w2 = e2 * inv_area;
-                        let across = v0.uv[0] * w0 + v1.uv[0] * w1 + v2.uv[0] * w2;
-                        let energy = v0.uv[1] * w0 + v1.uv[1] * w1 + v2.uv[1] * w2;
-                        if let Some(rgba) =
-                            crate::magnetic_field::shade_flux_fragment(&flux_u, across, energy)
-                        {
-                            surface.blend_encoded_straight(x, y, rgba.map(f64::from));
-                        }
-                    }
-                }
-            }
-        }
-    }
 }
 
 /// Draws one PBR-lite mesh through [`pass3d::cpu::rasterize_mesh3d`].
@@ -1984,8 +1619,50 @@ fn straight_texels(ext: &ExternalSurfaceBuffer) -> Vec<u8> {
     }
 }
 
+/// Draws the window an effect or a bend wraps as it is, where the effect itself is not drawn.
+fn draw_plain_window_cpu(
+    node: &EvaluatedNode,
+    effective_opacity: f32,
+    damage_rects: &[[u32; 4]],
+    surface_origin: [i32; 2],
+    surface: &mut CpuSurface<'_>,
+    env: &DrawEnv<'_>,
+) {
+    let Some(NodeKind::ExternalSurface {
+        bounds,
+        surface_id,
+        source_rect,
+        ..
+    }) = crate::effects::plain_window_stand_in_for_node(node, &env.frame.frames)
+    else {
+        return;
+    };
+    let clip = crate::effects::morph_stand_in_clip(
+        node.clip,
+        bounds,
+        node.world_transform,
+        surface_id,
+        &env.frame.morph_reach,
+    );
+    if let Some(ext) = env.external_surfaces.get(&surface_id) {
+        draw_external_surface_cpu(
+            node.world_transform.transform_rect_aabb(bounds),
+            ext,
+            source_rect,
+            clip,
+            effective_opacity,
+            damage_rects,
+            surface_origin,
+            surface,
+        );
+    }
+}
+
 /// Runs one custom material pass on the CPU, advancing its ping-pong
 /// simulation, and shows its target over the node's bounds.
+///
+/// Returns false for a pass wrapping a window that ran out of the work one may take: nothing of
+/// it is shown, so that the caller draws the window plain rather than with holes in it.
 #[allow(clippy::too_many_arguments)]
 fn draw_custom_pass_cpu(
     plan: &pass3d::CustomPassPlan<'_>,
@@ -1995,51 +1672,74 @@ fn draw_custom_pass_cpu(
     surface_origin: [i32; 2],
     surface: &mut CpuSurface<'_>,
     env: &mut DrawEnv<'_>,
-) {
+) -> bool {
     let size = plan.target_size;
-    let bytes = size[0] as usize * size[1] as usize * 4;
-    // Owned copies of inputs that cannot be borrowed beside the target written.
-    let mut owned: [Option<(u32, u32, Vec<u8>)>; 2] = [None, None];
+    let format = plan.format;
+    let pixels = size[0] as usize * size[1] as usize;
+    // The inputs but for the simulation's own state, which is borrowed beside the target
+    // written: shared where they can be, and otherwise copied.
+    let mut owned: [Option<ResourceTexture>; 2] = [None, None];
     let mut own_prev = [false; 2];
     for (slot, input) in plan.inputs.iter().take(2).enumerate() {
+        let copied = |[width, height]: [u32; 2], format, rgba| ResourceTexture {
+            width,
+            height,
+            format,
+            rgba: Arc::new(rgba),
+            generation: 0,
+        };
         match *input {
             seeddesk_scene::MaterialInput::PingPong(id) if Some(id) == plan.ping_pong => {
                 own_prev[slot] = true;
             }
             seeddesk_scene::MaterialInput::PingPong(id) => {
-                if let Some(entry) = env.ping_pong.peek(id) {
-                    owned[slot] = Some((entry.size[0], entry.size[1], entry.read_prev().clone()));
-                }
+                owned[slot] = env
+                    .ping_pong
+                    .peek(id)
+                    .map(|entry| copied(entry.size, entry.format, entry.read_prev().clone()));
             }
             seeddesk_scene::MaterialInput::Backdrop => {
                 let snapshot = snapshot_surface(surface, surface_origin, env.viewport);
-                owned[slot] = Some((env.viewport[0], env.viewport[1], snapshot));
+                owned[slot] = Some(copied(env.viewport, PingPongFormat::Rgba8, snapshot));
             }
             seeddesk_scene::MaterialInput::Resource(id) => {
-                if let Some(t) = env.pass3d.resources.get(id) {
-                    owned[slot] = Some((t.width, t.height, t.rgba.as_ref().clone()));
-                }
+                owned[slot] = env.pass3d.resources.get(id).cloned();
             }
             seeddesk_scene::MaterialInput::Surface(id) => {
-                if let Some(ext) = env.external_surfaces.get(&id) {
-                    owned[slot] = Some((ext.width, ext.height, straight_texels(ext)));
-                }
+                owned[slot] = env.external_surfaces.get(&id).map(|ext| {
+                    let size = [ext.width, ext.height];
+                    copied(size, PingPongFormat::Rgba8, straight_texels(ext))
+                });
             }
         }
     }
     let kinds: Vec<f32> = plan.inputs.iter().map(|i| pass3d::input_kind(*i)).collect();
-    let hook = plan.shader.cpu_hook.clone();
+    let image = |slot: usize| owned[slot].as_ref().map(ResourceTexture::image);
+    let sizes = |images: &[Option<InputImage<'_>>; 2]| {
+        std::array::from_fn(|slot| {
+            images[slot].map(|i| [i.width as f32, i.height as f32, kinds[slot]])
+        })
+    };
+    let kernel = match (&plan.shader.cpu_hook, plan.shader.cpu_shader()) {
+        (Some(hook), _) => MaterialKernel::Hook(hook),
+        (None, Some(shader)) => MaterialKernel::Shader(shader),
+        (None, None) => MaterialKernel::Reference,
+    };
 
     let mut scratch = Vec::new();
-    let shown: &[u8] = if let Some(id) = plan.ping_pong {
-        if env.ping_pong.get_mut(id, size).is_none() {
+    let drawn: &[u8] = if let Some(id) = plan.ping_pong {
+        if env.ping_pong.get_mut(id, size, format).is_none() {
+            let empty = vec![0u8; pixels * format.bytes_per_pixel()];
             // Replaced or evicted CPU targets are plain buffers, freed on drop.
             drop(
                 env.ping_pong
-                    .insert(id, size, [vec![0u8; bytes], vec![0u8; bytes]]),
+                    .insert(id, size, format, [empty.clone(), empty]),
             );
         }
-        let entry = env.ping_pong.get_mut(id, size).expect("inserted above");
+        let entry = env
+            .ping_pong
+            .get_mut(id, size, format)
+            .expect("inserted above");
         if plan.advances(env.overrides, entry.iterations) {
             let iteration = entry.iterations;
             let (prev, next) = entry.pair_mut();
@@ -2049,27 +1749,21 @@ fn draw_custom_pass_cpu(
                     Some(InputImage {
                         width: size[0],
                         height: size[1],
+                        format,
                         rgba: prev,
                     })
                 } else {
-                    owned[slot].as_ref().map(|(w, h, rgba)| InputImage {
-                        width: *w,
-                        height: *h,
-                        rgba,
-                    })
+                    image(slot)
                 }
             });
-            let sizes = std::array::from_fn(|slot| {
-                images[slot].map(|i| [i.width as f32, i.height as f32, kinds[slot]])
-            });
             let uniforms = plan.uniforms(
-                env.frame.seconds,
+                &env.frame,
                 iteration,
                 effective_opacity,
                 &env.pass3d,
-                sizes,
+                sizes(&images),
             );
-            pass3d::cpu::run_material_pass_cpu(next, size, &uniforms, images, hook.as_ref());
+            run_material_pass_cpu(next, format, size, &uniforms, images, kernel);
             entry.swap();
         }
         env.ping_pong
@@ -2078,24 +1772,29 @@ fn draw_custom_pass_cpu(
             .read_prev()
             .as_slice()
     } else {
-        scratch.resize(bytes, 0);
-        let images: [Option<InputImage<'_>>; 2] = std::array::from_fn(|slot| {
-            owned[slot].as_ref().map(|(w, h, rgba)| InputImage {
-                width: *w,
-                height: *h,
-                rgba,
-            })
-        });
-        let sizes = std::array::from_fn(|slot| {
-            images[slot].map(|i| [i.width as f32, i.height as f32, kinds[slot]])
-        });
-        let uniforms = plan.uniforms(env.frame.seconds, 0, effective_opacity, &env.pass3d, sizes);
-        pass3d::cpu::run_material_pass_cpu(&mut scratch, size, &uniforms, images, hook.as_ref());
+        scratch.resize(pixels * format.bytes_per_pixel(), 0);
+        let images: [Option<InputImage<'_>>; 2] = std::array::from_fn(image);
+        let uniforms = plan.uniforms(
+            &env.frame,
+            0,
+            effective_opacity,
+            &env.pass3d,
+            sizes(&images),
+        );
+        let whole = run_material_pass_cpu(&mut scratch, format, size, &uniforms, images, kernel);
+        if !whole && crate::effects::surface_input(&plan.inputs).is_some() {
+            return false;
+        }
         &scratch
     };
+    // Float state is no picture: a pass showing it reads it, and the step itself shows nothing.
+    if format != PingPongFormat::Rgba8 {
+        return true;
+    }
     let Some(part) = plan.shown() else {
-        return;
+        return true;
     };
+    let shown = drawn;
     let sampling = if plan.one_to_one() {
         ImageSampling::ExactBox
     } else {
@@ -2116,15 +1815,14 @@ fn draw_custom_pass_cpu(
         surface_origin,
         surface,
     );
+    true
 }
 
 struct BuiltinPass<'a> {
     effect: crate::effects::BuiltinEffect,
-    still: bool,
-    ground: bool,
     bounds: RectF,
     uniforms: &'a [f32; 16],
-    surface: Option<SurfaceId>,
+    inputs: &'a [seeddesk_scene::MaterialInput],
     world_transform: Transform3D,
     clip: Option<RectF>,
     opacity: f32,
@@ -2203,134 +1901,27 @@ fn draw_builtin_pass_cpu(
     }
     let v = pass.uniforms;
     let opacity = pass.opacity.clamp(0.0, 1.0);
-    let seconds = env.frame.clock(pass.still);
     let in_clip = |x: u32, y: u32| {
         pass.clip
             .is_none_or(|c| c.contains(origin[0] + x as f32 + 0.5, origin[1] + y as f32 + 0.5))
     };
     match effect.family() {
-        EffectFamily::Screen => {
-            let rect = pass
-                .world_transform
-                .transform_rect_aabb(pass.bounds)
-                .translate(-origin[0], -origin[1]);
-            if rect.width <= 0.0 || rect.height <= 0.0 {
-                return;
-            }
-            let (w, h) = (surface.width(), surface.height());
-            let mut snapshot = Vec::with_capacity(w as usize * h as usize);
-            for y in 0..h {
-                for x in 0..w {
-                    snapshot.push(surface.read_encoded_straight(x, y).map(|c| c as f32));
-                }
-            }
-            let texels = effects::Texels {
-                width: w,
-                height: h,
-                texels: &snapshot,
-            };
-            let size = [rect.width, rect.height];
-            for [x0, y0, x1, y1] in regions {
-                for y in y0..y1 {
-                    for x in x0..x1 {
-                        if !in_clip(x, y) {
-                            continue;
-                        }
-                        let composed = snapshot[y as usize * w as usize + x as usize];
-                        let p = [x as f32 + 0.5, y as f32 + 0.5];
-                        let point = effects::screen::ScreenPoint {
-                            uv: [(p[0] - rect.x) / size[0], (p[1] - rect.y) / size[1]],
-                            size,
-                            time: seconds,
-                        };
-                        let shown = effects::screen::layer(effect, v, &point, composed, &|uv| {
-                            effects::screen::screen_at(&texels, rect, [0.0, 0.0], uv)
-                        })
-                        .map(|c| c.clamp(0.0, 1.0));
-                        let out: [f64; 4] = std::array::from_fn(|i| {
-                            f64::from(composed[i] * (1.0 - opacity) + shown[i] * opacity)
-                        });
-                        surface.write_encoded_straight(x, y, out);
-                    }
-                }
-            }
-        }
-        EffectFamily::Background => {
-            let rect = pass
-                .world_transform
-                .transform_rect_aabb(pass.bounds)
-                .translate(-origin[0], -origin[1]);
-            if rect.width <= 0.0 || rect.height <= 0.0 {
-                return;
-            }
-            let size = [rect.width, rect.height];
-            for [x0, y0, x1, y1] in regions {
-                for y in y0..y1 {
-                    for x in x0..x1 {
-                        if !in_clip(x, y) {
-                            continue;
-                        }
-                        let p = [x as f32 + 0.5, y as f32 + 0.5];
-                        let uv = [(p[0] - rect.x) / size[0], (p[1] - rect.y) / size[1]];
-                        let c =
-                            effects::background::draw(effect, v, uv, size, seconds, !pass.ground);
-                        surface.blend_encoded_premul(
-                            x,
-                            y,
-                            [c[0] * opacity, c[1] * opacity, c[2] * opacity, opacity],
-                        );
-                    }
-                }
-            }
-        }
-        EffectFamily::Window => {
-            let frame = effects::window::frame_of(effect, pass.bounds, v);
-            let rect = pass
-                .world_transform
-                .transform_rect_aabb(frame)
-                .translate(-origin[0], -origin[1]);
-            if rect.width <= 0.0 || rect.height <= 0.0 {
-                return;
-            }
-            let (tw, th, texels) =
-                texels_of(pass.surface.and_then(|id| env.external_surfaces.get(&id)));
-            let source = effects::Texels {
-                width: tw,
-                height: th,
-                texels: &texels,
-            };
-            let moment = effects::window::WindowMoment {
-                size: [frame.width, frame.height],
-                progress: env.frame.progress_of(pass.surface),
-                seconds,
-            };
-            for [x0, y0, x1, y1] in regions {
-                for y in y0..y1 {
-                    for x in x0..x1 {
-                        if !in_clip(x, y) {
-                            continue;
-                        }
-                        let p = [x as f32 + 0.5, y as f32 + 0.5];
-                        let point = [(p[0] - rect.x) / rect.width, (p[1] - rect.y) / rect.height];
-                        let shown = effects::window::shade_pixel(
-                            effect,
-                            v,
-                            point,
-                            moment,
-                            gate == Gate::Plain,
-                            &source,
-                        );
-                        surface.blend_encoded_premul(x, y, shown.map(|c| c * opacity));
-                    }
-                }
-            }
-        }
         EffectFamily::Particles => {
             let rect = pass
                 .world_transform
                 .transform_rect_aabb(pass.bounds)
                 .translate(-origin[0], -origin[1]);
             let centre = [rect.x + v[0], rect.y + v[1]];
+            let sprite_tex = effects::resource_input(pass.inputs)
+                .and_then(|id| env.pass3d.resources.get(id))
+                .filter(|tex| {
+                    tex.format == PingPongFormat::Rgba8 && tex.width >= 4 && tex.height >= 4
+                })
+                .map(|tex| effects::Rgba8Texels {
+                    width: tex.width,
+                    height: tex.height,
+                    rgba: &tex.rgba,
+                });
             for [x0, y0, x1, y1] in regions {
                 for y in y0..y1 {
                     for x in x0..x1 {
@@ -2338,7 +1929,8 @@ fn draw_builtin_pass_cpu(
                             continue;
                         }
                         let p = [x as f32 + 0.5, y as f32 + 0.5];
-                        let shown = effects::particles::shade_pixel(v, centre, p);
+                        let shown =
+                            effects::particles::shade_pixel_with_sprite(v, centre, p, sprite_tex);
                         surface.blend_encoded_premul(x, y, shown.map(|c| c * opacity));
                     }
                 }
@@ -2407,6 +1999,290 @@ fn draw_deform_cpu(
             continue;
         };
         deform::rasterize(&points, indices, area, |x, y, uv, shade| {
+            if !clip
+                .is_none_or(|c| c.contains(origin[0] + x as f32 + 0.5, origin[1] + y as f32 + 0.5))
+            {
+                return;
+            }
+            let shown = deform::shade_pixel(&source, uv, shade);
+            surface.blend_encoded_premul(x, y, shown.map(|c| c * opacity));
+        });
+    }
+}
+
+/// Crops a straight-encoded RGBA8 region of the CPU backdrop surface matching `PRESENT_WGSL`'s
+/// `straight_encoded_input_region` addressing (`floor((t + 0.5) * inv_scale + src_origin)`).
+fn snapshot_surface_region(
+    surface: &CpuSurface<'_>,
+    surface_origin: [i32; 2],
+    viewport: [u32; 2],
+    src_origin: [f32; 2],
+    dst_size: [u32; 2],
+    inv_scale: [f32; 2],
+) -> Vec<u8> {
+    let [vw, vh] = viewport;
+    let [dw, dh] = dst_size;
+    let max_vx = vw.saturating_sub(1) as i32;
+    let max_vy = vh.saturating_sub(1) as i32;
+    let mut out = vec![0u8; dw as usize * dh as usize * 4];
+    for ty in 0..dh {
+        let vy =
+            (((ty as f32 + 0.5) * inv_scale[1] + src_origin[1]).floor() as i32).clamp(0, max_vy);
+        let sy = vy - surface_origin[1];
+        if sy < 0 || sy as u32 >= surface.height() {
+            continue;
+        }
+        let row = ty as usize * dw as usize * 4;
+        for tx in 0..dw {
+            let vx = (((tx as f32 + 0.5) * inv_scale[0] + src_origin[0]).floor() as i32)
+                .clamp(0, max_vx);
+            let sx = vx - surface_origin[0];
+            if sx < 0 || sx as u32 >= surface.width() {
+                continue;
+            }
+            let c = surface.read_encoded_straight(sx as u32, sy as u32);
+            let at = row + tx as usize * 4;
+            out[at..at + 4].copy_from_slice(&f64_to_rgba8(c));
+        }
+    }
+    out
+}
+
+/// Evaluates a combined `WindowEffect` into a bounded offscreen RGBA8 image and warps that image
+/// through its paired `Deform` lattice mesh on Tier 0 CPU. If the material pass is unavailable or
+/// exceeds the CPU work cap, degrades cleanly to `Deform` alone (or plain window) so a live window
+/// never vanishes or shows half-rendered holes.
+#[allow(clippy::too_many_arguments)]
+fn draw_combined_deform_effect_cpu(
+    node: &EvaluatedNode,
+    effective_opacity: f32,
+    damage_rects: &[[u32; 4]],
+    surface_origin: [i32; 2],
+    surface: &mut CpuSurface<'_>,
+    env: &mut DrawEnv<'_>,
+) {
+    use crate::effects::{self, deform, BuiltinEffect, Gate};
+
+    let Some(effect) = node.surface_effect.as_deref() else {
+        return;
+    };
+    let deform_allowed = effects::gate(BuiltinEffect::Deform, env.overrides) == Gate::Run;
+    let plan =
+        pass3d::plan_combined_deform_effect(node, env.pass3d.registry, env.budget, env.overrides);
+
+    let fallback_deform_or_plain = |surface: &mut CpuSurface<'_>, env: &mut DrawEnv<'_>| {
+        if deform_allowed {
+            if let Some(NodeKind::Mesh3D {
+                vertices,
+                indices,
+                material,
+                ..
+            }) = deform::deform_only_stand_in(&node.kind, effect)
+            {
+                let clip = deform::surface_of(&material).map_or(node.clip, |surface_id| {
+                    effects::morph_stand_in_clip(
+                        node.clip,
+                        effect.window_bounds,
+                        node.world_transform,
+                        surface_id,
+                        &env.frame.morph_reach,
+                    )
+                });
+                draw_deform_cpu(
+                    &vertices,
+                    &indices,
+                    &material,
+                    node.world_transform,
+                    clip,
+                    effective_opacity,
+                    damage_rects,
+                    surface_origin,
+                    surface,
+                    env,
+                );
+                return;
+            }
+        }
+        draw_plain_window_cpu(
+            node,
+            effective_opacity,
+            damage_rects,
+            surface_origin,
+            surface,
+            env,
+        );
+    };
+
+    if !deform_allowed {
+        if let Some((pass_kind, new_world, sid, local_frame)) =
+            effects::window_effect_only_stand_in(&node.kind, effect, node.world_transform)
+        {
+            if plan.is_some() {
+                let mut stand_in_node = node.clone();
+                stand_in_node.kind = pass_kind;
+                stand_in_node.world_transform = new_world;
+                stand_in_node.surface_effect = None;
+                let prev_frame = env.frame.frames.insert(sid.0, local_frame);
+                let drawn = pass3d::plan_custom_pass(
+                    &stand_in_node,
+                    env.pass3d.registry,
+                    env.budget,
+                    env.viewport,
+                )
+                .is_some_and(|pass_plan| {
+                    draw_custom_pass_cpu(
+                        &pass_plan,
+                        node.clip,
+                        effective_opacity,
+                        damage_rects,
+                        surface_origin,
+                        surface,
+                        env,
+                    )
+                });
+                match prev_frame {
+                    Some(old) => {
+                        env.frame.frames.insert(sid.0, old);
+                    }
+                    None => {
+                        env.frame.frames.remove(&sid.0);
+                    }
+                }
+                if drawn {
+                    return;
+                }
+            }
+        }
+        draw_plain_window_cpu(
+            node,
+            effective_opacity,
+            damage_rects,
+            surface_origin,
+            surface,
+            env,
+        );
+        return;
+    }
+
+    let Some(plan) = plan else {
+        fallback_deform_or_plain(surface, env);
+        return;
+    };
+    let NodeKind::Mesh3D {
+        vertices, indices, ..
+    } = &node.kind
+    else {
+        return;
+    };
+
+    let mut owned: [Option<ResourceTexture>; 2] = [None, None];
+    for (slot, input) in plan.inputs.iter().take(2).enumerate() {
+        let copied = |[width, height]: [u32; 2], rgba| ResourceTexture {
+            width,
+            height,
+            format: PingPongFormat::Rgba8,
+            rgba: Arc::new(rgba),
+            generation: 0,
+        };
+        match *input {
+            seeddesk_scene::MaterialInput::Surface(id) => {
+                owned[slot] = env
+                    .external_surfaces
+                    .get(&id)
+                    .map(|ext| copied([ext.width, ext.height], straight_texels(ext)));
+            }
+            seeddesk_scene::MaterialInput::Backdrop => {
+                let crop = snapshot_surface_region(
+                    surface,
+                    surface_origin,
+                    env.viewport,
+                    plan.target_origin,
+                    plan.target_size,
+                    plan.backdrop_inv_scale(),
+                );
+                owned[slot] = Some(copied(plan.target_size, crop));
+            }
+            _ => {}
+        }
+    }
+    let kinds: Vec<f32> = plan.inputs.iter().map(|i| pass3d::input_kind(*i)).collect();
+    let images: [Option<InputImage<'_>>; 2] =
+        std::array::from_fn(|slot| owned[slot].as_ref().map(ResourceTexture::image));
+    let sizes: [Option<[f32; 3]>; 2] = std::array::from_fn(|slot| {
+        images[slot].map(|i| [i.width as f32, i.height as f32, kinds[slot]])
+    });
+    let kernel = match (&plan.shader.cpu_hook, plan.shader.cpu_shader()) {
+        (Some(hook), _) => MaterialKernel::Hook(hook),
+        (None, Some(shader)) => MaterialKernel::Shader(shader),
+        (None, None) => MaterialKernel::Reference,
+    };
+    let [pw, ph] = plan.target_size;
+    let mut scratch = vec![0u8; pw as usize * ph as usize * 4];
+    let uniforms = plan.uniforms(&env.frame, &env.pass3d, sizes);
+    let whole = run_material_pass_cpu(
+        &mut scratch,
+        PingPongFormat::Rgba8,
+        plan.target_size,
+        &uniforms,
+        images,
+        kernel,
+    );
+    if !whole {
+        fallback_deform_or_plain(surface, env);
+        return;
+    }
+
+    let texels: Vec<[f32; 4]> = scratch
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|px| px.map(|ch| f32::from(ch) / 255.0))
+        .collect();
+    let source = effects::Texels {
+        width: pw,
+        height: ph,
+        texels: &texels,
+    };
+    let origin = [surface_origin[0] as f32, surface_origin[1] as f32];
+    let points: Vec<deform::MeshPoint> = vertices
+        .iter()
+        .map(|vertex| {
+            let [x, y, _] = node
+                .world_transform
+                .transform_point(vertex.pos[0], vertex.pos[1], 0.0);
+            deform::MeshPoint {
+                at: [x - origin[0], y - origin[1]],
+                uv: [
+                    plan.uv_offset[0] + vertex.uv[0] * plan.uv_scale[0],
+                    plan.uv_offset[1] + vertex.uv[1] * plan.uv_scale[1],
+                ],
+                shade: vertex.pos[2],
+            }
+        })
+        .collect();
+    let mut region = [0, 0, surface.width(), surface.height()];
+    if let Some(c) = node.clip {
+        let Some(clipped) = clamp_rect_u32(
+            c.translate(-origin[0], -origin[1]),
+            surface.width(),
+            surface.height(),
+        ) else {
+            return;
+        };
+        region = clipped;
+    }
+    let opacity = effective_opacity.clamp(0.0, 1.0);
+    for dmg in damage_rects {
+        let Some(area) = intersect_u32(region, *dmg) else {
+            continue;
+        };
+        deform::rasterize(&points, indices, area, |x, y, uv, shade| {
+            if !node
+                .clip
+                .is_none_or(|c| c.contains(origin[0] + x as f32 + 0.5, origin[1] + y as f32 + 0.5))
+            {
+                return;
+            }
             let shown = deform::shade_pixel(&source, uv, shade);
             surface.blend_encoded_premul(x, y, shown.map(|c| c * opacity));
         });
@@ -2460,6 +2336,9 @@ fn draw_sdf_box_cpu(
     };
 
     let is_identity_or_translate = is_pure_translation(world_transform);
+    // Edges are smoothed over one output pixel, however the box is scaled,
+    // as the GPU tiers smooth them.
+    let pixels_per_unit = f64::from(crate::gpu_common::planar_scale(world_transform));
     let tx = f64::from(world_transform.to_cols_array()[12]);
     let ty = f64::from(world_transform.to_cols_array()[13]);
     let border_w = f64::from(border_width.max(0.0));
@@ -2492,9 +2371,9 @@ fn draw_sdf_box_cpu(
                 };
 
                 let distance = sdf_box_distance_f64(bounds, corners, local_pt);
-                let body = shape_coverage(distance);
+                let body = shape_coverage(distance * pixels_per_unit);
                 let inner = if border_w > 0.0 {
-                    shape_coverage(distance + border_w)
+                    shape_coverage((distance + border_w) * pixels_per_unit)
                 } else {
                     body
                 };
@@ -3332,9 +3211,242 @@ fn clamp_rect_u32(rect: RectF, width: u32, height: u32) -> Option<[u32; 4]> {
     }
 }
 
+/// Caps device-pixel damage rects before collapsing to a bounding box to bound O(N^2) coalescing.
+const MAX_PIXEL_DAMAGE_RECTS: usize = 64;
+
+/// Caps device-pixel backdrop/ping-pong fixpoint rounds before falling back to full-viewport damage.
+const MAX_PIXEL_BACKDROP_ROUNDS: usize = 16;
+
+/// Converts device-pixel `[x0, y0, x1, y1]` rects back into `RectF` values.
+pub(crate) fn pixel_rects_to_rectf(rects: &[[u32; 4]]) -> Vec<RectF> {
+    rects
+        .iter()
+        .map(|&[x0, y0, x1, y1]| {
+            RectF::new(x0 as f32, y0 as f32, (x1 - x0) as f32, (y1 - y0) as f32)
+        })
+        .collect()
+}
+
+/// Rounds float damage rects outward to whole device pixels, coalesces overlapping pixel rects,
+/// and propagates invalidation to backdrop and ping-pong readers in device-pixel space until a
+/// joint fixpoint.
+///
+/// Outward pixel rounding (including at fractional HiDPI scales such as 125% or 150%) can cause
+/// damage rects that were disjoint in floating-point space to share a device pixel and merge into
+/// a larger box, or share a boundary pixel with a backdrop reader. Iterating coalescing and
+/// reader invalidation in device pixels guarantees no final damage rect partially overlaps a
+/// backdrop reader without covering its full visual and backdrop rects.
+///
+/// Returns `(pixel_rects, expanded_by_readers)`, where `expanded_by_readers` is `true` only when
+/// at least one backdrop or ping-pong reader rect had to be added beyond the incoming damage.
+pub(crate) fn resolve_pixel_damage_rects(
+    raw_damage: &[RectF],
+    evaluated: &EvaluatedScene,
+    viewport: [u32; 2],
+    blur_downsample: u32,
+) -> (Vec<[u32; 4]>, bool) {
+    let [width, height] = viewport;
+    let full = [0, 0, width, height];
+    if width == 0 || height == 0 || raw_damage.is_empty() {
+        return (vec![full], false);
+    }
+    let mut rects: Vec<[u32; 4]> = raw_damage
+        .iter()
+        .filter_map(|r| clamp_rect_u32(*r, width, height))
+        .collect();
+    if rects.is_empty() {
+        return (vec![full], false);
+    }
+    // Rounding outward can make rectangles that were apart overlap;
+    // every pixel is drawn, blended and colour-transformed once.
+    rects = coalesce_pixel_rects(rects);
+    if rects.len() == 1 && rects[0] == full {
+        return (rects, false);
+    }
+
+    let viewport_rect = RectF::new(0.0, 0.0, width as f32, height as f32);
+    let ds = blur_downsample.max(1);
+
+    struct PixelReader<'a> {
+        node: &'a EvaluatedNode,
+        visual_rect: [u32; 4],
+        backdrop_rect: Option<[u32; 4]>,
+        reads_backdrop: bool,
+    }
+
+    let readers: Vec<PixelReader<'_>> = evaluated
+        .nodes
+        .iter()
+        .filter_map(|node| {
+            let reads_backdrop = node.kind.reads_backdrop()
+                || node
+                    .surface_effect
+                    .as_ref()
+                    .is_some_and(|effect| effect.reads_backdrop);
+            let reads_pp = matches!(
+                &node.kind,
+                NodeKind::MaterialPass { inputs, .. }
+                    if inputs
+                        .iter()
+                        .any(|i| matches!(i, seeddesk_scene::MaterialInput::PingPong(_)))
+            );
+            if !reads_backdrop && !reads_pp {
+                return None;
+            }
+            let visual_f = seeddesk_scene::visual_bounds(node, viewport_rect)?;
+            let visual_rect = clamp_rect_u32(visual_f, width, height)?;
+            let backdrop_rect = if let Some(effect) = node
+                .surface_effect
+                .as_deref()
+                .filter(|effect| effect.reads_backdrop)
+            {
+                let world_pass = node
+                    .world_transform
+                    .transform_rect_aabb(effect.pass_bounds());
+                let ox = (world_pass.x - 0.5).ceil();
+                let oy = (world_pass.y - 0.5).ceil();
+                let end_x = (world_pass.right() - 0.5).ceil().max(ox + 1.0);
+                let end_y = (world_pass.bottom() - 0.5).ceil().max(oy + 1.0);
+                let sampled = world_pass.union(RectF::new(ox, oy, end_x - ox, end_y - oy));
+                clamp_rect_u32(sampled, width, height)
+            } else if let NodeKind::BackdropBlur {
+                bounds,
+                blur_radius,
+                ..
+            } = &node.kind
+            {
+                // Downsampling, 1D bilinear blur taps, and bilinear upsampling reach up to
+                // `blur_radius + 3 * ds` source pixels when `ds > 1` (including at radius 0).
+                let extra = if ds > 1 {
+                    ds.saturating_mul(3) as f32
+                } else {
+                    0.0
+                };
+                let pad = blur_radius.max(0.0).ceil() + extra;
+                if pad > 0.0 {
+                    let world_written = node.world_transform.transform_rect_aabb(*bounds);
+                    let clipped_written = match node.clip {
+                        Some(clip) => world_written.intersect(clip),
+                        None => Some(world_written),
+                    };
+                    clipped_written.and_then(|rect| clamp_rect_u32(rect.expand(pad), width, height))
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            Some(PixelReader {
+                node,
+                visual_rect,
+                backdrop_rect,
+                reads_backdrop,
+            })
+        })
+        .collect();
+
+    if readers.is_empty() {
+        return (rects, false);
+    }
+
+    let overlaps_any = |rects: &[[u32; 4]], target: [u32; 4]| {
+        rects.iter().any(|&r| intersect_u32(r, target).is_some())
+    };
+    let contains_rect = |rects: &[[u32; 4]], target: [u32; 4]| {
+        rects.iter().any(|&r| {
+            r[0] <= target[0] && r[1] <= target[1] && r[2] >= target[2] && r[3] >= target[3]
+        })
+    };
+    let push_bounded = |rects: &mut Vec<[u32; 4]>, rect: [u32; 4]| {
+        if rects.len() < MAX_PIXEL_DAMAGE_RECTS {
+            rects.push(rect);
+            return;
+        }
+        let bounding = rects.drain(..).fold(rect, |a, b| {
+            [
+                a[0].min(b[0]),
+                a[1].min(b[1]),
+                a[2].max(b[2]),
+                a[3].max(b[3]),
+            ]
+        });
+        rects.push(bounding);
+    };
+
+    let mut invalidated = vec![false; readers.len()];
+    let mut damaged_ping_pongs = BTreeSet::<u64>::new();
+    let mut expanded_by_readers = false;
+    let mut rounds = 0usize;
+    loop {
+        let mut changed = false;
+        for (index, reader) in readers.iter().enumerate() {
+            if invalidated[index] {
+                continue;
+            }
+            let reads_damaged_backdrop = reader.reads_backdrop
+                && (overlaps_any(&rects, reader.visual_rect)
+                    || reader
+                        .backdrop_rect
+                        .is_some_and(|pass_rect| overlaps_any(&rects, pass_rect)));
+            let reads_damaged_ping_pong = match &reader.node.kind {
+                NodeKind::MaterialPass { inputs, .. } => inputs.iter().any(|i| {
+                    matches!(
+                        i,
+                        seeddesk_scene::MaterialInput::PingPong(pid)
+                            if damaged_ping_pongs.contains(pid)
+                    )
+                }),
+                _ => false,
+            };
+            if reads_damaged_backdrop || reads_damaged_ping_pong {
+                invalidated[index] = true;
+                let visual_covered = contains_rect(&rects, reader.visual_rect);
+                let backdrop_covered = reader
+                    .backdrop_rect
+                    .is_none_or(|pass_rect| contains_rect(&rects, pass_rect));
+                if !visual_covered {
+                    push_bounded(&mut rects, reader.visual_rect);
+                    expanded_by_readers = true;
+                    changed = true;
+                }
+                if let Some(pass_rect) = reader.backdrop_rect {
+                    if !backdrop_covered {
+                        push_bounded(&mut rects, pass_rect);
+                        expanded_by_readers = true;
+                        changed = true;
+                    }
+                }
+                if let NodeKind::MaterialPass {
+                    ping_pong_id: Some(pid),
+                    ..
+                } = reader.node.kind
+                {
+                    if damaged_ping_pongs.insert(pid) {
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+        rounds += 1;
+        if rounds == MAX_PIXEL_BACKDROP_ROUNDS {
+            return (vec![full], true);
+        }
+        rects = coalesce_pixel_rects(rects);
+        if rects.len() == 1 && rects[0] == full {
+            return (rects, expanded_by_readers);
+        }
+    }
+
+    (rects, expanded_by_readers)
+}
+
 /// Merges whole-pixel rectangles until no two share a pixel, so a frame
 /// drawn rectangle by rectangle touches each pixel once.
 fn coalesce_pixel_rects(mut rects: Vec<[u32; 4]>) -> Vec<[u32; 4]> {
+    rects.sort_by_key(|r| (r[1], r[0], r[2], r[3]));
     loop {
         let mut merged = false;
         let mut i = 0;
@@ -3353,6 +3465,7 @@ fn coalesce_pixel_rects(mut rects: Vec<[u32; 4]>) -> Vec<[u32; 4]> {
             i += 1;
         }
         if !merged {
+            rects.sort_by_key(|r| (r[1], r[0], r[2], r[3]));
             return rects;
         }
     }
@@ -3377,6 +3490,7 @@ mod tests {
         SceneNode, SceneTree, TileCacheHint, Transform3D,
     };
 
+    use super::resolve_pixel_damage_rects;
     use crate::color::{OutputColorTransform, TransferLut};
     use crate::engine::{SceneRenderer, SceneRendererConfig};
     use crate::RenderTier;
@@ -3515,5 +3629,98 @@ mod tests {
         renderer.set_render_target_key(4);
         renderer.render_scene(&tree, &ctx, [32, 8]).unwrap();
         assert_eq!(renderer.tile_cache().stats().hits, hits + 1);
+    }
+
+    #[test]
+    fn resolve_pixel_damage_expands_fractional_and_hidpi_coalesced_backdrop_readers() {
+        let ctx = FrameEvalContext::default();
+
+        // 1. 100% scale fractional counterexample + secondary cascade:
+        // (0,0)-(20,10.375) and (10,10.625)-(60,60) round to [0,0,20,11] and [10,10,60,60],
+        // coalescing into [0,0,60,60], which hits R1 (50,0)-(120,4) -> [0,0,120,60], which then
+        // hits R2 (110,50)-(160,80) -> [0,0,160,80], leaving untouched R3 (200,0)-(220,4) clean.
+        let mut tree = SceneTree::new(SceneId(40));
+        let blur = |id: u64, bounds: RectF| {
+            SceneNode::new(
+                NodeId(id),
+                NodeKind::BackdropBlur {
+                    bounds,
+                    corners: [CornerSpec::Square; 4],
+                    blur_radius: 0.0,
+                    tint: ColorRgba([0.0, 0.0, 0.0, 0.2]),
+                },
+            )
+        };
+        tree.upsert_node(blur(10, RectF::new(50.0, 0.0, 70.0, 4.0)))
+            .unwrap();
+        tree.upsert_node(blur(11, RectF::new(110.0, 50.0, 50.0, 30.0)))
+            .unwrap();
+        tree.upsert_node(blur(12, RectF::new(200.0, 0.0, 20.0, 4.0)))
+            .unwrap();
+        tree.upsert_node(SceneNode::new(
+            NodeId(1),
+            NodeKind::Group {
+                transform: Transform3D::IDENTITY,
+                clip: None,
+                opacity: 1.0,
+                tile_cache: TileCacheHint::Dynamic,
+                children: vec![NodeId(10), NodeId(11), NodeId(12)],
+            },
+        ))
+        .unwrap();
+        tree.set_root(Some(NodeId(1))).unwrap();
+        let evaluated = tree.evaluate(&ctx);
+
+        let raw = [
+            RectF::new(0.0, 0.0, 20.0, 10.375),
+            RectF::new(10.0, 10.625, 50.0, 49.375),
+        ];
+        let (rects, expanded) = resolve_pixel_damage_rects(&raw, &evaluated, [240, 100], 1);
+        assert!(expanded);
+        assert_eq!(rects, vec![[0, 0, 160, 80]]);
+
+        // 2. 125% HiDPI pure-integer-logical boundary sharing pixel column 51:
+        // logical (0,0)-(41,8) -> world (0,0)-(51.25,10) -> [0,0,52,10]
+        // logical reader (41,0)-(96,4) -> world (51.25,0)-(120,5) -> [51,0,120,5]
+        let mut hidpi_tree = SceneTree::new(SceneId(41));
+        hidpi_tree
+            .upsert_node(blur(10, RectF::new(41.0, 0.0, 55.0, 4.0)))
+            .unwrap();
+        hidpi_tree
+            .upsert_node(SceneNode::new(
+                NodeId(1),
+                NodeKind::Group {
+                    transform: Transform3D::scale(1.25, 1.25, 1.0),
+                    clip: None,
+                    opacity: 1.0,
+                    tile_cache: TileCacheHint::Dynamic,
+                    children: vec![NodeId(10)],
+                },
+            ))
+            .unwrap();
+        hidpi_tree.set_root(Some(NodeId(1))).unwrap();
+        let hidpi_eval = hidpi_tree.evaluate(&ctx);
+        let (hidpi_rects, hidpi_expanded) = resolve_pixel_damage_rects(
+            &[RectF::new(0.0, 0.0, 51.25, 10.0)],
+            &hidpi_eval,
+            [160, 80],
+            1,
+        );
+        assert!(hidpi_expanded);
+        assert_eq!(hidpi_rects, vec![[0, 0, 120, 10]]);
+
+        // 3. No backdrop readers: pixel coalescing still runs without setting expanded_by_readers.
+        let plain_eval = split_boxes([[0.2, 0.4, 0.9, 0.6], [0.9, 0.3, 0.1, 0.6]]).evaluate(&ctx);
+        let (plain_rects, plain_expanded) = resolve_pixel_damage_rects(
+            &[
+                RectF::new(0.0, 0.0, 10.3, 8.0),
+                RectF::new(10.6, 0.0, 9.4, 8.0),
+            ],
+            &plain_eval,
+            [24, 8],
+            1,
+        );
+        assert!(!plain_expanded);
+        assert_eq!(plain_rects, vec![[0, 0, 20, 8]]);
     }
 }

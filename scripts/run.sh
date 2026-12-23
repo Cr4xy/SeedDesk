@@ -145,13 +145,21 @@ echo "Checking that this machine has the packages and toolchain this launch need
 as_user /usr/bin/python3 -I -B ./scripts/host_requirements.py --root "$ROOT" check --tier "$REQUIREMENTS_TIER" --defer-release-notice --no-toolchain
 
 echo "Checking the Rust toolchain and that this is the primary canonical checkout."
-# An update can move rust-toolchain.toml's pin. Installing that exact release
-# into this account is what the repair would say, so do it rather than stop.
+# An update can move rust-toolchain.toml's pin (release or targets). Installing
+# the pinned toolchain into this account is what the repair would say, so do it rather than stop.
 if ! as_user ./scripts/cargo.sh version >/dev/null 2>&1; then
-    echo "Installing the Rust release this checkout's rust-toolchain.toml pins, for $RUN_USER."
+    echo "Installing the Rust toolchain this checkout's rust-toolchain.toml pins, for $RUN_USER."
     as_user ./scripts/cargo.sh install-toolchain
 fi
 as_user ./scripts/cargo.sh version >/dev/null
+# The same release, components and targets on every enabled gate runner server,
+# whose jobs cannot install them. Servers already verified for this exact pin
+# are not asked again, and no server problem stops a launch.
+if [ -z "${SEEDDESK_MERGE_TOOLCHAIN_ROOT:-}${SEEDDESK_JOB_ID:-}" ]; then
+    as_user /usr/bin/python3 -I -B ./scripts/rust_toolchain_hosts.py \
+        --root "$ROOT" --pinned --cached --best-effort-servers ||
+        echo "The gate runner servers' Rust toolchain could not be checked; the next launch tries again." >&2
+fi
 
 RUN_GIT_DIRECTORY=$(as_user git rev-parse --absolute-git-dir)
 RUN_GIT_COMMON_DIRECTORY=$(as_user git rev-parse --path-format=absolute --git-common-dir)

@@ -11,7 +11,7 @@ use seeddesk_scene::{ResourceId, ShaderId};
 use super::loader::PreparedThemeBundle;
 use super::WasmTrustContext;
 use crate::engine::SceneRenderer;
-use crate::pass3d::{RegisteredMaterialShader, ResourceTexture};
+use crate::pass3d::{PingPongFormat, RegisteredMaterialShader, ResourceTexture};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ThemeSwitchReceipt {
@@ -83,7 +83,7 @@ impl AtomicThemeSwitcher {
     pub fn has_active_module(&self) -> bool {
         self.active
             .as_ref()
-            .is_some_and(|active| active.bundle.module.is_some())
+            .is_some_and(|active| active.bundle.has_module())
     }
 
     pub fn last_receipt(&self) -> Option<&ThemeSwitchReceipt> {
@@ -118,6 +118,11 @@ impl AtomicThemeSwitcher {
 
         let shader_ids: Vec<ShaderId> = shaders.iter().map(|(id, _)| *id).collect();
         let resource_ids: Vec<ResourceId> = textures.iter().map(|(id, _)| *id).collect();
+        switch_simulations(
+            renderer,
+            self.active.as_ref().map(|old| &old.bundle),
+            Some(&bundle),
+        );
         if let Some(old) = self.active.take() {
             let kept_shaders: BTreeSet<ShaderId> = shader_ids.iter().copied().collect();
             let kept_textures: BTreeSet<ResourceId> = resource_ids.iter().copied().collect();
@@ -140,7 +145,7 @@ impl AtomicThemeSwitcher {
             vblank_seq,
             materials_installed: shader_ids.len(),
             assets_installed: resource_ids.len(),
-            has_sandbox: bundle.module.is_some(),
+            has_sandbox: bundle.has_module(),
         };
         self.active = Some(ActiveThemeBundle {
             bundle,
@@ -155,8 +160,11 @@ impl AtomicThemeSwitcher {
     pub fn demote_active(&mut self, trust: WasmTrustContext) -> bool {
         self.active.as_mut().is_some_and(|active| {
             let bundle = &mut active.bundle;
-            let module = bundle.module.take();
-            std::mem::replace(&mut bundle.trust, trust) != trust || module.is_some()
+            let legacy = bundle.module.take();
+            let world = bundle.world_module.take();
+            std::mem::replace(&mut bundle.trust, trust) != trust
+                || legacy.is_some()
+                || world.is_some()
         })
     }
 
@@ -166,6 +174,7 @@ impl AtomicThemeSwitcher {
         let Some(old) = self.active.take() else {
             return;
         };
+        switch_simulations(renderer, Some(&old.bundle), None);
         for id in old.shader_ids {
             renderer.unregister_material_shader(id);
         }
@@ -191,6 +200,26 @@ fn install(
         renderer
             .register_verified_material_shader(material.shader_id, &material.verified)
             .with_context(|| format!("the material {:?} was refused", material.id))?;
+        renderer.set_material_window_effect_role(
+            material.shader_id,
+            material.role == super::BundleMaterialRole::WindowEffect,
+        );
+        let is_living_bg = material.role == super::BundleMaterialRole::LivingBackground;
+        let is_screen_post = material.role == super::BundleMaterialRole::ScreenPost;
+        let clock_allowed = material.uses_clock
+            || (is_living_bg && material.uses_rain)
+            || material.role == super::BundleMaterialRole::PingPongSim;
+        renderer.set_material_living_background_role(
+            material.shader_id,
+            is_living_bg,
+            is_living_bg && !material.uses_clock && material.uses_rain,
+        );
+        renderer.set_material_screen_post_role(material.shader_id, is_screen_post);
+        renderer.set_material_clock_allowed(material.shader_id, clock_allowed);
+        renderer.set_material_kept_under_reduce_motion(
+            material.shader_id,
+            material.kept_under_reduce_motion,
+        );
         shaders.push((material.shader_id, before));
     }
     for asset in &mut bundle.assets {
@@ -217,6 +246,38 @@ fn install(
     Ok(())
 }
 
+/// The simulations `bundle` declares, each with how it holds its state and its targets' scale.
+fn simulations(
+    bundle: &PreparedThemeBundle,
+) -> impl Iterator<Item = (u64, PingPongFormat, f32)> + '_ {
+    bundle.materials.iter().filter_map(|material| {
+        let id = material
+            .ping_pong_id
+            .filter(|_| material.role == super::BundleMaterialRole::PingPongSim)?;
+        Some((id, material.ping_pong_format, material.ping_pong_scale))
+    })
+}
+
+/// Starts every simulation of the theme going and of the theme coming over from nothing, so no
+/// state of one is ever shown in the other: the old theme's simulations go back to full-size
+/// 8-bit targets and the new theme's take the format and scale it declares.
+fn switch_simulations(
+    renderer: &mut SceneRenderer,
+    old: Option<&PreparedThemeBundle>,
+    new: Option<&PreparedThemeBundle>,
+) {
+    for (id, _, _) in old.into_iter().flat_map(simulations) {
+        renderer.set_ping_pong_format(id, PingPongFormat::Rgba8);
+        renderer.set_ping_pong_scale(id, 1.0);
+        renderer.reset_ping_pong(id);
+    }
+    for (id, format, scale) in new.into_iter().flat_map(simulations) {
+        renderer.set_ping_pong_format(id, format);
+        renderer.set_ping_pong_scale(id, scale);
+        renderer.reset_ping_pong(id);
+    }
+}
+
 fn unregister_picture(renderer: &mut SceneRenderer, id: ResourceId) {
     renderer.unregister_resource_texture(id);
     renderer.remove_image(id);
@@ -232,12 +293,15 @@ fn roll_back(
         match before {
             Replaced::Nothing => unregister_picture(renderer, id),
             Replaced::Was(texture) => {
-                let rgba = std::sync::Arc::unwrap_or_clone(texture.rgba);
-                let restored = renderer
-                    .register_raster_image(id, texture.width, texture.height, &rgba, false)
-                    .and_then(|()| {
-                        renderer.register_resource_texture(id, texture.width, texture.height, rgba)
-                    });
+                // A picture is also drawn as an image; data never was.
+                let image = if texture.format == PingPongFormat::Rgba8 {
+                    let (width, height) = (texture.width, texture.height);
+                    renderer.register_raster_image(id, width, height, &texture.rgba, false)
+                } else {
+                    renderer.remove_image(id);
+                    Ok(())
+                };
+                let restored = image.and_then(|()| renderer.restore_resource_texture(id, texture));
                 if let Err(error) = restored {
                     tracing::warn!(resource = id.0, %error, "could not restore a theme picture");
                 }
@@ -251,6 +315,18 @@ fn roll_back(
                 let restored = renderer
                     .register_verified_material_shader(id, &shader.verified())
                     .and_then(|()| {
+                        renderer.set_material_window_effect_role(id, shader.is_window_effect);
+                        renderer.set_material_living_background_role(
+                            id,
+                            shader.is_living_background,
+                            shader.clock_requires_rain,
+                        );
+                        renderer.set_material_screen_post_role(id, shader.is_screen_post);
+                        renderer.set_material_clock_allowed(id, shader.clock_allowed);
+                        renderer.set_material_kept_under_reduce_motion(
+                            id,
+                            shader.kept_under_reduce_motion,
+                        );
                         if shader.cpu_hook.is_some() {
                             renderer.set_material_shader_cpu_hook(id, shader.cpu_hook.clone())
                         } else {

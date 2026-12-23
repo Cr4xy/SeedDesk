@@ -3,7 +3,7 @@
 
 use super::save_order::{Admission, Intent, PreparedSave as Request, Publication, Service};
 use crate::saved::OperationTask;
-use seeddesk_atomic_file::Replacing;
+use seeddesk_atomic_file::{PinnedReplacing, ReplacementReceipt, Replacing};
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
@@ -26,9 +26,71 @@ pub(super) struct Stamp {
     pub revision: u64,
 }
 
-type Write = Box<dyn FnOnce(&Path) -> Result<Replacing, String> + Send>;
+/// Writes and publishes one snapshot at its admitted destination: `false` when
+/// a newer save to the same file took its place.
+pub(super) type Write = Box<dyn FnOnce(Resolved) -> Result<bool, String> + Send>;
+
+/// A write whose staged [`Replacing`] the lane publishes.
+pub(super) fn staged(
+    write: impl FnOnce(&Path) -> Result<Replacing, String> + Send + 'static,
+) -> Write {
+    Box::new(move |resolved| {
+        let stage = write(&resolved.destination)?;
+        resolved.publish(stage).map_err(|error| error.to_string())
+    })
+}
+/// A write that publishes its own pinned stage through the [`Destination`].
+pub(super) fn pinned(
+    write: impl FnOnce(Destination) -> Result<bool, String> + Send + 'static,
+) -> Write {
+    Box::new(move |resolved| write(Destination(resolved)))
+}
+
+/// Where an admitted save is written, handed to a writer that checks the file
+/// standing there before it replaces it
+/// ([`super::Flow::save_in_background_pinned_prepared`]).
 #[derive(Debug)]
-struct Resolved {
+pub struct Destination(Resolved);
+impl Destination {
+    /// The resolved file. Create the stage with
+    /// [`PinnedReplacing::create_exact`] at exactly this path.
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.0.destination
+    }
+    /// [`Publication::New`] for a name the person chose because nothing stood
+    /// there: publishing leaves whatever appeared there meanwhile alone.
+    #[must_use]
+    pub fn publication(&self) -> Publication {
+        self.0.publication
+    }
+    /// Put `stage` in place under this save's order, unless the file it was
+    /// checked against changed since
+    /// ([`seeddesk_atomic_file::destination_changed`]). Nothing when a newer
+    /// save to the same file took this one's place.
+    pub fn publish(&self, stage: PinnedReplacing) -> std::io::Result<Option<ReplacementReceipt>> {
+        match &self.0.admission {
+            Some((_, admission)) => admission.publish_pinned(stage, self.0.publication),
+            #[cfg(any(test, feature = "test-support"))]
+            None => match self.0.publication {
+                Publication::Replace => stage.commit_synced(),
+                Publication::New => stage.commit_new_synced(),
+            }
+            .map(Some),
+            #[cfg(not(any(test, feature = "test-support")))]
+            None => unreachable!("native resolution always has an admission"),
+        }
+    }
+    /// [`Self::publish`] for a place that keeps no stage private to this
+    /// account, such as a drive every account may write: nothing compares the
+    /// file again at the moment it is replaced. `false` when a newer save to
+    /// the same file took this one's place.
+    pub fn publish_staged(&self, stage: Replacing) -> std::io::Result<bool> {
+        self.0.publish(stage)
+    }
+}
+#[derive(Debug)]
+pub(super) struct Resolved {
     destination: PathBuf,
     admission: Option<(Intent, Admission)>,
     /// Chosen when the lane starts writing, from the job and the lane.
@@ -47,13 +109,15 @@ impl Resolved {
             None => unreachable!("native requests have a captured intent"),
         }
     }
-    fn publish(self, stage: Replacing) -> Result<bool, String> {
-        match self.admission {
-            Some((_, admission)) => admission
-                .publish_as(stage, self.publication)
-                .map_err(|error| error.to_string()),
+    fn publish(&self, stage: Replacing) -> std::io::Result<bool> {
+        match &self.admission {
+            Some((_, admission)) => admission.publish_as(stage, self.publication),
             #[cfg(any(test, feature = "test-support"))]
-            None => commit_scripted(stage, self.publication),
+            None => match self.publication {
+                Publication::Replace => stage.commit(),
+                Publication::New => stage.commit_new(),
+            }
+            .map(|()| true),
             #[cfg(not(any(test, feature = "test-support")))]
             None => unreachable!("native resolution always has an admission"),
         }
@@ -66,15 +130,6 @@ impl Resolved {
             publication: Publication::Replace,
         }
     }
-}
-#[cfg(any(test, feature = "test-support"))]
-fn commit_scripted(stage: Replacing, publication: Publication) -> Result<bool, String> {
-    match publication {
-        Publication::Replace => stage.commit(),
-        Publication::New => stage.commit_new(),
-    }
-    .map(|()| true)
-    .map_err(|error| error.to_string())
 }
 struct Job {
     stamp: Stamp,
@@ -185,13 +240,7 @@ impl Executor for Workers {
     }
     fn write(&mut self, resolved: Resolved, work: Write) -> Result<OperationTask<bool>, String> {
         let completion = self.completion.clone();
-        OperationTask::start(
-            move || {
-                let stage = work(&resolved.destination)?;
-                resolved.publish(stage)
-            },
-            move || completion.wake(),
-        )
+        OperationTask::start(move || work(resolved), move || completion.wake())
     }
     fn generation(&self) -> u64 {
         *self
@@ -533,16 +582,15 @@ impl SaveResolution {
 pub struct SaveWrite {
     pub path: PathBuf,
     pub publication: Publication,
+    resolved: Resolved,
     work: Write,
     reply: std::sync::mpsc::Sender<Result<bool, String>>,
 }
 #[cfg(any(test, feature = "test-support"))]
 impl SaveWrite {
     pub fn finish(self) {
-        let publication = self.publication;
-        let result = (self.work)(&self.path).and_then(|stage| commit_scripted(stage, publication));
         self.reply
-            .send(result)
+            .send((self.work)(self.resolved))
             .expect("the save still owns its writer");
     }
     pub fn finish_with(self, result: Result<(), String>) {
@@ -583,8 +631,9 @@ impl Executor for SaveScript {
     fn write(&mut self, resolved: Resolved, work: Write) -> Result<OperationTask<bool>, String> {
         let (reply, receive) = std::sync::mpsc::channel();
         self.writes.lock().unwrap().push_back(SaveWrite {
-            path: resolved.destination,
+            path: resolved.destination.clone(),
             publication: resolved.publication,
+            resolved,
             work,
             reply,
         });
@@ -736,7 +785,7 @@ pub(crate) mod tests {
         });
     }
     type Resolutions = Arc<Mutex<Vec<(PathBuf, Sender<Result<Resolved, String>>)>>>;
-    type Writes = Arc<Mutex<Vec<(PathBuf, Write, Sender<Result<bool, String>>)>>>;
+    type Writes = Arc<Mutex<Vec<(Resolved, Write, Sender<Result<bool, String>>)>>>;
     struct Script {
         resolutions: Resolutions,
         writes: Writes,
@@ -760,15 +809,12 @@ pub(crate) mod tests {
         }
         fn write(
             &mut self,
-            resolved: Resolved,
+            mut resolved: Resolved,
             work: Write,
         ) -> Result<OperationTask<bool>, String> {
             let (send, receive) = channel();
-            self.writes.lock().unwrap().push((
-                self.directory.join(resolved.destination),
-                work,
-                send,
-            ));
+            resolved.destination = self.directory.join(resolved.destination);
+            self.writes.lock().unwrap().push((resolved, work, send));
             Ok(OperationTask::from_receiver(receive))
         }
     }
@@ -790,7 +836,7 @@ pub(crate) mod tests {
                 revision: id,
             },
             path.into(),
-            Box::new(empty_stage),
+            staged(empty_stage),
         );
     }
     fn resolve(resolutions: &Resolutions, at: usize, destination: &str) {
@@ -800,14 +846,8 @@ pub(crate) mod tests {
             .unwrap();
     }
     fn finish_write(writes: &Writes) {
-        let (path, work, send) = writes.lock().unwrap().remove(0);
-        send.send(work(&path).and_then(|stage| {
-            stage
-                .commit()
-                .map(|()| true)
-                .map_err(|error| error.to_string())
-        }))
-        .unwrap();
+        let (resolved, work, send) = writes.lock().unwrap().remove(0);
+        send.send(work(resolved)).unwrap();
     }
     fn empty_stage(path: &Path) -> Result<Replacing, String> {
         Replacing::create(path).map_err(|error| error.to_string())
@@ -1512,7 +1552,7 @@ pub(crate) mod tests {
             first.submit(
                 stamp(1),
                 path.clone(),
-                Box::new(move |path| {
+                staged(move |path| {
                     let stage = content_stage(path, b"earlier")?;
                     entered.send(()).unwrap();
                     released.recv().unwrap();
@@ -1525,7 +1565,7 @@ pub(crate) mod tests {
             second.submit(
                 stamp(1),
                 path.clone(),
-                Box::new(move |path| {
+                staged(move |path| {
                     if later_fails {
                         Err("cannot encode".into())
                     } else {
@@ -1571,7 +1611,7 @@ pub(crate) mod tests {
         saves.submit(
             stamp(2),
             path.clone(),
-            Box::new(|path| content_stage(path, b"latest")),
+            staged(|path| content_stage(path, b"latest")),
         );
         assert_eq!(saves.poll().unwrap().result, SaveResult::Superseded);
         let latest = finish_native(&mut saves);
@@ -1632,7 +1672,7 @@ pub(crate) mod tests {
         saves.submit(
             stamp(3),
             path.clone(),
-            Box::new(|path| content_stage(path, b"explicit retry")),
+            staged(|path| content_stage(path, b"explicit retry")),
         );
         let saved = finish_native(&mut saves);
         assert_eq!(saved.stamp.id, SaveId(3));

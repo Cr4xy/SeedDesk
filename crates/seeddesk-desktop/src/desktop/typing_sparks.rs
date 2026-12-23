@@ -281,6 +281,7 @@ fn spark_emitter(id: u64, seed: u64, from: Rect, heat: f32, keys: u16) -> Partic
         seed,
         layer: ParticleLayer::Windows,
         sprite: ParticleSprite::Spark,
+        custom_sprite: None,
         spawn: ParticleSpawn::Line {
             from: [scene(x), scene(top)],
             to: [scene(x), scene(bottom)],

@@ -19,6 +19,60 @@ pub(crate) struct PickerLayout {
     pub(crate) form: Option<NewAppFormLayout>,
 }
 
+/// Where a tile's lines stand below its top, and how large they are, at the
+/// person's text size. A tile loses its description, then its dots and size,
+/// then its second line as the window leaves it less height, so that no line
+/// is drawn over another or past the tile's edge.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PickerTileText {
+    pub(crate) inset: i32,
+    /// The top of the backend dots, in a tile tall enough to carry them.
+    pub(crate) dots_top: Option<i32>,
+    /// Each line's text size and baseline.
+    pub(crate) headline: (f32, i32),
+    pub(crate) subhead: Option<(f32, i32)>,
+    pub(crate) description: Option<(f32, i32)>,
+}
+
+pub(crate) fn picker_tile_text(height: i32) -> PickerTileText {
+    let theme = mutator_theme();
+    let line = |size: f32, baseline: i32| (theme.text(size), theme.metric(baseline));
+    if height >= theme.metric(84) {
+        PickerTileText {
+            inset: 18,
+            dots_top: Some(theme.metric(14)),
+            headline: line(17.0, 42),
+            subhead: Some(line(13.0, 62)),
+            description: Some(line(theme.typography().dialogs.picker_description, 80)),
+        }
+    } else if height >= theme.metric(48) {
+        PickerTileText {
+            inset: 12,
+            dots_top: None,
+            headline: line(17.0, 22),
+            subhead: Some(line(13.0, 39)),
+            description: None,
+        }
+    } else if height >= theme.metric(34) {
+        PickerTileText {
+            inset: 12,
+            dots_top: None,
+            headline: line(11.0, 15),
+            subhead: Some(line(9.0, 31)),
+            description: None,
+        }
+    } else {
+        let size = theme.text(11.0).min(height as f32 * 0.75);
+        PickerTileText {
+            inset: 12,
+            dots_top: None,
+            headline: (size, (height + (size * 0.7) as i32) / 2),
+            subhead: None,
+            description: None,
+        }
+    }
+}
+
 pub(crate) fn picker_layout(
     sidebar: i32,
     width: u32,
@@ -228,7 +282,7 @@ pub(crate) fn picker_layout(
             let security = options.is_security();
             (
                 options.heading,
-                row_tops[row] - PICKER_ROW_HEADING_RISE,
+                row_tops[row] - theme.metric(PICKER_ROW_HEADING_RISE),
                 security,
             )
         })
@@ -281,11 +335,12 @@ pub(in crate::ui::view) fn render_picker(
     );
     let card = layout.card;
     skins::on(canvas).dialog(card, &looks::card());
-    draw_text(
+    let card_room = (card.width - PICKER_PADDING * 2).max(1);
+    draw_fitted_text(
         canvas,
         font,
         card.x + PICKER_PADDING,
-        card.y + 46,
+        card.y + theme.metric(46),
         if duplicating {
             panel_text("p0644")
         } else if fleet {
@@ -297,14 +352,15 @@ pub(in crate::ui::view) fn render_picker(
         } else {
             panel_text("p0647")
         },
+        card_room,
         theme.text(typography.title),
         theme.color(palette.dialogs.title),
     );
-    draw_text(
+    draw_fitted_text(
         canvas,
         font,
         card.x + PICKER_PADDING,
-        card.y + 72,
+        card.y + theme.metric(72),
         if duplicating {
             panel_text("p0648")
         } else if fleet {
@@ -314,6 +370,7 @@ pub(in crate::ui::view) fn render_picker(
         } else {
             panel_text("p0651")
         },
+        card_room,
         theme.text(typography.subtitle),
         theme.color(palette.dialogs.subtitle),
     );
@@ -357,7 +414,6 @@ pub(in crate::ui::view) fn render_picker(
     }
     let headline_color = theme.color(palette.dialogs.picker_headline);
     let subhead_color = theme.color(palette.dialogs.picker_subhead);
-    let description_size = theme.text(typography.picker_description);
     let description_color = theme.color(palette.dialogs.picker_description);
     for &(choice, area) in &layout.options {
         let accent = choice.accent();
@@ -365,7 +421,7 @@ pub(in crate::ui::view) fn render_picker(
         skins::on(canvas).button(
             area,
             &looks::dialogs::picker_tile(chosen.then(|| themed_focus_or(accent))),
-            State::REST.selected(chosen),
+            State::REST.selected(chosen).focused(chosen),
         );
         // A model's tile carries its backend's dot. The mixed tile carries
         // every enabled backend's, because those are the ones it hands turns
@@ -377,16 +433,15 @@ pub(in crate::ui::view) fn render_picker(
                 PickerChoice::Mixed => enabled_providers.contains(backend),
             })
             .map(Backend::accent);
-        let compact = area.height < 76;
-        let tiny = area.height < 48;
-        let inset = if compact { 12 } else { 18 };
-        if !compact {
+        let tile = picker_tile_text(area.height);
+        let inset = tile.inset;
+        if let Some(top) = tile.dots_top {
             for (index, dot) in dots.enumerate() {
                 let offset = i32::try_from(index).unwrap_or(0) * 16;
                 rounded_rect(
                     canvas,
                     area.x + inset + offset,
-                    area.y + if compact { 7 } else { 14 },
+                    area.y + top,
                     10,
                     10,
                     dot_radius,
@@ -395,15 +450,8 @@ pub(in crate::ui::view) fn render_picker(
             }
         }
         let text_width_limit = area.width - inset * 2;
-        let headline_size: f32 = if tiny { 11.0 } else { 17.0 };
-        let headline_baseline = area.y
-            + if tiny {
-                15
-            } else if compact {
-                22
-            } else {
-                42
-            };
+        let (headline_size, headline_drop) = tile.headline;
+        let headline_baseline = area.y + headline_drop;
         // A security model's tile is offered only because an account is
         // confirmed to serve it, so it carries the badge that account does.
         let badge = match choice {
@@ -442,34 +490,22 @@ pub(in crate::ui::view) fn render_picker(
                 badge,
             );
         }
-        let subhead_size = if tiny { 9.0 } else { 13.0 };
-        draw_fitted_text(
-            canvas,
-            font,
-            area.x + inset,
-            area.y
-                + if tiny {
-                    31
-                } else if compact {
-                    39
-                } else {
-                    62
-                },
-            choice.subhead(),
-            text_width_limit,
-            subhead_size,
-            subhead_color,
-        );
-        if !compact {
+        for (line, text, color) in [
+            (tile.subhead, choice.subhead(), subhead_color),
+            (tile.description, choice.description(), description_color),
+        ] {
+            let Some((size, baseline)) = line else {
+                continue;
+            };
             draw_fitted_text(
                 canvas,
                 font,
                 area.x + inset,
-                area.y + 80,
-                choice.description(),
+                area.y + baseline,
+                text,
                 text_width_limit,
-                description_size,
-                description_color,
+                size,
+                color,
             );
         }
     }
@@ -477,7 +513,7 @@ pub(in crate::ui::view) fn render_picker(
         canvas,
         font,
         card.x + card.width / 2,
-        card.y + card.height - 18,
+        card.y + card.height - theme.metric(18),
         if new_app.is_some() {
             panel_text("p0652")
         } else if fleet {

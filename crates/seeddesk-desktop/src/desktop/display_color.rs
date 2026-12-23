@@ -211,10 +211,23 @@ pub(super) struct DisplayColorState {
     pub(super) import_target: Option<PhysicalOutputTarget>,
     pub(super) import_token: u64,
     pub(super) import_busy: bool,
+    /// Settings asked for this import, so the profile is tried as soon as it was read.
+    pub(super) import_for_settings: bool,
+    /// What Settings' import came to, until the next wake tries it.
+    pub(super) imported: Option<ColorProposal>,
     pub(super) notice: Option<String>,
     pub(super) draft_override: Option<TemporaryColorChoice>,
     pub(super) trial: Option<ColorTrial>,
     pub(super) save_failed_id: u64,
+}
+
+impl DisplayColorState {
+    /// The panel holds choices that are not applied.
+    pub(super) fn staged(&self) -> bool {
+        self.draft.is_some()
+            || self.draft_session_profiles.is_some()
+            || self.draft_override.is_some()
+    }
 }
 
 /// Scale by peak instead of neutral-compressing so Bradford adaptation >1.0 keeps warm white

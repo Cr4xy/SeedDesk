@@ -181,6 +181,7 @@
   "status.usage": "{voice} usage is exhausted; continuing automatically after it resets",
   "status.capacity": "{voice} is at capacity; trying again automatically",
   "status.transient_error": "{voice} hit a temporary network or server error; trying again automatically",
+  "status.model_access": "Waiting for a {voice} account with access to this model",
   "status.credential": "{voice}'s login stopped working; continuing automatically once it is renewed",
   "status.collaborators": {
     "one": "{voice} has {count} collaboration agent working…",
@@ -346,6 +347,9 @@
   "Selected chat's title": "Selected chat's title",
   "Selected chat's conversation": "Selected chat's conversation",
   "Archive chat": "Archive chat",
+  "Rename": "Rename",
+  "menu.archive": "Archive",
+  "menu.unarchive": "Unarchive",
   "Restore chat": "Restore chat",
   "Outside chat menu": "Outside chat menu",
   "Chat settings": "Chat settings",

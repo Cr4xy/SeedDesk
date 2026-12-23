@@ -799,9 +799,135 @@ fn controller_refuses_stale_selection_and_preserves_only_coalesced_current_progr
     assert!(!controller.is_idle());
     finish(&task);
     assert!(controller.poll());
-    assert_eq!(controller.view().phase, Phase::Dormant);
-    assert!(controller.view().snapshot.is_none());
+    assert_eq!(controller.view().phase, Phase::Ready);
+    assert_eq!(
+        controller.view().snapshot,
+        Some(snapshot(4)),
+        "what finished before it could be stopped is what there is now"
+    );
     assert_eq!(controller.view().failure, Some(Failure::Cancelled));
+}
+
+fn finish_with(task: &Arc<Mutex<ManualTask>>, failure: Failure) {
+    let mut task = task.lock().unwrap();
+    task.result = Some(Err(failure));
+    task.finished = true;
+}
+
+#[test]
+fn a_failed_attempt_keeps_the_fingers_and_can_be_repeated_at_once() {
+    for failure in [
+        Failure::EnrollFailed,
+        Failure::Duplicate,
+        Failure::StorageFull,
+        Failure::StaleSelection,
+        Failure::PermissionDenied,
+        Failure::Busy,
+    ] {
+        let (mut controller, tasks) = ready();
+        let read = controller.view().snapshot.clone().unwrap();
+        assert!(controller.enroll(&read.target, Finger::RightIndex));
+        finish_with(&tasks.lock().unwrap()[1], failure.clone());
+        assert!(controller.poll());
+        assert_eq!(controller.view().phase, Phase::Ready, "{failure:?}");
+        assert_eq!(controller.view().failure, Some(failure));
+        assert_eq!(controller.view().snapshot.as_ref(), Some(&read));
+        assert!(controller.enroll(&read.target, Finger::RightMiddle));
+        assert_eq!(controller.view().failure, None);
+    }
+}
+
+#[test]
+fn losing_the_reader_or_the_session_forgets_the_fingers() {
+    for failure in [
+        Failure::Transport,
+        Failure::NoReader,
+        Failure::ServiceUnavailable,
+        Failure::Disconnected,
+        Failure::Locked,
+    ] {
+        for cancelled in [false, true] {
+            let (mut controller, tasks) = ready();
+            let target = controller.view().snapshot.as_ref().unwrap().target.clone();
+            assert!(controller.enroll(&target, Finger::RightIndex));
+            if cancelled {
+                controller.cancel();
+            }
+            finish_with(&tasks.lock().unwrap()[1], failure.clone());
+            assert!(controller.poll());
+            assert!(controller.view().snapshot.is_none(), "{failure:?}");
+            assert_eq!(
+                controller.view().phase,
+                if failure == Failure::Locked {
+                    Phase::Locked
+                } else {
+                    Phase::Unavailable
+                }
+            );
+            assert_eq!(controller.view().failure, Some(failure.clone()));
+        }
+    }
+}
+
+#[test]
+fn a_cancelled_look_returns_to_what_was_read_before_it() {
+    let (mut controller, tasks) = ready();
+    let read = controller.view().snapshot.clone();
+    assert!(controller.refresh());
+    controller.cancel();
+    finish_with(&tasks.lock().unwrap()[1], Failure::Cancelled);
+    assert!(controller.poll());
+    assert_eq!(controller.view().phase, Phase::Ready);
+    assert_eq!(controller.view().snapshot, read);
+
+    let (mut controller, tasks) = controlled();
+    assert!(controller.refresh());
+    controller.cancel();
+    finish_with(&tasks.lock().unwrap()[0], Failure::Cancelled);
+    assert!(controller.poll());
+    assert_eq!(controller.view().phase, Phase::Dormant);
+}
+
+#[test]
+fn the_page_keeps_its_badges_and_buttons_after_a_failed_or_cancelled_enrolment() {
+    use crate::pages::fingerprints_form::Fingerprints;
+    use seeddesk_control_ui::Model as _;
+    use seeddesk_settings_ui::test_support::form_helpers::{press, require_row as row};
+
+    let (controller, tasks) = controlled();
+    let mut page = Fingerprints::with(controller);
+    page.refresh();
+    finish(&tasks.lock().unwrap()[0]);
+    page.refresh();
+    press(&mut page, "finger:right-index-finger");
+    let enroll = |page: &mut Fingerprints| {
+        let action = row(&page.view(), "enroll").action_id.clone().unwrap();
+        press(page, &action);
+    };
+    for (attempt, failure) in [(1, Failure::EnrollFailed), (2, Failure::Cancelled)] {
+        enroll(&mut page);
+        assert!(!row(&page.view(), "enroll").enabled);
+        if failure == Failure::Cancelled {
+            press(&mut page, "cancel");
+        }
+        finish_with(&tasks.lock().unwrap()[attempt], failure.clone());
+        page.refresh();
+        let view = page.view();
+        assert_eq!(view.notice.is_some(), failure != Failure::Cancelled);
+        assert_eq!(
+            view.rows.iter().any(|row| row.id == "progress:count"),
+            failure == Failure::Cancelled
+        );
+        assert_eq!(
+            row(&view, "reader:name").label,
+            "Fixture reader: press a finger on it"
+        );
+        assert_eq!(
+            row(&view, "finger:left-thumb").label,
+            "Left thumb, enrolled"
+        );
+        assert!(row(&view, "enroll").enabled);
+    }
 }
 #[test]
 fn controller_cancel_lock_close_and_teardown_fence_late_answers_and_join_owned_work() {
@@ -847,11 +973,11 @@ fn controller_cancel_lock_close_and_teardown_fence_late_answers_and_join_owned_w
         finish(&task);
         assert!(controller.poll());
         assert_eq!(task.lock().unwrap().joined, 1);
-        assert!(controller.view().snapshot.is_none());
+        assert_eq!(controller.view().snapshot.is_some(), boundary == 0);
         assert_eq!(
             controller.view().phase,
             match boundary {
-                0 => Phase::Dormant,
+                0 => Phase::Ready,
                 1 => Phase::Locked,
                 _ => Phase::Closed,
             }

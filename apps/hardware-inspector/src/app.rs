@@ -42,6 +42,10 @@ pub enum Control {
     Category(usize),
     Branch(usize, Option<usize>, bool),
     Line(usize),
+    /// Explicit "Open" button on a linked reading row (e.g. Overview -> Drivers and firmware).
+    OpenRow(usize),
+    /// Jump chip shown in the empty search view for another section with visible matches.
+    JumpSection(usize),
     Search,
     ClearSearch,
     Gaps,
@@ -55,6 +59,7 @@ pub enum Control {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CopyChoice {
+    Value,
     Line,
     Section,
 }
@@ -66,6 +71,7 @@ pub struct CopyMenu {
     /// Where it was opened: its top left corner, unless an edge of the window
     /// is in the way.
     pub anchor: (i32, i32),
+    pub value: Option<TextSnapshot>,
     pub line: Option<TextSnapshot>,
     /// Whether that was a panel's heading rather than one reading.
     pub group: bool,
@@ -76,6 +82,7 @@ pub struct CopyMenu {
 impl CopyMenu {
     pub fn choices(&self) -> Vec<CopyChoice> {
         [
+            (CopyChoice::Value, self.value.is_some()),
             (CopyChoice::Line, self.line.is_some()),
             (CopyChoice::Section, self.section.is_some()),
         ]
@@ -86,6 +93,7 @@ impl CopyMenu {
 
     pub fn label(&self, choice: CopyChoice) -> &'static str {
         match choice {
+            CopyChoice::Value => crate::locale::text("Copy value"),
             CopyChoice::Line if self.group => crate::locale::text("Copy this group"),
             CopyChoice::Line => crate::locale::text("Copy this reading"),
             CopyChoice::Section => crate::locale::text("Copy section"),
@@ -94,12 +102,21 @@ impl CopyMenu {
 
     pub fn detail(&self, choice: CopyChoice) -> String {
         let snapshot = match choice {
+            CopyChoice::Value => self.value.as_ref(),
             CopyChoice::Line => self.line.as_ref(),
             CopyChoice::Section => self.section.as_ref(),
         };
         let Some(snapshot) = snapshot else {
             return String::new();
         };
+        if choice == CopyChoice::Value {
+            let value = snapshot.text.as_str();
+            let mut shown: String = value.chars().take(COPY_DETAIL_CHARS).collect();
+            if value.chars().count() > COPY_DETAIL_CHARS {
+                shown.push('…');
+            }
+            return shown;
+        }
         if choice == CopyChoice::Line && !self.group {
             let reading = snapshot.text.lines().last().unwrap_or_default();
             let mut shown: String = reading.chars().take(COPY_DETAIL_CHARS).collect();
@@ -204,6 +221,11 @@ pub struct App {
     pub buttons: ButtonInteraction<Control>,
     pub lines: Vec<Placed>,
     pub value_lines: std::collections::BTreeMap<(usize, usize), Vec<String>>,
+    /// Visible match counts per category under the current search and gap setting, computed once
+    /// in [`Self::rebuild`] so painting never rescans the report.
+    pub category_matches: Vec<usize>,
+    pub total_matches: usize,
+    pub can_copy_bug_report: bool,
     pub content_height: i32,
     pub tooltip: crate::tooltip::State,
     pub sidebar_split: SplitPane,
@@ -213,6 +235,16 @@ pub struct App {
     scan_requested: bool,
     pub scan_error: Option<String>,
     scan_failure: Option<ScanFailure>,
+    /// Wall-clock time of the last completed hardware read, shown in the status bar.
+    pub last_read: Option<std::time::SystemTime>,
+    pub time_zone: seeddesk_app_services::localtime::TimeZone,
+    /// Section requested via desktop activation before the first scan finished.
+    pub pending_section: Option<String>,
+    /// Visual cleanup damage deferred from non-interactive presses until `poll`, so text
+    /// selection can start on the very first press without `deliver_pointer` marking it reacted.
+    pending_damage: Option<Rect>,
+    /// Whether the most recent `pointer_moved_at` or `pointer_left` applied a deferred report.
+    report_applied: bool,
     copy_requested: Option<TextSnapshot>,
     /// Clipboard offer result, for the GUI to show without claiming a paste
     /// or an upload occurred. A false result leaves the previous clipboard.
@@ -264,6 +296,11 @@ impl App {
                 .shortcut(Shortcut::named(Key::Menu)),
             Command::new(8, crate::locale::text("Copy this reading"), Common::Copy)
                 .enabled(self.copy_menu.as_ref().is_some_and(|menu| menu.line.is_some())),
+            Command::new(9, crate::locale::text("Copy value"), Common::Copy)
+                .enabled(self.copy_menu.as_ref().is_some_and(|menu| menu.value.is_some())),
+            Command::new(10, crate::locale::text("Copy for bug report"), Common::Copy)
+                .detail(crate::locale::text("Copy a compact summary of your operating system, kernel, hardware, graphics, connected displays and driver status. Serial numbers, MAC addresses, host name and local hardware-fix paths are left out."))
+                .enabled(self.can_copy_bug_report),
         ]);
         if self.focus == Focus::Search {
             let action = if self.search.is_empty() { 5 } else { 3 };
@@ -302,6 +339,8 @@ impl App {
             6 => self.open_copy_menu_by_keys(),
             7 => self.copy_section(),
             8 => self.choose_copy(CopyChoice::Line),
+            9 => self.choose_copy(CopyChoice::Value),
+            10 => self.copy_bug_report(),
             _ => return false,
         }
         true
@@ -355,6 +394,9 @@ impl App {
             buttons: ButtonInteraction::new(),
             lines: Vec::new(),
             value_lines: std::collections::BTreeMap::new(),
+            category_matches: Vec::new(),
+            total_matches: 0,
+            can_copy_bug_report: false,
             content_height: 0,
             tooltip: crate::tooltip::State::default(),
             sidebar_split: SplitPane::new(
@@ -369,6 +411,11 @@ impl App {
             scan_requested: false,
             scan_error: None,
             scan_failure: None,
+            last_read: None,
+            time_zone: seeddesk_app_services::localtime::TimeZone::local(),
+            pending_section: None,
+            pending_damage: None,
+            report_applied: false,
             copy_requested: None,
             copy_result: None,
             copy_menu: None,
@@ -488,6 +535,15 @@ impl App {
     }
 
     pub fn scan_finished(&mut self, epoch: u64, result: Result<Report, ScanFailure>) {
+        self.scan_finished_at(epoch, result, None);
+    }
+
+    pub fn scan_finished_at(
+        &mut self,
+        epoch: u64,
+        result: Result<Report, ScanFailure>,
+        wall: Option<std::time::SystemTime>,
+    ) {
         if self.scan_active != Some(epoch) {
             return;
         }
@@ -497,6 +553,9 @@ impl App {
         }
         match result {
             Ok(report) => {
+                if let Some(wall) = wall {
+                    self.last_read = Some(wall);
+                }
                 if let Some(report) = self.report_updates.offer(report) {
                     self.apply_report(report);
                 }
@@ -506,6 +565,30 @@ impl App {
                 self.scan_failure = Some(reason);
             }
         }
+    }
+
+    pub fn last_read_text(&self) -> Option<String> {
+        let wall = self.last_read?;
+        let unix = seeddesk_app_services::localtime::unix_seconds(wall);
+        Some(seeddesk_app_services::localtime::clock(
+            unix,
+            &self.time_zone,
+        ))
+    }
+
+    /// Opens a category by its stable ID (e.g. from Start `[[places]]` or an Overview link).
+    /// When the initial hardware scan is still running, remembers the section to open on arrival.
+    pub fn open_section(&mut self, section: &str) -> bool {
+        if let Some(index) = self.report.position(section) {
+            self.pending_section = None;
+            let closed = self.copy_menu.take().is_some();
+            let switched = self.select(index);
+            return closed || switched;
+        }
+        if self.reading() || self.report.categories.is_empty() {
+            self.pending_section = Some(section.to_owned());
+        }
+        false
     }
 
     pub fn scan_error_text(&self) -> String {
@@ -545,7 +628,11 @@ impl App {
     }
 
     fn apply_report(&mut self, report: Report) {
-        let standing = self.selected_id().map(str::to_owned);
+        self.report_applied = true;
+        let standing = self
+            .pending_section
+            .take()
+            .or_else(|| self.selected_id().map(str::to_owned));
         let expanded: Vec<_> = self
             .tree
             .rows()
@@ -578,6 +665,24 @@ impl App {
         });
         self.tree.select(&(self.selected, selected));
         self.reveal_selected();
+    }
+
+    pub fn take_report_applied(&mut self) -> bool {
+        std::mem::take(&mut self.report_applied)
+    }
+
+    pub fn queue_damage(&mut self, area: Rect) {
+        if area.is_empty() {
+            return;
+        }
+        self.pending_damage = Some(match self.pending_damage {
+            Some(existing) => existing.union(area),
+            None => area,
+        });
+    }
+
+    pub fn take_pending_damage(&mut self) -> Option<Rect> {
+        self.pending_damage.take()
     }
 
     /// Page heading: selected category title, or app name when empty, pending, or failed. Shared by
@@ -615,6 +720,16 @@ impl App {
         seeddesk_app_ui::search::Query::new(self.needle())
     }
 
+    /// Capture the plain value of one reading row (omitting gaps), for one-click pasting into
+    /// terminals or hardware fixes.
+    pub fn capture_copy_value(&self, line: usize) -> Option<TextSnapshot> {
+        let category = self.report.categories.get(self.selected)?;
+        match self.lines.get(line)?.line {
+            Line::Reading { group, row, .. } => TextSnapshot::value(category, group, row),
+            Line::Heading { .. } | Line::Gap => None,
+        }
+    }
+
     /// Capture while the chosen line still belongs to this report (on press
     /// or when opening a menu). The GUI retains the payload, never the index.
     pub fn capture_copy_line(&self, line: usize) -> Option<TextSnapshot> {
@@ -638,6 +753,10 @@ impl App {
         )
     }
 
+    pub fn capture_copy_bug_report(&self) -> Option<TextSnapshot> {
+        TextSnapshot::bug_report(&self.report)
+    }
+
     pub fn request_copy(&mut self, snapshot: TextSnapshot) {
         self.copy_requested = Some(snapshot);
         self.copy_result = None;
@@ -659,11 +778,17 @@ impl App {
         self.copy(snapshot);
     }
 
+    fn copy_bug_report(&mut self) {
+        self.copy_menu = None;
+        self.copy(self.capture_copy_bug_report());
+    }
+
     fn choose_copy(&mut self, choice: CopyChoice) {
         let Some(menu) = self.copy_menu.take() else {
             return;
         };
         self.copy(match choice {
+            CopyChoice::Value => menu.value,
             CopyChoice::Line => menu.line,
             CopyChoice::Section => menu.section,
         });
@@ -677,18 +802,20 @@ impl App {
     }
 
     fn open_copy_menu(&mut self, line: Option<usize>, anchor: (i32, i32)) -> bool {
+        let value = line.and_then(|index| self.capture_copy_value(index));
         let snapshot = line.and_then(|index| self.capture_copy_line(index));
         let group = line
             .and_then(|index| self.lines.get(index))
             .is_some_and(|placed| matches!(placed.line, Line::Heading { .. }));
         let section = self.capture_copy_section();
-        if snapshot.is_none() && section.is_none() {
+        if value.is_none() && snapshot.is_none() && section.is_none() {
             return false;
         }
         self.tooltip.dismiss();
         self.buttons.cancel();
         self.copy_menu = Some(CopyMenu {
             anchor,
+            value,
             line: snapshot,
             group,
             section,
@@ -703,14 +830,18 @@ impl App {
         let Some((x, y)) = self.pointer else {
             return said || closed;
         };
-        if !layout::frame(self)
-            .detail_list
-            .holds(f64::from(x), f64::from(y))
-        {
+        let frame = layout::frame(self);
+        if !frame.detail_list.holds(f64::from(x), f64::from(y)) {
+            if said && !closed {
+                // Defer status-line cleanup so an ignored right-click on a sidebar item still
+                // opens the shell's shared "Copy text" menu.
+                self.queue_damage(frame.status);
+                return false;
+            }
             return said || closed;
         }
         let line = match self.hovered() {
-            Some(Control::Line(index)) => Some(index),
+            Some(Control::Line(index) | Control::OpenRow(index)) => Some(index),
             _ => None,
         };
         self.open_copy_menu(line, (x, y)) || said || closed
@@ -772,19 +903,20 @@ impl App {
         self.tooltip.dismiss();
         self.lines.clear();
         self.value_lines.clear();
+        self.category_matches.clear();
+        self.total_matches = 0;
+        self.can_copy_bug_report = TextSnapshot::bug_report(&self.report).is_some();
         let frame = layout::frame(self);
-        let width = layout::reading(Rect::new(
-            0,
-            0,
-            frame.detail_list.width,
-            theme::row_height(),
-        ))
-        .1
-        .width;
+        let row_box = Rect::new(0, 0, frame.detail_list.width, theme::row_height());
+        let plain_width = layout::reading(row_box).1.width;
+        let linked_width = layout::reading_parts(row_box, &self.text, true).1.width;
         let search = self.query();
+        let show_gaps = self.show_gaps;
 
         for (index, category) in self.report.categories.iter().enumerate() {
-            let count = category.matches(&search);
+            let count = category.visible_matches(&search, show_gaps);
+            self.category_matches.push(count);
+            self.total_matches += count;
             let detail = if search.is_empty() {
                 category.display_summary().into_owned()
             } else if count == 0 {
@@ -801,7 +933,6 @@ impl App {
             self.tree
                 .set_detail(&(index, None), Some(detail), Some(theme::category_height()));
         }
-        let show_gaps = self.show_gaps;
         let mut top = 0;
         if let Some(category) = self.report.categories.get(self.selected) {
             for (index, group) in category.groups.iter().enumerate() {
@@ -816,6 +947,11 @@ impl App {
                 });
                 top += theme::group_header_height();
                 for (position, row) in rows.into_iter().enumerate() {
+                    let width = if group.rows[row].target.is_some() {
+                        linked_width
+                    } else {
+                        plain_width
+                    };
                     let wrapped =
                         layout::wrap_value(&self.text, &group.rows[row].display_value(), width);
                     let height = theme::row_height()
@@ -997,8 +1133,34 @@ impl App {
             return Some(Control::Category(row.id.0));
         }
         if frame.detail_list.holds(x, y) {
+            if self.lines.is_empty() {
+                let empty = layout::empty_search(&frame, self);
+                for (index, _, rect) in empty.jumps {
+                    if rect.holds(x, y) {
+                        return Some(Control::JumpSection(index));
+                    }
+                }
+                return None;
+            }
             let position = self.detail_scroll.pixels() + whole_pixel(y) - frame.detail_list.y;
-            return self.line_at(position).map(Control::Line);
+            let index = self.line_at(position)?;
+            if let Line::Reading { group, row, .. } = self.lines[index].line {
+                let linked = self
+                    .report
+                    .categories
+                    .get(self.selected)
+                    .and_then(|c| c.groups.get(group))
+                    .and_then(|g| g.rows.get(row))
+                    .is_some_and(|r| r.target.is_some());
+                if linked {
+                    let row_rect = layout::line_row(&frame, self, index);
+                    let (_, _, action) = layout::reading_parts(row_rect, &self.text, true);
+                    if action.holds(x, y) {
+                        return Some(Control::OpenRow(index));
+                    }
+                }
+            }
+            return Some(Control::Line(index));
         }
         None
     }
@@ -1007,9 +1169,89 @@ impl App {
         if position < 0 {
             return None;
         }
+        let index = self
+            .lines
+            .partition_point(|placed| placed.bottom() <= position);
         self.lines
-            .iter()
-            .position(|placed| position >= placed.top && position < placed.bottom())
+            .get(index)
+            .filter(|placed| position >= placed.top && position < placed.bottom())
+            .map(|_| index)
+    }
+
+    /// Logical bounding rectangle of one hovered control, used for partial hover damage.
+    pub fn control_rect(&self, control: Control) -> Rect {
+        let frame = layout::frame(self);
+        match control {
+            Control::Category(index) => self
+                .tree_layout()
+                .rows
+                .iter()
+                .find(|row| row.id == (index, None))
+                .map_or(Rect::EMPTY, |row| row.visible),
+            Control::Branch(category, group, _) => self
+                .tree_layout()
+                .rows
+                .iter()
+                .find(|row| row.id == (category, group))
+                .map_or(Rect::EMPTY, |row| row.visible),
+            Control::Line(index) | Control::OpenRow(index) => {
+                layout::line_row(&frame, self, index).intersect(frame.detail_list)
+            }
+            Control::JumpSection(index) => layout::empty_search(&frame, self)
+                .jumps
+                .into_iter()
+                .find(|(cat, _, _)| *cat == index)
+                .map_or(Rect::EMPTY, |(_, _, rect)| rect),
+            Control::Search => frame.search.area,
+            Control::ClearSearch => frame.search.clear.unwrap_or(Rect::EMPTY),
+            Control::Gaps => frame.gaps,
+            Control::Refresh => frame.refresh,
+            Control::CopySection => frame.copy,
+            Control::CopyChoice(_) => {
+                layout::copy_menu(self).map_or(Rect::EMPTY, |menu| menu.placed.panel)
+            }
+            Control::Scrollbar(Bar::Sidebar) => frame.sidebar_bar.track,
+            Control::Scrollbar(Bar::Detail) => frame.detail_bar.track,
+        }
+    }
+
+    /// True when a left-press at the current pointer sits on readable non-interactive text rather
+    /// than a control, so the window shell can start plain drag/click text selection.
+    pub fn is_selectable_press(&self) -> bool {
+        self.copy_menu.is_none() && matches!(self.hovered(), None | Some(Control::Line(_)))
+    }
+
+    /// Handles a left-press on non-interactive text without requesting an immediate redraw inside
+    /// `Application::pointer`: any visual cleanup (dismissed tooltip, focus ring, status notice) is
+    /// deferred to `poll` so the shell's plain text selection starts on the first press.
+    pub fn press_selectable(&mut self) {
+        self.report_updates.press(());
+        let frame = layout::frame(self);
+        if let Some(area) = self.tooltip.popup.as_ref().map(|popup| popup.area) {
+            self.queue_damage(area);
+        }
+        self.tooltip.dismiss();
+        if self.copy_feedback.take().is_some() {
+            self.queue_damage(frame.status);
+        }
+        let target_focus = if self
+            .pointer
+            .is_some_and(|(x, y)| frame.detail_list.holds(f64::from(x), f64::from(y)))
+        {
+            Focus::Detail
+        } else {
+            Focus::Sidebar
+        };
+        let previous = self.focus;
+        if self.focus(target_focus) {
+            if previous == Focus::Search {
+                self.queue_damage(frame.search.area);
+            }
+            if previous == Focus::Sidebar || target_focus == Focus::Sidebar {
+                self.queue_damage(frame.sidebar);
+            }
+        }
+        self.buttons.press(None);
     }
 
     #[cfg(test)]
@@ -1107,6 +1349,9 @@ impl App {
                 self.buttons.press(None);
                 changed = true;
             }
+            Some(Control::Line(_)) => {
+                changed |= self.buttons.press(None);
+            }
             other => changed |= self.buttons.press(other),
         }
         hidden || changed || said
@@ -1115,6 +1360,7 @@ impl App {
     pub fn release(&mut self) -> bool {
         self.report_updates.release();
         self.settle_report();
+        let applied = self.take_report_applied();
         let hidden = self.tooltip.dismiss();
         // Both, so that whichever thumb was held is let go.
         if self.sidebar_scroll.release() | self.detail_scroll.release() {
@@ -1122,7 +1368,7 @@ impl App {
         }
         let hovered = self.hovered();
         let Some(control) = self.buttons.release(hovered.as_ref()) else {
-            return hidden;
+            return hidden || applied;
         };
         self.activate(control);
         true
@@ -1154,6 +1400,27 @@ impl App {
             Control::Refresh => self.refresh(),
             Control::CopySection => self.copy_section(),
             Control::CopyChoice(choice) => self.choose_copy(choice),
+            Control::OpenRow(line) => {
+                let target = self.lines.get(line).and_then(|placed| match placed.line {
+                    Line::Reading { group, row, .. } => {
+                        self.report
+                            .categories
+                            .get(self.selected)?
+                            .groups
+                            .get(group)?
+                            .rows
+                            .get(row)?
+                            .target
+                    }
+                    _ => None,
+                });
+                if let Some(target) = target {
+                    self.open_section(target);
+                }
+            }
+            Control::JumpSection(index) => {
+                self.select(index);
+            }
             Control::Branch(c, g, disclosure) => {
                 let id = (c, g);
                 let event = if disclosure {
@@ -1200,9 +1467,12 @@ impl App {
     pub fn hovered_button_state(&self) -> Option<ButtonState> {
         let control = self.hovered()?;
         match control {
-            Control::ClearSearch | Control::Gaps | Control::Refresh | Control::CopySection => {
-                Some(self.button_state(control))
-            }
+            Control::ClearSearch
+            | Control::Gaps
+            | Control::Refresh
+            | Control::CopySection
+            | Control::OpenRow(_)
+            | Control::JumpSection(_) => Some(self.button_state(control)),
             Control::CopyChoice(_)
             | Control::Category(_)
             | Control::Branch(..)
@@ -1216,6 +1486,24 @@ impl App {
         match control {
             Control::ClearSearch => !self.search.is_empty(),
             Control::CopySection => self.shown() > 0,
+            Control::OpenRow(line) => self
+                .lines
+                .get(line)
+                .and_then(|placed| match placed.line {
+                    Line::Reading { group, row, .. } => {
+                        self.report
+                            .categories
+                            .get(self.selected)?
+                            .groups
+                            .get(group)?
+                            .rows
+                            .get(row)?
+                            .target
+                    }
+                    _ => None,
+                })
+                .is_some_and(|target| self.report.position(target).is_some()),
+            Control::JumpSection(index) => index < self.report.categories.len(),
             Control::CopyChoice(choice) => self
                 .copy_menu
                 .as_ref()
@@ -1297,7 +1585,18 @@ impl App {
             return changed;
         }
         match key {
-            Key::Tab | Key::Enter | Key::Down => {
+            Key::Enter => {
+                if self.lines.is_empty() && !self.needle().is_empty() {
+                    if let Some(index) = self.category_matches.iter().position(|&count| count > 0) {
+                        self.select(index);
+                        self.focus(Focus::Detail);
+                        return true;
+                    }
+                }
+                self.focus(Focus::Sidebar);
+                true
+            }
+            Key::Tab | Key::Down => {
                 self.focus(Focus::Sidebar);
                 true
             }

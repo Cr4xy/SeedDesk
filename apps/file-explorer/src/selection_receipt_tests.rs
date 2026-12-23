@@ -96,7 +96,11 @@ fn receipt_submission_has_a_message_byte_bound_and_no_legacy_file_count_limit() 
         |_| panic!("oversize receipt selection cannot be truncated or sent"),
     )
     .unwrap_err();
-    assert!(failure.reason().contains("64 KiB"));
+    assert!(
+        failure.reason().contains("too large") && failure.reason().contains("fewer files"),
+        "{}",
+        failure.reason()
+    );
 }
 
 #[test]

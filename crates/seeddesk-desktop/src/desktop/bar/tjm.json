@@ -1,5 +1,5 @@
 {
-  "mechanism.rs": {
+  "spare.rs": {
     "jobs": [
       "fmt-seeddesk-desktop",
       "clippy-seeddesk-desktop",

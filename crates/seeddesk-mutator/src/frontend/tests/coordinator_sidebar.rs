@@ -346,6 +346,8 @@ fn scrolled_sidebar_preserves_viewport_on_child_order_and_prepared_rows() {
     let store = headless.mutator.chat_store.clone();
     for (number, steps) in [1, -2, 1].into_iter().enumerate() {
         headless.wheel(pointer, steps);
+        // Rows only arrive once the pointer has left them.
+        headless.point_away();
         let page = sidebar_page(&headless);
         let first = headless.mutator.sidebar_first_visible;
         let child = format!("{:032x}", 100 + number);

@@ -1,24 +1,4 @@
 {
-  "contours.rs": {
-    "jobs": [
-      "fmt-seeddesk-desktop",
-      "clippy-seeddesk-desktop",
-      "build-rust-desktop-no-default-features",
-      "build-rust-desktop-all-features",
-      "build-runtime-desktop",
-      "tests-desktop-bin-seeddesk-desktop"
-    ]
-  },
-  "magnetism.rs": {
-    "jobs": [
-      "fmt-seeddesk-desktop",
-      "clippy-seeddesk-desktop",
-      "build-rust-desktop-no-default-features",
-      "build-rust-desktop-all-features",
-      "build-runtime-desktop",
-      "tests-desktop-bin-seeddesk-desktop"
-    ]
-  },
   "chooser_walk.rs": {
     "jobs": [
       "fmt-seeddesk-desktop",
@@ -31,16 +11,6 @@
       "py-desktop-scenarios",
       "py-gate-records",
       "tests-root-headless-session"
-    ]
-  },
-  "dimensions.rs": {
-    "jobs": [
-      "fmt-seeddesk-desktop",
-      "clippy-seeddesk-desktop",
-      "build-rust-desktop-no-default-features",
-      "build-rust-desktop-all-features",
-      "build-runtime-desktop",
-      "tests-desktop-bin-seeddesk-desktop"
     ]
   },
   "mouse_buttons.rs": {
@@ -692,6 +662,17 @@
       "theme-ratchet"
     ]
   },
+  "power_service.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-root-headless-session"
+    ]
+  },
   "power_settings.rs": {
     "jobs": [
       "fmt-seeddesk-desktop",
@@ -1318,36 +1299,6 @@
       "tests-desktop-bin-seeddesk-desktop",
       "vm-desktop-services",
       "tests-root-footage-mutator"
-    ]
-  },
-  "screen_effect.rs": {
-    "jobs": [
-      "fmt-seeddesk-desktop",
-      "clippy-seeddesk-desktop",
-      "build-rust-desktop-no-default-features",
-      "build-rust-desktop-all-features",
-      "build-runtime-desktop",
-      "tests-desktop-bin-seeddesk-desktop"
-    ]
-  },
-  "flow_print.rs": {
-    "jobs": [
-      "fmt-seeddesk-desktop",
-      "clippy-seeddesk-desktop",
-      "build-rust-desktop-no-default-features",
-      "build-rust-desktop-all-features",
-      "build-runtime-desktop",
-      "tests-desktop-bin-seeddesk-desktop"
-    ]
-  },
-  "living_background.rs": {
-    "jobs": [
-      "fmt-seeddesk-desktop",
-      "clippy-seeddesk-desktop",
-      "build-rust-desktop-no-default-features",
-      "build-rust-desktop-all-features",
-      "build-runtime-desktop",
-      "tests-desktop-bin-seeddesk-desktop"
     ]
   },
   "theme_access.rs": {
@@ -2624,6 +2575,17 @@
       "tests-desktop-bin-seeddesk-desktop"
     ]
   },
+  "display_service.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-root-headless-session"
+    ]
+  },
   "screen_sharing.rs": {
     "jobs": [
       "fmt-seeddesk-desktop",
@@ -3135,116 +3097,6 @@
       "tests-root-headless-session"
     ]
   },
-  "optics.rs": {
-    "jobs": [
-      "fmt-seeddesk-desktop",
-      "clippy-seeddesk-desktop",
-      "build-rust-desktop-no-default-features",
-      "build-rust-desktop-all-features",
-      "build-runtime-desktop",
-      "tests-desktop-bin-seeddesk-desktop"
-    ]
-  },
-  "route.rs": {
-    "jobs": [
-      "fmt-seeddesk-desktop",
-      "clippy-seeddesk-desktop",
-      "build-rust-desktop-no-default-features",
-      "build-rust-desktop-all-features",
-      "build-runtime-desktop",
-      "tests-desktop-bin-seeddesk-desktop"
-    ]
-  },
-  "puppet.rs": {
-    "jobs": [
-      "fmt-seeddesk-desktop",
-      "clippy-seeddesk-desktop",
-      "build-rust-desktop-no-default-features",
-      "build-rust-desktop-all-features",
-      "build-runtime-desktop",
-      "tests-desktop-bin-seeddesk-desktop"
-    ]
-  },
-  "growth.rs": {
-    "jobs": [
-      "fmt-seeddesk-desktop",
-      "clippy-seeddesk-desktop",
-      "build-rust-desktop-no-default-features",
-      "build-rust-desktop-all-features",
-      "build-runtime-desktop",
-      "tests-desktop-bin-seeddesk-desktop"
-    ]
-  },
-  "strings.rs": {
-    "jobs": [
-      "fmt-seeddesk-desktop",
-      "clippy-seeddesk-desktop",
-      "build-rust-desktop-no-default-features",
-      "build-rust-desktop-all-features",
-      "build-runtime-desktop",
-      "tests-desktop-bin-seeddesk-desktop"
-    ]
-  },
-  "granular.rs": {
-    "jobs": [
-      "fmt-seeddesk-desktop",
-      "clippy-seeddesk-desktop",
-      "build-rust-desktop-no-default-features",
-      "build-rust-desktop-all-features",
-      "build-runtime-desktop",
-      "tests-desktop-bin-seeddesk-desktop"
-    ]
-  },
-  "kinegram.rs": {
-    "jobs": [
-      "fmt-seeddesk-desktop",
-      "clippy-seeddesk-desktop",
-      "build-rust-desktop-no-default-features",
-      "build-rust-desktop-all-features",
-      "build-runtime-desktop",
-      "tests-desktop-bin-seeddesk-desktop"
-    ]
-  },
-  "braid.rs": {
-    "jobs": [
-      "fmt-seeddesk-desktop",
-      "clippy-seeddesk-desktop",
-      "build-rust-desktop-no-default-features",
-      "build-rust-desktop-all-features",
-      "build-runtime-desktop",
-      "tests-desktop-bin-seeddesk-desktop"
-    ]
-  },
-  "flock.rs": {
-    "jobs": [
-      "fmt-seeddesk-desktop",
-      "clippy-seeddesk-desktop",
-      "build-rust-desktop-no-default-features",
-      "build-rust-desktop-all-features",
-      "build-runtime-desktop",
-      "tests-desktop-bin-seeddesk-desktop"
-    ]
-  },
-  "inlay.rs": {
-    "jobs": [
-      "fmt-seeddesk-desktop",
-      "clippy-seeddesk-desktop",
-      "build-rust-desktop-no-default-features",
-      "build-rust-desktop-all-features",
-      "build-runtime-desktop",
-      "tests-desktop-bin-seeddesk-desktop"
-    ]
-  },
-  "photogram.rs": {
-    "jobs": [
-      "fmt-seeddesk-desktop",
-      "clippy-seeddesk-desktop",
-      "build-rust-desktop-no-default-features",
-      "build-rust-desktop-all-features",
-      "build-runtime-desktop",
-      "tests-desktop-bin-seeddesk-desktop"
-    ]
-  },
   "own_files.rs": {
     "jobs": [
       "fmt-seeddesk-desktop",
@@ -3256,6 +3108,32 @@
       "vm-desktop-services",
       "py-gate-records",
       "tests-root-headless-session"
+    ]
+  },
+  "bar_sections.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "vm-full-session-chain",
+      "py-gate-records",
+      "tests-root-headless-session",
+      "theme-ratchet"
+    ]
+  },
+  "chrome_slots.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "build-runtime-desktop",
+      "tests-desktop-bin-seeddesk-desktop",
+      "tests-root-headless-session",
+      "theme-ratchet"
     ]
   }
 }

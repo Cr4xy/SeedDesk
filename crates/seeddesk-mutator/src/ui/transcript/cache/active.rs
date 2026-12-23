@@ -215,6 +215,13 @@ impl ActiveMessages {
             }
         }
     }
+    pub fn forget(&mut self, key: Key) {
+        if let Some(entry) = self.entries.remove(&key) {
+            for payload in entry.payload.iter().chain(entry.previous.iter()) {
+                self.retire(payload);
+            }
+        }
+    }
     pub fn end(&mut self) {
         let obsolete: Vec<_> = self
             .entries

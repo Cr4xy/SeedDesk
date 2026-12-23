@@ -1189,8 +1189,8 @@ EOF
 # well, so it stays the one script that names the toolchain selector:
 # scripts/install-host-dependencies.sh asks for it, as the account that
 # builds, on a machine that has never built SeedDesk. The pinned release is
-# installed beside every other toolchain, with the profile and components its
-# file declares, by scripts/rust_toolchain.py from /, so no directory's
+# installed beside every other toolchain, with the profile, components and any
+# targets its file declares, by scripts/rust_toolchain.py from /, so no directory's
 # toolchain file chooses another. An account without a default toolchain gets
 # this one, so cargo works in its own terminal too; a default the person chose
 # is left alone.
@@ -1274,6 +1274,25 @@ fi
 # bin directory goes first (scripts/rust_toolchain.py run_path).
 if [ -n "$RUSTUP_ARGV0" ] && [ -z "${SEEDDESK_MERGE_TOOLCHAIN_ROOT:-}" ]; then
     TOOLCHAIN_BIN_PATH="$TOOLCHAIN_RUSTUP_HOME/toolchains/$RUST_TOOLCHAIN-$RUST_HOST_TRIPLE/bin:$TOOLCHAIN_BIN_PATH"
+fi
+if [ "$RUST_TOOLCHAIN_FILE" = "$ROOT/rust-toolchain.toml" ] &&
+   /usr/bin/grep -Eq '^[[:space:]]*targets[[:space:]]*=' "$RUST_TOOLCHAIN_FILE"; then
+    PINNED_TARGETS=$(/usr/bin/python3 -I -B "$ROOT/scripts/rust_toolchain.py" targets --root "$ROOT") || exit 1
+    if [ -n "$PINNED_TARGETS" ]; then
+        while IFS= read -r PINNED_TARGET; do
+            [ -n "$PINNED_TARGET" ] || continue
+            if [ ! -d "$TOOLCHAIN_RUSTUP_HOME/toolchains/$RUST_TOOLCHAIN-$RUST_HOST_TRIPLE/lib/rustlib/$PINNED_TARGET/lib" ]; then
+                if [ -n "${SEEDDESK_MERGE_TOOLCHAIN_ROOT:-}" ]; then
+                    echo "The protected Rust $RUST_TOOLCHAIN installation is missing pinned target $PINNED_TARGET; refusing to use the account toolchain." >&2
+                else
+                    echo "Rust $RUST_TOOLCHAIN is missing pinned target $PINNED_TARGET for $INVOKING_USER. Repair: scripts/cargo.sh install-toolchain, as yourself and not with sudo. Verify: scripts/cargo.sh version" >&2
+                fi
+                exit 1
+            fi
+        done <<EOF
+$PINNED_TARGETS
+EOF
+    fi
 fi
 
 # Cargo must never resolve or execute dependency code until every exact

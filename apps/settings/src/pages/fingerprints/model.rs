@@ -138,6 +138,34 @@ pub enum Failure {
     /// The provider refused, under this exact D-Bus error name.
     Provider(String),
 }
+impl Failure {
+    /// Whether the reader and the fingers read from it can no longer be relied on. Every other
+    /// failure is about one attempt, which the person can repeat or change at once.
+    pub(super) fn loses_reader(&self) -> bool {
+        match self {
+            Self::Busy
+            | Self::PermissionDenied
+            | Self::StaleSelection
+            | Self::Cancelled
+            | Self::EnrollFailed
+            | Self::StorageFull
+            | Self::Duplicate
+            | Self::Provider(_) => false,
+            Self::ServiceUnavailable
+            | Self::NoReader
+            | Self::Unsupported
+            | Self::Locked
+            | Self::SessionUnavailable
+            | Self::OwnerLost
+            | Self::ReaderChanged
+            | Self::SeveralReaders
+            | Self::AccountChanged
+            | Self::InvalidReply
+            | Self::Transport
+            | Self::Disconnected => true,
+        }
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct View {

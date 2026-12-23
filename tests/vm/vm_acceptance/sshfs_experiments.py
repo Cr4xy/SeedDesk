@@ -218,7 +218,7 @@ def bind_sshfs_experiments(guest, backend):
             # has the keys, so what is typed replaces it, and choosing a folder
             # afterwards keeps it.
             type_text(guest, parameters.file_name)
-            wait_control(guest, Selector("file-explorer", "field", parameters.file_name, window=explorer))
+            wait_control(guest, Selector("file-explorer", "text-field", parameters.file_name, window=explorer))
             note = Selector("file-explorer", "file", "note", window=explorer)
             press_control(guest, Selector("file-explorer", "button", parameters.target_name + " — Connected",
                                           window=explorer),

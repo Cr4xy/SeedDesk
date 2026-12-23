@@ -8,6 +8,7 @@ pub enum Op {
     Fill(Part, Area, Color),
     Shaped(Part, Shaped),
     Stroke(Part, Point, Point, f32, Color),
+    Polygon(Part, Vec<Point>, Color),
     Text(Part, Area, String, Color, FaceRole),
     Image(Part, Area, u32, u32),
     Icon(Part, Area, Icon, Color),
@@ -45,6 +46,11 @@ impl Painter for Recording {
 
     fn stroke(&mut self, from: Point, to: Point, width: f32, color: Color) {
         self.ops.push(Op::Stroke(self.part, from, to, width, color));
+    }
+
+    fn polygon(&mut self, points: &[Point], color: Color) {
+        self.ops
+            .push(Op::Polygon(self.part, points.to_vec(), color));
     }
 
     fn text(&mut self, area: Area, text: &Text<'_>) {

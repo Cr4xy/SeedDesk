@@ -20,6 +20,8 @@ pub(crate) struct PreparedModelLine {
 /// the full conversation.
 pub(crate) struct PreparedLine {
     pub(crate) models: Vec<PreparedModelLine>,
+    /// Sends the opening, as Enter in an empty message field does.
+    pub(crate) start: Area,
     pub(crate) add: Area,
     pub(crate) text_right: i32,
     pub(crate) text_limit: i32,
@@ -30,6 +32,7 @@ pub(crate) struct PreparedLine {
 pub(crate) enum PreparedControl {
     Step { line: usize, step: StartsStep },
     Account { line: usize },
+    Start,
     AddModel,
 }
 
@@ -67,6 +70,9 @@ pub(crate) fn prepared_control_at(
             });
         }
     }
+    if layout.start.contains(x, y) {
+        return Some(PreparedControl::Start);
+    }
     layout
         .add
         .contains(x, y)
@@ -94,6 +100,7 @@ pub(crate) fn prepared_control_area(
             (accounts.get(line) == Some(&true)).then_some(())?;
             layout.models.get(line)?.account
         }
+        PreparedControl::Start => Some(layout.start),
         PreparedControl::AddModel => Some(layout.add),
     }
 }
@@ -163,9 +170,17 @@ pub(crate) fn prepared_line_layout(
         width: add_width,
         height: PREPARED_STARTS_BUTTON_SIZE,
     };
-    let text_right = add.x - PREPARED_STARTS_GAP;
+    // Stepping a model down to no chats takes its line away and brings this
+    // one up under the pointer, so Start keeps clear of the steppers' column.
+    let steppers = right - PREPARED_STARTS_BUTTON_SIZE * 2 - count_width;
+    let start = Area {
+        x: add.x.min(steppers) - PREPARED_STARTS_GAP - add_width,
+        ..add
+    };
+    let text_right = start.x - PREPARED_STARTS_GAP;
     PreparedLine {
         models,
+        start,
         add,
         text_right,
         text_limit: text_right.saturating_sub(sidebar + 34).max(1),
@@ -208,7 +223,7 @@ pub(crate) fn prepared_account_offers(
                 .account(model)
                 .and_then(|id| listed.account(id))
                 .filter(|account| account.enabled)
-                .map_or(PREPARED_ACCOUNT_AUTO_LABEL, |account| {
+                .map_or(prepared_account_auto_label(), |account| {
                     account.display_name()
                 })
                 .to_owned();
@@ -226,7 +241,7 @@ pub(crate) fn prepared_account_offers(
 pub(crate) fn prepared_account_choices(
     listed: &crate::ProviderAccounts,
 ) -> Vec<(Option<String>, String)> {
-    std::iter::once((None, PREPARED_ACCOUNT_AUTO_LABEL.to_owned()))
+    std::iter::once((None, prepared_account_auto_label().to_owned()))
         .chain(
             listed
                 .accounts
@@ -240,7 +255,7 @@ pub(crate) fn prepared_account_choices(
 /// Draw the block that stands under a chat's prepared messages, where the
 /// answer to them will stand: which models the opening is set to start chats
 /// on, which account each starts them on where there is a choice, how many
-/// each takes, and what the keystroke that sends them is.
+/// each takes, and how they are sent.
 ///
 /// Each model line names its model in that model's own color, so a task
 /// standing ready on three of them reads as three at a glance. A stepper's two
@@ -379,7 +394,7 @@ pub(crate) fn draw_prepared_hint(
             );
         }
     }
-    let text = fit_text_prefix(font, PREPARED_MESSAGES_HINT, layout.text_limit, text_size);
+    let text = fit_text_prefix(font, prepared_messages_hint(), layout.text_limit, text_size);
     let text_width_taken = text_width(font, &text, text_size).ceil() as i32;
     draw_text_clipped(
         canvas,
@@ -394,8 +409,14 @@ pub(crate) fn draw_prepared_hint(
     );
     pill(
         canvas,
+        layout.start,
+        crate::ui::view::panels_localization::text("prepared.start"),
+        true,
+    );
+    pill(
+        canvas,
         layout.add,
-        PREPARED_FLEET_ADD_LABEL,
+        prepared_fleet_add_label(),
         fleet.may_add(),
     );
 }

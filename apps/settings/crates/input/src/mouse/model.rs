@@ -9,6 +9,34 @@ use crate::mouse::service::{Acceleration, Settings};
 use crate::mouse::widget::WidgetSource;
 
 pub const SWITCH_DEFINITION: WidgetSource = widget_source!(Definition);
+pub const WHEEL_DEFINITION: WidgetSource = widget_source!(Definition);
+
+/// The wheel scroll amounts offered, in percent of the desktop's own. One more answer after them
+/// withdraws the choice and goes back to the default.
+pub const WHEEL_PERCENTS: [u16; 5] = [25, 50, 100, 200, 400];
+pub const WHEEL_ANSWERS: usize = WHEEL_PERCENTS.len() + 1;
+
+/// What one wheel answer reads on its button.
+#[must_use]
+pub fn wheel_answer(answer: usize) -> String {
+    WHEEL_PERCENTS
+        .get(answer)
+        .map_or_else(|| t("Default").to_owned(), |percent| format!("{percent}%"))
+}
+
+/// What one wheel answer is called where it is read without its card.
+#[must_use]
+pub fn wheel_label(answer: usize) -> String {
+    WHEEL_PERCENTS.get(answer).map_or_else(
+        || t("Use default wheel amount").to_owned(),
+        |percent| {
+            crate::localization::message(
+                "Wheel amount: {percent}%",
+                &[("percent", &percent.to_string())],
+            )
+        },
+    )
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Switch {

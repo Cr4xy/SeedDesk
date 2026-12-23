@@ -19,7 +19,6 @@ use crate::geom::Rect;
 use crate::layout::{self, Frame};
 use crate::paint;
 use crate::report::Group;
-use crate::theme;
 use seeddesk_app_drawing::widget::{Hierarchy, WidgetInspectionPayload};
 use seeddesk_app_widgets::find_bar;
 use seeddesk_app_widgets::split_pane;
@@ -29,6 +28,26 @@ const DIVIDER: split_pane::Described<'static> = split_pane::Described {
     second: "the readings",
     placed: layout::SIDEBAR_SPLIT,
 };
+
+/// Describes an app foreground overlay (`tooltip` or `copy_menu`) when it covers `(x, y)`, so
+/// the shell inspects it before the command toolbar beneath it.
+pub fn foreground_payload(app: &App, x: f64, y: f64) -> Option<WidgetInspectionPayload> {
+    let window = Rect::new(0, 0, app.width, app.height);
+    if !x.is_finite() || !y.is_finite() || !window.holds(x, y) {
+        return None;
+    }
+    if let Some(popup) = &app.tooltip.popup {
+        if popup.area.holds(x, y) {
+            return payload(app, x, y);
+        }
+    }
+    if let Some(menu) = layout::copy_menu(app) {
+        if menu.placed.holds(x, y) {
+            return payload(app, x, y);
+        }
+    }
+    None
+}
 
 pub fn payload(app: &App, x: f64, y: f64) -> Option<WidgetInspectionPayload> {
     let window = Rect::new(0, 0, app.width, app.height);
@@ -199,7 +218,27 @@ fn detail(app: &App, frame: &Frame, nodes: &mut Hierarchy, x: f64, y: f64) {
         );
         return;
     }
-    let Some(Control::Line(index)) = app.hovered_at(x, y) else {
+    let hovered = app.hovered_at(x, y);
+    if let Some(Control::JumpSection(cat)) = hovered {
+        let empty = layout::empty_search(frame, app);
+        if let Some((_, label, rect)) = empty.jumps.into_iter().find(|(index, _, _)| *index == cat)
+        {
+            nodes.push_rect(
+                label,
+                "button",
+                true,
+                rect,
+                &[
+                    layout::JUMP_DEFINITION,
+                    paint::BUTTON_DRAW,
+                    App::HIT_TEST,
+                    App::PRESS_ACTION,
+                ],
+            );
+        }
+        return;
+    }
+    let Some(Control::Line(index) | Control::OpenRow(index)) = hovered else {
         return;
     };
     let Some(placed) = app.lines.get(index) else {
@@ -223,7 +262,7 @@ fn detail(app: &App, frame: &Frame, nodes: &mut Hierarchy, x: f64, y: f64) {
                 row,
                 &[paint::HEADING_DRAW, group.source],
             );
-            note(nodes, group, row, x, y);
+            note(nodes, app, group, row, x, y);
         }
         Line::Reading {
             group, row: which, ..
@@ -241,8 +280,23 @@ fn detail(app: &App, frame: &Frame, nodes: &mut Hierarchy, x: f64, y: f64) {
                 row,
                 &[paint::READING_DRAW, App::HIT_TEST, group.source],
             );
-            let (label, value) = layout::reading(row);
-            if label.holds(x, y) {
+            let (label, value, action) =
+                layout::reading_parts(row, &app.text, reading.target.is_some());
+            if !action.is_empty() && action.holds(x, y) {
+                nodes.push_rect(
+                    crate::locale::text("Open"),
+                    "button",
+                    true,
+                    action.intersect(frame.detail_list),
+                    &[
+                        layout::READING_DEFINITION,
+                        paint::BUTTON_DRAW,
+                        App::HIT_TEST,
+                        App::PRESS_ACTION,
+                        group.source,
+                    ],
+                );
+            } else if label.holds(x, y) {
                 nodes.push_rect(
                     reading.display_label().into_owned(),
                     "text",
@@ -255,7 +309,7 @@ fn detail(app: &App, frame: &Frame, nodes: &mut Hierarchy, x: f64, y: f64) {
                     ],
                 );
             } else if value.holds(x, y) {
-                for (area, line) in layout::value_rows(app, index) {
+                for (area, line) in layout::value_rows(frame, app, index) {
                     if !area.holds(x, y) {
                         continue;
                     }
@@ -300,13 +354,12 @@ fn scrollbar(nodes: &mut Hierarchy, label: &str, track: Rect, thumb: Rect, x: f6
     }
 }
 
-fn note(nodes: &mut Hierarchy, group: &Group, row: Rect, x: f64, y: f64) {
+fn note(nodes: &mut Hierarchy, app: &App, group: &Group, row: Rect, x: f64, y: f64) {
     let Some(text) = &group.note else {
         return;
     };
-    let inside = row.inset_xy(theme::cell_inset(), 0);
-    let (_, area) = inside.split_left((inside.width * 2 / 3).max(0));
-    if area.holds(x, y) {
+    let (_, area) = layout::heading(row, &app.text, Some(text.as_str()));
+    if !area.is_empty() && area.holds(x, y) {
         nodes.push_rect(
             text.clone(),
             "text",
@@ -366,12 +419,41 @@ pub fn inventory(app: &App, max_nodes: u32) -> seeddesk_app_ui::inventory::Inven
     for row in &tree.rows {
         probe!(&mut points, window, row.visible, row.disclosure);
     }
-    for index in 0..app.lines.len() {
-        let row = layout::line_row(&layout, app, index);
-        let (name, value) = layout::reading(row);
-        probe!(&mut points, window, row, name, value);
-        for (area, _) in layout::value_rows(app, index) {
-            probe!(&mut points, window, area.intersect(layout.detail_list));
+    if app.lines.is_empty() {
+        for (_, _, rect) in layout::empty_search(&layout, app).jumps {
+            probe!(&mut points, window, rect);
+        }
+    } else {
+        let first = app
+            .lines
+            .partition_point(|placed| placed.bottom() <= app.detail_scroll.pixels());
+        let category = app.report.categories.get(app.selected);
+        for index in first..app.lines.len() {
+            let row = layout::line_row(&layout, app, index);
+            if row.y >= layout.detail_list.bottom() {
+                break;
+            }
+            let linked = match app.lines[index].line {
+                Line::Reading {
+                    group, row: which, ..
+                } => category
+                    .and_then(|c| c.groups.get(group))
+                    .and_then(|g| g.rows.get(which))
+                    .is_some_and(|r| r.target.is_some()),
+                _ => false,
+            };
+            let (name, value, action) = layout::reading_parts(row, &app.text, linked);
+            probe!(
+                &mut points,
+                window,
+                row.intersect(layout.detail_list),
+                name.intersect(layout.detail_list),
+                value.intersect(layout.detail_list),
+                action.intersect(layout.detail_list)
+            );
+            for (area, _) in layout::value_rows(&layout, app, index) {
+                probe!(&mut points, window, area.intersect(layout.detail_list));
+            }
         }
     }
     seeddesk_app_ui::inventory::collect(
@@ -579,7 +661,7 @@ mod tests {
         app.rebuild();
         let im = super::inventory(&app, 256);
         assert_inventory(&im, |x, y| payload(&app, x, y));
-        for lbl in ["Copy this reading", "Copy section"] {
+        for lbl in ["Copy value", "Copy this reading", "Copy section"] {
             assert!(find(&im, "menu-item", lbl).interaction.supports_press);
         }
         let mut btns = im.nodes.iter().filter(|n| n.role == "button");
@@ -611,10 +693,16 @@ mod tests {
             .unwrap();
         let exp = ta.value_lines[&(0, 0)].last().unwrap().clone();
         assert!(exp.ends_with("TAIL-é界"));
-        let last_r = layout::value_rows(&ta, idx).last().unwrap().0;
+        let last_r = layout::value_rows(&layout::frame(&ta), &ta, idx)
+            .last()
+            .unwrap()
+            .0;
         let off = (last_r.bottom() - layout::frame(&ta).detail_list.bottom()).max(0) as usize;
         ta.detail_scroll = seeddesk_app_widgets::scroll_view::ScrollView::at(off);
-        let tail = layout::value_rows(&ta, idx).last().unwrap().0;
+        let tail = layout::value_rows(&layout::frame(&ta), &ta, idx)
+            .last()
+            .unwrap()
+            .0;
         run(&ta, &[(centre(tail), "", &exp, false)]);
         let _ = find(&super::inventory(&ta, 128), "", &exp);
         assert_eq!(ta.report.categories[0].groups[0].rows[0].value, orig);

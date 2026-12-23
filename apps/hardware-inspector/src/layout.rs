@@ -2,6 +2,7 @@
 //! call frame() so drawn bounds and hit targets cannot diverge.
 
 use seeddesk_app_drawing::widget_source;
+use seeddesk_app_widgets::controls::{ButtonStyle, Look};
 use seeddesk_app_widgets::find_bar;
 use seeddesk_app_widgets::menu::{self, Anchor, Item, MenuStyle, Row};
 use seeddesk_app_widgets::scroll_view::Extent;
@@ -18,6 +19,7 @@ pub const FRAME_DEFINITION: WidgetSource = widget_source!(Definition);
 pub const READING_DEFINITION: WidgetSource = widget_source!(Definition);
 pub const THUMB_DEFINITION: WidgetSource = widget_source!(Definition);
 pub const SIDEBAR_SPLIT: WidgetSource = widget_source!(Definition);
+pub const JUMP_DEFINITION: WidgetSource = widget_source!(Definition);
 
 /// Uses an on-the-edge split taking zero width and drawing no idle line because the sidebar's
 /// sunken border already marks the boundary.
@@ -65,13 +67,7 @@ pub fn frame(app: &App) -> Frame {
         (theme::toolbar_height() - theme::button_height()) / 2,
     );
     let table = app.command_table();
-    let offered = table.toolbar(inside, &app.text);
-    let command_width = offered
-        .buttons
-        .iter()
-        .fold(Rect::EMPTY, |area, (_, button)| area.union(*button))
-        .union(offered.more.unwrap_or(Rect::EMPTY))
-        .width;
+    let command_width = table.toolbar_width(&app.text, false).min(inside.width);
     let (rest, commands) = inside.split_right(command_width);
     let (rest, _) = rest.split_right(theme::role_gap());
     let search_width = theme::field_width().min((rest.width - theme::role_gap()).max(0));
@@ -200,6 +196,23 @@ pub fn line_row(frame: &Frame, app: &App, index: usize) -> Rect {
     )
 }
 
+/// Splits a group heading bar between its title and optional right-hand note. When there is no
+/// note, the title uses the full width; when a note exists, it takes only the room it needs (up to
+/// 40% of the bar) so long titles are not unnecessarily clipped.
+pub fn heading(row: Rect, text: &crate::text::Text, note: Option<&str>) -> (Rect, Rect) {
+    let inside = row.inset_xy(theme::cell_inset(), 0);
+    let Some(note_text) = note else {
+        return (inside, Rect::EMPTY);
+    };
+    let gap = theme::cell_inset();
+    let max_note = (inside.width * 2 / 5).max(0);
+    let measured = text.measure(note_text, theme::small_text_size());
+    let note_width = measured.min(max_note).min((inside.width - gap).max(0));
+    let (left, note_area) = inside.split_right(note_width);
+    let (title_area, _) = left.split_right(gap.min(left.width));
+    (title_area, note_area)
+}
+
 /// Splits a reading into label and value columns; clamps the 1/3 label share between LABEL_MINIMUM
 /// and LABEL_MAXIMUM so narrow windows do not crush labels and wide windows avoid huge gaps.
 pub fn reading(row: Rect) -> (Rect, Rect) {
@@ -209,6 +222,135 @@ pub fn reading(row: Rect) -> (Rect, Rect) {
         .min(inside.width);
     let (label, value) = inside.split_left(label_width);
     (label, value.inset_xy(theme::cell_inset(), 0))
+}
+
+/// Splits a reading row into label, value, and optional trailing "Open" button for rows that link
+/// to another section. Unlinked rows keep the exact geometry of [`reading`].
+pub fn reading_parts(row: Rect, text: &crate::text::Text, linked: bool) -> (Rect, Rect, Rect) {
+    let (label, value) = reading(row);
+    if !linked {
+        return (label, value, Rect::EMPTY);
+    }
+    let style = ButtonStyle::standard(Look::Plain);
+    let open_label = crate::locale::text("Open");
+    let gap = theme::role_gap();
+    let max_width = (value.width / 2).max(0);
+    let button_width = (text.measure(open_label, style.label_size) + 20)
+        .max(56)
+        .min(max_width);
+    if button_width <= 0 || value.width <= button_width + gap {
+        return (label, value, Rect::EMPTY);
+    }
+    let (rest, action_slot) = value.split_right(button_width);
+    let (value_area, _) = rest.split_right(gap.min(rest.width));
+    let height = (theme::row_height() - 4).clamp(16, row.height.max(0));
+    let button = Rect::new(
+        action_slot.x,
+        row.y + (theme::row_height() - height) / 2,
+        action_slot.width,
+        height,
+    );
+    (label, value_area, button)
+}
+
+/// Empty-search view: message line, optional hint, and wrapped jump chips for other sections that
+/// hold matches under the active search and gap filter.
+pub struct EmptySearch {
+    pub message: Rect,
+    pub hint: Rect,
+    pub jumps: Vec<(usize, String, Rect)>,
+}
+
+pub fn empty_search(frame: &Frame, app: &App) -> EmptySearch {
+    let area = frame
+        .detail_list
+        .inset_xy(theme::role_padding(), theme::role_padding());
+    let line_h = theme::row_height();
+    let gap = theme::role_gap();
+    let style = ButtonStyle::standard(Look::Plain);
+    let button_h = theme::button_height();
+
+    let matching: Vec<(usize, String)> = if app.needle().is_empty() {
+        Vec::new()
+    } else {
+        app.report
+            .categories
+            .iter()
+            .enumerate()
+            .filter_map(|(index, category)| {
+                let count = app.category_matches.get(index).copied().unwrap_or(0);
+                (index != app.selected && count > 0).then(|| {
+                    (
+                        index,
+                        format!(
+                            "{} ({})",
+                            category.display_title(),
+                            crate::format::thousands(count as u64)
+                        ),
+                    )
+                })
+            })
+            .collect()
+    };
+
+    if matching.is_empty() {
+        return EmptySearch {
+            message: frame.detail_list,
+            hint: Rect::EMPTY,
+            jumps: Vec::new(),
+        };
+    }
+
+    // Wrap chips to estimate total block height so the whole block sits cleanly centered.
+    let mut rows: Vec<Vec<(usize, String, i32)>> = vec![Vec::new()];
+    let mut row_w = 0;
+    for (index, label) in matching {
+        let width = (app.text.measure(&label, style.label_size) + 24)
+            .max(72)
+            .min(area.width.max(1));
+        let needed = if rows.last().is_some_and(|r| r.is_empty()) {
+            width
+        } else {
+            row_w + gap + width
+        };
+        if !rows.last().is_some_and(|r| r.is_empty()) && needed > area.width {
+            rows.push(Vec::new());
+            row_w = 0;
+        }
+        if !rows.last().is_some_and(|r| r.is_empty()) {
+            row_w += gap;
+        }
+        row_w += width;
+        rows.last_mut().unwrap().push((index, label, width));
+    }
+
+    let chips_h = rows.len() as i32 * button_h + (rows.len().saturating_sub(1) as i32) * gap;
+    let total_h = line_h + gap + line_h + gap * 2 + chips_h;
+    let start_y = area.y + ((area.height - total_h) / 2).max(0);
+    let message = Rect::new(area.x, start_y, area.width, line_h);
+    let hint = Rect::new(area.x, message.bottom() + gap, area.width, line_h);
+
+    let mut jumps = Vec::new();
+    let mut y = hint.bottom() + gap * 2;
+    for row in rows {
+        if y + button_h > frame.detail_list.bottom() {
+            break;
+        }
+        let width_sum: i32 = row.iter().map(|(_, _, w)| *w).sum::<i32>()
+            + (row.len().saturating_sub(1) as i32) * gap;
+        let mut x = area.x + ((area.width - width_sum) / 2).max(0);
+        for (index, label, width) in row {
+            jumps.push((index, label, Rect::new(x, y, width, button_h)));
+            x += width + gap;
+        }
+        y += button_h + gap;
+    }
+
+    EmptySearch {
+        message,
+        hint,
+        jumps,
+    }
 }
 
 pub fn wrap_value(text: &crate::text::Text, value: &str, width: i32) -> Vec<String> {
@@ -230,12 +372,19 @@ pub fn wrap_value(text: &crate::text::Text, value: &str, width: i32) -> Vec<Stri
         .collect()
 }
 
-pub fn value_rows(app: &App, index: usize) -> Vec<(Rect, &str)> {
+pub fn value_rows<'a>(frame: &Frame, app: &'a App, index: usize) -> Vec<(Rect, &'a str)> {
     let placed = &app.lines[index];
     let crate::app::Line::Reading { group, row, .. } = placed.line else {
         return Vec::new();
     };
-    let value = reading(line_row(&frame(app), app, index)).1;
+    let linked = app
+        .report
+        .categories
+        .get(app.selected)
+        .and_then(|c| c.groups.get(group))
+        .and_then(|g| g.rows.get(row))
+        .is_some_and(|r| r.target.is_some());
+    let (_, value, _) = reading_parts(line_row(frame, app, index), &app.text, linked);
     app.value_lines
         .get(&(group, row))
         .into_iter()
@@ -315,7 +464,10 @@ mod tests {
                 app.lines[index].height,
                 wrapped.len() as i32 * theme::row_height()
             );
-            assert_eq!(super::value_rows(&app, index).len(), wrapped.len());
+            assert_eq!(
+                super::value_rows(&frame(&app), &app, index).len(),
+                wrapped.len()
+            );
         }
         app.report.categories[0].groups[0].rows[0].value = "short".into();
         app.rebuild();
@@ -408,6 +560,23 @@ mod tests {
         assert_eq!(
             line_row(&super::frame(&app), &app, 0).y,
             frame.detail_list.y - 25
+        );
+    }
+
+    #[test]
+    fn a_heading_uses_the_whole_width_when_there_is_no_note() {
+        let (app, _scratch) = app("layout-heading");
+        let row = Rect::new(0, 0, 600, theme::group_header_height());
+        let (title, note) = super::heading(row, &app.text, None);
+        assert_eq!(title, row.inset_xy(theme::cell_inset(), 0));
+        assert!(note.is_empty());
+
+        let (title_noted, note_area) = super::heading(row, &app.text, Some("card0"));
+        assert!(!note_area.is_empty());
+        assert!(title_noted.right() < note_area.x);
+        assert!(
+            title_noted.width > row.width * 2 / 3,
+            "a short note leaves more than two thirds for the title"
         );
     }
 

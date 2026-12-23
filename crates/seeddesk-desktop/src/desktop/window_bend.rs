@@ -1,52 +1,21 @@
-//! Samples theme deformer lattices sparser than tracks because the broker interpolates between
-//! them. When chrome cannot be handed off as a run, `bend_solids` translates solid centers to keep
-//! title bars attached.
-
-mod concertina;
-mod fabric;
-pub(super) use concertina::{
-    concertina_missing_chrome, concertina_solid_chrome, discard_concertina, flatten_held_concertina,
-};
+//! Presents windows bent by a desktop switch, or swung and thrown by [`super::window_physics`].
+//! Samples their lattices sparser than tracks because the broker interpolates between them. When
+//! chrome cannot be handed off as a run, `bend_solids` translates solid centers to keep title bars
+//! attached.
 
 use super::*;
 use seeddesk_core::desktop_protocol::{
-    Deformation, DeformationFrame, InputTime, PresentationSample, PresentationTrack,
-    MAX_DEFORMATION_FRAMES, MAX_DEFORMATION_SHADE, MAX_TRACK_SAMPLES, MAX_TRACK_STEP_MICROS,
-    MIN_TRACK_STEP_MICROS,
+    Deformation, DeformationFrame, PresentationSample, PresentationTrack, MAX_DEFORMATION_FRAMES,
+    MAX_DEFORMATION_SHADE, MAX_TRACK_SAMPLES, MAX_TRACK_STEP_MICROS, MIN_TRACK_STEP_MICROS,
 };
 use seeddesk_ui::appearance::motion::running;
-use seeddesk_ui::appearance::theme::motion::{DesktopSwitch, SwitchStyle, Wobble};
-use seeddesk_ui::appearance::window_deform::{Context, Deform, Lattice};
+use seeddesk_ui::appearance::theme::motion::{DesktopSwitch, SwitchStyle};
+use seeddesk_ui::appearance::window_deform::Lattice;
 use std::f32::consts::PI;
 
 /// How far apart, at the most, a bend's lattices are taken: two frames of a
 /// sixty-hertz display, which a fold or a curl changes little across.
 pub(super) const BEND_STEP_MICROS: u64 = 20_000;
-
-/// How something is bent at one moment of its way: the deformer, how far
-/// it stands from its far end, 0, toward as drawn, 1, and what it is bent
-/// toward, relative to its middle.
-pub(super) type BentAt = (Deform, f32, Option<[f32; 2]>);
-
-/// Samples `after` over `extent` (`seed` distinguishes creases) from `timing.0` to `timing.1` us,
-/// or static at `elapsed` us with no track. Returns `None` if never bent.
-pub(super) fn bend(
-    extent: Rect,
-    seed: u64,
-    timing: Option<(u64, u64)>,
-    elapsed: u64,
-    after: impl Fn(u64) -> Option<BentAt>,
-) -> Option<Deformation> {
-    let (deform, _, _) = after(elapsed)?;
-    if !deform.bends() || extent.width <= 0 || extent.height <= 0 {
-        return None;
-    }
-    let size = [extent.width as f32, extent.height as f32];
-    bend_lattices(extent, timing, elapsed, |at| {
-        let (deform, shown, toward) = after(at)?;
-        Some(deform.lattice(shown, &Context { size, toward, seed }))
-    })
-}
 
 fn bend_lattices(
     extent: Rect,
@@ -144,25 +113,9 @@ pub(super) fn bend_solids(solids: &mut [SolidSceneElement], from: usize, deform:
     }
 }
 
-// Wobble and desktop-switch presentations only apply to windows not in a `shell_motion` transition
+// Desktop-switch and window-physics presentations only apply to windows not in a `shell_motion` transition
 // (opening/closing/minimizing), which always takes precedence. Updated per composition via
 // `begin_bends` and queried via `bent_presentation`.
-
-const WOBBLE_SIDE: u8 = 5;
-
-/// The longest a wobbling window settles on one track before the desktop
-/// looks at it again, and hands it another if it still wobbles.
-const WOBBLE_SETTLE_MICROS: u64 = 1_200_000;
-
-/// The most time one look at a wobbling window moves it on by: a desktop
-/// that was not asked for a while finds it settled.
-const WOBBLE_LONGEST_PASS_MICROS: u64 = 4_000_000;
-
-/// Below this, in logical pixels, a wobble has settled.
-const WOBBLE_STILL: f32 = 0.3;
-
-const WOBBLE_STEP_MICROS: u64 = 20_000;
-const WOBBLE_SUBSTEP_SECONDS: f32 = 0.002;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct BentPresentation {
@@ -179,25 +132,6 @@ pub(super) struct BentPresentation {
     /// Where the desktop takes the pointer from a window flying on its own
     /// (`WindowVisualTransform::catch`).
     pub(super) catch: Option<[i32; 4]>,
-}
-
-/// A window wobbling: each lattice point's lag behind where it belongs and
-/// how fast it moves, in logical pixels, as they stood when its track was
-/// handed over, and that track.
-#[derive(Clone, Debug)]
-struct Wobbling {
-    window: u64,
-    offsets: Vec<[f32; 2]>,
-    velocities: Vec<[f32; 2]>,
-    /// How much each point lags, from 0 where the pointer holds it to 1
-    /// farthest away.
-    weights: Vec<f32>,
-    origin: [i32; 2],
-    size: [i32; 2],
-    input: Option<InputTime>,
-    now: u64,
-    age: u64,
-    handed: Option<BentPresentation>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -251,9 +185,6 @@ const SWIPE_FALLBACK_SWITCH: DesktopSwitch = DesktopSwitch {
 
 #[derive(Default)]
 struct Bends {
-    concertina: Option<Box<concertina::Press>>,
-    fabric: Option<Box<fabric::Drape>>,
-    wobbling: Vec<Wobbling>,
     switching: Option<Switching>,
     following: Option<Following>,
     presented: Vec<(u64, BentPresentation)>,
@@ -431,26 +362,18 @@ pub(super) fn keep_out_of_desktop_switch(window: u64) {
     });
 }
 
-/// Advances wobbles and desktop switches to `now` before composition, skipping `moving` windows
+/// Advances window physics and desktop switches to `now` before composition, skipping `moving` windows
 /// handled by transitions. Windows leaving in a switch remain shown until it finishes.
 pub(super) fn begin_bends(state: &mut DesktopState, now: u64, moving: &BTreeSet<u64>) {
-    let input = pointer_source_time();
-    let drag = drag_state(state);
     // A window swinging or flying by the person's choice
-    // ([`super::window_physics`]) is presented by that rather than wobbling.
+    // ([`super::window_physics`]) is presented by that.
     let (physical, physical_wake) = super::window_physics::begin_window_physics(state, moving);
-    let wobble = running(|motion| motion.window_drag);
     let outputs = shell_outputs(state);
     let extents = state
         .windows
         .iter()
         .filter(|window| window.mapped)
         .map(|window| (window.id, window_extent(window)))
-        .collect::<BTreeMap<_, _>>();
-    let rectangles = state
-        .windows
-        .iter()
-        .map(|window| (window.id, window.rectangle))
         .collect::<BTreeMap<_, _>>();
     let holding = BENDS.with(|bends| {
         let bends = &mut *bends.borrow_mut();
@@ -543,107 +466,12 @@ pub(super) fn begin_bends(state: &mut DesktopState, now: u64, moving: &BTreeSet<
             switched.push((window, presentation_along(extent, track, (0, 0), 0, at)));
         }
 
-        match wobble {
-            None => bends.wobbling.clear(),
-            Some(wobble) => {
-                let dragged = drag
-                    .filter(|drag| !moving.contains(&drag.window))
-                    .and_then(|drag| Some((drag, *extents.get(&drag.window)?)));
-                if let Some((drag, extent)) = dragged {
-                    if !bends
-                        .wobbling
-                        .iter()
-                        .any(|wobbling| wobbling.window == drag.window)
-                    {
-                        // The grab is measured from the window, which stands
-                        // below its title bar in the extent.
-                        let window = rectangles.get(&drag.window).copied().unwrap_or(extent);
-                        let held = [
-                            drag.offset_x as f32 + (window.x - extent.x) as f32,
-                            drag.offset_y as f32 + (window.y - extent.y) as f32,
-                        ];
-                        bends
-                            .wobbling
-                            .push(Wobbling::new(drag, extent, held, input, now));
-                    }
-                }
-                let mut kept = Vec::new();
-                for mut wobbling in std::mem::take(&mut bends.wobbling) {
-                    let Some(extent) = extents
-                        .get(&wobbling.window)
-                        .copied()
-                        .filter(|_| !moving.contains(&wobbling.window))
-                    else {
-                        continue;
-                    };
-                    let held = dragged.is_some_and(|(drag, _)| drag.window == wobbling.window);
-                    let changed = wobbling.advance(wobble, extent, held, input, now);
-                    let run_out = wobbling
-                        .handed
-                        .as_ref()
-                        .is_some_and(|handed| wobbling.age >= handed.track.duration_micros())
-                        && !wobbling.still();
-                    if wobbling.handed.is_none() || changed || run_out {
-                        let id = bends.track_id();
-                        // During active drag (`held && changed`), only predict `3 *
-                        // WOBBLE_STEP_MICROS` since new pointer samples replace it; on the first
-                        // pause, schedule the full `WOBBLE_SETTLE_MICROS` tail from current spring
-                        // state.
-                        let horizon = if held && changed {
-                            3 * WOBBLE_STEP_MICROS
-                        } else {
-                            WOBBLE_SETTLE_MICROS
-                        };
-                        wobbling.handed = None;
-                        wobbling.handed = Some(wobbling.settle(wobble, id, horizon));
-                        wobbling.age = 0;
-                    }
-                    let duration = wobbling
-                        .handed
-                        .as_ref()
-                        .map_or(0, |handed| handed.track.duration_micros());
-                    let settled = wobbling.age >= duration && wobbling.still();
-                    if settled && !held {
-                        continue;
-                    }
-                    // Settled under a held pointer, it waits for the next
-                    // move without asking to be woken.
-                    if !settled {
-                        let left = duration
-                            .saturating_sub(wobbling.age)
-                            .max(MIN_DESKTOP_WAKE_MICROS);
-                        bends.wake = Some(bends.wake.map_or(left, |wake| wake.min(left)));
-                    }
-                    kept.push(wobbling);
-                }
-                bends.wobbling = kept;
-            }
-        }
-        for wobbling in &bends.wobbling {
-            // Only a window actually bent is presented: a track bending
-            // nothing would take its input for no reason.
-            let Some(handed) = wobbling.handed.as_ref().filter(|handed| {
-                handed.deform.is_some()
-                    && !(wobbling.age >= handed.track.duration_micros() && wobbling.still())
-            }) else {
-                continue;
-            };
-            if !switched
-                .iter()
-                .chain(&physical)
-                .any(|(window, _)| *window == wobbling.window)
-            {
-                bends.presented.push((wobbling.window, handed.clone()));
-            }
-        }
         bends.presented.extend(
             physical
                 .into_iter()
                 .filter(|(window, _)| !switched.iter().any(|(switching, _)| switching == window)),
         );
         bends.presented.extend(switched);
-        fabric::compose(bends, state, moving);
-        concertina::compose(bends, state, moving);
         bends.kept.clone_from(&holding);
         holding
     });
@@ -680,17 +508,10 @@ pub(super) fn bent_windows() -> Vec<(u64, BentPresentation)> {
     BENDS.with(|bends| bends.borrow().presented.clone())
 }
 
-/// Active window bend or desktop-switch motion descriptor for retained scene
-/// engine-evaluated track emission.
+/// Active desktop-switch motion descriptor for retained scene engine-evaluated
+/// track emission.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum RetainedBendKind {
-    Wobble {
-        stiffness: f32,
-        damping: f32,
-        lag: [f32; 2],
-        velocity: [f32; 2],
-        settled: bool,
-    },
     DesktopSwitch {
         style: SwitchStyle,
         direction: f32,
@@ -709,7 +530,6 @@ pub(super) struct RetainedWindowBend {
 }
 
 pub(super) fn retained_bends_snapshot() -> Vec<RetainedWindowBend> {
-    let wobble_cfg = running(|motion| motion.window_drag);
     BENDS.with(|bends| {
         let bends = bends.borrow();
         let mut out = Vec::new();
@@ -748,88 +568,12 @@ pub(super) fn retained_bends_snapshot() -> Vec<RetainedWindowBend> {
                 }
             }
         }
-        if let Some(cfg) = wobble_cfg {
-            let frequency = 1.2 + 3.3 * cfg.stiffness;
-            let ratio = 0.06 + 0.6 * cfg.damping;
-            let stiffness = (2.0 * PI * frequency).powi(2);
-            let damping = 2.0 * ratio * stiffness.sqrt();
-            for wobbling in &bends.wobbling {
-                if out.iter().any(|entry| entry.window == wobbling.window) {
-                    continue;
-                }
-                let mut peak_lag = [0.0_f32; 2];
-                let mut peak_vel = [0.0_f32; 2];
-                let mut peak_mag = 0.0_f32;
-                for (offset, vel) in wobbling.offsets.iter().zip(&wobbling.velocities) {
-                    let mag = offset[0].hypot(offset[1]);
-                    if mag > peak_mag {
-                        peak_mag = mag;
-                        peak_lag = *offset;
-                        peak_vel = *vel;
-                    }
-                }
-                out.push(RetainedWindowBend {
-                    window: wobbling.window,
-                    kind: RetainedBendKind::Wobble {
-                        stiffness,
-                        damping,
-                        lag: peak_lag,
-                        velocity: peak_vel,
-                        settled: wobbling.still(),
-                    },
-                });
-            }
-        }
         out
     })
 }
 
-/// Only the broker may move this window's chrome through its sheet.
-/// It can withdraw the presentation when a new buffer becomes private.
-pub(super) fn uses_fabric(window: u64) -> bool {
-    BENDS.with(|bends| {
-        bends
-            .borrow()
-            .fabric
-            .as_ref()
-            .is_some_and(|drape| drape.window == window)
-    })
-}
-
-/// Forget both ends of the current fabric track when the composition
-/// itself discovers a private overlay. Repaint only if it actually bent.
-pub(super) fn discard_fabric() -> bool {
-    BENDS.with(|bends| {
-        let mut bends = bends.borrow_mut();
-        let Some(drape) = bends.fabric.take() else {
-            return false;
-        };
-        let before = bends.presented.len();
-        bends
-            .presented
-            .retain(|(window, _)| *window != drape.window);
-        bends.presented.len() != before
-    })
-}
-
-/// [`discard_fabric`] when the draped window is one `reaches` names: one
-/// standing where a window showing a card or a private field is.
-pub(super) fn discard_fabric_where(reaches: impl FnOnce(u64) -> bool) -> bool {
-    let draped = BENDS.with(|bends| bends.borrow().fabric.as_ref().map(|drape| drape.window));
-    draped.is_some_and(reaches) && discard_fabric()
-}
-
 pub(super) fn bends_wake() -> Option<u64> {
-    BENDS.with(|bends| {
-        let bends = bends.borrow();
-        match (
-            bends.wake,
-            bends.fabric.as_deref().and_then(fabric::Drape::wake),
-        ) {
-            (Some(one), Some(other)) => Some(one.min(other)),
-            (one, other) => one.or(other),
-        }
-    })
+    BENDS.with(|bends| bends.borrow().wake)
 }
 
 /// Samples `at` along `track` over `extent` for a way of length `duration`, starting `from` us into
@@ -1080,195 +824,6 @@ fn switch_pose(
                 },
                 Some(lattice(&place)),
             )
-        }
-    }
-}
-
-impl Wobbling {
-    /// A wobble of the window `drag` carries, standing over `extent`, held
-    /// at `held`, in logical pixels from the extent's top left.
-    fn new(
-        drag: WindowDrag,
-        extent: Rect,
-        held: [f32; 2],
-        input: Option<InputTime>,
-        now: u64,
-    ) -> Self {
-        let side = usize::from(WOBBLE_SIDE);
-        let points = (0..side * side)
-            .map(|index| {
-                [
-                    extent.width as f32 * (index % side) as f32 / (side - 1) as f32,
-                    extent.height as f32 * (index / side) as f32 / (side - 1) as f32,
-                ]
-            })
-            .collect::<Vec<_>>();
-        let distances = points
-            .iter()
-            .map(|point| (point[0] - held[0]).hypot(point[1] - held[1]))
-            .collect::<Vec<_>>();
-        let farthest = distances.iter().copied().fold(1.0_f32, f32::max);
-        Self {
-            window: drag.window,
-            offsets: vec![[0.0, 0.0]; side * side],
-            velocities: vec![[0.0, 0.0]; side * side],
-            weights: distances
-                .iter()
-                .map(|distance| distance / farthest)
-                .collect(),
-            origin: [extent.x, extent.y],
-            size: [extent.width, extent.height],
-            input,
-            now,
-            age: 0,
-            handed: None,
-        }
-    }
-
-    /// Brings the wobble up to the clocks `input` and `now`, the time each
-    /// says passed moving it on along its track, and lags it behind any
-    /// move of its window since: whether that move changed it.
-    fn advance(
-        &mut self,
-        wobble: Wobble,
-        extent: Rect,
-        held: bool,
-        input: Option<InputTime>,
-        now: u64,
-    ) -> bool {
-        let by_input = match (input, self.input) {
-            (Some(input), Some(before)) => input.elapsed_since(before).map_or(0, |elapsed| {
-                u64::try_from(elapsed.as_micros()).unwrap_or(u64::MAX)
-            }),
-            _ => 0,
-        };
-        let passed = by_input
-            .max(now.saturating_sub(self.now))
-            .min(WOBBLE_LONGEST_PASS_MICROS);
-        if input.is_some() {
-            self.input = input;
-        }
-        self.now = now;
-        if passed > 0 {
-            self.simulate(wobble, passed);
-            self.age = self.age.saturating_add(passed);
-        }
-        let moved = [extent.x - self.origin[0], extent.y - self.origin[1]];
-        let resized = [extent.width, extent.height] != self.size;
-        self.origin = [extent.x, extent.y];
-        self.size = [extent.width, extent.height];
-        if resized {
-            self.offsets.fill([0.0, 0.0]);
-            self.velocities.fill([0.0, 0.0]);
-            return true;
-        }
-        if moved == [0, 0] || !held {
-            return false;
-        }
-        for (offset, weight) in self.offsets.iter_mut().zip(&self.weights) {
-            for axis in 0..2 {
-                offset[axis] =
-                    (offset[axis] - moved[axis] as f32 * weight).clamp(-wobble.reach, wobble.reach);
-            }
-        }
-        true
-    }
-
-    fn simulate(&mut self, wobble: Wobble, micros: u64) {
-        let seconds = micros as f32 / 1_000_000.0;
-        let steps = (seconds / WOBBLE_SUBSTEP_SECONDS).ceil().max(1.0) as u32;
-        let dt = seconds / steps as f32;
-        let frequency = 1.2 + 3.3 * wobble.stiffness;
-        let ratio = 0.06 + 0.6 * wobble.damping;
-        for ((offset, velocity), weight) in self
-            .offsets
-            .iter_mut()
-            .zip(&mut self.velocities)
-            .zip(&self.weights)
-        {
-            // Farther parts swing a little slower, like jelly.
-            let stiffness = (2.0 * PI * frequency).powi(2) * (1.0 - 0.3 * weight);
-            let damping = 2.0 * ratio * stiffness.sqrt();
-            for _ in 0..steps {
-                for axis in 0..2 {
-                    let pull = -stiffness * offset[axis] - damping * velocity[axis];
-                    velocity[axis] += pull * dt;
-                    offset[axis] += velocity[axis] * dt;
-                }
-            }
-        }
-    }
-
-    fn still(&self) -> bool {
-        self.offsets
-            .iter()
-            .flatten()
-            .all(|value| value.abs() < WOBBLE_STILL)
-            && self
-                .velocities
-                .iter()
-                .flatten()
-                .all(|value| value.abs() < 5.0)
-    }
-
-    fn settle(&self, wobble: Wobble, id: u64, horizon: u64) -> BentPresentation {
-        let mut ahead = self.clone();
-        let mut lattices = Vec::new();
-        let mut elapsed = 0;
-        loop {
-            lattices.push(ahead.lattice());
-            if ahead.still() || elapsed >= horizon {
-                break;
-            }
-            ahead.simulate(wobble, WOBBLE_STEP_MICROS);
-            elapsed += WOBBLE_STEP_MICROS;
-        }
-        if ahead.still() {
-            if let Some(last) = lattices.last_mut() {
-                last.offsets.fill([0.0, 0.0]);
-            }
-        }
-        let extent = Rect {
-            x: self.origin[0],
-            y: self.origin[1],
-            width: self.size[0],
-            height: self.size[1],
-        };
-        let still = PresentationSample {
-            opacity: 1000,
-            scale: [1000, 1000],
-            translation: [0, 0],
-            progress: 0,
-        };
-        let deform = deformation(extent, WOBBLE_STEP_MICROS, &lattices).map(|deform| Deformation {
-            keeps_input: true,
-            ..deform
-        });
-        let unit = SCENE_UNITS_PER_PIXEL;
-        BentPresentation {
-            opacity: 1000,
-            scale: [1000, 1000],
-            pivot: [extent.x.saturating_mul(unit), extent.y.saturating_mul(unit)],
-            translation: [0, 0],
-            track: PresentationTrack {
-                id,
-                step_micros: u32::try_from(WOBBLE_STEP_MICROS).unwrap_or(MAX_TRACK_STEP_MICROS),
-                samples: vec![still; lattices.len()],
-            },
-            standing: deform.as_ref().map(|deform| deform.at(0)),
-            deform,
-            now: still,
-            catch: None,
-        }
-    }
-
-    fn lattice(&self) -> Lattice {
-        Lattice {
-            columns: WOBBLE_SIDE,
-            rows: WOBBLE_SIDE,
-            smooth: true,
-            offsets: self.offsets.clone(),
-            shade: vec![0.0; self.offsets.len()],
         }
     }
 }

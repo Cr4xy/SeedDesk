@@ -26,7 +26,7 @@ use crate::text::Text;
 use crate::widget::Hierarchy;
 use seeddesk_app_services::file_chooser::Purpose;
 
-pub use background::{resolve_destination, SaveId, SaveResult};
+pub use background::{resolve_destination, Destination, SaveId, SaveResult};
 #[cfg(any(test, feature = "test-support"))]
 pub use background::{SaveResolution, SaveScript, SaveWrite};
 
@@ -283,6 +283,19 @@ impl SaveError {
     }
 }
 
+/// A writer's typed error, kept beside the diagnostic the save lanes carry.
+type RetainedError = std::sync::Arc<std::sync::Mutex<Option<SaveError>>>;
+
+fn retain(retained: &RetainedError, error: SaveError) -> String {
+    let diagnostic = error
+        .render_in(crate::regional::Language::English)
+        .unwrap_or_else(|diagnostic| diagnostic);
+    *retained
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(error);
+    diagnostic
+}
+
 /// The receipt for a background save. `current` identifies the latest save
 /// request of this document; `revision` identifies its captured snapshot.
 /// A current save may establish its chosen path while newer edits remain dirty.
@@ -379,8 +392,7 @@ pub struct Flow<T = Nothing> {
     next_save: u64,
     latest_save: Option<background::Stamp>,
     saves: background::Saves,
-    save_messages:
-        std::collections::HashMap<u64, std::sync::Arc<std::sync::Mutex<Option<SaveError>>>>,
+    save_messages: std::collections::HashMap<u64, RetainedError>,
     then_save: Option<SaveId>,
     leave_save_requested: bool,
     /// Names the person chose in File Explorer while nothing stood there,
@@ -645,7 +657,7 @@ impl<T: Clone> Flow<T> {
     ) -> SaveId {
         let request = self.saves.prepare();
         let stamp = self.reserve_save();
-        self.submit_captured_save(stamp, request, path, write)
+        self.submit_captured_save(stamp, request, path, background::staged(write))
     }
 
     /// Submits a save from `prepare_save`, preserving original intent, bound snapshot revision, and
@@ -661,7 +673,12 @@ impl<T: Clone> Flow<T> {
             std::sync::Arc::ptr_eq(&self.owner, &prepared.owner),
             "a prepared save belongs to its original flow"
         );
-        self.submit_captured_save(prepared.stamp, Ok(prepared.request), path, write)
+        self.submit_captured_save(
+            prepared.stamp,
+            Ok(prepared.request),
+            path,
+            background::staged(write),
+        )
     }
 
     fn reserve_save(&mut self) -> background::Stamp {
@@ -696,11 +713,11 @@ impl<T: Clone> Flow<T> {
         stamp: background::Stamp,
         request: Result<save_order::PreparedSave, String>,
         path: PathBuf,
-        write: impl FnOnce(&Path) -> Result<seeddesk_atomic_file::Replacing, String> + Send + 'static,
+        write: background::Write,
     ) -> SaveId {
         let publication = self.publication_for(&path);
         self.saves
-            .submit_prepared(stamp, path, Box::new(write), request, publication);
+            .submit_prepared(stamp, path, write, request, publication);
         stamp.id
     }
 
@@ -743,6 +760,31 @@ impl<T: Clone> Flow<T> {
         self.submit_captured_message(prepared.stamp, Ok(prepared.request), path, write)
     }
 
+    /// [`Self::save_in_background_message_prepared`] for a writer that must not
+    /// replace a file it has not seen: it stages a
+    /// [`seeddesk_atomic_file::PinnedReplacing`] at the [`Destination`], checks
+    /// the file standing there, and publishes through the destination, which
+    /// refuses once that file changed. It answers `false` when publishing said
+    /// a newer save took its place. Panics if `prepared` belongs to a different
+    /// Flow.
+    pub fn save_in_background_pinned_prepared(
+        &mut self,
+        prepared: PreparedSave,
+        path: PathBuf,
+        write: impl FnOnce(Destination) -> Result<bool, SaveError> + Send + 'static,
+    ) -> SaveId {
+        assert!(
+            std::sync::Arc::ptr_eq(&self.owner, &prepared.owner),
+            "a prepared save belongs to its original flow"
+        );
+        let retained = RetainedError::default();
+        let failure = retained.clone();
+        let write = background::pinned(move |to| write(to).map_err(|e| retain(&failure, e)));
+        let id = self.submit_captured_save(prepared.stamp, Ok(prepared.request), path, write);
+        self.save_messages.insert(id.0, retained);
+        id
+    }
+
     fn submit_captured_message(
         &mut self,
         stamp: background::Stamp,
@@ -750,19 +792,10 @@ impl<T: Clone> Flow<T> {
         path: PathBuf,
         write: impl FnOnce(&Path) -> Result<seeddesk_atomic_file::Replacing, SaveError> + Send + 'static,
     ) -> SaveId {
-        let retained = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let retained = RetainedError::default();
         let failure = retained.clone();
-        let id = self.submit_captured_save(stamp, request, path, move |path| {
-            write(path).map_err(|error| {
-                let diagnostic = error
-                    .render_in(crate::regional::Language::English)
-                    .unwrap_or_else(|diagnostic| diagnostic);
-                *failure
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(error);
-                diagnostic
-            })
-        });
+        let write = background::staged(move |path| write(path).map_err(|e| retain(&failure, e)));
+        let id = self.submit_captured_save(stamp, request, path, write);
         self.save_messages.insert(id.0, retained);
         id
     }

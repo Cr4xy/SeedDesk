@@ -3,6 +3,7 @@
 
 use super::scratch::{Array, Raster, Scratch, Stored};
 use super::{argb, canvas, check, finished, memory, Limits, Picture, Unreadable};
+use crate::png::Unwritable;
 
 /// The zig-zag order the coefficients of one block are stored in: the
 /// position in the block of each coefficient as it arrives.
@@ -1743,15 +1744,17 @@ fn convert_pixel(colours: Colours, sample: impl Fn(usize) -> u8) -> u32 {
 /// small enough that a minute of film is a file somebody can move about.
 pub const DEFAULT_QUALITY: u8 = 85;
 
-/// Encodes ARGB pixels over black (JPEG has no alpha) as baseline 4:2:0 JPEG with quality 1..=100.
-/// Errors if pixel count mismatches or dimensions exceed JPEG's limit.
+/// From this quality up, colour keeps the picture's full resolution. Below it colour is halved in
+/// each direction, which photographs hide but which smears thin red or blue marks and text.
+const FULL_COLOUR_QUALITY: u8 = 90;
+
+/// Encodes ARGB pixels over black (JPEG has no alpha) as baseline JPEG with quality 1..=100.
+/// Errors if pixel count mismatches, dimensions exceed JPEG's limit, or memory is insufficient.
 pub fn encode(width: u32, height: u32, argb: &[u32], quality: u8) -> Result<Vec<u8>, String> {
     encode_with_background(width, height, argb, quality, [0; 3])
 }
 
-/// Encodes straight-alpha ARGB over an opaque RGB matte directly inside plane conversion without
-/// allocating a matte image.
-/// Errors if dimensions or pixel count exceed JPEG limits.
+/// Like [`encode`], over an opaque RGB matte instead of black.
 pub fn encode_with_background(
     width: u32,
     height: u32,
@@ -1759,30 +1762,43 @@ pub fn encode_with_background(
     quality: u8,
     background: [u8; 3],
 ) -> Result<Vec<u8>, String> {
+    write_with_background(width, height, argb, quality, background)
+        .map_err(|unwritable| unwritable.to_string())
+}
+
+/// Like [`encode_with_background`], returning [`Unwritable::NeedsMemory`] when the memory is not
+/// there. Pixels are converted one coded unit at a time, so the file being written is the only
+/// thing held that grows with the picture; each growth is checked against the free memory first.
+pub fn write_with_background(
+    width: u32,
+    height: u32,
+    argb: &[u32],
+    quality: u8,
+    background: [u8; 3],
+) -> Result<Vec<u8>, Unwritable> {
     let (Ok(across), Ok(down)) = (u16::try_from(width), u16::try_from(height)) else {
-        return Err(format!(
-            "a {width} by {height} picture is larger than a JPEG can name"
-        ));
+        return Err(format!("a {width} by {height} picture is larger than a JPEG can name").into());
     };
     if across == 0 || down == 0 || argb.len() != usize::from(across) * usize::from(down) {
-        return Err(format!(
-            "a {width} by {height} picture is not {} pixels",
-            argb.len()
-        ));
+        return Err(format!("a {width} by {height} picture is not {} pixels", argb.len()).into());
     }
+    let halved = quality < FULL_COLOUR_QUALITY;
     let luma_quant = scaled_table(&LUMA_QUANT, quality);
     let chroma_quant = scaled_table(&CHROMA_QUANT, quality);
 
-    let mut file = vec![0xff, 0xd8];
+    let mut file = Vec::new();
+    memory::reserve(&mut file, HEADERS_BYTES, Some((width, height)))?;
+    file.extend_from_slice(&[0xff, 0xd8]);
     write_segment(&mut file, 0xdb, &quantization_segment(0, &luma_quant));
     write_segment(&mut file, 0xdb, &quantization_segment(1, &chroma_quant));
     let mut header = vec![8];
     header.extend_from_slice(&down.to_be_bytes());
     header.extend_from_slice(&across.to_be_bytes());
     header.push(3);
-    // Luminance at full resolution, both colour components at half in each
-    // direction, and the two quantization tables written above.
-    header.extend_from_slice(&[1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]);
+    // Luminance sampled twice as finely as colour in each direction, or the same, and the two
+    // quantization tables written above.
+    let luma_sampling = if halved { 0x22 } else { 0x11 };
+    header.extend_from_slice(&[1, luma_sampling, 0, 2, 0x11, 1, 3, 0x11, 1]);
     write_segment(&mut file, 0xc0, &header);
     write_segment(
         &mut file,
@@ -1808,49 +1824,49 @@ pub fn encode_with_background(
     // three spectral bytes a baseline scan always writes.
     write_segment(&mut file, 0xda, &[3, 1, 0x00, 2, 0x11, 3, 0x11, 0, 63, 0]);
 
-    let planes = to_planes(usize::from(across), usize::from(down), argb, background);
-    let mut writer = BitWriter::default();
+    let source = Source {
+        width: usize::from(across),
+        height: usize::from(down),
+        argb,
+        background: background.map(f32::from),
+    };
+    let cosines = cosine_table();
+    let luma_steps = quantizer_steps(&luma_quant);
+    let chroma_steps = quantizer_steps(&chroma_quant);
+    let mut writer = BitWriter::new(file, Some((width, height)));
     let dc_luma = code_table(&DC_LUMA_COUNTS, &DC_LUMA_SYMBOLS);
     let ac_luma = code_table(&AC_LUMA_COUNTS, &AC_LUMA_SYMBOLS);
     let dc_chroma = code_table(&DC_CHROMA_COUNTS, &DC_CHROMA_SYMBOLS);
     let ac_chroma = code_table(&AC_CHROMA_COUNTS, &AC_CHROMA_SYMBOLS);
     let mut predictors = [0i32; 3];
-    let mcus_across = usize::from(across).div_ceil(16);
-    let mcus_down = usize::from(down).div_ceil(16);
-    let mut block = [0f64; 64];
-    for mcu_y in 0..mcus_down {
-        for mcu_x in 0..mcus_across {
-            for row in 0..2 {
-                for column in 0..2 {
-                    planes.luma_block(mcu_x * 16 + column * 8, mcu_y * 16 + row * 8, &mut block);
-                    let coded = quantize(&block, &luma_quant);
-                    write_block(
-                        &mut writer,
-                        &coded,
-                        &mut predictors[0],
-                        (&dc_luma, &ac_luma),
-                    );
-                }
+    let side = if halved { 16 } else { 8 };
+    let luma_blocks = if halved { 4 } else { 1 };
+    for top in (0..source.height).step_by(side) {
+        for left in (0..source.width).step_by(side) {
+            let unit = source.unit(left, top, halved);
+            writer.make_room()?;
+            for block in &unit.luma[..luma_blocks] {
+                write_block(
+                    &mut writer,
+                    &quantize(block, &cosines, &luma_steps),
+                    &mut predictors[0],
+                    (&dc_luma, &ac_luma),
+                );
             }
-            planes.chroma_block(true, mcu_x * 8, mcu_y * 8, &mut block);
-            let coded = quantize(&block, &chroma_quant);
-            write_block(
-                &mut writer,
-                &coded,
-                &mut predictors[1],
-                (&dc_chroma, &ac_chroma),
-            );
-            planes.chroma_block(false, mcu_x * 8, mcu_y * 8, &mut block);
-            let coded = quantize(&block, &chroma_quant);
-            write_block(
-                &mut writer,
-                &coded,
-                &mut predictors[2],
-                (&dc_chroma, &ac_chroma),
-            );
+            for (block, predictor) in [&unit.blue, &unit.red]
+                .into_iter()
+                .zip(&mut predictors[1..])
+            {
+                write_block(
+                    &mut writer,
+                    &quantize(block, &cosines, &chroma_steps),
+                    predictor,
+                    (&dc_chroma, &ac_chroma),
+                );
+            }
         }
     }
-    file.extend_from_slice(&writer.finish());
+    let mut file = writer.finish();
     file.extend_from_slice(&[0xff, 0xd9]);
     Ok(file)
 }
@@ -1897,141 +1913,156 @@ fn write_segment(file: &mut Vec<u8>, marker: u8, payload: &[u8]) {
     file.extend_from_slice(payload);
 }
 
-/// The picture as the three planes an encoder writes, chroma already halved.
-struct Planes {
+/// Eight samples side by side. The loops below run over one of these at a time, innermost and
+/// without branches, so that the compiler turns them into vector instructions.
+type Lane = [f32; 8];
+type Block = [Lane; 8];
+
+/// The blocks coded together, each sample already centred on zero: one or four of brightness, and
+/// one of each colour difference.
+struct Unit {
+    luma: [Block; 4],
+    blue: Block,
+    red: Block,
+}
+
+struct Source<'a> {
     width: usize,
     height: usize,
-    luma: Vec<f64>,
-    blue: Vec<f64>,
-    red: Vec<f64>,
-    chroma_width: usize,
-    chroma_height: usize,
+    argb: &'a [u32],
+    background: [f32; 3],
 }
 
-impl Planes {
-    fn luma_block(&self, x: usize, y: usize, block: &mut [f64; 64]) {
-        for row in 0..8 {
-            for column in 0..8 {
-                let sample_x = (x + column).min(self.width.saturating_sub(1));
-                let sample_y = (y + row).min(self.height.saturating_sub(1));
-                block[row * 8 + column] = self.luma[sample_y * self.width + sample_x] - 128.0;
-            }
-        }
-    }
-
-    fn chroma_block(&self, blue: bool, x: usize, y: usize, block: &mut [f64; 64]) {
-        let plane = if blue { &self.blue } else { &self.red };
-        for row in 0..8 {
-            for column in 0..8 {
-                let sample_x = (x + column).min(self.chroma_width.saturating_sub(1));
-                let sample_y = (y + row).min(self.chroma_height.saturating_sub(1));
-                block[row * 8 + column] = plane[sample_y * self.chroma_width + sample_x] - 128.0;
-            }
-        }
-    }
-}
-
-fn to_ycbcr(red: f64, green: f64, blue: f64) -> (f64, f64, f64) {
-    let luma = red.mul_add(0.299, green.mul_add(0.587, blue * 0.114));
-    (
-        luma,
-        128.0 + (blue - luma) * 0.564_334_086,
-        128.0 + (red - luma) * 0.713_267_2,
-    )
-}
-
-/// One picture turned into brightness and two colour planes, the colour ones
-/// averaged over every two-by-two group of pixels.
-fn to_planes(width: usize, height: usize, argb: &[u32], background: [u8; 3]) -> Planes {
-    let chroma_width = width.div_ceil(2);
-    let chroma_height = height.div_ceil(2);
-    let mut luma = vec![0.0; width * height];
-    let mut blue = vec![0.0; chroma_width * chroma_height];
-    let mut red = vec![0.0; chroma_width * chroma_height];
-    let mut weight = vec![0.0f64; chroma_width * chroma_height];
-    for y in 0..height {
-        for x in 0..width {
-            let pixel = argb[y * width + x];
-            let alpha = f64::from(pixel >> 24) / 255.0;
-            let channel = |shift: u32, background: u8| {
-                f64::from((pixel >> shift) & 0xff) * alpha + f64::from(background) * (1.0 - alpha)
-            };
-            let (y_value, cb, cr) = to_ycbcr(
-                channel(16, background[0]),
-                channel(8, background[1]),
-                channel(0, background[2]),
-            );
-            luma[y * width + x] = y_value;
-            let index = (y / 2) * chroma_width + (x / 2);
-            blue[index] += cb;
-            red[index] += cr;
-            weight[index] += 1.0;
-        }
-    }
-    for index in 0..blue.len() {
-        let count = weight[index].max(1.0);
-        blue[index] /= count;
-        red[index] /= count;
-    }
-    Planes {
-        width,
-        height,
-        luma,
-        blue,
-        red,
-        chroma_width,
-        chroma_height,
-    }
-}
-
-/// `c(u) * cos((2x+1) u pi / 16)` for every `u` and `x`, which the forward
-/// transform is made of.
-fn cosine_table() -> [f64; 64] {
-    let mut table = [0.0f64; 64];
-    for u in 0..8usize {
-        let scale = if u == 0 {
-            1.0 / std::f64::consts::SQRT_2
-        } else {
-            1.0
+impl Source<'_> {
+    /// The unit whose top left pixel is at `left`, `top`; past the picture's right and bottom
+    /// edges the last pixel is repeated. With `halved` colour the unit is sixteen pixels a side
+    /// and each colour sample averages two by two of them, otherwise it is eight.
+    fn unit(&self, left: usize, top: usize, halved: bool) -> Unit {
+        let blocks = if halved { 2 } else { 1 };
+        let mut unit = Unit {
+            luma: [[[0.0; 8]; 8]; 4],
+            blue: [[0.0; 8]; 8],
+            red: [[0.0; 8]; 8],
         };
-        for x in 0..8usize {
-            let angle = ((2.0 * x as f64 + 1.0) * u as f64 * std::f64::consts::PI) / 16.0;
-            table[u * 8 + x] = scale * angle.cos();
+        for y in 0..blocks * 8 {
+            let row = (top + y).min(self.height - 1) * self.width;
+            let row = &self.argb[row..row + self.width];
+            for block in 0..blocks {
+                let start = left + block * 8;
+                let pixels = match row.get(start..start + 8) {
+                    Some(pixels) => std::array::from_fn(|x| pixels[x]),
+                    None => std::array::from_fn(|x| row[(start + x).min(self.width - 1)]),
+                };
+                let [luma, blue, red] = self.ycbcr(pixels);
+                unit.luma[y / 8 * 2 + block][y % 8] = luma;
+                if halved {
+                    for (colour, plane) in [(blue, &mut unit.blue), (red, &mut unit.red)] {
+                        for (sum, pair) in plane[y / 2][block * 4..]
+                            .iter_mut()
+                            .zip(colour.as_chunks::<2>().0)
+                        {
+                            *sum += (pair[0] + pair[1]) * 0.25;
+                        }
+                    }
+                } else {
+                    unit.blue[y] = blue;
+                    unit.red[y] = red;
+                }
+            }
+        }
+        unit
+    }
+
+    /// Eight pixels over the background as brightness and two colour differences, around zero.
+    fn ycbcr(&self, pixels: [u32; 8]) -> [Lane; 3] {
+        let mut channels = [16, 8, 0].map(|shift| levels(&pixels, shift));
+        if pixels.iter().any(|pixel| pixel >> 24 != 0xff) {
+            let alpha = levels(&pixels, 24);
+            for (channel, background) in channels.iter_mut().zip(self.background) {
+                for (value, alpha) in channel.iter_mut().zip(alpha) {
+                    let alpha = alpha / 255.0;
+                    *value = *value * alpha + background * (1.0 - alpha);
+                }
+            }
+        }
+        let [red, green, blue] = channels;
+        let mut out = [[0.0; 8]; 3];
+        for x in 0..8 {
+            let luma = red[x] * 0.299 + green[x] * 0.587 + blue[x] * 0.114;
+            out[0][x] = luma - 128.0;
+            out[1][x] = (blue[x] - luma) * 0.564_334_1;
+            out[2][x] = (red[x] - luma) * 0.713_267_2;
+        }
+        out
+    }
+}
+
+/// One channel of eight pixels.
+fn levels(pixels: &[u32; 8], shift: u32) -> Lane {
+    // By way of a signed number, which processors convert to a float directly.
+    pixels.map(|pixel| ((pixel >> shift) & 0xff) as i32 as f32)
+}
+
+/// `c(u) * cos((2x+1) u pi / 16)` by `u` and then `x`, which the forward transform is made of.
+/// The second half of each row mirrors the first, negated where `u` is odd, so only four of its
+/// eight are held.
+fn cosine_table() -> [[f32; 4]; 8] {
+    std::array::from_fn(|u| {
+        std::array::from_fn(|x| {
+            let scale = if u == 0 {
+                std::f64::consts::FRAC_1_SQRT_2
+            } else {
+                1.0
+            };
+            let angle = ((2 * x + 1) * u) as f64 * std::f64::consts::PI / 16.0;
+            (scale * angle.cos()) as f32
+        })
+    })
+}
+
+/// What each transformed coefficient is multiplied by: the transform's own quarter over the
+/// table's divisor.
+fn quantizer_steps(table: &[u16; 64]) -> [f32; 64] {
+    table.map(|divisor| 0.25 / f32::from(divisor))
+}
+
+/// Transforms every column of a block and turns the block on its side, so that doing it twice
+/// transforms both directions and leaves the block upright.
+fn transform_columns(block: &Block, cosines: &[[f32; 4]; 8]) -> Block {
+    let mut sums = [[0.0; 8]; 4];
+    let mut differences = [[0.0; 8]; 4];
+    for y in 0..4 {
+        for x in 0..8 {
+            sums[y][x] = block[y][x] + block[7 - y][x];
+            differences[y][x] = block[y][x] - block[7 - y][x];
         }
     }
-    table
+    let mut turned: Block = [[0.0; 8]; 8];
+    for (v, cosines) in cosines.iter().enumerate() {
+        let [a, b, c, d] = if v % 2 == 0 { &sums } else { &differences };
+        let [p, q, r, s] = *cosines;
+        let lane: Lane = std::array::from_fn(|x| a[x] * p + b[x] * q + c[x] * r + d[x] * s);
+        for (row, value) in turned.iter_mut().zip(lane) {
+            row[v] = value;
+        }
+    }
+    turned
 }
 
 /// One block transformed and divided by its table, in zig-zag order.
-fn quantize(block: &[f64; 64], table: &[u16; 64]) -> [i32; 64] {
-    let cosines = cosine_table();
-    let mut intermediate = [0.0f64; 64];
-    for row in 0..8 {
-        for u in 0..8 {
-            let mut sum = 0.0;
-            for x in 0..8 {
-                sum += cosines[u * 8 + x] * block[row * 8 + x];
-            }
-            intermediate[row * 8 + u] = sum;
-        }
-    }
+fn quantize(block: &Block, cosines: &[[f32; 4]; 8], steps: &[f32; 64]) -> [i32; 64] {
+    let transformed = transform_columns(&transform_columns(block, cosines), cosines);
     let mut coefficients = [0i32; 64];
-    for column in 0..8 {
-        for v in 0..8 {
-            let mut sum = 0.0;
-            for y in 0..8 {
-                sum += cosines[v * 8 + y] * intermediate[y * 8 + column];
-            }
-            let value = sum / 4.0;
-            let position = v * 8 + column;
-            coefficients[position] = (value / f64::from(table[position])).round() as i32;
-        }
+    for ((out, value), step) in coefficients
+        .iter_mut()
+        .zip(transformed.as_flattened())
+        .zip(steps)
+    {
+        let value = value * step;
+        // To the nearest whole number, halves away from zero.
+        *out = (value + 0.5f32.copysign(value)) as i32;
     }
-    let mut ordered = [0i32; 64];
-    for (index, position) in ZIGZAG.iter().enumerate() {
-        ordered[index] = coefficients[*position];
-    }
-    ordered
+    ZIGZAG.map(|position| coefficients[position])
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -2058,50 +2089,71 @@ fn code_table(counts: &[u8; 16], symbols: &[u8]) -> [Code; 256] {
     table
 }
 
-/// The entropy-coded bytes of a scan, with the `0xff` stuffing the format
-/// requires.
+/// Room for everything written before the entropy-coded bytes.
+const HEADERS_BYTES: usize = 1024;
+
+/// More than one coded unit can take: six blocks of 64 coefficients, each at most a 16-bit code
+/// and 11 bits of value, with every byte stuffed. What is left over holds the file's last bytes.
+const UNIT_BYTES: usize = 4096;
+
+/// The file with the entropy-coded bytes of its scan being added, with the
+/// `0xff` stuffing the format requires.
 #[derive(Default)]
 struct BitWriter {
     bytes: Vec<u8>,
-    held: u32,
+    held: u64,
     bits: u32,
+    size: Option<(u32, u32)>,
 }
 
 impl BitWriter {
+    const fn new(bytes: Vec<u8>, size: Option<(u32, u32)>) -> Self {
+        Self {
+            bytes,
+            held: 0,
+            bits: 0,
+            size,
+        }
+    }
+
+    /// Makes sure the next unit fits, doubling the file when it does not.
+    fn make_room(&mut self) -> Result<(), memory::Shortfall> {
+        if self.bytes.capacity() - self.bytes.len() < UNIT_BYTES {
+            let more = self.bytes.capacity().max(UNIT_BYTES);
+            memory::reserve(&mut self.bytes, more, self.size)?;
+        }
+        Ok(())
+    }
+
     fn write(&mut self, code: Code) {
-        for step in (0..code.length).rev() {
-            let bit = (code.bits >> step) & 1;
-            self.bits = (self.bits << 1) | bit;
-            self.held += 1;
-            if self.held == 8 {
-                let byte = self.bits as u8;
-                self.bytes.push(byte);
-                if byte == 0xff {
-                    self.bytes.push(0);
-                }
-                self.held = 0;
-                self.bits = 0;
+        self.held = (self.held << code.length) | u64::from(code.bits);
+        self.bits += code.length;
+        while self.bits >= 8 {
+            self.bits -= 8;
+            let byte = (self.held >> self.bits) as u8;
+            self.bytes.push(byte);
+            if byte == 0xff {
+                self.bytes.push(0);
             }
         }
     }
 
     fn finish(mut self) -> Vec<u8> {
-        while self.held != 0 {
+        if self.bits != 0 {
             // The padding is ones, which is what the format says an incomplete
             // last byte is filled with.
-            self.write(Code { bits: 1, length: 1 });
+            let length = 8 - self.bits;
+            self.write(Code {
+                bits: (1 << length) - 1,
+                length,
+            });
         }
         self.bytes
     }
 }
 
 fn magnitude(value: i32) -> Code {
-    let mut length = 0u32;
-    let mut magnitude = value.unsigned_abs();
-    while magnitude > 0 {
-        length += 1;
-        magnitude >>= 1;
-    }
+    let length = u32::BITS - value.unsigned_abs().leading_zeros();
     let bits = if value < 0 {
         // A negative value is written as its own complement inside the length
         // it needs, which is what [`extend`] reads back.
@@ -2916,6 +2968,188 @@ mod tests {
         let file = encode(32, 16, &picture, 95).expect("it encodes");
         let read = decode(&file, LIMITS).expect("it reads");
         assert!(worst_difference(&picture, &read) <= 4);
+    }
+
+    /// A dark window with red and blue marks one and two pixels thick, as drawn on a screenshot.
+    fn annotated(width: usize, height: usize) -> Vec<u32> {
+        (0..width * height)
+            .map(|index| match (index % width, index / width) {
+                (x, _) if x % 12 == 5 => 0xffff_2020,
+                (_, y) if y % 10 == 3 || y % 10 == 4 => 0xff30_60ff,
+                (x, y) if x + y == width / 2 => 0xffff_2020,
+                _ => 0xff20_2428,
+            })
+            .collect()
+    }
+
+    /// The top left corner of smooth shading with a soft round light, as in a photograph.
+    fn photographed(width: usize, height: usize) -> Vec<u32> {
+        (0..width * height)
+            .map(|index| {
+                let (x, y) = ((index % width) as f64, (index / width) as f64);
+                let (across, down) = (x / 75.0, y / 53.0);
+                let light = (-((across - 0.4).powi(2) + (down - 0.6).powi(2)) * 8.0).exp();
+                let level = |value: f64| (value.clamp(0.0, 1.0) * 255.0) as u32;
+                0xff00_0000
+                    | level(0.2 + 0.7 * light) << 16
+                    | level(0.3 + 0.4 * across) << 8
+                    | level(0.6 - 0.4 * down)
+            })
+            .collect()
+    }
+
+    /// Root mean square difference over every channel.
+    fn difference(left: &[u32], right: &Picture) -> f64 {
+        let squares: u64 = left
+            .iter()
+            .zip(right.pixels())
+            .flat_map(|(a, b)| {
+                [16, 8, 0].map(|shift| u64::from(((a >> shift) as u8).abs_diff((b >> shift) as u8)))
+            })
+            .map(|difference| difference * difference)
+            .sum();
+        (squares as f64 / (left.len() * 3) as f64).sqrt()
+    }
+
+    #[test]
+    fn every_quality_reads_back_at_every_size_with_the_colour_it_promises() {
+        for (width, height) in [(1, 1), (7, 9), (8, 8), (17, 16), (75, 53)] {
+            let photograph = photographed(width, height);
+            for quality in [1, 60, 85, 89, 90, 95, 100] {
+                let file = encode(width as u32, height as u32, &photograph, quality).unwrap();
+                let (found, _) = segments(&file);
+                let frame = &found.iter().find(|(marker, _)| *marker == 0xc0).unwrap().1;
+                let sampling = if quality >= 90 { 0x11 } else { 0x22 };
+                assert_eq!(frame[7], sampling, "quality {quality}");
+                let read = decode(&file, LIMITS).unwrap();
+                assert_eq!(
+                    (read.width(), read.height()),
+                    (width as i32, height as i32),
+                    "quality {quality}"
+                );
+                if quality >= 60 {
+                    let away = difference(&photograph, &read);
+                    let most = if quality >= 90 { 2.0 } else { 6.0 };
+                    assert!(away < most, "{width}x{height} at {quality}: {away}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn thin_coloured_marks_on_a_screenshot_stay_sharp_at_high_quality() {
+        let picture = annotated(75, 53);
+        let away = |quality| {
+            let file = encode(75, 53, &picture, quality).unwrap();
+            let read = decode(&file, LIMITS).unwrap();
+            (
+                worst_difference(&picture, &read),
+                difference(&picture, &read),
+            )
+        };
+        let (halved, sharp) = (away(89), away(90));
+        assert!(sharp.0 < 40, "{sharp:?}");
+        assert!(away(95).0 < 25, "{:?}", away(95));
+        // Halved colour smears these marks, however many bytes it is given.
+        assert!(halved.0 > 2 * sharp.0, "{halved:?} then {sharp:?}");
+        assert!(halved.1 > 2.0 * sharp.1, "{halved:?} then {sharp:?}");
+    }
+
+    #[test]
+    fn transparency_takes_the_background_at_every_quality() {
+        // Transparent on the left, half of a strong red in the middle, opaque on the right.
+        let (width, height) = (96, 35);
+        let background = [40, 90, 200];
+        let picture: Vec<u32> = (0..width * height)
+            .map(|index| match index % width / 32 {
+                0 => 0x00ff_ffff,
+                1 => 0x80ff_0000,
+                _ => 0xff10_a040,
+            })
+            .collect();
+        for quality in [60, 85, 95] {
+            let file = super::encode_with_background(
+                width as u32,
+                height as u32,
+                &picture,
+                quality,
+                background,
+            )
+            .unwrap();
+            let read = decode(&file, LIMITS).unwrap();
+            for (x, expected) in [
+                (16, [40, 90, 200]),
+                (48, [148, 45, 100]),
+                (80, [16, 160, 64]),
+            ] {
+                let pixel = read.pixel(x, 34);
+                for (shift, wanted) in [16, 8, 0].into_iter().zip(expected) {
+                    let found = ((pixel >> shift) & 0xff) as i32;
+                    assert!(
+                        (found - wanted).abs() <= 6,
+                        "{pixel:08x} at {x}, quality {quality}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Pixels that hardly compress.
+    fn noise(count: usize) -> Vec<u32> {
+        let mut state = 0x2545_f491_u32;
+        (0..count)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                state | 0xff00_0000
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_picture_whose_file_does_not_fit_in_the_free_memory_is_refused() {
+        use crate::picture::memory::{largest_attempt, with_free, Shortfall};
+        use crate::png::Unwritable;
+        let picture = noise(200 * 100);
+        for quality in [85, 100] {
+            let whole = encode(200, 100, &picture, quality).unwrap();
+            assert!(whole.len() > 16 << 10, "{}", whole.len());
+            with_free(Some(6 << 10), || {
+                let refused =
+                    super::write_with_background(200, 100, &picture, quality, [0; 3]).unwrap_err();
+                let Unwritable::NeedsMemory(Shortfall { size, needed, free }) = refused else {
+                    panic!("{refused:?}");
+                };
+                assert_eq!((size, free), (Some((200, 100)), Some(6 << 10)));
+                assert!(needed > 6 << 10 && needed == largest_attempt());
+            });
+            let words = with_free(Some(6 << 10), || encode(200, 100, &picture, quality));
+            assert!(
+                words
+                    .as_ref()
+                    .is_err_and(|words| words.starts_with("the 200 by 100 picture needs about")),
+                "{words:?}"
+            );
+            // Nothing at all free refuses the first bytes of the file.
+            assert!(with_free(Some(0), || encode(1, 1, &picture[..1], quality)).is_err());
+        }
+    }
+
+    #[test]
+    fn writing_holds_no_copy_of_the_picture() {
+        use crate::picture::memory::{largest_attempt, with_free};
+        // Three megabytes of pixels in one colour: an encoder that kept even one byte for each
+        // would ask for far more than the file it writes.
+        let picture = vec![0xff40_80c0_u32; 1024 * 768];
+        for quality in [85, 95] {
+            with_free(Some(1 << 20), || {
+                let file = encode(1024, 768, &picture, quality).unwrap();
+                let largest = largest_attempt();
+                assert!(largest < picture.len() as u64 / 16, "{largest}");
+                assert!(file.len() < picture.len() / 16, "{}", file.len());
+            });
+        }
     }
 
     #[test]

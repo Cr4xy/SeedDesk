@@ -4,7 +4,7 @@
 
 use super::service;
 use crate::localization::{message, text as t, Failure};
-use seeddesk_control_ui::{Action, Model, Row, View};
+use seeddesk_control_ui::{Action, Model, Row, UnsavedForm, View};
 use serde::{Deserialize, Serialize};
 
 /// How a held key repeats, in the terms the desktop states it in: the wait
@@ -88,6 +88,7 @@ pub fn set(repeat: Option<Repeat>) -> Result<Settings, Failure> {
 
 const DELAY: &str = "key-repeat-delay";
 const RATE: &str = "key-repeat-rate";
+const APPLY: &str = "key-repeat-apply";
 
 #[derive(Default)]
 pub struct Typing {
@@ -106,7 +107,16 @@ impl Typing {
     /// The delay and rate the fields stand at: what is typed, or the repeat in
     /// force, or, while repeating is off, the desktop's own.
     fn shown(&self, settings: &Settings) -> (i64, i64) {
-        let (delay, rate) = match (settings.repeat, settings.default) {
+        let (delay, rate) = Self::standing(settings);
+        (
+            self.draft_delay.unwrap_or(delay),
+            self.draft_rate.unwrap_or(rate),
+        )
+    }
+
+    /// What the fields stand at with nothing typed.
+    fn standing(settings: &Settings) -> (i64, i64) {
+        match (settings.repeat, settings.default) {
             (
                 Repeat::Enabled {
                     delay_millis,
@@ -125,11 +135,17 @@ impl Typing {
                 i64::from(settings.delay_millis.0),
                 i64::from(settings.rate_hz.1),
             ),
+        }
+    }
+
+    /// Whether something typed is not the repeat in force. While repeating is
+    /// off the fields are too, and what they hold is nobody's choice.
+    fn drafted(&self) -> bool {
+        let Some(settings) = &self.settings else {
+            return self.draft_delay.is_some() || self.draft_rate.is_some();
         };
-        (
-            self.draft_delay.unwrap_or(delay),
-            self.draft_rate.unwrap_or(rate),
-        )
+        matches!(settings.repeat, Repeat::Enabled { .. })
+            && self.shown(settings) != Self::standing(settings)
     }
 
     fn change(&mut self, repeat: Option<Repeat>) {
@@ -227,12 +243,11 @@ impl Model for Typing {
             settings.rate_hz,
             "",
         ));
-        let drafted = self.draft_delay.is_some() || self.draft_rate.is_some();
         rows.push(
             Row::button(
-                "key-repeat-apply",
+                APPLY,
                 t("Apply repeat speed"),
-                loaded && on && drafted,
+                loaded && on && self.drafted(),
             )
             .indented(),
         );
@@ -266,12 +281,12 @@ impl Model for Typing {
     fn action(&mut self, action: Action) {
         match action {
             Action::Edit { id, value } => {
-                let Ok(value) = value.trim().parse::<i64>() else {
-                    return;
-                };
+                // Text that says no number drafts none, rather than leaving
+                // the number typed before it to be applied.
+                let value = value.trim().parse::<i64>().ok();
                 match id.as_str() {
-                    DELAY => self.draft_delay = Some(value),
-                    RATE => self.draft_rate = Some(value),
+                    DELAY => self.draft_delay = value,
+                    RATE => self.draft_rate = value,
                     _ => {}
                 }
             }
@@ -287,7 +302,7 @@ impl Model for Typing {
                     "key-repeat-on" if matches!(settings.repeat, Repeat::Enabled { .. }) => {
                         self.change(Some(Repeat::Disabled));
                     }
-                    "key-repeat-on" | "key-repeat-apply" => {
+                    "key-repeat-on" | APPLY => {
                         let repeat = self.described(&settings, &fields);
                         self.change(Some(repeat));
                     }
@@ -309,6 +324,18 @@ impl Model for Typing {
                 self.error = Some(failure);
             }
         }
+    }
+
+    /// Read as the page opens or comes back into view, by its own changes and by Refresh.
+    fn refresh_within(&self) -> Option<std::time::Duration> {
+        None
+    }
+
+    fn unsaved(&self) -> Option<UnsavedForm> {
+        self.drafted().then(|| UnsavedForm {
+            what: t("the key repeat settings").into(),
+            save: APPLY.into(),
+        })
     }
 }
 
@@ -452,5 +479,29 @@ mod tests {
         assert!(view.notice.is_some());
         assert!(!row(&page, "key-repeat-on").enabled);
         assert!(row(&page, "key-repeat-refresh").enabled);
+    }
+
+    #[test]
+    fn a_typed_speed_is_unsaved_until_applied_and_a_cleared_one_is_none() {
+        let sent = desktop();
+        let mut page = Typing::new();
+        page.refresh();
+        assert_eq!(page.refresh_within(), None);
+        edit(&mut page, DELAY, "600");
+        assert!(page.unsaved().is_none(), "that is the repeat in force");
+        edit(&mut page, DELAY, "250");
+        assert!(page.unsaved().is_some());
+        edit(&mut page, DELAY, "");
+        assert!(page.unsaved().is_none());
+        assert!(!row(&page, APPLY).enabled);
+
+        edit(&mut page, RATE, "40");
+        let unsaved = page.unsaved().expect("a rate is only typed");
+        press(&mut page, &unsaved.save, &[(DELAY, "600"), (RATE, "40")]);
+        assert_eq!(
+            sent.borrow().last().unwrap(),
+            r#"{"operation":"set_key_repeat","service":"keyboard","version":1,"repeat":{"kind":"enabled","delay_millis":600,"rate_hz":40}}"#
+        );
+        assert!(page.unsaved().is_none());
     }
 }

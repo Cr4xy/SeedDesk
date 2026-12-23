@@ -815,4 +815,69 @@ mod tests {
             "{refusal}"
         );
     }
+
+    #[test]
+    fn daylight_syncs_bundle_living_background_desktop_colour_uniforms() {
+        use super::super::{
+            BundleFonts, BundleMaterial, BundleMaterialRole, ThemeBundleSpec, BUNDLE_SCHEMA,
+        };
+        let mut theme = turning();
+        theme.daylight.night.as_mut().unwrap().palette = serde_json::from_value(
+            serde_json::json!({ "shell": { "desktop_background": "#102030" } }),
+        )
+        .unwrap();
+        let hash = "a".repeat(64);
+        theme.bundle = Some(ThemeBundleSpec {
+            bundle_schema: BUNDLE_SCHEMA,
+            assets: Vec::new(),
+            materials: vec![
+                BundleMaterial {
+                    id: "living-bg".into(),
+                    role: BundleMaterialRole::LivingBackground,
+                    wgsl_path: "materials/bg.wgsl".into(),
+                    sha256: hash.clone(),
+                    ping_pong_id: None,
+                    ping_pong_format: None,
+                    ping_pong_scale: None,
+                    read_ping_pong_id: None,
+                    quality_cost: 2,
+                    kept_under_reduce_motion: true,
+                    uniforms: [0.25; 16],
+                    uses_clock: false,
+                    uses_pointer: false,
+                    uses_rain: false,
+                    reads_screen: false,
+                },
+                BundleMaterial {
+                    id: "surface".into(),
+                    role: BundleMaterialRole::SurfaceMaterial,
+                    wgsl_path: "materials/surface.wgsl".into(),
+                    sha256: hash,
+                    ping_pong_id: None,
+                    ping_pong_format: None,
+                    ping_pong_scale: None,
+                    read_ping_pong_id: None,
+                    quality_cost: 1,
+                    kept_under_reduce_motion: true,
+                    uniforms: [0.5; 16],
+                    uses_clock: false,
+                    uses_pointer: false,
+                    uses_rain: false,
+                    reads_screen: false,
+                },
+            ],
+            wasm: None,
+            accent: None,
+            background_image: None,
+            fonts: BundleFonts::default(),
+        });
+
+        let night = theme
+            .at_daylight(Step::held(Phase::Night))
+            .expect("daylight applies");
+        let bundle = night.bundle.as_ref().expect("bundle kept");
+        // Engine passes desktop_background via mp.base_color rather than overwriting author uniforms.
+        assert_eq!(bundle.materials[0].uniforms, [0.25; 16]);
+        assert_eq!(bundle.materials[1].uniforms, [0.5; 16]);
+    }
 }

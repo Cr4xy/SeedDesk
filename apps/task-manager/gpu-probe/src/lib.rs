@@ -11,6 +11,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::ptr;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use libloading::Library;
 
@@ -19,6 +20,14 @@ const SUCCESS: i32 = 0;
 const NOT_FOUND: i32 = 6;
 const INSUFFICIENT_SIZE: i32 = 7;
 const MAX_PROCESSES: u32 = 4096;
+/// The driver keeps several samples a second of every process, so there are
+/// many more of these than processes.
+const MAX_SAMPLES: u32 = 16 * MAX_PROCESSES;
+/// How long one reading's samples reach back when there is no earlier reading,
+/// in the microseconds since the epoch the driver stamps them with.
+const INTERVAL_US: u64 = 1_000_000;
+/// The furthest back they reach after an earlier one that came late.
+const LONGEST_INTERVAL_US: u64 = 2 * INTERVAL_US;
 const NAME_BYTES: usize = 256;
 const UNAVAILABLE_MEMORY: u64 = u64::MAX;
 
@@ -68,11 +77,71 @@ pub struct Reading {
     pub process_memory: Option<Vec<ProcessMemory>>,
 }
 
+/// The library's entry points, each looked up once. One a driver lacks leaves
+/// its counter without a reading.
+struct Functions {
+    shutdown: Option<Shutdown>,
+    device_by_pci: DeviceByPci,
+    name: Option<DeviceName>,
+    utilization: Option<DeviceUtilization>,
+    memory: Option<DeviceMemory>,
+    process_utilization: Option<ProcessUtilization>,
+    graphics_processes: Option<RunningProcesses>,
+    compute_processes: Option<RunningProcesses>,
+}
+
+impl Functions {
+    fn of(library: &Library) -> Option<Self> {
+        Some(Self {
+            shutdown: function(library, b"nvmlShutdown\0"),
+            device_by_pci: function(library, b"nvmlDeviceGetHandleByPciBusId_v2\0")?,
+            name: function(library, b"nvmlDeviceGetName\0"),
+            utilization: function(library, b"nvmlDeviceGetUtilizationRates\0"),
+            memory: function(library, b"nvmlDeviceGetMemoryInfo\0"),
+            process_utilization: function(library, b"nvmlDeviceGetProcessUtilization\0"),
+            // Require _v3 symbols; older entry points use a smaller nvmlProcessInfo_t layout.
+            graphics_processes: function(library, b"nvmlDeviceGetGraphicsRunningProcesses_v3\0"),
+            compute_processes: function(library, b"nvmlDeviceGetComputeRunningProcesses_v3\0"),
+        })
+    }
+}
+
+fn function<T: Copy>(library: &Library, name: &[u8]) -> Option<T> {
+    // SAFETY: Each call site supplies the stable C function-pointer type
+    // belonging to this exact symbol. The copied pointers stand in one
+    // `Probe` with the loaded library, which is dropped after its last call.
+    unsafe { library.get::<T>(name).ok().map(|symbol| *symbol) }
+}
+
+/// What is kept about one adapter from one reading to the next.
+#[derive(Default)]
+struct Known {
+    name: Option<String>,
+    /// The stamp of the newest utilization sample already counted.
+    last_sample: Option<u64>,
+}
+
 /// Dynamically loaded GPU management provider. Construction fails quietly when the library or
 /// driver is unavailable so callers fall back to kernel interfaces.
 pub struct Probe {
-    library: Library,
-    last_process_sample: HashMap<String, u64>,
+    functions: Functions,
+    known: HashMap<String, Known>,
+    /// Holds the code `functions` points into; nothing but a test is without.
+    _library: Option<Library>,
+}
+
+/// Whether this provider can have anything to say about the adapter whose
+/// kernel `uevent` text this is. One whose maker and driver are known to be
+/// another's is never asked about; one that does not say is.
+#[must_use]
+pub fn may_manage(uevent: &str) -> bool {
+    uevent.lines().all(|line| match line.split_once('=') {
+        Some(("DRIVER", driver)) => driver == "nvidia",
+        Some(("PCI_ID", id)) => id
+            .split_once(':')
+            .is_none_or(|(vendor, _)| vendor.eq_ignore_ascii_case("10de")),
+        _ => true,
+    })
 }
 
 impl Probe {
@@ -82,130 +151,163 @@ impl Probe {
         // driver's installed management library with a fixed soname, and no
         // symbol is trusted until its exact stable C signature is requested.
         let library = unsafe { Library::new(LIBRARY) }.ok()?;
+        let functions = Functions::of(&library)?;
+        let init = function::<Init>(&library, b"nvmlInit_v2\0")?;
         // SAFETY: `nvmlInit_v2` has had this no-argument ABI since NVML added
-        // the versioned initializer. Keeping `library` alive keeps the pointer
-        // valid through the call.
-        let init = unsafe { *library.get::<Init>(b"nvmlInit_v2\0").ok()? };
-        // SAFETY: The function pointer came from the matching symbol above.
+        // the versioned initializer, and `library` is still loaded.
         if unsafe { init() } != SUCCESS {
             return None;
         }
         Some(Self {
-            library,
-            last_process_sample: HashMap::new(),
+            functions,
+            known: HashMap::new(),
+            _library: Some(library),
         })
     }
 
     /// Reads the adapter at kernel PCI address slot. Returns None if the provider does not own that
     /// slot; unsupported counters inside an owned adapter remain None in the Reading.
     pub fn read(&mut self, slot: &str) -> Option<Reading> {
-        let slot_name = CString::new(slot).ok()?;
-        let device_by_pci = self.function::<DeviceByPci>(b"nvmlDeviceGetHandleByPciBusId_v2\0")?;
+        self.read_at(slot, now_us())
+    }
+
+    fn read_at(&mut self, slot: &str, now: u64) -> Option<Reading> {
+        let Some(device) = self.device(slot) else {
+            // Whatever stands there next is another adapter.
+            self.known.remove(slot);
+            return None;
+        };
+        let functions = &self.functions;
+        let known = self.known.entry(slot.to_owned()).or_default();
+        if known.name.is_none() {
+            known.name = functions
+                .name
+                .and_then(|function| device_name(function, device));
+        }
+        Some(Reading {
+            name: known.name.clone(),
+            load: functions
+                .utilization
+                .and_then(|function| device_load(function, device)),
+            memory: functions
+                .memory
+                .and_then(|function| device_memory(function, device)),
+            process_load: functions
+                .process_utilization
+                .and_then(|function| process_load(function, device, &mut known.last_sample, now)),
+            process_memory: functions
+                .graphics_processes
+                .zip(functions.compute_processes)
+                .and_then(|(graphics, compute)| {
+                    let graphics = read_running_processes(graphics, device)?;
+                    let compute = read_running_processes(compute, device)?;
+                    Some(normalize_process_memory(graphics.iter().chain(&compute)))
+                }),
+        })
+    }
+
+    fn device(&self, slot: &str) -> Option<Device> {
+        let slot = CString::new(slot).ok()?;
         let mut device = ptr::null_mut();
         // SAFETY: Both pointers refer to live, correctly sized values and the
         // function pointer was resolved with its documented C signature.
-        if unsafe { device_by_pci(slot_name.as_ptr(), &mut device) } != SUCCESS || device.is_null()
-        {
-            return None;
-        }
-
-        let name = self.device_name(device);
-        let load = self.device_load(device);
-        let memory = self.device_memory(device);
-        let process_load = self.process_load(device, slot);
-        let process_memory = self.process_memory(device);
-        Some(Reading {
-            name,
-            load,
-            memory,
-            process_load,
-            process_memory,
-        })
-    }
-
-    fn function<T: Copy>(&self, name: &[u8]) -> Option<T> {
-        // SAFETY: Each call site supplies the stable C function-pointer type
-        // belonging to this exact symbol. The copied pointer cannot outlive
-        // `self`, which owns the loaded library.
-        unsafe { self.library.get::<T>(name).ok().map(|symbol| *symbol) }
-    }
-
-    fn device_name(&self, device: Device) -> Option<String> {
-        let function = self.function::<DeviceName>(b"nvmlDeviceGetName\0")?;
-        let mut bytes = vec![0_u8; NAME_BYTES];
-        // SAFETY: `bytes` is writable for the stated length and the device was
-        // returned by this initialized library.
-        if unsafe {
-            function(
-                device,
-                bytes.as_mut_ptr().cast::<c_char>(),
-                u32::try_from(bytes.len()).unwrap_or(u32::MAX),
-            )
-        } != SUCCESS
-        {
-            return None;
-        }
-        name_from_buffer(&bytes)
-    }
-
-    fn device_load(&self, device: Device) -> Option<f64> {
-        let function = self.function::<DeviceUtilization>(b"nvmlDeviceGetUtilizationRates\0")?;
-        let mut utilization = RawUtilization::default();
-        // SAFETY: The output points to the documented structure and the
-        // device belongs to this initialized library.
-        if unsafe { function(device, &mut utilization) } != SUCCESS || utilization.gpu > 100 {
-            return None;
-        }
-        Some(f64::from(utilization.gpu) / 100.0)
-    }
-
-    fn device_memory(&self, device: Device) -> Option<Memory> {
-        let function = self.function::<DeviceMemory>(b"nvmlDeviceGetMemoryInfo\0")?;
-        let mut memory = RawMemory::default();
-        // SAFETY: The output points to the documented structure and the
-        // device belongs to this initialized library.
-        if unsafe { function(device, &mut memory) } != SUCCESS
-            || memory.total == 0
-            || memory.used > memory.total
-        {
-            return None;
-        }
-        Some(Memory {
-            total: memory.total,
-            used: memory.used,
-        })
-    }
-
-    fn process_load(&mut self, device: Device, slot: &str) -> Option<Vec<ProcessLoad>> {
-        let function = self.function::<ProcessUtilization>(b"nvmlDeviceGetProcessUtilization\0")?;
-        let last_seen = self.last_process_sample.get(slot).copied().unwrap_or(0);
-        let samples = read_process_utilization(function, device, last_seen)?;
-        if let Some(newest) = samples.iter().map(|sample| sample.timestamp).max() {
-            self.last_process_sample.insert(slot.to_owned(), newest);
-        }
-        Some(normalize_process_load(&samples))
-    }
-
-    fn process_memory(&self, device: Device) -> Option<Vec<ProcessMemory>> {
-        // Require _v3 symbols; older entry points use a smaller nvmlProcessInfo_t layout.
-        let graphics =
-            self.function::<RunningProcesses>(b"nvmlDeviceGetGraphicsRunningProcesses_v3\0")?;
-        let compute =
-            self.function::<RunningProcesses>(b"nvmlDeviceGetComputeRunningProcesses_v3\0")?;
-        let graphics = read_running_processes(graphics, device)?;
-        let compute = read_running_processes(compute, device)?;
-        Some(normalize_process_memory(graphics.iter().chain(&compute)))
+        let result = unsafe { (self.functions.device_by_pci)(slot.as_ptr(), &mut device) };
+        (result == SUCCESS && !device.is_null()).then_some(device)
     }
 }
 
 impl Drop for Probe {
     fn drop(&mut self) {
-        if let Some(shutdown) = self.function::<Shutdown>(b"nvmlShutdown\0") {
+        if let Some(shutdown) = self.functions.shutdown {
             // SAFETY: The matching library was successfully initialized by
             // this value and remains loaded until after `drop` returns.
             let _ = unsafe { shutdown() };
         }
     }
+}
+
+fn now_us() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| {
+            u64::try_from(since.as_micros()).unwrap_or(u64::MAX)
+        })
+}
+
+fn device_name(function: DeviceName, device: Device) -> Option<String> {
+    let mut bytes = vec![0_u8; NAME_BYTES];
+    // SAFETY: `bytes` is writable for the stated length and the device was
+    // returned by this initialized library.
+    let result = unsafe {
+        function(
+            device,
+            bytes.as_mut_ptr().cast::<c_char>(),
+            u32::try_from(bytes.len()).unwrap_or(u32::MAX),
+        )
+    };
+    if result != SUCCESS {
+        return None;
+    }
+    name_from_buffer(&bytes)
+}
+
+fn device_load(function: DeviceUtilization, device: Device) -> Option<f64> {
+    let mut utilization = RawUtilization::default();
+    // SAFETY: The output points to the documented structure and the
+    // device belongs to this initialized library.
+    if unsafe { function(device, &mut utilization) } != SUCCESS || utilization.gpu > 100 {
+        return None;
+    }
+    Some(f64::from(utilization.gpu) / 100.0)
+}
+
+fn device_memory(function: DeviceMemory, device: Device) -> Option<Memory> {
+    let mut memory = RawMemory::default();
+    // SAFETY: The output points to the documented structure and the
+    // device belongs to this initialized library.
+    if unsafe { function(device, &mut memory) } != SUCCESS
+        || memory.total == 0
+        || memory.used > memory.total
+    {
+        return None;
+    }
+    Some(Memory {
+        total: memory.total,
+        used: memory.used,
+    })
+}
+
+/// What each process used of the adapter since the reading before. `last` is
+/// the newest sample that one counted: the driver keeps samples from long
+/// before anybody asked, and they say nothing about now.
+fn process_load(
+    function: ProcessUtilization,
+    device: Device,
+    last: &mut Option<u64>,
+    now: u64,
+) -> Option<Vec<ProcessLoad>> {
+    let since = match *last {
+        Some(last) if last <= now => last.max(now.saturating_sub(LONGEST_INTERVAL_US)),
+        // The first reading, or one after the clock was set back.
+        _ => now.saturating_sub(INTERVAL_US),
+    };
+    let Some(mut samples) = read_process_utilization(function, device, since) else {
+        // Asking for the same stretch again would fail the same way.
+        *last = Some(now);
+        return None;
+    };
+    // The driver leaves entries it did not fill, with any stamp at all.
+    samples.retain(|sample| {
+        sample.timestamp > since && sample.timestamp <= now.saturating_add(INTERVAL_US)
+    });
+    *last = Some(
+        samples
+            .iter()
+            .map(|sample| sample.timestamp)
+            .max()
+            .unwrap_or(since),
+    );
+    Some(normalize_process_load(&samples))
 }
 
 fn read_running_processes(
@@ -233,6 +335,10 @@ fn read_running_processes(
             processes.truncate(count as usize);
             return Some(processes);
         }
+        // The last of them ended since the size was asked for.
+        if result == NOT_FOUND {
+            return Some(Vec::new());
+        }
         if result != INSUFFICIENT_SIZE || count > MAX_PROCESSES {
             return None;
         }
@@ -251,7 +357,7 @@ fn read_process_utilization(
     if result == NOT_FOUND || (result == SUCCESS && count == 0) {
         return Some(Vec::new());
     }
-    if !matches!(result, SUCCESS | INSUFFICIENT_SIZE) || count > MAX_PROCESSES {
+    if !matches!(result, SUCCESS | INSUFFICIENT_SIZE) || count > MAX_SAMPLES {
         return None;
     }
     for _ in 0..2 {
@@ -266,32 +372,34 @@ fn read_process_utilization(
             samples.truncate(count as usize);
             return Some(samples);
         }
-        if result != INSUFFICIENT_SIZE || count > MAX_PROCESSES {
+        // The last of them ended since the size was asked for.
+        if result == NOT_FOUND {
+            return Some(Vec::new());
+        }
+        if result != INSUFFICIENT_SIZE || count > MAX_SAMPLES {
             return None;
         }
     }
     None
 }
 
+/// Each process's mean over its samples: the driver takes several a second, and
+/// the newest alone speaks for a few milliseconds of it.
 fn normalize_process_load(samples: &[RawProcessUtilization]) -> Vec<ProcessLoad> {
-    let mut newest = BTreeMap::<u32, RawProcessUtilization>::new();
+    let mut totals = BTreeMap::<u32, (u64, u32)>::new();
     for sample in samples
         .iter()
-        .copied()
         .filter(|sample| sample.pid > 0 && sample.sm_util <= 100)
     {
-        let replace = newest
-            .get(&sample.pid)
-            .is_none_or(|earlier| sample.timestamp >= earlier.timestamp);
-        if replace {
-            newest.insert(sample.pid, sample);
-        }
+        let (total, count) = totals.entry(sample.pid).or_default();
+        *total += u64::from(sample.sm_util);
+        *count += 1;
     }
-    newest
-        .into_values()
-        .map(|sample| ProcessLoad {
-            pid: sample.pid,
-            load: f64::from(sample.sm_util) / 100.0,
+    totals
+        .into_iter()
+        .map(|(pid, (total, count))| ProcessLoad {
+            pid,
+            load: total as f64 / f64::from(count) / 100.0,
         })
         .collect()
 }
@@ -370,9 +478,15 @@ fn name_from_buffer(bytes: &[u8]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        name_from_buffer, normalize_process_load, normalize_process_memory, ProcessLoad,
-        ProcessMemory, RawProcessInfo, RawProcessUtilization, NAME_BYTES, UNAVAILABLE_MEMORY,
+        may_manage, name_from_buffer, normalize_process_load, normalize_process_memory, Device,
+        Functions, Probe, ProcessLoad, ProcessMemory, RawProcessInfo, RawProcessUtilization,
+        INSUFFICIENT_SIZE, INTERVAL_US, LONGEST_INTERVAL_US, MAX_SAMPLES, NAME_BYTES, NOT_FOUND,
+        SUCCESS, UNAVAILABLE_MEMORY,
     };
+    use std::cell::{Cell, RefCell};
+    use std::collections::HashMap;
+    use std::ffi::{c_char, CStr};
+    use std::ptr;
 
     #[test]
     fn a_name_is_read_to_its_terminator_and_an_unterminated_one_is_missing() {
@@ -388,44 +502,209 @@ mod tests {
         assert_eq!(name_from_buffer(&[0; NAME_BYTES]), None);
     }
 
+    const NOW: u64 = 1_700_000_000_000_000;
+
+    fn used(pid: u32, timestamp: u64, sm_util: u32) -> RawProcessUtilization {
+        RawProcessUtilization {
+            pid,
+            timestamp,
+            sm_util,
+            ..RawProcessUtilization::default()
+        }
+    }
+
+    thread_local! {
+        /// What the stand-in driver holds, and which stamps it was asked from.
+        static HELD: RefCell<Vec<RawProcessUtilization>> = const { RefCell::new(Vec::new()) };
+        static ASKED: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
+        static NAMES_READ: Cell<u32> = const { Cell::new(0) };
+        /// How many times the sized call still has something to report.
+        static ANSWERS: Cell<u32> = const { Cell::new(u32::MAX) };
+        static TOO_MANY: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// Answers like the driver: the size first, then every sample after the
+    /// stamp, and "not found" where there is none.
+    unsafe extern "C" fn utilization(
+        _: Device,
+        samples: *mut RawProcessUtilization,
+        count: *mut u32,
+        since: u64,
+    ) -> i32 {
+        let held = HELD.with_borrow(|held| {
+            held.iter()
+                .copied()
+                .filter(|sample| sample.timestamp > since)
+                .collect::<Vec<_>>()
+        });
+        // SAFETY: The probe passes a live count, and room for that many.
+        unsafe {
+            if TOO_MANY.get() {
+                *count = MAX_SAMPLES + 1;
+                return INSUFFICIENT_SIZE;
+            }
+            if samples.is_null() {
+                ASKED.with_borrow_mut(|asked| asked.push(since));
+                // The room it asks for is for its whole buffer.
+                *count = held.len() as u32 + 2;
+                return INSUFFICIENT_SIZE;
+            }
+            if held.is_empty() || ANSWERS.get() == 0 {
+                return NOT_FOUND;
+            }
+            for (index, sample) in held.iter().enumerate() {
+                samples.add(index).write(*sample);
+            }
+        }
+        SUCCESS
+    }
+
+    unsafe extern "C" fn processes(_: Device, count: *mut u32, out: *mut RawProcessInfo) -> i32 {
+        if !out.is_null() {
+            return NOT_FOUND;
+        }
+        // SAFETY: The probe passes a live count.
+        unsafe { *count = 3 };
+        INSUFFICIENT_SIZE
+    }
+
+    unsafe extern "C" fn device(slot: *const c_char, device: *mut Device) -> i32 {
+        // SAFETY: The probe passes a terminated name and a live handle.
+        unsafe {
+            if CStr::from_ptr(slot) != c"0000:01:00.0" {
+                return NOT_FOUND;
+            }
+            *device = ptr::dangling_mut::<u8>().cast();
+        }
+        SUCCESS
+    }
+
+    unsafe extern "C" fn named(_: Device, name: *mut c_char, _: u32) -> i32 {
+        NAMES_READ.set(NAMES_READ.get() + 1);
+        // SAFETY: The probe passes room for far more than these bytes.
+        unsafe { name.copy_from_nonoverlapping(c"Example GPU".as_ptr(), 12) };
+        SUCCESS
+    }
+
+    fn probe() -> Probe {
+        Probe {
+            functions: Functions {
+                shutdown: None,
+                device_by_pci: device,
+                name: Some(named),
+                utilization: None,
+                memory: None,
+                process_utilization: Some(utilization),
+                graphics_processes: Some(processes),
+                compute_processes: Some(processes),
+            },
+            known: HashMap::new(),
+            _library: None,
+        }
+    }
+
+    const SLOT: &str = "0000:01:00.0";
+
+    fn loads(probe: &mut Probe, now: u64) -> Option<Vec<(u32, f64)>> {
+        let loads = probe.read_at(SLOT, now)?.process_load?;
+        Some(loads.iter().map(|each| (each.pid, each.load)).collect())
+    }
+
     #[test]
-    fn the_newest_valid_utilization_sample_wins_for_each_process() {
-        let samples = [
-            RawProcessUtilization {
-                pid: 40,
-                timestamp: 100,
-                sm_util: 80,
-                ..RawProcessUtilization::default()
-            },
-            RawProcessUtilization {
-                pid: 40,
-                timestamp: 101,
-                sm_util: 25,
-                ..RawProcessUtilization::default()
-            },
-            RawProcessUtilization {
-                pid: 50,
-                timestamp: 101,
-                sm_util: 101,
-                ..RawProcessUtilization::default()
-            },
-            RawProcessUtilization {
-                pid: 60,
-                timestamp: 101,
-                sm_util: 0,
-                ..RawProcessUtilization::default()
-            },
-        ];
+    fn each_process_has_the_mean_of_its_valid_samples() {
         assert_eq!(
-            normalize_process_load(&samples),
+            normalize_process_load(&[
+                used(40, 100, 80),
+                used(50, 101, 101),
+                used(0, 101, 50),
+                used(60, 101, 0),
+                used(40, 102, 25),
+                used(40, 103, 0),
+            ]),
             vec![
                 ProcessLoad {
                     pid: 40,
-                    load: 0.25,
+                    load: 0.35,
                 },
                 ProcessLoad { pid: 60, load: 0.0 },
             ]
         );
+    }
+
+    #[test]
+    fn a_first_reading_counts_only_the_last_second_and_each_later_one_what_is_new() {
+        HELD.set(vec![
+            used(40, NOW - 30_000_000, 100),
+            used(40, NOW - 600_000, 20),
+            used(40, NOW - 300_000, 40),
+            // An entry the driver did not fill.
+            used(40, u64::MAX, 90),
+        ]);
+        let mut probe = probe();
+        let first = loads(&mut probe, NOW).unwrap();
+        assert_eq!(first.len(), 1);
+        assert!((first[0].1 - 0.3).abs() < 1e-9, "{first:?}");
+
+        HELD.with_borrow_mut(|held| held.push(used(40, NOW + 500_000, 60)));
+        assert_eq!(loads(&mut probe, NOW + INTERVAL_US), Some(vec![(40, 0.6)]));
+        // Nothing new is nothing used, and the place is kept.
+        assert_eq!(loads(&mut probe, NOW + 2 * INTERVAL_US), Some(Vec::new()));
+        assert_eq!(
+            ASKED.take(),
+            [NOW - INTERVAL_US, NOW - 300_000, NOW + 500_000]
+        );
+        // After a long sleep, only what is recent counts.
+        loads(&mut probe, NOW + 60 * INTERVAL_US);
+        // A clock set back starts again from its own last second.
+        loads(&mut probe, NOW - 60 * INTERVAL_US);
+        assert_eq!(
+            ASKED.take(),
+            [
+                NOW + 60 * INTERVAL_US - LONGEST_INTERVAL_US,
+                NOW - 61 * INTERVAL_US
+            ]
+        );
+    }
+
+    #[test]
+    fn a_reading_with_too_many_samples_does_not_stop_the_ones_after_it() {
+        HELD.set(vec![used(40, NOW + 500_000, 60)]);
+        TOO_MANY.set(true);
+        let mut probe = probe();
+        assert_eq!(loads(&mut probe, NOW), None);
+        TOO_MANY.set(false);
+        assert_eq!(loads(&mut probe, NOW + INTERVAL_US), Some(vec![(40, 0.6)]));
+        assert_eq!(ASKED.take(), [NOW]);
+    }
+
+    #[test]
+    fn processes_that_end_between_the_two_calls_are_none_and_not_an_unsupported_query() {
+        HELD.set(vec![used(40, NOW - 1, 60)]);
+        ANSWERS.set(0);
+        let reading = probe().read_at(SLOT, NOW).expect("the adapter");
+        assert_eq!(reading.process_load, Some(Vec::new()));
+        assert_eq!(reading.process_memory, Some(Vec::new()));
+    }
+
+    #[test]
+    fn an_adapters_name_is_read_once_while_it_is_there() {
+        let mut probe = probe();
+        for _ in 0..3 {
+            let reading = probe.read_at(SLOT, NOW).expect("the adapter");
+            assert_eq!(reading.name.as_deref(), Some("Example GPU"));
+        }
+        assert_eq!(NAMES_READ.get(), 1);
+        assert_eq!(probe.read_at("0000:02:00.0", NOW), None);
+    }
+
+    #[test]
+    fn only_an_adapter_known_to_be_anothers_is_not_asked_about() {
+        assert!(may_manage("DRIVER=nvidia\nPCI_ID=10DE:2684\n"));
+        assert!(may_manage("PCI_SLOT_NAME=0000:01:00.0\n"));
+        assert!(may_manage(""));
+        assert!(!may_manage("DRIVER=amdgpu\nPCI_ID=1002:73BF\n"));
+        assert!(!may_manage("DRIVER=nouveau\nPCI_ID=10DE:2684\n"));
+        assert!(!may_manage("PCI_ID=8086:9A49\n"));
     }
 
     #[test]

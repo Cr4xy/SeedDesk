@@ -166,17 +166,21 @@ impl Overlay {
 }
 
 impl App {
+    /// Whether keys go to the text in the window, editable or not, rather than to a field, a
+    /// panel or the divider.
+    pub(crate) fn text_has_keys(&self) -> bool {
+        self.focused
+            && !self.choosing()
+            && self.modal.is_none()
+            && !self.spelling_panel_open()
+            && !self.print.active()
+            && !self.typing_in_find()
+            && !self.compare_split.has_keys()
+            && self.context_menu.is_none()
+    }
+
     fn composition_subject(&self) -> Option<Subject> {
-        if self.viewer()
-            || !self.focused
-            || self.choosing()
-            || self.modal.is_some()
-            || self.spelling_panel_open()
-            || self.print.active()
-            || self.typing_in_find()
-            || self.reference_has_focus()
-            || self.compare_split.has_keys()
-        {
+        if self.viewer() || !self.text_has_keys() || self.reference_has_focus() {
             return None;
         }
         let tab = self.active_tab()?;
@@ -194,10 +198,6 @@ impl App {
             cursors: tab.document.cursors(),
             focus: self.focus_intent,
         })
-    }
-
-    pub(crate) fn composition_subject_for_visual_key(&self) -> Option<()> {
-        self.composition_subject().map(|_| ())
     }
 
     pub fn cancel_composition(&mut self) {

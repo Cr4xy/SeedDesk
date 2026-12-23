@@ -283,6 +283,23 @@ impl CodexClient {
         Ok(delivery_id)
     }
 
+    fn model_refused(
+        &mut self,
+        chat: &mut ConversationCore,
+        epoch: u64,
+        detail: &str,
+    ) -> Result<bool> {
+        crate::handle_model_refusal(
+            chat,
+            epoch,
+            self.model,
+            detail,
+            self.account
+                .as_mut()
+                .map(|account| (&account.accounts, &mut account.selected)),
+        )
+    }
+
     fn thread_request(&self) -> Result<Value> {
         let mut request = if let Some(fork) = self
             .account
@@ -535,6 +552,10 @@ impl CodexClient {
             && message.get("id").and_then(Value::as_u64) == Some(thread_request_id)
         {
             if let Some(error) = response_error(&message) {
+                if self.model_refused(chat, turn_epoch, &error)? {
+                    self.process.begin_fenced_termination();
+                    return Ok(());
+                }
                 if let Some(account) = self.account.as_mut() {
                     if self.resumed_thread_id.as_deref() == Some(account.binding.thread.as_str())
                         && account.binding.terminal_fork.is_none()
@@ -684,17 +705,23 @@ impl CodexClient {
             return Ok(());
         }
         if let Some(error) = response_error(&message) {
-            if message
-                .get("id")
-                .and_then(Value::as_u64)
-                .is_some_and(|id| self.turn_request_id == Some(id))
+            if message.get("method").is_none()
+                && message
+                    .get("id")
+                    .and_then(Value::as_u64)
+                    .is_some_and(|id| self.turn_request_id == Some(id))
             {
+                let usage_limit = codex_usage_limit_window(&message, &error);
+                if usage_limit.is_none() && self.model_refused(chat, turn_epoch, &error)? {
+                    self.turn_active = false;
+                    self.turn_id = None;
+                    self.turn_request_id = None;
+                    return Ok(());
+                }
                 if let Some(account) = self.account.as_mut() {
                     account.request_recovery(&error, chat)?;
                 }
-                if let Some(window) =
-                    chat.provider_wait_window(codex_usage_limit_window(&message, &error), &error)
-                {
+                if let Some(window) = chat.provider_wait_window(usage_limit, &error) {
                     self.turn_active = false;
                     self.turn_id = None;
                     self.turn_request_id = None;
@@ -875,6 +902,14 @@ impl CodexClient {
                         .and_then(|error| error.get("message"))
                         .and_then(Value::as_str)
                         .unwrap_or("Codex turn did not complete");
+                    let usage_limit = codex_usage_limit_window(&message, detail);
+                    if status == "failed"
+                        && usage_limit.is_none()
+                        && self.model_refused(chat, turn_epoch, detail)?
+                    {
+                        diagnostic_turn_failed(chat_id, Backend::Codex, detail)?;
+                        return Ok(());
+                    }
                     if let Some(account) = self.account.as_mut() {
                         if status == "failed" {
                             account.request_recovery(detail, chat)?;
@@ -882,7 +917,6 @@ impl CodexClient {
                             account.request_fallback(detail, chat)?;
                         }
                     }
-                    let usage_limit = codex_usage_limit_window(&message, detail);
                     let shown = self
                         .account
                         .as_ref()

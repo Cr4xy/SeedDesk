@@ -2,15 +2,26 @@
 use super::{App, Target};
 use crate::{
     geom::Rect,
-    image::{Coverage, Image, Paint, TRANSPARENT},
+    image::{Coverage, Image},
+    smooth::{Path, Pressed},
     tool::{Settings, Tool},
     view::Placement,
 };
 use seeddesk_app_ui::contact::ToolPointers;
 use seeddesk_app_window::shell::{
-    TabletToolEvent, TabletToolEventKind as Kind, TabletToolId, TabletToolType, BTN_RIGHT,
+    TabletToolEvent, TabletToolEventKind as Kind, TabletToolId, TabletToolType, BTN_MIDDLE,
+    BTN_RIGHT,
 };
 use std::collections::BTreeSet;
+
+/// A pen's buttons as the kernel numbers them: the one by the tip draws in the second colour, the
+/// one above it pushes the picture about as a mouse's middle button does.
+const BTN_STYLUS: u32 = 331;
+const BTN_STYLUS2: u32 = 332;
+
+/// How far apart, as a share of its radius, the discs of a pen stroke are laid: near enough that
+/// no bend shows between them, without laying a wide one again at every pixel.
+const DISC_SHARE: f64 = 0.125;
 
 #[derive(Default)]
 pub(super) struct Input {
@@ -20,14 +31,19 @@ pub(super) struct Input {
     last: Option<TabletToolEvent>,
     pointers: Vec<seeddesk_app_window::shell::PointerEvent>,
 }
-/// One base and one coverage mask, just as a mouse stroke keeps. Segments
-/// visit only their own bounding box; sample history is not copied or replayed.
+/// One base and one coverage mask, just as a mouse stroke keeps, and the same smooth path through
+/// what the pen reported. Segments visit only their own bounding box.
 pub(super) struct Stroke {
     base: Image,
     mask: Coverage,
     settings: Settings,
-    erase: bool,
+    tool: Tool,
     placement: Placement,
+    path: Path,
+    /// What the last step drew ahead of the settled curve, which the next one takes back.
+    tip: Option<Coverage>,
+    /// Everywhere the stroke may have changed the picture so far.
+    drawn: Rect,
     last: ((f64, f64), f64),
     announced: bool,
     sampled: bool,
@@ -36,7 +52,7 @@ impl Stroke {
     fn new(
         image: &Image,
         settings: Settings,
-        erase: bool,
+        tool: Tool,
         placement: Placement,
         point: (f64, f64),
         pressure: f64,
@@ -45,8 +61,11 @@ impl Stroke {
             base: image.clone(),
             mask: Coverage::over(image.bounds())?,
             settings,
-            erase,
+            tool,
             placement,
+            path: Path::pressed(point, pressure).drawn_at(tool.reach(settings)),
+            tip: None,
+            drawn: Rect::default(),
             last: (point, pressure),
             announced: false,
             sampled: false,
@@ -64,39 +83,81 @@ impl Stroke {
             return Ok(Rect::default());
         }
         self.sampled = true;
-        let radius = f64::from(self.settings.size.max(1)) / 2.;
-        let softness = self.settings.edge.feather(1.);
-        let area = self.mask.lay_pressure(
-            self.last.0,
-            point,
-            (radius * self.last.1, radius * pressure),
-            softness,
-        );
         self.last = (point, pressure);
-        let (colour, paint) = if self.erase {
-            (TRANSPARENT, Paint::Replace)
-        } else if self.settings.edge == crate::tool::Edge::Highlight {
-            (self.settings.ink(), Paint::Highlight)
-        } else {
-            (self.settings.ink(), Paint::Over)
+        let (radius, softness) = (self.radius(), self.softness());
+        let Some(step) = self.path.extend_pressed(point, pressure) else {
+            // The first touch, or a pen pressing harder where it stands: one disc there.
+            let dot = [(point, pressure)];
+            let area = lay(&mut self.mask, &dot, radius, softness)?;
+            return self.compose(image, area);
         };
-        image.compose(&self.base, area, &[&self.mask], colour, paint)?;
+        let ahead: Vec<_> = step.tip.iter().map(|(at, _)| *at).collect();
+        let bounds = crate::image::path_bounds(&ahead, radius).intersect(self.mask.area());
+        let mut tip = Coverage::over(bounds)?;
+        let reached = lay(&mut tip, &step.tip, radius, softness)?;
+        let settled = lay(&mut self.mask, &step.settled, radius, softness)?;
+        // Whatever the last step drew ahead of the curve and is now taking back, and everything
+        // this one draws.
+        let area = self.reached().union(settled).union(reached);
+        self.tip = Some(tip);
+        self.compose(image, area)
+    }
+    /// Settles the last of the curve, now that where it ends is known.
+    fn end(&mut self, image: &mut Image) -> Result<Rect, crate::messages::Notice> {
+        let rest = self.path.finish_pressed();
+        let (radius, softness) = (self.radius(), self.softness());
+        let settled = lay(&mut self.mask, &rest, radius, softness)?;
+        let area = self.reached().union(settled);
+        self.tip = None;
+        self.compose(image, area)
+    }
+    fn reached(&self) -> Rect {
+        self.tip.as_ref().map(Coverage::area).unwrap_or_default()
+    }
+    /// How wide the pen draws pressed all the way down.
+    fn radius(&self) -> f64 {
+        self.tool.reach(self.settings)
+    }
+    /// The share of its radius its edge fades over.
+    fn softness(&self) -> f64 {
+        self.tool.edge(self.settings).feather(1.)
+    }
+    fn compose(&mut self, image: &mut Image, area: Rect) -> Result<Rect, crate::messages::Notice> {
+        let (colour, paint) = self.tool.ink(self.settings);
+        let area = match &self.tip {
+            Some(tip) => image.compose(&self.base, area, &[&self.mask, tip], colour, paint),
+            None => image.compose(&self.base, area, &[&self.mask], colour, paint),
+        }?;
+        self.drawn = self.drawn.union(area);
         Ok(area)
     }
-    fn window_damage(&self, area: Rect) -> Rect {
-        let left = self
-            .placement
-            .window_point(f64::from(area.x), f64::from(area.y));
-        let right = self
-            .placement
-            .window_point(f64::from(area.right()), f64::from(area.bottom()));
-        Rect::new(
-            left.0.floor() as i32 - 1,
-            left.1.floor() as i32 - 1,
-            (right.0 - left.0).ceil() as i32 + 3,
-            (right.1 - left.1).ceil() as i32 + 3,
-        )
+}
+/// Lay a run of pressed positions into `mask`, in discs no nearer each other than shows; answers
+/// what it touched. One position alone is a dot.
+fn lay(
+    mask: &mut Coverage,
+    run: &[Pressed],
+    radius: f64,
+    softness: f64,
+) -> Result<Rect, crate::messages::Notice> {
+    let Some((mut from, rest)) = run.split_first().map(|(first, rest)| (*first, rest)) else {
+        return Ok(Rect::default());
+    };
+    if rest.is_empty() {
+        return mask.lay_pressure(from.0, from.0, (radius * from.1, radius * from.1), softness);
     }
+    let mut touched = Rect::default();
+    for (index, to) in rest.iter().enumerate() {
+        let apart = (to.0 .0 - from.0 .0).hypot(to.0 .1 - from.0 .1);
+        let near = DISC_SHARE * radius * from.1.min(to.1);
+        if apart < near && index + 1 < rest.len() {
+            continue;
+        }
+        let radii = (radius * from.1, radius * to.1);
+        touched = touched.union(mask.lay_pressure(from.0, to.0, radii, softness)?);
+        from = *to;
+    }
+    Ok(touched)
 }
 fn pressure(event: TabletToolEvent) -> f64 {
     event
@@ -134,8 +195,17 @@ impl App {
             && self.lettering.is_none()
             && self.dialog.is_none()
             && self.picking.is_none()
-            && !self.document.standing()
+            && !self.standing()
             && !self.print.active()
+            && !self.space_pans()
+            && !self.alt_picks()
+    }
+    /// Where a pen held near the tablet, or drawing, is over the picture.
+    pub(super) fn pen_over_picture(&self) -> Option<(f64, f64)> {
+        let pen = self.pen.last.filter(|event| event.sample.proximity)?;
+        pen.sample
+            .position
+            .filter(|at| self.target_at(at.0, at.1) == Some(Target::Picture))
     }
     fn pen_control_occupied(&self) -> bool {
         self.drag.is_some()
@@ -155,29 +225,53 @@ impl App {
             Err(trouble) => {
                 // What the pen drew up to here stays, as one step to undo,
                 // and the pen is free for a new stroke.
-                self.finish_pen();
+                self.keep_pen_stroke();
                 self.report_trouble(trouble);
                 return Some(self.layout().canvas);
             }
         };
-        let damage = stroke.window_damage(area);
-        let announce = !area.is_empty() && !stroke.announced;
+        let damage = stroke.placement.window_damage(area);
+        let announce = !stroke.announced && self.image.differs_in(&stroke.base, area);
         stroke.announced |= announce;
         if announce {
             self.touched();
         }
         (!area.is_empty()).then_some(damage.intersect(self.layout().canvas))
     }
+    /// Where the outline following the pen stands, which has to be painted again as it moves.
+    fn pen_mark(&self) -> Rect {
+        crate::view::mark_bounds(self).intersect(self.layout().canvas)
+    }
     #[cfg(test)]
     pub fn tablet_tool(&mut self, event: TabletToolEvent) -> Option<Rect> {
-        self.tablet_tool_owned(event, false)
+        use seeddesk_app_drawing::frames::Damage;
+        self.repaint.take();
+        self.tablet_tool_owned(event, false);
+        let mut asked = self.repaint;
+        let (changed, looks) = asked.take();
+        match changed.with(looks) {
+            Damage::Area(area) => Some(area),
+            Damage::Everything => Some(self.layout().window),
+            Damage::Nothing => None,
+        }
     }
-    pub fn tablet_tool_owned(
-        &mut self,
-        event: TabletToolEvent,
-        external_occupied: bool,
-    ) -> Option<Rect> {
-        self.pen.last = Some(event);
+    pub fn tablet_tool_owned(&mut self, event: TabletToolEvent, external_occupied: bool) {
+        let marked = self.pen_mark();
+        self.pen.last = Some(event).filter(|event| {
+            !matches!(
+                event.kind,
+                Kind::Cancel | Kind::Removed | Kind::ProximityOut
+            )
+        });
+        let mark = marked.union(self.pen_mark());
+        // The outline moves with the pen whether or not it draws, and by itself is no more than
+        // another look of the window.
+        match self.pen_event(event, external_occupied) {
+            Some(drawn) => self.repaint.changed(drawn.union(mark)),
+            None => self.repaint.looks(mark),
+        }
+    }
+    fn pen_event(&mut self, event: TabletToolEvent, external_occupied: bool) -> Option<Rect> {
         let id = event.tool.0 as i32;
         self.pen.controls.proximity(id, (), event.sample.position);
         if let Some(at) = event.sample.position {
@@ -204,12 +298,16 @@ impl App {
                         .iter()
                         .any(|(tool, _)| *tool == event.tool);
                     let settings = self.draw_settings(secondary);
-                    let erase =
-                        event.tool_type == TabletToolType::Eraser || self.tool == Tool::Eraser;
+                    // Turned over, any pen rubs out, whatever tool is in hand.
+                    let tool = if event.tool_type == TabletToolType::Eraser {
+                        Tool::Eraser
+                    } else {
+                        self.tool
+                    };
                     let begun = Stroke::new(
                         &self.image,
                         settings,
-                        erase,
+                        tool,
                         placement,
                         point,
                         pressure(event),
@@ -226,8 +324,11 @@ impl App {
                             return None;
                         }
                     };
-                    let damage = stroke.window_damage(area).intersect(self.layout().canvas);
-                    if !area.is_empty() {
+                    let damage = stroke
+                        .placement
+                        .window_damage(area)
+                        .intersect(self.layout().canvas);
+                    if self.image.differs_in(&stroke.base, area) {
                         stroke.announced = true;
                         self.touched();
                     }
@@ -265,15 +366,24 @@ impl App {
                 button,
                 pressed,
             } => {
-                if matches!(button, 331 | BTN_RIGHT) {
+                if matches!(button, BTN_STYLUS | BTN_RIGHT) {
                     if pressed {
                         self.pen.secondary.insert((event.tool, button));
                     } else {
                         self.pen.secondary.remove(&(event.tool, button));
                     }
                 }
+                let button = if button == BTN_STYLUS2 {
+                    BTN_MIDDLE
+                } else {
+                    button
+                };
+                // The upper button pushes the picture about over the picture too; the others are
+                // the stroke's there.
                 if self.pen.active.is_none()
-                    && (self.pen.controls.has_holds(id) || !self.pen_pressure_at(event))
+                    && (button == BTN_MIDDLE
+                        || self.pen.controls.has_holds(id)
+                        || !self.pen_pressure_at(event))
                 {
                     self.pen
                         .controls
@@ -310,11 +420,22 @@ impl App {
     /// A tip-up or cancellation retains the visible stroke as exactly one
     /// undo step. Document changes are announced at stroke boundaries only.
     pub(super) fn finish_pen(&mut self) {
+        if let Some((_, stroke)) = self.pen.active.as_mut() {
+            if let Err(trouble) = stroke.end(&mut self.image) {
+                self.report_trouble(trouble);
+            }
+        }
+        self.keep_pen_stroke();
+    }
+    fn keep_pen_stroke(&mut self) {
         if let Some((_, stroke)) = self.pen.active.take() {
-            if self.image != stroke.base {
-                self.remember(stroke.base);
+            if stroke.tool == self.tool {
+                self.last_stroke = Some(stroke.path.reached());
+            }
+            if self.image.differs_in(&stroke.base, stroke.drawn) {
+                self.remember_change(stroke.base, stroke.drawn);
                 self.touched();
-                self.redraw = true;
+                self.repaint.whole();
             }
         }
     }
@@ -323,6 +444,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::image::TRANSPARENT;
     use crate::test_support::{started_app as app, tablet_event};
     use seeddesk_app_window::shell::{PointerEventKind, BTN_LEFT, BTN_RIGHT};
     fn event(
@@ -372,8 +494,15 @@ mod tests {
             opacity: 50,
             ..Default::default()
         };
-        let mut stroke =
-            Stroke::new(&image, settings, false, app.placement(), (10., 20.), 0.2).unwrap();
+        let mut stroke = Stroke::new(
+            &image,
+            settings,
+            Tool::Brush,
+            app.placement(),
+            (10., 20.),
+            0.2,
+        )
+        .unwrap();
         let first = stroke.sample(&mut image, (10., 20.), 0.2).unwrap();
         assert!(first.width < image.width());
         assert_eq!(image.pixel(10, 25), crate::image::WHITE);
@@ -394,6 +523,54 @@ mod tests {
         let before = image.clone();
         stroke.sample(&mut image, (50., 20.), 1.).unwrap();
         assert_eq!(image, before);
+    }
+    #[test]
+    fn a_fast_pen_stroke_is_laid_round_rather_than_in_straight_runs() {
+        let mut app = app();
+        app.settings.size = 8;
+        let middle = (400., 300.);
+        let on = |turn: f64| (middle.0 + 150. * turn.cos(), middle.1 + 150. * turn.sin());
+        let step = std::f64::consts::FRAC_PI_6;
+        for index in 0..=6 {
+            let at = on(step * f64::from(index));
+            let at = app.placement().window_point(at.0, at.1);
+            let kind = if index == 0 {
+                Kind::Down { serial: 4 }
+            } else {
+                Kind::Motion
+            };
+            pen(&mut app, kind, at, 1.);
+        }
+        let end = app
+            .placement()
+            .window_point(on(step * 6.).0, on(step * 6.).1);
+        pen(&mut app, Kind::Up, end, 0.);
+        // Half way between two reports a straight run would pass five pixels inside the circle.
+        for index in 1..5 {
+            let at = on(step * (f64::from(index) + 0.5));
+            let marked = app.image.pixel(at.0.floor() as i32, at.1.floor() as i32);
+            assert_eq!(marked, app.settings.colour, "between {index} and the next");
+        }
+        app.undo_step();
+        assert!(!app.can_undo(), "the whole of it is one step");
+    }
+    #[test]
+    fn a_pen_pressing_harder_where_it_stands_widens_its_dot_and_keeps_its_tip() {
+        let mut app = app();
+        app.settings.size = 40;
+        let start = app.placement().window_point(100., 100.);
+        let end = app.placement().window_point(200., 100.);
+        pen(&mut app, Kind::Down { serial: 4 }, start, 0.2);
+        pen(&mut app, Kind::Motion, end, 0.2);
+        let drawn = app.image.clone();
+        pen(&mut app, Kind::Motion, end, 1.);
+        assert_eq!(app.image.pixel(200, 85), app.settings.colour);
+        assert_eq!(app.image.pixel(150, 100), app.settings.colour);
+        for x in 100..175 {
+            assert_eq!(app.image.pixel(x, 100), drawn.pixel(x, 100), "at {x}");
+        }
+        pen(&mut app, Kind::Up, end, 0.);
+        assert_eq!(app.image.pixel(200, 85), app.settings.colour);
     }
     #[test]
     fn pen_cancel_keeps_one_undo_and_eraser_does_not_change_selected_tool() {

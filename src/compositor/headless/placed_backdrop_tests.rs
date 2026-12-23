@@ -126,7 +126,6 @@ pub(super) struct ShellScene {
     backdrops: Vec<SceneBackdrop>,
     presentations: Option<Vec<ScenePresentation>>,
     capture_presentations: Option<Vec<ScenePresentation>>,
-    window_effects: Option<Vec<String>>,
 }
 
 impl ShellScene {
@@ -166,11 +165,6 @@ impl ShellScene {
         self
     }
 
-    pub(super) fn window_effects(mut self, window_effects: Vec<String>) -> Self {
-        self.window_effects = Some(window_effects);
-        self
-    }
-
     pub(super) fn install(self, session: &mut HeadlessSession) -> Result<()> {
         let before = session.runtime.wayland.desktop_snapshot();
         let mut after = before.clone();
@@ -194,9 +188,6 @@ impl ShellScene {
         }
         if let Some(capture_presentations) = self.capture_presentations {
             after.appearance.gpu_scene.capture_presentations = capture_presentations;
-        }
-        if let Some(window_effects) = self.window_effects {
-            after.appearance.gpu_scene.window_effects = window_effects;
         }
         let after = session.runtime.prepare_gpu_migration(&before, after)?;
         session.runtime.apply_desktop_state(&after);

@@ -823,9 +823,21 @@ fn multiple_visible_oversized_rows_keep_original_geometry_and_idle_paint_results
     let _ = window.frame();
     window.with(|notepad, _| notepad.fonts.finish_paint());
     assert!(
-        weak_first.upgrade().is_none() && weak_second.upgrade().is_none(),
-        "old source epoch releases active oversized rows and worker metadata"
+        weak_first.upgrade().is_none(),
+        "an edit releases the oversized row it changed and its worker metadata"
     );
+    assert!(
+        weak_second.upgrade().is_some(),
+        "and keeps the one beside it, which still stands in the window as it was"
+    );
+    window.with(|notepad, _| {
+        let start = notepad.app.tabs[0].document.line_start(1);
+        notepad.app.tabs[0].document.place_caret(start, false);
+    });
+    window.type_text("x");
+    let _ = window.frame();
+    window.with(|notepad, _| notepad.fonts.finish_paint());
+    assert!(weak_second.upgrade().is_none(), "until it changes as well");
 }
 
 #[test]
@@ -952,7 +964,6 @@ fn selection_collapse_uses_endpoint_rows_and_soft_wrap_trailing_affinity() {
 fn registered_spelling_panel_routes_scope_suggestions_refusal_and_cancel() {
     use crate::app::Command;
     use crate::spelling::{ReviewState, SuggestionState};
-    use crate::spelling_panel::Answer;
     let (mut window, _scratch) = window("teh cat");
     window.with(|app, desk| {
         app.app.tabs[0].document.select_range(0..3);
@@ -974,35 +985,11 @@ fn registered_spelling_panel_routes_scope_suggestions_refusal_and_cancel() {
     assert!(window.app().layout.spelling.is_some());
     let frame = window.frame();
     seeddesk_app_media::frame_png::keep(&frame.pixels, frame.width, frame.height, 1);
-    window.type_text("bad replacement");
-    assert_eq!(
-        window.app().app.spelling_panel.replacement.text(),
-        "bad replacement"
-    );
-    let suggestions = {
-        let placed = window.app().layout.spelling.as_ref().unwrap();
-        let index = placed
-            .answers
-            .iter()
-            .position(|answer| *answer == Answer::Suggest)
-            .unwrap();
-        placed.device.buttons[index]
-    };
-    window.click_in(suggestions);
-    window.with(|app, desk| {
-        app.app.finish_spelling_for_test();
-        app.remeasure();
-        desk.redraw(app.window);
-    });
     assert!(matches!(
         window.app().app.spelling_suggestions(),
         SuggestionState::Ready(_)
     ));
-    assert_eq!(
-        window.app().app.spelling_panel.replacement.text(),
-        "bad replacement",
-        "ready suggestions preserve typed input"
-    );
+    window.chord(CTRL, Keysym::a).type_text("teh");
     window.key(Keysym::Return);
     assert!(matches!(
         window.app().app.spelling_state(),
@@ -1010,8 +997,8 @@ fn registered_spelling_panel_routes_scope_suggestions_refusal_and_cancel() {
     ));
     assert_eq!(
         window.app().app.spelling_panel.replacement.text(),
-        "bad replacement",
-        "refused correction preserves typed input"
+        "teh",
+        "what changes nothing is refused and stays typed"
     );
     assert_eq!(text(&window), "teh cat");
     window.key(Keysym::Escape);

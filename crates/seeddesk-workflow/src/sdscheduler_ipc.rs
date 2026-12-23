@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::fs::FileTypeExt;
+use std::os::unix::fs::{DirBuilderExt, FileTypeExt};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -211,6 +211,41 @@ pub fn admin_socket_path(shared_state_directory: &Path) -> PathBuf {
         return PathBuf::from(override_path);
     }
     repo_admin_socket_path(shared_state_directory)
+}
+
+/// Where a guardian notes that the scheduler service ended.
+fn service_stopped_note(shared_state_directory: &Path) -> PathBuf {
+    state_dir(shared_state_directory).join("service-stopped.json")
+}
+
+/// Notes that `SDScheduler` is not running, for whoever next finds nothing
+/// answering on its socket.
+pub fn record_service_stopped(shared_state_directory: &Path) -> Result<()> {
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(state_dir(shared_state_directory))?;
+    let now = seeddesk_core::clock::wall_since_epoch().as_secs_f64();
+    seeddesk_atomic_file::write(
+        service_stopped_note(shared_state_directory),
+        serde_json::to_vec(&json!({"schema": 1, "stopped_unix": now}))?,
+    )?;
+    Ok(())
+}
+
+/// Whether the service is noted as ended.
+pub fn service_is_noted_stopped(shared_state_directory: &Path) -> bool {
+    #[allow(clippy::disallowed_methods)]
+    // host-open: SDScheduler's own folder in the shared state, which every sandbox masks or sees read-only
+    let note = fs::read(service_stopped_note(shared_state_directory));
+    note.ok()
+        .and_then(|note| serde_json::from_slice::<Value>(&note).ok())
+        .is_some_and(|note| note["stopped_unix"].is_number())
+}
+
+/// Takes the note away once the service has answered.
+pub fn clear_service_stopped(shared_state_directory: &Path) {
+    let _ = fs::remove_file(service_stopped_note(shared_state_directory));
 }
 
 /// The host-only admin socket path if it exists as a real Unix socket (never following symlinks).
@@ -1372,6 +1407,25 @@ mod tests {
     use super::*;
     use std::os::unix::net::UnixListener;
     use std::thread;
+
+    #[test]
+    fn a_stopped_service_stays_noted_until_it_answers() {
+        use std::os::unix::fs::PermissionsExt;
+        let shared = tempfile::tempdir().unwrap();
+        assert!(!service_is_noted_stopped(shared.path()));
+        record_service_stopped(shared.path()).unwrap();
+        assert!(service_is_noted_stopped(shared.path()));
+        let mode = fs::metadata(state_dir(shared.path()))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o700);
+        record_service_stopped(shared.path()).unwrap();
+        clear_service_stopped(shared.path());
+        assert!(!service_is_noted_stopped(shared.path()));
+        seeddesk_atomic_file::write(service_stopped_note(shared.path()), "not a note").unwrap();
+        assert!(!service_is_noted_stopped(shared.path()));
+    }
 
     #[test]
     fn parses_local_and_server_csv_history_skipping_interrupted_rows() {

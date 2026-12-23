@@ -10,7 +10,7 @@ use std::sync::Arc;
 use seeddesk_app_drawing::text::{self, monospace_face, Text};
 use seeddesk_ui::appearance::theme::{Face as ThemeFace, FaceRole};
 use seeddesk_ui::appearance::MonospaceFont;
-use seeddesk_ui::text_layout::{fonts, raster, FontFace};
+use seeddesk_ui::text_layout::{color, fonts, raster, FaceId, FontFace};
 
 use crate::grid::character_width;
 use seeddesk_app_drawing::canvas::Canvas;
@@ -85,6 +85,17 @@ pub struct Glyph {
     pub metrics: Metrics,
     /// Coverage, one byte per pixel, `metrics.width` across.
     pub coverage: Vec<u8>,
+    /// Premultiplied RGBA colour pixels for COLR emoji glyphs, `metrics.width * metrics.height * 4`
+    /// bytes. Drawn via [`Canvas::stamp_color`] without tinting or synthetic bold/italic.
+    pub color: Option<Vec<u8>>,
+}
+
+impl Glyph {
+    fn allocated_bytes(&self) -> usize {
+        self.coverage
+            .capacity()
+            .saturating_add(self.color.as_ref().map_or(0, Vec::capacity))
+    }
 }
 
 /// The measurements one cell of the grid is laid out with, all whole pixels
@@ -111,10 +122,17 @@ enum Code {
         bold: bool,
     },
     Theme(ThemeFace),
+    /// A verified bundled monospace font from the active theme's bundle.
+    Bundled(FaceId),
 }
 
 impl Code {
     fn chosen() -> Self {
+        if let Some(id) =
+            seeddesk_ui::appearance::theme::current_bundle_face_id(FaceRole::Monospace)
+        {
+            return Self::Bundled(id);
+        }
         match seeddesk_ui::appearance::face(FaceRole::Monospace) {
             ThemeFace::DejavuSansMonoBold => Self::Dejavu { bold: true },
             ThemeFace::Original | ThemeFace::DejavuSansMono => Self::Dejavu { bold: false },
@@ -148,6 +166,8 @@ enum GlyphSource {
     Primary,
     /// DejaVu Sans Mono, behind a theme's face that lacks the character.
     Own,
+    /// Bundled Noto Color Emoji COLRv1 face for full-colour emoji scalars.
+    Emoji,
     Fallback(usize),
 }
 
@@ -180,10 +200,13 @@ fn parsed(bytes: &'static [u8], name: &str) -> Result<FontFace<'static>, String>
 impl Unicode {
     fn load() -> Result<Self, String> {
         Ok(Self {
+            // Prefer the vector Nerd Font face before bitmap-traced Unifont so
+            // shared BMP symbols (e.g. Braille spinners, IEC power icons) stay
+            // crisp at every size and DPI.
             faces: [
+                parsed(TERMINAL_SYMBOLS, "terminal-symbol")?,
                 parsed(UNICODE_BMP, "Unicode")?,
                 parsed(UNICODE_UPPER, "supplementary Unicode")?,
-                parsed(TERMINAL_SYMBOLS, "terminal-symbol")?,
             ],
         })
     }
@@ -223,11 +246,19 @@ impl text::Fallback for ChromeFallback {
         if character.is_control() {
             return None;
         }
-        let index = self.fallbacks.face_for(character)?;
         let size = pixel_size(whole_pixels(size));
-        let glyph = self
-            .fallbacks
-            .glyph(index, character, size, measure_cell(self.regular, size));
+        let cell = measure_cell(self.regular, size);
+        let glyph = if self.fallbacks.faces[0].glyph_index(character).is_some() {
+            self.fallbacks.glyph(0, character, size, cell)
+        } else if let Some((emoji, gid)) = emoji_glyph_id(character) {
+            let columns = i32::try_from(character_width(character))
+                .unwrap_or(1)
+                .max(1);
+            emoji_glyph(emoji, gid, size, cell.advance.saturating_mul(columns), cell)
+        } else {
+            let index = self.fallbacks.face_for(character)?;
+            self.fallbacks.glyph(index, character, size, cell)
+        };
         let height = i32_of(glyph.metrics.height);
         Some(text::Glyph {
             width: i32_of(glyph.metrics.width),
@@ -236,7 +267,7 @@ impl text::Fallback for ChromeFallback {
             top: -(glyph.metrics.ymin + height),
             advance: glyph.metrics.advance_width,
             mask: glyph.coverage,
-            color: None,
+            color: glyph.color,
         })
     }
 }
@@ -303,7 +334,7 @@ impl Fonts {
         let mut recent_count = 0;
         for entry in self.glyphs.values() {
             if entry.demand != self.demand {
-                recent_bytes += entry.glyph.coverage.capacity();
+                recent_bytes += entry.glyph.allocated_bytes();
                 recent_count += 1;
             }
         }
@@ -314,7 +345,7 @@ impl Fonts {
             .glyphs
             .iter()
             .filter(|(_, entry)| entry.demand != self.demand)
-            .map(|(key, entry)| (*key, entry.demand, entry.glyph.coverage.capacity()))
+            .map(|(key, entry)| (*key, entry.demand, entry.glyph.allocated_bytes()))
             .collect();
         recent.sort_unstable_by_key(|(_, demand, _)| *demand);
         for (key, _, bytes) in recent {
@@ -356,7 +387,7 @@ impl Fonts {
             if keep(key, entry) {
                 true
             } else {
-                *bytes -= entry.glyph.coverage.capacity();
+                *bytes -= entry.glyph.allocated_bytes();
                 false
             }
         });
@@ -371,25 +402,42 @@ impl Fonts {
         }
     }
 
-    fn grid_face(&self, code: Code) -> &'static FontFace<'static> {
-        match code {
-            Code::Dejavu { .. } => self.regular,
-            Code::Theme(face) => monospace_face(face).unwrap_or(self.regular),
+    fn with_grid_face<R>(&self, code: Code, f: impl FnOnce(&FontFace<'_>) -> R) -> R {
+        if let Code::Bundled(id) = code {
+            if !seeddesk_ui::appearance::TrustedSurface::active() {
+                if let Some(bundled) = seeddesk_ui::appearance::theme::cached_bundle_face_by_id(id)
+                {
+                    if let Some(face) = bundled.face() {
+                        return f(&face);
+                    }
+                }
+            }
+            return f(self.regular);
         }
+        let face = match code {
+            Code::Dejavu { .. } | Code::Bundled(_) => self.regular,
+            Code::Theme(face) => monospace_face(face).unwrap_or(self.regular),
+        };
+        f(face)
     }
 
     #[cfg(test)]
     fn face(&self, weight: Weight) -> &'static FontFace<'static> {
-        self.face_in(Code::chosen(), weight)
+        match (Code::chosen(), weight) {
+            (Code::Dejavu { .. }, Weight::Regular) => self.regular,
+            (Code::Dejavu { .. }, Weight::Bold) => self.bold,
+            (Code::Theme(face), _) => monospace_face(face).unwrap_or(self.regular),
+            (Code::Bundled(_), _) => self.regular,
+        }
     }
 
     /// The face a `weight` cell set in `code` is drawn from. A theme's face
     /// has one upright cut, which a bold cell thickens.
-    fn face_in(&self, code: Code, weight: Weight) -> &'static FontFace<'static> {
+    fn with_face_in<R>(&self, code: Code, weight: Weight, f: impl FnOnce(&FontFace<'_>) -> R) -> R {
         match (code, weight) {
-            (Code::Dejavu { .. }, Weight::Regular) => self.regular,
-            (Code::Dejavu { .. }, Weight::Bold) => self.bold,
-            (Code::Theme(_), _) => self.grid_face(code),
+            (Code::Dejavu { .. }, Weight::Regular) => f(self.regular),
+            (Code::Dejavu { .. }, Weight::Bold) => f(self.bold),
+            (Code::Theme(_) | Code::Bundled(_), _) => self.with_grid_face(code, f),
         }
     }
 
@@ -402,19 +450,28 @@ impl Fonts {
     /// share the primary face's replacement mark; mapped fallback characters
     /// keep their own scalar, so every distinct outline is cached once.
     fn source_in(&self, code: Code, weight: Weight, character: char) -> (GlyphSource, char) {
-        let primary = self.face_in(code, weight);
-        if character == ' ' || primary.glyph_index(character).is_some() {
+        let (has_char, has_replacement) = self.with_face_in(code, weight, |primary| {
+            (
+                character == ' ' || primary.glyph_index(character).is_some(),
+                primary.glyph_index(REPLACEMENT).is_some(),
+            )
+        });
+        if has_char {
             return (GlyphSource::Primary, character);
         }
-        let behind_theme = matches!(code, Code::Theme(_));
+        let behind_theme = matches!(code, Code::Theme(_) | Code::Bundled(_));
         if behind_theme && self.regular.glyph_index(character).is_some() {
             return (GlyphSource::Own, character);
         }
+        if self.fallbacks.faces[0].glyph_index(character).is_some() {
+            return (GlyphSource::Fallback(0), character);
+        }
+        if emoji_glyph_id(character).is_some() {
+            return (GlyphSource::Emoji, character);
+        }
         match self.fallbacks.face_for(character) {
             Some(index) => (GlyphSource::Fallback(index), character),
-            None if behind_theme && primary.glyph_index(REPLACEMENT).is_none() => {
-                (GlyphSource::Own, REPLACEMENT)
-            }
+            None if behind_theme && !has_replacement => (GlyphSource::Own, REPLACEMENT),
             None => (GlyphSource::Primary, REPLACEMENT),
         }
     }
@@ -425,7 +482,7 @@ impl Fonts {
         if let Some(metrics) = self.cells.get(&(code, size)) {
             return *metrics;
         }
-        let metrics = measure_cell(self.grid_face(code), size);
+        let metrics = self.with_grid_face(code, |face| measure_cell(face, size));
         self.cells.insert((code, size), metrics);
         metrics
     }
@@ -452,9 +509,9 @@ impl Fonts {
         }
         if !self.glyphs.contains_key(&key) {
             let mut glyph = match source {
-                GlyphSource::Primary => {
-                    primary_glyph(self.face_in(code, face.weight), character, face.size)
-                }
+                GlyphSource::Primary => self.with_face_in(code, face.weight, |primary| {
+                    primary_glyph(primary, character, face.size)
+                }),
                 GlyphSource::Own => {
                     let cell = self.cell(face.size);
                     let columns = i32::try_from(character_width(character))
@@ -468,23 +525,43 @@ impl Fonts {
                         cell,
                     )
                 }
+                GlyphSource::Emoji => {
+                    let cell = self.cell(face.size);
+                    let columns = i32::try_from(character_width(character))
+                        .unwrap_or(1)
+                        .max(1);
+                    emoji_glyph_id(character).map_or_else(Glyph::default, |(emoji, gid)| {
+                        emoji_glyph(
+                            emoji,
+                            gid,
+                            face.size,
+                            cell.advance.saturating_mul(columns),
+                            cell,
+                        )
+                    })
+                }
                 GlyphSource::Fallback(index) => {
                     let cell = self.cell(face.size);
                     self.fallbacks.glyph(index, character, face.size, cell)
                 }
             };
-            // Only DejaVu's own primary face has a bold cut of its own.
+            // Only DejaVu's own primary face has a bold cut of its own. Colour
+            // glyphs (COLR emojis) skip synthetic bold/slant passes so RGBA
+            // artwork is never smeared.
             let one_cut = match source {
-                GlyphSource::Primary => matches!(code, Code::Theme(_)),
+                GlyphSource::Primary => matches!(code, Code::Theme(_) | Code::Bundled(_)),
                 GlyphSource::Own | GlyphSource::Fallback(_) => true,
+                GlyphSource::Emoji => false,
             };
-            if one_cut && face.weight == Weight::Bold {
-                glyph = emboldened(&glyph.metrics, &glyph.coverage, (face.size / 16).max(1));
+            if glyph.color.is_none() {
+                if one_cut && face.weight == Weight::Bold {
+                    glyph = emboldened(&glyph.metrics, &glyph.coverage, (face.size / 16).max(1));
+                }
+                if face.italic {
+                    glyph = sheared(&glyph.metrics, &glyph.coverage);
+                }
             }
-            if face.italic {
-                glyph = sheared(&glyph.metrics, &glyph.coverage);
-            }
-            self.coverage_bytes += glyph.coverage.capacity();
+            self.coverage_bytes += glyph.allocated_bytes();
             self.glyphs.insert(
                 key,
                 CachedGlyph {
@@ -530,12 +607,10 @@ impl Fonts {
                 continue;
             }
             // An unmapped format scalar must never acquire replacement-box ink.
-            if self
-                .face_in(Code::chosen(), face.weight)
-                .glyph_index(mark)
-                .is_none()
-                && self.fallbacks.face_for(mark).is_none()
-            {
+            let primary_has = self.with_face_in(Code::chosen(), face.weight, |primary| {
+                primary.glyph_index(mark).is_some()
+            });
+            if !primary_has && self.fallbacks.face_for(mark).is_none() {
                 continue;
             }
             self.draw(canvas, x + advance, baseline, face, mark, colour);
@@ -560,13 +635,13 @@ impl Fonts {
         let glyph = self.glyph(face, character);
         let width = i32_of(glyph.metrics.width);
         let height = i32_of(glyph.metrics.height);
-        canvas.stamp(
-            x + glyph.metrics.xmin,
-            baseline - glyph.metrics.ymin - height,
-            width,
-            &glyph.coverage,
-            colour,
-        );
+        let left = x + glyph.metrics.xmin;
+        let top = baseline - glyph.metrics.ymin - height;
+        if let Some(rgba) = &glyph.color {
+            canvas.stamp_color(left, top, width, rgba, 1.0);
+        } else {
+            canvas.stamp(left, top, width, &glyph.coverage, colour);
+        }
     }
 }
 
@@ -612,6 +687,75 @@ fn measure_cell(regular: &FontFace<'_>, size: i32) -> CellMetrics {
 /// `character` out of a primary face at `size` pixels per em, as the shared
 /// rasterizer draws every face. A character the face does not map is drawn
 /// as its missing-glyph mark, which only the replacement character reaches.
+/// Restrict colour-emoji lookups to Unicode emoji blocks so ordinary ASCII,
+/// CJK, Devanagari, and Nerd Font PUA cells never pay for decompressing the
+/// bundled COLRv1 emoji face.
+fn is_emoji_candidate(character: char) -> bool {
+    matches!(character as u32, 0x203c..=0x3299 | 0x1f000..=0x1faff)
+}
+
+fn emoji_glyph_id(character: char) -> Option<(&'static FontFace<'static>, u16)> {
+    if !is_emoji_candidate(character) {
+        return None;
+    }
+    let face = fonts::face(fonts::EMOJI)?;
+    let glyph = face.glyph_index(character)?;
+    color::has_color(face, glyph).then_some((face, glyph))
+}
+
+/// Rasterize one COLRv1 emoji glyph fitted strictly within `(available_width, cell.height)`
+/// and centred inside its cell box so it never bleeds across adjacent cells.
+fn emoji_glyph(
+    face: &FontFace<'_>,
+    glyph: u16,
+    size: i32,
+    available_width: i32,
+    cell: CellMetrics,
+) -> Glyph {
+    let available_width = available_width.max(1);
+    let max_height = cell.height.max(1);
+    let mut fit_size = (size as f32)
+        .min(available_width as f32)
+        .min(max_height as f32)
+        .max(1.0);
+    let Some(mut image) = color::rasterize_color(face, glyph, fit_size) else {
+        return Glyph::default();
+    };
+    if image.width > available_width || image.height > max_height {
+        let ratio = (available_width as f32 / image.width.max(1) as f32)
+            .min(max_height as f32 / image.height.max(1) as f32);
+        fit_size = (fit_size * ratio * 0.96).max(1.0);
+        if let Some(shrunk) = color::rasterize_color(face, glyph, fit_size) {
+            image = shrunk;
+        }
+    }
+    if image.width > available_width || image.height > max_height {
+        let ratio = (available_width as f32 / image.width.max(1) as f32)
+            .min(max_height as f32 / image.height.max(1) as f32);
+        fit_size = (fit_size * ratio * 0.9).max(1.0);
+        if let Some(shrunk) = color::rasterize_color(face, glyph, fit_size) {
+            image = shrunk;
+        }
+    }
+    let width = image.width.max(0);
+    let height = image.height.max(0);
+    let xmin = ((available_width - width) / 2).max(0);
+    let top = -cell.ascent + ((max_height - height) / 2).max(0);
+    let ymin = -(top + height);
+    let coverage: Vec<u8> = image.rgba.chunks_exact(4).map(|pixel| pixel[3]).collect();
+    Glyph {
+        metrics: Metrics {
+            xmin,
+            ymin,
+            width: usize::try_from(width).unwrap_or(0),
+            height: usize::try_from(height).unwrap_or(0),
+            advance_width: available_width as f32,
+        },
+        coverage,
+        color: Some(image.rgba),
+    }
+}
+
 fn primary_glyph(face: &FontFace<'_>, character: char, size: i32) -> Glyph {
     let glyph = face.glyph_index(character).unwrap_or(0);
     raster::rasterize(face, glyph, size as f32).map_or_else(Glyph::default, |mask| Glyph {
@@ -623,6 +767,7 @@ fn primary_glyph(face: &FontFace<'_>, character: char, size: i32) -> Glyph {
             advance_width: mask.advance,
         },
         coverage: mask.mask,
+        color: mask.color,
     })
 }
 
@@ -659,6 +804,7 @@ fn fallback_glyph(
                 ..Metrics::default()
             },
             coverage: Vec::new(),
+            color: None,
         };
     }
 
@@ -695,6 +841,7 @@ fn fallback_glyph(
                 ..Metrics::default()
             },
             coverage: Vec::new(),
+            color: None,
         };
     };
     // Clamp negative side bearings from symbol fonts inside the cell so they do not bleed left.
@@ -708,6 +855,7 @@ fn fallback_glyph(
             advance_width: mask.advance,
         },
         coverage: mask.mask,
+        color: mask.color,
     }
 }
 
@@ -722,6 +870,7 @@ fn emboldened(metrics: &Metrics, coverage: &[u8], amount: i32) -> Glyph {
         return Glyph {
             metrics: *metrics,
             coverage: coverage.to_vec(),
+            color: None,
         };
     }
     let grown = width.saturating_add(amount);
@@ -740,6 +889,7 @@ fn emboldened(metrics: &Metrics, coverage: &[u8], amount: i32) -> Glyph {
     Glyph {
         metrics: thickened,
         coverage: bold,
+        color: None,
     }
 }
 
@@ -752,6 +902,7 @@ fn sheared(metrics: &Metrics, coverage: &[u8]) -> Glyph {
         return Glyph {
             metrics: *metrics,
             coverage: coverage.to_vec(),
+            color: None,
         };
     }
     // The top row leans furthest, and the deepest descender leans back the
@@ -791,6 +942,7 @@ fn sheared(metrics: &Metrics, coverage: &[u8]) -> Glyph {
     Glyph {
         metrics: leaned,
         coverage: sheared,
+        color: None,
     }
 }
 
@@ -867,14 +1019,19 @@ pub(crate) mod tests {
         }
     }
     const FALLBACK_SAMPLES: &[(char, GlyphSource)] = &[
-        ('\u{0939}', GlyphSource::Fallback(0)),
-        ('\u{4e2d}', GlyphSource::Fallback(0)),
-        ('\u{10380}', GlyphSource::Fallback(1)),
-        ('\u{16ea0}', GlyphSource::Fallback(1)),
-        ('\u{1d11e}', GlyphSource::Fallback(1)),
-        ('\u{1f3a8}', GlyphSource::Fallback(1)),
-        ('\u{e0b0}', GlyphSource::Fallback(2)),
-        ('\u{f0001}', GlyphSource::Fallback(2)),
+        ('\u{0939}', GlyphSource::Fallback(1)),
+        ('\u{4e2d}', GlyphSource::Fallback(1)),
+        ('\u{10380}', GlyphSource::Fallback(2)),
+        ('\u{16ea0}', GlyphSource::Fallback(2)),
+        ('\u{1d11e}', GlyphSource::Fallback(2)),
+        ('\u{1f3a8}', GlyphSource::Emoji),
+        ('\u{1f680}', GlyphSource::Emoji),
+        ('\u{2705}', GlyphSource::Emoji),
+        ('\u{274c}', GlyphSource::Emoji),
+        ('\u{e0b0}', GlyphSource::Fallback(0)),
+        ('\u{f0001}', GlyphSource::Fallback(0)),
+        ('\u{280b}', GlyphSource::Fallback(0)),
+        ('\u{23fb}', GlyphSource::Fallback(0)),
     ];
 
     #[test]
@@ -1133,5 +1290,128 @@ pub(crate) mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn color_emojis_rasterize_multicoloured_rgba_and_skip_synthetic_bold_or_slant() {
+        let mut fonts = Fonts::load().expect("the embedded faces are fonts");
+        for emoji in [
+            '\u{1f680}',
+            '\u{1f3a8}',
+            '\u{2705}',
+            '\u{274c}',
+            '\u{1f600}',
+        ] {
+            assert_eq!(
+                fonts.source(Weight::Regular, emoji),
+                (GlyphSource::Emoji, emoji)
+            );
+            let plain = fonts.glyph(Face::plain(24), emoji);
+            let plain_metrics = plain.metrics;
+            let rgba = plain.color.as_ref().expect("colour RGBA buffer").clone();
+            assert_eq!(rgba.len(), plain_metrics.width * plain_metrics.height * 4);
+            assert!(
+                rgba.chunks_exact(4)
+                    .any(|px| px[3] > 0 && (px[0] != px[1] || px[1] != px[2])),
+                "{emoji:?} has non-monochrome colour pixels"
+            );
+            let bold_metrics = fonts.glyph(bold(24), emoji).metrics;
+            let italic_metrics = fonts.glyph(italic(24), emoji).metrics;
+            assert_eq!(bold_metrics, plain_metrics);
+            assert_eq!(italic_metrics, plain_metrics);
+        }
+    }
+
+    #[test]
+    fn bundled_monospace_theme_font_drives_seedterm_grid_and_respects_trusted_surface() {
+        use super::Code;
+        use seeddesk_ui::appearance::theme::bundle::{
+            BundleAsset, BundleAssetKind, BundleFonts, ThemeBundleSpec, BUNDLE_SCHEMA,
+        };
+        use seeddesk_ui::appearance::theme::{
+            bundle_assets, repository, Published, Theme, ThemeName,
+        };
+        use seeddesk_ui::appearance::{self, Accent, Snapshot, TrustedSurface};
+        use seeddesk_ui::text_layout::fonts;
+        use std::sync::Arc;
+
+        let home = std::env::temp_dir().join(format!(
+            "seeddesk-seedterm-font-{}-{}",
+            std::process::id(),
+            line!()
+        ));
+        let _ = std::fs::remove_dir_all(&home);
+        let commit = "0123456789abcdef0123456789abcdef01234567";
+        let mut custom_bytes = fonts::jetbrains_mono_bytes().to_vec();
+        custom_bytes.extend_from_slice(b"TERM");
+        let sha = bundle_assets::sha256_hex(&custom_bytes);
+        let bundle_root = repository::bundle_dir(&home, "demo", "termfont", commit);
+        std::fs::create_dir_all(bundle_root.join("assets")).unwrap();
+        seeddesk_atomic_file::write(bundle_root.join("assets/mono.ttf"), &custom_bytes).unwrap();
+
+        let reference = repository::reference("demo", "termfont").unwrap();
+        let mut theme = Theme::original();
+        theme.name = reference.clone();
+        theme.label = "TermFont".into();
+        theme.bundle = Some(ThemeBundleSpec {
+            bundle_schema: BUNDLE_SCHEMA,
+            assets: vec![BundleAsset {
+                id: "mono".into(),
+                kind: BundleAssetKind::Font,
+                path: "assets/mono.ttf".into(),
+                sha256: sha,
+                max_bytes: custom_bytes.len() as u64,
+            }],
+            materials: Vec::new(),
+            wasm: None,
+            accent: None,
+            background_image: None,
+            fonts: BundleFonts {
+                interface: None,
+                heading: None,
+                display: None,
+                monospace: Some("mono".into()),
+            },
+        });
+        let previous_available = repository::available();
+        let previous_home = repository::bundle_home();
+        let mut next = (*previous_available).clone();
+        next.themes.push(repository::AvailableTheme {
+            reference: reference.clone(),
+            repository: Some("demo".into()),
+            commit: Some(commit.into()),
+            preview_owner: None,
+            request: None,
+            theme: Arc::new(theme.clone()),
+        });
+        repository::adopt_available(Arc::new(next));
+        repository::adopt_bundle_home(Some(home.clone()));
+
+        let mut fonts = Fonts::load().expect("seedterm fonts load");
+        let original_glyph = fonts.glyph(Face::plain(20), '0').coverage.clone();
+
+        let mut snap = Snapshot::default();
+        snap.preferences.theme = ThemeName::new(&reference).unwrap();
+        snap.theme = Some(Arc::new(Published {
+            accent: Accent::ORIGINAL,
+            theme,
+        }));
+        appearance::adopt(snap);
+
+        assert!(matches!(Code::chosen(), Code::Bundled(_)));
+        let bundled_glyph = fonts.glyph(Face::plain(20), '0').coverage.clone();
+        assert!(!bundled_glyph.is_empty());
+        assert_ne!(bundled_glyph, original_glyph);
+        assert!(fonts.cell(20).advance > 0);
+
+        {
+            let _trusted = TrustedSurface::enter();
+            assert_eq!(Code::chosen(), Code::Dejavu { bold: false });
+        }
+
+        appearance::adopt(Snapshot::default());
+        repository::adopt_bundle_home(previous_home);
+        repository::adopt_available(previous_available);
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

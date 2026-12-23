@@ -9,6 +9,7 @@ use super::{
     triangle_distance, Area as CanvasArea, Canvas, CanvasWork, Color, DeviceRect, Font, Signature,
 };
 use seeddesk_ui::appearance::icon_set::{self, Design, Softening, Style as IconStyle};
+use seeddesk_ui::appearance::skin::geometry::{polygon_bounds, polygon_distance};
 use seeddesk_ui::appearance::skin::{
     Align, Area, Corners, Icon, Image, Painter, Part, Point, Shaped, Text,
 };
@@ -196,13 +197,24 @@ impl Painter for CanvasPainter<'_, '_> {
 
     fn stroke(&mut self, from: Point, to: Point, width: f32, color: ThemeColor) {
         let (color, opacity) = split(color);
+        if ![from.x, from.y, to.x, to.y, width]
+            .iter()
+            .all(|value| value.is_finite())
+        {
+            return;
+        }
         let half = width.max(0.0) / 2.0;
-        let reach = half.ceil() as i32 + 1;
+        let reach = (half.ceil() as i32).saturating_add(1);
+        let around = |length: f32| {
+            (length.abs().ceil() as i32)
+                .saturating_add(reach.saturating_mul(2))
+                .saturating_add(1)
+        };
         let area = CanvasArea {
-            x: from.x.min(to.x).floor() as i32 - reach,
-            y: from.y.min(to.y).floor() as i32 - reach,
-            width: (from.x - to.x).abs().ceil() as i32 + 2 * reach + 1,
-            height: (from.y - to.y).abs().ceil() as i32 + 2 * reach + 1,
+            x: (from.x.min(to.x).floor() as i32).saturating_sub(reach),
+            y: (from.y.min(to.y).floor() as i32).saturating_sub(reach),
+            width: around(from.x - to.x),
+            height: around(from.y - to.y),
         };
         let (start, end) = ((from.x, from.y), (to.x, to.y));
         self.inked(|canvas, rows| {
@@ -215,6 +227,40 @@ impl Painter for CanvasPainter<'_, '_> {
                 &[from.x, from.y, to.x, to.y, half],
                 |x, y| segment_distance(x, y, start, end, half),
             );
+        });
+    }
+
+    fn density(&self) -> f32 {
+        self.canvas.scale
+    }
+
+    fn polygon(&mut self, points: &[Point], color: ThemeColor) {
+        let (color, opacity) = split(color);
+        // The whole window in logical pixels, whichever part of it this pass repaints.
+        let scale = self.canvas.scale.max(f32::MIN_POSITIVE);
+        let origin = self.canvas.origin_y;
+        let window = [
+            0,
+            0_i32.saturating_sub(origin),
+            self.canvas.device_width,
+            self.canvas.device_height.saturating_sub(origin),
+        ]
+        .map(|side| side as f32 / scale);
+        let Some([x, y, right, bottom]) = polygon_bounds(points, window) else {
+            return;
+        };
+        let area = CanvasArea {
+            x,
+            y,
+            width: right - x,
+            height: bottom - y,
+        };
+        let shape: Vec<f32> = points.iter().flat_map(|point| [point.x, point.y]).collect();
+        let corners: Vec<(f32, f32)> = points.iter().map(|point| (point.x, point.y)).collect();
+        self.inked(|canvas, rows| {
+            blend_faded_shape(canvas, area, rows, color, opacity, &shape, |x, y| {
+                polygon_distance(&corners, Point::new(x, y))
+            });
         });
     }
 
@@ -624,6 +670,10 @@ mod tests {
                     painter.part(*part);
                     painter.stroke(*from, *to, *width, *color);
                 }
+                Op::Polygon(part, points, color) => {
+                    painter.part(*part);
+                    painter.polygon(points, *color);
+                }
                 Op::Icon(part, area, icon, color) => {
                     painter.part(*part);
                     painter.icon(*area, *icon, *color);
@@ -800,6 +850,273 @@ mod tests {
         assert!(left[0] < 20 && right[0] > 230, "{left:?} {right:?}");
         assert!((i32::from(middle[0]) - 125).abs() <= 3, "{middle:?}");
         assert_eq!(middle[1], 0);
+    }
+
+    /// A theme's recipe reaches the window through the same painter: square fills, faceted boxes,
+    /// glows, strokes and polygons, at every scale and inside the rows a control is cut to.
+    #[test]
+    fn a_recipe_is_drawn_by_the_window_s_own_painter() {
+        let ops = r##"{ "ops": [
+            { "draw": { "box": {
+                "corners": { "form": "cut", "size": { "share": 0.25 } },
+                "fill": { "linear": { "from": [0.0, 0.0], "to": [0.0, 1.0],
+                    "colors": ["face", { "mix": ["face", "accent", 0.5] }] } },
+                "glow": { "blur": 4.0, "color": { "with_alpha": ["accent", 0.5] } } } } },
+            { "when": [{ "hovered": true }], "draw": { "line": { "width": 2.0, "color": "mark",
+                "points": [{ "x": { "px": 8.0 }, "y": { "px": 20.0 } },
+                    { "x": { "px": 28.0 }, "y": { "px": 8.0 } }] } } },
+            { "when": [{ "selected": true }], "draw": { "polygon": { "color": "mark", "points": [
+                { "x": { "px": 8.0 }, "y": { "px": 6.0 } }, { "x": { "px": 28.0 }, "y": { "px": 6.0 } },
+                { "x": { "px": 8.0 }, "y": { "px": 26.0 } }] } } },
+            { "when": [{ "pressed": true }], "draw": { "edge_band": { "side": "left",
+                "thickness": { "px": 5.0 }, "color": "warning" } } }
+        ] }"##;
+        let recipes = ["button", "switch", "tab", "card"].map(|kind| format!("{kind:?}: {ops}"));
+        // Original's own file, under another name and with recipes written into it.
+        let written = seeddesk_ui::appearance::theme::SHIPPED[0]
+            .file
+            .replacen("\"original\"", "\"recipes\"", 1)
+            .replacen(
+                "\"skins\": {}",
+                &format!(
+                    "\"skins\": {{}}, \"skin_recipes\": {{ {} }}",
+                    recipes.join(", ")
+                ),
+                1,
+            );
+        let theme = Theme::parse(&written).expect("a drawable theme");
+        assert!(skin::Kind::Button.recipe(&theme).is_some());
+        let look = Look::new(Family::Mutator)
+            .rest(ThemeColor::rgb(60, 70, 90))
+            .edge(1, ThemeColor::rgb(130, 140, 160))
+            .focus(2, ThemeColor::rgb(250, 200, 0))
+            .mark(ThemeColor::rgb(220, 225, 235));
+        let area = Area::new(10, 8, 60, 32);
+        type Control = fn(&mut dyn Painter, &Theme, Area, &Look, State);
+        let controls: [Control; 4] = [skin::button, skin::switch, skin::tab, skin::card];
+        for scale in [1.0, 1.25, 2.0] {
+            for control in controls {
+                let draw = |theme: &Theme, state, rows: (i32, i32)| {
+                    drawn(80, 50, scale, |canvas| {
+                        let mut painter = CanvasPainter::new(canvas).with_rows(rows.0, rows.1);
+                        control(&mut painter, theme, area, &look, state);
+                    })
+                };
+                let whole = (i32::MIN, i32::MAX);
+                let mut seen: Vec<Vec<u8>> = Vec::new();
+                for state in [
+                    State::REST,
+                    State::REST.hovered(true),
+                    State::REST.selected(true),
+                    State::REST.pressed(true),
+                    State::REST.focused(true),
+                ] {
+                    let pixels = draw(&theme, state, whole);
+                    assert!(pixels != draw(&Theme::original(), state, whole));
+                    assert!(!seen.contains(&pixels), "{state:?} at {scale}");
+                    seen.push(pixels);
+                }
+                let cut = draw(&theme, State::REST.selected(true), (14, 20));
+                let width = (80.0 * scale).round() as usize;
+                for y in [(13.0 * scale) as usize, (20.0 * scale).ceil() as usize] {
+                    assert_eq!(
+                        at(&cut, width, width / 4, y),
+                        [27, 18, 9],
+                        "row {y} at {scale}"
+                    );
+                }
+            }
+        }
+        // Inside the triangle, and past the side that slopes.
+        let pixels = drawn(80, 50, 1.0, |canvas| {
+            let mut painter = CanvasPainter::new(canvas);
+            skin::card(
+                &mut painter,
+                &theme,
+                area,
+                &look,
+                State::REST.selected(true),
+            );
+        });
+        assert_eq!(at(&pixels, 80, 20, 16), [220, 225, 235]);
+        assert_ne!(at(&pixels, 80, 36, 32), [220, 225, 235]);
+    }
+
+    /// The Mutator recolours the outline of a field or check box that has the keys. A recipe that
+    /// paints the control over leaves that outline standing.
+    #[test]
+    fn a_focused_field_or_check_box_keeps_its_outline_under_a_recipe() {
+        let flood = r##"{ "ops": [{ "draw": { "box": {
+            "fill": { "solid": { "literal": "#203040" } } } } }] }"##;
+        let written = seeddesk_ui::appearance::theme::SHIPPED[0]
+            .file
+            .replacen("\"original\"", "\"covering\"", 1)
+            .replacen(
+                "\"skins\": {}",
+                &format!(
+                    "\"skins\": {{}}, \"skin_recipes\": {{ \"field\": {flood}, \"check_box\": {flood} }}"
+                ),
+                1,
+            );
+        let theme = Theme::parse(&written).expect("a drawable theme");
+        let area = Area::new(10, 8, 60, 32);
+        type Control = fn(&mut dyn Painter, &Theme, Area, &Look, State);
+        let dialogs = crate::skins::looks::dialogs::new_app_field;
+        let boxes = crate::skins::looks::dialogs::new_app_checkbox;
+        let controls: [(Control, &dyn Fn(bool) -> Look); 3] = [
+            (skin::field, &dialogs),
+            (skin::field, &crate::skins::looks::dialogs::template_message),
+            (skin::check_box, &|focused| boxes(true, focused)),
+        ];
+        for (control, look) in controls {
+            let draw = |focused: bool| {
+                drawn(80, 50, 1.0, |canvas| {
+                    let mut painter = CanvasPainter::new(canvas);
+                    let state = State::REST.focused(focused);
+                    control(&mut painter, &theme, area, &look(focused), state);
+                })
+            };
+            let ring = look(true).edge.expect("an outline").color.rgb_channels();
+            let (keyed, idle) = (draw(true), draw(false));
+            for (x, y) in [(40, 8), (40, 39), (10, 24), (69, 24)] {
+                assert_eq!(at(&keyed, 80, x, y), ring, "{x}, {y}");
+                assert_eq!(at(&idle, 80, x, y), [0x20, 0x30, 0x40], "{x}, {y}");
+            }
+        }
+    }
+
+    /// The look's own corners, shadow and check mark reach a recipe in the Mutator as they reach the
+    /// skin it writes down, and a pattern carries on from one plate to the next within the rows
+    /// either is cut to.
+    #[test]
+    fn a_recipe_draws_the_look_s_own_shadow_and_mark_and_tiles_across_plates() {
+        let parsed = |skins: &str, recipes: &str| {
+            let written = seeddesk_ui::appearance::theme::SHIPPED[0]
+                .file
+                .replacen("\"original\"", "\"written\"", 1)
+                .replacen(
+                    "\"skins\": {}",
+                    &format!("\"skins\": {{ {skins} }}, \"skin_recipes\": {{ {recipes} }}"),
+                    1,
+                );
+            Theme::parse(&written).expect("a drawable theme")
+        };
+        let leaf = r#"{ "draw": { "box": {
+            "corners": { "form": "look", "keep": [true, false, true, false] },
+            "fill": { "solid": "face" },
+            "edge": { "width": { "edge": 1.0 }, "color": "border" },
+            "glow": { "look_offset": 1.0, "look_blur": 1.0, "look_spread": 1.0, "color": "glow" }
+        } } }"#;
+        let ticked = r#"{ "ops": [
+            { "draw": { "box": { "corners": { "form": "look" }, "fill": { "solid": "face" },
+                "edge": { "width": { "edge": 1.0 }, "color": "border" },
+                "glow": { "look_offset": 1.0, "look_blur": 1.0, "look_spread": 1.0,
+                    "color": "glow" } } } },
+            { "when": [{ "selected": true, "family": "mutator" }],
+              "draw": { "icon": { "color": "mark" } } }
+        ] }"#;
+        let recipes = parsed(
+            "",
+            &format!(
+                r#""chat_bubble": {{ "ops": [{leaf}] }}, "check_box": {ticked},
+                "card": {{ "ops": [{{ "draw": {{ "tiles": {{ "across": {{ "px": 8.0 }},
+                    "down": {{ "px": 6.0 }}, "marks": [{{ "rect": {{ "width": {{ "px": 3.0 }},
+                    "height": {{ "px": 2.0 }} }}, "color": "mark" }}] }} }} }}] }}"#
+            ),
+        );
+        let built_in = parsed("\"chat_bubble\": \"lotus\"", "");
+        let look = Look::new(Family::Mutator)
+            .rest(ThemeColor::rgb(60, 70, 90))
+            .edge(1, ThemeColor::rgb(130, 140, 160))
+            .corners(Corners::all(Corner::Round(7.0)))
+            .glow(Some(Glow {
+                offset: [1.0, 2.0],
+                blur: 5.0,
+                spread: 1.0,
+                color: ThemeColor::rgba(250, 120, 10, 160),
+            }))
+            .mark(ThemeColor::rgb(220, 225, 235));
+        type Control = fn(&mut dyn Painter, &Theme, Area, &Look, State);
+        for scale in [1.0, 1.25, 2.0] {
+            for (control, area) in [
+                (skin::chat_bubble as Control, Area::new(10, 8, 60, 32)),
+                (skin::check_box as Control, Area::new(20, 12, 18, 18)),
+            ] {
+                for state in [State::REST, State::REST.selected(true)] {
+                    let draw = |theme: &Theme| {
+                        drawn(80, 50, scale, |canvas| {
+                            control(&mut CanvasPainter::new(canvas), theme, area, &look, state);
+                        })
+                    };
+                    assert!(
+                        draw(&recipes) == draw(&built_in),
+                        "{area:?} {state:?} at {scale}"
+                    );
+                }
+            }
+        }
+        let plain = Look::new(Family::Mutator)
+            .rest(ThemeColor::rgb(60, 70, 90))
+            .mark(ThemeColor::rgb(220, 225, 235));
+        let pixels = drawn(80, 50, 1.0, |canvas| {
+            for (x, width) in [(5, 30), (35, 41)] {
+                let mut painter = CanvasPainter::new(canvas).with_rows(6, 40);
+                let area = Area::new(x, 3, width, 44);
+                skin::card(&mut painter, &recipes, area, &plain, State::REST);
+            }
+        });
+        for y in 0..50_usize {
+            for x in 5..76_usize {
+                let lit = (6..40).contains(&y) && x % 8 < 3 && y % 6 < 2;
+                assert_eq!(at(&pixels, 80, x, y) == [220, 225, 235], lit, "{x}, {y}");
+            }
+        }
+    }
+
+    /// A polygon costs the graphics card a run for each change along a row rather than one
+    /// rectangle for every pixel, and no corner reaches past what the window measures.
+    #[test]
+    fn a_polygon_is_a_bounded_number_of_runs_wherever_its_corners_are() {
+        let diamond =
+            [(50.0, 5.0), (95.0, 50.0), (50.0, 95.0), (5.0, 50.0)].map(|(x, y)| Point::new(x, y));
+        let vast = [(-1e30, -1e30), (1e30, -1e30), (1e30, 1e30), (-1e30, 1e30)]
+            .map(|(x, y)| Point::new(x, y));
+        let ink = ThemeColor::rgb(220, 225, 235);
+        let commands = |points: &[Point], color| {
+            let mut scene = gpu_scene::Scene::default();
+            let mut canvas = Canvas::gpu(200, 200, 2.0, &mut scene);
+            CanvasPainter::new(&mut canvas).polygon(points, color);
+            CanvasPainter::new(&mut canvas).stroke(points[0], points[1], 2.0, color);
+            assert!(!scene.overflowed);
+            scene.commands.len()
+        };
+        let stroke = |points: &[Point], color| {
+            let mut scene = gpu_scene::Scene::default();
+            let mut canvas = Canvas::gpu(200, 200, 2.0, &mut scene);
+            CanvasPainter::new(&mut canvas).stroke(points[0], points[1], 2.0, color);
+            scene.commands.len()
+        };
+        let runs = commands(&diamond, ink) - stroke(&diamond, ink);
+        // 180 rows, each solid in the middle with a few smoothed pixels at either end.
+        assert!((180..=180 * 7).contains(&runs), "{runs}");
+        assert_eq!(commands(&vast, ink) - stroke(&vast, ink), 200);
+        assert_eq!(commands(&diamond, ink.with_alpha(0)), 0);
+
+        let empty = drawn(100, 100, 2.0, |_| {});
+        for odd in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let mut broken = diamond;
+            broken[1].x = odd;
+            assert_eq!(commands(&broken, ink), 0, "{odd}");
+            let pixels = drawn(100, 100, 2.0, |canvas| {
+                CanvasPainter::new(canvas).polygon(&broken, ink);
+                CanvasPainter::new(canvas).stroke(broken[0], broken[1], 2.0, ink);
+            });
+            assert!(pixels == empty);
+        }
+        let pixels = drawn(100, 100, 2.0, |canvas| {
+            CanvasPainter::new(canvas).polygon(&vast, ink);
+        });
+        assert!(pixels.chunks(4).all(|pixel| pixel[..3] == [235, 225, 220]));
     }
 
     #[test]

@@ -105,6 +105,11 @@ struct Answers {
     defer_sleep_reply: bool,
     /// What `CanHibernate` and `CanSuspendThenHibernate` answer.
     hibernation: &'static str,
+    /// Whether another program blocks sleep: `BlockInhibited` says so, and the host's policy
+    /// then reserves every sleep mode for an administrator.
+    sleep_blocked: bool,
+    /// The manager's methods whose answers the test holds back.
+    held: Vec<&'static str>,
 }
 
 struct Shared {
@@ -123,6 +128,12 @@ struct Shared {
     backlights: PathBuf,
     keyboard_leds: PathBuf,
     preparing: bool,
+    /// The calls held back by [`PowerServices::hold_answers`], in order.
+    held_calls: Vec<Message>,
+    /// How often each of the manager's methods was called.
+    calls: std::collections::BTreeMap<String, usize>,
+    /// The test ended the bus, so its connection closing is no failure.
+    ended: bool,
     locked_hints: Vec<bool>,
     others_locked: Vec<String>,
     greeter_switches: usize,
@@ -133,6 +144,8 @@ enum Request {
     PrepareForSleep(bool, mpsc::SyncSender<()>),
     Login(&'static str, mpsc::SyncSender<()>),
     Profile(crate::desktop_protocol::PowerProfile, mpsc::SyncSender<()>),
+    Restart(mpsc::SyncSender<()>),
+    Manager(&'static str, Value, mpsc::SyncSender<()>),
 }
 
 #[derive(Clone, Debug)]
@@ -265,6 +278,8 @@ impl PowerServices {
                 profile: crate::desktop_protocol::PowerProfile::Balanced,
                 defer_sleep_reply: false,
                 hibernation: "yes",
+                sleep_blocked: false,
+                held: Vec::new(),
             },
             inhibitors: Vec::new(),
             suspends: Vec::new(),
@@ -275,6 +290,9 @@ impl PowerServices {
             backlights: backlights.clone(),
             keyboard_leds: keyboard_leds.clone(),
             preparing: false,
+            held_calls: Vec::new(),
+            calls: std::collections::BTreeMap::new(),
+            ended: false,
             locked_hints: Vec::new(),
             others_locked: Vec::new(),
             greeter_switches: 0,
@@ -289,7 +307,10 @@ impl PowerServices {
                 .name("power-service-stand-ins".into())
                 .spawn(move || {
                     if let Err(error) = serve(&mut connection, &shared, &received, &stop) {
-                        shared.lock().unwrap().failure = Some(format!("{error:#}"));
+                        let mut shared = shared.lock().unwrap();
+                        if !shared.ended {
+                            shared.failure = Some(format!("{error:#}"));
+                        }
                     }
                 })?
         };
@@ -379,6 +400,50 @@ impl PowerServices {
         self.shared().answers.hibernation = answer;
     }
 
+    /// Holds back logind's answers to `methods` from now on, as a polkit that is slow to decide
+    /// does, until [`Self::release_answers`].
+    pub(super) fn hold_answers(&self, methods: &[&'static str]) {
+        self.shared().answers.held = methods.to_vec();
+    }
+
+    /// Answers every call held back, and each later one at once.
+    pub(super) fn release_answers(&self) {
+        self.shared().answers.held.clear();
+    }
+
+    /// How many calls wait for [`Self::release_answers`].
+    pub(super) fn held_calls(&self) -> usize {
+        self.shared().held_calls.len()
+    }
+
+    /// How often the manager's `method` was called.
+    pub(super) fn calls(&self, method: &str) -> usize {
+        self.shared().calls.get(method).copied().unwrap_or_default()
+    }
+
+    /// Another program blocks sleep, or lets it go again.
+    pub(super) fn block_sleep(&self, blocked: bool) {
+        self.shared().answers.sleep_blocked = blocked;
+    }
+
+    /// logind goes away and comes back, as its restart has it: its name changes hands.
+    pub(super) fn restart_logind(&self) {
+        self.signal("restart of logind", Request::Restart);
+    }
+
+    /// Another login of this seat ended.
+    pub(super) fn end_other_login(&self) {
+        self.signal("SessionRemoved", |sent| {
+            Request::Manager("SessionRemoved", Value::Str(OTHER_ACCOUNT.to_owned()), sent)
+        });
+    }
+
+    /// Ends the bus itself, closing every connection to it.
+    pub(super) fn end_bus(&mut self) {
+        self.shared().ended = true;
+        self.daemon.0.kill().expect("end the session's system bus");
+    }
+
     /// An outside change is an observation, never a saved SeedDesk choice.
     pub(super) fn change_profile(&self, profile: crate::desktop_protocol::PowerProfile) {
         self.signal("profile change", |sent| Request::Profile(profile, sent));
@@ -433,26 +498,16 @@ impl PowerServices {
         self.signal("Unlock", |sent| Request::Login("Unlock", sent));
     }
 
+    /// Restarts logind when called, from where the test cannot reach these services: another
+    /// thread, or the broker's own code the test's thread is inside of.
+    pub(super) fn logind_restarter(&self) -> impl FnOnce() + Send + 'static {
+        let requests = self.requests.clone();
+        let shared = Arc::clone(&self.shared);
+        move || signal(&requests, &shared, "restart of logind", Request::Restart)
+    }
+
     fn signal(&self, what: &str, request: impl FnOnce(mpsc::SyncSender<()>) -> Request) {
-        let (sent, done) = mpsc::sync_channel(1);
-        self.requests
-            .send(request(sent))
-            .expect("the power service stand-ins are gone");
-        let guard = seeddesk_test_seal::hang_guard::deadline(HANG_GUARD);
-        loop {
-            match done.recv_timeout(Duration::from_millis(10)) {
-                Ok(()) => return,
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
-                Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    drop(self.shared());
-                    panic!("the power service stand-ins dropped a {what}");
-                }
-            }
-            assert!(
-                !seeddesk_test_seal::hang_guard::passed(guard),
-                "the power service stand-ins never sent {what}"
-            );
-        }
+        signal(&self.requests, &self.shared, what, request);
     }
 
     pub(super) fn locked_hints(&self) -> Vec<bool> {
@@ -472,6 +527,36 @@ impl PowerServices {
             .expect("read the panel's brightness")
             .trim()
             .to_owned()
+    }
+}
+
+/// Sends the stand-ins one request and waits until they sent what it asks for.
+fn signal(
+    requests: &mpsc::Sender<Request>,
+    shared: &Mutex<Shared>,
+    what: &str,
+    request: impl FnOnce(mpsc::SyncSender<()>) -> Request,
+) {
+    let (sent, done) = mpsc::sync_channel(1);
+    requests
+        .send(request(sent))
+        .expect("the power service stand-ins are gone");
+    let guard = seeddesk_test_seal::hang_guard::deadline(HANG_GUARD);
+    loop {
+        match done.recv_timeout(Duration::from_millis(10)) {
+            Ok(()) => return,
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                if let Some(failure) = &shared.lock().unwrap().failure {
+                    panic!("the power service stand-ins stopped answering: {failure}");
+                }
+                panic!("the power service stand-ins dropped a {what}");
+            }
+        }
+        assert!(
+            !seeddesk_test_seal::hang_guard::passed(guard),
+            "the power service stand-ins never sent {what}"
+        );
     }
 }
 
@@ -620,6 +705,19 @@ fn serve(
         for call in released {
             connection.send(sleep_answer(&call, &shared.lock().unwrap()))?;
         }
+        let released = {
+            let mut shared = shared.lock().unwrap();
+            if shared.answers.held.is_empty() {
+                std::mem::take(&mut shared.held_calls)
+            } else {
+                Vec::new()
+            }
+        };
+        for call in released {
+            if let Some(reply) = answer(&call, shared, &mut next_serial)? {
+                connection.send(reply)?;
+            }
+        }
         while let Ok(request) = requests.try_recv() {
             match request {
                 Request::PrepareForSleep(preparing, sent) => {
@@ -633,6 +731,29 @@ fn serve(
                 }
                 Request::Login(member, sent) => {
                     login_requests.push((member, sent));
+                }
+                Request::Restart(sent) => {
+                    for (method, arguments) in [
+                        ("ReleaseName", vec![Value::Str(LOGIN.to_owned())]),
+                        (
+                            "RequestName",
+                            vec![Value::Str(LOGIN.to_owned()), Value::Uint32(0)],
+                        ),
+                    ] {
+                        connection.send(
+                            Message::call(BUS_SERVICE, BUS_PATH, BUS_INTERFACE, method)
+                                .with_body(arguments),
+                        )?;
+                    }
+                    flush_all(connection)?;
+                    let _ = sent.send(());
+                }
+                Request::Manager(member, argument, sent) => {
+                    connection.send(
+                        Message::signal(LOGIN_PATH, MANAGER, member).with_body(vec![argument]),
+                    )?;
+                    flush_all(connection)?;
+                    let _ = sent.send(());
                 }
                 Request::Profile(profile, sent) => {
                     shared.lock().unwrap().answers.profile = profile;
@@ -658,6 +779,16 @@ fn serve(
         for call in connection.receive()? {
             if call.kind != MessageKind::MethodCall {
                 continue;
+            }
+            if call.path.as_deref() == Some(LOGIN_PATH) {
+                let method = call.member.clone().unwrap_or_default();
+                let mut shared = shared.lock().unwrap();
+                let held = shared.answers.held.contains(&method.as_str());
+                *shared.calls.entry(method).or_default() += 1;
+                if held {
+                    shared.held_calls.push(call);
+                    continue;
+                }
             }
             let Some(reply) = answer(&call, shared, &mut next_serial)? else {
                 continue;
@@ -798,6 +929,7 @@ fn answer(
         if let Some((mode, request)) = sleep_call(member) {
             if !request {
                 let answer = match mode {
+                    _ if shared.answers.sleep_blocked => "challenge",
                     crate::desktop_protocol::SleepMode::Suspend => "yes",
                     _ => shared.answers.hibernation,
                 };
@@ -937,6 +1069,14 @@ fn answer(
                 ("LidClosed", Value::Bool(false)),
                 ("Docked", Value::Bool(false)),
                 ("PreparingForSleep", Value::Bool(shared.preparing)),
+                (
+                    "BlockInhibited",
+                    Value::Str(if shared.answers.sleep_blocked {
+                        "shutdown:sleep".to_owned()
+                    } else {
+                        String::new()
+                    }),
+                ),
             ])],
         ),
         (UPOWER_PATH, PROPERTIES_INTERFACE, "GetAll") => Message::reply_to(

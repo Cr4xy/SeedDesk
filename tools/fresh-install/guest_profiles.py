@@ -179,17 +179,21 @@ class GuestProfile:
     # denial the guest recorded across all its boots. It runs as root at the
     # end of every run, failed or not; None where the recipe has no such policy.
     access_denials_command: str | None = None
-    # Read-only native evidence (title, log_name, command, as_root) recorded outside footprint mode
-    # (never control).
-    # Pre-upgrade steps run while the pinned base still has pending upgrades; installed steps run
-    # after desktop checks.
+    # Read-only native evidence (title, log_name, command, as_root), never recorded by control.
+    # Pre-upgrade steps run while the pinned base still has pending upgrades. Installed steps run after
+    # the desktop checks outside footprint mode, and on the desktop-checks branch of a footprint run:
+    # some leave package-manager caches in the account's home.
     pre_upgrade_evidence_steps: tuple[tuple[str, str, str, bool], ...] = ()
     installed_evidence_steps: tuple[tuple[str, str, str, bool], ...] = ()
+    # What a footprint run reads from SeedDesk running on VT9 before it measures that state: only
+    # commands that write nothing in the guest.
+    running_evidence_steps: tuple[tuple[str, str, str, bool], ...] = ()
     # The same kind of evidence, read in the display manager's login after
     # the reboot.
     login_evidence_steps: tuple[tuple[str, str, str, bool], ...] = ()
-    # Record the screen with sound through SeedDesk's snipping tool in the
-    # non-footprint run, which then gets a sound card. See fresh_install.py.
+    # Record the screen with sound through SeedDesk's snipping tool, in the
+    # non-footprint run or on a footprint run's desktop-checks branch; only
+    # that guest then gets a sound card. See fresh_install.py.
     recording_evidence: bool = False
     # Why develop alone refuses this guest before admission. None where the
     # development overlay can grow the recipe's installed root.
@@ -227,33 +231,48 @@ def apt_update_waiting_for_mirror_sync(
     )
 
 
-def apt_full_upgrade_retrying_stale_index(
-    wait_seconds: int = APT_MIRROR_SYNC_WAIT_SECONDS,
-    attempts: int = APT_STALE_INDEX_ATTEMPTS,
-) -> str:
+def _apt_retrying_stale_index(arguments: str, operation: str, log: str, wait_seconds: int, attempts: int) -> str:
     """
-    Run apt full-upgrade, refreshing lists and retrying up to attempts times if a mirror rotates
-    packages mid-fetch (APT exit 100 with stale-index 404).
-    Any other apt-get failure exits immediately with its status.
+    Run one apt-get transaction, refreshing lists and retrying up to attempts times if a mirror rotated
+    packages after the lists were read (APT's 404 for an archive together with its "Unable to fetch some archives").
+    Any other apt-get failure, and a failed refresh, exits immediately with its status.
     """
     refresh = apt_update_waiting_for_mirror_sync(wait_seconds=wait_seconds)
     return (
-        f"for upgrade_attempt in $(seq {attempts}); do "
-        "LC_ALL=C DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 -o Acquire::Retries=5 "
-        "-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold full-upgrade --yes "
-        "> /tmp/seeddesk-apt-upgrade.log 2>&1; "
-        "status=$?; cat /tmp/seeddesk-apt-upgrade.log; "
-        "if [ \"$status\" -eq 0 ]; then rm -f /tmp/seeddesk-apt-upgrade.log; exit 0; fi; "
-        "if ! grep -qE '^E: Failed to fetch .* 404([[:space:]]|$)' /tmp/seeddesk-apt-upgrade.log "
-        "|| ! grep -qF 'E: Unable to fetch some archives' /tmp/seeddesk-apt-upgrade.log; then "
-        "rm -f /tmp/seeddesk-apt-upgrade.log; exit \"$status\"; fi; "
-        "rm -f /tmp/seeddesk-apt-upgrade.log; "
-        f"if [ \"$upgrade_attempt\" -eq {attempts} ]; then exit \"$status\"; fi; "
-        f"echo \"APT archive vanished (404) during full-upgrade (attempt $upgrade_attempt of {attempts}); "
+        f"for stale_attempt in $(seq {attempts}); do "
+        f"LC_ALL=C DEBIAN_FRONTEND=noninteractive apt-get {arguments} > {log} 2>&1; "
+        f"status=$?; cat {log}; "
+        f"if [ \"$status\" -eq 0 ]; then rm -f {log}; exit 0; fi; "
+        f"if ! grep -qE '^E: Failed to fetch .* 404([[:space:]]|$)' {log} "
+        f"|| ! grep -qF 'E: Unable to fetch some archives' {log}; then "
+        f"rm -f {log}; exit \"$status\"; fi; "
+        f"rm -f {log}; "
+        f"if [ \"$stale_attempt\" -eq {attempts} ]; then exit \"$status\"; fi; "
+        f"echo \"APT archive vanished (404) during {operation} (attempt $stale_attempt of {attempts}); "
         f"refreshing package lists in {wait_seconds} s.\"; "
         f"sleep {wait_seconds}; "  # sleep: exempt a mirror archive rotation announces nothing; wait briefly before refreshing lists
         f"({refresh}) || exit $?; done"
     )
+
+
+def apt_full_upgrade_retrying_stale_index(
+    wait_seconds: int = APT_MIRROR_SYNC_WAIT_SECONDS,
+    attempts: int = APT_STALE_INDEX_ATTEMPTS,
+) -> str:
+    return _apt_retrying_stale_index(
+        "-o DPkg::Lock::Timeout=600 -o Acquire::Retries=5 -o Dpkg::Options::=--force-confdef "
+        "-o Dpkg::Options::=--force-confold full-upgrade --yes",
+        "full-upgrade", "/tmp/seeddesk-apt-upgrade.log", wait_seconds, attempts)
+
+
+def apt_install_retrying_stale_index(
+    *packages: str,
+    options: str = "-o DPkg::Lock::Timeout=600",
+    wait_seconds: int = APT_MIRROR_SYNC_WAIT_SECONDS,
+    attempts: int = APT_STALE_INDEX_ATTEMPTS,
+) -> str:
+    return _apt_retrying_stale_index(f"{options} install --yes {shlex.join(packages)}", "install",
+                                     "/tmp/seeddesk-apt-install.log", wait_seconds, attempts)
 
 
 # Evolution's data server writes its two empty lists in the first or a later session; kept runs hold them in the
@@ -317,7 +336,7 @@ printf '{first_boot_ready}\\n'
     stock_steps=(
         ("apt update", "apt-update", apt_update_waiting_for_mirror_sync()),
         ("apt full upgrade", "apt-full-upgrade", apt_full_upgrade_retrying_stale_index()),
-        ("git and make", "git-and-make", "DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install --yes git make"),
+        ("git and make", "git-and-make", apt_install_retrying_stale_index("git", "make")),
     ),
     package_inventory="dpkg-query -W -f='${Package}\\t${Version}\\n'",
     first_installation=("sudo apt update", "sudo apt install git make", "git clone <repository> SeedDesk && cd SeedDesk",
@@ -447,6 +466,9 @@ SELINUX_ACCOUNT_CONTEXT_CHECK = (
     "ps -u seedtest -o label=,pid=,args=; ps -u seedtest -o label=,comm= | awk '$2 ~ /^seeddesk/ "
     "{ count++; if ($1 !~ /^unconfined_u:unconfined_r:unconfined_t:/) outside++ } END "
     "{ print count + 0 \" SeedDesk programs, \" outside + 0 \" outside unconfined_t\"; exit !(count > 0 && outside == 0) }'")
+SELINUX_ACCOUNT_CONTEXT_STEP = ("SeedDesk's programs run in the account's SELinux context", "seeddesk-selinux-context",
+                                SELINUX_ACCOUNT_CONTEXT_CHECK, False)
+
 
 def dnf_waiting_for_lock(arguments: str, wait_seconds: int = 60, attempts: int = 30) -> str:
     """
@@ -500,9 +522,9 @@ FEDORA = GuestProfile(
         # this records the reply and its status without judging them.
         ("SeedDesk's dnf update scan from the account cache", "dnf-account-check-upgrade",
          "dnf --quiet check-upgrade --cacheonly; echo \"check-upgrade exit status $?\"", False),
-        ("SeedDesk's programs run in the account's SELinux context", "seeddesk-selinux-context",
-         SELINUX_ACCOUNT_CONTEXT_CHECK, False),
+        SELINUX_ACCOUNT_CONTEXT_STEP,
     ),
+    running_evidence_steps=(SELINUX_ACCOUNT_CONTEXT_STEP,),
     login_evidence_steps=(
         ("SeedDesk's programs in the login screen's login run in the account's SELinux context",
          "seeddesk-selinux-context-display-manager", SELINUX_ACCOUNT_CONTEXT_CHECK, False),

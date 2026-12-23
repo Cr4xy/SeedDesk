@@ -4,7 +4,7 @@
 
 use seeddesk_app_drawing::looks;
 use seeddesk_app_drawing::widget_source;
-use seeddesk_app_widgets::controls::FieldStyle;
+use seeddesk_app_widgets::controls::{self, ButtonStyle, FieldStyle, Look};
 use seeddesk_app_widgets::find_bar;
 use seeddesk_app_widgets::progress::{self, ProgressStyle};
 use seeddesk_app_widgets::scrollbar::Look as ScrollbarLook;
@@ -38,18 +38,50 @@ fn search_style() -> FieldStyle {
     }
 }
 
+/// Paints the whole window including command toolbar buttons and overlays. Used by standalone
+/// tests, style gallery, and offline drawing workloads that do not run inside `shell`.
+#[cfg(test)]
 pub fn frame(canvas: &mut Canvas, app: &App) {
-    canvas.clear(theme::role_background());
     let frame = layout::frame(app);
-    toolbar(canvas, app, &frame);
-    sidebar(canvas, app, &frame);
-    detail(canvas, app, &frame);
-    status(canvas, app, &frame);
+    window_body(canvas, app, None);
+    toolbar_buttons(canvas, app, &frame);
+    foreground(canvas, app);
+}
+
+/// Paints the window body inside `Application::paint` without duplicating the shell-owned command
+/// toolbar buttons or painting overlays beneath that toolbar. When `clip` is `Some`, regions
+/// outside the damaged rectangle are skipped.
+pub fn window_body(canvas: &mut Canvas, app: &App, clip: Option<Rect>) {
+    match clip {
+        Some(area) => canvas.fill(area, theme::role_background()),
+        None => canvas.clear(theme::role_background()),
+    }
+    let frame = layout::frame(app);
+    let hits = |rect: Rect| clip.is_none_or(|area| !rect.intersect(area).is_empty());
+    if hits(frame.toolbar) {
+        toolbar(canvas, app, &frame);
+    }
+    if hits(frame.sidebar) {
+        sidebar(canvas, app, &frame);
+    }
+    if hits(frame.detail) {
+        detail(canvas, app, &frame, clip);
+    }
+    if hits(frame.status) {
+        status(canvas, app, &frame);
+    }
     // The divider shows only while it is used, over the edge the two columns
     // share, and under the help standing over the window.
-    frame
-        .split
-        .paint(canvas, app.sidebar_split.look(), &layout::split_style());
+    if hits(frame.split.grip) || hits(frame.split.divider) {
+        frame
+            .split
+            .paint(canvas, app.sidebar_split.look(), &layout::split_style());
+    }
+}
+
+/// Paints app overlays (`copy_menu`, hover `tooltip`) inside `Application::paint_foreground` so
+/// they always sit above the shell-drawn command toolbar.
+pub fn foreground(canvas: &mut Canvas, app: &App) {
     copy_menu(canvas, app);
     tooltip(canvas, app);
 }
@@ -107,6 +139,10 @@ fn toolbar(canvas: &mut Canvas, app: &App, frame: &Frame) {
         theme::role_text_strong(),
     );
     search(canvas, app, frame);
+}
+
+#[cfg(test)]
+fn toolbar_buttons(canvas: &mut Canvas, app: &App, frame: &Frame) {
     let table = app.command_table();
     let pressed = app.buttons.armed().and_then(|control| match control {
         Control::Gaps => Some(4),
@@ -165,9 +201,22 @@ fn sidebar(canvas: &mut Canvas, app: &App, frame: &Frame) {
         &tree,
         |row| {
             let mut style = app.tree_style();
-            if !query.is_empty() && app.report.categories[row.node.id.0].matches(&query) == 0 {
-                style.text = theme::role_text_absent();
-                style.muted = theme::role_text_absent();
+            if !query.is_empty() {
+                let unmatched = match row.node.id {
+                    (category, None) => {
+                        app.category_matches.get(category).copied().unwrap_or(0) == 0
+                    }
+                    (category, Some(group)) => app
+                        .report
+                        .categories
+                        .get(category)
+                        .and_then(|c| c.groups.get(group))
+                        .is_none_or(|g| g.visible_match_count(&query, app.show_gaps) == 0),
+                };
+                if unmatched {
+                    style.text = theme::role_text_absent();
+                    style.muted = theme::role_text_absent();
+                }
             }
             style
         },
@@ -177,7 +226,7 @@ fn sidebar(canvas: &mut Canvas, app: &App, frame: &Frame) {
     frame.sidebar_bar.paint(canvas, ScrollbarLook::standard());
 }
 
-fn detail(canvas: &mut Canvas, app: &App, frame: &Frame) {
+fn detail(canvas: &mut Canvas, app: &App, frame: &Frame, clip: Option<Rect>) {
     if app.lines.is_empty() {
         let message = if app.report.categories.is_empty() {
             crate::locale::text("This machine published nothing that could be read.")
@@ -186,58 +235,96 @@ fn detail(canvas: &mut Canvas, app: &App, frame: &Frame) {
         } else {
             crate::locale::text("Nothing on this page matches what you typed.")
         };
+        let empty = layout::empty_search(frame, app);
         app.text.draw_in(
             canvas,
-            frame.detail_list,
+            empty.message,
             Align::Centre,
             message,
             theme::text_size(),
             theme::role_text_absent(),
         );
+        if !empty.jumps.is_empty() {
+            app.text.draw_in(
+                canvas,
+                empty.hint,
+                Align::Centre,
+                crate::locale::text("Matches in other sections (press Enter for the first):"),
+                theme::small_text_size(),
+                theme::role_text_muted(),
+            );
+            let style = ButtonStyle::standard(Look::Plain);
+            for (index, label, rect) in empty.jumps {
+                controls::button(
+                    canvas,
+                    &app.text,
+                    rect,
+                    &label,
+                    &style,
+                    app.button_state(Control::JumpSection(index)),
+                );
+            }
+        }
         return;
     }
     let Some(category) = app.report.categories.get(app.selected) else {
         return;
     };
     let hovered = app.hovered();
-    canvas.clipped(frame.detail_list, |canvas| {
-        for index in 0..app.lines.len() {
-            let row = layout::line_row(frame, app, index);
-            if row.bottom() <= frame.detail_list.y || row.y >= frame.detail_list.bottom() {
-                continue;
-            }
-            match app.lines[index].line {
-                Line::Heading { group } => {
-                    if let Some(group) = category.groups.get(group) {
-                        heading(canvas, app, row, group);
-                    }
+    let visible = clip.map_or(frame.detail_list, |area| frame.detail_list.intersect(area));
+    if !visible.is_empty() {
+        let scroll_top = app.detail_scroll.pixels() + (visible.y - frame.detail_list.y);
+        let first = app
+            .lines
+            .partition_point(|placed| placed.bottom() <= scroll_top);
+        canvas.clipped(frame.detail_list, |canvas| {
+            for index in first..app.lines.len() {
+                let row = layout::line_row(frame, app, index);
+                if row.y >= visible.bottom() {
+                    break;
                 }
-                Line::Reading {
-                    group,
-                    row: which,
-                    alternate,
-                } => {
-                    if let Some(reading) = category
-                        .groups
-                        .get(group)
-                        .and_then(|group| group.rows.get(which))
-                    {
-                        self::reading(
-                            canvas,
-                            app,
-                            row,
-                            reading,
-                            &app.value_lines[&(group, which)],
-                            alternate,
-                            hovered == Some(Control::Line(index)),
-                        );
-                    }
+                if row.bottom() <= visible.y {
+                    continue;
                 }
-                Line::Gap => {}
+                match app.lines[index].line {
+                    Line::Heading { group } => {
+                        if let Some(group) = category.groups.get(group) {
+                            heading(canvas, app, row, group);
+                        }
+                    }
+                    Line::Reading {
+                        group,
+                        row: which,
+                        alternate,
+                    } => {
+                        if let Some(reading) = category
+                            .groups
+                            .get(group)
+                            .and_then(|group| group.rows.get(which))
+                        {
+                            self::reading(
+                                canvas,
+                                app,
+                                index,
+                                row,
+                                reading,
+                                &app.value_lines[&(group, which)],
+                                alternate,
+                                matches!(
+                                    hovered,
+                                    Some(Control::Line(at) | Control::OpenRow(at)) if at == index
+                                ),
+                            );
+                        }
+                    }
+                    Line::Gap => {}
+                }
             }
-        }
-    });
-    frame.detail_bar.paint(canvas, ScrollbarLook::standard());
+        });
+    }
+    if clip.is_none_or(|area| !frame.detail_bar.track.intersect(area).is_empty()) {
+        frame.detail_bar.paint(canvas, ScrollbarLook::standard());
+    }
 }
 
 fn heading(canvas: &mut Canvas, app: &App, row: Rect, group: &Group) {
@@ -248,8 +335,7 @@ fn heading(canvas: &mut Canvas, app: &App, row: Rect, group: &Group) {
     looks::paint(canvas, 1.0, |canvas, theme| {
         skin::card(canvas, theme, looks::area(row), &bar, skin::State::REST);
     });
-    let inside = row.inset_xy(theme::cell_inset(), 0);
-    let (title, note) = inside.split_left((inside.width * 2 / 3).max(0));
+    let (title, note) = layout::heading(row, &app.text, group.note.as_deref());
     app.text.draw_in(
         canvas,
         title,
@@ -259,20 +345,24 @@ fn heading(canvas: &mut Canvas, app: &App, row: Rect, group: &Group) {
         theme::role_text_strong(),
     );
     if let Some(text) = &group.note {
-        app.text.draw_in(
-            canvas,
-            note,
-            Align::Right,
-            text,
-            theme::small_text_size(),
-            theme::role_text_muted(),
-        );
+        if !note.is_empty() {
+            app.text.draw_in(
+                canvas,
+                note,
+                Align::Right,
+                text,
+                theme::small_text_size(),
+                theme::role_text_muted(),
+            );
+        }
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn reading(
     canvas: &mut Canvas,
     app: &App,
+    line_index: usize,
     row: Rect,
     reading: &Row,
     wrapped: &[String],
@@ -296,17 +386,17 @@ fn reading(
             skin::State::REST.hovered(hovered),
         );
     });
-    let (label, value) = layout::reading(row);
-    if let Some(fraction) = reading.bar {
+    let (label, value, action) = layout::reading_parts(row, &app.text, reading.target.is_some());
+    if let Some(bar) = reading.bar {
         // Drawn behind the value rather than beside it so readings keep one aligned column
         // regardless of whether they have a scale.
         progress::progress_bar(
             canvas,
             value.inset_xy(0, 3),
-            fraction,
+            bar.fraction,
             &ProgressStyle {
                 track: Some(theme::role_bar_track()),
-                fill: theme::bar_fill(fraction),
+                fill: theme::bar_fill(bar.fraction, bar.scale),
                 radius: progress::Corners::Rounded(0),
                 inset: 0,
                 least: 0,
@@ -334,6 +424,16 @@ fn reading(
             line,
             theme::text_size(),
             tone_colour(reading.tone),
+        );
+    }
+    if !action.is_empty() {
+        controls::button(
+            canvas,
+            &app.text,
+            action,
+            crate::locale::text("Open"),
+            &ButtonStyle::standard(Look::Plain),
+            app.button_state(Control::OpenRow(line_index)),
         );
     }
 }
@@ -404,20 +504,30 @@ pub fn status_text(app: &App) -> String {
     let readings = format::thousands(app.report.rows() as u64);
     let pages = app.report.categories.len();
     if app.needle().is_empty() {
-        crate::locale::message(
-            "{pages} pages · {readings} readings",
-            &[
-                ("pages", &(pages).to_string()),
-                ("readings", &(readings).to_string()),
-            ],
-        )
+        match app.last_read_text() {
+            Some(time) => crate::locale::message(
+                "{pages} pages · {readings} readings · Read at {time}",
+                &[
+                    ("pages", &pages.to_string()),
+                    ("readings", &readings),
+                    ("time", &time),
+                ],
+            ),
+            None => crate::locale::message(
+                "{pages} pages · {readings} readings",
+                &[
+                    ("pages", &(pages).to_string()),
+                    ("readings", &(readings).to_string()),
+                ],
+            ),
+        }
     } else {
         crate::locale::message(
             "{matched} of {readings} readings match “{query}”",
             &[
                 (
                     "matched",
-                    &(format::thousands(app.report.matches(&app.query()) as u64)).to_string(),
+                    &(format::thousands(app.total_matches as u64)).to_string(),
                 ),
                 ("readings", &(readings).to_string()),
                 ("query", app.needle()),
@@ -606,7 +716,7 @@ mod tests {
         let mut p = Painted::of(&app);
         assert_eq!(
             p.pixel(value.x, value.centre_y()),
-            theme::bar_fill(0.5),
+            theme::bar_fill(0.5, crate::report::BarScale::Load),
             "half the memory in use is half a bar"
         );
         assert_eq!(
@@ -792,5 +902,43 @@ mod tests {
             p.pixel(layout.sidebar.x * 2 + 8, layout.sidebar.bottom() * 2 - 8),
             theme::role_panel()
         );
+    }
+
+    #[test]
+    fn linked_overview_row_and_empty_search_jump_chips_paint_inside_detail_area() {
+        let (mut app, _scratch) = app("paint-jumps-and-open");
+        app.time_zone = seeddesk_app_services::localtime::TimeZone::utc();
+        app.last_read = Some(
+            std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(12 * 3600 + 34 * 60),
+        );
+        app.select_id("overview");
+        let frame = layout::frame(&app);
+        let linked_index = app
+            .lines
+            .iter()
+            .position(|placed| match placed.line {
+                crate::app::Line::Reading { group, row, .. } => {
+                    app.report.categories[0].groups[group].rows[row].target == Some("readiness")
+                }
+                _ => false,
+            })
+            .expect("Overview Drivers and firmware row");
+        let row = layout::line_row(&frame, &app, linked_index);
+        let (label, value, action) = layout::reading_parts(row, &app.text, true);
+        assert!(label.right() <= value.x);
+        assert!(value.right() <= action.x);
+        assert!(action.right() <= row.right());
+        let mut overview_png = Painted::of(&app);
+        assert!(overview_png.ink(action, theme::role_background()) > 0);
+
+        app.search_for("spectre_v1");
+        let empty = layout::empty_search(&frame, &app);
+        assert!(!empty.jumps.is_empty());
+        for (_, _, rect) in &empty.jumps {
+            assert!(rect.x >= frame.detail_list.x && rect.right() <= frame.detail_list.right());
+            assert!(rect.y >= empty.hint.bottom());
+        }
+        let mut jumps_png = Painted::of(&app);
+        assert!(jumps_png.ink(empty.jumps[0].2, theme::role_background()) > 0);
     }
 }

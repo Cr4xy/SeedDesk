@@ -8,6 +8,8 @@ pub(in crate::compositor) mod client_shm_damage;
 pub(super) mod color_encoding;
 #[path = "rendering/cursor_lut.rs"]
 pub(in crate::compositor) mod cursor_lut;
+#[path = "rendering/daemon_background.rs"]
+pub(in crate::compositor) mod daemon_background;
 #[path = "rendering/daemon_host.rs"]
 pub(in crate::compositor) mod daemon_host;
 #[path = "rendering/daemon_upload.rs"]
@@ -16,6 +18,8 @@ pub(in crate::compositor) mod daemon_upload;
 pub(super) mod linear;
 #[path = "rendering/render_mode.rs"]
 pub(in crate::compositor) mod render_mode;
+#[path = "rendering/world_feed.rs"]
+pub(in crate::compositor) mod world_feed;
 
 #[path = "rendering/gpu.rs"]
 mod gpu;
@@ -327,66 +331,6 @@ pub struct WindowSurfaceRenderElement {
 impl WindowSurfaceRenderElement {
     fn filtered(self, filter: Option<TextureFilter>) -> Self {
         Self { filter, ..self }
-    }
-
-    /// Draws via the effect's linear shader on the color-managed linear path or its standard shader
-    /// elsewhere; solid-color or unimported surfaces fall back to unmodified drawing.
-    pub(super) fn draw_through_effect(
-        &self,
-        frame: &mut <GlesRenderer as RendererSuper>::Frame<'_, '_>,
-        src: SmithayRectangle<f64, BufferCoord>,
-        dst: SmithayRectangle<i32, Physical>,
-        damage: &[SmithayRectangle<i32, Physical>],
-        programs: &WindowEffectPrograms,
-        uniforms: Vec<smithay::backend::renderer::gles::Uniform<'static>>,
-    ) -> Result<(), <GlesRenderer as RendererSuper>::Error> {
-        let _span = record_draw(damage);
-        if let Some(managed::ManagedSurface::Texture(
-            SceneTexture::Linear { working, context },
-            _,
-        )) = &self.managed
-        {
-            return context.pipeline.draw_working_through(
-                &programs.linear,
-                &uniforms,
-                working,
-                frame,
-                src,
-                dst,
-                damage,
-                self.surface.transform(),
-                self.surface.alpha(),
-            );
-        }
-        frame.override_default_tex_program(programs.encoded.clone(), uniforms);
-        let drawn = RenderElement::<GlesRenderer>::draw(self, frame, src, dst, damage, &[]);
-        frame.clear_tex_program_override();
-        drawn
-    }
-
-    /// The size of the texture this surface is drawn from, in its texels,
-    /// where it is drawn from one the default texture program samples.
-    pub(super) fn texture_size(&self) -> Option<SmithaySize<i32, BufferCoord>> {
-        use smithay::backend::renderer::Texture as _;
-        if let Some(managed) = &self.managed {
-            return match managed {
-                managed::ManagedSurface::Texture(SceneTexture::Encoded { native, .. }, _) => {
-                    Some(native.size())
-                }
-                managed::ManagedSurface::Texture(SceneTexture::Linear { working, .. }, _) => {
-                    Some(working.size())
-                }
-                _ => None,
-            };
-        }
-        match self.surface.texture() {
-            smithay::backend::renderer::element::surface::WaylandSurfaceTexture::Texture(
-                texture,
-            ) => Some(texture.size()),
-            smithay::backend::renderer::element::surface::WaylandSurfaceTexture::SolidColor(_) => {
-                None
-            }
-        }
     }
 }
 
@@ -792,11 +736,7 @@ impl RasterTextureCache {
         let newly_ready = !self.managed.ready();
         self.managed.prepare(renderer)?;
         let _scope = self.managed.preparation_scope(renderer)?;
-        self.gpu.prepare(
-            renderer,
-            scene,
-            scene.effect.as_ref().map(|e| e.source.as_str()),
-        )?;
+        self.gpu.prepare(renderer, scene, Some(scene))?;
         ensure!(
             self.retained_program(renderer)?.is_some(),
             "retained shell sampling is unavailable"
@@ -3657,6 +3597,9 @@ pub(super) struct FrameComposition<'a> {
     /// Retained desktop background shader state and broker elapsed time; `None` when effects are
     /// disabled or an exclusive plane is active.
     pub(super) background_layer: Option<(&'a mut BackgroundLayer, std::time::Duration)>,
+    /// The render daemon's picture of the desktop's deepest layer, which
+    /// stands in for the program behind the desktop's art ([`daemon_background`]).
+    pub(super) daemon_background: Option<daemon_upload::DaemonFrameElement>,
     pub(super) windows: &'a [WindowSnapshot],
     /// A retained broker-owned still replacing the live client/background
     /// planes, while present. The generation scene and cursor remain live.
@@ -4229,6 +4172,7 @@ pub(super) fn frame_elements(
         background_revision,
         background_art,
         background_layer,
+        daemon_background,
         windows,
         held_desktop,
         particles,
@@ -4458,7 +4402,6 @@ pub(super) fn frame_elements(
                 Some(presentation) => elements.extend(presented_art_element(
                     &layer.art,
                     presentation,
-                    (&raster_cache.gpu, &gpu_scene.window_effects),
                     grid,
                     &mut occlusion_budget,
                 )),
@@ -4491,7 +4434,6 @@ pub(super) fn frame_elements(
         push_scene_art(
             &mut elements,
             scene_art,
-            (&raster_cache.gpu, &gpu_scene.window_effects),
             grid,
             &mut occlusion_budget,
             &mut placed_backdrops,
@@ -4520,14 +4462,7 @@ pub(super) fn frame_elements(
             {
                 continue;
             }
-            elements.extend(window_popup_elements(
-                renderer,
-                (&raster_cache.gpu, &gpu_scene.window_effects),
-                top,
-                popup,
-                origin,
-                scale,
-            ));
+            elements.extend(window_popup_elements(renderer, top, popup, origin, scale));
         }
     }
     if !scene_plane.above_clients() {
@@ -4539,7 +4474,6 @@ pub(super) fn frame_elements(
         push_scene_art(
             &mut elements,
             scene_art,
-            (&raster_cache.gpu, &gpu_scene.window_effects),
             grid,
             &mut occlusion_budget,
             &mut placed_backdrops,
@@ -4573,12 +4507,7 @@ pub(super) fn frame_elements(
                     continue;
                 }
                 elements.extend(window_popup_elements(
-                    renderer,
-                    (&raster_cache.gpu, &gpu_scene.window_effects),
-                    window,
-                    popup,
-                    origin,
-                    scale,
+                    renderer, window, popup, origin, scale,
                 ));
             }
         }
@@ -4590,13 +4519,7 @@ pub(super) fn frame_elements(
         {
             continue;
         }
-        elements.extend(window_surface_elements(
-            renderer,
-            (&raster_cache.gpu, &gpu_scene.window_effects),
-            window,
-            origin,
-            scale,
-        ));
+        elements.extend(window_surface_elements(renderer, window, origin, scale));
     }
     // `background_art` is emitted unconditionally (unlike front roles) because nothing behind it
     // needs plane access and it serves as the guaranteed sentinel marking frame-planning end in
@@ -4611,6 +4534,9 @@ pub(super) fn frame_elements(
     elements.push(SeedDeskRenderElement::from(
         background_art.element(grid, &mut occlusion_budget),
     ));
+    // Before the backdrops, which blur what stands behind them by now.
+    let draws_program = daemon_background.is_none();
+    elements.extend(daemon_background.map(SeedDeskRenderElement::from));
     let clear = managed::shell_rgba(background_rgba);
     if let Err(error) = insert_primitives(
         renderer,
@@ -4630,13 +4556,22 @@ pub(super) fn frame_elements(
         &gpu_scene.scene
     };
     let particle_program = raster_cache.gpu.particle_program().cloned();
+    let particle_sprite_program = raster_cache.gpu.particle_sprite_program().cloned();
+    let custom_particle_sprites = raster_cache.gpu.custom_particle_sprites().clone();
     let insert_particles = |elements: &mut Vec<SeedDeskRenderElement>, at, layer| {
         if let Some(program) = &particle_program {
             elements.splice(
                 at..at,
-                particle_elements(particles, layer, grid, program)
-                    .into_iter()
-                    .map(SeedDeskRenderElement::Gpu),
+                particle_elements(
+                    particles,
+                    layer,
+                    grid,
+                    program,
+                    particle_sprite_program.as_ref(),
+                    &custom_particle_sprites,
+                )
+                .into_iter()
+                .map(SeedDeskRenderElement::Gpu),
             );
         }
     };
@@ -4670,9 +4605,10 @@ pub(super) fn frame_elements(
     insert_particles(&mut elements, front_at, ParticleLayer::Front);
     // The desktop's own background program stands behind everything,
     // the desktop's art included, where only the clear colour was.
-    if let (Some(program), Some((layer, elapsed))) =
-        (gpu_scene.background_program.as_ref(), background_layer)
-    {
+    if let (Some(program), Some((layer, elapsed))) = (
+        gpu_scene.background_program.as_ref(),
+        background_layer.filter(|_| draws_program),
+    ) {
         elements.extend(layer.element(&raster_cache.gpu, grid, program, elapsed));
     }
     elements
@@ -4724,7 +4660,6 @@ fn insert_placed_backdrops(
 fn push_scene_art(
     elements: &mut Vec<SeedDeskRenderElement>,
     scene_art: &ShellArtState,
-    effects: (&GpuPrograms, &[String]),
     grid: scene::OutputGrid,
     occlusion_budget: &mut usize,
     placed_backdrops: &mut Vec<(usize, usize)>,
@@ -4740,7 +4675,6 @@ fn push_scene_art(
             Some(presentation) => elements.extend(presented_art_element(
                 &layer.art,
                 presentation,
-                effects,
                 grid,
                 occlusion_budget,
             )),
@@ -4752,12 +4686,12 @@ fn push_scene_art(
     }
 }
 
-/// Emits a presented shell-art run scaled about its pivot then moved, behind any window-effect
-/// overlay; falls back to drawing in-place if untextured, and omits if fully faded.
+/// Emits a presented shell-art run scaled about its pivot then moved, with optional geometric
+/// morph crop; falls back to drawing in-place if untextured, and omits if fully faded or cropped
+/// empty.
 fn presented_art_element(
     art: &ShellArtState,
     presentation: &crate::desktop_protocol::ScenePresentation,
-    effects: (&GpuPrograms, &[String]),
     grid: scene::OutputGrid,
     occlusion_budget: &mut usize,
 ) -> Vec<SeedDeskRenderElement> {
@@ -4803,79 +4737,66 @@ fn presented_art_element(
         return Vec::new();
     }
     let scale = f64::from(grid.scale_percent) / 100.0;
-    // A bent run is drawn from where it stands through its bend's mesh,
-    // which carries its scale and move as well.
-    let bent = presentation.deform.as_ref().and_then(|deform| {
-        Bend::new(deform, grid.rectangle, scale, pivot, factor, shift)
-            .map(|bend| gpu::BentSurface::new(bend, bounds))
-    });
-    // The effect's frame is laid over the run as it stands, so it is placed
-    // by the same arithmetic as the run's own corners.
-    let effect = presentation.effect.as_ref().and_then(|effect| {
-        gpu::PresentedEffect::of(
-            effects.0,
-            effects.1,
-            effect,
-            grid.rectangle,
-            scale,
-            |axis, value| {
-                if bent.is_some() {
-                    value
-                } else {
-                    pivot[axis] + (value - pivot[axis]) * factor[axis] + shift[axis]
-                }
-            },
-        )
-    });
-    let alpha = f32::from(presentation.opacity) / 1000.0;
-    // The effect's overlay, when it declares one, stands in front of the run.
-    // The bend reaches only the run's own texture, so a bent run's overlay is
-    // laid where the run's scale and move alone carry its frame.
-    let flat = bent
-        .as_ref()
-        .and(presentation.effect.as_ref())
-        .and_then(|effect| {
-            gpu::PresentedEffect::of(
-                effects.0,
-                effects.1,
-                effect,
-                grid.rectangle,
-                scale,
-                |axis, value| pivot[axis] + (value - pivot[axis]) * factor[axis] + shift[axis],
-            )
-        });
-    let overlay = flat
-        .as_ref()
-        .or(effect.as_ref())
-        .and_then(|effect| effect.overlay_element(alpha))
-        .map(SeedDeskRenderElement::Gpu);
-    let geometry = bent.as_ref().map_or_else(
-        || SmithayRectangle::new((left, top).into(), (right - left, bottom - top).into()),
-        |bent| bent.bounds,
+    let raw_src = SmithayRectangle::new(
+        (f64::from(bounds.loc.x), f64::from(bounds.loc.y)).into(),
+        (f64::from(bounds.size.w), f64::from(bounds.size.h)).into(),
     );
-    let run = SeedDeskRenderElement::Layer(PresentedArtElement {
-        id: bent.as_ref().map_or_else(
-            || {
-                effect
-                    .as_ref()
-                    .map_or_else(|| art.id.clone(), |effect| effect.id().clone())
-            },
-            |bent| bent.id.clone(),
-        ),
+    let bent_spec = presentation
+        .deform
+        .as_ref()
+        .and_then(|deform| Bend::new(deform, grid.rectangle, scale, pivot, factor, shift));
+    let crop_rect = presentation.effect.as_ref().and_then(|effect| {
+        gpu::morph_crop_physical(effect, grid.rectangle, scale, |axis, value| {
+            if bent_spec.is_some() {
+                value
+            } else {
+                pivot[axis] + (value - pivot[axis]) * factor[axis] + shift[axis]
+            }
+        })
+    });
+    let (bent, geometry, src, cropped) = if let Some(bend) = bent_spec {
+        let (unbent, src, cropped) = if let Some(crop_rect) = crop_rect {
+            let Some((cropped_unbent, cropped_src)) =
+                gpu::crop_geometry_and_src(bounds, crop_rect, raw_src, Transform::Normal)
+            else {
+                return Vec::new();
+            };
+            (cropped_unbent, cropped_src, true)
+        } else {
+            (bounds, raw_src, false)
+        };
+        let bent = gpu::BentSurface::new(bend, unbent);
+        let geometry = bent.bounds;
+        (Some(bent), geometry, src, cropped)
+    } else {
+        let uncropped =
+            SmithayRectangle::new((left, top).into(), (right - left, bottom - top).into());
+        if let Some(crop_rect) = crop_rect {
+            let Some((geometry, src)) =
+                gpu::crop_geometry_and_src(uncropped, crop_rect, raw_src, Transform::Normal)
+            else {
+                return Vec::new();
+            };
+            (None, geometry, src, true)
+        } else {
+            (None, uncropped, raw_src, false)
+        }
+    };
+    let alpha = f32::from(presentation.opacity) / 1000.0;
+    let id = bent.as_ref().map_or_else(
+        || if cropped { Id::new() } else { art.id.clone() },
+        |bent| bent.id.clone(),
+    );
+    vec![SeedDeskRenderElement::Layer(PresentedArtElement {
+        id,
         damage: art.damage.snapshot(),
         texture: painted.texture.clone(),
         program: painted.program.clone(),
-        src: SmithayRectangle::new(
-            (f64::from(bounds.loc.x), f64::from(bounds.loc.y)).into(),
-            (f64::from(bounds.size.w), f64::from(bounds.size.h)).into(),
-        ),
+        src,
         geometry,
         alpha,
-        effect,
-        texture_size: painted.size,
         bent,
-    });
-    overlay.into_iter().chain(std::iter::once(run)).collect()
+    })]
 }
 
 /// Retained shell-art run drawn at its own presentation transform; presentation-only updates skip
@@ -4889,8 +4810,6 @@ pub struct PresentedArtElement {
     src: SmithayRectangle<f64, BufferCoord>,
     geometry: SmithayRectangle<i32, Physical>,
     alpha: f32,
-    effect: Option<gpu::PresentedEffect>,
-    texture_size: SmithaySize<i32, BufferCoord>,
     bent: Option<gpu::BentSurface>,
 }
 
@@ -4939,12 +4858,7 @@ impl RenderElement<GlesRenderer> for PresentedArtElement {
         damage: &[SmithayRectangle<i32, Physical>],
         _opaque_regions: &[SmithayRectangle<i32, Physical>],
     ) -> Result<(), <GlesRenderer as RendererSuper>::Error> {
-        let pass = if self.effect.is_some() {
-            performance::GpuPass::WindowEffect
-        } else {
-            performance::GpuPass::Shell
-        };
-        gpu::timed(pass, || {
+        gpu::timed(performance::GpuPass::Shell, || {
             let _span = performance::draw_span();
             let recorder = performance::recorder();
             recorder.increment(Counter::RenderDraws);
@@ -4968,36 +4882,6 @@ impl PresentedArtElement {
         dst: SmithayRectangle<i32, Physical>,
         damage: &[SmithayRectangle<i32, Physical>],
     ) -> Result<(), <GlesRenderer as RendererSuper>::Error> {
-        if let Some((effect, uniforms)) = self
-            .effect
-            .as_ref()
-            .and_then(|effect| Some((effect, effect.uniforms(self.texture_size, src, dst)?)))
-        {
-            return match &self.texture {
-                SceneTexture::Linear { working, context } => context.pipeline.draw_working_through(
-                    &effect.programs.linear,
-                    &uniforms,
-                    working,
-                    frame,
-                    src,
-                    dst,
-                    damage,
-                    Transform::Normal,
-                    self.alpha,
-                ),
-                texture => frame.render_texture_from_to(
-                    texture.native(),
-                    src,
-                    dst,
-                    damage,
-                    &[],
-                    Transform::Normal,
-                    self.alpha,
-                    Some(&effect.programs.encoded),
-                    &uniforms,
-                ),
-            };
-        }
         if let SceneTexture::Encoded { native, .. } = &self.texture {
             frame.render_texture_from_to(
                 native,
@@ -5027,37 +4911,29 @@ impl PresentedArtElement {
 
 pub(super) fn window_surface_elements(
     renderer: &mut GlesRenderer,
-    programs: (&GpuPrograms, &[String]),
     window: &WindowSnapshot,
     origin: Rect,
     scale: f64,
 ) -> Vec<SeedDeskRenderElement> {
     present_window_elements(
-        programs.0,
-        programs.1,
         untransformed_window_surface_elements(renderer, window, origin, scale),
         window.visual.as_ref(),
         origin,
         scale,
-        true,
     )
 }
 pub(super) fn window_popup_elements(
     renderer: &mut GlesRenderer,
-    programs: (&GpuPrograms, &[String]),
     window: &WindowSnapshot,
     popup: &PopupSnapshot,
     origin: Rect,
     scale: f64,
 ) -> Vec<SeedDeskRenderElement> {
     present_window_elements(
-        programs.0,
-        programs.1,
         untransformed_window_popup_elements(renderer, window, popup, origin, scale),
         window.visual.as_ref(),
         origin,
         scale,
-        false,
     )
 }
 

@@ -4,14 +4,16 @@
 //! - bootstrap: the existing daemon_owner5 Bound, including tracker matches,
 //!   list/owner verification and RegisterFuse; transport authentication is separate;
 //! - runtime metadata: one cumulative local5 transaction;
-//! - QueryInfo60; Enumerate60 through admission AND Done; MTP scan/open/close60;
+//! - QueryInfo60; MTP scan/open/close60, its listings included;
+//! - a listing someone asked for: 60 without news, so only silence ends it;
 //! - native Pull1800 including preflight; actual Mount/Unmount1800;
 //! - existing command frames5, service synchronous wait30, public framing40.
 //!
-//! No batch, progress, signal, Cancel ACK or successful stage resets a deadline.
+//! Apart from that listing, no batch, progress, signal, Cancel ACK or successful
+//! stage resets a deadline. A folder has no size limit, so its time has none.
 //! GVfs1.54.4 gdaemonfile.c467/565 overrides file proxies to G_MAXINT: the
 //! finite file limits above deliberately tighten those calls. Enumerator-next
-//! uses60 upstream; our complete-scan60 also removes per-next resets. Mount
+//! uses60 upstream, as each batch of a listing does here. Mount
 //! and Unmount explicitly use1800 upstream. Publication and the fixed64KiB,
 //! terminal-length local copy keep their existing bounds and durability rules.
 //! Unknown native termination transfers custody to whole-owner exit/reaping;
@@ -48,7 +50,19 @@ pub struct Call {
     pub handle: Option<Handle>,
     pub bound: Arc<Until>,
     pub answer: mpsc::Sender<Result<Response, Failure>>,
+    /// Where a listing's entries go as they arrive. Each batch gives such a
+    /// call its whole time again. Dropped once `answer` was given.
+    pub parts: Option<mpsc::Sender<Vec<Entry>>>,
 }
+/// How long a listing may say nothing before its backend counts as hung.
+const LISTING_SILENCE_SECONDS: u64 = 60;
+fn listing_silence() -> Arc<Until> {
+    bound("gvfs.enumerate", LISTING_SILENCE_SECONDS)
+}
+/// What one listing may hold in memory: millions of names, far beyond any
+/// folder in use, so that a server answering without end cannot take the
+/// machine's memory.
+const LISTING_MEMORY: usize = 512 * 1024 * 1024;
 pub enum Request {
     Call(Box<Call>),
     Refresh(Arc<Until>, mpsc::Sender<()>),
@@ -105,8 +119,7 @@ impl Client {
         handle: Option<Handle>,
         bound: Arc<Until>,
     ) -> Result<Response, Failure> {
-        let callback = matches!(kind, Kind::Enumeration | Kind::Pull)
-            .then(|| format!("/org/seeddesk/GVfs/o{}", uuid::Uuid::new_v4().simple()));
+        let callback = matches!(kind, Kind::Enumeration | Kind::Pull).then(callback_path);
         if let Some(path) = &callback {
             match kind {
                 Kind::Enumeration => body[1] = Value::Str(path.clone()),
@@ -124,10 +137,45 @@ impl Client {
             handle,
             bound: Arc::clone(&bound),
             answer: tx,
+            parts: None,
         })))?;
         match rx.recv_within(&*bound) {
             Ok(Ok(Some(response))) => response,
             _ => self.fatal(lost()),
+        }
+    }
+    /// A listing of any length: `part` gets its entries as they arrive, and
+    /// `None` whenever nothing more came for `hold`. What no part carried is
+    /// in the response.
+    pub fn stream(
+        &self,
+        lease: lease_registry::Lease,
+        member: &'static str,
+        mut body: Vec<Value>,
+        hold: Duration,
+        part: impl FnMut(Option<Vec<Entry>>),
+    ) -> Result<Response, Failure> {
+        let callback = callback_path();
+        body[1] = Value::Str(callback.clone());
+        let (tx, rx) = mpsc::sync_channel(1).map_err(io_failure)?;
+        let (parts, arriving) = mpsc::sync_channel(PARTS_WAITING).map_err(io_failure)?;
+        self.submit(Request::Call(Box::new(Call {
+            lease,
+            member,
+            body,
+            kind: Kind::Enumeration,
+            callback: Some(callback),
+            handle: None,
+            bound: listing_silence(),
+            answer: tx,
+            parts: Some(parts),
+        })))?;
+        if !receive_parts(&arriving, hold, part) {
+            self.fatal(lost());
+        }
+        match rx.try_recv() {
+            Ok(response) => response,
+            Err(_) => self.fatal(lost()),
         }
     }
     pub fn forget(&self, handle: Handle) {
@@ -139,10 +187,54 @@ impl Client {
         self.submit(Request::Cancel(handle)).map_err(|_| lost())
     }
 }
+fn callback_path() -> String {
+    format!("/org/seeddesk/GVfs/o{}", uuid::Uuid::new_v4().simple())
+}
+/// How many batches wait for the worker handing them on. Past that they
+/// gather in the actor, which never waits for a worker.
+const PARTS_WAITING: usize = 32;
+/// Hands on every batch until the actor ends the listing; false once it said
+/// nothing for longer than the actor itself allows a backend.
+fn receive_parts(
+    arriving: &mpsc::Receiver<Vec<Entry>>,
+    hold: Duration,
+    mut part: impl FnMut(Option<Vec<Entry>>),
+) -> bool {
+    let mut silence = listing_silence();
+    // Since when something is held back, however quickly more follows it.
+    let mut held: Option<Until> = None;
+    loop {
+        let waited = match &held {
+            Some(hold) => arriving.recv_within(hold),
+            None => arriving.recv_within(&*silence),
+        };
+        match waited {
+            Ok(Ok(Some(entries))) => {
+                silence = listing_silence();
+                part(Some(entries));
+                if held
+                    .get_or_insert_with(|| Watchdog::named("gvfs.enumerate_hold").within(hold))
+                    .remaining()
+                    .is_none()
+                {
+                    held = None;
+                    part(None);
+                }
+            }
+            Ok(Ok(None)) if held.is_some() => {
+                held = None;
+                part(None);
+            }
+            Ok(Err(_)) => return true,
+            Ok(Ok(None)) | Err(_) => return false,
+        }
+    }
+}
 pub struct Pending {
     pub call: Call,
     result: Option<Message>,
     entries: Vec<Entry>,
+    names: std::collections::HashSet<String>,
     total: Option<u64>,
     done: bool,
     cancel_serial: Option<u32>,
@@ -200,6 +292,7 @@ impl Operations {
                 call,
                 result: None,
                 entries: Vec::new(),
+                names: std::collections::HashSet::new(),
                 total: None,
                 done: false,
                 cancel_serial: None,
@@ -346,7 +439,7 @@ impl Operations {
                     let [Value::Array { element, items }] = message.body.as_slice() else {
                         return Err(invalid());
                     };
-                    if element != "a(suv)" || items.len() > MAX_SCAN {
+                    if element != "a(suv)" {
                         return Err(invalid());
                     }
                     for item in items {
@@ -355,22 +448,32 @@ impl Operations {
                         }
                         match native_info::entry(item) {
                             Ok(entry) => {
-                                pending.budget +=
-                                    serde_json::to_vec(&entry).map_err(|_| invalid())?.len();
-                                if pending.entries.len() == MAX_SCAN
-                                    || pending.budget > MAX_PACKET / 4
-                                {
+                                pending.budget += std::mem::size_of::<Entry>()
+                                    + 2 * entry.name.len()
+                                    + entry.display_name.len();
+                                if pending.budget > LISTING_MEMORY {
                                     pending.local_failure = Some(Failure::new(
                                         FailureKind::Limit,
-                                        "The folder listing reached its size limit.",
+                                        "The source kept sending names without end.",
                                     ));
-                                } else if pending.entries.iter().any(|e| e.name == entry.name) {
+                                } else if !pending.names.insert(entry.name.clone()) {
                                     pending.local_failure = Some(invalid());
                                 } else {
                                     pending.entries.push(entry);
                                 }
                             }
                             Err(failure) => pending.local_failure = Some(failure),
+                        }
+                    }
+                    if let Some(parts) = &pending.call.parts {
+                        pending.call.bound = listing_silence();
+                        if !pending.entries.is_empty() {
+                            // A full channel keeps them here for the next batch.
+                            if let Err(std::sync::mpsc::TrySendError::Full(entries)) =
+                                parts.try_send(std::mem::take(&mut pending.entries))
+                            {
+                                pending.entries = entries;
+                            }
                         }
                     }
                 }

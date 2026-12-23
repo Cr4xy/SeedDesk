@@ -287,37 +287,38 @@ fn describe_once_across_pending_frame_wakes() {
 fn supply_pictures(app: &mut App) -> usize {
     app.queue_visible_work();
     let jobs = app.take_preview_jobs();
-    let picture = Arc::new(a_thumbnail());
     let mut made = 0;
-    for job in jobs {
+    for (index, job) in jobs.into_iter().enumerate() {
         app.previewed(preview::Made {
             stamp: job.stamp,
-            preview: Preview::Picture(Arc::clone(&picture)),
+            preview: Preview::Picture(Arc::new(a_thumbnail(index))),
+            original: None,
             generation: job.generation,
-            look: job.look,
+            look: job.look.is_some(),
+            whole: job.whole,
         });
         made += 1;
     }
     made
 }
 
-/// Generates a square thumbnail with transparent margins (matching non-square photo previews) and a
-/// deliberately noisy pattern so downscaling reductions cannot pass by accident.
-fn a_thumbnail() -> Picture {
-    let side = preview::THUMBNAIL;
-    let margin = side / 8;
-    let mut pixels = Vec::with_capacity((side * side) as usize);
-    for y in 0..side {
-        for x in 0..side {
-            if y < margin || y >= side - margin {
-                pixels.push(0);
-                continue;
-            }
-            let red = (x * 255 / side) as u32;
-            let green = (y * 255 / side) as u32;
-            let blue = ((x ^ y) & 0xff) as u32;
+/// One of a folder's photographs as a thumbnail, every file its own, in the shapes cameras and
+/// phones take them in, and in a deliberately noisy pattern so downscaling reductions cannot pass
+/// by accident.
+fn a_thumbnail(index: usize) -> Picture {
+    const SHAPES: [(i32, i32); 4] = [(4, 3), (3, 2), (3, 4), (16, 9)];
+    let (across, down) = SHAPES[index % SHAPES.len()];
+    let longer = across.max(down);
+    let width = preview::THUMBNAIL * across / longer;
+    let height = preview::THUMBNAIL * down / longer;
+    let mut pixels = Vec::with_capacity((width * height) as usize);
+    for y in 0..height {
+        for x in 0..width {
+            let red = (x * 255 / width) as u32;
+            let green = (y * 255 / height) as u32;
+            let blue = (((x ^ y) + index as i32) & 0xff) as u32;
             pixels.push(0xff00_0000 | (red << 16) | (green << 8) | blue); // theme-ratchet: content
         }
     }
-    Picture::new(side, side, pixels).expect("a square thumbnail")
+    Picture::new(width, height, pixels).expect("a thumbnail")
 }

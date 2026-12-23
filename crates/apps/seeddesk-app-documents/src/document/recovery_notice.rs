@@ -59,6 +59,13 @@ pub enum RetryRecovery {
 }
 
 impl<T: Clone> Flow<T> {
+    /// Call `wake` from the thread that writes copies of unsaved work after each one it wrote or
+    /// could not write, for a window loop that sleeps until there is something to hear of:
+    /// [`Flow::take_recovery_notice`] then has any failure.
+    pub fn wake_recovery_with(&mut self, wake: Arc<dyn Fn() + Send + Sync>) {
+        self.autosave.wake_with(wake);
+    }
+
     /// The oldest recovery failure not yet taken, typed, with its retry.
     /// Shares its queue with [`Flow::take_notice`]: each failure is returned
     /// by one of the two, once.

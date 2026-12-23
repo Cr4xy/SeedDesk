@@ -38,12 +38,19 @@ fn three_displays() -> DesktopState {
 }
 
 fn arriving(mut state: DesktopState, count: usize) -> DesktopState {
-    for (index, x) in [100, 720, 1340].into_iter().take(count).enumerate() {
+    for index in 0..count {
+        let (x, y, width, height) = if count <= 3 {
+            ([100, 720, 1340][index], 1066, 580, 590)
+        } else {
+            let col = (index % 4) as i32;
+            let row = (index / 4) as i32;
+            (40 + col * 460, 870 + row * 310, 420, 270)
+        };
         let mut window = state.windows[0].clone();
         window.id = 7 + index as u64;
         window.decoration = WindowDecoration::Server;
         window.title = format!("Window {index}");
-        window.rectangle = rect(x, 1066, 580, 590);
+        window.rectangle = rect(x, y, width, height);
         window.presentation = WindowPresentation::default();
         state.windows.push(window);
     }
@@ -97,9 +104,7 @@ fn run(
     fallback: bool,
 ) -> MovingChrome {
     let lower = |one: MovingChrome, other: MovingChrome| {
-        if !one.takes_effect() || !other.takes_effect() {
-            MovingChrome::Plain
-        } else if !one.glows() || !other.glows() {
+        if !one.glows() || !other.glows() {
             MovingChrome::WithoutGlow
         } else {
             MovingChrome::Whole
@@ -182,18 +187,22 @@ fn run_every_way(theme: &str) -> Vec<(String, MovingChrome)> {
 }
 
 /// Sci-Fi's glow is the first thing a composition gives up, and it is enough:
-/// the hologram stays on the chrome of every window, and no colour of it is
-/// brighter than its alpha.
+/// no colour of it is brighter than its alpha.
 #[test]
 fn sci_fi_windows_moving_together_give_up_their_glow_and_nothing_else() {
-    let ran = run_every_way("sci-fi");
-    assert!(
-        ran.iter().all(|(_, chrome)| chrome.takes_effect()),
-        "the effect stays: {ran:?}"
-    );
+    let mut ran = run_every_way("sci-fi");
+    // Without legacy CPU effect slicing, three windows fit inside the display's
+    // element budget; a crowded burst of twelve opening together crosses it and
+    // sheds only the moving chrome's glow.
+    let _theme = choosing("sci-fi");
+    let before = arriving(three_displays(), 12);
+    let mut opening = before.clone();
+    refresh_scene(&mut opening);
+    let burst = "sci-fi, 12 opening, forced false".to_owned();
+    ran.push((burst.clone(), run(&burst, &before, opening, true)));
     assert!(
         ran.iter().any(|(_, chrome)| !chrome.glows()),
-        "three windows opening together are more than a display draws: {ran:?}"
+        "twelve windows opening together are more than a display draws: {ran:?}"
     );
     assert!(
         ran.iter().any(|(_, chrome)| chrome.glows()),
@@ -201,10 +210,10 @@ fn sci_fi_windows_moving_together_give_up_their_glow_and_nothing_else() {
     );
 }
 
-/// Paper's shadows and effects cost far less, so everything fits and nothing
-/// is given up, however many windows move and however they are drawn.
+/// Paper's shadows cost far less, so everything fits and nothing is given up,
+/// however many windows move and however they are drawn.
 #[test]
-fn paper_windows_moving_together_keep_their_shadow_and_their_effect() {
+fn paper_windows_moving_together_keep_their_shadow() {
     let ran = run_every_way("paper");
     assert!(
         ran.iter().all(|(_, chrome)| *chrome == MovingChrome::Whole),
@@ -212,45 +221,8 @@ fn paper_windows_moving_together_keep_their_shadow_and_their_effect() {
     );
 }
 
-/// Two windows opening together are more runs than the broker's textures
-/// hold here, so Paper's title bars and its ring are drawn as solids through
-/// its effect: the same composition without the effect is another picture.
-#[test]
-fn paper_s_fallback_draws_its_effect_on_the_chrome() {
-    let _theme = choosing("paper");
-    let before = three_displays();
-    let state = with_windows(before, 2);
-    let state = woken(state, 60_000);
-    assert!(
-        state.appearance.gpu_scene.scene_presentations.is_empty(),
-        "the broker's textures are too small for the runs"
-    );
-    let _unpresented = UnpresentedScope::enter();
-    let drawn = |chrome| {
-        let composed = compose_scene_at(
-            &state,
-            None,
-            SceneRungs {
-                chrome,
-                ..SceneRungs::TOP
-            },
-            state.appearance.scene_plane,
-        );
-        composed.finalized().0
-    };
-    let whole = drawn(MovingChrome::Whole);
-    let without_effect = drawn(MovingChrome::Plain);
-    assert_ne!(whole, without_effect, "the effect is drawn on the chrome");
-    for solid in &whole {
-        assert!(
-            state.scene.contains(solid),
-            "what the answer carries is the chrome through its effect"
-        );
-    }
-}
-
-/// The ladder leaves out the glow, then the effect, then goes on to what
-/// stands still, and changes nothing where no chrome moves.
+/// The ladder leaves out the moving chrome's glow, then goes on to what stands
+/// still, and changes nothing where no chrome moves.
 #[test]
 fn the_ladder_sheds_moving_chrome_before_anything_standing() {
     let heavy = SceneCost {
@@ -270,15 +242,12 @@ fn the_ladder_sheds_moving_chrome_before_anything_standing() {
         walked.push((rungs.chrome, rungs.moving, rungs.standing));
     }
     assert_eq!(walked[0].0, MovingChrome::WithoutGlow);
-    assert_eq!(walked[1].0, MovingChrome::Plain);
-    assert!(walked[..2].iter().all(
-        |(_, moving, standing)| *standing == SceneRungs::TOP.standing
-            && *moving == SceneRungs::TOP.moving
-    ));
-    assert!(walked[2..]
+    assert_eq!(walked[0].1, SceneRungs::TOP.moving);
+    assert_eq!(walked[0].2, SceneRungs::TOP.standing);
+    assert!(walked[1..]
         .iter()
-        .all(|(chrome, _, _)| *chrome == MovingChrome::Plain));
-    assert_eq!(walked[2].2, SceneRungs::TOP.standing, "a menu goes next");
+        .all(|(chrome, _, _)| *chrome == MovingChrome::WithoutGlow));
+    assert_eq!(walked[1].2, SceneRungs::TOP.standing, "a menu goes next");
     assert_eq!(
         SceneRungs::TOP
             .below(

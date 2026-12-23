@@ -7,7 +7,9 @@ use seeddesk_app_drawing::icon::{self, Common};
 use seeddesk_app_drawing::looks;
 use seeddesk_app_drawing::text::{Align, Text};
 use seeddesk_app_drawing::widget_source;
+use seeddesk_app_widgets::choice;
 use seeddesk_app_widgets::controls::{button, ButtonEdge, ButtonStyle, Look};
+use seeddesk_app_widgets::scrollbar::Look as ScrollbarLook;
 use seeddesk_app_widgets::status_line::{self, Line, StatusLine, Style, Words};
 use seeddesk_ui::appearance::skin;
 use seeddesk_ui::ButtonState;
@@ -21,6 +23,7 @@ use crate::keyboard::widget::WidgetSource;
 pub const WINDOW_DRAW: WidgetSource = widget_source!(Draw);
 pub const TYPING_DRAW: WidgetSource = widget_source!(Draw);
 pub const IN_USE_DRAW: WidgetSource = widget_source!(Draw);
+pub const MEMORY_DRAW: WidgetSource = widget_source!(Draw);
 pub const CATALOGUE_DRAW: WidgetSource = widget_source!(Draw);
 pub const SEARCH_DRAW: WidgetSource = widget_source!(Draw);
 pub const BUTTON_DRAW: WidgetSource = widget_source!(Draw);
@@ -54,9 +57,28 @@ impl<'a, 'b> Brush<'a, 'b> {
         self.small(area, Align::Left, content, theme::role_text_muted());
     }
 
-    pub(super) fn ellipsized(&mut self, area: Rect, content: &str, size: f32, colour: u32) {
-        let shown = self.text.ellipsize(content, size, area.width);
-        self.draw(area, Align::Left, &shown, size, colour);
+    /// `content` broken into as many lines of `line` pixels as `area` holds.
+    /// What does not fit is shortened on the last of them; the drawing
+    /// itself shortens it, so a copy still takes all of it.
+    pub(super) fn wrapped(&mut self, area: Rect, line: i32, content: &str, size: f32, colour: u32) {
+        let room = usize::try_from(area.height / line.max(1))
+            .unwrap_or(0)
+            .max(1);
+        let rows = seeddesk_app_drawing::text::wrap(self.text, content, area.width, size);
+        let mut shown = 0;
+        for (index, row) in rows.iter().take(room).enumerate() {
+            let start = content[shown..].find(row.as_str()).unwrap_or(0) + shown;
+            let rest;
+            let words = if index + 1 == room && rows.len() > room {
+                rest = content[start..].replace(['\n', '\r'], " ");
+                rest.as_str()
+            } else {
+                row
+            };
+            let place = Rect::new(area.x, area.y + index as i32 * line, area.width, line);
+            self.draw(place, Align::Left, words, size, colour);
+            shown = start + row.len();
+        }
     }
 
     pub(super) fn button(
@@ -228,6 +250,17 @@ pub fn status(app: &App, area: Rect) -> StatusLine {
 
 fn in_use(b: &mut Brush<'_, '_>, app: &App, layout: &InUseLayout) {
     b.muted(layout.heading, t("In use"));
+    b.clipped(layout.viewport, |b| in_use_content(b, app, layout));
+    layout.bar.paint(
+        b.canvas,
+        app.in_use_scroll.look(
+            ScrollbarLook::standard(),
+            app.hover == Some(Target::InUseScrollbar),
+        ),
+    );
+}
+
+fn in_use_content(b: &mut Brush<'_, '_>, app: &App, layout: &InUseLayout) {
     if layout.rows.is_empty() {
         b.text(
             layout.note,
@@ -238,6 +271,7 @@ fn in_use(b: &mut Brush<'_, '_>, app: &App, layout: &InUseLayout) {
     for row in &layout.rows {
         self::row(b, app, row);
     }
+    layout_memory(b, app, layout);
     b.muted(layout.switch_heading, t("Switch with"));
     b.plain_button(
         layout.switch,
@@ -262,6 +296,34 @@ fn in_use(b: &mut Brush<'_, '_>, app: &App, layout: &InUseLayout) {
         &label,
         app.button_state(Target::InputMethod, enabled),
     );
+}
+
+fn layout_memory(b: &mut Brush<'_, '_>, app: &App, layout: &InUseLayout) {
+    b.muted(layout.memory_heading, t("When you switch windows"));
+    let style = theme::radio();
+    for (answer, (mode, words)) in layout.memory.iter().zip(layout::MEMORY_MODES) {
+        let _control = b.canvas.control_area(answer.row);
+        let state = app.button_state(Target::LayoutMemory(mode), true);
+        choice::radio_mark(
+            b.canvas,
+            answer.ring,
+            app.selected_layout_memory_mode() == Some(mode),
+            state,
+            &style,
+        );
+        let ink = if state == ButtonState::Disabled {
+            style.label_disabled
+        } else {
+            style.label
+        };
+        b.wrapped(
+            answer.label,
+            theme::radio_line(),
+            t(words),
+            style.label_size,
+            ink,
+        );
+    }
 }
 
 fn row(b: &mut Brush<'_, '_>, app: &App, row: &InUseRow) {
@@ -397,9 +459,7 @@ fn catalogue(b: &mut Brush<'_, '_>, app: &App, layout: &CatalogueLayout) {
             theme::role_text_muted(),
         );
     }
-    layout
-        .bar
-        .paint(b.canvas, seeddesk_app_widgets::scrollbar::Look::standard());
+    layout.bar.paint(b.canvas, ScrollbarLook::standard());
 }
 
 #[cfg(test)]

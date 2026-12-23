@@ -56,6 +56,24 @@
     ],
     "flake": true
   },
+  "form_page_window_tests.rs": {
+    "jobs": [
+      "fmt-app-settings",
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings"
+    ],
+    "flake": true
+  },
+  "reveal_window_tests.rs": {
+    "jobs": [
+      "fmt-app-settings",
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings"
+    ],
+    "flake": true
+  },
   "focus_geometry_window_tests.rs": {
     "jobs": [
       "fmt-app-settings",

@@ -232,3 +232,97 @@ fn a_confined_application_is_shown_by_its_name_and_forgotten_by_its_key() {
         "flatpak:org.example.Stream"
     );
 }
+
+#[test]
+fn turning_remembering_off_asks_while_it_would_forget_programs() {
+    let listed = snapshot(true, &["/usr/bin/sunshine"]);
+    let (controller, calls) = fixture(
+        [
+            answer(&listed),
+            answer(&listed),
+            answer(&snapshot(false, &[])),
+        ]
+        .into(),
+    );
+    let mut model = ScreenSharing::with_controller(controller);
+    model.refresh();
+    let enabled = |model: &ScreenSharing, label: &str| {
+        let view = model.view();
+        let row = view.rows.iter().find(|row| row.label == label);
+        row.unwrap_or_else(|| panic!("{label}")).enabled
+    };
+    const SWITCH: &str = "Remember screen sharing: On";
+    const KEEP: &str = "Keep remembering";
+    const FORGET_ALL: &str = "Yes, turn off and forget every program";
+    let before = labels(&model);
+    assert!(!enabled(&model, KEEP) && !enabled(&model, FORGET_ALL));
+    let switch = action_of(&model, SWITCH);
+    activate(&mut model, &switch);
+    assert_eq!(
+        calls.lock().unwrap().len(),
+        1,
+        "nothing is forgotten unasked"
+    );
+    assert!(enabled(&model, KEEP) && enabled(&model, FORGET_ALL));
+    assert!(!enabled(&model, SWITCH));
+    assert_eq!(labels(&model), before, "asking moves nothing");
+
+    activate(&mut model, "remember-off:keep");
+    assert!(!enabled(&model, FORGET_ALL) && enabled(&model, SWITCH));
+    // Only an answer to a question that stands turns it off.
+    activate(&mut model, "remember-off:confirm");
+    assert_eq!(calls.lock().unwrap().len(), 1);
+
+    activate(&mut model, &switch);
+    model.refresh();
+    assert!(enabled(&model, FORGET_ALL), "reading again keeps asking");
+    activate(&mut model, "remember-off:confirm");
+    let asked = calls.lock().unwrap();
+    assert_eq!(asked.len(), 3);
+    assert_eq!(asked[2]["operation"], "set_remember");
+    assert_eq!(asked[2]["remember"], false);
+    drop(asked);
+    assert!(labels(&model).contains(&"Remember screen sharing: Off".to_owned()));
+    assert!(!labels(&model).contains(&KEEP.to_owned()));
+}
+
+#[test]
+fn turning_remembering_off_with_nothing_remembered_is_one_press() {
+    let (controller, calls) =
+        fixture([answer(&snapshot(true, &[])), answer(&snapshot(false, &[]))].into());
+    let mut model = ScreenSharing::with_controller(controller);
+    model.refresh();
+    let shown = labels(&model);
+    assert!(!shown.contains(&"Keep remembering".to_owned()));
+    assert!(!shown.contains(&"Remembered programs".to_owned()));
+    let switch = action_of(&model, "Remember screen sharing: On");
+    activate(&mut model, &switch);
+    assert_eq!(calls.lock().unwrap()[1]["remember"], false);
+}
+
+#[test]
+fn the_remembered_programs_have_a_heading_and_one_without_displays_names_none() {
+    let mut listed = snapshot(true, &["/usr/bin/sunshine", "/usr/bin/obs"]);
+    listed.programs[0].displays.clear();
+    let (controller, _) = fixture([answer(&listed)].into());
+    let mut model = ScreenSharing::with_controller(controller);
+    model.refresh();
+    let shown = labels(&model);
+    let at = |label: &str| shown.iter().position(|shown| shown == label).unwrap();
+    assert!(at("Remembered programs") < at("/usr/bin/sunshine"));
+    let displays: Vec<_> = shown
+        .iter()
+        .filter(|label| label.starts_with("Displays:"))
+        .collect();
+    assert_eq!(displays, ["Displays: card0-DP-1, card0-HDMI-A-1"]);
+    crate::service_locale::in_language(seeddesk_locale::Language::German, || {
+        let shown = labels(&model);
+        for label in [
+            "Gemerkte Programme",
+            "Weiter merken",
+            "Ja, ausschalten und alle Programme vergessen",
+        ] {
+            assert!(shown.contains(&label.to_owned()), "{label}");
+        }
+    });
+}

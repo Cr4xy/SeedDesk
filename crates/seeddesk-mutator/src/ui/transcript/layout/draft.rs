@@ -470,7 +470,7 @@ struct DraftGeometryKey {
     width: i32,
     font: usize,
     size: u32,
-    appearance: seeddesk_ui::appearance::theme::Face,
+    appearance: seeddesk_ui::appearance::theme::FaceKey,
     pictures: u64,
     picture_rows: i32,
     scale: u32,
@@ -604,7 +604,7 @@ impl DraftGeometryCache {
             width,
             font: std::ptr::from_ref(font) as usize,
             size: size.to_bits(),
-            appearance: seeddesk_ui::appearance::face(
+            appearance: seeddesk_ui::appearance::face_key(
                 seeddesk_ui::appearance::theme::FaceRole::Interface,
             ),
             pictures,
@@ -1325,7 +1325,7 @@ impl DraftGeometryCache {
             } else {
                 key.width.max(1) as f32
             },
-            face: key.appearance,
+            face: key.appearance.face,
             objects,
             heights: pictures
                 .iter()

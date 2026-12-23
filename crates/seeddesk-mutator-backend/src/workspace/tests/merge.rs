@@ -1096,3 +1096,99 @@ fn a_worktree_swapped_for_a_link_is_refused_and_confinement_keeps_git_out_of_its
     assert!(stderr.contains("Permission denied"), "{stderr}");
     assert!(!String::from_utf8_lossy(&diff.stdout).contains("outside content"));
 }
+
+/// A validation repair's agent reads at once which jobs failed, what they
+/// said and whose work it must keep, all from the manager's own record.
+#[test]
+fn a_repair_instruction_names_what_failed_and_the_proposals_it_tested() {
+    use seeddesk_workflow::merge_manager_protocol::{
+        BatchedProposal, GitOperationKind, ManagerPhase, RecordedRepairBackend, RepairModel,
+        RepairRecord, RepairStatus, ValidationFailureContext,
+    };
+    let base_oid = "a".repeat(40);
+    let identity = "0123456789abcdef0123456789abcdef";
+    let proposals = (0..26)
+        .map(|number| BatchedProposal {
+            title: format!("Change {number}"),
+            chat_id: if number == 1 {
+                "a-terminal".to_owned()
+            } else {
+                format!("mutator/{identity}/chat-{number}")
+            },
+            commit_oid: format!("{number:040x}"),
+        })
+        .collect::<Vec<_>>();
+    let record = |operation_id: &str, failure| RepairRecord {
+        repositories: Vec::new(),
+        operation_id: operation_id.to_owned(),
+        operation: GitOperationKind::ValidationFailure,
+        proposal_id: None,
+        backend: RecordedRepairBackend::Claude,
+        model: RepairModel::ClaudeOpus,
+        exhausted_terminal_models: Vec::new(),
+        unknown_usage_terminal_failures: Vec::new(),
+        clean_validation_retry: false,
+        returned_results: 0,
+        failure,
+        before_oid: base_oid.clone(),
+        target_oid: base_oid.clone(),
+        resulting_oid: None,
+        status: RepairStatus::AwaitingEdits,
+        attempt: 2,
+        created_unix_ms: 1,
+        repair_chat: None,
+        instruction_id: None,
+        notice: None,
+    };
+    let mut snapshot = crate::tests_prelude::test_manager_snapshot(ManagerPhase::RepairingInChat {
+        operation_id: "repair-2".to_owned(),
+        operation: GitOperationKind::ValidationFailure,
+        proposal_id: None,
+        base_oid: base_oid.clone(),
+        incoming_oid: None,
+        validation_output_path: Some("/state/validation/failed.log".into()),
+        model: RepairModel::ClaudeOpus,
+        attempt: 2,
+        instruction_id: Some("instruction-1".to_owned()),
+        notice: None,
+        repair_chat: None,
+        repositories: Vec::new(),
+    });
+    let failure = ValidationFailureContext {
+        failed_jobs: vec!["tests-demo".to_owned(), "py-records".to_owned()],
+        diagnostics: "Failed test diagnostic: tests::stubborn [tests-demo]\n```\n".to_owned(),
+        proposals,
+    };
+    snapshot.repairs = vec![
+        record("repair-1", None),
+        record("repair-2", Some(failure.clone())),
+    ];
+
+    let instruction = crate::merge_repair_phase(&snapshot)
+        .unwrap()
+        .instruction
+        .unwrap();
+    assert_eq!(instruction.failure.as_deref(), Some(&failure));
+    let text = merge_repair_instruction_text(&instruction);
+    for fragment in [
+        "Failed Test Jobs: tests-demo, py-records.",
+        // Indented, so a fence in the gate's output stays part of the copy.
+        "\n    Failed test diagnostic: tests::stubborn [tests-demo]\n    ```\n",
+        "- Change 0: [its chat](chat:0123456789abcdef0123456789abcdef), commit 0000000000000000000000000000000000000000\n",
+        "- Change 1: chat a-terminal, commit ",
+        "- Change 23: ",
+        "- …and 2 more.",
+        "You are model 2 on this repair.",
+        "or the gate failed again on what it handed back",
+    ] {
+        assert!(text.contains(fragment), "{fragment}: {text}");
+    }
+    assert!(!text.contains("Change 24"), "{text}");
+
+    let plain = merge_repair_instruction_text(&crate::MergeRepairInstruction {
+        failure: None,
+        ..instruction
+    });
+    assert!(!plain.contains("Failed Test Jobs"), "{plain}");
+    assert!(!plain.contains("carries these proposals"), "{plain}");
+}

@@ -51,7 +51,7 @@ pub(crate) fn of(app: &App) -> Option<Value> {
             "v": VERSION,
             "tabs": tabs,
             "front": front,
-            "view": view_name(app.view),
+            "view": app.view.name(),
         });
         if serde_json::to_vec(&state).is_ok_and(|encoded| encoded.len() <= MAX_STATE_BYTES) {
             return Some(state);
@@ -76,7 +76,7 @@ pub(crate) fn restore(app: &mut App, state: &Value) -> bool {
     if let Some(view) = state
         .get("view")
         .and_then(Value::as_str)
-        .and_then(view_named)
+        .and_then(View::named)
     {
         // Set quietly: nobody chose it just now, so nothing is said about it.
         changed |= app.view != view;
@@ -104,18 +104,6 @@ pub(crate) fn restore(app: &mut App, state: &Value) -> bool {
     }
     let read_front = read_front.min(folders.len().saturating_sub(1));
     app.restore_tabs(&folders, read_front) || changed
-}
-
-const fn view_name(view: View) -> &'static str {
-    match view {
-        View::List => "list",
-        View::Preview => "preview",
-        View::Grid => "grid",
-    }
-}
-
-fn view_named(name: &str) -> Option<View> {
-    View::ALL.into_iter().find(|view| view_name(*view) == name)
 }
 
 #[cfg(test)]

@@ -1,5 +1,6 @@
 use super::*;
 use crate::app::{DropAction, DropTarget, Outcome, Request};
+use crate::layout::Target;
 use crate::test_helpers::{dir_app, outcome, Directory};
 use crate::worker::{Event, WorkerSource};
 
@@ -150,46 +151,63 @@ fn stop_and_close_refuse_once_even_when_success_arrives_afterward() {
 }
 
 #[test]
-fn move_adoption_never_silently_omits_an_already_in_place_entry() {
+fn a_move_takes_what_lies_elsewhere_and_leaves_what_is_already_there() {
     let mut f = Fixture::new();
     let destination = f.root.join("destination");
     f.app.dropping = Some((f.target("destination"), DropAction::Move));
     assert!(f
         .app
         .adopt_drop(vec![
+            destination.join("already-here"),
             f.root.join("source"),
-            destination.join("already-here")
+            destination.join("here-too"),
+            f.root.join("other/source"),
         ])
-        .is_none());
-    assert!(f.app.take_requests().is_empty());
-    assert!(!f.app.file_operation_pending());
+        .is_some());
+    assert_eq!(
+        f.operation(),
+        Request::MoveMany {
+            from: vec![f.root.join("source"), f.root.join("other/source")],
+            into: destination.clone(),
+        }
+    );
+
+    // A copy into the folder things already lie in makes second ones.
+    let mut f = Fixture::new();
+    let destination = f.root.join("destination");
+    f.app.dropping = Some((f.target("destination"), DropAction::Copy));
+    let from = vec![destination.join("already-here"), f.root.join("source")];
+    assert!(f.app.adopt_drop(from.clone()).is_some());
+    assert_eq!(
+        f.operation(),
+        Request::CopyMany {
+            from,
+            into: destination,
+        }
+    );
 }
 
 #[test]
-fn a_prepared_move_retains_every_entry_when_the_last_one_is_already_at_its_destination() {
+fn a_prepared_move_of_nothing_but_entries_already_there_is_given_back_whole() {
     let mut f = Fixture::new();
     let destination = f.root.join("destination");
     f.app.drop_target = Some(f.target("destination"));
     f.app.drag_action(DropAction::Move);
     assert!(f.app.drop_began());
     let cleanup = seeddesk_app_ui::clipboard::ContentRetirement::acquire().unwrap();
-    let mut paths = (0..6000)
-        .map(|index| f.root.join(format!("item-{index}")))
+    let paths = (0..6000)
+        .map(|index| destination.join(format!("item-{index}")))
         .collect::<Vec<_>>();
-    paths.push(destination.join("already-here"));
     let allocation = paths.as_ptr();
     let prepared = f.app.drop_preparation().unwrap().prepare(paths).unwrap();
     let returned = match f.app.adopt_prepared_drop(prepared) {
         Err(returned) => returned,
-        Ok(_) => panic!("the whole move is refused"),
+        Ok(_) => panic!("there is nothing to move"),
     };
     assert_eq!(returned.paths().as_ptr(), allocation);
-    assert_eq!(returned.paths().len(), 6001);
-    assert_eq!(
-        returned.paths().last(),
-        Some(&destination.join("already-here"))
-    );
+    assert_eq!(returned.paths().len(), 6000);
     assert!(f.app.take_requests().is_empty());
+    assert!(!f.app.file_operation_pending());
     assert!(f.app.take_drop_receipt().is_none());
     cleanup.retire(returned);
     crate::owned_work::finish_retirements_for_test();
@@ -356,5 +374,128 @@ fn a_failed_or_abandoned_drop_leaves_no_agreement_for_the_next() {
                 into: second.into,
             }
         );
+    }
+}
+
+#[track_caller]
+fn landing(app: &mut App, area: crate::geom::Rect) -> Option<DropTarget> {
+    app.drag_left();
+    app.drag_moved(f64::from(area.centre_x()), f64::from(area.centre_y()));
+    app.drop_target().cloned()
+}
+
+#[track_caller]
+fn dropped(app: &mut App, path: PathBuf) -> Request {
+    assert!(app.drop_began());
+    app.adopt_drop(vec![path]).expect("the drop is taken");
+    app.take_admitted_file_request()
+}
+
+#[test]
+fn a_drop_on_a_step_of_the_path_goes_into_that_folder_but_not_on_the_open_one() {
+    let root = Directory::new("drop-crumb");
+    let open = root.join("outer/inner");
+    std::fs::create_dir_all(&open).unwrap();
+    let mut app = crate::test_helpers::fixture_app_at(&root.path, &open);
+    app.resized(1400, 700);
+    let crumbs = app.layout_now().toolbar.crumbs;
+    let (last, before) = (crumbs.len() - 1, crumbs.len() - 2);
+    let target = landing(&mut app, crumbs[before].0).expect("a folder to land in");
+    assert_eq!(target.into, root.join("outer"));
+    assert_eq!(target.name, "outer");
+    assert_eq!(target.mark, Some(Target::Crumb(before)));
+    let pixels = crate::test_helpers::render_pixels(&app, true);
+    assert!(crate::test_helpers::carries_colour(
+        &pixels,
+        &app,
+        crumbs[before].0,
+        crate::theme::drop_target()
+    ));
+    let source = open.join("source");
+    assert_eq!(
+        dropped(&mut app, source.clone()),
+        Request::MoveMany {
+            from: vec![source],
+            into: root.join("outer"),
+        }
+    );
+    app.busy = None;
+    assert_eq!(landing(&mut app, crumbs[last].0), None);
+}
+
+#[test]
+fn a_drop_on_another_tab_goes_into_its_folder_and_on_a_trash_tab_into_trash() {
+    let root = Directory::new("drop-tab");
+    std::fs::create_dir(root.join("other")).unwrap();
+    let mut app = crate::test_helpers::fixture_app(&root.path);
+    app.open_tab(PathBuf::from(crate::trash::VIEW), false);
+    app.open_tab(root.join("other"), false);
+    let strip = app.layout_now().tabs.unwrap();
+    let tab = |index: usize| strip.slot(index).unwrap().visible;
+
+    assert_eq!(landing(&mut app, tab(0)), None, "the shown tab is here");
+    let target = landing(&mut app, tab(2)).expect("the Trash tab");
+    assert!(target.trash());
+    assert_eq!(target.mark, Some(Target::Tab(2)));
+    let _ = crate::test_helpers::render_pixels(&app, true);
+    app.drag_action(DropAction::Copy);
+    assert!(!app.drop_began(), "nothing is copied to Trash");
+    app.drag_action(DropAction::Move);
+    landing(&mut app, tab(2));
+    let source = root.join("source");
+    assert_eq!(
+        dropped(&mut app, source.clone()),
+        Request::DeleteMany {
+            paths: vec![source.clone()]
+        }
+    );
+
+    let mut app = crate::test_helpers::fixture_app(&root.path);
+    app.open_tab(root.join("other"), false);
+    let close = app.layout_now().tabs.unwrap().slot(1).unwrap().visible;
+    let target = landing(&mut app, close).expect("the other tab");
+    assert_eq!(target.into, root.join("other"));
+    app.drag_action(DropAction::Copy);
+    assert_eq!(
+        dropped(&mut app, source.clone()),
+        Request::CopyMany {
+            from: vec![source],
+            into: root.join("other"),
+        }
+    );
+    assert_eq!(app.shown_tab(), 0);
+}
+
+#[test]
+fn a_drop_on_a_mounted_device_goes_to_its_root_unless_it_takes_no_changes() {
+    let mut model = crate::app::tests::device_model();
+    for read_only in [false, true] {
+        let (_root, mut app) = dir_app("drop-volume");
+        app.resized(1000, 900);
+        for volume in &mut model.volumes {
+            volume.read_only = read_only;
+        }
+        app.deliver_removable(model.clone());
+        let row = |app: &App, title: &str| {
+            let index = app.volumes.iter().position(|row| row.title == title);
+            (
+                index.unwrap(),
+                app.layout_now().sidebar.volumes[index.unwrap()],
+            )
+        };
+        let (index, stick) = row(&app, "STICK");
+        for area in [stick.title, stick.action] {
+            let target = landing(&mut app, area);
+            assert_eq!(
+                target.map(|target| (target.into, target.mark)),
+                (!read_only).then(|| (
+                    PathBuf::from("/media/seedtest/STICK"),
+                    Some(Target::Volume(index))
+                ))
+            );
+        }
+        let _ = crate::test_helpers::render_pixels(&app, true);
+        let (_, locked) = row(&app, "SECRET");
+        assert_eq!(landing(&mut app, locked.title), None, "nothing is mounted");
     }
 }

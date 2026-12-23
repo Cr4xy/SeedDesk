@@ -1,9 +1,9 @@
 //! Theme roles for widgets, including each surface's distinct Original values.
 
-use super::super::Role;
-use super::readability::{Distinct, Pair, PairGroup, Status};
+use super::super::{contrast_ratio, Role};
+use super::readability::{Distinct, Pair, PairGroup, Status, MARK, TEXT};
 use super::{AccentRoles, Color};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -62,6 +62,18 @@ pub struct WidgetPalette {
     pub app_task_manager_field: Color,
     pub app_task_manager_graph_background: Color,
     pub app_task_manager_graph_grid: Color,
+    /// The columns of a history graph, under their [`Self::app_task_manager_graph_line`] top edge.
+    /// A theme file that leaves out this role or the next three takes the values
+    /// [`read_palette`] chooses for its grounds.
+    #[serde(default = "left_out")]
+    pub app_task_manager_graph_fill: Color,
+    #[serde(default = "left_out")]
+    pub app_task_manager_graph_line: Color,
+    /// Both the line on the network graph and the small reading beside it.
+    #[serde(default = "left_out")]
+    pub app_task_manager_network_receive: Color,
+    #[serde(default = "left_out")]
+    pub app_task_manager_network_send: Color,
     pub app_task_manager_process_legend: Color,
     pub app_task_manager_process_legend_alternate: Color,
     pub app_task_manager_meter_on: Color,
@@ -220,6 +232,10 @@ impl WidgetPalette {
         app_task_manager_field: Color::from_argb(0xff11141a),
         app_task_manager_graph_background: Color::from_argb(0xff081209),
         app_task_manager_graph_grid: Color::from_argb(0xff17371e),
+        app_task_manager_graph_fill: GraphColours::BRIGHT.fill,
+        app_task_manager_graph_line: GraphColours::BRIGHT.line,
+        app_task_manager_network_receive: GraphColours::BRIGHT.receive,
+        app_task_manager_network_send: GraphColours::BRIGHT.send,
         app_task_manager_process_legend: Color::from_argb(0xff242933),
         app_task_manager_process_legend_alternate: Color::from_argb(0xff20252e),
         app_task_manager_meter_on: Color::from_argb(0xff3ad46a),
@@ -656,7 +672,90 @@ impl Default for WidgetElevation {
     }
 }
 
+/// Task Manager's graph colours for a theme file that leaves them out.
+struct GraphColours {
+    fill: Color,
+    line: Color,
+    receive: Color,
+    send: Color,
+}
+
+impl GraphColours {
+    /// Original's, which read on dark grounds.
+    const BRIGHT: Self = Self {
+        fill: Color::from_argb(0xff1d7538),
+        line: Color::from_argb(0xff46ea7b),
+        receive: Color::from_argb(0xff46ea7b),
+        send: Color::from_argb(0xff67a2f4),
+    };
+    /// Deep inks for light grounds. They still reach a mark's contrast on a
+    /// near-black graph, which a light window may hold.
+    const DEEP: Self = Self {
+        fill: Color::from_argb(0xffa3d3b2),
+        line: Color::from_argb(0xff0f7540),
+        receive: Color::from_argb(0xff0f7540),
+        send: Color::from_argb(0xff2b5fb0),
+    };
+}
+
+/// The roles a theme file may leave out, filled by [`read_palette`].
+pub(super) const MAY_BE_LEFT_OUT: [&str; 4] = [
+    "app_task_manager_graph_fill",
+    "app_task_manager_graph_line",
+    "app_task_manager_network_receive",
+    "app_task_manager_network_send",
+];
+
+/// Marks a role its theme file left out until [`read_palette`] fills it.
+const fn left_out() -> Color {
+    Color::TRANSPARENT
+}
+
+/// Reads a palette and fills the roles its file left out with the colours that
+/// read best on that palette's own grounds.
+pub(super) fn read_palette<'de, D: Deserializer<'de>>(
+    reader: D,
+) -> Result<WidgetPalette, D::Error> {
+    let mut palette = WidgetPalette::deserialize(reader)?;
+    palette.fill_left_out();
+    Ok(palette)
+}
+
 impl WidgetPalette {
+    fn fill_left_out(&mut self) {
+        let graph = self.app_task_manager_graph_background;
+        let window = self.shared_background;
+        // The share of its required contrast an ink reaches where it does worst.
+        let share = |ink: Color, grounds: &[(Color, f64)]| {
+            grounds
+                .iter()
+                .map(|(ground, need)| {
+                    contrast_ratio(ink.rgb_channels(), ground.rgb_channels()) / need
+                })
+                .fold(f64::INFINITY, f64::min)
+        };
+        let best = |pick: fn(&GraphColours) -> Color, grounds: &[(Color, f64)]| {
+            let (bright, deep) = (GraphColours::BRIGHT, GraphColours::DEEP);
+            if share(pick(&bright), grounds) >= share(pick(&deep), grounds) {
+                bright
+            } else {
+                deep
+            }
+        };
+        let bars = best(|colours| colours.line, &[(graph, MARK)]);
+        let network = best(|colours| colours.receive, &[(graph, MARK), (window, TEXT)]);
+        for (role, colour) in [
+            (&mut self.app_task_manager_graph_fill, bars.fill),
+            (&mut self.app_task_manager_graph_line, bars.line),
+            (&mut self.app_task_manager_network_receive, network.receive),
+            (&mut self.app_task_manager_network_send, network.send),
+        ] {
+            if *role == left_out() {
+                *role = colour;
+            }
+        }
+    }
+
     pub(super) fn follow(&mut self, accent: &AccentRoles) {
         self.app_calculator_key_pressed =
             accent.recolor(self.app_calculator_key_pressed, Role::PressedControl);
@@ -1298,6 +1397,24 @@ pub(super) const PAIR_GROUPS: &[PairGroup] = &[
         ],
     ),
     PairGroup::mark(
+        &[
+            "widgets.app_task_manager_graph_line",
+            "widgets.app_task_manager_network_receive",
+            "widgets.app_task_manager_network_send",
+        ],
+        &["widgets.app_task_manager_graph_background"],
+    ),
+    // The small received and sent readings beside the network graph.
+    PairGroup::text(
+        &[
+            "widgets.app_task_manager_network_receive",
+            "widgets.app_task_manager_network_send",
+        ],
+        &["widgets.shared_background"],
+    ),
+    // A process's "dedicated cores" note.
+    PairGroup::text(&["widgets.app_task_manager_tab_accent"], TABLE_ROWS),
+    PairGroup::mark(
         &["widgets.app_task_manager_tab_accent"],
         &[
             "widgets.app_task_manager_process_legend",
@@ -1359,12 +1476,21 @@ pub(super) const STATUS: &[Status] = &[
     },
 ];
 
-/// The Stopwatch's quickest and slowest lap, which nothing but their colour
-/// names.
-pub(super) const DISTINCT: &[Distinct] = &[Distinct {
-    meaning: "the Stopwatch's quickest and slowest lap",
-    roles: &[
-        "widgets.app_stopwatch_lap_quickest",
-        "widgets.app_stopwatch_lap_slowest",
-    ],
-}];
+/// Colours told apart by nothing else: the Stopwatch's quickest and slowest
+/// lap, and the two lines sharing Task Manager's network graph.
+pub(super) const DISTINCT: &[Distinct] = &[
+    Distinct {
+        meaning: "the Stopwatch's quickest and slowest lap",
+        roles: &[
+            "widgets.app_stopwatch_lap_quickest",
+            "widgets.app_stopwatch_lap_slowest",
+        ],
+    },
+    Distinct {
+        meaning: "Task Manager's received and sent network traffic",
+        roles: &[
+            "widgets.app_task_manager_network_receive",
+            "widgets.app_task_manager_network_send",
+        ],
+    },
+];

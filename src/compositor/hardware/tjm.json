@@ -267,6 +267,15 @@
     ],
     "flake": true
   },
+  "hardware_profile_session_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "tests-root-headless-session"
+    ],
+    "flake": true
+  },
   "sensor_service.rs": {
     "jobs": [
       "fmt-seeddesk",
@@ -407,6 +416,17 @@
       "build-runtime-root",
       "tests-root-lib-seeddesk",
       "tests-root-headless-session"
+    ]
+  },
+  "world_input.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "build-runtime-root",
+      "tests-root-lib-seeddesk",
+      "tests-root-headless-session",
+      "vm-vkms-rendering"
     ]
   }
 }

@@ -33,20 +33,30 @@ use crate::views::View;
 use crate::widget::WidgetSource;
 use crate::widget_source;
 
+mod archive_flow;
+mod column_flow;
+mod conflict_flow;
+pub(crate) use conflict_flow::choice_label;
+pub use conflict_flow::Question;
 mod drop_flow;
+mod pinned_flow;
 use drop_flow::DropWork;
 mod holders_dialog;
 mod holders_flow;
+mod marquee;
 pub use holders_dialog::HolderPresentation;
 use holders_flow::HolderRecovery;
 pub use holders_flow::{HolderCancellation, HolderPhase, HolderView};
 mod permissions_dialog;
 mod permissions_flow;
+mod properties_flow;
+mod trash_rows;
 pub use drop_flow::{DropPreparation, PastePreparation, PreparedDrop, PreparedPaste};
 pub use permissions_dialog::{
     PermissionPresentation, PERMISSION_BITS, PERMISSION_CLASSES, PERMISSION_COLUMNS,
 };
 pub use permissions_flow::{PermissionPhase, PermissionView};
+pub use properties_flow::{PropertiesPresentation, PropertiesView};
 
 pub const CRUMB_SEPARATOR: &str = "\u{203a}";
 /// What marks a directory's size as a floor rather than a total: it is still
@@ -55,6 +65,10 @@ pub const AT_LEAST: &str = "\u{2265} ";
 /// What marks a directory's size as remembered from an earlier walk: shown at
 /// once while the directory is added up again, and replaced by that total.
 pub const APPROXIMATELY: &str = "\u{2248} ";
+
+/// Sizes whose words take the most room: a full number of digits before the
+/// point in an ordinary unit, and the largest size of all.
+const WIDEST_SIZES: [u64; 3] = [888_800_000, 888_800_000_000_000, u64::MAX];
 
 /// The mark before a size that is not simply the total: remembered, or a
 /// floor. A remembered size may be more than the folder now holds, so it is
@@ -75,10 +89,6 @@ pub const FIELD_TEXT_INSET: i32 = crate::controls::FIELD_TEXT_INSET;
 /// The same, for the wider field in a dialog.
 pub const DIALOG_FIELD_TEXT_INSET: i32 = 8;
 
-/// How many pictures are kept once they have been made. A screen of tiles is
-/// a few dozen, so this is several screens of scrolling back; past it the
-/// oldest is dropped and made again if it is scrolled back to.
-const KEPT_PREVIEWS: usize = 256;
 /// Cache cap (32 dirs) for instant back-navigation: deep enough for tree/sibling walking without
 /// caching an entire remote filesystem.
 const REMEMBERED_DIRECTORIES: usize = 32;
@@ -92,7 +102,6 @@ const DOUBLE_CLICK_MILLISECONDS: u32 = 400;
 const DOUBLE_CLICK_SLACK: i32 = 4;
 pub const PREVIEW_BYTES: usize = 16 * 1024;
 pub const PREVIEW_LINES: usize = 24;
-const SPINNER_STEPS: u32 = 40;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Focus {
@@ -145,6 +154,12 @@ impl DropTarget {
     pub fn trash(&self) -> bool {
         self.into == Path::new(crate::trash::VIEW)
     }
+
+    /// Whether this landing is between the pinned folders, where a drop pins
+    /// the folders in it and neither moves nor copies anything.
+    pub fn pins(&self) -> bool {
+        self.into == Path::new(pinned_flow::VIEW)
+    }
 }
 
 /// Negotiated drop action between windows: inter-browser drags move, whereas copy-only sources must
@@ -173,7 +188,7 @@ pub enum ArchiveAction {
 
 /// Cache key pairing path with file revision so modified files invalidate stale previews while
 /// unchanged files keep cached ones across directory rereads.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug)]
 pub struct Stamp {
     pub path: PathBuf,
     revision: Option<files::PreviewRevision>,
@@ -188,6 +203,72 @@ impl Stamp {
             size: entry.size,
         }
     }
+
+    #[cfg(test)]
+    pub(crate) fn unrevised(path: PathBuf, size: u64) -> Self {
+        Self {
+            path,
+            revision: None,
+            size,
+        }
+    }
+}
+
+/// What a [`Stamp`] names, also answered by an entry still in the list
+/// ([`Drawn`]), so a row is looked up on every frame without copying its path.
+pub(crate) trait Stamped {
+    fn parts(&self) -> (&Path, Option<files::PreviewRevision>, u64);
+}
+
+impl Stamped for Stamp {
+    fn parts(&self) -> (&Path, Option<files::PreviewRevision>, u64) {
+        (&self.path, self.revision, self.size)
+    }
+}
+
+/// The file of a row, as its preview is kept.
+pub(crate) struct Drawn<'a>(pub &'a Entry);
+
+impl Stamped for Drawn<'_> {
+    fn parts(&self) -> (&Path, Option<files::PreviewRevision>, u64) {
+        (&self.0.path, self.0.preview_revision, self.0.size)
+    }
+}
+
+impl std::hash::Hash for dyn Stamped + '_ {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.parts().hash(state);
+    }
+}
+
+impl PartialEq for dyn Stamped + '_ {
+    fn eq(&self, other: &Self) -> bool {
+        self.parts() == other.parts()
+    }
+}
+
+impl Eq for dyn Stamped + '_ {}
+
+// A stamp is found by anything that names the same file, so it has to hash
+// and compare as they do.
+impl std::hash::Hash for Stamp {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.parts().hash(state);
+    }
+}
+
+impl PartialEq for Stamp {
+    fn eq(&self, other: &Self) -> bool {
+        self.parts() == other.parts()
+    }
+}
+
+impl Eq for Stamp {}
+
+impl<'a> std::borrow::Borrow<dyn Stamped + 'a> for Stamp {
+    fn borrow(&self) -> &(dyn Stamped + 'a) {
+        self
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -199,6 +280,10 @@ pub enum DialogKind {
     ConfirmCrossVolume {
         paths: Vec<PathBuf>,
         into: PathBuf,
+    },
+    /// A running operation met a taken name and waits for what to do about it.
+    Conflict {
+        question: Box<Question>,
     },
     NetworkClose,
     /// Opening an encrypted volume. The service attachment is what makes a
@@ -227,6 +312,10 @@ pub enum DialogKind {
     /// ([`crate::bulk_rename`]), in the order the list shows them.
     RenameMany {
         paths: Vec<PathBuf>,
+    },
+    /// What a pinned folder is called in the sidebar, never on the disk.
+    PinLabel {
+        id: crate::pinned::Id,
     },
     ConfirmDelete {
         paths: Vec<PathBuf>,
@@ -261,9 +350,10 @@ pub enum DialogKind {
     OpenWith {
         path: PathBuf,
     },
-    /// The access of one chosen item, read and changed on the worker. What it
-    /// shows is the open [`App::file_permissions`] view, never a copy.
-    FilePermissions,
+    /// What the chosen items are, and the access of a single one, read and
+    /// changed on the worker. What it shows is the open [`PropertiesView`]
+    /// and [`App::file_permissions`] view, never a copy.
+    Properties,
     /// What keeps one busy volume in use, as the device service found it.
     /// What it shows is the open [`App::volume_holders`] view.
     VolumeHolders,
@@ -275,7 +365,23 @@ pub enum DialogKind {
     Look {
         path: PathBuf,
         picture: Option<Arc<crate::picture::Picture>>,
+        /// Nothing has been read yet, so only that it is being read is shown.
+        loading: bool,
     },
+}
+
+/// A control of a dialog the keys can stand on, named by what it is: an
+/// answer keeps the keys when another one beside it comes or goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DialogStop {
+    Cancel,
+    Alternative,
+    Confirm,
+    /// One of the answers of a question with more than three.
+    Choice(crate::conflict::Choice),
+    Checkbox,
+    /// The formats a new archive can have, which Left and Right go through.
+    ArchiveFormat,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -296,6 +402,8 @@ pub struct Dialog {
     open_with_query: Option<u64>,
     pub(crate) settings_choices: Vec<crate::document::question::Choice<crate::document::Unsaved>>,
     pub(crate) settings_focused: Option<usize>,
+    /// What Tab has brought the keys to, when it is not the field.
+    key_focus: Option<DialogStop>,
     create_directory: Option<PathBuf>,
     pub kind: DialogKind,
     localized: [Option<crate::regional::OwnedMessage>; 6],
@@ -313,14 +421,16 @@ pub struct Dialog {
     /// to be read.
     pub confirm: String,
     /// Whether Enter gives up rather than pressing `confirm`: confirming is
-    /// a choice made deliberately, with the pointer, and is drawn no louder
-    /// than giving up, which is drawn as the answer Enter gives.
+    /// a choice made deliberately, with the pointer or by walking to it with
+    /// Tab, and is drawn no louder than giving up, which the keys start on.
     pub enter_cancels: bool,
     /// A second answer that is neither confirming nor giving up, drawn between
     /// the two. Empty when the question has only the two answers.
     pub alternative: String,
     pub cancel: String,
     pub danger: bool,
+    /// Whether the answer is kept for what follows ([`Dialog::apply_all_label`]).
+    pub(crate) apply_all: bool,
     pub complaint: Option<String>,
     /// The list of programs a dialog that asks which program to use shows,
     /// with the field above it narrowing the list rather than naming a file.
@@ -455,6 +565,11 @@ impl Dialog {
         self.name_attempt.is_some() || self.waiting
     }
 
+    /// Whether this dialog names a new archive, whose format it offers.
+    pub(crate) fn makes_archive(&self) -> bool {
+        matches!(self.kind, DialogKind::CreateArchive { .. })
+    }
+
     fn is_listing_dialog(&self) -> bool {
         matches!(
             self.kind,
@@ -484,6 +599,7 @@ impl Dialog {
             open_with_query: None,
             settings_choices: Vec::new(),
             settings_focused: None,
+            key_focus: None,
             create_directory: None,
             kind,
             localized: [
@@ -514,6 +630,7 @@ impl Dialog {
             alternative: String::new(),
             cancel: ui::text("Cancel").to_owned(),
             danger: false,
+            apply_all: false,
             complaint: None,
             chooser: None,
             permission_focus: permissions_dialog::FIRST_PERMISSION,
@@ -574,6 +691,7 @@ impl Dialog {
     fn confirming_deliberately(self, label: impl Into<ui::Presented>) -> Self {
         let mut dialog = self.confirming(label);
         dialog.enter_cancels = true;
+        dialog.key_focus = Some(DialogStop::Cancel);
         dialog
     }
 
@@ -652,6 +770,13 @@ impl Dialog {
                 .map(|choice| choice.label.as_str())
                 .collect();
         }
+        if let Some(question) = self.conflict() {
+            let mut buttons = vec![self.cancel.as_str()];
+            for choice in question.choices() {
+                buttons.push(choice_label(choice));
+            }
+            return buttons;
+        }
         [
             self.cancel.as_str(),
             self.alternative.as_str(),
@@ -674,6 +799,70 @@ impl Dialog {
         })
     }
 
+    fn stop_index(&self, stop: DialogStop) -> Option<usize> {
+        match stop {
+            DialogStop::Cancel => (!self.cancel.is_empty()).then_some(0),
+            DialogStop::Alternative => self.alternative_index(),
+            DialogStop::Confirm => self.confirm_index(),
+            DialogStop::Choice(choice) => self
+                .conflict()?
+                .choices()
+                .iter()
+                .position(|other| *other == choice)
+                .map(|at| at + usize::from(!self.cancel.is_empty())),
+            DialogStop::Checkbox | DialogStop::ArchiveFormat => None,
+        }
+    }
+
+    /// What the keys stand on, while it is still there to be pressed.
+    pub(crate) fn key_stop(&self) -> Option<DialogStop> {
+        self.key_focus
+            .filter(|stop| self.key_stops().contains(stop))
+    }
+
+    /// The answer drawn as having the keys.
+    pub(crate) fn focused_answer(&self) -> Option<usize> {
+        self.settings_focused
+            .or_else(|| self.stop_index(self.key_stop()?))
+    }
+
+    /// Every control but the field that can be pressed now, as they follow
+    /// one another down the dialog.
+    fn key_stops(&self) -> Vec<DialogStop> {
+        let answers = layout::dialog_answers(self);
+        let remembers = self
+            .chooser
+            .as_ref()
+            .is_some_and(ProgramChooser::can_remember)
+            || self.apply_all_label().is_some();
+        let choices = self
+            .conflict()
+            .map(Question::choices)
+            .unwrap_or_default()
+            .into_iter()
+            .map(DialogStop::Choice);
+        let formats = self.makes_archive() && !self.busy();
+        formats
+            .then_some(DialogStop::ArchiveFormat)
+            .into_iter()
+            .chain(remembers.then_some(DialogStop::Checkbox))
+            .chain(
+                [
+                    DialogStop::Cancel,
+                    DialogStop::Alternative,
+                    DialogStop::Confirm,
+                ]
+                .into_iter()
+                .chain(choices)
+                .filter(|stop| {
+                    self.stop_index(*stop)
+                        .and_then(|index| answers.get(index))
+                        .is_some_and(|answer| answer.enabled)
+                }),
+            )
+            .collect()
+    }
+
     pub fn alternative_index(&self) -> Option<usize> {
         if !self.settings_choices.is_empty() {
             return self
@@ -693,6 +882,7 @@ pub enum FileOperationKind {
     ArchiveExtraction,
     Import,
     CrossVolumeMove,
+    PermanentDeletion,
     Other,
 }
 
@@ -862,6 +1052,7 @@ pub enum Request {
     Search(crate::file_search_worker::Command),
     /// Only the central App admission can construct this finite mutation.
     FileOperation(FileOperation),
+    InspectProperties(crate::file_properties::Inspect),
     InspectFilePermissions {
         inspection: u64,
         path: PathBuf,
@@ -914,6 +1105,13 @@ pub enum Request {
         request: u64,
         path: PathBuf,
     },
+    /// The first free form of a suggested name, numbered in front of one of its bytes.
+    FindFreeName {
+        request: u64,
+        folder: PathBuf,
+        name: String,
+        numbered_before: usize,
+    },
     CancelMainListing,
     Listing(crate::listing_worker::Commands),
     ListDirectory {
@@ -954,6 +1152,8 @@ pub enum Request {
         home: PathBuf,
         generation: u64,
     },
+    /// Read, change or look for the folders pinned to the sidebar.
+    Pinned(crate::pinned::Ask),
     Copy {
         from: PathBuf,
         into: PathBuf,
@@ -1129,9 +1329,9 @@ pub enum ContextMenuAction {
     OpenWith,
     SetBackground,
     Rename,
-    /// Show the one chosen item's access, and change its read, write and
-    /// execute boxes where it is the person's own file or folder.
-    Permissions,
+    /// Show what the chosen items are, and change the read, write and execute
+    /// boxes of a single one where it is the person's own file or folder.
+    Properties,
     Trash,
     PermanentDelete,
     Restore,
@@ -1150,124 +1350,25 @@ pub enum ContextMenuAction {
     OpenInNewTab,
     OpenContaining,
     ComparePictures,
-}
-
-macro_rules! entry_menu {
-    ($( $(#[$meta:meta])* $name:ident ($len:literal) => [$($head:ident),* $(,)?]; )*) => {
-        $(
-            $(#[$meta])*
-            pub const $name: [Self; $len] = [
-                $(Self::$head,)*
-                Self::Rename,
-                Self::CopyPath,
-                Self::Permissions,
-                Self::Trash,
-                Self::PermanentDelete,
-            ];
-        )*
-    };
+    /// Directories before files, or among them by the same order.
+    DirectoriesFirst,
+    /// The clipboard and archive rows, which run the same commands as their
+    /// keys ([`commands::id`]) and have no number of their own there.
+    Cut,
+    Copy,
+    Paste,
+    Archive,
+    /// Keep the chosen folder in the sidebar, let go of it, and keep the open
+    /// folder there.
+    Pin,
+    Unpin,
+    PinHere,
+    /// One place up or down among the pinned folders.
+    MovePinUp,
+    MovePinDown,
 }
 
 impl ContextMenuAction {
-    pub const REMOTE_ENTRY: [Self; 2] = [Self::Open, Self::Import];
-    entry_menu! {
-        SEARCH_ENTRY(8) => [Open, OpenContaining, OpenWith];
-        SEARCH_FOLDER_ENTRY(9) => [Open, OpenContaining, OpenInNewTab, OpenWith];
-        SEARCH_DISK_IMAGE_ENTRY(9) => [Open, OpenContaining, OpenWith, MountImage];
-        SEARCH_IMAGE_ENTRY(9) => [Open, OpenContaining, OpenWith, SetBackground];
-        PICTURE_PAIR(8) => [Open, OpenWith, ComparePictures];
-        SEARCH_PICTURE_PAIR(9) => [Open, OpenContaining, OpenWith, ComparePictures];
-        BACKGROUND_PAIR(9) => [Open, OpenWith, ComparePictures, SetBackground];
-        SEARCH_BACKGROUND_PAIR(10) => [Open, OpenContaining, OpenWith, ComparePictures, SetBackground];
-        ENTRY(7) => [Open, OpenWith];
-        FOLDER_ENTRY(8) => [Open, OpenInNewTab, OpenWith];
-        DISK_IMAGE_ENTRY(8) => [Open, OpenWith, MountImage];
-        IMAGE_ENTRY(8) => [Open, OpenWith, SetBackground];
-    }
-    pub const SEARCH_SELECTION: [Self; 6] = [
-        Self::Open,
-        Self::OpenContaining,
-        Self::Permissions,
-        Self::Trash,
-        Self::PermanentDelete,
-        Self::Undo,
-    ];
-    pub const SEARCH_SELECTION_DISK_IMAGE: [Self; 7] = [
-        Self::Open,
-        Self::OpenContaining,
-        Self::MountImage,
-        Self::Permissions,
-        Self::Trash,
-        Self::PermanentDelete,
-        Self::Undo,
-    ];
-    pub const DIRECTORY: [Self; 3] = [Self::NewFolder, Self::NewFile, Self::OpenTerminal];
-    pub const DIRECTORY_TRASH: [Self; 2] = [Self::EmptyTrash, Self::Undo];
-    /// The rows of the menu about one entry in the Trash, which is not opened
-    /// or renamed where it lies: it is put back first.
-    pub const ENTRY_TRASH: [Self; 3] = [Self::Restore, Self::RestoreTo, Self::PermanentDelete];
-    /// The rows of the toolbar's **Actions** menu, which is about whatever is
-    /// chosen rather than about where the pointer is.
-    pub const SELECTION: [Self; 7] = [
-        Self::NewFolder,
-        Self::NewFile,
-        Self::Permissions,
-        Self::Trash,
-        Self::PermanentDelete,
-        Self::Undo,
-        Self::OpenTerminal,
-    ];
-    pub const SELECTION_PAIR: [Self; 8] = [
-        Self::ComparePictures,
-        Self::NewFolder,
-        Self::NewFile,
-        Self::Permissions,
-        Self::Trash,
-        Self::PermanentDelete,
-        Self::Undo,
-        Self::OpenTerminal,
-    ];
-    pub const SEARCH_SELECTION_PAIR: [Self; 7] = [
-        Self::ComparePictures,
-        Self::Open,
-        Self::OpenContaining,
-        Self::Permissions,
-        Self::Trash,
-        Self::PermanentDelete,
-        Self::Undo,
-    ];
-    /// The rows of that menu when the one thing chosen is a disk image, which
-    /// can be opened read-only as a device beside the machine's own. The
-    /// **Actions** button is where a keyboard reaches it.
-    pub const SELECTION_DISK_IMAGE: [Self; 8] = [
-        Self::MountImage,
-        Self::NewFolder,
-        Self::NewFile,
-        Self::Permissions,
-        Self::Trash,
-        Self::PermanentDelete,
-        Self::Undo,
-        Self::OpenTerminal,
-    ];
-    pub const SELECTION_TRASH: [Self; 5] = [
-        Self::Restore,
-        Self::RestoreTo,
-        Self::PermanentDelete,
-        Self::EmptyTrash,
-        Self::Undo,
-    ];
-
-    pub fn rows_for(about: MenuAbout, in_trash: bool) -> &'static [Self] {
-        match (about, in_trash) {
-            (MenuAbout::Directory, false) => &Self::DIRECTORY,
-            (MenuAbout::Directory, true) => &Self::DIRECTORY_TRASH,
-            (MenuAbout::Entry(_), false) => &Self::ENTRY,
-            (MenuAbout::Entry(_), true) => &Self::ENTRY_TRASH,
-            (MenuAbout::Selection, false) => &Self::SELECTION,
-            (MenuAbout::Selection, true) => &Self::SELECTION_TRASH,
-        }
-    }
-
     pub fn label(self) -> &'static str {
         match self {
             Self::NewFolder => ui::text("New Directory"),
@@ -1279,7 +1380,7 @@ impl ContextMenuAction {
             Self::OpenWith => ui::text("Open with…"),
             Self::SetBackground => ui::text("Set as desktop background"),
             Self::Rename => ui::text("Rename"),
-            Self::Permissions => ui::text("Permissions…"),
+            Self::Properties => ui::text("properties.command"),
             Self::Trash => ui::text("Move to Trash (Delete)"),
             Self::PermanentDelete => ui::text("Delete Permanently…"),
             Self::Restore => ui::text("Restore to Original Location"),
@@ -1290,22 +1391,44 @@ impl ContextMenuAction {
             Self::CopyPath => ui::text("Copy path"),
             Self::OpenInNewTab => ui::text("tabs.open_folder"),
             Self::OpenContaining => ui::text("Open containing folder"),
+            Self::DirectoriesFirst => ui::text("menu.directories_first"),
+            Self::Cut => ui::text("menu.cut"),
+            Self::Copy => ui::text("menu.copy"),
+            Self::Paste => ui::text("menu.paste"),
+            Self::Archive => ui::text("Archive"),
+            Self::Pin => ui::text("pinned.pin"),
+            Self::Unpin => ui::text("pinned.unpin"),
+            Self::PinHere => ui::text("pinned.pin_here"),
+            Self::MovePinUp => ui::text("pinned.up"),
+            Self::MovePinDown => ui::text("pinned.down"),
         }
     }
 
-    /// Whether a separator rule appears above this row to separate creation, terminal launch,
-    /// opening, editing, permissions, and destructive/undo actions.
-    pub const fn begins_group(self) -> bool {
-        matches!(
-            self,
-            Self::OpenTerminal
-                | Self::Rename
-                | Self::Permissions
-                | Self::PermanentDelete
-                | Self::EmptyTrash
-                | Self::Undo
-                | Self::MountImage
-        )
+    /// Which rows stand together: a rule parts two rows of different groups,
+    /// so opening, creating, the clipboard, naming, access, erasing, undoing
+    /// and what is about the folder itself are told apart at a glance.
+    const fn group(self) -> u8 {
+        match self {
+            Self::MountImage => 0,
+            Self::Open
+            | Self::OpenContaining
+            | Self::OpenInNewTab
+            | Self::OpenWith
+            | Self::ComparePictures
+            | Self::SetBackground
+            | Self::Import => 1,
+            Self::NewFolder | Self::NewFile => 2,
+            Self::Cut | Self::Copy | Self::Paste => 3,
+            Self::Rename | Self::CopyPath | Self::Archive | Self::Pin => 4,
+            Self::Trash => 5,
+            Self::Restore | Self::RestoreTo => 6,
+            Self::PermanentDelete => 7,
+            Self::EmptyTrash => 8,
+            Self::Undo => 9,
+            Self::OpenTerminal | Self::PinHere | Self::DirectoriesFirst => 10,
+            Self::MovePinUp | Self::MovePinDown | Self::Unpin => 11,
+            Self::Properties => 12,
+        }
     }
 }
 
@@ -1318,6 +1441,9 @@ pub enum MenuAbout {
     /// is nowhere near the entries it acts on, so this menu leaves the choice
     /// exactly as it found it.
     Selection,
+    /// One row of the sidebar, held whole in [`App::sidebar_menu`] because
+    /// the rows there can change under an open menu.
+    Sidebar,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1337,7 +1463,7 @@ struct MenuSubject {
     chosen: Chosen,
     /// The choice was still on its way to the listing model.
     choosing: bool,
-    rows: &'static [ContextMenuAction],
+    rows: Vec<ContextMenuAction>,
 }
 
 /// Which entries are chosen. New rows add nothing to a choice, they only take
@@ -1373,9 +1499,14 @@ pub struct App {
     /// (extract/unlock/import) only runs if the window is still there.
     work_began_in: Option<(PathBuf, bool)>,
     foreground_work: Option<(u64, WorkState)>,
+    /// What the status line said before the running operation asked something.
+    busy_before_question: Option<conflict_flow::Interrupted>,
+    /// The operation the person stopped by giving up its question, which needs no further dialog.
+    stopped_at_question: Option<u64>,
     drop_work: Option<DropWork>,
     holder_recovery: HolderRecovery,
     file_permissions: Option<PermissionView>,
+    properties: Option<PropertiesView>,
     file_operation_kind: Option<FileOperationKind>,
     file_cancellation: Option<(u64, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
     file_close_waiting: Option<u64>,
@@ -1397,12 +1528,24 @@ pub struct App {
     /// A file whose first part is being read to show it, with what to say
     /// above it.
     pending_preview: Option<(u64, Entry, Option<String>)>,
-    pending_look: Option<Stamp>,
+    /// The file the larger look is about, shown or still being read.
+    look: Option<look_flow::Looking>,
+    /// A step to another file waiting for the rows on the way there.
+    look_step: Option<look_flow::Step>,
+    /// What confirming a look does here: a file explorer opens the file, a
+    /// file question answers with it.
+    pub look_confirm: look_flow::Confirm,
+    look_choice: Option<PathBuf>,
     /// The window's tabs; the shown one is the window's own state.
     pub(crate) tabs: tabs_flow::Tabs,
+    /// The tab being dragged along the strip to another place.
+    pub(crate) tab_reorder: seeddesk_app_widgets::reorder::Reorder,
+    tab_restore: Option<tabs_flow::TabRestore>,
     /// A new item's place being looked at before it is made: the question,
     /// the dialog that asked it and the place.
     checking_destination: Option<(u64, u64, PathBuf)>,
+    /// The name a dialog suggests, while a worker looks for one nothing has.
+    suggested_name: Option<archive_flow::Suggested>,
     #[cfg(test)]
     fixture_checks_inline: bool,
     /// The link somebody opened, being looked at before it is opened, and
@@ -1459,12 +1602,16 @@ pub struct App {
     /// not be found. It is laid out and taken away with the places, so
     /// that it cannot move a row out from under a press either.
     places_line: bool,
+    pinned: pinned_flow::Pinned,
     pub folder_tree: crate::tree::Tree<(usize, PathBuf)>,
     folder_press: Option<(usize, PathBuf)>,
     pending_folder_branches: Vec<(u64, (usize, PathBuf))>,
     pub(crate) folder_keys: bool,
     pub directory: PathBuf,
     pub trash_items: Vec<crate::trash::Item>,
+    trash_places: trash_rows::Places,
+    /// The order chosen in Trash, where that is by what only Trash has.
+    trash_sort: Option<Sort>,
     trash_failure_sources: Vec<ui::Presented>,
     pub undo_available: bool,
     trash_loading: bool,
@@ -1491,6 +1638,16 @@ pub struct App {
     pub sort: Sort,
     pub view: View,
     pub show_hidden: bool,
+    /// Whether directories stand before files whatever the list is ordered
+    /// by.
+    pub directories_first: bool,
+    /// The last order that is not a search's own: what the list goes back to
+    /// when a search ordered by folder ends, and what is remembered.
+    pub(crate) folder_sort: Sort,
+    /// How wide the person made the list's columns.
+    pub(crate) column_widths: column_flow::ColumnWidths,
+    /// Where how this window shows files is written down, when it is.
+    preferences: Option<crate::preferences::Memory>,
     /// Which files this browser is willing to offer at all. A file explorer
     /// offers everything; a panel looking for footage offers footage.
     kinds: files::Filter,
@@ -1531,11 +1688,13 @@ pub struct App {
     git_question: Option<Request>,
     folders: HashMap<PathBuf, Measured>,
     measuring: HashSet<PathBuf>,
-    /// The pictures and quoted text that have been made, oldest first, so the
-    /// oldest is what a full cache drops.
-    previews: HashMap<Stamp, Preview>,
-    made: VecDeque<Stamp>,
-    making: HashSet<Stamp>,
+    /// The made pictures as the last frames drew them.
+    pub(crate) thumbnails: preview::cache::Thumbnails,
+    /// The pictures and quoted text that have been made.
+    previews: preview::cache::Cache,
+    /// The files whose previews are asked for and not made yet, and whether
+    /// each was asked for a tile ([`preview::Job::whole`]).
+    making: HashMap<Stamp, bool>,
     /// Which reading of the window the background threads are working for.
     /// Walking somewhere else moves it on, which is what abandons the work
     /// that was started for a directory nobody is looking at any more.
@@ -1552,6 +1711,16 @@ pub struct App {
         seeddesk_ui::moved_controls::MovedControls<Target, Rect, u8>,
     )>,
     pub context_menu: Option<ContextMenu>,
+    /// How far a menu taller than the window is scrolled.
+    pub(crate) menu_view: crate::menu::Viewport,
+    /// What a [`MenuAbout::Sidebar`] menu acts on.
+    sidebar_menu: Option<menu_flow::SidebarSubject>,
+    /// Trash is to be emptied, after asking, once its list has arrived: the
+    /// input revision that asked, so anything done since withdraws it.
+    empty_trash_when_listed: Option<u64>,
+    /// What a chosen menu row puts on or wants from the window's clipboard,
+    /// until the window takes it ([`App::take_menu_clipboard`]).
+    menu_clipboard: Option<menu_flow::MenuClipboard>,
     /// What this window last copied or cut. Where the owning window supplies
     /// the clipboard, this is only what it last put there, kept so that cut
     /// rows can be drawn as cut; pasting always reads the clipboard itself.
@@ -1575,6 +1744,9 @@ pub struct App {
     /// turn the gesture into a different kind of click.
     press_modifiers: TextFieldModifiers,
     pressed_empty_list: bool,
+    /// The box being drawn over the list, from the press on its empty part.
+    pub(crate) marquee: Option<marquee::Marquee>,
+    marquee_allowed: bool,
     /// A drag the pointer has begun and the window's Wayland half has not yet
     /// taken up. It is taken with [`App::take_drag`] in the same turn of the
     /// loop, because starting a drag needs the press's own serial.
@@ -1583,6 +1755,7 @@ pub struct App {
     busy_message: Option<crate::regional::OwnedMessage>,
     busy_detail: Option<String>,
     busy_parts: Vec<ui::MessagePart>,
+    transfer_shown: transfer_flow::TransferShown,
     /// Whole-percentage progress when measurable; None means unmeasured (shows spinner instead of
     /// guessing a progress bar).
     pub busy_progress: Option<u8>,
@@ -1592,7 +1765,10 @@ pub struct App {
     /// A file is being handed to whatever opens it, until the worker says how
     /// that went (`Request::Open`).
     handing_to_handler: bool,
-    pub spinner: u32,
+    spinner: f64,
+    /// The window this browser stands in paints its command buttons over the
+    /// toolbar itself, so they are not painted under them as well.
+    pub host_paints_commands: bool,
     drop_target: Option<DropTarget>,
     /// Captured (DropTarget, DropAction) at drop time; must survive drag_left while awaiting async
     /// path transfer and stay isolated from any newer hovering drag.
@@ -1617,6 +1793,7 @@ enum WheelTarget {
     Network,
     Chooser,
     Dialog,
+    Menu,
     Sidebar,
     List,
     Tabs,
@@ -1685,6 +1862,7 @@ impl App {
                 .expect("validated Explorer work message"),
             );
         }
+        self.word_transfer(self.control_now());
         for (place, role) in self.places.iter_mut().zip(&self.place_roles) {
             if let Some(key) = places::generated_name(*role) {
                 place.name = ui::text(key).into();
@@ -1755,6 +1933,7 @@ impl App {
                     Request::InspectNavigation { .. }
                         | Request::ReadPreview { .. }
                         | Request::InspectDestination { .. }
+                        | Request::FindFreeName { .. }
                 )
             });
         self.requests = rest;
@@ -1792,11 +1971,14 @@ impl App {
             pending_listing_request: None,
             pending_work: None,
             waiting_questions: std::collections::VecDeque::new(),
+            busy_before_question: None,
+            stopped_at_question: None,
             work_began_in: None,
             foreground_work: None,
             drop_work: None,
             holder_recovery: HolderRecovery::default(),
             file_permissions: None,
+            properties: None,
             file_operation_kind: None,
             file_cancellation: None,
             file_close_waiting: None,
@@ -1812,9 +1994,15 @@ impl App {
             pending_navigation: None,
             navigation_selection: None,
             pending_preview: None,
-            pending_look: None,
+            look: None,
+            look_step: None,
+            look_confirm: look_flow::Confirm::default(),
+            look_choice: None,
             tabs: tabs_flow::Tabs::default(),
+            tab_reorder: seeddesk_app_widgets::reorder::Reorder::default(),
+            tab_restore: None,
             checking_destination: None,
+            suggested_name: None,
             #[cfg(test)]
             fixture_checks_inline: false,
             resolved_choice: None,
@@ -1843,6 +2031,7 @@ impl App {
             text,
             zone: TimeZone::local(),
             folder_tree: crate::tree::Tree::new(Vec::new()).expect("No places yet"),
+            pinned: pinned_flow::Pinned::default(),
             folder_press: None,
             pending_folder_branches: Vec::new(),
             folder_keys: false,
@@ -1854,6 +2043,8 @@ impl App {
             home,
             directory: start.clone(),
             trash_items: Vec::new(),
+            trash_places: trash_rows::Places::new(),
+            trash_sort: None,
             trash_failure_sources: Vec::new(),
             undo_available: false,
             trash_loading: false,
@@ -1870,6 +2061,10 @@ impl App {
             sort: Sort::default(),
             view: View::default(),
             show_hidden: false,
+            directories_first: true,
+            folder_sort: Sort::default(),
+            column_widths: column_flow::ColumnWidths::default(),
+            preferences: None,
             kinds: files::Filter::everything(),
             filter: Field::default(),
             path: Field::new(start.to_string_lossy().into_owned()),
@@ -1896,9 +2091,9 @@ impl App {
             git_question: None,
             folders: HashMap::new(),
             measuring: HashSet::new(),
-            previews: HashMap::new(),
-            made: VecDeque::new(),
-            making: HashSet::new(),
+            thumbnails: preview::cache::Thumbnails::default(),
+            previews: preview::cache::Cache::default(),
+            making: HashMap::new(),
             generation: Arc::new(AtomicU64::new(1)),
             size_jobs: Vec::new(),
             preview_jobs: Vec::new(),
@@ -1909,6 +2104,10 @@ impl App {
             #[cfg(test)]
             control_time: None,
             context_menu: None,
+            menu_view: crate::menu::Viewport::new(),
+            sidebar_menu: None,
+            empty_trash_when_listed: None,
+            menu_clipboard: None,
             clip: None,
             text_clip: String::new(),
             copied_paths: None,
@@ -1920,17 +2119,21 @@ impl App {
             press_at: None,
             press_modifiers: TextFieldModifiers::default(),
             pressed_empty_list: false,
+            marquee: None,
+            marquee_allowed: true,
             drag: None,
             busy: None,
             busy_message: None,
             busy_detail: None,
             busy_parts: Vec::new(),
+            transfer_shown: transfer_flow::TransferShown::default(),
             busy_progress: None,
             transfer_active: false,
             transfer_cancel_requested: false,
             busy_device: None,
             handing_to_handler: false,
-            spinner: 0,
+            spinner: 0.0,
+            host_paints_commands: false,
             drop_target: None,
             dropping: None,
             drop_action: DropAction::default(),
@@ -2101,12 +2304,23 @@ impl App {
 
     /// Switches view mode while preserving filter, sort order, and selection.
     pub fn set_view(&mut self, view: View) {
+        self.marquee = None;
         if self.view == view {
             return;
         }
         self.view = view;
+        self.remember_preference(move |kept| kept.set_view(view));
         self.say_quiet_key(ui::view_description_key(view));
         self.scroll_to_selection();
+    }
+
+    /// Choose `file` once the folder it lies in, which is being read, is
+    /// listed. A file whose name hides it is shown along with its kind.
+    pub fn choose_when_listed(&mut self, file: &Path) {
+        self.show_hidden |= file
+            .file_name()
+            .is_some_and(|name| name.as_encoded_bytes().starts_with(b"."));
+        self.listing_selection = Some(file.to_path_buf());
     }
 
     pub const HIDDEN_ACTION: WidgetSource = widget_source!(Action);
@@ -2117,6 +2331,8 @@ impl App {
         self.note_file_manager_input();
         let keep = self.remember_selection();
         self.show_hidden = !self.show_hidden;
+        let shown = self.show_hidden;
+        self.remember_preference(move |kept| kept.show_hidden = shown);
         if self.searching() {
             self.on_search_changed(true);
         } else {
@@ -2127,6 +2343,43 @@ impl App {
         } else {
             "Hiding hidden files."
         });
+    }
+
+    /// Puts directories before files, or among them by the same order.
+    pub fn toggle_directories_first(&mut self) {
+        self.note_file_manager_input();
+        let keep = self.remember_selection();
+        self.directories_first = !self.directories_first;
+        let first = self.directories_first;
+        self.remember_preference(move |kept| kept.directories_first = first);
+        self.rebuild(keep);
+        self.say_quiet_key(if first {
+            "menu.directories_first.on"
+        } else {
+            "menu.directories_first.off"
+        });
+    }
+
+    /// Show files as the person last chose to, and write down what they
+    /// choose from now on. Taking up what was kept writes nothing.
+    pub fn remember_preferences_in(&mut self, memory: &crate::preferences::Memory) {
+        let kept = memory.recall();
+        self.view = kept.view();
+        self.sort = kept.sort();
+        self.folder_sort = self.sort;
+        self.show_hidden = kept.show_hidden;
+        self.directories_first = kept.directories_first;
+        self.column_widths = column_flow::ColumnWidths::kept(&kept);
+        self.preferences = Some(memory.clone());
+    }
+
+    fn remember_preference(
+        &self,
+        change: impl FnOnce(&mut crate::preferences::Preferences) + Send + 'static,
+    ) {
+        if let Some(memory) = &self.preferences {
+            memory.change_later(change);
+        }
     }
 
     pub fn crumb_width(&self, name: &str) -> i32 {
@@ -2144,12 +2397,21 @@ impl App {
         crate::theme::button_width(&self.text, label)
     }
 
-    /// Sized to the widest possible formatted size (u64::MAX) rather than current entries so column
-    /// width stays fixed across directory changes.
+    /// Sized to the widest size there can be, a folder's mark before it, rather than to current
+    /// entries, so the column's width stays fixed across directory changes.
     pub fn size_column_width(&self) -> i32 {
-        self.text
-            .measure(&files::format_size(u64::MAX), crate::theme::text_size())
-            + crate::theme::role_padding() * 2
+        let widest = |texts: &[String]| {
+            texts
+                .iter()
+                .map(|text| self.text.measure(text, crate::theme::text_size()))
+                .max()
+                .unwrap_or(0)
+        };
+        let sizes = WIDEST_SIZES.map(files::format_size);
+        let marked = [AT_LEAST, APPROXIMATELY]
+            .map(|mark| sizes.each_ref().map(|size| format!("{mark}{size}")))
+            .concat();
+        widest(&marked) + crate::theme::role_padding() * 2
     }
 
     pub fn modified_column_width(&self) -> i32 {
@@ -2178,7 +2440,7 @@ impl App {
         self.busy_progress = progress;
         self.busy_device = device.map(str::to_owned);
         if device.is_some() {
-            self.spinner = 0;
+            self.spinner = 0.0;
         }
     }
 
@@ -2210,6 +2472,7 @@ impl App {
         self.busy_message = None;
         self.busy_detail = None;
         self.busy_parts.clear();
+        self.transfer_shown = transfer_flow::TransferShown::default();
         self.busy = None;
         self.busy_progress = None;
         self.busy_device = None;
@@ -2285,15 +2548,11 @@ impl App {
         self.clear_busy_fields();
     }
 
-    /// True only for unmeasured waits; work with a progress percentage renders a meter instead of a
-    /// spinner.
+    /// Whether a waiting mark is on screen. Reading a folder, and work with a
+    /// percentage of its own, show none.
+    #[must_use]
     pub fn spinning(&self) -> bool {
-        (self.busy.is_some() && self.busy_progress.is_none())
-            || self.busy_device.is_some()
-            || self.trash_loading
-            || self.directory_loading
-            || self.listing_working()
-            || self.search_running()
+        !crate::paint::spinners(self).is_empty()
     }
 
     /// True while reading/drawing/searching or launching a file handler, so footage recordings wait
@@ -2321,10 +2580,15 @@ impl App {
     }
 
     fn settle_network_rows(&mut self) -> bool {
+        let places = layout::compute(self).sidebar.content;
+        self.settle_network_rows_in(places)
+    }
+
+    fn settle_network_rows_in(&mut self, places: Rect) -> bool {
         let area = if self.network.panel_open() {
             crate::network::panel(self)
         } else {
-            layout::compute(self).sidebar.content
+            places
         };
         let over = self
             .pointer
@@ -2332,10 +2596,16 @@ impl App {
         self.network.pointer(over)
     }
 
+    /// Turn every waiting mark to `phase`, in turns.
+    pub fn turn_spinner(&mut self, phase: f64) {
+        self.spinner = phase.rem_euclid(1.0);
+    }
+
+    #[cfg(test)]
     pub fn advance_spinner(&mut self) {
         let now = self.control_now();
         self.status_controls.expire(now);
-        self.spinner = self.spinner.wrapping_add(1);
+        self.turn_spinner(self.spinner + 1.0 / 40.0);
         if let Some((_, guard)) = &mut self.name_controls {
             guard.expire(now);
         }
@@ -2349,7 +2619,12 @@ impl App {
 
     fn settle_device_rows(&mut self) -> bool {
         let over = self.sidebar_pointed_at();
-        let remote = self.remote.settle(over) | self.settle_places(over);
+        self.settle_sidebar_rows(over)
+    }
+
+    /// `over` is whether the pointer is in the sidebar.
+    fn settle_sidebar_rows(&mut self, over: bool) -> bool {
+        let remote = self.remote.settle(over) | self.settle_places(over) | self.settle_pins(over);
         if let Some(read) = self.stable_devices.pointer(over) {
             return self.apply_device_rows(read) || remote;
         }
@@ -2357,10 +2632,12 @@ impl App {
     }
 
     fn cancel_press(&mut self) -> bool {
+        self.marquee = None;
         let canceled = self.press.cancel();
         self.folder_press = None;
         self.stable_devices.release();
         self.stable_places.release();
+        self.release_pins();
         self.remote.release();
         self.stable_trash.release();
         self.settle_device_rows() | (self.in_trash() && self.settle_file_rows()) | canceled
@@ -2428,6 +2705,13 @@ impl App {
             return false;
         }
         let body = layout::compute(self).list.body;
+        self.settle_file_rows_in(body)
+    }
+
+    fn settle_file_rows_in(&mut self, body: Rect) -> bool {
+        if self.renaming() {
+            return false;
+        }
         let over = self
             .pointer
             .is_some_and(|(x, y)| body.holds(f64::from(x), f64::from(y)));
@@ -2464,7 +2748,7 @@ impl App {
     }
 
     pub fn spinner_phase(&self) -> f64 {
-        f64::from(self.spinner % SPINNER_STEPS) / f64::from(SPINNER_STEPS)
+        self.spinner
     }
 
     /// Guards against starting a second operation while one is active so it cannot act on stale
@@ -2533,6 +2817,9 @@ impl App {
         true
     }
     pub fn take_requests(&mut self) -> Vec<Request> {
+        // However the dialog before it closed, a question the worker waits on is never left out
+        // of sight.
+        self.raise_waiting_question();
         self.requests.extend(
             std::mem::take(&mut self.network.owned_requests)
                 .into_iter()
@@ -2575,6 +2862,20 @@ impl App {
         self.network.received(reply.clone());
         self.open_network_reply(&reply);
         self.poll_network_close();
+    }
+
+    /// A location already connected opens from what this window knows of it;
+    /// the folder itself is still looked at before the window goes there.
+    fn open_network_location(&mut self, index: usize) {
+        self.network.open(index);
+        if self.network.navigation_authorized() {
+            let known = crate::network_locations_protocol::Reply {
+                connections: self.network.connections.clone(),
+                ..Default::default()
+            };
+            self.open_network_reply(&Ok(known));
+            self.network.look_again();
+        }
     }
 
     fn open_network_reply(
@@ -2740,6 +3041,8 @@ impl App {
                 _ => None,
             })
             .chain(self.search_debounce_wait(now))
+            .chain(self.transfer_wait(now))
+            .chain(self.marquee_wait(now))
             .min()
     }
     pub fn expire_status_controls(&mut self, now: std::time::Instant) -> bool {
@@ -2753,7 +3056,12 @@ impl App {
             .as_mut()
             .is_some_and(|(_, guard)| guard.expire(now));
         let search_changed = self.poll_search_debounce(now);
-        changed | name_changed | search_changed | self.expire_remote_recovery(now)
+        let transfer_changed = self.expire_transfer(now);
+        changed
+            | name_changed
+            | search_changed
+            | transfer_changed
+            | self.expire_remote_recovery(now)
     }
 
     /// Keep the existing close question above the suspended network editor.
@@ -2799,8 +3107,8 @@ impl App {
         }
         self.network.suspend();
         let question = crate::document::Question::save_settings(
-            "the network location settings",
-            "the window closes",
+            ui::text("the network location settings"),
+            ui::text("the window closes"),
         );
         let mut dialog = Dialog::new(
             DialogKind::NetworkClose,
@@ -3000,6 +3308,7 @@ impl App {
                 self.intent_revision = revision;
             }
         }
+        self.restore_tab_view();
     }
 
     /// Applies deferred symlink target facts for shown_listing while keeping row order stable under
@@ -3119,7 +3428,9 @@ impl App {
                 .filter(|entry| entry.path.parent() == Some(self.directory.as_path()))
                 .filter(|entry| !read.contains(&entry.path))
                 .map(|entry| Entry {
-                    facts: files::Facts::Unreadable("This entry could not be read again.".into()),
+                    facts: files::Facts::Unreadable(
+                        ui::text("This entry could not be read again.").into(),
+                    ),
                     ..entry.clone()
                 }),
         );
@@ -3130,6 +3441,13 @@ impl App {
     /// shown before loading finishes.
     pub const fn reading_directory(&self) -> bool {
         self.directory_loading || self.trash_loading
+    }
+
+    /// Whether nothing of the open folder has been read yet, so that an empty
+    /// list says it is being read rather than that the folder is empty. Read
+    /// again later, it keeps saying what it said.
+    pub(crate) fn unread(&self) -> bool {
+        self.navigating || !self.in_trash() && self.shown_listing.is_none()
     }
 
     /// True while displaying cached entries before the disk/remote read returns; rows remain
@@ -3199,6 +3517,7 @@ impl App {
         self.making.clear();
         self.size_jobs.clear();
         self.preview_jobs.clear();
+        self.abandon_loading_look();
     }
 
     /// Queues previews and folder-size walks only for currently visible rows so huge directories
@@ -3213,37 +3532,86 @@ impl App {
             }
         }
         let generation = self.generation.load(Ordering::Relaxed);
-        let drawn: Vec<(PathBuf, files::Kind, Stamp)> = layout::table(self)
+        // Taken out while the rows are read, which are this window's as well.
+        let mut previews = std::mem::take(&mut self.previews);
+        let mut making = std::mem::take(&mut self.making);
+        let mut measuring = std::mem::take(&mut self.measuring);
+        let (mut preview_jobs, mut size_jobs) = (Vec::new(), Vec::new());
+        previews.look_again();
+        let rows: &Self = self;
+        let measured = !(rows.searching() || rows.bounded_sizes() || rows.projected_root());
+        let whole = rows.view != View::List;
+        for entry in layout::table(rows)
             .drawn()
-            .filter_map(|index| self.row(index))
-            .map(|entry| (entry.path.clone(), entry.kind, Stamp::of(entry)))
-            .collect();
-        for (path, kind, stamp) in drawn {
-            if kind == files::Kind::Directory {
-                if self.searching() || self.bounded_sizes() {
-                    continue;
-                }
+            .filter_map(|index| rows.row(index))
+        {
+            if entry.kind == files::Kind::Directory {
                 // A walk that was abandoned half way left a number behind and
                 // no answer, so what is asked about again is anything without
                 // a finished measurement.
-                let added_up = self
-                    .folders
-                    .get(&path)
-                    .is_some_and(|measured| measured.done);
-                if !self.projected_root() && !added_up && self.measuring.insert(path.clone()) {
-                    self.size_jobs.push(sizes::Job { path, generation });
+                if measured
+                    && !rows
+                        .folders
+                        .get(&entry.path)
+                        .is_some_and(|measured| measured.done)
+                    && measuring.insert(entry.path.clone())
+                {
+                    size_jobs.push(sizes::Job {
+                        path: entry.path.clone(),
+                        generation,
+                    });
                 }
                 continue;
             }
-            if kind != files::Kind::File {
+            if entry.kind != files::Kind::File {
                 continue;
             }
-            if !self.previews.contains_key(&stamp) && self.making.insert(stamp.clone()) {
-                self.preview_jobs.push(preview::Job {
-                    stamp,
-                    generation,
-                    look: false,
-                });
+            let file = Drawn(entry);
+            if previews.show(&file, whole)
+                || making
+                    .get(&file as &dyn Stamped)
+                    .is_some_and(|asked| *asked || !whole)
+            {
+                continue;
+            }
+            let stamp = Stamp::of(entry);
+            making.insert(stamp.clone(), whole);
+            preview_jobs.push(preview::Job {
+                stamp,
+                generation,
+                look: None,
+                whole,
+            });
+        }
+        self.previews = previews;
+        self.making = making;
+        self.measuring = measuring;
+        self.preview_jobs.append(&mut preview_jobs);
+        self.size_jobs.append(&mut size_jobs);
+    }
+
+    /// Hand the preview threads what has come into view, and take back what
+    /// was scrolled past before they came to it, to be asked for again when
+    /// it is scrolled back to.
+    pub fn admit_visible_previews(&mut self, frontier: &preview::Frontier) {
+        let jobs = std::mem::take(&mut self.preview_jobs);
+        let dropped = if self.making.is_empty() {
+            frontier.show(jobs, |_| false)
+        } else {
+            let shown: HashSet<&Path> = layout::table(self)
+                .drawn()
+                .filter_map(|index| self.row(index))
+                .map(|entry| entry.path.as_path())
+                .collect();
+            frontier.show(jobs, |job| {
+                shown.contains(job.stamp.path.as_path())
+                    && self.making.get(&job.stamp) == Some(&job.whole)
+            })
+        };
+        for job in dropped {
+            // Asked for since as a tile, it is still on its way.
+            if self.making.get(&job.stamp) == Some(&job.whole) {
+                self.making.remove(&job.stamp);
             }
         }
     }
@@ -3252,6 +3620,7 @@ impl App {
         std::mem::take(&mut self.size_jobs)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn take_preview_jobs(&mut self) -> Vec<preview::Job> {
         std::mem::take(&mut self.preview_jobs)
     }
@@ -3316,15 +3685,16 @@ impl App {
     }
 
     pub fn preview_of(&self, entry: &Entry) -> Option<&Preview> {
-        self.previews.get(&Stamp::of(entry))
+        self.previews.get(&Drawn(entry))
     }
 
     pub fn awaiting_preview(&self, entry: &Entry) -> bool {
-        self.making.contains(&Stamp::of(entry))
+        self.making.contains_key(&Drawn(entry) as &dyn Stamped)
     }
 
     /// Caches preview under its original file-revision Stamp and drops replies for directories
-    /// already left.
+    /// already left. Whether the window looks any different for it: a row's small mark shows
+    /// pictures only, and what was scrolled past shows nothing.
     pub fn previewed(&mut self, made: preview::Made) -> bool {
         if made.look {
             return self.looked(made);
@@ -3332,25 +3702,28 @@ impl App {
         if made.generation != self.generation.load(Ordering::Relaxed) {
             return false;
         }
-        if !self.making.remove(&made.stamp) {
+        let settled = made.settled();
+        // A mark's answer that says nothing to the tile asked for since
+        // leaves that question standing.
+        if !self
+            .making
+            .get(&made.stamp)
+            .is_some_and(|whole| settled || !whole)
+        {
             return false;
         }
-        if self
-            .previews
-            .insert(made.stamp.clone(), made.preview)
-            .is_none()
-        {
-            self.made.push_back(made.stamp.clone());
-        }
-        while self.made.len() > KEPT_PREVIEWS {
-            if let Some(oldest) = self.made.pop_front() {
-                self.previews.remove(&oldest);
-            }
-        }
-        self.rows().any(|entry| entry.path == made.stamp.path)
+        self.making.remove(&made.stamp);
+        let seen = self.view != View::List || matches!(made.preview, Preview::Picture(_));
+        let shown = seen
+            && layout::table(self)
+                .drawn()
+                .filter_map(|index| self.row(index))
+                .any(|entry| entry.path == made.stamp.path);
+        self.previews.insert(made.stamp, made.preview, settled);
+        shown
     }
 
-    fn ask(&mut self, request: Request) {
+    pub(crate) fn ask(&mut self, request: Request) {
         drop(self.ask_retaining(request));
     }
 
@@ -3423,6 +3796,11 @@ impl App {
                 | Request::CrossVolumeMove { .. }
                 | Request::CreateArchive { .. }
                 | Request::ExtractArchive { .. }
+                | Request::PermanentDelete { .. }
+                | Request::PurgeTrash { .. }
+                | Request::Delete { .. }
+                | Request::DeleteMany { .. }
+                | Request::Restore { .. }
         ) {
             self.transfer_active = true;
             self.transfer_cancel_requested = false;
@@ -3442,6 +3820,9 @@ impl App {
                 Request::ExtractArchive { .. } => FileOperationKind::ArchiveExtraction,
                 Request::Pull { .. } => FileOperationKind::Import,
                 Request::CrossVolumeMove { .. } => FileOperationKind::CrossVolumeMove,
+                Request::PermanentDelete { .. } | Request::PurgeTrash { .. } => {
+                    FileOperationKind::PermanentDeletion
+                }
                 _ => FileOperationKind::Other,
             });
             self.note_search_mutation(&request);
@@ -3582,9 +3963,25 @@ impl App {
 
     #[must_use]
     pub fn cursor(&self) -> seeddesk_app_ui::CursorShape {
-        self.sidebar_split.cursor().unwrap_or_else(|| {
-            seeddesk_app_ui::CursorShape::for_button(self.hovered_button_state())
-        })
+        self.divider_cursor()
+            .or_else(|| {
+                self.over_column_divider()
+                    .then_some(seeddesk_app_ui::CursorShape::ColumnResize)
+            })
+            .unwrap_or_else(|| {
+                seeddesk_app_ui::CursorShape::for_button(self.hovered_button_state())
+            })
+    }
+
+    /// The cursor of a divider that is held, or of the sidebar's under the
+    /// pointer: it stays wherever the pointer takes it, in a file question's
+    /// window too.
+    #[must_use]
+    pub fn divider_cursor(&self) -> Option<seeddesk_app_ui::CursorShape> {
+        self.column_widths
+            .held()
+            .then_some(seeddesk_app_ui::CursorShape::ColumnResize)
+            .or_else(|| self.sidebar_split.cursor())
     }
 
     fn divider_motion(&mut self, x: f64, y: f64) -> split_pane::Pointed {
@@ -3694,6 +4091,7 @@ impl App {
             .enumerate()
             .map(|(i, item)| (item.entry.path.clone(), i))
             .collect();
+        self.empty_listed_trash();
     }
 
     fn trash_failure_detail(&self) -> String {
@@ -3719,8 +4117,10 @@ impl App {
         self.trash_unavailable.clear();
         let keep = self.remember_selection();
         self.trash_items = listing.items;
+        self.index_trash_rows();
         self.entries = self.trash_items.iter().map(|i| i.entry.clone()).collect();
         self.rebuild_after_refresh(keep);
+        self.restore_tab_view();
     }
 
     fn live_trash_items(&self) -> &[crate::trash::Item] {
@@ -3877,7 +4277,6 @@ impl App {
         self.reread_listing_model();
         self.folders.clear();
         self.previews.clear();
-        self.made.clear();
         self.remembered.clear();
         self.clear_remembered_models();
         self.remembered_order.clear();
@@ -3950,7 +4349,16 @@ impl App {
         if !self.searching() || self.search_sorted() {
             let entries = &self.entries;
             let order = self.sort;
-            shown.sort_by(|left, right| files::compare(&entries[*left], &entries[*right], order));
+            let first = self.directories_first;
+            shown.sort_by(|left, right| {
+                let (left, right) = (&entries[*left], &entries[*right]);
+                match self.trash_order(left, right) {
+                    Some(compared) => files::compare_by(left, right, order, first, || compared),
+                    None => {
+                        files::compare_rooms(left, left.room(), right, right.room(), order, first)
+                    }
+                }
+            });
         }
         self.shown = shown;
         let locate = |path: &Path| {
@@ -4142,7 +4550,43 @@ impl App {
         self.enter(&home);
     }
 
+    /// The absolute, plain path `typed` names from the open folder: relative
+    /// names start there, and `.` and `..` are taken by their words. Trash is
+    /// no folder to start from, so there they start at home.
+    fn resolve_path(&self, typed: &Path) -> PathBuf {
+        use std::path::Component;
+        if typed == Path::new(crate::trash::VIEW) {
+            return typed.to_path_buf();
+        }
+        if let Some(address) = crate::remote_places::resolve_address(typed) {
+            return address;
+        }
+        let base = if self.in_trash() {
+            &self.home
+        } else {
+            &self.directory
+        };
+        let joined = base.join(typed);
+        if let Some(address) = crate::remote_places::resolve_address(&joined) {
+            return address;
+        }
+        let mut resolved = PathBuf::new();
+        for part in joined.components() {
+            match part {
+                Component::CurDir => {}
+                // The root has no parent and stays.
+                Component::ParentDir => {
+                    resolved.pop();
+                }
+                part => resolved.push(part),
+            }
+        }
+        resolved
+    }
+
     pub fn go(&mut self, path: &Path) {
+        let resolved = self.resolve_path(path);
+        let path = resolved.as_path();
         self.note_file_manager_input();
         self.network.cancel_connection();
         self.select_folder(path);
@@ -4193,13 +4637,21 @@ impl App {
         }
         self.pending_navigation = None;
         let selection = self.navigation_selection.take();
+        if !matches!(directory, Ok(true)) {
+            // The sidebar marked where this was going; it goes nowhere.
+            let here = self.directory.clone();
+            self.select_folder(&here);
+        }
         match directory {
             Ok(true) => {
+                self.pin_opened(path);
                 self.back.push(self.current_history_stop());
                 self.forward.clear();
                 self.enter(path);
                 self.listing_selection = selection;
             }
+            Ok(false) if self.pin_could_not_open(path, None) => {}
+            Err(reason) if self.pin_could_not_open(path, Some(&reason)) => {}
             Ok(false) => {
                 self.say_trouble_detail(ui::key("path.unopenable"), path.display().to_string());
             }
@@ -4289,7 +4741,7 @@ impl App {
         if self.focus != Focus::Path {
             return None;
         }
-        let typed = expand_home(self.path.text(), &self.home);
+        let typed = self.resolve_path(&expand_home(self.path.text(), &self.home));
         (typed != self.directory).then_some(typed)
     }
 
@@ -4305,6 +4757,13 @@ impl App {
     }
 
     fn enter(&mut self, path: &Path) {
+        self.enter_showing(path, None);
+    }
+
+    /// [`App::enter`], showing `listing` until the folder has been read.
+    fn enter_showing(&mut self, path: &Path, listing: Option<crate::listing_model::Window>) {
+        self.marquee = None;
+        self.tab_restore = None;
         self.directory_generation = self.directory_generation.wrapping_add(1);
         self.reset_listing_model();
         self.cancel_file_search();
@@ -4342,6 +4801,9 @@ impl App {
         self.notice.clear();
         self.move_on();
         self.directory = path.to_path_buf();
+        if !self.searching() {
+            self.sort = self.sort_of_place();
+        }
         self.remote_browse = self.remote_place(path).map(|place| place.mount.handle);
         // Shows cached listing immediately as provisional while awaiting fresh disk/remote results,
         // avoiding a blank flash on remote filesystems.
@@ -4370,10 +4832,13 @@ impl App {
             self.entries.clear();
             self.shown.clear();
             self.trash_items.clear();
+            self.trash_places.clear();
             self.showing_remembered = false;
             self.say_quiet_key("Reading Trash…");
         }
-        if !self.adopt_remembered_listing(path) {
+        let adopted = listing.is_some_and(|held| self.adopt_tab_listing(held))
+            || self.adopt_remembered_listing(path);
+        if !adopted {
             self.reload();
             if !self.shown.is_empty() {
                 self.land_on(0);
@@ -4422,6 +4887,17 @@ impl App {
 
     pub fn go_forward(&mut self) {
         self.step_history(true);
+    }
+
+    /// A mouse's own Back or Forward button, which does what the command
+    /// does and nothing while that cannot run.
+    pub fn history_button(&mut self, forward: bool) -> bool {
+        let command = if forward {
+            commands::id::FORWARD
+        } else {
+            commands::id::BACK
+        };
+        self.window_command(command).0
     }
 
     pub fn go_up(&mut self) {
@@ -4518,15 +4994,15 @@ impl App {
         }
         if let Some(place) = self.remote_place(&entry.path) {
             if entry.kind != files::Kind::File || entry.link {
-                self.notice.say(Words::trouble(
+                self.notice.say(Words::trouble(ui::text(
                     "This device item cannot be opened or imported here.",
-                ));
+                )));
                 return;
             }
             if self.remote_browse.as_ref() != Some(&place.mount.handle) {
-                self.notice.say(Words::trouble(
+                self.notice.say(Words::trouble(ui::text(
                     "That file belongs to an earlier device connection. Open the device again.",
-                ));
+                )));
                 return;
             }
             if self.remote.import_mode.as_ref() == Some(&place.mount.handle)
@@ -4540,9 +5016,9 @@ impl App {
             return;
         }
         if self.remote.projected(&entry.path) {
-            self.notice.say(Words::trouble(
+            self.notice.say(Words::trouble(ui::text(
                 "That device connection is no longer current. Choose it again.",
-            ));
+            )));
             return;
         }
         // Archives are a native File Explorer operation. Opening one begins
@@ -4570,7 +5046,7 @@ impl App {
         path: PathBuf,
         question: crate::open_file::Question,
     ) {
-        self.stop_waiting();
+        self.launch_answered();
         match question {
             crate::open_file::Question::Run {
                 usual_program_runs_it,
@@ -4616,10 +5092,9 @@ impl App {
     }
 
     fn hand_to_handler(&mut self, path: PathBuf, name: &str, checks: crate::open_file::Checks) {
-        if self.work_in_progress() {
+        if !self.begin_launch(ui::owned("Opening {name}…", &[("name", name)])) {
             return;
         }
-        self.wait_owned(ui::owned("Opening {name}…", &[("name", name)]));
         self.handing_to_handler = true;
         self.ask(Request::Open {
             path,
@@ -4628,8 +5103,60 @@ impl App {
         });
     }
 
+    /// Whether something can be opened or started now. A copy or a move under way changes nothing
+    /// about that; another opening, or a drive at work, does.
+    pub(crate) fn can_launch(&self) -> bool {
+        self.file_operation_pending() || (self.busy.is_none() && self.pending_work.is_none())
+    }
+
+    /// Say what is being opened, unless the status line is about running work, which keeps it.
+    fn begin_launch(&mut self, message: impl Into<ui::Presented>) -> bool {
+        if !self.can_launch() {
+            return !self.working();
+        }
+        if self.pending_work.is_none() {
+            self.wait_owned(message);
+        }
+        true
+    }
+
+    /// An opening was answered. Work that runs beside it goes on as it was.
+    fn launch_answered(&mut self) {
+        self.handing_to_handler = false;
+        if self.pending_work.is_none() {
+            self.stop_waiting();
+        }
+    }
+
+    /// How an opening went. Beside running work only a failure is worth a word, and one that the
+    /// status line has no room for then.
+    fn say_launched(&mut self, said: Result<ui::Presented, ui::Presented>) {
+        match (said, self.pending_work.is_some()) {
+            (Ok(message), false) => self.say_success(message),
+            (Ok(_), true) => {}
+            (Err(reason), false) => self.say_trouble(reason),
+            (Err(reason), true) => {
+                let notice = Dialog::close_only(
+                    DialogKind::Notice,
+                    ui::key("Could not open this file"),
+                    reason,
+                );
+                self.raise_or_queue(notice);
+            }
+        }
+    }
+
+    /// Show `dialog` now, or after the one the person is in.
+    fn raise_or_queue(&mut self, dialog: Dialog) {
+        if self.dialog.is_some() {
+            self.waiting_questions.push_back(dialog);
+        } else {
+            self.dialog = Some(dialog);
+        }
+    }
+
     pub fn could_not_open(&mut self, path: &Path, reason: &str) {
-        self.stop_waiting();
+        self.launch_answered();
         let entry = self
             .rows()
             .find(|entry| entry.path == path)
@@ -4659,7 +5186,7 @@ impl App {
             if let Some(complaint) = complaint {
                 dialog.set_complaint(Some(complaint.into()));
             }
-            self.dialog = Some(dialog);
+            self.raise_or_queue(dialog);
             return;
         }
         let request = allocate_listing_request();
@@ -4688,12 +5215,21 @@ impl App {
         let Some((_, entry, complaint)) = self.pending_preview.take() else {
             return false;
         };
+        // A question of the running operation keeps its place; what is said here follows it.
+        let question = self
+            .dialog
+            .take_if(|dialog| dialog.conflict().is_some() && complaint.is_some());
         if self.dialog.is_some() {
             return false;
         }
         self.show_preview(&entry, body);
         if let (Some(dialog), Some(complaint)) = (self.dialog.as_mut(), complaint) {
             dialog.set_complaint(Some(complaint.into()));
+        }
+        if let Some(question) = question {
+            if let Some(shown) = self.dialog.replace(question) {
+                self.waiting_questions.push_back(shown);
+            }
         }
         true
     }
@@ -4937,6 +5473,8 @@ impl App {
             WheelTarget::Chooser
         } else if self.dialog.is_some() {
             WheelTarget::Dialog
+        } else if self.context_menu.is_some() {
+            WheelTarget::Menu
         } else if self.pointer_over_sidebar() && layout::sidebar_extent(self).scrolls() {
             WheelTarget::Sidebar
         } else if include_tabs && self.pointer_over_tab_strip() {
@@ -4953,6 +5491,7 @@ impl App {
             return;
         }
         self.cancel_removal_review_press();
+        self.tab_restore = None;
         match self.wheel_target(false) {
             WheelTarget::Network => {
                 crate::network::scroll(self, rows);
@@ -4981,6 +5520,11 @@ impl App {
                     );
                 }
             }
+            WheelTarget::Menu => {
+                self.wheel_menu(crate::scroll_view::Wheel::notches(
+                    i32::try_from(rows.signum()).unwrap_or(0),
+                ));
+            }
             WheelTarget::Sidebar => self.scroll_sidebar_by(rows),
             WheelTarget::List | WheelTarget::Tabs => {
                 let extent = layout::table(self).extent();
@@ -5000,6 +5544,7 @@ impl App {
         if self.renaming() && !self.network.panel_open() {
             return false;
         }
+        self.tab_restore = None;
         let target = self.wheel_target(true);
         if self.wheel_target != Some(target) {
             self.scroll.reset_wheel();
@@ -5040,6 +5585,7 @@ impl App {
                     frame.message_extent,
                 ) || retired
             }
+            WheelTarget::Menu => self.wheel_menu(wheel),
             WheelTarget::Sidebar => {
                 let extent = layout::sidebar_extent(self);
                 self.sidebar_scroll.wheel(
@@ -5052,12 +5598,14 @@ impl App {
             WheelTarget::Tabs => self.wheel_tab_strip(wheel),
             WheelTarget::List => {
                 let extent = layout::table(self).extent();
-                self.scroll.wheel(
+                let scrolled = self.scroll.wheel(
                     wheel,
                     self.view.wheel_rows() as usize,
                     f64::from(self.view.row_height()),
                     extent,
-                )
+                );
+                self.follow_marquee();
+                scrolled
             }
         }
     }
@@ -5123,6 +5671,21 @@ impl App {
     /// Updates pointer position and returns Damage: two target rects when only hover changed, or
     /// full redraw otherwise.
     pub fn move_pointer(&mut self, x: f64, y: f64) -> Damage {
+        if let Some(damage) =
+            self.draw_marquee((crate::geom::whole_pixel(x), crate::geom::whole_pixel(y)))
+        {
+            return damage;
+        }
+        if self.column_widths.held() {
+            // As with the sidebar's divider, nothing the pointer passes over
+            // meanwhile is hovered or carried.
+            self.pointer = Some((crate::geom::whole_pixel(x), crate::geom::whole_pixel(y)));
+            return if self.drag_column_divider() {
+                Damage::Everything
+            } else {
+                Damage::Nothing
+            };
+        }
         let divider = self.divider_motion(x, y);
         let position = Some((crate::geom::whole_pixel(x), crate::geom::whole_pixel(y)));
         let whole = |redraw: bool| {
@@ -5156,9 +5719,13 @@ impl App {
                 return whole(before != dialog.message_scroll.offset());
             }
         }
-        if self.settle_all_rows() {
+        if self.menu_view.held() {
+            return whole(self.drag_menu(x, y));
+        }
+        if self.settle_all_rows(&layout) {
             return Damage::Everything;
         }
+        let reordering = self.carry_tab(&layout, x, y);
         let entered = self.hovered_in(&layout);
         let hover = if left == entered {
             Damage::Nothing
@@ -5171,7 +5738,7 @@ impl App {
                 })
                 .unwrap_or(Damage::Everything)
         };
-        let changed = whole(divider.redraw).with(hover);
+        let changed = whole(divider.redraw || reordering).with(hover);
         // A scrollbar is held rather than pressed: while it is held, the list
         // follows the pointer even when the pointer has left the bar.
         if self.press.armed() == Some(&Target::SidebarScrollbar) {
@@ -5215,6 +5782,7 @@ impl App {
         // Clears press state once a drag starts: the gesture cannot become a click, and the
         // compositor delivers the eventual release to the drop target, not this window.
         self.cancel_press();
+        self.note_carried(&entry);
         // Taking hold of any row in a multiple selection carries the whole
         // selection. Taking hold of an unselected row chooses and carries
         // only that row, exactly as an ordinary click would have.
@@ -5247,16 +5815,17 @@ impl App {
     /// Handles external drag motion separately from normal pointer tracking so hovering drags never
     /// trigger row selection, press arming, or outbound drags.
     pub fn drag_moved(&mut self, x: f64, y: f64) -> bool {
+        let offered = self.offer_pinning(true);
         let target = self.drop_target_at(x, y);
         if target == self.drop_target {
-            return false;
+            return offered;
         }
         self.drop_target = target;
         true
     }
 
     pub fn drag_left(&mut self) -> bool {
-        self.drop_target.take().is_some()
+        self.offer_pinning(false) | self.drop_target.take().is_some()
     }
 
     /// What the two windows have agreed a drop here would do. Answers whether
@@ -5289,6 +5858,11 @@ impl App {
             return None;
         }
         let layout = layout::compute(self);
+        if self.context_menu.is_none() {
+            if let Some(pinned) = self.pinned_drop_at(&layout, x, y) {
+                return pinned;
+            }
+        }
         match layout.target_at(x, y) {
             // Drops onto a folder target that folder except in Trash: folders in Trash lack restore
             // metadata, so drops there target the Trash root itself instead of a deleted subfolder.
@@ -5304,19 +5878,44 @@ impl App {
                 self.open_folder_drop(&layout, x, y)
             }
             Some(Target::NetworkLocation(index)) => {
-                let connection = self.network.connections.get(index)?;
-                if !self.network.connection_enabled(index)
-                    || connection.state != crate::network_locations_protocol::State::Connected
-                    || connection.location.read_only
-                    || connection.local_path.as_os_str().is_empty()
-                {
+                if self.network.connections.get(index)?.location.read_only {
                     return None;
                 }
+                let (into, name) = self.sidebar_folder(Target::NetworkLocation(index))?;
                 Some(DropTarget {
-                    into: connection.local_path.clone(),
-                    name: connection.location.name.clone(),
+                    into,
+                    name,
                     mark: Some(Target::NetworkLocation(index)),
                 })
+            }
+            // The buttons on a device's row are part of the row to whoever is
+            // carrying files: nothing is pressed by a drop.
+            Some(
+                Target::Volume(index)
+                | Target::VolumeAction(index)
+                | Target::VolumeSecondary(index),
+            ) => {
+                let volume = self.volumes.get(index)?;
+                if volume.read_only || self.device_row_busy(volume) {
+                    return None;
+                }
+                let (into, name) = self.sidebar_folder(Target::Volume(index))?;
+                Some(DropTarget {
+                    into,
+                    name,
+                    mark: Some(Target::Volume(index)),
+                })
+            }
+            // A step or a tab that is the open folder is no other place to
+            // put files; the list itself takes those.
+            Some(Target::Crumb(index)) => {
+                let (_, path, name) = layout.toolbar.crumbs.get(index)?;
+                self.drop_elsewhere(path, name.clone(), Target::Crumb(index))
+            }
+            Some(Target::Tab(index) | Target::TabClose(index)) => {
+                let path = self.tab_directories().get(index)?.to_path_buf();
+                let name = self.tab_titles().into_iter().nth(index)?;
+                self.drop_elsewhere(&path, name, Target::Tab(index))
             }
             Some(Target::Folder(index, _)) => {
                 let row = self.folder_tree.row_at(index)?;
@@ -5341,6 +5940,24 @@ impl App {
             }
             _ => self.open_folder_drop(&layout, x, y),
         }
+    }
+
+    /// A landing in another folder the window names, unless files cannot be
+    /// put there: a device read only through its owner, or a location
+    /// connected read-only.
+    fn drop_elsewhere(&self, into: &Path, name: String, mark: Target) -> Option<DropTarget> {
+        let read_only = || {
+            crate::network::location_of(self, into)
+                .and_then(|index| self.network.connections.get(index))
+                .is_some_and(|connection| connection.location.read_only)
+        };
+        (into != self.directory && !self.remote.projected(into) && !read_only()).then(|| {
+            DropTarget {
+                into: into.to_path_buf(),
+                name,
+                mark: Some(mark),
+            }
+        })
     }
 
     fn open_folder_drop(&self, layout: &layout::Layout, x: f64, y: f64) -> Option<DropTarget> {
@@ -5372,11 +5989,18 @@ impl App {
             .take()
             .filter(|target| !target.trash() || self.drop_action == DropAction::Move)
             .map(|target| (target, self.drop_action));
+        self.take_pins(
+            self.dropping
+                .as_ref()
+                .is_some_and(|(target, _)| target.pins()),
+        );
+        self.offer_pinning(false);
         self.dropping.is_some()
     }
 
     pub fn drop_failed(&mut self, reason: impl Into<ui::Presented>) {
         self.dropping = None;
+        self.take_pins(false);
         self.say_trouble(reason);
     }
 
@@ -5389,6 +6013,7 @@ impl App {
         let Some((x, y)) = self.pointer else {
             return;
         };
+        self.tab_restore = None;
         let (x, y) = (f64::from(x), f64::from(y));
         if sidebar {
             let bar = layout::compute(self).sidebar.bar;
@@ -5403,6 +6028,7 @@ impl App {
     fn let_go_of_scrollbars(&mut self) {
         self.scroll.release();
         self.sidebar_scroll.release();
+        self.menu_view.release();
         if let Some(dialog) = &mut self.dialog {
             dialog.message_scroll.release();
         }
@@ -5410,17 +6036,36 @@ impl App {
 
     fn clear_press_tracking(&mut self) {
         self.press_at = None;
+        self.marquee = None;
         self.pressed_empty_list = false;
         self.press_modifiers = TextFieldModifiers::default();
+        self.tab_reorder.cancel();
         self.forget_untaken_drag();
     }
 
-    fn settle_all_rows(&mut self) -> bool {
-        self.settle_file_rows() | self.settle_network_rows() | self.settle_device_rows()
+    /// Let every list that held still under the pointer move on where the
+    /// pointer has left it. `layout` is the window as it stands: what moves
+    /// here are rows, and the panes they lie in stay where they are.
+    fn settle_all_rows(&mut self, layout: &layout::Layout) -> bool {
+        let over = |area: Rect, app: &Self| {
+            app.pointer
+                .is_some_and(|(x, y)| area.holds(f64::from(x), f64::from(y)))
+        };
+        let files = self.settle_file_rows_in(layout.list.body);
+        let places = self.settle_network_rows_in(layout.sidebar.content);
+        let sidebar = over(layout.sidebar.area, self);
+        files | places | self.settle_sidebar_rows(sidebar)
     }
 
     pub fn pointer_left(&mut self) -> bool {
-        let was_over = self.target_at(self.pointer).is_some();
+        self.leave_pointer() != Damage::Nothing
+    }
+
+    /// The pointer left the window. What of it looks different for that:
+    /// as a rule only what was lit under it.
+    pub fn leave_pointer(&mut self) -> Damage {
+        let layout = layout::compute(self);
+        let left = self.hovered_in(&layout);
         self.let_go_of_scrollbars();
         let was_armed = self.cancel_press();
         // A held divider stays held: the button is still down, and its
@@ -5429,7 +6074,14 @@ impl App {
         self.clear_press_tracking();
         self.pointer = None;
         self.stable_rows.release();
-        self.settle_all_rows() | was_over | was_armed | was_on_divider
+        if self.settle_all_rows(&layout) | was_armed | was_on_divider {
+            return Damage::Everything;
+        }
+        left.map_or(Damage::Nothing, |target| {
+            layout
+                .hover_area(target)
+                .map_or(Damage::Everything, Damage::area)
+        })
     }
 
     /// Right-clicking the file list opens a row or directory context menu; right-clicking anywhere
@@ -5440,7 +6092,7 @@ impl App {
         }
         // Another button while the divider is held changes nothing about
         // where it is, and nothing else either.
-        if self.sidebar_split.is_held() {
+        if self.sidebar_split.is_held() || self.column_widths.held() {
             return false;
         }
         let gave_back = self.sidebar_split.give_keys_back();
@@ -5467,6 +6119,12 @@ impl App {
         let (px, py) = (f64::from(x), f64::from(y));
         // Only the part of a row that is in sight answers: the row the
         // bottom of the list cuts through reaches on under the status bar.
+        if layout.sidebar.area.holds(px, py) {
+            return match self.sidebar_subject_at(&layout, px, py) {
+                Some(subject) => self.open_sidebar_menu(subject, (x, y)),
+                None => canceled || previous.is_some(),
+            };
+        }
         let on_row = layout
             .list
             .rows
@@ -5486,7 +6144,9 @@ impl App {
         match about {
             // The toolbar button opens the menu about the choice; a press in
             // the list never does.
-            MenuAbout::Directory | MenuAbout::Selection => self.clear_selection(),
+            MenuAbout::Directory | MenuAbout::Selection | MenuAbout::Sidebar => {
+                self.clear_selection();
+            }
             // Right-clicking an already-selected row keeps the whole selection; right-clicking an
             // unselected row selects only that row.
             MenuAbout::Entry(index) => {
@@ -5495,6 +6155,7 @@ impl App {
                 }
             }
         }
+        self.menu_view.reset();
         self.context_menu = Some(ContextMenu {
             about,
             at: (x, y),
@@ -5583,7 +6244,7 @@ impl App {
             | Target::HiddenToggle
             | Target::ContextMenu(_) => true,
             Target::Tab(_) | Target::TabClose(_) | Target::NewTab => self.tabs_available(),
-            Target::DialogButton(_) | Target::PermissionBit(_) => {
+            Target::DialogButton(_) | Target::PermissionBit(_) | Target::ArchiveFormat(_) => {
                 self.dialog_control_enabled(target)
             }
             Target::Network(control) => self.network.enabled(control),
@@ -5592,11 +6253,16 @@ impl App {
             Target::NetworkDisconnect(index) => {
                 self.network.can_disconnect(index) && self.network.connection_enabled(index)
             }
-            Target::DialogCheckbox => self
-                .dialog
-                .as_ref()
-                .and_then(|dialog| dialog.chooser.as_ref())
-                .is_some_and(ProgramChooser::can_remember),
+            Target::DialogCheckbox => {
+                self.dialog_control_enabled(target)
+                    && self.dialog.as_ref().is_some_and(|dialog| {
+                        dialog.apply_all_label().is_some()
+                            || dialog
+                                .chooser
+                                .as_ref()
+                                .is_some_and(ProgramChooser::can_remember)
+                    })
+            }
             Target::Archive => self.archive_action_enabled(),
             Target::DevicePreferences => self.removable.is_some(),
             target @ (Target::Transfer(_)
@@ -5618,11 +6284,14 @@ impl App {
             | Target::Heading(_)
             | Target::Row(_)
             | Target::Place(_)
+            | Target::Pinned(_)
+            | Target::PinnedGap(_)
             | Target::Folder(..)
             | Target::Volume(_)
             | Target::Scrollbar
             | Target::SidebarScrollbar
             | Target::Divider
+            | Target::ColumnDivider(_)
             | Target::DialogAutoLock
             | Target::DialogField
             | Target::DialogRow(_) => return None,
@@ -5659,6 +6328,15 @@ impl App {
             )
         });
         self.folder_keys = over_folders;
+        let pin = match self.hovered() {
+            Some(Target::Pinned(id)) => Some(id),
+            _ => None,
+        };
+        self.focus_pin(pin);
+        // As after a click in the list, the keys belong to what was pressed.
+        if pin.is_some() {
+            self.focus = Focus::List;
+        }
 
         let divider = self.press_divider();
         if divider.taken {
@@ -5668,6 +6346,14 @@ impl App {
             self.cancel_press();
             self.clear_press_tracking();
             self.press_modifiers = modifiers;
+            return true;
+        }
+        if let Some(Target::ColumnDivider(index)) = self.hovered() {
+            self.cancel_press();
+            self.clear_press_tracking();
+            self.let_go_of_scrollbars();
+            self.press_modifiers = modifiers;
+            self.press_column_divider(index);
             return true;
         }
         self.press_beside_the_divider(modifiers) | divider.redraw
@@ -5703,6 +6389,7 @@ impl App {
             // A place found meanwhile would move the rows below it, and the
             // folder rows are pressed by where they stand.
             self.stable_places.press(());
+            self.hold_pins();
             if matches!(
                 hovered,
                 Some(
@@ -5734,7 +6421,9 @@ impl App {
                 Target::DialogAutoLock
                     | Target::DialogField
                     | Target::DialogButton(_)
+                    | Target::DialogCheckbox
                     | Target::PermissionBit(_)
+                    | Target::ArchiveFormat(_)
             ) && !self.dialog_control_enabled(target)
         }) {
             self.cancel_press();
@@ -5769,7 +6458,8 @@ impl App {
                     .is_some_and(|menu| menu.placed.holds(f64::from(x), f64::from(y)))
             });
             if inside_menu {
-                return self.cancel_press();
+                let canceled = self.cancel_press();
+                return self.press_menu_bar() | canceled;
             }
             self.context_menu = None;
             self.cancel_press();
@@ -5783,6 +6473,10 @@ impl App {
                 let (x, y) = (f64::from(x), f64::from(y));
                 list.body.holds(x, y) && !list.rows.iter().any(|(area, _)| area.holds(x, y))
             });
+        self.marquee = None;
+        if self.pressed_empty_list {
+            self.press_marquee(modifiers);
+        }
         match hovered {
             Some(Target::Network(control)) => self.network.press(control),
             Some(Target::NetworkLocation(index) | Target::NetworkDisconnect(index)) => self
@@ -5791,6 +6485,10 @@ impl App {
             _ => {}
         }
         let changed = self.press.press(hovered);
+        self.tab_reorder.cancel();
+        if matches!(self.press.armed(), Some(Target::Tab(_))) {
+            self.press_tab();
+        }
         // A press on a row is a click until the pointer walks away from where
         // it landed, and a drag afterwards. Where it landed is remembered
         // here so that the walking can be measured against it.
@@ -5806,7 +6504,8 @@ impl App {
             self.hold_scrollbar(true);
             return true;
         }
-        changed
+        // Drawing a box is this press's own drag: without that it would select text.
+        changed | self.marquee.is_some()
     }
 
     pub fn release(&mut self, time: u32) -> bool {
@@ -5815,14 +6514,14 @@ impl App {
             self.activate_with_modifiers(completed.target, completed.double, completed.modifiers);
         }
         self.stable_rows.release();
-        self.settle_all_rows() | changed
+        self.settle_all_rows(&layout::compute(self)) | changed
     }
 
     /// Handles primary release inside an embedded chooser: directories navigate in-place while a
     /// double-clicked file returns to the host panel.
     pub(crate) fn release_for_chooser(&mut self, time: u32) -> Option<PathBuf> {
         let chosen = self.resolve_chooser_press(time);
-        self.settle_all_rows();
+        self.settle_all_rows(&layout::compute(self));
         chosen
     }
 
@@ -5859,6 +6558,13 @@ impl App {
         if self.sidebar_split.is_held() {
             return (self.release_divider(time), None);
         }
+        if self.column_widths.held() {
+            self.release_column_divider(time);
+            return (true, None);
+        }
+        if self.release_tab() {
+            return (true, None);
+        }
         if self
             .dialog
             .as_mut()
@@ -5868,11 +6574,17 @@ impl App {
             self.clear_press_tracking();
             return (true, None);
         }
+        if self.menu_view.release() {
+            self.press.cancel();
+            self.clear_press_tracking();
+            return (true, None);
+        }
         self.let_go_of_scrollbars();
         self.press_at = None;
         self.forget_untaken_drag();
         let modifiers = std::mem::take(&mut self.press_modifiers);
         let pressed_empty_list = std::mem::take(&mut self.pressed_empty_list);
+        let marquee = self.marquee.take().filter(|_| !self.renaming());
         let hovered = self.hovered();
         let network_control = match hovered {
             Some(Target::Network(control)) => Some(control),
@@ -5884,12 +6596,17 @@ impl App {
         let network_release = self.network.release(network_control);
         let device = self.stable_devices.release().flatten();
         self.stable_places.release();
+        self.release_pins();
         self.remote.release();
         self.stable_trash.release();
         let captured = self.stable_rows.release().flatten();
         let folder = self.folder_press.take();
         let Some(mut target) = self.press.release(hovered.as_ref()) else {
             let canceled = self.cancel_press();
+            if let Some(marquee) = marquee.filter(|marquee| marquee.drawn()) {
+                self.choose_marquee(marquee);
+                return (true, None);
+            }
             let released_on_empty_list = pressed_empty_list
                 && hovered.is_none()
                 && self.pointer.is_some_and(|(x, y)| {
@@ -6004,7 +6721,7 @@ impl App {
                 }
             }
             Target::Network(id) => crate::network::activate_control(self, id),
-            Target::NetworkLocation(index) => self.network.open(index),
+            Target::NetworkLocation(index) => self.open_network_location(index),
             Target::NetworkDisconnect(index) => self.network.disconnect(index),
             Target::NetworkManager => self.network.show(),
             Target::CancelTransfer => {
@@ -6032,6 +6749,7 @@ impl App {
                     // The pointer is on the toolbar, nowhere near the entries
                     // these rows act on, so the choice stands as it is.
                     let r = layout::compute(self).toolbar.rect(Target::Actions);
+                    self.menu_view.reset();
                     self.context_menu = Some(ContextMenu {
                         about: MenuAbout::Selection,
                         at: (r.x, r.bottom()),
@@ -6137,6 +6855,7 @@ impl App {
                     self.go(&place.path.clone());
                 }
             }
+            Target::Pinned(id) => self.open_pin(id),
             Target::PlacesRetry => {
                 if self.place_discovery.trouble().is_some() {
                     self.discover_places();
@@ -6152,7 +6871,12 @@ impl App {
                 self.volume_secondary(index);
             }
             // Held and moved rather than clicked.
-            Target::Scrollbar | Target::SidebarScrollbar | Target::Divider => {}
+            Target::Scrollbar
+            | Target::SidebarScrollbar
+            | Target::Divider
+            | Target::ColumnDivider(_)
+            // Only ever where something carried would land.
+            | Target::PinnedGap(_) => {}
             Target::DialogField => {
                 self.focus_unlock_input(false);
                 self.place_dialog_caret();
@@ -6163,6 +6887,7 @@ impl App {
             }
             Target::DialogButton(index) => self.dialog_button(index),
             Target::PermissionBit(bit) => self.press_permission_bit(bit),
+            Target::ArchiveFormat(index) => self.choose_archive_format(index),
             Target::InspectHolders(identity) => self.begin_volume_holders(identity),
             Target::DialogRow(row) => {
                 if let Some(chooser) = self
@@ -6179,6 +6904,13 @@ impl App {
                 }
             }
             Target::DialogCheckbox => {
+                if let Some(dialog) = self
+                    .dialog
+                    .as_mut()
+                    .filter(|dialog| dialog.apply_all_label().is_some())
+                {
+                    dialog.apply_all = !dialog.apply_all;
+                }
                 if let Some(chooser) = self
                     .dialog
                     .as_mut()
@@ -6206,6 +6938,17 @@ impl App {
             }
         } else {
             self.sort = self.sort.toggled(column, column.natural_order());
+        }
+        // Only a search has folders to order by, so that order ends with it,
+        // and only Trash has what its own columns say.
+        let trash_only = matches!(self.sort.column, Column::Original | Column::Deleted);
+        if self.in_trash() {
+            self.trash_sort = trash_only.then_some(self.sort);
+        }
+        if self.sort.column != Column::Location && !trash_only && self.sort != self.folder_sort {
+            let sort = self.sort;
+            self.folder_sort = sort;
+            self.remember_preference(move |kept| kept.set_sort(sort));
         }
         self.rebuild(keep);
     }
@@ -6316,6 +7059,7 @@ impl App {
 
     fn focus_unlock_input(&mut self, auto_lock: bool) {
         if let Some(dialog) = &mut self.dialog {
+            dialog.key_focus = None;
             if dialog.auto_lock_focused != auto_lock {
                 dialog.focus_auto_lock(auto_lock);
                 self.window_paste = None;
@@ -6501,6 +7245,16 @@ impl App {
             return;
         }
         let Some(dialog) = &self.dialog else { return };
+        if let Some(question) = dialog.conflict() {
+            match index
+                .checked_sub(1)
+                .and_then(|at| question.choices().get(at).copied())
+            {
+                Some(choice) => self.answer_conflict(choice),
+                None => self.cancel_dialog(),
+            }
+            return;
+        }
         if dialog.confirm_index() == Some(index) {
             self.confirm_dialog();
         } else if dialog.alternative_index() == Some(index) {
@@ -6513,8 +7267,8 @@ impl App {
     /// Executes the dialog's middle alternative action; if a dialog without one somehow reaches
     /// here, closes safely instead of acting.
     pub fn take_alternative(&mut self) {
-        if self.permissions_dialog_open() {
-            self.refresh_permissions();
+        if self.properties_dialog_open() {
+            self.take_properties_alternative();
             return;
         }
         if self.holders_dialog_open() {
@@ -6566,13 +7320,15 @@ impl App {
             | DialogKind::NewFile
             | DialogKind::Rename { .. }
             | DialogKind::RenameMany { .. }
+            | DialogKind::PinLabel { .. }
             | DialogKind::RestoreTo { .. }
             | DialogKind::ExtractArchive { .. }
             | DialogKind::ArchivePassphrase { .. }
             | DialogKind::OpenWith { .. }
             | DialogKind::Notice
             | DialogKind::ConfirmCrossVolume { .. }
-            | DialogKind::FilePermissions
+            | DialogKind::Conflict { .. }
+            | DialogKind::Properties
             | DialogKind::VolumeHolders
             | DialogKind::Preview
             | DialogKind::Look { .. } => {}
@@ -6643,8 +7399,8 @@ impl App {
     }
 
     fn cancel_dialog_now(&mut self) {
-        if self.permissions_dialog_open() {
-            self.close_permissions_dialog();
+        if self.properties_dialog_open() {
+            self.close_properties_dialog();
             return;
         }
         if self.holders_dialog_open() {
@@ -6660,8 +7416,16 @@ impl App {
             self.cross_volume_cancelled();
             return;
         }
+        if self
+            .dialog
+            .as_ref()
+            .is_some_and(|dialog| dialog.conflict().is_some())
+        {
+            self.stop_at_conflict();
+            return;
+        }
         self.window_paste = None;
-        if self.retire_if_listing_dialog() {
+        if self.close_look() || self.retire_if_listing_dialog() {
             return;
         }
         if self
@@ -6774,7 +7538,7 @@ impl App {
         {
             return false;
         }
-        if dialog.kind == DialogKind::FilePermissions && !self.permission_control_enabled(target) {
+        if dialog.kind == DialogKind::Properties && !self.permission_control_enabled(target) {
             return false;
         }
         if dialog.kind == DialogKind::VolumeHolders && !self.holder_control_enabled(target) {
@@ -6787,9 +7551,19 @@ impl App {
         {
             return false;
         }
+        if let (Some(question), Target::DialogButton(index)) = (dialog.conflict(), target) {
+            let offered = index
+                .checked_sub(1)
+                .and_then(|at| question.choices().get(at).copied());
+            if offered.is_some_and(|choice| !question.conflict.allows(choice)) {
+                return false;
+            }
+        }
         if dialog.busy()
-            && (matches!(target, Target::DialogField | Target::DialogAutoLock)
-                || dialog.confirm_index().map(Target::DialogButton) == Some(target))
+            && (matches!(
+                target,
+                Target::DialogField | Target::DialogAutoLock | Target::ArchiveFormat(_)
+            ) || dialog.confirm_index().map(Target::DialogButton) == Some(target))
         {
             return false;
         }
@@ -6939,7 +7713,7 @@ impl App {
         {
             return;
         }
-        if self.permissions_dialog_open() {
+        if self.properties_dialog_open() {
             self.apply_permissions_draft();
             return;
         }
@@ -7075,11 +7849,11 @@ impl App {
                 {
                     self.reject_dialog(
                         dialog,
-                        "Choose a local folder while this device is connected.",
+                        ui::text("Choose a local folder while this device is connected."),
                     );
                     return;
                 }
-                self.wait(format!("Importing {name}…"));
+                self.wait(ui::format("Importing {name}…", &[("name", &name)]));
                 self.ask(Request::Pull {
                     object: source,
                     destination: folder.join(&name),
@@ -7088,6 +7862,8 @@ impl App {
             DialogKind::ConfirmCrossVolume { paths, into } => {
                 self.confirm_cross_volume(paths, into)
             }
+            // It has no one answer that confirming could mean.
+            DialogKind::Conflict { .. } => self.dialog = Some(dialog),
             DialogKind::Passphrase { device, attachment } => {
                 let typed = dialog
                     .passphrase_field()
@@ -7163,6 +7939,7 @@ impl App {
             DialogKind::Rename { .. } | DialogKind::RenameMany { .. } => {
                 unreachable!("name edits are admitted before taking the dialog")
             }
+            DialogKind::PinLabel { id } => self.label_pin(id, &typed),
             DialogKind::ConfirmPermanent { .. } => {
                 unreachable!("permanent payload moves before cloning")
             }
@@ -7170,7 +7947,7 @@ impl App {
                 if self.working() || self.refuse_unreadable_trash(&items) {
                     return;
                 }
-                let into = PathBuf::from(typed);
+                let into = expand_home(&typed, &self.home);
                 if !into.is_absolute() {
                     self.reject_dialog(
                         dialog,
@@ -7192,10 +7969,9 @@ impl App {
                     self.reject_dialog(dialog, message);
                     return;
                 }
+                // A name that is taken is asked about with both items in view once the archive
+                // is extracted.
                 let into = archive.parent().unwrap_or(&self.directory).join(&typed);
-                if self.check_destination(dialog, &into) {
-                    return;
-                }
                 self.start_extract(archive, into, None);
             }
             DialogKind::ArchivePassphrase { archive, into } => {
@@ -7220,13 +7996,10 @@ impl App {
                 self.hand_to_handler(path, &name, crate::open_file::Checks::default());
             }
             DialogKind::ConfirmRun { path } => {
-                if self.work_in_progress() {
+                let name = files::display_name(&path);
+                if !self.begin_launch(ui::owned("Starting {name}…", &[("name", &name)])) {
                     return;
                 }
-                self.wait_owned(ui::owned(
-                    "Starting {name}…",
-                    &[("name", &files::display_name(&path))],
-                ));
                 self.ask(Request::Run {
                     path,
                     activation_token: None,
@@ -7256,11 +8029,7 @@ impl App {
                 };
                 let always = chooser.always && chooser.can_remember();
                 let mime_type = chooser.mime_type.clone();
-                if self.working() {
-                    self.dialog = Some(dialog);
-                    return;
-                }
-                self.wait_owned(ui::format_presented(
+                if !self.begin_launch(ui::format_presented(
                     "Opening {name} with {application}…",
                     &[
                         ("name", &files::display_name(&path)),
@@ -7268,7 +8037,10 @@ impl App {
                     ],
                     "File operation information",
                     format!("{}\n{}", path.display(), program.name),
-                ));
+                )) {
+                    self.dialog = Some(dialog);
+                    return;
+                }
                 self.ask(Request::OpenWith {
                     path,
                     mime_type,
@@ -7277,7 +8049,7 @@ impl App {
                 });
             }
             DialogKind::Notice | DialogKind::Preview | DialogKind::Look { .. } => {}
-            DialogKind::FilePermissions => {
+            DialogKind::Properties => {
                 unreachable!("permissions are applied before taking their dialog")
             }
             DialogKind::VolumeHolders => {
@@ -7305,7 +8077,9 @@ impl App {
     }
 
     pub fn measure_space_request(&mut self) -> Option<Request> {
-        if self.projected_root() {
+        // Trash is no folder `df` knows, and a place listed through its owner
+        // has no path of its own to ask about.
+        if self.in_trash() || self.projected_root() || self.natively_listed_root() {
             return None;
         }
         let request = allocate_listing_request();
@@ -7363,7 +8137,20 @@ impl App {
         self.raise_question(dialog);
     }
 
+    /// What a running operation asks stands in front of what was only being looked at.
+    /// A running operation's question about a taken name keeps its place: the next one follows.
     pub(super) fn raise_question(&mut self, dialog: Dialog) {
+        if self
+            .dialog
+            .as_ref()
+            .is_some_and(|open| open.conflict().is_some())
+        {
+            self.waiting_questions.push_back(dialog);
+            return;
+        }
+        if self.properties_dialog_open() {
+            self.close_properties_dialog();
+        }
         self.dialog = Some(dialog);
     }
 
@@ -7374,30 +8161,32 @@ impl App {
         if let Some(dialog) = self.waiting_questions.pop_front() {
             self.cancel_press();
             self.dialog = Some(dialog);
+            self.guard_conflict();
         }
     }
 
     pub fn terminal_opened(&mut self, result: Result<String, String>) {
-        if self.pending_work.is_some() {
-            return;
-        }
-        self.stop_waiting();
-        match result {
-            Ok(opened) => {
-                self.say_success(ui::format_presented(
-                    "Opened {opened} here.",
-                    &[("opened", &opened)],
-                    "Program information",
-                    opened.clone(),
-                ));
-            }
-            Err(reason) => self.notice.say(Words::trouble(reason)),
-        }
+        self.launch_answered();
+        self.say_launched(match result {
+            Ok(opened) => Ok(ui::format_presented(
+                "Opened {opened} here.",
+                &[("opened", &opened)],
+                "Program information",
+                opened.clone(),
+            )),
+            Err(reason) => Err(reason.into()),
+        });
     }
 
     pub fn finished(&mut self, outcome: Outcome) {
         if self.pending_work.is_none() {
             self.apply_finished(outcome);
+            return;
+        }
+        // Owned work reports under its own identity, so this is a program opened beside it.
+        self.launch_answered();
+        if outcome.failed {
+            self.say_launched(Err(outcome.presentation()));
         }
     }
 
@@ -7415,8 +8204,10 @@ impl App {
             return self.file_operation_event(
                 identity,
                 Event::Done(Outcome {
-                    message: "Operation stopped before further input. Nothing further was changed."
-                        .into(),
+                    message: ui::text(
+                        "Operation stopped before further input. Nothing further was changed.",
+                    )
+                    .into(),
                     failed: true,
                     ..Outcome::default()
                 }),
@@ -7429,20 +8220,14 @@ impl App {
             Event::CrossVolumeNeedsConsent { from, into } => {
                 return self.cross_volume_question(identity, from, into)
             }
+            Event::Conflict(question) => return self.conflict_question(identity, *question),
             Event::History(available) => self.undo_available = available,
             Event::RemoteImport(status) => self.import_progress(status),
             Event::Progress { percent } => {
                 self.progressed(percent);
             }
-            Event::TransferProgress { bytes } => {
-                if self.busy.is_some() && !self.transfer_cancel_requested {
-                    self.set_busy_owned(ui::owned(
-                        "Copying… {size} written; waiting for filesystem confirmation.",
-                        &[("size", &(files::format_size(bytes)).to_string())],
-                    ));
-                    self.busy_progress = None;
-                }
-            }
+            Event::TransferProgress(transfer) => self.transfer_progressed(transfer),
+            Event::Deleted { entries } => self.deletion_progressed(entries),
             Event::ArchivePasswordNeeded {
                 archive,
                 into,
@@ -7457,6 +8242,9 @@ impl App {
             }
             Event::Done(outcome) => {
                 let outcome = self.import_outcome(outcome);
+                // Its question can only still be open when the worker is gone.
+                self.withdraw_conflict();
+                let stopped_at_question = self.stopped_at_question.take() == Some(identity);
                 let name_selection = self
                     .dialog
                     .as_ref()
@@ -7521,6 +8309,10 @@ impl App {
                     self.dialog = None;
                     self.name_controls = None;
                 }
+                if stopped_at_question {
+                    // They said so themselves a moment ago, so the status line is enough.
+                    self.clear_busy_fields();
+                }
                 self.apply_finished(outcome);
                 if let Some(path) = name_selection.filter(|path| {
                     self.reading_directory() && path.parent() == Some(self.directory.as_path())
@@ -7556,6 +8348,7 @@ impl App {
             return false;
         }
         self.complete_drop(operation.identity, false);
+        self.withdraw_conflict();
         self.record_close_failure(operation.identity);
         self.file_cancellation = None;
         self.pending_search_mutation = None;
@@ -7606,6 +8399,7 @@ impl App {
         }
         cancelled.store(true, Ordering::Relaxed);
         self.transfer_cancel_requested = true;
+        self.withdraw_conflict();
         self.complete_drop(identity, false);
         true
     }
@@ -7616,6 +8410,7 @@ impl App {
             return true;
         };
         self.file_close_waiting = Some(identity);
+        self.withdraw_conflict();
         self.cancel_file_operation();
         false
     }
@@ -7932,13 +8727,13 @@ impl App {
             }
             if let dev::Request::InspectHolders { .. } = &request {
                 if reply.opened.is_some() || reply.opened_image.is_some() || reply.plan.is_some() {
-                    return Err("The holder inspection returned an unrelated action.".into());
+                    return Err(ui::text("The holder inspection returned an unrelated action.").into());
                 }
                 if reply.error.is_none() {
-                    reply.holders.as_ref().ok_or("The device did not return a holder inspection. Ask again.")?
+                    reply.holders.as_ref().ok_or(ui::text("The device did not return a holder inspection. Ask again."))?
                         .validate_for(&request, &reply.snapshot.service)?;
-                } else if reply.holders.is_some() { return Err("The holder inspection returned rows with a refusal.".into()); }
-            } else if reply.holders.is_some() { return Err("The device returned an unrelated holder inspection.".into()); }
+                } else if reply.holders.is_some() { return Err(ui::text("The holder inspection returned rows with a refusal.").into()); }
+            } else if reply.holders.is_some() { return Err(ui::text("The device returned an unrelated holder inspection.").into()); }
             Ok(reply)
         });
         self.pending_work = None;
@@ -8103,13 +8898,16 @@ impl App {
                 self.remote_discovered(
                     identity,
                     &service,
-                    Err("The source watcher stopped before recovery could be confirmed.".into()),
+                    Err(
+                        ui::text("The source watcher stopped before recovery could be confirmed.")
+                            .into(),
+                    ),
                 );
             }
             self.clear_device_connection();
-            self.notice.say(Words::trouble(
+            self.notice.say(Words::trouble(ui::text(
                 "This window lost its device watcher. Reopen it to follow devices again.",
-            ));
+            )));
             return true;
         }
         if source == crate::worker::WorkerSource::Search {
@@ -8163,6 +8961,7 @@ impl App {
             return changed;
         }
         self.worker_available = false;
+        self.withdraw_conflict();
         self.unconfirmed_drop();
         self.holder_connection_lost();
         self.permissions_unconfirmed();
@@ -8205,7 +9004,7 @@ impl App {
         self.pending_listing_request = None;
         self.file_manager_listing = Some((
             request,
-            Err("The file reader stopped before finishing this folder.".into()),
+            Err(ui::text("The file reader stopped before finishing this folder.").into()),
         ));
         self.listing_succeeded = false;
         self.showing_remembered = false;
@@ -8239,16 +9038,19 @@ impl App {
             });
         }
         if let Request::CancelHolderQuery(command) = request {
-            return self.holder_cancellation_event(command.identity, Err("The cancellation could not reach its helper. The inspection may still be running.".into()));
+            return self.holder_cancellation_event(command.identity, Err(ui::text("The cancellation could not reach its helper. The inspection may still be running.").into()));
+        }
+        if let Request::InspectProperties(command) = request {
+            return self.properties_found(command.unstarted(ui::text("properties.reader_stopped")));
         }
         if let Request::InspectFilePermissions { inspection, path } = request {
             return self.permissions_inspected(
                 *inspection,
                 path.clone(),
-                Err(
-                    "The file helper stopped before confirming the result. Inspect the item again."
-                        .into(),
-                ),
+                Err(ui::text(
+                    "The file helper stopped before confirming the result. Inspect the item again.",
+                )
+                .into()),
             );
         }
         if matches!(request, Request::Search(_)) {
@@ -8260,10 +9062,10 @@ impl App {
             return true;
         }
         if let Request::RemoteDiscover { identity, service } = request {
-            return self.remote_discovered(*identity, service, Err("The source worker stopped before it confirmed this refresh. Reopen the window to try again.".into()));
+            return self.remote_discovered(*identity, service, Err(ui::text("The source worker stopped before it confirmed this refresh. Reopen the window to try again.").into()));
         }
         if let Request::RemoteOperation(operation) = request {
-            return self.remote_completed(operation.identity, Err("The device worker stopped before it confirmed this action. Reopen the window to try again.".into()));
+            return self.remote_completed(operation.identity, Err(ui::text("The device worker stopped before it confirmed this action. Reopen the window to try again.").into()));
         }
         match request {
             Request::ListDirectory { request, path, .. }
@@ -8320,7 +9122,9 @@ impl App {
         let identity = operation.identity;
         self.holder_operation_failed(
             identity,
-            "The device request could not reach its helper. Ask again for the current volume.",
+            ui::text(
+                "The device request could not reach its helper. Ask again for the current volume.",
+            ),
         );
         self.pending_work = None;
         self.foreground_work = Some((identity, WorkState::Failed));
@@ -8343,7 +9147,7 @@ impl App {
         }) {
             let home = self.home.clone();
             self.go(&home);
-            self.notice.say(Words::trouble("The remote connection changed while it was open. This window returned to your home folder."));
+            self.notice.say(Words::trouble(ui::text("The remote connection changed while it was open. This window returned to your home folder.")));
             return true;
         }
         let mut current: Vec<(PathBuf, String)> = self
@@ -8376,6 +9180,9 @@ impl App {
             }
         }
         let gone = std::mem::replace(&mut self.device_mounts, current);
+        if gone != self.device_mounts {
+            self.look_for_pins();
+        }
         let Some((_, title)) = gone.into_iter().find(|(at, _)| {
             !self.device_mounts.iter().any(|(kept, _)| kept == at)
                 && (self.directory.starts_with(at)
@@ -8476,6 +9283,14 @@ impl App {
         if key == Key::Escape && self.dialog.is_none() && self.cancel_listing_paths() {
             return (true, None);
         }
+        if key == Key::Escape && self.marquee.take().is_some() {
+            self.pressed_empty_list = false;
+            return (true, None);
+        }
+        if key == Key::Escape && self.carrying_tab() {
+            self.tab_reorder.cancel();
+            return (true, None);
+        }
         if self.network.panel_open() {
             return (true, self.network_panel_key(key, modifiers, text));
         }
@@ -8487,6 +9302,12 @@ impl App {
         }
         if self.context_menu.is_some() {
             return (self.context_menu_key(key, modifiers), None);
+        }
+        if key == Key::Menu
+            && self.focus == Focus::List
+            && !(modifiers.control || modifiers.alt || modifiers.logo)
+        {
+            return (self.open_keyboard_menu(), None);
         }
         if modifiers.control
             && key == Key::Character
@@ -8521,7 +9342,7 @@ impl App {
         text: Option<&str>,
         window_clipboard: bool,
     ) -> (bool, Option<WindowClipboard>) {
-        if self.rename_key(key, modifiers) || self.look_key(key, text) {
+        if self.rename_key(key, modifiers) || self.look_key(key, modifiers, text) {
             return (true, None);
         }
         if self
@@ -8553,13 +9374,23 @@ impl App {
             }
             return (true, None);
         }
-        if self.permissions_dialog_open() {
-            return (self.permission_key(key, modifiers), None);
+        if self.properties_dialog_open() {
+            // A window hands Space over as the character it types.
+            let key = if key == Key::Character && text == Some(" ") {
+                Key::Space
+            } else {
+                key
+            };
+            if self.properties_key(key, modifiers) {
+                return (true, None);
+            }
         }
         if self.holders_dialog_open() {
             if let Some(handled) = self.holder_key(key, modifiers) {
                 return (handled, None);
             }
+        } else if self.dialog_stop_key(key, modifiers, text) {
+            return (true, None);
         }
         match key {
             Key::Tab
@@ -8633,7 +9464,7 @@ impl App {
                     .as_ref()
                     .is_some_and(|dialog| dialog.confirm.is_empty());
                 if only_readable {
-                    self.dialog = None;
+                    self.cancel_dialog();
                     self.window_paste = None;
                 } else if self
                     .dialog
@@ -8657,6 +9488,7 @@ impl App {
                 let Some(field) = self
                     .dialog
                     .as_mut()
+                    .filter(|dialog| dialog.key_stop().is_none())
                     .and_then(|dialog| dialog.field.as_mut())
                 else {
                     return (false, None);
@@ -8677,6 +9509,96 @@ impl App {
                 }
                 answer
             }
+        }
+    }
+
+    /// Tab and Shift+Tab walk a question's field, check box and answers, and
+    /// Enter or Space presses the answer they stand on. A dialog with two
+    /// fields keeps Tab for going between them.
+    fn dialog_stop_key(
+        &mut self,
+        key: Key,
+        modifiers: TextFieldModifiers,
+        text: Option<&str>,
+    ) -> bool {
+        if modifiers.control || modifiers.alt || modifiers.logo {
+            return false;
+        }
+        // A window hands Space over as the character it types.
+        let key = if key == Key::Character && text == Some(" ") {
+            Key::Space
+        } else {
+            key
+        };
+        let reviewed = self.removal_review_complete();
+        let Some(dialog) = &mut self.dialog else {
+            return false;
+        };
+        let standing = dialog.key_stop();
+        match key {
+            Key::Tab if dialog.unlock_other.is_none() => {
+                let mut stops: Vec<Option<DialogStop>> = dialog
+                    .key_stops()
+                    .into_iter()
+                    .filter(|stop| reviewed || *stop != DialogStop::Confirm)
+                    .map(Some)
+                    .collect();
+                if dialog.field.is_some() {
+                    stops.insert(0, None);
+                }
+                if stops.is_empty() {
+                    return true;
+                }
+                // With nothing chosen yet in a question without a field, the
+                // keys are on the answer Enter gives.
+                let from = standing.or_else(|| {
+                    dialog
+                        .field
+                        .is_none()
+                        .then_some(if dialog.confirm.is_empty() {
+                            DialogStop::Cancel
+                        } else {
+                            DialogStop::Confirm
+                        })
+                });
+                let count = stops.len();
+                let next = match stops.iter().position(|stop| *stop == from) {
+                    Some(at) if modifiers.shift => (at + count - 1) % count,
+                    Some(at) => (at + 1) % count,
+                    None if modifiers.shift => count - 1,
+                    None => 0,
+                };
+                dialog.key_focus = stops[next];
+                self.window_paste = None;
+                true
+            }
+            Key::Space if standing == Some(DialogStop::Checkbox) => {
+                self.activate(Target::DialogCheckbox, false);
+                true
+            }
+            Key::Enter | Key::Space => match standing {
+                Some(DialogStop::Cancel) => {
+                    self.cancel_dialog();
+                    true
+                }
+                Some(DialogStop::Alternative) => {
+                    self.take_alternative();
+                    true
+                }
+                Some(DialogStop::Confirm) => {
+                    if reviewed {
+                        self.confirm_dialog();
+                    }
+                    true
+                }
+                Some(DialogStop::Choice(choice)) => {
+                    self.answer_conflict(choice);
+                    true
+                }
+                Some(DialogStop::Checkbox | DialogStop::ArchiveFormat) | None => false,
+            },
+            key if standing == Some(DialogStop::ArchiveFormat) => self.archive_format_key(key),
+            key => self.conflict_key(key),
         }
     }
 
@@ -8890,6 +9812,13 @@ impl App {
         text: Option<&str>,
         window_clipboard: bool,
     ) -> (bool, Option<WindowClipboard>) {
+        // The key its menu names for Rename, while the keys stand on a pin.
+        if key == Key::F2 && modifiers == TextFieldModifiers::default() {
+            if let Some((id, _)) = self.keyed_pin() {
+                self.begin_pin_label(id);
+                return (true, None);
+            }
+        }
         let (press, symbol) = crate::commands::press(key, text, modifiers);
         if let Some(c) = self.command_table().matching(&press, symbol) {
             let action = c.action;
@@ -8969,6 +9898,14 @@ impl App {
         modifiers: TextFieldModifiers,
         text: Option<&str>,
     ) -> bool {
+        if self.dialog.is_none() && !modifiers.control && !modifiers.alt {
+            if self.pinned_key(key) || self.folder_keys && self.key_into_pins(key) {
+                return true;
+            }
+            if matches!(key, Key::Escape | Key::Tab) {
+                self.focus_pin(None);
+            }
+        }
         if self.folder_keys && self.dialog.is_none() && !modifiers.control && !modifiers.alt {
             if matches!(
                 key,
@@ -9040,9 +9977,9 @@ impl App {
 
     fn clip_selection(&mut self, cut: bool) -> (bool, Option<Clip>) {
         if self.projected_root() {
-            self.notice.say(Words::quiet(
+            self.notice.say(Words::quiet(ui::text(
                 "Use Import to copy one ordinary device file to a local folder.",
-            ));
+            )));
             return (true, None);
         }
         if self.in_trash() {
@@ -9160,65 +10097,11 @@ impl App {
         self.prepare_archive_paths(self.selected_paths());
     }
 
-    fn prepare_archive_paths(&mut self, paths: Vec<PathBuf>) {
-        if paths.is_empty() {
-            self.say_quiet_key("Choose something to compress.");
-            return;
-        }
-        let suggestion = archive::creation_name(&paths);
-        let count = paths.len();
-        self.dialog = Some(
-            Dialog::new(
-                DialogKind::CreateArchive { paths },
-                ui::counted("archive.title.count", count, &[]),
-                ui::Presented::with_detail(
-                    ui::key("archive.create.destination"),
-                    self.directory.display().to_string(),
-                ),
-            )
-            .with_selected_field(Field::new(suggestion))
-            .confirming(ui::key("Compress")),
-        );
-    }
-
-    fn begin_extract(&mut self, entry: Entry) {
-        if self.remote.projected(&entry.path) || self.working() {
-            return;
-        }
-        if entry.is_directory() || !archive::is_archive(&entry.path) {
-            self.say_quiet_key("Choose one archive to extract.");
-            return;
-        }
-        if entry.link {
-            self.say_quiet(archive::chosen_link_refusal(&entry.name));
-            return;
-        }
-        let suggestion = archive::extraction_name(&entry.path);
-        let destination_dir = entry
-            .path
-            .parent()
-            .unwrap_or(&self.directory)
-            .display()
-            .to_string();
-        let title = ui::owned("Extract {name}", &[("name", &entry.name)]);
-        self.dialog = Some(
-            Dialog::new(
-                DialogKind::ExtractArchive {
-                    archive: entry.path,
-                },
-                title,
-                ui::Presented::with_detail(ui::key("archive.extract.destination"), destination_dir),
-            )
-            .with_selected_field(Field::new(suggestion))
-            .confirming(ui::key("Extract")),
-        );
-    }
-
     fn begin_creating(
         &mut self,
         kind: DialogKind,
         title: &'static str,
-        suggestion: &str,
+        suggestion: &'static str,
         what: &'static str,
     ) {
         if self.projected_root() || self.searching() {
@@ -9234,7 +10117,7 @@ impl App {
                 ui::key(title),
                 ui::Presented::with_detail(ui::key(what), self.directory.display().to_string()),
             )
-            .with_selected_field(Field::new(suggestion))
+            .with_selected_field(Field::new(ui::text(suggestion)))
             .confirming(ui::key("Create")),
         );
     }
@@ -9242,6 +10125,13 @@ impl App {
     pub const CONTEXT_MENU_ACTION: WidgetSource = widget_source!(Action);
 
     fn activate_context_menu(&mut self, action: ContextMenuAction) {
+        if self
+            .context_menu
+            .is_some_and(|menu| menu.about == MenuAbout::Sidebar)
+        {
+            self.activate_sidebar_menu(action);
+            return;
+        }
         if self.projected_root()
             && !matches!(action, ContextMenuAction::Open | ContextMenuAction::Import)
         {
@@ -9282,13 +10172,19 @@ impl App {
         self.last_click = None;
         let entry = match about {
             Some(MenuAbout::Entry(index)) => Some(index),
-            Some(MenuAbout::Directory | MenuAbout::Selection) | None => None,
+            Some(MenuAbout::Directory | MenuAbout::Selection | MenuAbout::Sidebar) | None => None,
         };
         match action {
+            ContextMenuAction::Cut => self.run_menu_clipboard(commands::id::CUT),
+            ContextMenuAction::Copy => self.run_menu_clipboard(commands::id::COPY),
+            ContextMenuAction::Paste => self.run_menu_clipboard(commands::id::PASTE),
+            ContextMenuAction::Archive => self.begin_archive_action(),
+            ContextMenuAction::DirectoriesFirst => self.toggle_directories_first(),
             ContextMenuAction::ComparePictures => {
                 if let Some(paths) = self.picture_pair() {
-                    self.wait_owned(ui::key("Opening picture comparison…"));
-                    self.ask(Request::ComparePictures(paths));
+                    if self.begin_launch(ui::key("Opening picture comparison…")) {
+                        self.ask(Request::ComparePictures(paths));
+                    }
                 }
             }
             ContextMenuAction::OpenInNewTab => self.open_selection_in_new_tab(),
@@ -9324,11 +10220,11 @@ impl App {
                 }
                 self.begin_rename();
             }
-            ContextMenuAction::Permissions => {
+            ContextMenuAction::Properties => {
                 if let Some(index) = entry {
                     self.select(index);
                 }
-                self.begin_permissions();
+                self.begin_properties();
             }
             ContextMenuAction::Trash => self.begin_delete(),
             ContextMenuAction::PermanentDelete => self.begin_permanent_items(false, captured),
@@ -9342,6 +10238,23 @@ impl App {
                 }
             }
             ContextMenuAction::CopyPath => self.copy_paths(entry),
+            ContextMenuAction::Pin => {
+                if let Some(path) = self.menu_folder(entry) {
+                    self.pin_folder(path);
+                }
+            }
+            ContextMenuAction::Unpin => {
+                if let Some(path) = self.menu_folder(entry) {
+                    self.unpin_folder(&path);
+                }
+            }
+            ContextMenuAction::PinHere => {
+                if self.can_pin_open_folder() {
+                    self.pin_folder(self.directory.clone());
+                }
+            }
+            // Rows of a pinned folder's own menu alone.
+            ContextMenuAction::MovePinUp | ContextMenuAction::MovePinDown => {}
         }
         self.settle_file_rows();
     }
@@ -9430,55 +10343,17 @@ impl App {
         }));
     }
 
-    fn context_menu_key(&mut self, key: Key, modifiers: TextFieldModifiers) -> bool {
-        if modifiers.control || modifiers.alt || modifiers.logo || modifiers.shift {
-            return false;
-        }
-        match key {
-            Key::Escape => {
-                self.context_menu = None;
-                self.settle_file_rows();
-                true
-            }
-            Key::Down | Key::Up => {
-                let rows = self.menu();
-                if let Some(menu) = &mut self.context_menu {
-                    menu.selected = crate::menu::step(&rows, menu.selected, key == Key::Down);
-                }
-                true
-            }
-            Key::Enter => {
-                if let Some(action) = self.menu_choice() {
-                    self.activate_context_menu(action);
-                }
-                true
-            }
-            _ => false,
-        }
-    }
-
-    pub fn menu(&self) -> Vec<crate::menu::Row<ContextMenuAction>> {
-        let table = self.context_commands();
-        crate::menu::grouped(self.menu_rows().iter().filter_map(|action| {
-            let row = table.menu([*action]).into_iter().next()?;
-            let crate::menu::Row::Item(item) = row else {
-                return None;
-            };
-            Some((item, action.begins_group()))
-        }))
-    }
-
-    pub fn menu_choice(&self) -> Option<ContextMenuAction> {
-        let row = self.context_menu.and_then(|menu| menu.selected)?;
-        self.menu().get(row).and_then(crate::menu::Row::action)
-    }
-
     fn open_terminal_here(&mut self) {
-        if self.in_trash() || self.searching() || self.working() {
+        if self.in_trash() || self.searching() {
             return;
         }
-        let directory = self.directory.clone();
-        self.wait_owned(ui::key("Opening SeedTerm here…"));
+        self.open_terminal_in(self.directory.clone());
+    }
+
+    fn open_terminal_in(&mut self, directory: PathBuf) {
+        if !self.begin_launch(ui::key("Opening SeedTerm here…")) {
+            return;
+        }
         self.ask(Request::OpenSeedTerm { directory });
     }
 
@@ -9511,107 +10386,6 @@ impl App {
                 self.selected_paths()
             } else {
                 Vec::new()
-            },
-        }
-    }
-
-    /// Taken before rows are replaced, for [`Self::keep_menu`] afterwards.
-    fn menu_subject(&self) -> Option<MenuSubject> {
-        let menu = self.context_menu?;
-        Some(MenuSubject {
-            entry: match menu.about {
-                MenuAbout::Entry(index) => self.row(index).map(|entry| entry.path.clone()),
-                MenuAbout::Directory | MenuAbout::Selection => None,
-            },
-            chosen: self.chosen(),
-            choosing: self.choice_pending(),
-            rows: self.menu_rows(),
-        })
-    }
-
-    /// Other programs change a folder at any moment, so new rows alone never
-    /// take an open menu away. It closes when it would now act on something
-    /// else, or when its own rows would change under the pointer.
-    fn keep_menu(&mut self, before: Option<MenuSubject>) {
-        let (Some(before), Some(mut menu)) = (before, self.context_menu.take()) else {
-            return;
-        };
-        if let MenuAbout::Entry(_) = menu.about {
-            let Some(index) = before
-                .entry
-                .as_deref()
-                .and_then(|path| self.row_index(path))
-            else {
-                return;
-            };
-            menu.about = MenuAbout::Entry(index);
-        }
-        let chosen = self.chosen();
-        let stands = chosen == before.chosen
-            || before.choosing && before.entry.is_some() && chosen.paths.iter().eq(&before.entry);
-        self.context_menu = Some(menu);
-        if !stands || self.menu_rows() != before.rows {
-            self.context_menu = None;
-        }
-    }
-
-    pub fn menu_rows(&self) -> &'static [ContextMenuAction] {
-        let Some(menu) = self.context_menu else {
-            return &[];
-        };
-        let searching = self.searching();
-        if !searching && self.projected_root() {
-            return match menu.about {
-                MenuAbout::Entry(_) | MenuAbout::Selection => &ContextMenuAction::REMOTE_ENTRY,
-                MenuAbout::Directory => &[],
-            };
-        }
-        if !searching && self.in_trash() {
-            return ContextMenuAction::rows_for(menu.about, true);
-        }
-        match menu.about {
-            MenuAbout::Directory => {
-                if searching {
-                    &[]
-                } else {
-                    &ContextMenuAction::DIRECTORY
-                }
-            }
-            MenuAbout::Entry(index) if self.is_selected(index) && self.picture_pair().is_some() => {
-                match (searching, self.background_image(index)) {
-                    (true, true) => &ContextMenuAction::SEARCH_BACKGROUND_PAIR,
-                    (true, false) => &ContextMenuAction::SEARCH_PICTURE_PAIR,
-                    (false, true) => &ContextMenuAction::BACKGROUND_PAIR,
-                    (false, false) => &ContextMenuAction::PICTURE_PAIR,
-                }
-            }
-            MenuAbout::Selection if self.picture_pair().is_some() => {
-                if searching {
-                    &ContextMenuAction::SEARCH_SELECTION_PAIR
-                } else {
-                    &ContextMenuAction::SELECTION_PAIR
-                }
-            }
-            MenuAbout::Entry(index) => match (
-                searching,
-                self.disk_image(index),
-                self.background_image(index),
-                self.row(index).is_some_and(Entry::is_directory),
-            ) {
-                (true, true, _, _) => &ContextMenuAction::SEARCH_DISK_IMAGE_ENTRY,
-                (true, false, true, _) => &ContextMenuAction::SEARCH_IMAGE_ENTRY,
-                (true, false, false, true) => &ContextMenuAction::SEARCH_FOLDER_ENTRY,
-                (true, false, false, false) => &ContextMenuAction::SEARCH_ENTRY,
-                (false, true, _, _) => &ContextMenuAction::DISK_IMAGE_ENTRY,
-                (false, false, true, _) => &ContextMenuAction::IMAGE_ENTRY,
-                (false, false, false, true) => &ContextMenuAction::FOLDER_ENTRY,
-                (false, false, false, false) => &ContextMenuAction::ENTRY,
-            },
-            MenuAbout::Selection => match (searching, self.chosen_disk_image().is_some()) {
-                (true, true) => &ContextMenuAction::SEARCH_SELECTION_DISK_IMAGE,
-                (true, false) => &ContextMenuAction::SEARCH_SELECTION,
-                (false, true) => &ContextMenuAction::SELECTION_DISK_IMAGE,
-                (false, false) => &ContextMenuAction::SELECTION,
             },
         }
     }
@@ -9875,7 +10649,7 @@ impl App {
     }
 
     pub fn opened_with(&mut self, path: &Path, result: Result<crate::open_with::Opened, String>) {
-        self.stop_waiting();
+        self.launch_answered();
         let name = files::display_name(path);
         match result {
             Ok(opened) => {
@@ -9894,13 +10668,12 @@ impl App {
                 } else {
                     base
                 };
-                if let Some(Err(reason)) = opened.remembered {
-                    self.say_trouble_detail(message, reason);
-                } else {
-                    self.say_success(message);
-                }
+                self.say_launched(match opened.remembered {
+                    Some(Err(reason)) => Err(ui::combine(message, reason.into())),
+                    _ => Ok(message),
+                });
             }
-            Err(reason) => self.notice.say(Words::trouble(reason)),
+            Err(reason) => self.say_launched(Err(reason.into())),
         }
     }
 
@@ -10278,10 +11051,6 @@ pub(super) fn trash_move_waiting(paths: &[PathBuf]) -> crate::regional::OwnedMes
 
 fn managed_session_path(path: &Path) -> bool {
     path.starts_with(crate::network_locations_protocol::SESSION_FILESYSTEMS_DIRECTORY)
-        || !path.is_absolute()
-        || path
-            .components()
-            .any(|part| part == std::path::Component::ParentDir)
 }
 
 pub(crate) fn unknown_details(entry: &Entry) -> Option<&'static str> {
@@ -10301,7 +11070,7 @@ impl crate::field_input::Host for App {
             return crate::network::text_field(self);
         }
         let (field, area) = if let Some(dialog) = &self.dialog {
-            if dialog.busy() {
+            if dialog.busy() || dialog.key_stop().is_some() {
                 return None;
             }
             (
@@ -10392,6 +11161,9 @@ impl crate::field_input::Host for App {
             return None;
         }
         if let Some(dialog) = &mut self.dialog {
+            if dialog.key_stop().is_some() {
+                return None;
+            }
             return dialog.field.as_mut();
         }
         if self.sidebar_split.has_keys() {
@@ -10413,6 +11185,7 @@ impl crate::field_input::Host for App {
         } else if self.dialog.is_some() {
             self.rename_edited();
             self.sync_chooser_filter();
+            self.sync_bulk_rename();
         } else if self.focus == Focus::Filter {
             self.note_file_manager_input();
             self.on_search_changed(false);
@@ -10452,17 +11225,7 @@ impl App {
             }
         }
         for job in self.take_preview_jobs() {
-            let preview = if job.look {
-                preview::look(&job.stamp.path)
-            } else {
-                preview::of(&job.stamp.path)
-            };
-            self.previewed(preview::Made {
-                stamp: job.stamp,
-                preview,
-                generation: job.generation,
-                look: job.look,
-            });
+            self.previewed(job.make_now());
         }
     }
 }
@@ -10920,7 +11683,13 @@ mod tests {
         for event in [
             Event::History(false),
             Event::Progress { percent: 99 },
-            Event::TransferProgress { bytes: 999 },
+            Event::TransferProgress(crate::worker::Transfer {
+                phase: crate::worker::TransferPhase::Copying,
+                bytes: 999,
+                verified: 0,
+                bytes_total: Some(1000),
+                name: None,
+            }),
             Event::ArchivePasswordNeeded {
                 archive: scratch.path.join("archive.zip"),
                 into: scratch.path.clone(),
@@ -11068,7 +11837,7 @@ mod tests {
                 .iter()
                 .map(|(_, _, label)| *label)
                 .collect::<Vec<_>>(),
-            vec!["New Directory", "New File", "Open Terminal Here"]
+            vec!["New Directory", "New File", "Paste", "Open Terminal Here"]
         );
         assert!(menu.placed.panel.x >= layout.window.x);
         assert!(menu.placed.panel.y >= layout.window.y);
@@ -11089,7 +11858,8 @@ mod tests {
 
         let (scratch, mut terminal) = window("directory-menu-terminal");
         open_context_menu(&mut terminal);
-        let terminal_index = ContextMenuAction::DIRECTORY
+        let terminal_index = terminal
+            .menu_rows()
             .iter()
             .position(|action| *action == ContextMenuAction::OpenTerminal)
             .expect("the directory menu offers SeedTerm");
@@ -11181,11 +11951,14 @@ mod tests {
             vec![
                 "Open",
                 "Open with…",
+                "Cut",
+                "Copy",
                 "Rename",
                 "Copy path",
-                "Permissions…",
+                "Compress",
                 "Move to Trash (Delete)",
-                "Delete Permanently…"
+                "Delete Permanently…",
+                "Properties"
             ]
         );
         assert!(menu.placed.panel.right() <= layout.window.right());
@@ -11196,7 +11969,7 @@ mod tests {
             rule.y > choices[1].0.bottom() && rule.y < choices[2].0.y,
             "the rule parts opening from changing"
         );
-        let last = rules.last().expect("a rule between the groups");
+        let last = rules[rules.len() - 2];
         let trash = choices
             .iter()
             .find(|(_, action, _)| *action == ContextMenuAction::Trash)
@@ -11223,6 +11996,7 @@ mod tests {
     #[test]
     fn the_actions_menu_keeps_the_choice_and_offers_what_can_be_done_to_it() {
         let (_scratch, mut app) = window("actions-menu");
+        app.resized(1000, 900);
         app.select(0);
         app.activate(Target::Actions, false);
         assert_eq!(
@@ -11242,13 +12016,22 @@ mod tests {
                 .map(|(_, _, label)| *label)
                 .collect::<Vec<_>>(),
             vec![
+                "Open in New Tab",
+                "Open with…",
                 "New Directory",
                 "New File",
-                "Permissions…",
+                "Cut",
+                "Copy",
+                "Paste",
+                "Rename",
+                "Copy path",
+                "Compress",
                 "Move to Trash (Delete)",
                 "Delete Permanently…",
                 "Undo (Ctrl+Z)",
-                "Open Terminal Here"
+                "Open Terminal Here",
+                "Directories first",
+                "Properties"
             ]
         );
         assert!(menu.placed.panel.right() <= layout.window.right());
@@ -11332,7 +12115,8 @@ mod tests {
                 "Restore to Directory…",
                 "Delete Permanently…",
                 "Empty Trash…",
-                "Undo (Ctrl+Z)"
+                "Undo (Ctrl+Z)",
+                "Directories first"
             ]
         );
         app.context_menu = None;
@@ -11370,7 +12154,12 @@ mod tests {
 
         let (scratch, mut deleting) = window("entry-menu-delete");
         deleting.open_entry_menu("notes.txt");
-        for _ in 0..ContextMenuAction::ENTRY.len() - 1 {
+        let trash_index = deleting
+            .menu_rows()
+            .iter()
+            .position(|action| *action == ContextMenuAction::Trash)
+            .expect("the entry menu offers Trash");
+        for _ in 0..=trash_index {
             assert!(deleting.press_key(Key::Down));
         }
         assert!(deleting.press_key(Key::Enter));
@@ -14116,7 +14905,8 @@ mod tests {
                 size: 0,
             },
             generation: 0,
-            look: false,
+            look: None,
+            whole: false,
         });
         app.leave_before_removal(&row);
         assert_eq!(app.directory, app.home);
@@ -14205,6 +14995,15 @@ mod tests {
             layout::compute(&app).sidebar.bar.track.is_empty(),
             "a tall window needs no sidebar scrollbar"
         );
+        let chips = |app: &App| {
+            let sidebar = layout::compute(app).sidebar;
+            let chips = sidebar
+                .volumes
+                .iter()
+                .map(|row| (row.action.x, row.secondary.x));
+            (sidebar.content.width, chips.collect::<Vec<_>>())
+        };
+        let unscrolled = chips(&app);
 
         app.resized(900, 300);
         let layout = layout::compute(&app);
@@ -14212,6 +15011,7 @@ mod tests {
             !layout.sidebar.bar.track.is_empty(),
             "a short window offered no way to reach the rows below the fold"
         );
+        assert_eq!(chips(&app), unscrolled, "no button moves aside for the bar");
         let last = layout.sidebar.volumes.last().expect("a volume row").area;
         assert!(
             last.y >= layout.sidebar.content.bottom(),
@@ -14571,19 +15371,22 @@ mod tests {
             ("terminal-command-leading-space", " cmd"),
             ("terminal-command-trailing-space", "cmd "),
         ] {
-            let (_scratch, mut app) = window(name);
+            let (scratch, mut app) = window(name);
             app.focus = Focus::Path;
             app.path.set(typed.to_owned());
             app.press_key(Key::Enter);
             app.finish_fixture_listing();
-            assert_eq!(
-                app.work_requests(),
-                vec![Request::ListDirectory {
-                    owner: crate::app::ListOwner::Main,
-                    request: app.pending_listing_request.unwrap(),
-                    path: PathBuf::from(typed.trim())
-                }],
-                "{typed:?} must only ask the worker to inspect a relative directory"
+            assert!(
+                app.work_requests().is_empty(),
+                "{typed:?} only names something in the open folder"
+            );
+            assert_eq!(app.directory, scratch.path);
+            assert!(
+                app.notice
+                    .text()
+                    .contains(&*scratch.path.join(typed.trim()).to_string_lossy()),
+                "{}",
+                app.notice.text()
             );
         }
     }
@@ -14691,15 +15494,21 @@ mod tests {
         let (scratch, mut app) = window("crumbs-shortened");
         let deep = scratch.path.join("Bilder/eins/zwei/drei/vier/fünf");
         fs::create_dir_all(&deep).expect("a deep folder");
-        app.resized(640, 480);
         app.go(&deep);
         app.finish_fixture_listing();
-        let toolbar = layout::compute(&app).toolbar;
+        // Wide enough for a few steps, and too narrow for all of them.
+        let whole = crate::files::breadcrumbs(&app.directory).len();
+        let toolbar = (640..2000)
+            .step_by(20)
+            .find_map(|width| {
+                app.resized(width, 480);
+                let toolbar = layout::compute(&app).toolbar;
+                (3..whole)
+                    .contains(&toolbar.crumbs.len())
+                    .then_some(toolbar)
+            })
+            .expect("the bar shortens the trail");
         let crumbs = toolbar.crumbs;
-        assert!(
-            crumbs.len() < crate::files::breadcrumbs(&app.directory).len(),
-            "the bar shortened the trail"
-        );
         let (last, shown, _) = crumbs.last().cloned().expect("a trail");
         assert_eq!(shown, deep);
         assert_eq!(last.width, app.crumb_width("fünf"));
@@ -14709,6 +15518,119 @@ mod tests {
         assert_eq!(crumbs[step].1, parent);
         app.activate(Target::Crumb(step), false);
         assert_eq!(app.directory, parent);
+    }
+
+    #[test]
+    fn a_shortened_trail_says_that_steps_are_missing_and_pressing_there_edits_the_path() {
+        let (scratch, mut app) = window("crumbs-left-out");
+        app.resized(1100, 600);
+        let toolbar = layout::compute(&app).toolbar;
+        if toolbar.crumbs.len() == crate::files::breadcrumbs(&app.directory).len() {
+            assert_eq!(toolbar.crumbs_left_out, None, "a whole trail says nothing");
+        }
+        let deep = scratch.path.join("Bilder/eins/zwei/drei/vier/fünf");
+        fs::create_dir_all(&deep).expect("a deep folder");
+        app.resized(640, 480);
+        app.go(&deep);
+        app.finish_fixture_listing();
+        let layout = layout::compute(&app);
+        let crumbs = &layout.toolbar.crumbs;
+        let gap = layout.toolbar.crumbs_left_out.expect("steps are left out");
+        assert_eq!(gap.x, crumbs[0].0.right(), "right after the first step");
+        assert_eq!(crumbs[1].0.x, gap.right());
+        assert!(crumbs.last().unwrap().0.right() <= layout.toolbar.path.right());
+
+        let (x, y) = (f64::from(gap.centre_x()), f64::from(gap.centre_y()));
+        assert_eq!(layout.target_at(x, y), Some(Target::PathField));
+        let mut shell = crate::shell::test::TestWindow::open(
+            seeddesk_app_ui::stall::SeedDeskComponent::from_id("crumbs-fixture").unwrap(),
+            crate::shell::Window::new("Files", 640, 480),
+            |_, _| TestShellBrowser(app),
+        );
+        let inside = |area: &seeddesk_ui::shown_text::Area| {
+            (gap.x..gap.right()).contains(&area.x) && (gap.y..gap.bottom()).contains(&area.y)
+        };
+        assert!(shell
+            .shown_lines()
+            .iter()
+            .any(|(text, area)| text == layout::CRUMBS_LEFT_OUT && inside(area)));
+        shell.click(x, y);
+        assert_eq!(shell.app().0.focus, Focus::Path);
+        assert_eq!(shell.app().0.directory, deep);
+        assert_eq!(shell.app().0.path.text(), deep.to_string_lossy());
+    }
+
+    /// What is typed is taken from the open folder, so the bar, the trail and
+    /// Up go on naming the real place.
+    #[test]
+    fn a_relative_path_is_taken_from_the_open_folder() {
+        let (scratch, mut app) = window("typed-relative");
+        fs::create_dir_all(scratch.path.join("Bilder/eins")).unwrap();
+        let take = |app: &mut App, typed: &str| {
+            app.focus = Focus::Path;
+            app.path.set(typed.to_owned());
+            app.take_typed_path();
+            app.finish_fixture_listing();
+        };
+        take(&mut app, "Bilder/eins");
+        assert_eq!(app.directory, scratch.path.join("Bilder/eins"));
+        assert_eq!(app.path.text(), app.directory.to_string_lossy());
+        assert_eq!(
+            layout::compute(&app).toolbar.crumbs.last().unwrap().1,
+            app.directory
+        );
+        take(&mut app, "..");
+        assert_eq!(app.directory, scratch.path.join("Bilder"));
+        take(&mut app, "./eins/../../Bilder/./eins/");
+        assert_eq!(app.directory, scratch.path.join("Bilder/eins"));
+        app.go_up();
+        app.finish_fixture_listing();
+        assert_eq!(app.directory, scratch.path.join("Bilder"));
+
+        let dotted = format!("{}/Bilder/../Bilder/eins", scratch.path.display());
+        take(&mut app, &dotted);
+        assert_eq!(app.directory, scratch.path.join("Bilder/eins"));
+
+        // Nothing is there, and the window stays where it was.
+        take(&mut app, "../missing");
+        assert_eq!(app.directory, scratch.path.join("Bilder/eins"));
+        assert_eq!(app.notice.tone(), Some(Tone::Trouble));
+
+        app.focus = Focus::Path;
+        app.path.set("../eins".to_owned());
+        assert_eq!(app.untaken_path(), None, "that is the folder shown");
+        take(&mut app, crate::trash::VIEW);
+        assert!(app.in_trash());
+        app.path.set("Bilder".to_owned());
+        app.take_typed_path();
+        app.finish_fixture_listing();
+        assert_eq!(app.directory, app.home.join("Bilder"));
+    }
+
+    #[test]
+    fn restore_to_directory_takes_the_home_folders_short_name() {
+        let (scratch, mut app) = window("restore-home");
+        for (typed, wanted) in [
+            ("~/Bilder", scratch.path.join("Bilder")),
+            ("~", scratch.path.clone()),
+        ] {
+            app.dialog = Some(
+                Dialog::new(
+                    DialogKind::RestoreTo { items: Vec::new() },
+                    "Restore",
+                    "Where to?",
+                )
+                .with_field(Field::new(typed)),
+            );
+            app.take_requests();
+            app.confirm_dialog();
+            let Request::Restore { into, .. } = app.take_admitted_file_request() else {
+                panic!("a restore was asked for");
+            };
+            assert_eq!(into, Some(wanted));
+            let identity = app.pending_file_identity().unwrap();
+            app.file_operation_event(identity, crate::worker::Event::Done(Outcome::default()));
+        }
     }
 
     fn click_through_fields(app: &mut App, input: &mut crate::field_input::Input, x: f64, y: f64) {
@@ -15461,8 +16383,9 @@ mod tests {
         assert_eq!(target.into, scratch.path);
         assert_eq!(target.mark, None, "the list itself is what is drawn");
 
-        let toolbar = layout::compute(&app).toolbar.path;
-        assert!(app.drag_moved(f64::from(toolbar.x + 4), f64::from(toolbar.centre_y())));
+        let toolbar = layout::compute(&app).toolbar;
+        let (here, _, _) = toolbar.crumbs.last().expect("the open folder's step");
+        assert!(app.drag_moved(f64::from(here.centre_x()), f64::from(here.centre_y())));
         assert!(app.drop_target().is_none());
 
         let places = layout::compute(&app).sidebar.places;
@@ -15692,6 +16615,50 @@ mod tests {
                 name: "journal.txt".into(),
             }]
         );
+    }
+
+    #[test]
+    fn a_second_click_long_after_the_first_still_edits_the_name() {
+        let (_scratch, mut app) = window("slow-name-click-later");
+        let list = layout::compute(&app).list;
+        let label = list.label(list.table.row(2));
+        app.pointer_moved(f64::from(label.centre_x()), f64::from(label.centre_y()));
+        for time in [1000, 61_000] {
+            app.press();
+            app.release(time);
+        }
+        assert!(app.renaming());
+    }
+
+    #[test]
+    fn f2_brings_a_chosen_name_scrolled_out_of_sight_back_to_edit_it() {
+        let scratch = Directory::new("rename-scrolled-away");
+        for index in 0..200 {
+            scratch.write(format!("file-{index:03}"), "");
+        }
+        let mut app = fixture_app(&scratch.path);
+        app.resized(700, 400);
+        app.select(1);
+        app.scroll_by(150);
+        let path = scratch.path.join("file-001");
+        assert!(layout::visible_name(&app, &path).is_none());
+        app.press_key(Key::F2);
+        assert_eq!(app.rename_path(), Some(path.as_path()));
+        assert!(layout::visible_name(&app, &path).is_some());
+        assert_eq!(app.text_field().unwrap().field.text(), "file-001");
+    }
+
+    #[test]
+    fn neither_trash_nor_a_place_read_through_its_owner_is_measured() {
+        let (_scratch, mut app) = window("space-unmeasured");
+        assert!(app.measure_space_request().is_some());
+        app.go(Path::new(crate::trash::VIEW));
+        assert!(app.in_trash());
+        assert!(app.measure_space_request().is_none());
+        assert!(!app.has_request(|request| matches!(
+            request,
+            Request::Space { .. } | Request::SpaceMeasured { .. }
+        )));
     }
 
     #[test]
@@ -17193,8 +18160,8 @@ mod tests {
         app.press();
         app.release(9000);
         app.finish_fixture_listing();
-        assert_eq!(app.directory, scratch.path);
-        assert!(!app.renaming());
+        assert_eq!(app.directory, scratch.path, "nothing is opened");
+        assert!(app.renaming(), "the second one is on a chosen name");
     }
 
     fn drag_a_row(app: &mut App, index: usize, by: i32) {
@@ -17715,6 +18682,291 @@ mod tests {
         );
     }
 
+    #[track_caller]
+    fn lit_answer(app: &App) -> Option<usize> {
+        let layout = layout::compute(app);
+        let buttons = layout.dialog.expect("a dialog").frame.buttons;
+        let pixels = crate::test_helpers::render_pixels(app, true);
+        let lit: Vec<usize> = (0..buttons.len())
+            .filter(|index| {
+                let button = buttons[*index];
+                crate::test_helpers::pixel_at(&pixels, app, button.centre_x(), button.y)
+                    == crate::theme::field_edge_focused()
+            })
+            .collect();
+        assert!(lit.len() <= 1, "one control has the keys: {lit:?}");
+        let inventory = crate::inspect::inventory(app, 512);
+        for (index, button) in buttons.iter().enumerate() {
+            let (x, y) = (button.centre_x(), button.centre_y());
+            let node = crate::inspect::payload(app, f64::from(x), f64::from(y))
+                .unwrap()
+                .nodes
+                .pop()
+                .unwrap();
+            let described = crate::test_helpers::find_node(
+                &inventory,
+                |found| found.role == "button" && found.label == node.label,
+                "the answer",
+            );
+            assert_eq!(
+                described.interaction.focused,
+                Some(lit.contains(&index)),
+                "{} reads as it is drawn",
+                node.label
+            );
+        }
+        lit.first().copied()
+    }
+
+    /// Enter out of habit gives up; running is walked to on purpose.
+    #[test]
+    fn tab_walks_the_run_question_and_enter_or_space_presses_where_it_stands() {
+        let (scratch, mut app) = window_with_a_program("run-keys");
+        let program = scratch.path.join("run-me");
+        ask_to_run(&mut app, &program);
+        assert_eq!(
+            app.dialog.as_ref().unwrap().buttons(),
+            ["Cancel", "Open", "Run"]
+        );
+        assert_eq!(lit_answer(&app), Some(0), "the keys start on giving up");
+        app.press_key(Key::Enter);
+        assert!(app.dialog.is_none());
+        assert!(
+            app.work_requests().is_empty(),
+            "a reflex Enter runs nothing"
+        );
+
+        ask_to_run(&mut app, &program);
+        for expected in [1, 2, 0, 1] {
+            app.press_key(Key::Tab);
+            assert_eq!(lit_answer(&app), Some(expected));
+        }
+        for expected in [0, 2] {
+            app.press_key_mod(Key::Tab, shift());
+            assert_eq!(lit_answer(&app), Some(expected));
+        }
+        app.press_key(Key::Enter);
+        assert!(app.dialog.is_none());
+        assert!(
+            matches!(app.work_requests().as_slice(), [Request::Run { path, .. }] if *path == program)
+        );
+        app.finished(Outcome::default());
+
+        ask_to_run(&mut app, &program);
+        app.press_key(Key::Space);
+        assert!(app.dialog.is_none(), "Space gives up from there too");
+        assert!(app.work_requests().is_empty());
+        ask_to_run(&mut app, &program);
+        app.press_key(Key::Tab);
+        app.press_key(Key::Space);
+        assert!(
+            matches!(app.work_requests().as_slice(), [Request::Open { path, .. }] if *path == program)
+        );
+    }
+
+    #[test]
+    fn a_disguised_file_is_opened_from_the_keys_only_after_tab() {
+        let (scratch, mut app) = window("open-disguised-keys");
+        let path = scratch.path.join("notes.txt");
+        let ask = |app: &mut App| {
+            app.worker_event(crate::worker::Event::AskBeforeOpening {
+                path: path.clone(),
+                question: crate::open_file::Question::NotAPicture {
+                    kind: "application/x-java-archive".to_owned(),
+                },
+            });
+            app.take_requests();
+        };
+        ask(&mut app);
+        assert_eq!(lit_answer(&app), Some(0));
+        app.press_key(Key::Enter);
+        assert!(app.dialog.is_none() && app.work_requests().is_empty());
+        ask(&mut app);
+        app.press_key(Key::Tab);
+        assert_eq!(lit_answer(&app), Some(1));
+        app.press_key(Key::Space);
+        assert!(matches!(
+            app.work_requests().as_slice(),
+            [Request::Open { path: opened, .. }] if *opened == path
+        ));
+    }
+
+    #[test]
+    fn device_preferences_are_changed_from_the_keys() {
+        use crate::removable_devices_protocol as wire;
+        let (_scratch, mut app) = window("device-preferences-keys");
+        app.deliver_removable(device_model());
+        app.activate(Target::DevicePreferences, false);
+        assert_eq!(lit_answer(&app), None, "nothing is walked to yet");
+        app.press_key(Key::Tab);
+        assert_eq!(lit_answer(&app), Some(0));
+        app.press_key(Key::Tab);
+        assert_eq!(lit_answer(&app), Some(1));
+        device_work(&mut app);
+        app.press_key(Key::Enter);
+        let asked = device_work(&mut app);
+        assert!(
+            matches!(
+                asked.as_slice(),
+                [Request::Device(wire::Request::SetPreferences { .. })]
+            ),
+            "{asked:?}"
+        );
+    }
+
+    /// The field, the list, the check box and every answer, through the
+    /// window's own field input: a control that has the keys takes them all.
+    #[test]
+    fn open_with_is_answered_without_a_pointer() {
+        let (_scratch, mut app) = window("open-with-keys");
+        let path = open_with_dialog(&mut app);
+        let mut window = crate::shell::test::TestWindow::open(
+            seeddesk_app_ui::stall::SeedDeskComponent::from_id("open-with-fixture").unwrap(),
+            crate::shell::Window::new("Open with", 900, 700),
+            |_, _| TestShellBrowser(app),
+        );
+        let words = |window: &crate::shell::test::TestWindow<TestShellBrowser>| {
+            let dialog = window.app().0.dialog.as_ref().unwrap();
+            (
+                dialog.field.as_ref().unwrap().text().to_owned(),
+                dialog.chooser.as_ref().unwrap().always,
+            )
+        };
+        window.type_text("Note");
+        window.press_key(Key::Tab);
+        assert!(window.app().0.text_field().is_none(), "the caret is gone");
+        window.press_key(Key::Space).type_text("x");
+        assert_eq!(words(&window), ("Note".to_owned(), true));
+        window.press_key(Key::Space);
+        assert_eq!(words(&window), ("Note".to_owned(), false));
+        window.press_key(Key::Space);
+
+        window.press_key(Key::Tab);
+        assert_eq!(lit_answer(&window.app().0), Some(0));
+        window.press_key(Key::Tab);
+        assert_eq!(lit_answer(&window.app().0), Some(1));
+        window.press_key(Key::Tab);
+        assert_eq!(lit_answer(&window.app().0), None, "back in the field");
+        window.type_text("p");
+        assert_eq!(words(&window), ("Notep".to_owned(), true));
+
+        // A press in the field takes the keys back from an answer.
+        window.press_key(Key::Tab).press_key(Key::Tab);
+        let field = layout::compute(&window.app().0).dialog.unwrap().field;
+        window.click_in(field);
+        window.type_text("a");
+        assert_eq!(words(&window).0.len(), 6);
+        window.press_key(Key::Backspace);
+
+        window.chord(crate::shell::test::SHIFT, crate::shell::Keysym::Tab);
+        assert_eq!(lit_answer(&window.app().0), Some(1));
+        window.press_key(Key::Enter);
+        let requests = window.app_mut().0.take_requests();
+        assert!(
+            matches!(
+                requests.as_slice(),
+                [Request::OpenWith { path: opened, program, always: true, .. }]
+                    if *opened == path && program.name == "Notepad"
+            ),
+            "{requests:?}"
+        );
+    }
+
+    #[test]
+    fn a_failed_program_search_is_asked_again_from_the_keys() {
+        let (_scratch, mut app) = window("open-with-retry-keys");
+        let (request, path) = begin_open_with_dialog(&mut app);
+        app.open_with_programs_owned(request, &path, Err("The desktop did not answer.".into()));
+        assert_eq!(app.dialog.as_ref().unwrap().alternative, "Retry");
+        app.take_requests();
+        app.press_key(Key::Tab);
+        app.press_key(Key::Tab);
+        assert_eq!(lit_answer(&app), Some(1), "past Cancel, on Retry");
+        app.press_key(Key::Enter);
+        assert!(matches!(
+            app.take_requests().as_slice(),
+            [Request::OpenWithProgramsOwned { path: asked, .. }] if *asked == path
+        ));
+        assert_eq!(
+            lit_answer(&app),
+            None,
+            "the answer that went away hands the keys back to the field"
+        );
+        assert!(app.text_field().is_some());
+    }
+
+    #[track_caller]
+    fn text_window(app: App) -> crate::shell::test::TestWindow<TestShellBrowser> {
+        let (width, height) = (app.width, app.height);
+        crate::shell::test::TestWindow::open(
+            seeddesk_app_ui::stall::SeedDeskComponent::from_id("text-fixture").unwrap(),
+            crate::shell::Window::new("Files", width, height),
+            |_, _| TestShellBrowser(app),
+        )
+    }
+
+    #[test]
+    fn what_the_sidebar_says_is_dragged_over_and_copied_and_its_rows_keep_their_press() {
+        let (_scratch, mut app) = window("sidebar-text");
+        app.resized(1000, 900);
+        let note = app.device_note().expect("no service answers the fixture");
+        let sidebar = layout::compute(&app).sidebar;
+        let (line, add) = (sidebar.volumes_empty, sidebar.network_add);
+        let mut window = text_window(app);
+        let y = f64::from(line.centre_y());
+        let start = f64::from(line.x + crate::theme::role_padding() + 5);
+        assert!(window.selects_text_at(start, y, false));
+        window.drag((start, y), (f64::from(line.right() - 1), y), 4);
+        window.chord(crate::shell::test::CTRL, crate::shell::Keysym::c);
+        assert_eq!(window.copied_text().as_deref(), Some(note.as_str()));
+        let row = (
+            f64::from(add.x + crate::theme::role_padding() + 5),
+            f64::from(add.centre_y()),
+        );
+        assert!(!window.selects_text_at(row.0, row.1, false));
+        assert!(window.selects_text_at(row.0, row.1, true));
+    }
+
+    #[test]
+    fn a_file_name_shortened_in_the_middle_is_copied_whole() {
+        let scratch = Directory::new("copy-long-name");
+        let name = format!("{}.tar.gz", "a-very-long-name-".repeat(12));
+        scratch.write(&name, "");
+        let mut app = fixture_app(&scratch.path);
+        app.resized(900, 500);
+        let list = layout::compute(&app).list;
+        let label = list.label(list.table.row(0));
+        let mut window = text_window(app);
+        let y = f64::from(label.centre_y());
+        assert!(
+            !window.shown_lines().iter().any(|(text, _)| *text == name),
+            "the name does not fit"
+        );
+        window.hold(crate::shell::test::ALT);
+        window.drag(
+            (f64::from(label.x + 1), y),
+            (f64::from(label.right() - 1), y),
+            4,
+        );
+        window.hold(crate::shell::test::NONE);
+        window.chord(crate::shell::test::CTRL, crate::shell::Keysym::c);
+        assert_eq!(window.copied_text().as_deref(), Some(name.as_str()));
+    }
+
+    #[test]
+    fn the_network_panel_covers_the_words_it_stands_over() {
+        let (_scratch, mut app) = window("network-covers");
+        app.resized(1000, 800);
+        let line = layout::compute(&app).status.line.message;
+        let at = (f64::from(line.x + 4), f64::from(line.centre_y()));
+        let mut window = text_window(app);
+        assert!(window.selects_text_at(at.0, at.1, true));
+        window.app_mut().0.activate(Target::NetworkManager, false);
+        window.repaint();
+        assert!(window.app().0.network.panel_open());
+        assert!(!window.selects_text_at(at.0, at.1, true));
+    }
+
     #[test]
     fn a_file_that_cannot_be_run_is_opened_without_being_asked_about() {
         let (scratch, mut app) = window_with_a_program("run-not-a-program");
@@ -18213,8 +19465,15 @@ mod tests {
         let asked = app.take_preview_jobs();
         assert_eq!(asked.len(), 1, "the file, and not the folder");
         assert_eq!(asked[0].stamp.path, scratch.path.join("notes.txt"));
+        assert!(!asked[0].whole, "a row's small mark shows no text");
+        let mark = asked[0].clone();
 
         app.set_view(View::Preview);
+        app.queue_visible_work();
+        let asked = app.take_preview_jobs();
+        assert_eq!(asked.len(), 1);
+        assert!(asked[0].whole, "a tile shows the first lines");
+        app.set_view(View::Grid);
         app.queue_visible_work();
         assert!(
             app.take_preview_jobs().is_empty(),
@@ -18223,6 +19482,14 @@ mod tests {
 
         let entry = app.row(1).expect("the file").clone();
         assert!(app.awaiting_preview(&entry));
+        assert!(
+            !app.previewed(mark.make_now()),
+            "what the mark learnt changes no tile"
+        );
+        assert!(
+            app.awaiting_preview(&entry),
+            "and the tile is still waited for"
+        );
         assert!(app.previewed(made_preview(
             Stamp::of(&entry),
             asked[0].generation,
@@ -18240,11 +19507,72 @@ mod tests {
     }
 
     #[test]
+    fn the_list_repaints_for_a_picture_and_for_nothing_else() {
+        let scratch = Directory::new("preview-list-repaint");
+        scratch.write("notes.txt", "hello");
+        let mut app = fixture_app(&scratch.path);
+        app.queue_visible_work();
+        let job = app.take_preview_jobs().pop().unwrap();
+        assert!(!app.previewed(job.clone().make_now()));
+        let entry = app.row(0).unwrap().clone();
+        assert_eq!(app.preview_of(&entry), None, "its words were not read");
+        app.queue_visible_work();
+        assert!(app.take_preview_jobs().is_empty(), "and it is asked once");
+
+        app.reread();
+        app.finish_fixture_listing();
+        app.queue_visible_work();
+        let job = app.take_preview_jobs().pop().unwrap();
+        let picture = crate::picture::Picture::new(1, 1, vec![0xff00_00ff]).unwrap();
+        assert!(app.previewed(made_preview(
+            job.stamp,
+            job.generation,
+            Preview::Picture(Arc::new(picture)),
+        )));
+    }
+
+    #[test]
+    fn what_was_scrolled_past_unread_is_asked_for_again_when_it_comes_back() {
+        let scratch = Directory::new("preview-scrolled");
+        for index in 0..200 {
+            scratch.write(format!("notes-{index:03}.txt"), "hello");
+        }
+        let mut app = fixture_app(&scratch.path);
+        app.set_view(View::Preview);
+        let frontier = crate::preview::Frontier::new(app.generation());
+        app.queue_visible_work();
+        let first = app.row(0).unwrap().clone();
+        app.admit_visible_previews(&frontier);
+        assert!(app.awaiting_preview(&first));
+        let shown = app.making.len();
+
+        app.land_on(199);
+        app.queue_visible_work();
+        app.admit_visible_previews(&frontier);
+        assert!(
+            !app.awaiting_preview(&first),
+            "nothing reads what was scrolled past"
+        );
+        assert!(
+            app.making.len() <= shown + 1,
+            "only what is on screen is waited for"
+        );
+
+        app.land_on(0);
+        app.queue_visible_work();
+        assert!(app.awaiting_preview(&first));
+        app.admit_visible_previews(&frontier);
+        let (job, _) = frontier.take().unwrap();
+        assert_eq!(job.stamp.path, first.path, "and it is read first again");
+    }
+
+    #[test]
     fn a_stale_preview_cannot_consume_a_new_request_for_the_same_path() {
         let scratch = Directory::new("preview-stale-generation");
         scratch.write("notes.txt", "kept");
         fs::create_dir(scratch.path.join("elsewhere")).unwrap();
         let mut app = fixture_app(&scratch.path);
+        app.set_view(View::Preview);
         app.queue_visible_work();
         let old = app.take_preview_jobs().pop().unwrap();
         app.go(&scratch.path.join("elsewhere"));
@@ -18266,7 +19594,7 @@ mod tests {
         )));
         assert!(app.awaiting_preview(&entry));
         assert_eq!(app.preview_of(&entry), None);
-        assert!(app.made.is_empty());
+        assert!(app.previews.is_empty());
         assert!(app.previewed(made_preview(
             current.stamp,
             current.generation,
@@ -18295,6 +19623,7 @@ mod tests {
             .set_times(at(100_000_000))
             .unwrap();
         let mut app = fixture_app(&scratch.path);
+        app.set_view(View::Preview);
         app.queue_visible_work();
         let old = app.take_preview_jobs().pop().unwrap();
         assert!(app.previewed(made_preview(
@@ -18345,6 +19674,7 @@ mod tests {
             let path = scratch.path.join("notes.txt");
             seeddesk_atomic_file::write(&path, "old").unwrap();
             let mut app = fixture_app(&scratch.path);
+            app.set_view(View::Preview);
             app.queue_visible_work();
             let old = app.take_preview_jobs().pop().unwrap();
             let old_entry = app.row(0).unwrap().clone();
@@ -18377,7 +19707,7 @@ mod tests {
                 let expected = reply.preview.clone();
                 assert!(app.previewed(reply.clone()));
                 assert_eq!(app.previews.get(&stamp), Some(&expected));
-                assert!(!app.making.contains(&stamp));
+                assert!(!app.making.contains_key(&stamp));
                 assert!(
                     !app.previewed(reply),
                     "a duplicate reply was already consumed"
@@ -18430,28 +19760,32 @@ mod tests {
     }
 
     #[test]
-    fn only_so_many_pictures_are_kept_however_far_the_list_is_scrolled() {
+    fn scrolling_through_a_folder_keeps_so_many_previews_and_everything_on_screen() {
         let scratch = Directory::new("preview-cache");
-        let wanted = super::KEPT_PREVIEWS + 40;
-        for index in 0..wanted {
+        for index in 0..160 {
             scratch.write(format!("file{index:04}.txt"), "x");
         }
         let mut app = fixture_app(&scratch.path);
+        app.previews = crate::preview::cache::Cache::within(1, 40);
         app.set_view(View::Preview);
+        let on_screen = |app: &App| {
+            layout::table(app)
+                .drawn()
+                .filter_map(|index| app.row(index))
+                .all(|entry| app.preview_of(entry).is_some())
+        };
         while app.scroll.offset() * app.columns() + app.page() < app.row_count() {
             app.work_now();
+            assert!(on_screen(&app), "what is on screen stays");
             app.scroll_by(1);
         }
         app.work_now();
-        assert!(
-            app.previews.len() <= super::KEPT_PREVIEWS,
-            "{} were kept",
-            app.previews.len()
-        );
-        assert!(
-            app.previews.len() > 8,
-            "and the last ones scrolled to still are"
-        );
+        assert!(on_screen(&app));
+        let kept = app
+            .rows()
+            .filter(|entry| app.preview_of(entry).is_some())
+            .count();
+        assert!(kept <= 40, "{kept} were kept");
     }
 
     #[test]
@@ -19271,6 +20605,71 @@ mod tests {
     }
 
     #[test]
+    fn every_line_has_room_for_its_letters_at_every_text_size() {
+        use seeddesk_ui::appearance::{self, Snapshot, TextSize};
+        struct Restore;
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                appearance::adopt(Snapshot::default());
+            }
+        }
+        let _restore = Restore;
+        let (_scratch, mut app) = window("text-size-room");
+        app.resized(1100, 900);
+        serve_disks(&mut app, Path::new("/media/seeddesk/Archiv"));
+        app.deliver_network_settled(vec![saved_location("photos", false)]);
+        app.space = Some(crate::devices::Space {
+            path: app.directory.clone(),
+            mount: "/".into(),
+            total: 1000,
+            available: 400,
+        });
+        let mut drawn = Vec::new();
+        for size in TextSize::CHECKED {
+            let mut snapshot = Snapshot::default();
+            snapshot.preferences.text_size = size;
+            appearance::adopt(snapshot);
+            app.appearance_changed();
+            let line = app.text.line_height(crate::theme::text_size());
+            let small = app.text.line_height(crate::theme::small_text_size());
+            for view in [View::Preview, View::Grid] {
+                app.set_view(view);
+                let list = layout::compute(&app).list;
+                let cell = list.rows.first().expect("an entry").0;
+                let (art, label, detail) = (list.art(cell), list.label(cell), list.detail(cell));
+                let said = format!("{view:?} {size:?}: {art:?} {label:?} {detail:?} in {cell:?}");
+                assert!(label.height >= line && detail.height >= small, "{said}");
+                assert!(detail.bottom() <= cell.bottom(), "{said}");
+                assert!(art.intersect(label).is_empty(), "{said}");
+                drawn.push((size.percent(), art.height));
+            }
+            let sidebar = layout::compute(&app).sidebar;
+            let volume = sidebar.volumes.last().expect("a drive");
+            let network = sidebar.network.last().expect("a location");
+            for (what, area, least) in [
+                ("drive", volume.title, line),
+                ("drive detail", volume.detail, small),
+                ("location", network.title, line),
+                ("location detail", network.detail, small),
+                ("button", volume.action, small),
+                ("disk", sidebar.space.mount, small),
+                ("disk detail", sidebar.space.detail, small),
+            ] {
+                assert!(
+                    area.height >= least,
+                    "{what} {size:?}: {area:?} for {least}"
+                );
+            }
+            crate::test_helpers::render_pixels(&app, true);
+        }
+        // Pictures grow with the words beside them.
+        assert!(
+            drawn[4].1 > drawn[2].1 && drawn[5].1 > drawn[3].1,
+            "{drawn:?}"
+        );
+    }
+
+    #[test]
     fn two_selected_pictures_open_as_one_comparison() {
         let scratch = Directory::new("picture-pair");
         scratch.write("a.PNG", b"a");
@@ -19561,10 +20960,13 @@ mod listing_ui;
 #[cfg(test)]
 mod listing_ui_tests;
 mod look_flow;
+pub use look_flow::Confirm as LookConfirm;
+mod menu_flow;
 mod remote;
 #[cfg(test)]
 mod remote_tests;
 mod tabs_flow;
+mod transfer_flow;
 mod worker_events;
 
 #[cfg(test)]

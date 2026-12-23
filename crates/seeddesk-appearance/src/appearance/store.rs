@@ -1,10 +1,12 @@
-use super::theme::{Published, Theme, MAX_PUBLISHED_BYTES};
+use super::theme::{
+    repository, theme_bundle_fonts_key, Published, Theme, ThemeBundleFontsKey, MAX_PUBLISHED_BYTES,
+};
 use super::{directory_for_home, Preferences, Snapshot};
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{mpsc, Arc},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -31,15 +33,28 @@ type FileStamp = Option<(u64, u64, i64, i64)>;
 /// Observation and delivery have independent state: a temporary read error
 /// never makes an unchanged stamp authoritative, and a full queue retains its update.
 struct Observation {
+    home: Option<PathBuf>,
     stamp: Option<FileStamp>,
     delivered: Result<Snapshot, String>,
-    pending: Option<Result<Snapshot, String>>,
+    delivered_fonts: Option<ThemeBundleFontsKey>,
+    pending: Option<(Result<Snapshot, String>, Option<ThemeBundleFontsKey>)>,
 }
 impl Observation {
+    #[cfg(test)]
     fn new(snapshot: Snapshot) -> Self {
+        let initial_fonts = bundle_fonts_for_snapshot(&snapshot, None);
+        Self::with_home(snapshot, initial_fonts, None)
+    }
+    fn with_home(
+        snapshot: Snapshot,
+        delivered_fonts: ThemeBundleFontsKey,
+        home: Option<PathBuf>,
+    ) -> Self {
         Self {
+            home,
             stamp: None,
             delivered: Ok(snapshot),
+            delivered_fonts: Some(delivered_fonts),
             pending: None,
         }
     }
@@ -53,11 +68,21 @@ impl Observation {
             let loaded = load();
             self.stamp = (!matches!(loaded, Err(LoadError::Retryable(_)))).then_some(stamp);
             let update = loaded.map_err(LoadError::message);
-            self.pending = (!same_observation(&update, &self.delivered)).then_some(update);
+            let next_fonts = update
+                .as_ref()
+                .ok()
+                .map(|snapshot| bundle_fonts_for_snapshot(snapshot, self.home.as_deref()));
+            let changed =
+                !same_observation(&update, &self.delivered) || next_fonts != self.delivered_fonts;
+            self.pending = changed.then_some((update, next_fonts));
         }
-        if let Some(update) = self.pending.as_ref() {
+        if let Some((update, _)) = self.pending.as_ref() {
             match deliver(update.clone()) {
-                Ok(()) => self.delivered = self.pending.take().unwrap(),
+                Ok(()) => {
+                    let (delivered, delivered_fonts) = self.pending.take().unwrap();
+                    self.delivered = delivered;
+                    self.delivered_fonts = delivered_fonts;
+                }
                 Err(mpsc::TrySendError::Full(_)) => {}
                 Err(mpsc::TrySendError::Disconnected(_)) => return false,
             }
@@ -257,21 +282,43 @@ impl Store {
     }
 }
 
-fn file_stamp(store: &Store) -> FileStamp {
+fn watch_paths(store: &Store, home: Option<&Path>) -> Result<seeddesk_wait::Paths, std::io::Error> {
+    if let Some(home) = home {
+        if let Ok(paths) = seeddesk_wait::Paths::new([
+            store.path(),
+            store.theme_path(),
+            repository::catalogue_path(home),
+            repository::preview_path(home),
+            repository::repository_list_path(home),
+        ]) {
+            return Ok(paths);
+        }
+    }
+    seeddesk_wait::Paths::new([store.path(), store.theme_path()])
+}
+
+fn file_stamp(store: &Store, home: Option<&Path>) -> FileStamp {
     let stamp = |path: PathBuf| {
         fs::metadata(path)
             .ok()
             .map(|m| (m.ino(), m.len(), m.mtime(), m.mtime_nsec()))
     };
-    // Fold theme.json's stamp into the digest so theme-only republishes trigger a reload.
-    let theme = {
+    // Fold theme.json and repository theme catalogue stamps into the digest so
+    // theme-only and bundle-font-only updates trigger a reload even when
+    // theme.json (which omits `bundle`) stays byte-identical.
+    let extra = {
         use std::hash::{Hash, Hasher};
         let mut digest = std::collections::hash_map::DefaultHasher::new();
         stamp(store.theme_path()).hash(&mut digest);
+        if let Some(home) = home {
+            stamp(repository::catalogue_path(home)).hash(&mut digest);
+            stamp(repository::preview_path(home)).hash(&mut digest);
+            stamp(repository::repository_list_path(home)).hash(&mut digest);
+        }
         digest.finish()
     };
     stamp(store.path()).map(|(inode, length, seconds, nanoseconds)| {
-        (inode, length, seconds, nanoseconds ^ theme as i64)
+        (inode, length, seconds, nanoseconds ^ extra as i64)
     })
 }
 
@@ -283,6 +330,8 @@ pub struct Client {
     consumed: Arc<seeddesk_wait::Wake>,
     worker: Option<JoinHandle<()>>,
     snapshot: Snapshot,
+    bundle_fonts: ThemeBundleFontsKey,
+    home: Option<PathBuf>,
     blocked_until: Option<Instant>,
     layout_changed: bool,
     error: Option<String>,
@@ -297,9 +346,10 @@ impl Client {
     }
     pub fn notifying(store: Store, notify: Arc<dyn Fn() + Send + Sync>) -> Result<Self, String> {
         use std::os::fd::AsFd;
-        let changes = seeddesk_wait::Paths::new([store.path(), store.theme_path()])
-            .map_err(|e| e.to_string())?;
+        let home = repository::bundle_home();
+        let changes = watch_paths(&store, home.as_deref()).map_err(|e| e.to_string())?;
         let snapshot = store.load()?;
+        let initial_fonts = bundle_fonts_for_snapshot(&snapshot, home.as_deref());
         super::adopt(snapshot.clone());
         let reread_store = store.clone();
         let (sender, updates) = mpsc::sync_channel(1);
@@ -308,10 +358,13 @@ impl Client {
         let consumed = Arc::new(seeddesk_wait::Wake::new().map_err(|e| e.to_string())?);
         let receipt = Arc::clone(&consumed);
         let initial = snapshot.clone();
+        let worker_fonts = initial_fonts.clone();
+        let worker_home = home.clone();
         let worker = thread::Builder::new()
             .name("appearance-reader".into())
             .spawn(move || {
-                let mut observation = Observation::new(initial);
+                let mut observation =
+                    Observation::with_home(initial, worker_fonts, worker_home.clone());
                 let mut changes = Some(changes);
                 let mut watch_error = None;
                 loop {
@@ -320,7 +373,7 @@ impl Client {
                         break;
                     }
                     if changes.is_none() {
-                        match seeddesk_wait::Paths::new([store.path(), store.theme_path()]) {
+                        match watch_paths(&store, worker_home.as_deref()) {
                             Ok(reconnected) => {
                                 changes = Some(reconnected);
                                 watch_error = None;
@@ -334,7 +387,7 @@ impl Client {
                         }
                     }
                     if !observation.step(
-                        file_stamp(&store),
+                        file_stamp(&store, worker_home.as_deref()),
                         || match &watch_error {
                             Some(error) => Err(LoadError::Retryable(error.clone())),
                             None => store.load_classified(),
@@ -400,6 +453,8 @@ impl Client {
             consumed,
             worker: Some(worker),
             snapshot,
+            bundle_fonts: initial_fonts,
+            home,
             blocked_until: None,
             layout_changed: false,
             error: None,
@@ -452,19 +507,31 @@ impl Client {
         while let Some(update) = next {
             let _ = self.consumed.wake();
             match update {
-                Ok(snapshot)
+                Ok(snapshot) => {
+                    let home = repository::bundle_home().or_else(|| self.home.clone());
+                    let next_fonts = bundle_fonts_for_snapshot(&snapshot, home.as_deref());
                     if self.error.is_none()
+                        && next_fonts == self.bundle_fonts
                         && self.reread.is_some_and(|floor| {
                             snapshot.revision < floor || snapshot == self.snapshot
-                        }) => {}
-                Ok(snapshot) => {
+                        })
+                    {
+                        next = self.updates.try_recv().ok();
+                        continue;
+                    }
                     let layout_changed = snapshot.preferences.interface_font
                         != self.snapshot.preferences.interface_font
                         || snapshot.preferences.monospace_font
                             != self.snapshot.preferences.monospace_font
                         || snapshot.preferences.text_size != self.snapshot.preferences.text_size
-                        || lays_out_differently(&snapshot, &self.snapshot);
+                        || next_fonts != self.bundle_fonts
+                        || lays_out_differently_with_home(
+                            &snapshot,
+                            &self.snapshot,
+                            home.as_deref(),
+                        );
                     self.snapshot = snapshot;
+                    self.bundle_fonts = next_fonts;
                     super::adopt(self.snapshot.clone());
                     self.error = None;
                     self.layout_changed |= layout_changed;
@@ -514,13 +581,36 @@ fn same_observation(one: &Result<Snapshot, String>, other: &Result<Snapshot, Str
     }
 }
 
+fn bundle_fonts_for_snapshot(snapshot: &Snapshot, home: Option<&Path>) -> ThemeBundleFontsKey {
+    let theme = if snapshot.theme.is_none()
+        && repository::split_reference(snapshot.preferences.theme.as_str()).is_some()
+    {
+        repository::resolve_entry_with_home(snapshot.preferences.theme.as_str(), home)
+            .map(|entry| (*entry.theme).clone())
+            .unwrap_or_else(|| Theme::chosen(&snapshot.preferences, None))
+    } else {
+        Theme::chosen(&snapshot.preferences, snapshot.theme.as_deref())
+    };
+    theme_bundle_fonts_key(&theme, home)
+}
+
+#[cfg(test)]
 fn lays_out_differently(one: &Snapshot, other: &Snapshot) -> bool {
+    lays_out_differently_with_home(one, other, repository::bundle_home().as_deref())
+}
+
+fn lays_out_differently_with_home(one: &Snapshot, other: &Snapshot, home: Option<&Path>) -> bool {
+    if bundle_fonts_for_snapshot(one, home) != bundle_fonts_for_snapshot(other, home) {
+        return true;
+    }
     if one.preferences.theme == other.preferences.theme && one.theme == other.theme {
         return false;
     }
-    let one = Theme::chosen(&one.preferences, one.theme.as_deref());
-    let other = Theme::chosen(&other.preferences, other.theme.as_deref());
-    one.typography != other.typography || one.spacing != other.spacing || one.shape != other.shape
+    let one_theme = Theme::chosen(&one.preferences, one.theme.as_deref());
+    let other_theme = Theme::chosen(&other.preferences, other.theme.as_deref());
+    one_theme.typography != other_theme.typography
+        || one_theme.spacing != other_theme.spacing
+        || one_theme.shape != other_theme.shape
 }
 
 impl Drop for Client {
@@ -921,5 +1011,231 @@ mod tests {
         assert!(client.poll(crate::clock::behaviour() + crate::appearance::TARGET_SETTLE));
         assert!(!client.settling());
         crate::appearance::adopt(Snapshot::default());
+    }
+
+    #[test]
+    fn repo_theme_bundle_font_switches_and_same_theme_font_updates_trigger_layout_changed() {
+        use crate::appearance::theme::bundle::{
+            BundleAsset, BundleAssetKind, BundleFonts, ThemeBundleSpec, BUNDLE_SCHEMA,
+        };
+        use crate::appearance::theme::ThemeName;
+
+        let home = std::env::temp_dir().join(format!(
+            "seeddesk-store-m2-{}-{}",
+            std::process::id(),
+            line!()
+        ));
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(repository::catalogue_path(&home).parent().unwrap()).unwrap();
+        fs::create_dir_all(repository::repository_list_path(&home).parent().unwrap()).unwrap();
+
+        // Register a co-dev repository so the standalone CatalogueCache admits its entries.
+        let repos_json = serde_json::json!({
+            "schema": 2,
+            "repositories": [{
+                "name": "demo",
+                "url": "https://example.invalid/demo.git",
+                "trust": "co_dev"
+            }]
+        });
+        seeddesk_atomic_file::write(
+            repository::repository_list_path(&home),
+            serde_json::to_vec(&repos_json).unwrap(),
+        )
+        .unwrap();
+
+        let make_local_theme = |id: &str, font_sha: &str| {
+            let mut theme = Theme::original();
+            theme.name = id.to_owned();
+            theme.label = id.to_owned();
+            theme.bundle = Some(ThemeBundleSpec {
+                bundle_schema: BUNDLE_SCHEMA,
+                assets: vec![BundleAsset {
+                    id: "ui-font".into(),
+                    kind: BundleAssetKind::Font,
+                    path: "assets/ui.ttf".into(),
+                    sha256: font_sha.to_owned(),
+                    max_bytes: 1024,
+                }],
+                materials: Vec::new(),
+                wasm: None,
+                accent: None,
+                background_image: None,
+                fonts: BundleFonts {
+                    interface: Some("ui-font".into()),
+                    heading: None,
+                    display: None,
+                    monospace: None,
+                },
+            });
+            theme
+        };
+
+        let commit_1 = "0123456789abcdef0123456789abcdef01234567";
+        let commit_2 = "fedcba9876543210fedcba9876543210fedcba98";
+        let sha_a = "a".repeat(64);
+        let sha_b = "b".repeat(64);
+        let sha_a_v2 = "c".repeat(64);
+        let ref_a = repository::reference("demo", "fonta").unwrap();
+        let ref_b = repository::reference("demo", "fontb").unwrap();
+        let theme_a = make_local_theme("fonta", &sha_a);
+        let theme_b = make_local_theme("fontb", &sha_b);
+
+        let write_catalogue = |entries: Vec<(&str, &str, &Theme)>| {
+            let catalogue = repository::RepositoryThemes {
+                schema: repository::CATALOGUE_SCHEMA,
+                themes: entries
+                    .into_iter()
+                    .map(|(id, commit, theme)| repository::RepositoryTheme {
+                        repository: "demo".into(),
+                        id: id.to_owned(),
+                        commit: commit.to_owned(),
+                        request: None,
+                        theme: theme.clone(),
+                    })
+                    .collect(),
+            };
+            seeddesk_atomic_file::write(
+                repository::catalogue_path(&home),
+                catalogue.to_bytes().unwrap(),
+            )
+            .unwrap();
+        };
+        write_catalogue(vec![
+            ("fonta", commit_1, &theme_a),
+            ("fontb", commit_1, &theme_b),
+        ]);
+
+        // Clear thread-local `available()` so resolution goes strictly through
+        // `home`'s stamp-checked CatalogueCache, just like standalone apps.
+        let previous_available = repository::available();
+        let previous_home = repository::bundle_home();
+        repository::adopt_available(Arc::new(repository::AvailableThemes::default()));
+        repository::adopt_bundle_home(Some(home.clone()));
+
+        // Case 1: Switching between two repository themes differing ONLY in
+        // `bundle.fonts` (published theme.json strips `bundle` on both) MUST
+        // report `lays_out_differently == true`.
+        let mut qualified_a = theme_a.clone();
+        qualified_a.name = ref_a.clone();
+        let mut qualified_b = theme_b.clone();
+        qualified_b.name = ref_b.clone();
+        let pub_a = Published::read(
+            &Published {
+                accent: Accent::ORIGINAL,
+                theme: qualified_a,
+            }
+            .to_bytes()
+            .unwrap(),
+        )
+        .unwrap();
+        let pub_b = Published::read(
+            &Published {
+                accent: Accent::ORIGINAL,
+                theme: qualified_b,
+            }
+            .to_bytes()
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(pub_a.theme.bundle.is_none());
+        assert!(pub_b.theme.bundle.is_none());
+        let mut snap_a = Snapshot::default();
+        snap_a.preferences.theme = ThemeName::new(&ref_a).unwrap();
+        snap_a.theme = Some(Arc::new(pub_a));
+        let mut snap_b = Snapshot::default();
+        snap_b.preferences.theme = ThemeName::new(&ref_b).unwrap();
+        snap_b.theme = Some(Arc::new(pub_b));
+        assert!(
+            lays_out_differently(&snap_a, &snap_b),
+            "switching repo themes differing only in bundle.fonts must trigger layout_changed"
+        );
+
+        // Case 2: Updating ONLY the font SHA-256 / commit of the SAME active
+        // repository theme in catalog.json (while preferences.json and
+        // theme.json stay byte-identical!) notifies Client and sets layout_changed.
+        let store = Store::new(home.join(".config/seeddesk/appearance"));
+        // Simulate desktop publishing preferences.json + theme.json (with bundle stripped)
+        // using its loaded catalogue, then clear `available()` to simulate a standalone app.
+        let mut desktop_cache = repository::CatalogueCache::new(home.clone());
+        desktop_cache.refresh();
+        repository::adopt_available(desktop_cache.snapshot());
+        store
+            .commit(
+                0,
+                Preferences {
+                    theme: ThemeName::new(&ref_a).unwrap(),
+                    ..Preferences::default()
+                },
+            )
+            .unwrap();
+        repository::adopt_available(Arc::new(repository::AvailableThemes::default()));
+        let mut client = Client::new(store).unwrap();
+        assert_eq!(
+            client
+                .snapshot()
+                .theme
+                .as_ref()
+                .map(|p| (p.theme.name.as_str(), p.theme.bundle.is_none())),
+            Some((ref_a.as_str(), true))
+        );
+        assert!(!client.layout_changed());
+
+        let theme_a_v2 = make_local_theme("fonta", &sha_a_v2);
+        write_catalogue(vec![
+            ("fonta", commit_2, &theme_a_v2),
+            ("fontb", commit_1, &theme_b),
+        ]);
+        let deadline = seeddesk_test_seal::hang_guard::deadline(Duration::from_secs(5));
+        while !client.layout_changed() {
+            let Some(within) = seeddesk_test_seal::hang_guard::remaining(deadline) else {
+                break;
+            };
+            client.await_update(within, crate::clock::behaviour());
+        }
+        assert!(
+            client.layout_changed(),
+            "same-theme font SHA/commit update in catalog.json must wake Client and set layout_changed"
+        );
+        drop(client);
+
+        // Regression test for the startup race: if catalog.json already moved
+        // to v2 after Client::notifying computed initial_fonts (v1) but before
+        // the background worker constructs Observation::with_home, the worker
+        // must still detect v2 != v1 on its first step and deliver the update.
+        let snapshot_v1 = Snapshot {
+            preferences: Preferences {
+                theme: ThemeName::new(&ref_a).unwrap(),
+                ..Preferences::default()
+            },
+            ..Snapshot::default()
+        };
+        let fonts_v1 = bundle_fonts_for_snapshot(&snapshot_v1, Some(&home));
+        let theme_a_v3 = make_local_theme("fonta", &"d".repeat(64));
+        write_catalogue(vec![
+            ("fonta", commit_1, &theme_a_v3),
+            ("fontb", commit_1, &theme_b),
+        ]);
+        let mut observation =
+            Observation::with_home(snapshot_v1.clone(), fonts_v1, Some(home.clone()));
+        let mut delivered = Vec::new();
+        assert!(observation.step(
+            Some((1, 2, 3, 4)),
+            || Ok(snapshot_v1.clone()),
+            |update| {
+                delivered.push(update);
+                Ok(())
+            },
+        ));
+        assert_eq!(
+            delivered.len(),
+            1,
+            "catalogue update written before worker thread starts must still be delivered"
+        );
+
+        crate::appearance::adopt(Snapshot::default());
+        repository::adopt_bundle_home(previous_home);
+        repository::adopt_available(previous_available);
+        let _ = fs::remove_dir_all(&home);
     }
 }

@@ -4,12 +4,15 @@
 use std::ops::Range;
 use std::sync::Arc;
 
+use crate::content_colours::{self, Inks};
 use crate::font::{Face, Fonts};
 use crate::highlight::{Carry, Syntax};
 use crate::view;
 use seeddesk_app_drawing::canvas::Canvas;
 use seeddesk_app_drawing::geom::Rect;
 use seeddesk_app_widgets::theme;
+use seeddesk_ui::appearance::Ink;
+use seeddesk_ui::text_layout::{fitting_prefix, is_grapheme_boundary, next_grapheme_boundary};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Style {
@@ -62,130 +65,173 @@ pub fn inline(text: &str) -> Vec<Span> {
     let mut spans = Vec::new();
     let mut closes = DelimiterCursor::new(text, b'>');
     let mut spaces = DelimiterCursor::new(text, b' ');
-    let delimiters = InlineDelimiters::new(text);
-    inline_into(
-        text,
-        Style::default(),
-        &mut spans,
-        &mut closes,
-        &mut spaces,
-        &delimiters,
-    );
+    let ticks = Ticks::new(text);
+    inline_into(text, &mut spans, &mut closes, &mut spaces, &ticks);
     spans
 }
 
-/// One paragraph's delimiter runs, shared by all nested label ranges. Searching
-/// for a repeated delimiter means finding the first run with enough bytes, even
-/// when that substring begins or ends inside a longer run.
-struct InlineDelimiters {
-    families: [DelimiterRuns; 4],
+/// Where every run of backticks in one text starts, by how long it is: code ends at a run exactly
+/// as long as the one it began with.
+#[derive(Default)]
+struct Ticks {
+    starts: std::collections::HashMap<usize, Vec<usize>>,
 }
 
-impl InlineDelimiters {
-    fn family(delimiter: u8) -> Option<usize> {
-        match delimiter {
-            b'`' => Some(0),
-            b'*' => Some(1),
-            b'_' => Some(2),
-            b'~' => Some(3),
-            _ => None,
-        }
-    }
-
+impl Ticks {
     fn new(text: &str) -> Self {
-        let mut families: [Vec<Range<usize>>; 4] = Default::default();
         let bytes = text.as_bytes();
+        let mut ticks = Self::default();
         let mut at = 0;
         while at < bytes.len() {
-            let delimiter = bytes[at];
-            if let Some(family) = Self::family(delimiter) {
-                let start = at;
-                while at < bytes.len() && bytes[at] == delimiter {
-                    at += 1;
-                }
-                families[family].push(start..at);
+            let run = bytes[at..].iter().take_while(|byte| **byte == b'`').count();
+            if run > 0 {
+                ticks.starts.entry(run).or_default().push(at);
+            }
+            at += run.max(1);
+        }
+        ticks
+    }
+
+    /// The first run of `length` backticks starting inside `range`.
+    fn first_in(&self, range: Range<usize>, length: usize) -> Option<usize> {
+        let starts = self.starts.get(&length)?;
+        let first = starts.partition_point(|start| *start < range.start);
+        starts
+            .get(first)
+            .copied()
+            .filter(|start| start + length <= range.end)
+    }
+}
+
+/// What a run of `*`, `_` or `~` can do where it stands, and what it turned out to do.
+struct Run {
+    mark: u8,
+    /// How many of its marks are not spent on emphasis yet.
+    left: usize,
+    length: usize,
+    opens: bool,
+    closes: bool,
+    /// The text it stands in: the paragraph, or one link's label. Emphasis never crosses from
+    /// one to another.
+    within: usize,
+    ends: Change,
+    begins: Change,
+}
+
+/// How many emphases of each kind a run begins or ends.
+#[derive(Clone, Copy, Default)]
+struct Change {
+    bold: usize,
+    italic: usize,
+    strike: usize,
+}
+
+impl Change {
+    fn note(&mut self, mark: u8, marks: usize) {
+        match (mark, marks) {
+            (b'~', _) => self.strike += 1,
+            (_, 2) => self.bold += 1,
+            _ => self.italic += 1,
+        }
+    }
+}
+
+/// One part of a paragraph, in the order it is read.
+enum Part {
+    Text(String, Style, Option<Arc<str>>),
+    Run(Run, Style, Option<Arc<str>>),
+}
+
+/// Pair the runs of each text up as CommonMark does: a run that can close looks back for the
+/// nearest one of its kind that can open, and what stood unpaired between the two stays plain. How
+/// far back nothing was found is kept, so no run is looked at again and again.
+fn pair_emphasis(parts: &mut [Part]) {
+    let mut open: std::collections::HashMap<usize, Vec<usize>> = Default::default();
+    let mut bottoms: std::collections::HashMap<(usize, u8, bool, usize), usize> =
+        Default::default();
+    for at in 0..parts.len() {
+        let (before, rest) = parts.split_at_mut(at);
+        let Part::Run(run, ..) = &mut rest[0] else {
+            continue;
+        };
+        let stack = open.entry(run.within).or_default();
+        while run.closes && run.left > 0 {
+            let key = (run.within, run.mark, run.opens, run.length % 3);
+            let bottom = bottoms.get(&key).copied().unwrap_or(0);
+            let searched = stack.partition_point(|index| *index < bottom);
+            let found = stack[searched..]
+                .iter()
+                .rposition(|index| pairs(&before[*index], run));
+            let Some(place) = found.map(|place| searched + place) else {
+                bottoms.insert(key, at);
+                break;
+            };
+            stack.truncate(place + 1);
+            let Part::Run(opener, ..) = &mut before[stack[place]] else {
+                break;
+            };
+            let marks = if run.left >= 2 && opener.left >= 2 {
+                2
             } else {
-                at += 1;
+                1
+            };
+            opener.begins.note(run.mark, marks);
+            run.ends.note(run.mark, marks);
+            opener.left -= marks;
+            run.left -= marks;
+            if opener.left == 0 {
+                stack.pop();
             }
         }
-        Self {
-            families: families.map(DelimiterRuns::new),
+        if run.opens && run.left > 0 {
+            stack.push(at);
         }
-    }
-
-    fn first_in(&self, delimiter: u8, range: Range<usize>, length: usize) -> Option<usize> {
-        self.families[Self::family(delimiter)?].first_in(range, length)
     }
 }
 
-/// A range-maximum tree over run lengths. A failed query prunes whole ranges
-/// of shorter runs instead of rescanning the remaining paragraph for each one.
-struct DelimiterRuns {
-    runs: Vec<Range<usize>>,
-    maxima: Vec<usize>,
+#[cfg(test)]
+thread_local! { static PAIRS_TRIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
+/// Whether `closer` can close what `opener` began. Of two runs of which one can do both, the
+/// lengths may not add up to a multiple of three unless each is one itself, so `*a**b*` is one
+/// emphasis around `a**b`.
+fn pairs(opener: &Part, closer: &Run) -> bool {
     #[cfg(test)]
-    queries: std::cell::Cell<usize>,
-    #[cfg(test)]
-    inspections: std::cell::Cell<usize>,
+    PAIRS_TRIED.with(|tried| tried.set(tried.get() + 1));
+    let Part::Run(opener, ..) = opener else {
+        return false;
+    };
+    opener.mark == closer.mark
+        && (!(opener.closes || closer.opens)
+            || (opener.length + closer.length) % 3 != 0
+            || (opener.length % 3 == 0 && closer.length % 3 == 0))
 }
 
-impl DelimiterRuns {
-    fn new(runs: Vec<Range<usize>>) -> Self {
-        let leaves = runs.len().next_power_of_two();
-        let mut maxima = vec![0; 2 * leaves];
-        for (index, run) in runs.iter().enumerate() {
-            maxima[leaves + index] = run.len();
+/// Give every part its emphasis, and the marks that made none their place in the text.
+fn spell_out(parts: Vec<Part>, spans: &mut Vec<Span>) {
+    let mut now = Change::default();
+    for part in parts {
+        let styled = |now: &Change, style: Style| Style {
+            bold: style.bold || now.bold > 0,
+            italic: style.italic || now.italic > 0,
+            strike: style.strike || now.strike > 0,
+            ..style
+        };
+        match part {
+            Part::Text(text, style, destination) => {
+                push_text(spans, &text, styled(&now, style), destination.as_ref());
+            }
+            Part::Run(run, style, destination) => {
+                now.bold -= run.ends.bold;
+                now.italic -= run.ends.italic;
+                now.strike -= run.ends.strike;
+                let left = char::from(run.mark).to_string().repeat(run.left);
+                push_text(spans, &left, styled(&now, style), destination.as_ref());
+                now.bold += run.begins.bold;
+                now.italic += run.begins.italic;
+                now.strike += run.begins.strike;
+            }
         }
-        for node in (1..leaves).rev() {
-            maxima[node] = maxima[2 * node].max(maxima[2 * node + 1]);
-        }
-        Self {
-            runs,
-            maxima,
-            #[cfg(test)]
-            queries: std::cell::Cell::new(0),
-            #[cfg(test)]
-            inspections: std::cell::Cell::new(0),
-        }
-    }
-
-    fn first_in(&self, range: Range<usize>, length: usize) -> Option<usize> {
-        debug_assert!(length > 0);
-        #[cfg(test)]
-        self.queries.set(self.queries.get() + 1);
-        let first = self.runs.partition_point(|run| {
-            #[cfg(test)]
-            self.inspections.set(self.inspections.get() + 1);
-            run.end <= range.start
-        });
-        let run = self.runs.get(first)?;
-        let start = run.start.max(range.start);
-        if start < range.end && length <= run.end.min(range.end) - start {
-            return Some(start);
-        }
-        let index = self.first_qualified(1, 0..self.maxima.len() / 2, first + 1, length)?;
-        let run = &self.runs[index];
-        (run.start < range.end && length <= range.end - run.start).then_some(run.start)
-    }
-
-    fn first_qualified(
-        &self,
-        node: usize,
-        range: Range<usize>,
-        first: usize,
-        length: usize,
-    ) -> Option<usize> {
-        #[cfg(test)]
-        self.inspections.set(self.inspections.get() + 1);
-        if range.end <= first || self.maxima[node] < length {
-            return None;
-        }
-        if range.len() == 1 {
-            return Some(range.start);
-        }
-        let middle = range.start + range.len() / 2;
-        self.first_qualified(2 * node, range.start..middle, first, length)
-            .or_else(|| self.first_qualified(2 * node + 1, middle..range.end, first, length))
     }
 }
 
@@ -236,11 +282,10 @@ impl<'a> DelimiterCursor<'a> {
 
 fn inline_into(
     text: &str,
-    base: Style,
     spans: &mut Vec<Span>,
     closes: &mut DelimiterCursor<'_>,
     spaces: &mut DelimiterCursor<'_>,
-    delimiters: &InlineDelimiters,
+    ticks: &Ticks,
 ) {
     // Match brackets and target endings once, so depth costs heap space
     // rather than the call stack or repeated scans of the same label.
@@ -286,19 +331,28 @@ fn inline_into(
     let source = text;
     // Push continuations before labels so LIFO work visits source offsets monotonically for
     // DelimiterCursor.
-    let mut work = vec![(text, base, 0, None)];
-    while let Some((text, base, offset, destination)) = work.pop() {
-        let mut style = base;
+    let mut work = vec![(text, Style::default(), 0, None, 0)];
+    let mut parts: Vec<Part> = Vec::new();
+    while let Some((text, style, offset, destination, within)) = work.pop() {
         let mut plain = String::new();
         let mut at = 0;
-        let flush = |plain: &mut String, spans: &mut Vec<Span>, style: Style| {
-            push_text(spans, plain, style, destination.as_ref());
-            plain.clear();
+        let add = |parts: &mut Vec<Part>, text: String, style: Style| {
+            if !text.is_empty() {
+                parts.push(Part::Text(text, style, destination.clone()));
+            }
+        };
+        let flush = |plain: &mut String, parts: &mut Vec<Part>| {
+            add(parts, std::mem::take(plain), style);
         };
         while at < text.len() {
             let rest = &text[at..];
             let character = rest.chars().next().unwrap_or(' ');
-            let before = text[..at].chars().next_back();
+            // What follows a link is read as a text of its own, right behind the link.
+            let before = if at == 0 && offset != within {
+                source[..offset].chars().next_back()
+            } else {
+                text[..at].chars().next_back()
+            };
             match character {
                 '\\' => {
                     let next = rest[1..].chars().next();
@@ -313,10 +367,9 @@ fn inline_into(
                 '`' => {
                     let run = rest.chars().take_while(|c| *c == '`').count();
                     let fence = &rest[..run];
-                    if let Some(close) =
-                        delimiters.first_in(b'`', offset + at + run..offset + text.len(), run)
+                    if let Some(close) = ticks.first_in(offset + at + run..offset + text.len(), run)
                     {
-                        flush(&mut plain, spans, style);
+                        flush(&mut plain, &mut parts);
                         let code = &source[offset + at + run..close];
                         let code =
                             if code.len() >= 2 && code.starts_with(' ') && code.ends_with(' ') {
@@ -324,14 +377,13 @@ fn inline_into(
                             } else {
                                 code
                             };
-                        push_text(
-                            spans,
-                            code,
+                        add(
+                            &mut parts,
+                            code.to_owned(),
                             Style {
                                 code: true,
                                 ..style
                             },
-                            destination.as_ref(),
                         );
                         at = close + run - offset;
                     } else {
@@ -342,42 +394,30 @@ fn inline_into(
                 '*' | '_' | '~' => {
                     let run = rest.chars().take_while(|c| *c == character).count();
                     let after = rest[run..].chars().next();
-                    let can_open = after.is_some_and(|c| !c.is_whitespace());
-                    let can_close = before.is_some_and(|c| !c.is_whitespace());
+                    let blank = |c: Option<char>| c.is_none_or(char::is_whitespace);
                     let inside_word = character == '_'
                         && before.is_some_and(char::is_alphanumeric)
                         && after.is_some_and(char::is_alphanumeric);
-                    let delimiter = &rest[..run];
-                    let (bold, italic, strike) = match (character, run) {
-                        ('~', 2) => (false, false, true),
-                        ('~', _) => (false, false, false),
-                        (_, 1) => (false, true, false),
-                        (_, 2) => (true, false, false),
-                        (_, 3) => (true, true, false),
-                        _ => (false, false, false),
-                    };
-                    let open_now = (bold && style.bold)
-                        || (italic && style.italic)
-                        || (strike && style.strike);
-                    let meaningful = (bold || italic || strike) && !inside_word;
-                    if meaningful && open_now && can_close {
-                        flush(&mut plain, spans, style);
-                        style.bold ^= bold;
-                        style.italic ^= italic;
-                        style.strike ^= strike;
-                    } else if meaningful
-                        && !open_now
-                        && can_open
-                        && delimiters
-                            .first_in(character as u8, offset + at + run..offset + text.len(), run)
-                            .is_some()
-                    {
-                        flush(&mut plain, spans, style);
-                        style.bold |= bold;
-                        style.italic |= italic;
-                        style.strike |= strike;
+                    let (opens, closes) = (!blank(after), !blank(before));
+                    // Only two tildes strike words out.
+                    if inside_word || !(opens || closes) || (character == '~' && run != 2) {
+                        plain.push_str(&rest[..run]);
                     } else {
-                        plain.push_str(delimiter);
+                        flush(&mut plain, &mut parts);
+                        parts.push(Part::Run(
+                            Run {
+                                mark: character as u8,
+                                left: run,
+                                length: run,
+                                opens,
+                                closes,
+                                within,
+                                ends: Change::default(),
+                                begins: Change::default(),
+                            },
+                            style,
+                            destination.clone(),
+                        ));
                     }
                     at += run;
                 }
@@ -394,24 +434,29 @@ fn inline_into(
                     {
                         let label = &source[bracket + 1..close];
                         let consumed = end - offset - at;
-                        flush(&mut plain, spans, style);
+                        flush(&mut plain, &mut parts);
                         if image {
                             let alt = if label.trim().is_empty() {
                                 "image"
                             } else {
                                 label
                             };
-                            push_text(
-                                spans,
-                                &format!("[{alt}]"),
+                            add(
+                                &mut parts,
+                                format!("[{alt}]"),
                                 Style {
                                     italic: true,
                                     ..style
                                 },
-                                destination.as_ref(),
                             );
                         } else {
-                            work.push((&text[at + consumed..], style, end, destination.clone()));
+                            work.push((
+                                &text[at + consumed..],
+                                style,
+                                end,
+                                destination.clone(),
+                                within,
+                            ));
                             // A link inside another's label leads where it
                             // says, as the innermost of nested links does.
                             work.push((
@@ -422,6 +467,7 @@ fn inline_into(
                                 },
                                 bracket + 1,
                                 Some(Arc::from(destination_of(&source[close + 2..end - 1]))),
+                                bracket + 1,
                             ));
                             break;
                         }
@@ -445,16 +491,15 @@ fn inline_into(
                                 spaces.at_or_after(start).is_none_or(|space| space > *close)
                             })
                         {
-                            flush(&mut plain, spans, style);
-                            push_text(
-                                spans,
-                                &source[start..close],
+                            flush(&mut plain, &mut parts);
+                            parts.push(Part::Text(
+                                source[start..close].to_owned(),
                                 Style {
                                     link: true,
                                     ..style
                                 },
-                                Some(&Arc::from(&source[start..close])),
-                            );
+                                Some(Arc::from(&source[start..close])),
+                            ));
                             at = close + 1 - offset;
                             continue;
                         }
@@ -468,15 +513,21 @@ fn inline_into(
                 }
             }
         }
-        flush(&mut plain, spans, style);
+        flush(&mut plain, &mut parts);
     }
+    pair_emphasis(&mut parts);
+    spell_out(parts, spans);
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Marker {
     Bullet,
     Number(String),
-    Task(bool),
+    Task {
+        checked: bool,
+        /// Where the `[` of its box stands in the source.
+        at: usize,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -543,7 +594,13 @@ fn heading_of(trimmed: &str) -> Option<(u8, &str)> {
         return None;
     }
     let text = rest.trim();
-    let text = text.trim_end_matches('#').trim_end();
+    // Marks closing the heading stand apart from its words: the `#` of `C#` is one of them.
+    let open = text.trim_end_matches('#');
+    let text = if open.is_empty() || open.ends_with([' ', '\t']) {
+        open.trim_end()
+    } else {
+        text
+    };
     Some((u8::try_from(level).unwrap_or(1), text))
 }
 
@@ -552,12 +609,15 @@ fn is_rule(trimmed: &str) -> bool {
     marks.len() >= 3 && matches!(marks[0], '-' | '*' | '_') && marks.iter().all(|c| *c == marks[0])
 }
 
-fn item_of(trimmed: &str) -> Option<(Marker, &str)> {
+/// What a line starting a list's item is marked with, and its words. `at` is where the line's
+/// first character that is not blank stands in the source.
+fn item_of(trimmed: &str, at: usize) -> Option<(Marker, &str)> {
     for bullet in ["- ", "* ", "+ "] {
         if let Some(rest) = trimmed.strip_prefix(bullet) {
             for (task, checked) in [("[ ] ", false), ("[x] ", true), ("[X] ", true)] {
                 if let Some(rest) = rest.strip_prefix(task) {
-                    return Some((Marker::Task(checked), rest));
+                    let at = at + bullet.len();
+                    return Some((Marker::Task { checked, at }, rest));
                 }
             }
             return Some((Marker::Bullet, rest));
@@ -575,11 +635,63 @@ fn item_of(trimmed: &str) -> Option<(Marker, &str)> {
     None
 }
 
-fn table_cells(line: &str) -> Vec<&str> {
-    let trimmed = line.trim();
-    let trimmed = trimmed.strip_prefix('|').unwrap_or(trimmed);
-    let trimmed = trimmed.strip_suffix('|').unwrap_or(trimmed);
-    trimmed.split('|').map(str::trim).collect()
+/// The cells of one row of a table. A `|` behind a backslash or inside code is part of its cell,
+/// where it reads without the backslash.
+fn table_cells(line: &str) -> Vec<String> {
+    let row = line.trim();
+    let bytes = row.as_bytes();
+    let ticks = Ticks::new(row);
+    let mut cells = vec![String::new()];
+    let mut at = 0;
+    let mut from = 0;
+    // The end of the code being read, whose backslashes escape a `|` and nothing else.
+    let mut code = 0;
+    let mut closed = false;
+    while at < bytes.len() {
+        let next = bytes.get(at + 1).copied();
+        closed = false;
+        match bytes[at] {
+            b'\\' if next == Some(b'|') => {
+                if let Some(cell) = cells.last_mut() {
+                    cell.push_str(&row[from..at]);
+                }
+                from = at + 1;
+                at += 2;
+            }
+            b'\\' if at >= code && next.is_some_and(|byte| byte.is_ascii_punctuation()) => at += 2,
+            b'`' if at >= code => {
+                let run = bytes[at..].iter().take_while(|byte| **byte == b'`').count();
+                at += run;
+                if let Some(close) = ticks.first_in(at..bytes.len(), run) {
+                    code = close + run;
+                }
+            }
+            b'`' => at += 1,
+            b'|' if at >= code => {
+                if let Some(cell) = cells.last_mut() {
+                    cell.push_str(&row[from..at]);
+                }
+                at += 1;
+                from = at;
+                closed = true;
+                cells.push(String::new());
+            }
+            _ => at += 1,
+        }
+    }
+    if let Some(cell) = cells.last_mut() {
+        cell.push_str(&row[from..]);
+    }
+    if row.starts_with('|') {
+        cells.remove(0);
+    }
+    if closed && cells.len() > 1 {
+        cells.pop();
+    }
+    cells
+        .into_iter()
+        .map(|cell| cell.trim().to_owned())
+        .collect()
 }
 
 fn delimiter_row(line: &str) -> Option<Vec<Align>> {
@@ -608,7 +720,7 @@ fn starts_block(trimmed: &str) -> bool {
         || heading_of(trimmed).is_some()
         || is_rule(trimmed)
         || trimmed.starts_with('>')
-        || item_of(trimmed).is_some()
+        || item_of(trimmed, 0).is_some()
 }
 
 #[cfg(test)]
@@ -622,6 +734,8 @@ pub fn parse(text: &str) -> Vec<Block> {
 /// Parse Markdown into blocks paired with their half-open source line ranges.
 pub fn parse_sourced(text: &str) -> Vec<(Range<usize>, Block)> {
     let lines: Vec<&str> = text.lines().collect();
+    // Every line is a piece of `text`, so where it starts is how far apart the two stand.
+    let starts = |line: &str| line.as_ptr() as usize - text.as_ptr() as usize;
     let mut blocks: Vec<(Range<usize>, Block)> = Vec::new();
     let mut paragraph: Vec<&str> = Vec::new();
     let mut opened = 0;
@@ -768,7 +882,9 @@ pub fn parse_sourced(text: &str) -> Vec<(Range<usize>, Block)> {
             emit(&mut quoted, depth, &mut blocks, began..index);
             continue;
         }
-        if let Some((marker, text)) = item_of(trimmed) {
+        if let Some((marker, text)) =
+            item_of(trimmed, starts(line) + line.len() - line.trim_start().len())
+        {
             flush(&mut paragraph, &mut blocks, opened, index);
             let mut words = vec![text.to_owned()];
             index += 1;
@@ -792,14 +908,17 @@ pub fn parse_sourced(text: &str) -> Vec<(Range<usize>, Block)> {
         }
         if trimmed.contains('|') && paragraph.is_empty() {
             if let Some(align) = lines.get(index + 1).and_then(|next| delimiter_row(next)) {
-                let header: Vec<Vec<Span>> = table_cells(trimmed).into_iter().map(inline).collect();
+                let read = |line: &str| -> Vec<Vec<Span>> {
+                    table_cells(line).iter().map(|cell| inline(cell)).collect()
+                };
+                let header = read(trimmed);
                 let mut rows = Vec::new();
                 index += 2;
                 while index < lines.len()
                     && lines[index].contains('|')
                     && !lines[index].trim().is_empty()
                 {
-                    rows.push(table_cells(lines[index]).into_iter().map(inline).collect());
+                    rows.push(read(lines[index]));
                     index += 1;
                 }
                 blocks.push((
@@ -913,7 +1032,26 @@ impl Piece {
 pub struct Shape {
     pub rect: Rect,
     pub colour: u32,
-    pub rounded: bool,
+    pub kind: ShapeKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShapeKind {
+    /// Something text stands on.
+    Area,
+    RoundedArea,
+    /// A bar or a rule, which high contrast draws clear of the page however
+    /// thick it is.
+    Line,
+}
+
+/// The box of one item of a task list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Task {
+    /// Where it is pressed.
+    pub rect: Rect,
+    /// Where its `[ ]` or `[x]` starts in the source.
+    pub at: usize,
 }
 
 /// A whole document laid out at one width, top to bottom, in pixels from the
@@ -927,6 +1065,7 @@ pub struct Page {
     /// searched by find-in-page.
     pub text: String,
     pub links: Vec<Arc<str>>,
+    pub tasks: Vec<Task>,
     /// Monotonically non-decreasing (source_line, y_px) anchors mapping source positions to page
     /// coordinates and back.
     anchors: Vec<(usize, i32)>,
@@ -998,6 +1137,14 @@ impl Page {
             .iter()
             .find(|piece| piece.link.is_some() && piece.holds(x, y))?;
         self.links.get(piece.link?).map(Arc::as_ref)
+    }
+
+    /// Where the box of a task under a point is written in the source.
+    pub fn task_at(&self, x: i32, y: i32) -> Option<usize> {
+        self.tasks
+            .iter()
+            .find(|task| task.rect.holds(f64::from(x), f64::from(y)))
+            .map(|task| task.at)
     }
 
     /// The full displayed label of the source link under a point, including
@@ -1094,15 +1241,6 @@ impl Page {
     }
 }
 
-/// Colours the rendered page is drawn in, beyond the window's own. A link is
-/// drawn in its colour in the characters too, while a click would open it.
-pub const LINK: u32 = 0xff7f_b0f0; // theme-ratchet: content
-const CODE_TEXT: u32 = 0xffe8_c07a; // theme-ratchet: content
-const CODE_BOX: u32 = 0xff22_262e; // theme-ratchet: content
-const QUOTE_BAR: u32 = 0xff4b_5a78; // theme-ratchet: content
-const RULE: u32 = 0xff39_414f; // theme-ratchet: content
-const TABLE_HEAD: u32 = 0xff23_272f; // theme-ratchet: content
-
 struct Setter<'a> {
     fonts: &'a mut Fonts,
     width: i32,
@@ -1126,6 +1264,55 @@ fn trim_row_spaces(text: &str, boundaries: &[usize], row: Range<usize>) -> Range
         last -= 1;
     }
     boundaries[first]..boundaries[last]
+}
+
+/// The rows one line of code is drawn on in `room`, and how far in every row after the first
+/// starts, which is under the line's own first word. A row ends after a blank where it can, and
+/// never inside the line's indentation.
+fn code_rows(
+    text: &str,
+    room: f32,
+    mut measure: impl FnMut(Range<usize>) -> f32,
+) -> (Vec<Range<usize>>, f32) {
+    let indent = text.len() - text.trim_start_matches(' ').len();
+    let mut hang = None;
+    let mut rows = Vec::new();
+    let mut start = 0;
+    while start < text.len() {
+        let hung = if start == 0 {
+            0.0
+        } else {
+            *hang.get_or_insert_with(|| {
+                let width = measure(0..indent);
+                if width <= room / 2.0 {
+                    width
+                } else {
+                    0.0
+                }
+            })
+        };
+        let rest = &text[start..];
+        let fit = fitting_prefix(rest, (room - hung).max(1.0), |part| {
+            measure(start..start + part.len())
+        });
+        let fit = if fit == 0 {
+            next_grapheme_boundary(rest, 0)
+        } else if fit < rest.len() {
+            rest[..fit]
+                .rfind(' ')
+                .map(|blank| blank + 1)
+                .filter(|end| start + end > indent && is_grapheme_boundary(rest, *end))
+                .unwrap_or(fit)
+        } else {
+            fit
+        };
+        rows.push(start..start + fit);
+        start += fit;
+    }
+    if rows.is_empty() {
+        rows.push(0..0);
+    }
+    (rows, hang.unwrap_or(0.0))
 }
 
 struct Word {
@@ -1244,12 +1431,8 @@ fn share(room: i32, floors: &[i32], wants: &[i32]) -> Vec<i32> {
 }
 
 impl Setter<'_> {
-    fn push_shape(&mut self, rect: Rect, colour: u32, rounded: bool) {
-        self.page.shapes.push(Shape {
-            rect,
-            colour,
-            rounded,
-        });
+    fn push_shape(&mut self, rect: Rect, colour: u32, kind: ShapeKind) {
+        self.page.shapes.push(Shape { rect, colour, kind });
     }
 
     /// Say that `line` of the source is drawn from here down.
@@ -1409,9 +1592,9 @@ impl Setter<'_> {
                 let (face, piece_size) = face_of(word.style, size);
                 let x = pen.round() as i32;
                 let colour = if code {
-                    CODE_TEXT
+                    content_colours::code_text()
                 } else if word.style.link {
-                    LINK
+                    content_colours::link()
                 } else {
                     colour
                 };
@@ -1423,8 +1606,8 @@ impl Setter<'_> {
                             width.ceil() as i32 + self.unit * 4,
                             body_height - self.unit,
                         ),
-                        CODE_BOX,
-                        true,
+                        content_colours::code_box(),
+                        ShapeKind::RoundedArea,
                     );
                 }
                 self.page.pieces.push(Piece {
@@ -1488,7 +1671,11 @@ impl Setter<'_> {
                 );
                 if *level <= 2 {
                     self.y += unit * 3;
-                    self.push_shape(Rect::new(0, self.y, self.width, unit), RULE, false);
+                    self.push_shape(
+                        Rect::new(0, self.y, self.width, unit),
+                        content_colours::rule(),
+                        ShapeKind::Line,
+                    );
                     self.y += unit;
                 }
                 self.gap(7);
@@ -1514,18 +1701,31 @@ impl Setter<'_> {
             } => {
                 let step = self.measure(Face::Sans, self.body, "MM");
                 let left = step * i32::try_from(*depth).unwrap_or(0);
-                let (ascent, _) = self.line_metrics(Face::Sans, self.body);
+                let (ascent, height) = self.line_metrics(Face::Sans, self.body);
                 let label = match marker {
                     Marker::Bullet => if *depth % 2 == 0 { "•" } else { "◦" }.to_owned(),
                     Marker::Number(number) => number.clone(),
-                    Marker::Task(true) => "☑".to_owned(),
-                    Marker::Task(false) => "☐".to_owned(),
+                    Marker::Task { checked: true, .. } => "☑".to_owned(),
+                    Marker::Task { checked: false, .. } => "☐".to_owned(),
                 };
                 let label_width = self.measure(Face::Sans, self.body, &label);
                 let text_left = left + label_width.max(step) + unit * 4;
                 self.mark(first);
+                let label_left = text_left - label_width - unit * 6;
+                if let Marker::Task { at, .. } = marker {
+                    // All of the room up to the words, which are no part of it.
+                    self.page.tasks.push(Task {
+                        rect: Rect::new(
+                            label_left - unit * 4,
+                            self.y,
+                            text_left - label_left + unit * 3,
+                            height,
+                        ),
+                        at: *at,
+                    });
+                }
                 self.page.pieces.push(Piece::plain(
-                    text_left - label_width - unit * 6,
+                    label_left,
                     self.y + ascent,
                     label_width,
                     label,
@@ -1533,7 +1733,7 @@ impl Setter<'_> {
                     self.body,
                     theme::role_text_muted(),
                 ));
-                let done = matches!(marker, Marker::Task(true));
+                let done = matches!(marker, Marker::Task { checked: true, .. });
                 self.flow(
                     spans,
                     text_left,
@@ -1569,7 +1769,11 @@ impl Setter<'_> {
                 self.gap(1);
                 for level in 0..(*depth).max(1) {
                     let x = step * i32::try_from(level).unwrap_or(0) + unit * 2;
-                    self.push_shape(Rect::new(x, top, unit * 3, self.y - top), QUOTE_BAR, false);
+                    self.push_shape(
+                        Rect::new(x, top, unit * 3, self.y - top),
+                        content_colours::quote_bar(),
+                        ShapeKind::Line,
+                    );
                 }
                 self.gap(5);
             }
@@ -1585,15 +1789,21 @@ impl Setter<'_> {
                 // A fenced block's code starts on the line after its fence.
                 let fenced = usize::from(lines.len() > code.len());
                 self.break_text();
-                let box_height = height * i32::try_from(code.len().max(1)).unwrap_or(1) + pad * 2;
-                self.push_shape(Rect::new(0, top, self.width, box_height), CODE_BOX, true);
+                // The box is drawn under its text, so it goes in first and is made as tall as
+                // the code once that is laid out.
+                let shading = self.page.shapes.len();
+                self.push_shape(
+                    Rect::new(0, top, self.width, 0),
+                    content_colours::code_box(),
+                    ShapeKind::RoundedArea,
+                );
+                let room = (self.width - pad * 2).max(1) as f32;
+                self.y = top + pad;
                 let syntax = Syntax::of_language(language);
+                let inks = Inks::on(content_colours::code_box());
                 let mut carry = Carry::Nothing;
                 for (index, line) in code.iter().enumerate() {
-                    let line_top = top + pad + height * i32::try_from(index).unwrap_or(0);
-                    self.y = line_top;
                     self.mark(first + fenced + index);
-                    let baseline = line_top + ascent;
                     let expanded = view::expanded_line(line);
                     let base = self.page.text.len();
                     self.page.text.push_str(&expanded);
@@ -1601,7 +1811,7 @@ impl Setter<'_> {
                     let runs: Vec<(Range<usize>, u32)> = if syntax.is_coloured() {
                         let (pieces, next) = crate::highlight::line(syntax, &expanded, carry);
                         carry = next;
-                        coloured_runs(&expanded, pieces)
+                        coloured_runs(&expanded, pieces, &inks)
                     } else {
                         vec![(0..expanded.len(), theme::role_text())]
                     };
@@ -1618,63 +1828,73 @@ impl Setter<'_> {
                     let paragraph = self
                         .fonts
                         .paragraph(std::sync::Arc::from(expanded.as_str()));
-                    let mut pen = pad as f32;
-                    let parts = shape_words(
-                        self.fonts,
-                        &paragraph,
-                        0..expanded.len(),
-                        &words,
-                        base,
-                        size,
-                        true,
-                    );
-                    for part in parts {
-                        let colour = runs[part.word].1;
-                        let width = part.line.width;
-                        self.page.pieces.push(Piece {
-                            at: Some(base + part.range.start),
-                            layout_origin: part.range.start,
-                            layout: Some(part.line),
-                            ..Piece::plain(
-                                pen.round() as i32,
-                                baseline,
-                                width.round() as i32,
-                                expanded[part.range.clone()].to_owned(),
-                                Face::Mono,
-                                size,
-                                colour,
-                            )
-                        });
-                        pen += width;
-                    }
-                    if expanded.is_empty() {
-                        self.page.pieces.push(Piece {
-                            at: Some(base),
-                            layout: Some(self.fonts.paragraph_line(
-                                Face::Mono,
-                                size,
-                                &paragraph,
-                                0..0,
-                            )),
-                            ..Piece::plain(
-                                pad,
-                                baseline,
-                                0,
-                                String::new(),
-                                Face::Mono,
-                                size,
-                                theme::role_text(),
-                            )
-                        });
+                    let (rows, hang) = code_rows(&expanded, room, |range| {
+                        self.fonts
+                            .paragraph_line(Face::Mono, size, &paragraph, range)
+                            .width
+                    });
+                    for row in rows {
+                        let baseline = self.y + ascent;
+                        let mut pen = pad as f32 + if row.start == 0 { 0.0 } else { hang };
+                        let parts =
+                            shape_words(self.fonts, &paragraph, row, &words, base, size, true);
+                        for part in parts {
+                            let colour = runs[part.word].1;
+                            let width = part.line.width;
+                            self.page.pieces.push(Piece {
+                                at: Some(base + part.range.start),
+                                layout_origin: part.range.start,
+                                layout: Some(part.line),
+                                ..Piece::plain(
+                                    pen.round() as i32,
+                                    baseline,
+                                    width.round() as i32,
+                                    expanded[part.range.clone()].to_owned(),
+                                    Face::Mono,
+                                    size,
+                                    colour,
+                                )
+                            });
+                            pen += width;
+                        }
+                        if expanded.is_empty() {
+                            self.page.pieces.push(Piece {
+                                at: Some(base),
+                                layout: Some(self.fonts.paragraph_line(
+                                    Face::Mono,
+                                    size,
+                                    &paragraph,
+                                    0..0,
+                                )),
+                                ..Piece::plain(
+                                    pad,
+                                    baseline,
+                                    0,
+                                    String::new(),
+                                    Face::Mono,
+                                    size,
+                                    theme::role_text(),
+                                )
+                            });
+                        }
+                        self.y += height;
                     }
                 }
-                self.y = top + box_height;
+                if code.is_empty() {
+                    self.y += height;
+                }
+                self.y += pad;
+                self.page.shapes[shading].rect.height = self.y - top;
                 self.gap(6);
             }
             Block::Rule => {
                 self.gap(4);
                 self.mark(first);
-                self.push_shape(Rect::new(0, self.y, self.width, unit * 2), RULE, false);
+                self.push_shape(
+                    Rect::new(0, self.y, self.width, unit * 2),
+                    content_colours::rule(),
+                    ShapeKind::Line,
+                );
                 self.y += unit * 2;
                 self.gap(8);
             }
@@ -1749,7 +1969,11 @@ impl Setter<'_> {
         // The header's shading is drawn under its text, so it goes in first
         // and is made as tall as the header once that is laid out.
         let shading = self.page.shapes.len();
-        self.push_shape(Rect::new(0, top, table_width, 0), TABLE_HEAD, false);
+        self.push_shape(
+            Rect::new(0, top, table_width, 0),
+            content_colours::table_head(),
+            ShapeKind::Area,
+        );
         let mut edges = vec![top];
         for (row_index, row) in std::iter::once(header)
             .chain(rows.iter().map(Vec::as_slice))
@@ -1792,15 +2016,19 @@ impl Setter<'_> {
         }
         let bottom = self.y;
         for y in edges {
-            self.push_shape(Rect::new(0, y, table_width, unit), RULE, false);
+            self.push_shape(
+                Rect::new(0, y, table_width, unit),
+                content_colours::rule(),
+                ShapeKind::Line,
+            );
         }
         let mut x = 0;
         for width in std::iter::once(&0).chain(widths.iter()) {
             x += width;
             self.push_shape(
                 Rect::new(x.min(table_width - unit), top, unit, bottom - top + unit),
-                RULE,
-                false,
+                content_colours::rule(),
+                ShapeKind::Line,
             );
         }
         self.y = bottom + unit;
@@ -1813,18 +2041,19 @@ impl Setter<'_> {
 fn coloured_runs(
     line: &str,
     pieces: Vec<(Range<usize>, crate::highlight::Token)>,
+    inks: &Inks,
 ) -> Vec<(Range<usize>, u32)> {
     let mut runs = Vec::new();
     let mut at = 0;
     for (range, token) in pieces {
         if range.start > at {
-            runs.push((at..range.start, theme::role_text()));
+            runs.push((at..range.start, inks.of(None)));
         }
-        runs.push((range.clone(), view::token_colour(token)));
+        runs.push((range.clone(), inks.of(Some(token))));
         at = range.end;
     }
     if at < line.len() {
-        runs.push((at..line.len(), theme::role_text()));
+        runs.push((at..line.len(), inks.of(None)));
     }
     runs
 }
@@ -1947,10 +2176,14 @@ pub fn paint(
             if !visible(rect.y, rect.bottom()) {
                 continue;
             }
-            if shape.rounded {
-                canvas.fill_rounded(rect, (rect.height / 4).min(6), shape.colour);
-            } else {
-                canvas.fill(rect, shape.colour);
+            match shape.kind {
+                ShapeKind::Area => canvas.fill(rect, shape.colour),
+                ShapeKind::RoundedArea => {
+                    canvas.fill_rounded(rect, (rect.height / 4).min(6), shape.colour);
+                }
+                ShapeKind::Line => {
+                    canvas.inked(Ink::Edge, |canvas| canvas.fill(rect, shape.colour));
+                }
             }
         }
         for piece in &page.pieces {
@@ -2070,12 +2303,17 @@ mod tests {
             "[0,1]",
         ];
         let source = format!("```json\n{}\n```", lines.join("\n"));
-        for width in [120, 600] {
+        // Wide enough for every line to be drawn on one row.
+        for width in [400, 600] {
             let page = lay_out(&source, &mut fonts, width, 15, 1);
             let mut base = 0;
             for line in lines {
                 let expanded = crate::view::expanded_line(line);
-                let runs = super::coloured_runs(&expanded, crate::highlight::json_line(&expanded));
+                let runs = super::coloured_runs(
+                    &expanded,
+                    crate::highlight::json_line(&expanded),
+                    &super::Inks::on(super::content_colours::code_box()),
+                );
                 let mut covered = 0;
                 for (range, colour) in runs {
                     assert_eq!(range.start, covered);
@@ -2107,8 +2345,8 @@ mod tests {
 
     #[test]
     fn rust_and_python_code_blocks_are_coloured_across_their_lines() {
+        use crate::content_colours::token_colour;
         use crate::highlight::Token;
-        use crate::view::token_colour;
         let mut fonts = Fonts::load().unwrap();
         let page = lay_out(
             "```python\n\"\"\"Doc\nif done\n\"\"\"\ndef f(): pass\n```",
@@ -2196,45 +2434,33 @@ mod tests {
     }
 
     #[test]
-    fn delimiter_queries_match_substring_search_in_every_bounded_range() {
-        for text in [
-            "`a``b````c`",
-            "*a***b**c****",
-            "_a___b__c____",
-            "~a~~~b~~c~~~~",
-            "é`界``🙂***_x__~~",
-            r"\``a``[***x**](u)*",
-            "ordinary text",
-        ] {
-            let delimiters = super::InlineDelimiters::new(text);
-            let boundaries: Vec<_> = text
-                .char_indices()
-                .map(|(at, _)| at)
-                .chain(std::iter::once(text.len()))
-                .collect();
-            for &start in &boundaries {
-                for &end in boundaries.iter().filter(|&&end| end >= start) {
-                    for delimiter in *b"`*_~" {
-                        for length in 1..=5 {
-                            let needle = (delimiter as char).to_string().repeat(length);
-                            assert_eq!(
-                                delimiters.first_in(delimiter, start..end, length),
-                                text[start..end].find(&needle).map(|at| start + at),
-                                "{text:?}, {start}..{end}, {needle:?}"
-                            );
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn partial_longer_runs_and_nested_labels_keep_exact_inline_spans() {
+    fn code_ends_at_a_run_exactly_as_long_as_the_one_it_began_with() {
         let code = Style {
             code: true,
             ..Style::default()
         };
+        assert_eq!(inline("a `x``y"), vec![plain("a `x``y")]);
+        assert_eq!(
+            inline("a ``x```y``z"),
+            vec![plain("a "), styled("x```y", code), plain("z")]
+        );
+        assert_eq!(
+            inline("`a``b` ``"),
+            vec![styled("a``b", code), plain(" ``")]
+        );
+        assert_eq!(
+            inline("`` a ` b `` tail"),
+            vec![styled("a ` b", code), plain(" tail")]
+        );
+        assert_eq!(inline(r"\``a``"), vec![plain("``a``")]);
+        assert_eq!(
+            inline("[`a``b](u)`c"),
+            vec![linked("`a``b", "u"), plain("`c")]
+        );
+    }
+
+    #[test]
+    fn marks_that_pair_with_nothing_stay_in_the_text() {
         let bold = Style {
             bold: true,
             ..Style::default()
@@ -2243,86 +2469,230 @@ mod tests {
             italic: true,
             ..Style::default()
         };
-        let strike = Style {
-            strike: true,
-            ..Style::default()
-        };
+        for text in [
+            "*foo *bar",
+            "**foo **bar",
+            "a *x**y",
+            "a ~~x~~~y",
+            "a ~x~ y",
+            "*foo `a*` bar",
+            "_foo bar",
+        ] {
+            let read = inline(text);
+            assert!(
+                read.iter().all(|span| span.style
+                    == Style {
+                        code: span.style.code,
+                        ..Style::default()
+                    }),
+                "{text}: {read:?}"
+            );
+            let words: String = read.iter().map(|span| span.text.as_str()).collect();
+            assert_eq!(words, text.replace('`', ""));
+        }
         assert_eq!(
-            inline("a `x``y"),
-            vec![plain("a "), styled("x", code), plain("`y")]
+            inline("*foo *bar*"),
+            vec![plain("*foo "), styled("bar", italic)]
         );
-        assert_eq!(
-            inline("a ``x```y``z"),
-            vec![plain("a "), styled("xy", code), plain("`z")]
-        );
-        assert_eq!(
-            inline("`` a ` b `` tail"),
-            vec![styled("a ` b", code), plain(" tail")]
-        );
-        assert_eq!(
-            inline(r"\``a``"),
-            vec![plain("`"), styled("a", code), plain("`")]
-        );
-        assert_eq!(inline("a *x**y"), vec![plain("a "), styled("x**y", italic)]);
         assert_eq!(
             inline("a **x***y"),
-            vec![plain("a "), styled("x", bold), styled("y", italic)]
+            vec![plain("a "), styled("x", bold), plain("*y")]
         );
         assert_eq!(
-            inline("a ~~x~~~y"),
-            vec![plain("a "), styled("x~~~y", strike)]
-        );
-        assert_eq!(
-            inline("[`a``b](u)`c"),
+            inline("*a **b** c*"),
             vec![
-                Span {
-                    text: "a".into(),
-                    style: Style { link: true, ..code },
-                    destination: Some("u".into())
-                },
-                linked("`b", "u"),
-                plain("`c"),
+                styled("a ", italic),
+                styled(
+                    "b",
+                    Style {
+                        bold: true,
+                        ..italic
+                    }
+                ),
+                styled(" c", italic),
             ]
         );
+        assert_eq!(
+            inline("***a***"),
+            vec![styled(
+                "a",
+                Style {
+                    bold: true,
+                    ..italic
+                }
+            )]
+        );
         assert_eq!(inline("[*a](u)*b"), vec![linked("*a", "u"), plain("*b")]);
+        assert_eq!(
+            inline("*[a](u)* b"),
+            vec![
+                Span {
+                    style: Style {
+                        italic: true,
+                        ..linked("a", "u").style
+                    },
+                    ..linked("a", "u")
+                },
+                plain(" b")
+            ],
+            "marks right behind a link close what stands before it"
+        );
     }
 
     #[test]
-    fn descending_unmatched_runs_use_logarithmic_queries_and_skip_meaningless_emphasis() {
-        for size in [16, 256] {
-            for delimiter in ['`', '*', '_', '~'] {
-                let mut text = String::from("prefix ");
-                for length in (4..size + 4).rev() {
-                    text.extend(std::iter::repeat_n(delimiter, length));
-                    text.push_str("a ");
-                }
-                let delimiters = super::InlineDelimiters::new(&text);
-                let mut closes = super::DelimiterCursor::new(&text, b'>');
-                let mut spaces = super::DelimiterCursor::new(&text, b' ');
-                let mut spans = Vec::new();
-                super::inline_into(
-                    &text,
-                    Style::default(),
-                    &mut spans,
-                    &mut closes,
-                    &mut spaces,
-                    &delimiters,
-                );
-                assert_eq!(spans, vec![plain(&text)]);
-                for family in &delimiters.families {
-                    let queries = family.queries.get();
-                    if delimiter == '`' && !family.runs.is_empty() {
-                        assert_eq!(queries, size);
-                    } else {
-                        assert_eq!(queries, 0, "meaningless emphasis never looks for a closer");
-                    }
-                    // Binary run lookup plus the suffix-boundary and first-match
-                    // tree paths inspect only a constant number of nodes per level.
-                    let height = family.runs.len().next_power_of_two().ilog2() as usize;
-                    assert!(family.inspections.get() <= queries * (6 * height + 8));
-                }
+    fn marks_that_pair_with_nothing_are_looked_at_a_bounded_number_of_times() {
+        for part in ["*a ", "a* ", "*a _b ", "a** b* ", "**a *b_ ", "*a** "] {
+            for count in [256, 4096] {
+                super::PAIRS_TRIED.with(|tried| tried.set(0));
+                inline(&part.repeat(count));
+                let tried = super::PAIRS_TRIED.with(std::cell::Cell::get);
+                assert!(tried <= 24 * count, "{part:?} {count} times: {tried}");
             }
         }
+        for delimiter in ['`', '*', '_', '~'] {
+            let mut text = String::from("prefix ");
+            for length in (4..260).rev() {
+                text.extend(std::iter::repeat_n(delimiter, length));
+                text.push_str("a ");
+            }
+            assert_eq!(inline(&text), vec![plain(&text)]);
+        }
+    }
+
+    #[test]
+    fn a_heading_loses_only_the_marks_that_close_it() {
+        for (line, words) in [
+            ("# C#", "C#"),
+            ("# C# #", "C#"),
+            ("## Title ##", "Title"),
+            ("## Title\t####", "Title"),
+            ("# a#b##", "a#b##"),
+            ("# #", ""),
+            ("###", ""),
+        ] {
+            let blocks = parse(line);
+            let [Block::Heading(_, spans)] = blocks.as_slice() else {
+                panic!("{line}: {blocks:?}")
+            };
+            let read: String = spans.iter().map(|span| span.text.as_str()).collect();
+            assert_eq!(read, words, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_bar_inside_code_or_behind_a_backslash_stays_in_its_cell() {
+        for (row, cells) in [
+            (r"| `a | b` | c \| d |", vec!["`a | b`", "c | d"]),
+            (r"| `a \| b` | c |", vec!["`a | b`", "c"]),
+            (r"a | b\|", vec!["a", "b|"]),
+            (r"| a \\| b |", vec![r"a \\", "b"]),
+            ("| `a | b |", vec!["`a", "b"]),
+            (r"| \`a | b` |", vec![r"\`a", "b`"]),
+            ("| ``a ` | b`` | c |", vec!["``a ` | b``", "c"]),
+            ("| é | |", vec!["é", ""]),
+            ("|", vec![""]),
+        ] {
+            assert_eq!(super::table_cells(row), cells, "{row}");
+        }
+        let mut fonts = Fonts::load().unwrap();
+        let page = lay_out(
+            "| x | y |\n|---|---|\n| `a | b` | c \\| d |\n",
+            &mut fonts,
+            600,
+            15,
+            1,
+        );
+        assert_eq!(page.text, "x\ny\na | b\nc | d\n");
+    }
+
+    #[test]
+    fn long_code_lines_wrap_inside_their_box_and_stay_one_line_of_text() {
+        use crate::highlight::Token;
+        let inks = super::Inks::on(super::content_colours::code_box());
+        let mut fonts = Fonts::load().unwrap();
+        let words = "word ".repeat(40);
+        let line = format!("    let text = \"{words}\"; // {}", "x".repeat(300));
+        let source = format!("```rust\n{line}\nfn f() {{}}\n```\n");
+        for width in [120, 300, 600] {
+            let page = lay_out(&source, &mut fonts, width, 15, 1);
+            assert_eq!(page.text, format!("{line}\nfn f() {{}}\n"));
+            let long: Vec<_> = page
+                .pieces
+                .iter()
+                .filter(|piece| piece.at.is_some_and(|at| at < line.len()))
+                .collect();
+            let drawn: String = long.iter().map(|piece| piece.text.as_str()).collect();
+            assert_eq!(drawn, line, "every character is drawn once");
+            for piece in &page.pieces {
+                assert!(
+                    piece.x >= 8 && piece.x + piece.width <= width - 8 + 1,
+                    "{piece:?} leaves its box at {width}"
+                );
+            }
+            let mut rows: Vec<i32> = long.iter().map(|piece| piece.baseline).collect();
+            rows.dedup();
+            assert!(rows.len() > 2 && rows.is_sorted());
+            for piece in &long {
+                let at = piece.at.unwrap();
+                let quoted = line.find('"').unwrap()..=line.rfind('"').unwrap();
+                if quoted.contains(&at) {
+                    assert_eq!(piece.colour, inks.of(Some(Token::String)));
+                } else if at >= line.find("//").unwrap() {
+                    assert_eq!(piece.colour, inks.of(Some(Token::Comment)));
+                }
+            }
+            let shade = page.shapes[0].rect;
+            let last = page.pieces.last().unwrap();
+            assert!(last.text.ends_with('}') && last.baseline > *rows.last().unwrap());
+            assert!(shade.y <= rows[0] - 10 && shade.bottom() > last.baseline);
+            assert_eq!(page.block_at(line.len() / 2), 0..line.len());
+        }
+        // A continued row starts under the line's own first word.
+        let page = lay_out(&source, &mut fonts, 600, 15, 1);
+        let first = page
+            .pieces
+            .iter()
+            .find(|piece| piece.text == "let")
+            .unwrap();
+        let next = page
+            .pieces
+            .iter()
+            .find(|piece| piece.baseline > first.baseline)
+            .unwrap();
+        assert_eq!(first.x, next.x);
+    }
+
+    #[test]
+    fn a_task_s_box_knows_where_it_is_written() {
+        let mut fonts = Fonts::load().unwrap();
+        let text = "é\n\n* [ ] one [x] two\n  - [X] **three**\r\n+ [x] four\n- [y] five\n";
+        let page = lay_out(text, &mut fonts, 600, 15, 1);
+        let read: Vec<&str> = page
+            .tasks
+            .iter()
+            .map(|task| &text[task.at..task.at + 3])
+            .collect();
+        assert_eq!(read, ["[ ]", "[X]", "[x]"]);
+        for task in &page.tasks {
+            let (x, y) = task.rect.middle();
+            assert_eq!(page.task_at(x as i32, y as i32), Some(task.at));
+            assert_eq!(page.task_at(x as i32, task.rect.bottom() + 1), None);
+        }
+        let box_of = |label: &str| {
+            page.pieces
+                .iter()
+                .find(|piece| piece.text == label)
+                .expect("drawn")
+        };
+        let (ticked, first) = (box_of("☑"), box_of("☐"));
+        assert!(page.tasks[0]
+            .rect
+            .holds(f64::from(first.x), f64::from(first.baseline)));
+        assert!(page.tasks[1]
+            .rect
+            .holds(f64::from(ticked.x), f64::from(ticked.baseline)));
+        let words = box_of("one");
+        assert_eq!(page.task_at(words.x + 1, words.baseline), None);
     }
 
     #[test]
@@ -2374,15 +2744,8 @@ mod tests {
                 let mut closes = super::DelimiterCursor::new(&text, b'>');
                 let mut spaces = super::DelimiterCursor::new(&text, b' ');
                 let mut spans = Vec::new();
-                let delimiters = super::InlineDelimiters::new(&text);
-                super::inline_into(
-                    &text,
-                    Style::default(),
-                    &mut spans,
-                    &mut closes,
-                    &mut spaces,
-                    &delimiters,
-                );
+                let ticks = super::Ticks::new(&text);
+                super::inline_into(&text, &mut spans, &mut closes, &mut spaces, &ticks);
                 assert_eq!(spans, vec![plain(&text)]);
                 assert!(closes.inspections + spaces.inspections <= 2 * text.len());
             }
@@ -2517,7 +2880,7 @@ mod tests {
         assert!(matches!(
             &blocks[5],
             Block::Item {
-                marker: Marker::Task(true),
+                marker: Marker::Task { checked: true, .. },
                 ..
             }
         ));

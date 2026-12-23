@@ -16883,6 +16883,99 @@ void testSnapshotShapedAssetIsRefusedNamingTheFix()
     REQUIRE(!std::filesystem::exists(marker));
 }
 
+void testPinnedRustTargetsAreVerifiedAndKeyed()
+{
+    PlanFixture fixture("rust-targets");
+    const auto& repo = fixture.repo;
+    const auto installed = fixture.dir.path / "installed-targets";
+    const auto rustup = fixture.dir.path / "rustup";
+    writeFile(rustup, "#!/bin/sh\n"
+                      "case \"$*\" in\n"
+                      "'run 1.99.0 rustc -vV')\n"
+                      "    echo 'rustc 1.99.0 (000000000 2026-01-01)'\n"
+                      "    echo 'commit-hash: 0123456789abcdef0123456789abcdef01234567' ;;\n"
+                      "'target list --installed --toolchain 1.99.0') cat " + shellQuote(installed.string()) + " ;;\n"
+                      "*) exit 1 ;;\n"
+                      "esac\n");
+    REQUIRE_EQ(chmod(rustup.c_str(), 0755), 0);
+    writeSimpleJobDefs(repo, {{{"id", "tests-a"}, {"kind", "tests"}, {"command", "true"}}});
+    writeFile(repo / "tjm.json", R"({"a.txt": {"jobs": ["tests-a"]}, "rust-toolchain.toml": {"jobs": []}})");
+    writeFile(repo / "a.txt", "a\n");
+    const auto pin = [&](const std::string& targets) {
+        writeFile(repo / "rust-toolchain.toml",
+                  "# targets = [\"a-comment\"]\n[toolchain]\nchannel = \"1.99.0\"\n" + targets);
+        return fixture.commit("pin " + targets);
+    };
+    SelectionOptions options;
+    options.rustupForTests = rustup.string();
+    SelectionOptions keyed = options;
+    keyed.ignoreProofs = true;
+    keyed.keyJobs = {"tests-a"};
+    const auto key = [&](const std::string& base) {
+        return planPendingJobs(base, repo.string(), {}, {}, keyed).namedKeys.at("tests-a");
+    };
+
+    // Without pinned targets nothing asks for the installed ones: no list exists here to answer with.
+    const auto base = pin("");
+    const auto released = key(base);
+    REQUIRE(!released.empty());
+    pin("targets = []\n");
+    REQUIRE_EQ(key(base), released);
+
+    // A pinned target this account lacks stops the plan with its repair.
+    writeFile(installed, "x86_64-unknown-linux-gnu\n");
+    pin("targets = [\"wasm32-unknown-unknown\"]\n");
+    const auto said = runtimeErrorOf([&] { key(base); });
+    REQUIRE(said.find("Rust 1.99.0 is missing wasm32-unknown-unknown") == 0);
+    REQUIRE(said.find("scripts/cargo.sh install-toolchain") != std::string::npos);
+
+    // Installed, it makes another compiler identity, and the plan says which.
+    writeFile(installed, "wasm32-unknown-unknown\naarch64-unknown-linux-gnu\nx86_64-unknown-linux-gnu\n");
+    const auto targeted = key(base);
+    REQUIRE(targeted != released);
+    const auto plan = planPendingJobs(base, repo.string(), {}, {}, options);
+    REQUIRE_EQ(plan.headToolchain, "1.99.0 with wasm32-unknown-unknown");
+    REQUIRE_EQ(plan.baseToolchain, "1.99.0");
+    REQUIRE((plannedIds(plan) == std::vector<std::string>{"tests-a"}));
+
+    // Every list the Python reader accepts reads the same, in any order.
+    pin("targets = [\"wasm32-unknown-unknown\", \"aarch64-unknown-linux-gnu\"]\n");
+    const auto both = key(base);
+    REQUIRE(both != targeted);
+    const auto spanning = pin("targets = [ # two of them\n  'aarch64-unknown-linux-gnu',\n"
+                              "  \"wasm32-unknown-unknown\", # last\n]\n");
+    REQUIRE_EQ(key(base), both);
+
+    // A list scripts/rust_toolchain.py refuses is refused, never read in part.
+    const std::string longest(64, 'a');
+    writeFile(installed, longest + "\n");
+    pin("targets = [\"" + longest + "\"]\n");
+    REQUIRE(!key(base).empty());
+    for (const std::string& refused : {
+             std::string("targets = \"wasm32-unknown-unknown\"\n"),
+             std::string("targets = [\"wasm32-unknown-unknown\"\n"),
+             std::string("targets = []\ntargets = [\"wasm32-unknown-unknown\"]\n"),
+             std::string("targets = [\n]\ntargets = []\n"),
+             std::string("targets = [\"wasm32-unknown-unknown\", 'wasm32-unknown-unknown']\n"),
+             std::string("targets = [\"all\"]\n"),
+             std::string("targets = [\"-wasm32\"]\n"),
+             std::string("targets = [\"_wasm32\"]\n"),
+             std::string("targets = [\"" + longest + "a\"]\n"),
+         }) {
+        pin(refused);
+        if (runtimeErrorOf([&] { key(base); }).find("a list of quoted Rust target names") == std::string::npos) {
+            throw TestFailure("this list was not refused: " + refused);
+        }
+    }
+
+    // Only the tree being tested needs its targets installed: a base that pinned more is simply another compiler.
+    writeFile(installed, "x86_64-unknown-linux-gnu\n");
+    pin("");
+    REQUIRE_EQ(key(spanning), released);
+    REQUIRE((plannedIds(planPendingJobs(spanning, repo.string(), {}, {}, options)) ==
+             std::vector<std::string>{"tests-a"}));
+}
+
 void testPinnedAssetCommitPlansThatCommitNotItsCheckout()
 {
     PlanFixture fixture;
@@ -18947,6 +19040,7 @@ const std::vector<RegisteredTest>& allTests()
         {"server_plan_flake_plan_and_pending_submit_ipc",
          testServerPlanFlakePlanAndPendingSubmitIpc},
         {"service_never_runs_the_rustup_stand_in", testServiceNeverRunsTheRustupStandIn},
+        {"pinned_rust_targets_are_verified_and_keyed", testPinnedRustTargetsAreVerifiedAndKeyed},
         {"compiled_rustup_candidates_match_the_selector_file", testCompiledRustupCandidatesMatchTheSelectorFile},
         {"sockets_below_a_long_folder_are_bound_and_reached_at_their_full_path",
          testSocketsBelowALongFolderAreBoundAndReachedAtTheirFullPath},

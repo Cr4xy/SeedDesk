@@ -41,6 +41,8 @@ pub enum Action {
     Delete {
         profile: c::ProfileIdentity,
         discard: bool,
+        /// Whether the question the first press asks was answered.
+        confirmed: bool,
     },
     Reconnect {
         profile: c::ProfileIdentity,
@@ -140,6 +142,23 @@ impl NewDraft {
         }
     }
 
+    /// Whether the form still stands as it was opened, which is nothing to lose.
+    fn untouched(&self) -> bool {
+        match &self.form {
+            Form::Basic(f) => {
+                let opened = profiles::BasicForm {
+                    error: f.error.clone(),
+                    ..profiles::BasicForm::new(f.kind, f.uuid.clone())
+                };
+                *f == opened
+            }
+            Form::WireGuard(f) => *f.draft() == vpn::WireGuardTextDraft::default(),
+            Form::Hotspot { form, capabilities } => {
+                *form.draft() == hotspot::Draft::for_device(capabilities)
+            }
+        }
+    }
+
     fn cancel(&mut self) {
         match &mut self.form {
             Form::Basic(f) => f.secret.0.clear(),
@@ -186,6 +205,9 @@ pub struct Configuration {
     close_name: String,
     pub devices: Vec<(String, String)>,
     pub start_confirmation: Option<(c::ProfileIdentity, String)>,
+    /// The saved profile the person is being asked about before it is deleted. Anything else they
+    /// do withdraws the question.
+    pub delete_confirmation: Option<c::ProfileIdentity>,
     outbox: Vec<Dispatch>,
     workers: RunWorkers,
     lane: OwnedWorkLane<Reply>,
@@ -208,6 +230,7 @@ impl Default for Configuration {
             close_name: Catalog(language).text("the network settings"),
             devices: vec![],
             start_confirmation: None,
+            delete_confirmation: None,
             outbox: vec![],
             workers: Default::default(),
             lane: Default::default(),
@@ -303,15 +326,55 @@ impl Configuration {
                 draft.pending = None;
             }
         }
+        // A cancelled draft stays only while its save may still turn out to have gone through,
+        // and then only if it did.
+        let creations = &self.profiles.creations;
+        self.forms.retain(|uuid, draft| {
+            !draft.cancelled
+                || draft.pending.is_some()
+                || creations.get(uuid).is_some_and(|c| c.receipt.is_some())
+        });
     }
 
     fn draft_unsaved(&self, uuid: &str, f: &NewDraft) -> bool {
         !f.cancelled
-            && self
-                .profiles
-                .creations
-                .get(uuid)
-                .is_none_or(|c| c.receipt.is_none())
+            && match self.profiles.creations.get(uuid) {
+                Some(creation) => creation.receipt.is_none(),
+                None => !f.untouched(),
+            }
+    }
+
+    pub(super) fn proxy_dirty(&self) -> bool {
+        self.proxy
+            .model()
+            .is_some_and(proxy::ProxyPreferences::is_dirty)
+    }
+
+    /// Whether anything typed here is not saved, whatever else is still running.
+    pub(super) fn unsaved(&self) -> bool {
+        self.profiles
+            .editors
+            .values()
+            .any(profiles::Editor::is_dirty)
+            || self.forms.iter().any(|(u, f)| self.draft_unsaved(u, f))
+            || self.proxy_dirty()
+    }
+
+    /// Stop saving or stop showing one new-profile draft. A save already handed to NetworkManager
+    /// is not taken back, so its card stays until the answer is there.
+    fn cancel_draft(&mut self, uuid: &str) -> Result<(), F> {
+        let saved = self
+            .profiles
+            .creations
+            .get(uuid)
+            .is_some_and(|c| c.receipt.is_some());
+        let draft = self.forms.get_mut(uuid).ok_or(F::InvalidProfile)?;
+        let dismissed = saved || draft.cancelled;
+        draft.cancel();
+        if dismissed || draft.pending.is_none() {
+            self.forms.remove(uuid);
+        }
+        Ok(())
     }
 
     pub fn close_state(&self) -> CloseState {
@@ -324,13 +387,7 @@ impl Configuration {
         {
             return CloseState::Pending;
         }
-        if profile_close == profiles::CloseState::Unsaved
-            || self.forms.iter().any(|(u, f)| self.draft_unsaved(u, f))
-            || self
-                .proxy
-                .model()
-                .is_some_and(proxy::ProxyPreferences::is_dirty)
-        {
+        if self.unsaved() {
             CloseState::Unsaved
         } else {
             CloseState::Clean
@@ -490,6 +547,9 @@ impl Configuration {
 
     pub fn act(&mut self, action: Action) {
         self.error = None;
+        if !matches!(action, Action::Delete { .. }) {
+            self.delete_confirmation = None;
+        }
         if let Err(e) = self.try_act(action) {
             self.error = Some(e);
         }
@@ -522,7 +582,20 @@ impl Configuration {
                 let cmd = self.profiles.save(&p)?;
                 self.queue(cmd, None);
             }
-            Action::Delete { profile, discard } => {
+            Action::Delete {
+                profile,
+                discard,
+                confirmed,
+            } => {
+                let asked = self.delete_confirmation.take();
+                if !confirmed {
+                    self.start_confirmation = None;
+                    self.delete_confirmation = Some(profile);
+                    return Ok(());
+                }
+                if asked.as_ref() != Some(&profile) {
+                    return Err(F::Changed);
+                }
                 let cmd = self.profiles.delete(&profile, discard)?;
                 self.queue(cmd, None);
             }
@@ -689,7 +762,7 @@ impl Configuration {
                 }
             }
             Action::Cancel(uuid) => {
-                self.forms.get_mut(&uuid).ok_or(F::InvalidProfile)?.cancel();
+                self.cancel_draft(&uuid)?;
             }
             Action::LoadWireGuard {
                 uuid,
@@ -728,10 +801,7 @@ impl Configuration {
                 for u in &uuids {
                     self.forms[u].settings()?;
                 }
-                let proxy_dirty = self
-                    .proxy
-                    .model()
-                    .is_some_and(proxy::ProxyPreferences::is_dirty);
+                let proxy_dirty = self.proxy_dirty();
                 if proxy_dirty {
                     self.proxy.model().unwrap().validate().map_err(|_| {
                         F::Validation("Check the proxy fields before saving.".into())
@@ -755,7 +825,22 @@ impl Configuration {
                 }
                 self.profiles.discard_before_close();
                 self.profile_revision += 1;
-                self.forms.values_mut().for_each(NewDraft::cancel);
+                let drafts: Vec<_> = self
+                    .forms
+                    .iter()
+                    .filter(|(uuid, draft)| {
+                        !draft.cancelled
+                            && self
+                                .profiles
+                                .creations
+                                .get(*uuid)
+                                .is_none_or(|c| c.receipt.is_none())
+                    })
+                    .map(|(uuid, _)| uuid.clone())
+                    .collect();
+                for uuid in drafts {
+                    self.cancel_draft(&uuid)?;
+                }
                 if self.proxy.is_busy() {
                     let _ = self.proxy.discard_read();
                 } else if self.proxy.model().is_some() {

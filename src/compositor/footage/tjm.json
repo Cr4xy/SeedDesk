@@ -1,4 +1,24 @@
 {
+  "audio.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "tests-root-footage",
+      "tests-root-footage-clients",
+      "tests-root-footage-mutator"
+    ]
+  },
+  "audio_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "tests-root-footage",
+      "tests-root-footage-clients"
+    ],
+    "flake": true
+  },
   "background.rs": {
     "jobs": [
       "fmt-seeddesk",
@@ -17,6 +37,14 @@
       "tests-root-footage",
       "tests-root-footage-clients",
       "tests-root-footage-mutator"
+    ]
+  },
+  "theme_artwork.rs": {
+    "jobs": [
+      "fmt-seeddesk",
+      "clippy-seeddesk",
+      "build-rust-root-all-features",
+      "tests-root-footage"
     ]
   },
   "encoder.rs": {

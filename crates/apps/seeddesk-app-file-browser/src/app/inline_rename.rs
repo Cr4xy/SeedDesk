@@ -46,9 +46,17 @@ impl App {
     }
 
     pub(super) fn edit_name(&mut self, entry: &Entry) {
-        // Scrolling may have left the selection off screen. Never capture
-        // typing for an invisible field or move the view to bring it back.
+        // Scrolling may have left the selection off screen: the view comes
+        // back to it, so typing is never captured for an invisible field.
+        self.scroll_to_selection();
         if layout::visible_name(self, &entry.path).is_none() {
+            // The rows around it may still have to be read.
+            self.service_listing_model();
+            if self.listing_viewport_pending()
+                && self.defer_listing_action(listing_ui::DeferredAction::Rename)
+            {
+                return;
+            }
             self.say_trouble_key("listing.selection.unavailable");
             return;
         }
@@ -146,8 +154,7 @@ impl App {
         };
         if modifiers != TextFieldModifiers::default()
             || previous != target
-            || !(DOUBLE_CLICK_MILLISECONDS + 1..=3 * DOUBLE_CLICK_MILLISECONDS)
-                .contains(&time.wrapping_sub(last))
+            || time.wrapping_sub(last) <= DOUBLE_CLICK_MILLISECONDS
             || self.selection_count() != 1
             || !self.is_selected(index)
             || self.in_trash()

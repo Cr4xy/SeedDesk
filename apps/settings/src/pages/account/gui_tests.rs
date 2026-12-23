@@ -144,7 +144,7 @@ fn oversized_responses_are_wiped_and_refused_without_submitting_a_prefix() {
         assert_eq!(app.question(), question);
         assert_eq!(
             app.complaint,
-            Some(password::Error::InvalidResponse.to_string())
+            Some(deferred(password::Error::InvalidResponse.message(), &[]))
         );
         assert_eq!(app.state().work.unwrap().status, WorkStatus::NeedsInput);
         assert!(
@@ -363,4 +363,274 @@ fn the_magnifier_follows_the_box_with_the_keys_into_sight_and_into_the_dialog() 
         (area.x, area.y, area.width, area.height),
         (field.x, field.y, field.width, field.height)
     );
+}
+
+const NAME_REFUSED: &str = "Use a full name without control characters, colons or commas.";
+
+fn named(app: &App, id: &str) -> Option<String> {
+    view::inventory(app, 512)
+        .nodes
+        .into_iter()
+        .find(|node| node.control_id.as_deref() == Some(id))
+        .map(|node| node.label)
+}
+
+#[test]
+fn a_name_the_account_refuses_is_explained_as_it_is_typed_and_on_enter() {
+    use seeddesk_app_widgets::field_input::Host as _;
+    let mut app = window(state());
+    app.focus = Some(Target::Name);
+    for refused in [",", ":"] {
+        app.name.insert(refused);
+        app.text_field_changed();
+        assert_eq!(
+            named(&app, "account-name-error").as_deref(),
+            Some(NAME_REFUSED)
+        );
+        assert!(!app.enabled(Target::SaveName));
+        app.key(Key::Enter, TextFieldModifiers::default());
+        assert!(app.controller.take_test_effects().is_empty());
+        // Reading the account again leaves both the draft and the reason.
+        app.controller
+            .test_state()
+            .observe(Ok(snapshot("Original Name")));
+        app.sync();
+        assert!(named(&app, "account-name-error").is_some());
+        paint(&app);
+        app.activate(Target::DiscardName);
+        assert_eq!(named(&app, "account-name-error"), None);
+    }
+    app.name.insert(" Junior");
+    app.text_field_changed();
+    assert_eq!(named(&app, "account-name-error"), None);
+    assert!(app.enabled(Target::SaveName));
+}
+
+#[test]
+fn closing_with_a_refused_name_saves_the_rest_and_shows_why() {
+    let mut state = state();
+    state.act(Action::EditName("Surname, First".into()));
+    state.act(Action::ResetPicture);
+    let mut app = window(state);
+    app.resized(480, 360);
+    app.save_before_close();
+    let (id, request) = service_request(&mut app);
+    assert!(matches!(request, Request::SetPicture { .. }));
+    let mut saved = snapshot("Original Name");
+    saved.thumbnail = None;
+    app.controller
+        .test_state()
+        .complete(id, Ok(Reply::Profile(saved)));
+    app.sync();
+    assert!(!app.saving());
+    assert!(app.state().name_unsaved());
+    let extent = app.extent();
+    app.scroll.set(usize::MAX, extent);
+    assert!(app.reveal_unsaved());
+    assert_eq!(app.focus, Some(Target::Name));
+    let layout = view::layout(&app);
+    let reason = layout.name_error.expect("the reason is on the page");
+    assert!(layout.name_field().y >= 0 && reason.bottom() <= app.height);
+}
+
+#[test]
+fn a_close_save_waits_for_a_read_under_way_instead_of_dropping_the_drafts() {
+    let mut state = state();
+    state.act(Action::EditName("Edited Name".into()));
+    let mut app = window(state);
+    app.dispatch(Action::Refresh);
+    let (id, _) = service_request(&mut app);
+    app.save_before_close();
+    assert!(app.saving());
+    assert!(app.controller.take_test_effects().is_empty());
+    app.controller
+        .test_state()
+        .complete(id, Ok(Reply::Profile(snapshot("Original Name"))));
+    app.sync();
+    let (_, request) = service_request(&mut app);
+    assert!(matches!(request, Request::SetName { ref name, .. } if name == "Edited Name"));
+}
+
+#[test]
+fn a_long_password_question_wraps_above_the_box_at_every_window_size() {
+    let asked = "Your password has expired. ".repeat(6) + "Choose a new password: ";
+    for (width, height) in [(760, 740), (480, 360)] {
+        let mut state = state();
+        state.act(Action::PasswordStart);
+        let dialog = state.password.as_ref().unwrap().id;
+        let mut view = question(1);
+        view.prompt.as_mut().unwrap().text = asked.clone();
+        state.password_update(dialog, view);
+        let mut app = window(state);
+        app.resized(width, height);
+        paint(&app);
+        let rows = view::prompt_rows(&app);
+        assert!(rows.len() > 1, "{rows:?}");
+        for (area, words) in &rows {
+            assert!(app.text.measure(words, view::body_size()) <= area.width);
+        }
+        assert!(rows.last().unwrap().1.contains("password:"));
+        let field = view::layout(&app).area(Target::Response).unwrap();
+        assert!(rows.last().unwrap().0.bottom() <= field.y);
+        let cancel = view::layout(&app).area(Target::Cancel).unwrap();
+        assert!(field.bottom() <= cancel.y && cancel.bottom() <= height);
+        let described = named(&app, "account-password-prompt").unwrap();
+        assert!(described.starts_with("Your password has expired."));
+    }
+}
+
+/// Every label the window publishes, with paragraphs joined back from their lines.
+fn said(app: &App) -> String {
+    let labels: Vec<_> = view::inventory(app, 512)
+        .nodes
+        .into_iter()
+        .map(|node| node.label)
+        .collect();
+    labels.join(" ")
+}
+
+/// No label of the page is still the English wording of something the catalog translates.
+#[track_caller]
+fn nothing_in_english(app: &App) {
+    for node in view::inventory(app, 512).nodes {
+        assert_eq!(
+            loc::CATALOG.text_or_key(seeddesk_locale::Language::German, &node.label),
+            node.label,
+            "shown in English"
+        );
+    }
+}
+
+#[test]
+fn the_german_page_and_its_password_dialog_show_no_english_of_their_own() {
+    use seeddesk_locale::Language;
+    loc::in_language(Language::German, || {
+        let mut app = window(state());
+        app.resized(760, 1400);
+        nothing_in_english(&app);
+        let page = said(&app);
+        for words in [
+            "Benutzerkonto",
+            "Kontobild",
+            "Angemeldet als person",
+            "Bild auswählen …",
+            "Bild entfernen",
+            "Vollständiger Name",
+            "Namen speichern",
+            "Namen verwerfen",
+            "Ihr Anmeldename bleibt person.",
+            "Passwort ändern …",
+            "In Schlüsselbunden liegen gespeicherte Passwörter",
+        ] {
+            assert!(page.contains(words), "{words} missing: {page}");
+        }
+        paint(&app);
+
+        // A name the account refuses, and a page that says what it is unsaved about.
+        app.dispatch(Action::EditName("Jemand, anders".into()));
+        assert!(said(&app).contains("ohne Steuerzeichen, Doppelpunkte oder Kommas"));
+        let page = AccountPage::from_app(app);
+        assert_eq!(page.preclose(), Preclose::Unsaved("Ihren Kontodaten"));
+
+        let mut app = password_app();
+        nothing_in_english(&app);
+        let dialog = said(&app);
+        for words in [
+            "Passwort ändern",
+            "Beantworten Sie jede Frage",
+            "Current password:",
+            "Antwort",
+            "Weiter",
+            "Abbrechen",
+        ] {
+            assert!(dialog.contains(words), "{words} missing: {dialog}");
+        }
+        paint(&app);
+        // A program that asks without any words still gets a question of ours.
+        let id = app.state().password.as_ref().unwrap().id;
+        app.controller.test_state().password_update(
+            id,
+            password::View {
+                prompt: Some(Prompt {
+                    id: 2,
+                    text: String::new(),
+                }),
+                ..Default::default()
+            },
+        );
+        app.sync();
+        assert_eq!(
+            app.prompt_text(),
+            Some("Antwort an das Passwortprogramm des Systems")
+        );
+        app.response.insert("artificial-secret");
+        press(&mut app, Target::Continue);
+        assert!(said(&app).contains("Die Passwortfrage hat sich geändert."));
+        press(&mut app, Target::Cancel);
+        assert_eq!(
+            app.password_result(),
+            Some((
+                "Die Passwortänderung wurde abgebrochen. Eine Änderung des Passworts wurde nicht bestätigt.".into(),
+                true
+            ))
+        );
+    });
+}
+
+#[test]
+fn account_errors_follow_the_language_and_a_foreign_reason_stays_as_it_came() {
+    use seeddesk_locale::Language;
+    let own = [
+        (Error::Unavailable, "Der Kontodienst ist nicht verfügbar."),
+        (
+            Error::Denied,
+            "Das System hat diese Kontoänderung nicht genehmigt.",
+        ),
+        (Error::Cancelled, "Die Kontoänderung wurde abgebrochen."),
+        (
+            Error::Uncertain,
+            "Der Kontodienst hat das Ergebnis nicht bestätigt.",
+        ),
+        (
+            Error::Invalid("Your account picture could not be prepared.".into()),
+            "Ihr Kontobild konnte nicht vorbereitet werden.",
+        ),
+    ];
+    for (error, german) in own {
+        let app = loc::in_language(Language::English, || {
+            let mut state = state();
+            state.observe(Err(error.clone()));
+            window(state)
+        });
+        loc::in_language(Language::English, || {
+            assert_eq!(app.status(), Some((error.to_string(), true)));
+            assert_eq!(app.status_action(), Some("Dismiss"));
+        });
+        loc::in_language(Language::German, || {
+            let (said, failed) = app.status().unwrap();
+            assert!(failed && said.starts_with(german), "{said}");
+            assert_eq!(app.status_action(), Some("Ausblenden"));
+        });
+    }
+    let mut state = state();
+    state.observe(Err(Error::Invalid("opaque {reason} ä".into())));
+    let app = window(state);
+    loc::in_language(Language::German, || {
+        assert_eq!(app.status(), Some(("opaque {reason} ä".into(), true)));
+    });
+    // Every reason the account client itself words is known to the page.
+    for error in [
+        seeddesk_app_toolkit::user_profile::SubmittedIcon::create(b"no picture")
+            .err()
+            .unwrap(),
+        crate::pages::account::service::prepare_picture(std::path::Path::new("/nowhere"))
+            .unwrap_err(),
+    ] {
+        let mut state = State::new(1001);
+        state.observe(Err(error.clone()));
+        let app = window(state);
+        loc::in_language(Language::German, || {
+            assert_ne!(app.status().unwrap().0, error.to_string());
+        });
+    }
 }

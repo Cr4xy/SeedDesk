@@ -1,10 +1,15 @@
 //! Network activity tab: all automatic checks are opt-in (off until explicitly enabled), and each
 //! toggle saves all switches explicitly.
 
+use seeddesk_app_services::localtime::{self, TimeZone};
 use seeddesk_app_storage::lock::{HeldLock, LockPurpose};
 use seeddesk_control_ui::{Action, Model, Row, View};
 use seeddesk_ui::network_activity::{self, Change, Preferences};
-use std::{fs::OpenOptions, path::Path};
+use std::{
+    ffi::OsString,
+    fs::OpenOptions,
+    path::{Path, PathBuf},
+};
 
 type Read = Box<dyn FnMut() -> Result<Preferences, String> + Send>;
 type OfficialRead = Box<
@@ -14,6 +19,14 @@ type OfficialRequest = Box<dyn FnMut() -> Result<(), String> + Send>;
 type MaintainerRead = Box<dyn FnMut() -> bool + Send>;
 
 type Save = Box<dyn FnMut(Change) -> Result<Preferences, String> + Send>;
+
+/// A home directory set to nothing names no directory at all.
+fn home_of(home: Option<OsString>) -> Result<PathBuf, String> {
+    home.filter(|home| !home.is_empty())
+        .map(PathBuf::from)
+        .ok_or_else(|| crate::service_locale::text(NO_HOME).to_owned())
+}
+const NO_HOME: &str = "SeedDesk could not find your home directory.";
 
 const WRITER: LockPurpose = LockPurpose::named("network_activity_preferences");
 
@@ -44,6 +57,8 @@ fn save_with_lock(
     Ok(preferences)
 }
 
+const UNREAD_STATUS: &str = "Could not read official update status.";
+
 pub struct Settings {
     read: Read,
     save: Save,
@@ -53,11 +68,17 @@ pub struct Settings {
     official_request: OfficialRequest,
     official_pending: bool,
     official_report: Option<network_activity::OfficialUpdateDocument>,
+    /// Why the official update status could not be read, apart from the choices above it.
+    official_error: Option<crate::service_locale::DeferredText>,
+    zone: TimeZone,
     /// Whether the Mutator published Maintainer Mode as on: only then does
     /// the page offer the checks of SeedDesk's own sources.
     maintainer_read: MaintainerRead,
     maintainer_mode: bool,
     error: Option<crate::service_locale::DeferredText>,
+    /// Why the last press did nothing, until the next one: reading the page
+    /// again leaves it standing.
+    refused: Option<crate::service_locale::DeferredText>,
 }
 
 impl Default for Settings {
@@ -75,27 +96,23 @@ impl Settings {
             Box::new(move |change| save(path.as_ref().map_err(Clone::clone)?, change)),
         );
         settings.official_read = Box::new(|| {
-            let home = std::env::var_os("HOME")
-                .map(std::path::PathBuf::from)
-                .ok_or_else(|| "SeedDesk could not find your home directory.".to_owned())?;
+            let home = home_of(std::env::var_os("HOME"))?;
             Ok((
                 network_activity::official_check_request(&home).is_file(),
                 network_activity::read_official_update(&home)?,
             ))
         });
         settings.official_request = Box::new(|| {
-            let home = std::env::var_os("HOME")
-                .map(std::path::PathBuf::from)
-                .ok_or_else(|| "SeedDesk could not find your home directory.".to_owned())?;
+            let home = home_of(std::env::var_os("HOME"))?;
             let request = network_activity::official_check_request(&home);
             std::fs::create_dir_all(request.parent().expect("a state directory"))
                 .map_err(|error| error.to_string())?;
             seeddesk_atomic_file::write(request, b"check\n").map_err(|error| error.to_string())
         });
+        settings.zone = TimeZone::local();
         settings.maintainer_read = Box::new(|| {
-            std::env::var_os("HOME")
-                .filter(|home| !home.is_empty())
-                .is_some_and(|home| network_activity::read_maintainer_mode(Path::new(&home)))
+            home_of(std::env::var_os("HOME"))
+                .is_ok_and(|home| network_activity::read_maintainer_mode(&home))
         });
         settings
     }
@@ -110,9 +127,12 @@ impl Settings {
             official_request: Box::new(|| Err("Official update checks are unavailable.".into())),
             official_pending: false,
             official_report: None,
+            official_error: None,
+            zone: TimeZone::utc(),
             maintainer_read: Box::new(|| false),
             maintainer_mode: false,
             error: None,
+            refused: None,
         }
     }
 
@@ -136,17 +156,30 @@ impl Settings {
             Ok((pending, report)) => {
                 self.official_pending = pending;
                 self.official_report = report;
+                self.official_error = None;
             }
             Err(error) => {
-                self.error = Some(crate::service_locale::with_detail(
-                    "Could not read official update status.",
-                    error,
-                ))
+                self.official_report = None;
+                self.official_error =
+                    Some(crate::service_locale::with_detail(UNREAD_STATUS, error));
             }
         }
     }
 
+    /// When official updates were last looked for with an answer, as this region writes it.
+    fn last_checked(&self) -> Option<String> {
+        let checked = self.official_report.as_ref()?.checked_unix?;
+        let time = localtime::format(i64::try_from(checked).ok()?, &self.zone);
+        Some(crate::service_locale::format(
+            "Last successful check: {time}",
+            &[("time", &time)],
+        ))
+    }
+
     fn official_status(&self) -> String {
+        if self.official_error.is_some() {
+            return crate::service_locale::text(UNREAD_STATUS).to_owned();
+        }
         if self.official_pending {
             return crate::service_locale::text(
                 "Official update check requested. Results will appear here and in Warnings.",
@@ -171,8 +204,37 @@ impl Settings {
             )
             .to_owned()
         } else {
-            crate::service_locale::format("The last successful check found {count} incoming official SeedDesk commits. Open Warnings to review and integrate them.", &[("count", &seeddesk_app_services::regional::integer(report.count))])
+            crate::service_locale::plural(
+                "official.incoming",
+                report.count,
+                &[(
+                    "count",
+                    &seeddesk_app_services::regional::integer(report.count),
+                )],
+            )
         }
+    }
+}
+
+impl Settings {
+    /// A check can be asked for once, and only while its answer could be read here.
+    fn can_check(&self) -> bool {
+        !self.official_pending && self.official_error.is_none()
+    }
+
+    /// Why the last press did nothing, or else everything that could not be read.
+    fn notice(&self) -> Option<String> {
+        let language = seeddesk_app_services::regional::preferences().language;
+        let said = match &self.refused {
+            Some(refused) => vec![refused.for_language(language)],
+            None => self
+                .error
+                .iter()
+                .chain(&self.official_error)
+                .map(|error| error.for_language(language))
+                .collect(),
+        };
+        (!said.is_empty()).then(|| said.join("\n"))
     }
 }
 
@@ -184,7 +246,14 @@ impl Model for Settings {
                 Row::button("official", crate::service_locale::format("Official SeedDesk update checks: {value}", &[("value", if self.preferences.official_updates { crate::service_locale::text("On") } else { crate::service_locale::text("Off") })]), self.available)
                     .with_action(if self.preferences.official_updates { "disable-official" } else { "enable-official" }),
                 Row::text("official-detail", crate::service_locale::text("Contacts github.com/SeedDesk/SeedDesk about once a day, without signing in. Downloads official Git history when it changes and compares it with this checkout. It does not change your branch or running desktop.")),
-                Row::button("check-official-now", crate::service_locale::text("Check official SeedDesk updates now"), !self.official_pending),
+                Row::button("check-official-now", crate::service_locale::text("Check official SeedDesk updates now"), self.can_check()),
+                Row::text("official-status", self.official_status()),
+            ];
+        rows.extend(
+            self.last_checked()
+                .map(|checked| Row::text("official-checked", checked)),
+        );
+        rows.extend([
                 Row::button("dependencies", crate::service_locale::format("Dependency update checks: {value}", &[("value", if self.preferences.dependency_updates { crate::service_locale::text("On") } else { crate::service_locale::text("Off") })]), self.available)
                     .with_action(if self.preferences.dependency_updates { "disable-dependencies" } else { "enable-dependencies" }),
                 Row::text("dependencies-detail", crate::service_locale::text("Contacts index.crates.io about once a day, and when dependency inputs change, and static.crates.io for a vendored crate's newer release. Requests contain crate names; no sign-in is used.")),
@@ -196,7 +265,7 @@ impl Model for Settings {
                 } else {
                     "Dependency and security advisory checks cover the apps of your asset repositories. SeedDesk's own dependencies, Rust release and X server sources are checked only with Maintainer Mode, in Mutator's Settings → General."
                 })),
-            ];
+            ]);
         // Rust releases and the X server's sources are SeedDesk's own:
         // their switches appear only with Maintainer Mode, which they
         // also need to run.
@@ -217,14 +286,11 @@ impl Model for Settings {
                 Row::heading("other", crate::service_locale::text("Other connections")),
                 Row::text("other-detail", crate::service_locale::text("Apps, chat tools, configured Git repositories and builds can make their own connections. These switches control only the automatic checks above. README → Network activity documents destinations and data sent.")),
                 Row::button("refresh", crate::service_locale::text("Refresh"), true),
-                Row::text("official-status", self.official_status()),
             ]);
         View {
             title: crate::service_locale::text("Network activity").into(),
             rows,
-            notice: self.error.as_ref().map(|error| {
-                error.for_language(seeddesk_app_services::regional::preferences().language)
-            }),
+            notice: self.notice(),
         }
     }
 
@@ -232,13 +298,14 @@ impl Model for Settings {
         let Action::Activate { id, .. } = action else {
             return;
         };
+        self.refused = None;
         self.load();
         if id == "check-official-now" {
-            if !self.official_pending {
+            if self.can_check() {
                 match (self.official_request)() {
                     Ok(()) => self.official_pending = true,
                     Err(error) => {
-                        self.error = Some(crate::service_locale::with_detail(
+                        self.refused = Some(crate::service_locale::with_detail(
                             "Could not request an official update check.",
                             error,
                         ))
@@ -266,7 +333,7 @@ impl Model for Settings {
         match (self.save)(change) {
             Ok(preferences) => self.preferences = preferences,
             Err(error) => {
-                self.error = Some(crate::service_locale::with_detail(
+                self.refused = Some(crate::service_locale::with_detail(
                     "Could not save network activity preferences.",
                     error,
                 ))
@@ -276,6 +343,13 @@ impl Model for Settings {
 
     fn refresh(&mut self) {
         self.load();
+    }
+
+    /// Only a check asked for here changes the page on its own: its result
+    /// appears once the desktop has it.
+    fn refresh_within(&self) -> Option<std::time::Duration> {
+        self.official_pending
+            .then_some(seeddesk_control_ui::form::REFRESH_EVERY)
     }
 }
 
@@ -622,5 +696,180 @@ mod tests {
         crate::service_locale::in_language(Language::English, || {
             assert!(page.view().notice.unwrap().ends_with(raw));
         });
+    }
+
+    #[test]
+    fn only_a_requested_check_is_looked_for_and_a_refused_change_stays_explained() {
+        use seeddesk_settings_ui::test_support::form_helpers::press;
+        let mut page = Settings::with_io(
+            Box::new(|| Ok(Preferences::ENABLED)),
+            Box::new(|_| Err("The disk is full.".into())),
+        );
+        page.refresh();
+        assert_eq!(page.refresh_within(), None);
+        press(&mut page, "disable-rust");
+        page.refresh();
+        assert!(page
+            .view()
+            .notice
+            .is_some_and(|notice| notice.contains("The disk is full.")));
+        press(&mut page, "refresh");
+        assert!(page.view().notice.is_none());
+
+        page.official_read = Box::new(|| Ok((true, None)));
+        page.refresh();
+        assert!(page.refresh_within().is_some());
+        page.official_read = Box::new(|| Ok((false, None)));
+        page.refresh();
+        assert_eq!(page.refresh_within(), None);
+    }
+
+    fn report(count: u64, checked_unix: Option<u64>) -> network_activity::OfficialUpdateDocument {
+        serde_json::from_value(serde_json::json!({
+            "schema": 1,
+            "root": "/repo",
+            "upstream": "upstream",
+            "checked_unix": checked_unix,
+            "count": count,
+        }))
+        .unwrap()
+    }
+
+    fn label(page: &Settings, id: &str) -> Option<String> {
+        let view = page.view();
+        view.rows
+            .into_iter()
+            .find(|row| row.id == id)
+            .map(|row| row.label)
+    }
+
+    #[test]
+    fn the_official_status_stands_under_its_button_with_the_time_as_the_region_writes_it() {
+        use seeddesk_app_services::regional::with_preferences;
+        use seeddesk_locale::{Language, Preferences as Regional, Region};
+        let (mut page, _) = in_memory(Preferences::ENABLED);
+        page.refresh();
+        let ids = |page: &Settings| -> Vec<String> {
+            page.view().rows.into_iter().map(|row| row.id).collect()
+        };
+        let shown = ids(&page);
+        let button = shown.iter().position(|id| id == "check-official-now");
+        let button = button.unwrap();
+        assert_eq!(shown[button + 1], "official-status");
+        assert!(!shown.contains(&"official-checked".to_owned()));
+        assert_eq!(
+            shown.iter().filter(|id| *id == "official-status").count(),
+            1
+        );
+
+        // 15:04 UTC, read in a zone two hours ahead of it.
+        page.zone = TimeZone::fixed(7200);
+        page.official_read = Box::new(|| Ok((false, Some(report(1, Some(1_767_366_240))))));
+        page.refresh();
+        assert_eq!(ids(&page)[button + 2], "official-checked");
+        let mut written = Vec::new();
+        for (language, region, wording) in [
+            (
+                Language::English,
+                Region::UnitedStates,
+                "Last successful check: ",
+            ),
+            (
+                Language::German,
+                Region::Germany,
+                "Letzte erfolgreiche Prüfung: ",
+            ),
+        ] {
+            let preferences = Regional {
+                language,
+                region: Some(region),
+                ..Default::default()
+            };
+            with_preferences(&preferences, || {
+                let checked = label(&page, "official-checked").unwrap();
+                let time = checked.strip_prefix(wording).expect(wording).to_owned();
+                assert_eq!(time, localtime::format(1_767_366_240, &page.zone));
+                written.push(time);
+            });
+        }
+        assert_ne!(written[0], written[1], "each region writes it its own way");
+        assert!(written[1].contains("17:04"), "{written:?}");
+    }
+
+    #[test]
+    fn one_incoming_commit_is_one_commit() {
+        use seeddesk_locale::Language;
+        let (mut page, _) = in_memory(Preferences::ENABLED);
+        for (count, english, german) in [
+            (
+                1,
+                "found 1 incoming official SeedDesk commit. ",
+                "hat 1 neuen offiziellen SeedDesk-Commit gefunden.",
+            ),
+            (
+                2,
+                "found 2 incoming official SeedDesk commits. ",
+                "hat 2 neue offizielle SeedDesk-Commits gefunden.",
+            ),
+        ] {
+            page.official_read = Box::new(move || Ok((false, Some(report(count, None)))));
+            page.refresh();
+            for (language, words) in [(Language::English, english), (Language::German, german)] {
+                crate::service_locale::in_language(language, || {
+                    let status = label(&page, "official-status").unwrap();
+                    assert!(status.contains(words), "{status}");
+                });
+            }
+        }
+    }
+
+    #[test]
+    fn an_unreadable_official_report_takes_away_the_check_and_hides_no_other_failure() {
+        let requests = Arc::new(Mutex::new(0));
+        let requested = Arc::clone(&requests);
+        let mut page = Settings::with_io(
+            Box::new(|| Err("choices unreadable".into())),
+            Box::new(|_| panic!("nothing is saved")),
+        );
+        page.official_request = Box::new(move || {
+            *requested.lock().unwrap() += 1;
+            Ok(())
+        });
+        page.official_read = Box::new(|| Err("report unreadable".into()));
+        page.refresh();
+        let view = page.view();
+        assert_eq!(
+            view.notice.as_deref(),
+            Some("Network activity preferences could not be read. choices unreadable\nCould not read official update status. report unreadable")
+        );
+        let check = view.rows.iter().find(|row| row.id == "check-official-now");
+        assert!(!check.unwrap().enabled);
+        assert_eq!(
+            label(&page, "official-status").as_deref(),
+            Some("Could not read official update status.")
+        );
+        let press = seeddesk_settings_ui::test_support::form_helpers::press;
+        press(&mut page, "check-official-now");
+        assert_eq!(*requests.lock().unwrap(), 0);
+
+        page.official_read = Box::new(|| Ok((false, None)));
+        page.refresh();
+        assert_eq!(
+            page.view().notice.as_deref(),
+            Some("Network activity preferences could not be read. choices unreadable")
+        );
+        press(&mut page, "check-official-now");
+        assert_eq!(*requests.lock().unwrap(), 1);
+    }
+
+    #[test]
+    fn an_empty_home_is_no_home() {
+        assert_eq!(
+            home_of(Some("/home/me".into())).unwrap(),
+            Path::new("/home/me")
+        );
+        for home in [None, Some(OsString::new())] {
+            assert_eq!(home_of(home).unwrap_err(), NO_HOME);
+        }
     }
 }

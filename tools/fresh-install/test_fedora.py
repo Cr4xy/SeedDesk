@@ -121,9 +121,12 @@ class FedoraProfileTests(FreshInstallTestCase):
                           "seeddesk-selinux-context"])
         self.assertEqual([name for _, name, _, _ in profile.login_evidence_steps], ["seeddesk-selinux-context-display-manager"])
         self.assertFalse(any(sudo for *_, sudo in profile.installed_evidence_steps + profile.login_evidence_steps))
+        # A footprint run reads this one beside the measured state, so it only lists processes.
+        self.assertEqual([(name, command) for _, name, command, _ in profile.running_evidence_steps],
+                         [("seeddesk-selinux-context", guest_profiles.SELINUX_ACCOUNT_CONTEXT_CHECK)])
         self.assertEqual([(name, sudo) for _, name, _, sudo in profile.pre_upgrade_evidence_steps], [("dnf-check-upgrade", True)])
         self.assertTrue(all(not other.installed_evidence_steps and not other.pre_upgrade_evidence_steps
-                            and not other.login_evidence_steps
+                            and not other.login_evidence_steps and not other.running_evidence_steps
                             for other in guest_profiles.PROFILES.values() if other.name != "fedora"))
         order = []
         guest = SimpleNamespace(run=lambda name, command, sudo=False: order.append(("run", name, sudo)))

@@ -1,12 +1,17 @@
 //! One painter per [`Kind`] across surfaces using [`Painter`], [`State`], and surface-populated
-//! [`Look`]. [`Kind::variant_for`] resolves theme `skins` (if built), else [`Look::house`], else
-//! [`STANDARD`]; explicitly naming standard overrides any house variant.
+//! [`Look`]. A theme's own [`recipe`] for a kind draws it first; otherwise [`Kind::variant_for`]
+//! resolves the surface's [`Look::house`] variant (if built), else [`STANDARD`].
 
-pub use super::theme::skins::STANDARD;
+/// The variant every kind of control has: the painter SeedDesk drew it with
+/// before skins existed.
+pub const STANDARD: &str = "standard";
+
 use super::theme::{Color, Theme};
+use serde::{Deserialize, Serialize};
 
 /// Square raised face lit top/left and shaded bottom/right, with fields and panels sunk inversely
-/// (classic Windows-style bevel).
+/// (classic Windows-style bevel). No theme chooses it; an application's surface asks for it as its
+/// house variant ([`Look::house`]).
 pub const BEVELLED: &str = "bevelled";
 
 mod bevelled;
@@ -18,13 +23,14 @@ mod painter;
 pub mod reaction;
 #[cfg(test)]
 mod reaction_tests;
+pub mod recipe;
+#[cfg(test)]
+mod recipe_tests;
 mod recording;
 mod surfaces;
 #[cfg(test)]
-mod tests;
-mod vitrail;
+pub(crate) mod tests;
 mod windows;
-mod woven;
 
 pub use controls::{
     button, button_inside, check_box, field, progress, progress_parts, scrollbar, slider,
@@ -42,60 +48,9 @@ pub use surfaces::{
     notification, popup, tooltip, UNREAD_STRIP,
 };
 pub use windows::{
-    bar, bar_button, focus_bands, focus_border, title_art_width, title_bar, title_bar_live,
-    title_button, title_readout_width, TitleControl, TitleLive, MAX_TITLE_ACTIVITY,
+    bar, bar_button, bar_surface_over, focus_bands, focus_border, title_art_width, title_bar,
+    title_bar_live, title_button, title_readout_width, TitleControl, TitleLive, MAX_TITLE_ACTIVITY,
 };
-
-/// The variant that draws a ring or a frame as its four corners alone, each
-/// an angle of two short arms: the brackets a sight or a viewfinder marks
-/// out what it is trained on with.
-pub const BRACKETS: &str = "brackets";
-
-/// The variant that draws a filled length as a row of separate blocks,
-/// like a meter built of lamps.
-pub const SEGMENTED: &str = "segmented";
-
-/// The variant that lays a veil down and then lays it again over every few
-/// rows of it, so the dim is striped like a cathode-ray screen's.
-pub const SCANLINES: &str = "scanlines";
-
-/// The variant that lays a veil down as frosted glass: what it stands over
-/// blurred by its look's blur ([`Look::blur`]), under its dim.
-pub const FROSTED: &str = "frosted";
-
-/// The variant that rules a curtain into squares in its look's mark colour
-/// over its opaque face.
-pub const GRID: &str = "grid";
-
-/// Instrument-panel title bar with status lamp, window code, activity trace, focus light sweep
-/// across the bar, and corner-bracketed hovered title buttons.
-pub const READOUT: &str = "readout";
-
-/// The variant that draws a title bar as a strip of masking tape stuck
-/// across the top of the window, its ends torn.
-pub const TAPE: &str = "tape";
-
-/// The variant that draws a title bar as polished wood, grain and all, on a
-/// walnut trim, the bar of the window holding the keyboard lit warm from
-/// below like a lamp-lit sideboard.
-pub const WALNUT: &str = "walnut";
-
-/// Dark Urushi lacquer title bar with gold-leaf seam and branching kintsugi ticks along the foot;
-/// focused bar glows warm upward and hovered buttons get gold hairlines.
-pub const KINTSUGI: &str = "kintsugi";
-
-/// Leaded cathedral stained-glass chrome across bars, buttons, tabs, meters, cards, dialogs, menus,
-/// notifications, focus mounts, and lock curtains.
-pub const VITRAIL: &str = "vitrail";
-
-/// Parallel lockstitch seams and a contrasting woven binding on outer edges.
-pub const WOVEN: &str = "woven";
-
-/// Concentric waves at opposite corners of a curtain or under a title bar sun.
-pub const SEIGAIHA: &str = "seigaiha";
-
-/// A leaf silhouette, rounded along one diagonal and pointed on the other.
-pub const LOTUS: &str = "lotus";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
@@ -197,39 +152,58 @@ impl Kind {
     #[must_use]
     pub const fn variants(self) -> &'static [&'static str] {
         match self {
-            Self::Button => &[STANDARD, BEVELLED, LOTUS, VITRAIL, WOVEN],
-            Self::ChatBubble => &[STANDARD, LOTUS, VITRAIL],
-            Self::Field | Self::Tab | Self::MenuPanel | Self::Card => {
-                &[STANDARD, BEVELLED, VITRAIL, WOVEN]
-            }
-            Self::Scrollbar | Self::Dialog | Self::Tooltip => &[STANDARD, BEVELLED, VITRAIL],
-            Self::FocusBorder | Self::CaptureOutline => &[STANDARD, BRACKETS, VITRAIL],
-            Self::Progress => &[STANDARD, SEGMENTED, VITRAIL],
-            Self::Veil => &[STANDARD, SCANLINES, FROSTED],
-            Self::Curtain => &[STANDARD, GRID, SEIGAIHA, VITRAIL],
-            Self::TitleBar => &[
-                STANDARD, READOUT, TAPE, WALNUT, KINTSUGI, SEIGAIHA, VITRAIL, WOVEN,
-            ],
-            Self::TitleButton => &[STANDARD, READOUT, KINTSUGI, VITRAIL],
-            Self::CheckBox | Self::Switch | Self::Slider | Self::MenuItem | Self::LockField => {
-                &[STANDARD, VITRAIL]
-            }
-            Self::Bar | Self::BarButton | Self::Notification | Self::Popup => {
-                &[STANDARD, VITRAIL, WOVEN]
-            }
+            Self::Button
+            | Self::Field
+            | Self::Tab
+            | Self::MenuPanel
+            | Self::Card
+            | Self::Scrollbar
+            | Self::Dialog
+            | Self::Tooltip => &[STANDARD, BEVELLED],
+            _ => &[STANDARD],
         }
     }
 
     /// The variant `theme` draws this kind with when its surface has no
-    /// house variant of its own: the one its `skins` map names when this
-    /// build carries it, and standard otherwise.
+    /// house variant of its own: always standard, as a theme draws its own look by recipes.
     #[must_use]
     pub fn variant(self, theme: &Theme) -> &'static str {
         self.resolve(theme, None)
     }
 
-    /// Resolves variant in precedence: theme `skins` map (if built), else `look.house` (if built),
-    /// else standard; shared by all skins so surfaces resolve identically.
+    /// Whether `theme` draws this kind by the plain standard skin: no recipe of its draws it.
+    /// [`Kind::variant`] alone answers standard for a kind drawn by a recipe too, which is no plain
+    /// standard drawing.
+    #[must_use]
+    pub fn draws_standard(self, theme: &Theme) -> bool {
+        self.recipe(theme).is_none()
+    }
+
+    /// Whether a theme may draw this kind by a recipe: every one but the field a passphrase is
+    /// typed into, which stays SeedDesk's own even if a surface forgets to protect itself.
+    #[must_use]
+    pub const fn takes_recipes(self) -> bool {
+        !matches!(self, Self::LockField)
+    }
+
+    /// The recipe `theme` draws this kind by. High contrast and a surface held to SeedDesk's own
+    /// appearance have none, whichever theme they are handed.
+    #[must_use]
+    pub fn recipe(self, theme: &Theme) -> Option<&recipe::SkinRecipe> {
+        self.written_recipe(theme)
+            .filter(|_| !super::high_contrast() && !super::TrustedSurface::active())
+    }
+
+    fn written_recipe(self, theme: &Theme) -> Option<&recipe::SkinRecipe> {
+        if theme.skin_recipes.is_empty() || !self.takes_recipes() {
+            return None;
+        }
+        theme.skin_recipes.get(self)
+    }
+
+    /// Resolves the variant: `look.house` (if built), else standard; shared by all skins so surfaces
+    /// resolve identically. A kind the theme has a recipe for stands on the standard variant, also
+    /// where the recipe is not evaluated.
     #[must_use]
     pub fn variant_for(self, theme: &Theme, look: &Look) -> &'static str {
         self.resolve(theme, look.house)
@@ -237,18 +211,36 @@ impl Kind {
 
     #[must_use]
     pub fn resolve(self, theme: &Theme, house: Option<&str>) -> &'static str {
-        let knows = self.variants();
-        theme
-            .skins
-            .chosen(self.name(), knows)
-            .or_else(|| house.and_then(|house| knows.iter().copied().find(|known| *known == house)))
+        if self.written_recipe(theme).is_some() {
+            return STANDARD;
+        }
+        house
+            .and_then(|house| {
+                self.variants()
+                    .iter()
+                    .copied()
+                    .find(|known| *known == house)
+            })
             .unwrap_or(STANDARD)
+    }
+}
+
+/// Whether a menu panel drawn in `look` casts the theme's layered drop shadow beside it: the
+/// bevelled skin's menus do, and a menu panel recipe does when it says so
+/// ([`recipe::SkinRecipe::drop_shadow`]). Where the recipe is not evaluated (high contrast, a
+/// [`TrustedSurface`](super::TrustedSurface)), the panel is drawn standard and casts none.
+#[must_use]
+pub fn menu_panel_casts_shadow(theme: &Theme, look: &Look) -> bool {
+    match Kind::MenuPanel.recipe(theme) {
+        Some(recipe) => recipe.drop_shadow,
+        None => Kind::MenuPanel.variant_for(theme, look) == BEVELLED,
     }
 }
 
 /// Surface family whose original pre-skins look [`STANDARD`] draws faithfully (e.g. shell
 /// filled-square check box vs. application tick); themed variants draw identically across families.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Family {
     Shell,
     Widgets,
@@ -500,15 +492,11 @@ impl Look {
         self.bevel.unwrap_or_else(|| Bevel::of(theme))
     }
 
-    /// Space outside a themed button outline. A segmented button uses
-    /// the same inset to keep its dividers inside the keyboard indicator.
+    /// Space outside a themed button outline: what the theme's button recipe keeps free for its
+    /// focus outline.
     #[must_use]
     pub fn button_outline_inset(&self, theme: &Theme) -> i32 {
-        if Kind::Button.variant(theme) == BEVELLED {
-            (self.bevel_in(theme).width as i32).max(1).saturating_add(1)
-        } else {
-            0
-        }
+        recipe::focus_inset(Kind::Button, theme, self)
     }
 
     #[must_use]

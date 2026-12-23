@@ -107,8 +107,30 @@ fn content(app: &App, subject: Subject) -> Option<Tip> {
                     "{}\n\n{}\n{}",
                     help::category(category.id),
                     category.display_summary(),
-                    crate::locale::text("Select this section to see its readings. When searching, the number below its name counts matching readings, including hidden gaps."),
+                    crate::locale::text("Select this section to see its readings. When searching, the number below its name counts visible matching readings."),
                 ),
+            ));
+        }
+        Subject::Control(Control::OpenRow(index)) => {
+            let category = app.report.categories.get(app.selected)?;
+            let Line::Reading { group, row, .. } = app.lines.get(index)?.line else {
+                return None;
+            };
+            let target = category.groups.get(group)?.rows.get(row)?.target?;
+            let destination = app
+                .report
+                .position(target)
+                .and_then(|pos| app.report.categories.get(pos))?;
+            return Some(Tip::headed(
+                destination.display_title().into_owned(),
+                help::category(destination.id),
+            ));
+        }
+        Subject::Control(Control::JumpSection(index)) => {
+            let category = app.report.categories.get(index)?;
+            return Some(Tip::headed(
+                category.display_title().into_owned(),
+                help::category(category.id),
             ));
         }
         Subject::Control(Control::Branch(category, Some(group), _)) => {
@@ -145,7 +167,7 @@ fn content(app: &App, subject: Subject) -> Option<Tip> {
                 help::category(category.id),
             ));
         }
-        Subject::Status => (crate::locale::text("Reading counts and shortcuts"), crate::locale::text("The status line normally counts all sections and readings in the report. During a search it shows the match count and how many readings are visible on this page. Hidden gaps still count in report and search totals. A reading is one label and value, so one physical device can contribute many readings and appear in several sections. Without a search, the hint at the right explains typing to search and refreshing.")),
+        Subject::Status => (crate::locale::text("Reading counts and shortcuts"), crate::locale::text("The status line normally counts all sections and readings in the report, with the time of the last read. During a search it shows the visible match count and how many readings are shown on this page. A reading is one label and value, so one physical device can contribute many readings and appear in several sections. Without a search, the hint at the right explains typing to search and refreshing.")),
         Subject::Empty => (crate::locale::text("No visible readings"), crate::locale::text("This section has no readings that pass the current search and gap setting, or the machine published no readable information. Clear the search, show gaps, or use Read again after connecting a device.")),
     };
     let table = app.command_table();

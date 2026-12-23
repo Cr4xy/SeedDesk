@@ -4,6 +4,7 @@ use seeddesk_core::desktop_protocol::{
     ApplicationLaunchFailureKind, ClipboardPreservationFailureKind, DesktopTabletChange,
     InputRoutingEvent, ShellTouchChange, VirtualKeyOrigin, DESKTOP_PROTOCOL_RESTART_REQUIRED,
 };
+use seeddesk_core::performance::stall_watch;
 
 pub(super) fn json_service_reply(request: u64, reply: impl Serialize) -> DesktopAction {
     DesktopAction::AnswerDesktopServiceRequest {
@@ -398,8 +399,6 @@ pub(super) fn complete_request(
                 .take()
                 .context("discard without an unsettled desktop answer")?
                 .restore(&mut held.view);
-            backgrounds::discard_history();
-            window_bend::discard_concertina();
             invalidate_validation_cache();
             invalidate_migration_cache();
             invalidate_scene_refresh_cache();
@@ -871,6 +870,7 @@ pub(super) fn serve() -> Result<()> {
     let mut held: Option<HeldDesktop> = None;
     let mut handshake = DesktopHandshake::default();
     let mut reader_description = ReaderDescriptionCoalescer::default();
+    let watch = stall_watch::Watch::start(stall_watch::Site::DesktopGeneration);
 
     loop {
         let mut line = read_private_protocol_line(&mut input)?;
@@ -934,14 +934,23 @@ pub(super) fn serve() -> Result<()> {
         let samples_due = samples_due(&request);
         let reader_input = is_reader_input(&request);
         let started = seeddesk_core::clock::measurement();
+        // Nothing is timed while a password may be typed.
+        let observed = watch
+            .as_ref()
+            .filter(|_| !private)
+            .map(stall_watch::Watch::begin);
         let response = {
+            let _step = stall_watch::step(stall_watch::Step::Answer);
             let _stage = stall
                 .as_ref()
                 .map(|frame| frame.stage(crate::stall_client::FrameStage::Prepare));
             let _measured = measured(SAMPLE_REQUEST);
-            answer_with_reader(request, &policy)
+            let mut response = answer_with_reader(request, &policy);
+            ask_for_shown_sleep_modes(&mut response);
+            response
         };
         let encoded = {
+            let _step = stall_watch::step(stall_watch::Step::Encode);
             let _stage = stall
                 .as_ref()
                 .map(|frame| frame.stage(crate::stall_client::FrameStage::Encode));
@@ -964,6 +973,7 @@ pub(super) fn serve() -> Result<()> {
             encode_answer(&response)?
         };
         {
+            let _step = stall_watch::step(stall_watch::Step::Send);
             let _stage = stall
                 .as_ref()
                 .map(|frame| frame.stage(crate::stall_client::FrameStage::Send));
@@ -976,6 +986,7 @@ pub(super) fn serve() -> Result<()> {
         // The broker has its answer now; close the frame stall guard and
         // request timer before any screen-reader description runs.
         drop(stall);
+        drop(observed);
         // Broker replaces a generation after 10s of silence; log requests nearing that on stderr
         // for the journal (stall reports travel separately).
         let took = seeddesk_core::clock::measured_since(started);
@@ -1460,6 +1471,7 @@ pub(super) fn handle_request(request: BrokerRequest, policy: &DesktopPolicy) -> 
                 BrokerRequest::Event { state, event } => (state, StateRequest::Event { event }),
                 BrokerRequest::Hello { .. } => unreachable!("hello was handled above"),
             };
+            super::chrome_slots::begin_event(&mut state);
             let reply = process_state_request(&mut state, request, appearance_changed);
             // A desktop refused for a private state it could not take in has
             // no state to settle the theme's sounds against.
@@ -1825,8 +1837,6 @@ fn process_state_request(
             name_unnamed_choices(state);
             invalidate_migration_cache();
             invalidate_scene_refresh_cache();
-            backgrounds::discard_history();
-            window_bend::discard_concertina();
             super::retained_scene::reset_session();
             state.appearance.gpu_scene.retained_scene = None;
             state.appearance.gpu_scene.capture_retained_scene = None;
@@ -2580,6 +2590,7 @@ fn process_state_request(
                         drive_autostart(state),
                         drive_startup(state),
                         display_expiry_action(state),
+                        try_imported_color_profile(state),
                         advance_key_repeat(state, elapsed_micros),
                         advance_ui_inventory(state, elapsed_micros),
                         advance_autoscroll(state, elapsed_micros),
@@ -2708,6 +2719,7 @@ fn process_state_request(
                 // The history travels in the state itself, so a change needs
                 // nothing more than the answer this event already gets.
                 DesktopEvent::ClipboardHistoryChanged => {}
+                DesktopEvent::ThemeSynthVoices { voices } => sound_synth_voices(state, &voices),
                 DesktopEvent::ClipboardHistoryFailed { reason } => {
                     report_clipboard_history_failure(state, reason);
                 }
@@ -2802,6 +2814,7 @@ fn process_state_request(
                         refresh_saved_settings_warning(state);
                     }
                     notification_preferences_saved(state, request, &saved, error.as_deref());
+                    power_service::preferences_saved(state, &saved, error.as_deref());
                     desktop_shortcut_preferences_saved(state, request, &saved, error.as_deref());
                     autostart_preferences_saved(state, request, &saved, error.as_deref());
                     let background =

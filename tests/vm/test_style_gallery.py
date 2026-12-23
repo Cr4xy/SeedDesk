@@ -113,21 +113,6 @@ class StyleGallery(_GalleryTestCase):
         with self.assertRaisesRegex(ValueError, "paper, probe"):
             gallery.select_theme("ink", root)
 
-    def test_a_theme_showing_a_screen_effect_is_chosen_by_the_effects_the_checkout_has(self):
-        root = self.temp_dir()
-        (root / gallery.THEMES).mkdir(parents=True)
-        with self.assertRaisesRegex(ValueError, "Unknown theme"):
-            gallery.select_theme("effect-scanlines", root)
-        (root / gallery.EFFECTS).mkdir(parents=True)
-        for effect in ["scanlines", "vignette"]:
-            atomic_file.write_text(root / gallery.EFFECTS / f"{effect}.glsl", "\n")
-        self.assertEqual(gallery.effect_themes(root), ["effect-scanlines", "effect-vignette", "effect-layers"])
-        self.assertEqual(gallery.select_theme("Effect-Scanlines", root), "effect-scanlines")
-        self.assertEqual(gallery.select_theme("effect-layers", root), "effect-layers")
-        with self.assertRaisesRegex(ValueError, "probe, effect-scanlines, effect-vignette, effect-layers"):
-            gallery.select_theme("effect-plasma", root)
-        self.assertIn("effect-crt", gallery.effect_themes())
-
     def test_every_picture_directory_names_the_theme_its_pictures_are_drawn_under(self):
         root = self.temp_dir()
         runs = []
@@ -540,12 +525,12 @@ class Themes(_GalleryTestCase):
         (root / gallery.THEMES).mkdir(parents=True)
         atomic_file.write_text(root / gallery.THEMES / "sci-fi.json", json.dumps({"name": "sci-fi", "label": "Sci-Fi"}))
         atomic_file.write_text(root / gallery.THEMES / "plain.json", "{}\n")
-        (root / gallery.EFFECTS).mkdir(parents=True)
-        atomic_file.write_text(root / gallery.EFFECTS / "colour-fringes.glsl", "\n")
+        (root / gallery.THEMES / "paper").mkdir(parents=True)
+        atomic_file.write_text(root / gallery.THEMES / "paper" / "theme.json", json.dumps({"name": "paper", "label": "Paper"}))
         self.assertEqual(gallery.chosen("Sci-Fi", root), gallery.Choice("sci-fi", "Sci-Fi"))
+        self.assertEqual(gallery.chosen("Paper", root), gallery.Choice("paper", "Paper"))
         self.assertEqual(gallery.chosen("plain", root).label, "plain")
         self.assertEqual(gallery.chosen("probe", root).label, "Probe")
-        self.assertEqual(gallery.chosen("effect-colour-fringes", root).label, "Original with colour fringes")
         self.assertEqual(gallery.chosen("original").label, "Original")
 
     def test_review_pictures_are_headed_by_the_theme_s_label(self):
@@ -573,8 +558,7 @@ class Themes(_GalleryTestCase):
             ("{", "is not JSON"),
             ("[]", "needs a name"),
             (json.dumps({"name": "Aurora", "label": "A"}), "needs a name"),
-            (json.dumps({"name": "probe", "label": "A"}), "keeps for the themes it generates"),
-            (json.dumps({"name": "effect-crt", "label": "A"}), "keeps for the themes it generates"),
+            (json.dumps({"name": "probe", "label": "A"}), "keeps for the theme it generates"),
             (json.dumps({"name": "aurora", "label": " "}), "needs a label"),
         ]:
             atomic_file.write_text(path, document)

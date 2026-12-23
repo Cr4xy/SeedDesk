@@ -3,7 +3,9 @@
 //! they are withdrawn with one wake-up once their last particle has died.
 use super::*;
 use seeddesk_core::desktop_protocol::{ParticleEmitter, ParticleSpawn, ParticleSprite};
-use seeddesk_ui::appearance::theme::particles::{Emitter, Event, Sprite};
+use seeddesk_ui::appearance::theme::particles::{
+    Birthplace, CustomSprite, Emitter, Event, Sprite, SpriteShape, SpriteTone, Toward,
+};
 use seeddesk_ui::appearance::theme::{named, Published, SHIPPED};
 use seeddesk_ui::appearance::Snapshot;
 
@@ -33,24 +35,26 @@ fn sprites(state: &DesktopState) -> Vec<ParticleSprite> {
         .collect()
 }
 
-/// Paper's embers and sparks are drawn by the burn window effect while ash and smoke use particle
-/// emitters; emitters stay declared until the last particle dies, then withdraw on one wake-up.
+/// Paper's flames, smoke and sparks are drawn by the burn window effect while its ash, which
+/// outlives the window, uses a particle emitter; emitters stay declared until the last particle
+/// dies, then withdraw on one wake-up.
 #[test]
-fn paper_burns_a_closing_window_into_embers_ash_and_smoke_along_its_front() {
+fn paper_burns_a_closing_window_into_ash_along_its_front() {
     let _theme = choosing("paper", |_| {});
     let (state, _, _) = press_key(desktop(), alt(), CLOSE_WINDOW_EVDEV_CODE);
-    let sprites = sprites(&state);
-    for sprite in [ParticleSprite::Ash, ParticleSprite::Dot] {
-        assert!(sprites.contains(&sprite), "{sprite:?} flies: {sprites:?}");
-    }
     let ash = emitters(&state)
         .iter()
         .find(|emitter| emitter.sprite == ParticleSprite::Ash)
-        .unwrap();
+        .expect("ash flies");
     assert!(matches!(ash.spawn, ParticleSpawn::Line { .. }));
     let carrier = ash.carrier.as_ref().expect("the ash rides the front");
-    let climbed = carrier.track.samples.last().unwrap().translation[1];
-    assert!(climbed < 0, "the front climbs the window: {climbed}");
+    let [first, .., last] = carrier.track.samples.as_slice() else {
+        panic!("the front stands still");
+    };
+    assert!(
+        first.scale[0] < last.scale[0],
+        "the front spreads: {first:?} to {last:?}"
+    );
     let ids = emitters(&state)
         .iter()
         .map(|emitter| emitter.id)
@@ -121,6 +125,84 @@ fn sci_fi_streams_a_minimised_window_into_its_button() {
     assert!(bits.carrier.is_some(), "born where the window has got to");
 }
 
+/// Kintsugi's gold beam is born at a window's button on the bar as the window comes back from
+/// it and flies into the middle of the arriving window, standing where the button stands rather
+/// than riding the window on its way.
+#[test]
+fn kintsugi_beams_a_window_coming_back_out_of_its_button() {
+    let _theme = choosing("kintsugi", |_| {});
+    let mut state = desktop();
+    let button = button_centre_of(&state, 1).expect("the bar lists the window");
+    minimize_window(&mut state, 1);
+    refresh_scene(&mut state);
+    let (mut state, _) = woken(state, 2_000_000);
+    let window = |state: &DesktopState| {
+        state
+            .windows
+            .iter()
+            .find(|window| window.id == 1)
+            .cloned()
+            .expect("the window stands")
+    };
+    assert!(!window(&state).presentation.shown);
+    restore_window(&mut state, 1);
+    refresh_scene(&mut state);
+    let middle = {
+        let extent = window_extent_of(&window(&state));
+        [
+            extent.x as f32 + extent.width as f32 / 2.0,
+            extent.y as f32 + extent.height as f32 / 2.0,
+        ]
+    };
+    let scene =
+        |point: [f32; 2]| point.map(|value| (value * SCENE_UNITS_PER_PIXEL as f32).round() as i32);
+    let beam = emitters(&state)
+        .iter()
+        .find(|emitter| emitter.spawn == ParticleSpawn::Point { at: scene(button) })
+        .expect("the beam is born at the button");
+    let target = beam.target.as_ref().expect("it flies somewhere");
+    assert_eq!(target.at, scene(middle), "into the arriving window");
+    assert_eq!(target.pull, 1000);
+    assert!(
+        beam.carrier.is_none(),
+        "the button does not move with the window"
+    );
+}
+
+/// An emitter born at the button of an event whose subject has none on the bar — a press of the
+/// pointer — sends nothing flying, and every other emitter of that event still flies.
+#[test]
+fn an_emitter_born_at_a_button_that_is_not_there_sends_nothing_flying() {
+    let mut theme = named("paper").expect("Paper ships");
+    let plain = Emitter {
+        burst: 8,
+        ..theme.particles.at(Event::WindowMaximise)[0].clone()
+    };
+    let homing = Emitter {
+        burst: 9,
+        from: Birthplace::Button,
+        toward: Some(Toward::Middle),
+        ..plain.clone()
+    };
+    theme
+        .particles
+        .events
+        .insert(Event::Click.name().into(), vec![homing, plain]);
+    let _theme = choosing("paper", |snapshot| {
+        snapshot.theme = Some(std::sync::Arc::new(Published {
+            accent: snapshot.preferences.accent,
+            theme,
+        }));
+    });
+    let (state, _) = press_at(desktop(), 900.0, 500.0);
+    let bursts = emitters(&state)
+        .iter()
+        .map(|emitter| emitter.burst)
+        .collect::<Vec<_>>();
+    assert!(bursts.contains(&8), "{bursts:?}");
+    assert!(!bursts.contains(&9), "{bursts:?}");
+}
+
 #[test]
 fn a_notification_arriving_sends_its_particles_flying_once() {
     let _theme = choosing("sci-fi", |_| {});
@@ -181,7 +263,7 @@ fn a_press_of_the_pointer_starts_a_theme_s_click_emitters_where_it_was_pressed()
     };
     theme
         .particles
-        .0
+        .events
         .insert(Event::Click.name().into(), vec![click]);
     let _theme = choosing("paper", |snapshot| {
         snapshot.theme = Some(std::sync::Arc::new(Published {
@@ -364,9 +446,150 @@ fn style_gallery_particles() {
                 .rev()
                 .flat_map(|emitter| emitter.particles_at(moment * 1000))
                 .collect::<Vec<_>>();
-            reference::particles::draw_particles(&mut canvas, &particles)
-                .expect("the particles draw on their reference");
+            reference::particles::draw_particles_with_sprites(
+                &mut canvas,
+                &particles,
+                &state.appearance.gpu_scene.custom_particle_sprites,
+            )
+            .expect("the particles draw on their reference");
             picture.keep(&label);
         }
+    }
+}
+
+#[test]
+fn custom_sprite_emitters_rasterize_populate_gpu_scene_and_respect_accessibility() {
+    use crate::scene_primitives::reference;
+
+    let diamond = CustomSprite {
+        tumble_shade: true,
+        shapes: vec![
+            SpriteShape::Polygon {
+                points: vec![[0.0, -0.92], [0.74, 0.0], [0.0, 0.92], [-0.74, 0.0]],
+                tone: SpriteTone::Own,
+                opacity: 1.0,
+                cut: false,
+            },
+            SpriteShape::Stroke {
+                points: vec![[0.0, -0.92], [0.74, 0.0], [0.0, 0.92], [-0.74, 0.0]],
+                width: 0.10,
+                closed: true,
+                tone: SpriteTone::Rim,
+                opacity: 0.85,
+                cut: false,
+            },
+        ],
+    };
+    let expected_hash = diamond.content_hash();
+
+    let mut theme = named("paper").expect("Paper ships");
+    theme.particles.sprites.insert("gem".into(), diamond);
+    let mut click_emitter = theme.particles.at(Event::WindowMaximise)[0].clone();
+    click_emitter.sprite = Sprite::Dot;
+    click_emitter.custom_sprite = Some("gem".into());
+    click_emitter.burst = 6;
+    click_emitter.every_ms = 0;
+    click_emitter.for_ms = 0;
+    click_emitter.delay_ms = 0;
+    click_emitter.life_ms = [400, 400];
+    theme
+        .particles
+        .events
+        .insert(Event::Click.name().into(), vec![click_emitter]);
+    theme.validate().unwrap();
+
+    let _theme = choosing("paper", |snapshot| {
+        snapshot.theme = Some(std::sync::Arc::new(Published {
+            accent: snapshot.preferences.accent,
+            theme: theme.clone(),
+        }));
+    });
+
+    // Theme adoption warms custom sprites off the declare() hot path before any event fires.
+    assert!(
+        !particles::has_cached_custom_sprite_for_tests(expected_hash),
+        "cache starts cold before theme warming"
+    );
+    particles::warm_theme_sprites();
+    assert!(
+        particles::has_cached_custom_sprite_for_tests(expected_hash),
+        "warm_theme_sprites() must populate the sprite cache before declare()"
+    );
+
+    let (state, _) = press_at(desktop(), 500.0, 300.0);
+    state
+        .appearance
+        .gpu_scene
+        .validate(&state.windows, &state.outputs)
+        .unwrap();
+    let click = emitters(&state)
+        .iter()
+        .find(|emitter| emitter.custom_sprite == Some(expected_hash))
+        .expect("custom sprite emitter launched");
+    assert_eq!(click.burst, 6);
+    assert_eq!(state.appearance.gpu_scene.custom_particle_sprites.len(), 1);
+    let sprite_entry = &state.appearance.gpu_scene.custom_particle_sprites[0];
+    assert_eq!(sprite_entry.id, expected_hash);
+    assert_eq!((sprite_entry.width, sprite_entry.height), (64, 64));
+    assert!(sprite_entry.tumble_shade);
+
+    // Reference renderer draws visible non-zero pixels from the custom sprite bitmap.
+    let live = click.particles_at(0);
+    let mut pixels = vec![0_u8; 1024 * 600 * 4];
+    reference::particles::draw_particles_with_sprites(
+        &mut reference::RgbaCanvas {
+            pixels: &mut pixels,
+            size: [1024, 600],
+            viewport: SceneRect::from_logical(Rect {
+                x: 0,
+                y: 0,
+                width: 1024,
+                height: 600,
+            }),
+            scale_percent: 100,
+        },
+        &live,
+        &state.appearance.gpu_scene.custom_particle_sprites,
+    )
+    .unwrap();
+    assert!(
+        pixels.as_chunks::<4>().0.iter().any(|px| px[3] > 0),
+        "custom sprite particle must paint visible pixels"
+    );
+
+    // Second click deduplicates the custom sprite table to 1 entry.
+    let (state, _) = press_at(state, 540.0, 320.0);
+    assert_eq!(state.appearance.gpu_scene.custom_particle_sprites.len(), 1);
+
+    // Expiry clears both emitters and custom_particle_sprites cleanly.
+    let (state, _) = woken(state, 1_000_000);
+    assert!(emitters(&state).is_empty());
+    assert!(state
+        .appearance
+        .gpu_scene
+        .custom_particle_sprites
+        .is_empty());
+
+    // Accessibility guards (Reduce motion / High contrast / Screen effects off) suppress custom
+    // sprites and leave custom_particle_sprites empty.
+    for adjust in [
+        (|s: &mut Snapshot| s.preferences.reduced_motion = true) as fn(&mut Snapshot),
+        |s: &mut Snapshot| s.preferences.high_contrast = true,
+        |s: &mut Snapshot| s.preferences.screen_effects = false,
+    ] {
+        let _guard = choosing("paper", |snapshot| {
+            adjust(snapshot);
+            snapshot.theme = Some(std::sync::Arc::new(Published {
+                accent: snapshot.preferences.accent,
+                theme: theme.clone(),
+            }));
+        });
+        let (suppressed, _) = press_at(desktop(), 500.0, 300.0);
+        assert!(emitters(&suppressed).is_empty());
+        assert!(suppressed
+            .appearance
+            .gpu_scene
+            .custom_particle_sprites
+            .is_empty());
     }
 }

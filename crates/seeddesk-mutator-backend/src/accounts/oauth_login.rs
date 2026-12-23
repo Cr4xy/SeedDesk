@@ -805,8 +805,10 @@ impl<D: OAuthCliLoginDriver> SignInAttempt<'_, D> {
             );
         }
         if completed {
-            self.store
-                .update_account(repaired, |account| account.signed_out = None)?;
+            self.store.update_account(repaired, |account| {
+                account.signed_out = None;
+                account.model_refusals.clear();
+            })?;
         }
         Ok((label, identity))
     }

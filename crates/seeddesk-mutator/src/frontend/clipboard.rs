@@ -154,9 +154,8 @@ pub(crate) fn copy_clipboard_bytes(source: &[u8]) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Parses a single-file `text/uri-list` drop (allowing blank and comment lines) and explicitly
-/// rejects multi-file selections rather than silently dropping extra items.
-pub(crate) fn read_dropped_file_uri(pipe: ReadPipe) -> io::Result<PathBuf> {
+/// Reads a whole `text/uri-list` drop: every file it names, in the order it names them.
+pub(crate) fn read_dropped_file_uris(pipe: ReadPipe) -> io::Result<Vec<PathBuf>> {
     let mut file = clipboard_pipe_file(pipe);
     let mut bytes = Vec::new();
     Read::by_ref(&mut file)
@@ -168,19 +167,21 @@ pub(crate) fn read_dropped_file_uri(pipe: ReadPipe) -> io::Result<PathBuf> {
     parse_dropped_file_uri_list(&bytes)
 }
 
-pub(crate) fn parse_dropped_file_uri_list(bytes: &[u8]) -> io::Result<PathBuf> {
-    let mut selected = None;
+/// Blank and comment lines are allowed. One line that names no local file refuses the whole drop,
+/// so nothing a person dropped is left out without a word.
+pub(crate) fn parse_dropped_file_uri_list(bytes: &[u8]) -> io::Result<Vec<PathBuf>> {
+    let mut files = Vec::new();
     for line in bytes.split(|byte| *byte == b'\n') {
         let line = line.strip_suffix(b"\r").unwrap_or(line);
         if line.is_empty() || line.starts_with(b"#") {
             continue;
         }
-        if selected.is_some() {
-            return Err(io::Error::other("drop one file at a time"));
-        }
-        selected = Some(local_file_uri_path(line)?);
+        files.push(local_file_uri_path(line)?);
     }
-    selected.ok_or_else(|| io::Error::other("the drop did not name a file"))
+    if files.is_empty() {
+        return Err(io::Error::other("the drop did not name a file"));
+    }
+    Ok(files)
 }
 
 pub(super) fn local_file_uri_path(uri: &[u8]) -> io::Result<PathBuf> {

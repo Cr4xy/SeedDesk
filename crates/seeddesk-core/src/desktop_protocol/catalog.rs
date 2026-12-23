@@ -783,6 +783,48 @@ where
     deserialize_base64_bytes(deserializer).map(Arc::from)
 }
 
+/// Decodes base64 bytes into an `Arc<[u8]>` while rejecting inputs whose encoded
+/// or decoded length exceeds `MAX_BYTES` before allocating.
+pub(super) fn deserialize_bounded_base64_arc_bytes<'de, D, const MAX_BYTES: usize>(
+    deserializer: D,
+) -> std::result::Result<Arc<[u8]>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct BoundedBase64<const MAX: usize>;
+
+    impl<const MAX: usize> serde::de::Visitor<'_> for BoundedBase64<MAX> {
+        type Value = Arc<[u8]>;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(formatter, "base64 text decoding to at most {MAX} bytes")
+        }
+
+        fn visit_str<E: serde::de::Error>(
+            self,
+            value: &str,
+        ) -> std::result::Result<Self::Value, E> {
+            let max_encoded = MAX.div_ceil(3).saturating_mul(4);
+            if value.len() > max_encoded {
+                return Err(E::custom(format!(
+                    "base64 payload length {} exceeds limit for {MAX} bytes",
+                    value.len()
+                )));
+            }
+            let decoded = decode_base64(value).map_err(E::custom)?;
+            if decoded.len() > MAX {
+                return Err(E::custom(format!(
+                    "decoded payload length {} exceeds {MAX} bytes",
+                    decoded.len()
+                )));
+            }
+            Ok(Arc::from(decoded))
+        }
+    }
+
+    deserializer.deserialize_str(BoundedBase64::<MAX_BYTES>)
+}
+
 fn decode_base64(encoded: &str) -> Result<Vec<u8>> {
     let bytes = encoded.as_bytes();
     if !bytes.len().is_multiple_of(4) {

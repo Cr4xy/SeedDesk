@@ -280,3 +280,52 @@ fn background_refusal_stays_visible_through_completion_refresh_and_locale_change
         );
     });
 }
+
+#[test]
+fn an_entrys_background_permissions_start_below_everything_said_about_the_entry() {
+    let mut app = app();
+    app.view.rows[0].managed_principal = Some(data(1).preferences[0].principal.clone());
+    app.selected_background = None;
+    let press = |app: &mut App, target: Target| {
+        let (x, y) = layout::controls(app)
+            .into_iter()
+            .find(|control| control.target == target)
+            .unwrap()
+            .visible
+            .middle();
+        app.press(x, y);
+        app.release(x, y);
+    };
+    press(&mut app, Target::Start);
+    let asked = app.confirm.clone();
+    assert!(asked.is_some());
+    let mut tops = Vec::new();
+    for noted in [false, true] {
+        if noted {
+            press(&mut app, Target::Disabled);
+            assert!(app.choice_note().is_some());
+        }
+        for confirming in [false, true] {
+            app.confirm = asked.clone().filter(|_| confirming);
+            let detail = layout::background_detail(&app);
+            let top = detail
+                .words
+                .first()
+                .expect("the permissions are shown")
+                .area
+                .y;
+            let start = layout::detail_area(&app, 320 + 4 * 42, 34);
+            assert!(start.y + seeddesk_app_widgets::theme::button_height() <= top);
+            if let Some(note) = layout::choice_note_area(&app) {
+                assert!(note.bottom() <= top, "{confirming} {noted}");
+            }
+            assert!(!confirming || layout::detail_area(&app, 536, 96).bottom() <= top);
+            tops.push(top);
+        }
+    }
+    assert_eq!(tops[..2], tops[2..], "an answered save moves no button");
+    Frame::render(app.width, app.height, 1, |canvas| {
+        paint::frame(canvas, &app)
+    })
+    .keep(seeddesk_app_media::frame_png::keep);
+}

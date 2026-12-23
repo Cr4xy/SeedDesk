@@ -1,0 +1,37 @@
+# Compiles themes' WebAssembly modules from their Rust source. Its build script
+# finds every built-in theme with a `wasm-src/lib.rs` and carries the compiled
+# module; its library is the same compiler for any other theme's source. Only
+# the renderer, which runs the modules, links it.
+[package]
+name = "seeddesk-theme-wasm"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[dependencies]
+# A compiled module is named by its SHA-256.
+sha2 = "0.11"
+
+[build-dependencies]
+# Where a theme's manifest says its module belongs.
+serde_json = "1.0"
+sha2 = "0.11"
+
+[dev-dependencies]
+# The build script's search for themes is tested as part of the library.
+serde_json = "1.0"
+# Gives a test the pinned compiler, and seals it off from everything else.
+seeddesk-atomic-file = { path = "../seeddesk-atomic-file" }
+seeddesk-test-seal = { path = "../seeddesk-test-seal" }
+# The fixture's world also runs natively, on the SDK's mock host.
+seeddesk-theme-kit = { path = "../seeddesk-theme-kit" }
+seeddesk-theme-sdk = { path = "../seeddesk-theme-sdk" }
+tempfile = "3.20"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

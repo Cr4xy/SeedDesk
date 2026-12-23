@@ -29,6 +29,9 @@ seeddesk-atomic-file = { path = "../../seeddesk-atomic-file" }
 seeddesk-tool-sandbox = { path = "../../seeddesk-tool-sandbox" }
 rustix = { version = "=1.1.6", features = ["fs", "net", "process", "thread", "mount", "pty", "termios", "time"] }
 serde_json = "=1.0.157"
+# Reads and writes .zst files: the 7-Zip of every supported distribution cannot do both. All in
+# Rust, so an untrusted file is decoded here without a program of its own.
+ruzstd = { version = "=0.9.1", default-features = false, features = ["std", "hash"] }
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

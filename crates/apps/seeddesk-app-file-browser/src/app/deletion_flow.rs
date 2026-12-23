@@ -105,6 +105,17 @@ impl App {
         true
     }
 
+    /// Say how many files and folders a running permanent deletion has removed.
+    pub(super) fn deletion_progressed(&mut self, entries: u64) {
+        if self.busy.is_some() && !self.transfer_cancel_requested {
+            self.set_busy_owned(ui::counted(
+                "delete.progress",
+                usize::try_from(entries).unwrap_or(usize::MAX),
+                &[],
+            ));
+        }
+    }
+
     pub(super) fn show_permanent_confirmation(
         &mut self,
         empty: bool,

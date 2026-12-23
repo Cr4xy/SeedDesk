@@ -14,12 +14,14 @@ use seeddesk_app_file_browser::combobox::{self, Combobox, List, Response};
 use seeddesk_app_file_browser::commands::Table;
 use seeddesk_app_file_browser::controls;
 use seeddesk_app_file_browser::files;
+use seeddesk_app_file_browser::frames::Damage;
 use seeddesk_app_file_browser::geom::Rect;
 use seeddesk_app_file_browser::keys::Key;
 use seeddesk_app_file_browser::shell::{
-    self, calloop, CursorShape, Desk, PointerEvent, PointerEventKind, WindowId, BTN_LEFT,
-    BTN_MIDDLE, BTN_RIGHT,
+    self, calloop, CursorShape, Desk, PointerEvent, PointerEventKind, WindowId, BTN_EXTRA,
+    BTN_LEFT, BTN_MIDDLE, BTN_RIGHT, BTN_SIDE,
 };
+#[cfg(test)]
 use seeddesk_app_file_browser::split_pane;
 use seeddesk_app_file_browser::text::{Align, Text};
 use seeddesk_app_file_browser::theme;
@@ -64,6 +66,19 @@ struct Chrome {
     extent: seeddesk_app_file_browser::scroll_view::Extent,
 }
 
+impl Chrome {
+    /// The part of a question's area that shows.
+    fn shown(&self, area: Rect) -> Rect {
+        area.intersect(self.body)
+    }
+
+    fn shows_whole(&self, index: usize) -> bool {
+        self.choices.get(index).is_some_and(|choice| {
+            !choice.control.is_empty() && self.shown(choice.control) == choice.control
+        })
+    }
+}
+
 fn choices_across(width: i32) -> usize {
     usize::try_from(
         ((width - theme::role_padding() * 2) / (choice_width() + theme::role_gap())).max(1),
@@ -86,7 +101,12 @@ fn choice_rows_height(count: usize, across: usize) -> i32 {
 fn chrome(width: i32, height: i32, choices: &[Choice]) -> Chrome {
     let mut question = tests::question(Asking::OpenFile);
     question.choices = choices.to_vec();
-    let chooser = panel_for(&question, Text::new().unwrap(), None, None);
+    let chooser = panel_for(
+        &question,
+        Text::new().unwrap(),
+        None,
+        &crate::Kept::default(),
+    );
     let mut answer = Answering::new(question, String::new(), chooser);
     answer.resized(width, height);
     answer.chrome()
@@ -129,7 +149,8 @@ fn chrome_for(answer: &Answering) -> Chrome {
                 each,
                 theme::button_height(),
             );
-            if cell.intersect(body) != cell {
+            // A row scrolled half out is drawn and pressed where it shows.
+            if cell.intersect(body).is_empty() {
                 return ChoiceArea {
                     label: Rect::EMPTY,
                     control: Rect::EMPTY,
@@ -163,6 +184,9 @@ enum Hit {
     Control(usize),
     Option(usize),
     List,
+    /// The bar that scrolls the files and the questions, which the window
+    /// takes hold of rather than the strip.
+    Bar,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -233,18 +257,8 @@ impl Strip {
             .choices
             .iter()
             .take(choices.len())
-            .position(|area| area.control.holds(x, y))
+            .position(|area| chrome.shown(area.control).holds(x, y))
             .map(Hit::Control)
-    }
-
-    fn hovered(
-        &self,
-        chrome: &Chrome,
-        choices: &[Choice],
-        pointer: Option<(i32, i32)>,
-    ) -> Option<Hit> {
-        let (x, y) = pointer?;
-        self.at(chrome, choices, f64::from(x), f64::from(y))
     }
 
     fn close(&mut self) -> bool {
@@ -287,9 +301,30 @@ impl Strip {
         }
     }
 
+    /// Tab, or Shift+Tab, on one of these questions: to the next of them, or
+    /// off their end. Whether one of them still has the keys.
+    fn step_by_tab(&mut self, backwards: bool) -> bool {
+        self.close();
+        self.focused = self.focused.and_then(|at| {
+            if backwards {
+                at.checked_sub(1)
+            } else {
+                Some(at + 1).filter(|next| *next < self.lists.len())
+            }
+        });
+        self.focused.is_some()
+    }
+
+    /// Tab, or Shift+Tab, comes to these questions from beside them.
+    fn enter_by_tab(&mut self, backwards: bool) {
+        let last = self.lists.len().checked_sub(1);
+        self.focused = last.map(|last| if backwards { last } else { 0 });
+    }
+
     /// Handles a key for the strip, returning whether it was consumed. When a list is open,
     /// non-list keys close it and fall through; Enter and Escape are deliberately left unhandled
-    /// outside an open list so they confirm or dismiss the window everywhere.
+    /// outside an open list so they confirm or dismiss the window everywhere, and Tab so that it
+    /// walks on through the rest of the window.
     fn key(
         &mut self,
         choices: &mut [Choice],
@@ -309,17 +344,6 @@ impl Strip {
                 return true;
             }
             self.close();
-        }
-        if choices.is_empty() {
-            return false;
-        }
-        if key == Key::Tab {
-            self.focused = match self.focused {
-                None => Some(0),
-                Some(at) if at + 1 < choices.len() => Some(at + 1),
-                Some(_) => None,
-            };
-            return true;
         }
         let Some(at) = self.focused else {
             return false;
@@ -439,6 +463,43 @@ fn paint_choices(
     hovered: Option<Hit>,
     enabled: bool,
 ) {
+    canvas.clipped(chrome.body, |canvas| {
+        paint_choice_rows(canvas, text, choices, chrome, strip, hovered, enabled);
+    });
+    chrome.bar.paint(
+        canvas,
+        strip.view.look(
+            seeddesk_app_file_browser::scrollbar::Look::standard(),
+            enabled && hovered == Some(Hit::Bar),
+        ),
+    );
+    if !enabled {
+        return;
+    }
+    if let Some((index, list)) = strip.open_list(chrome, choices) {
+        let Some(choice) = choices.get(index) else {
+            return;
+        };
+        combobox::options(
+            canvas,
+            text,
+            &list,
+            |option| choice.options.get(option).map(|(_, label)| label.as_str()),
+            strip.lists[index].highlighted(),
+            choice.selected_index(),
+        );
+    }
+}
+
+fn paint_choice_rows(
+    canvas: &mut Canvas,
+    text: &Text,
+    choices: &[Choice],
+    chrome: &Chrome,
+    strip: &Strip,
+    hovered: Option<Hit>,
+    enabled: bool,
+) {
     for (index, (choice, area)) in choices.iter().zip(&chrome.choices).enumerate() {
         if area.control.is_empty() {
             continue;
@@ -481,26 +542,6 @@ fn paint_choices(
             &controls::FieldStyle::standard(),
         );
     }
-    chrome.bar.paint(
-        canvas,
-        seeddesk_app_file_browser::scrollbar::Look::standard(),
-    );
-    if !enabled {
-        return;
-    }
-    if let Some((index, list)) = strip.open_list(chrome, choices) {
-        let Some(choice) = choices.get(index) else {
-            return;
-        };
-        combobox::options(
-            canvas,
-            text,
-            &list,
-            |option| choice.options.get(option).map(|(_, label)| label.as_str()),
-            strip.lists[index].highlighted(),
-            choice.selected_index(),
-        );
-    }
 }
 
 fn choice_label(choice: &Choice) -> String {
@@ -514,8 +555,7 @@ pub fn run(ticket: &str, start: Option<&Path>) -> Result<(), Box<dyn std::error:
     // Asked before a surface exists: a request the desktop has already retired
     // must not flash a window up on the way to closing it again.
     let question = portal_chooser::claim(ticket)?;
-    let memory = split_pane::Memory::of_session(crate::STATE_DIRECTORY);
-    let chooser = panel_for(&question, Text::new()?, start, memory.as_ref());
+    let chooser = panel_for(&question, Text::new()?, start, &crate::Kept::of_session());
     let mut answering = Answering::new(question, ticket.to_owned(), chooser);
     let (width, height) = answering.opening_size();
     // Uses File Explorer's own app identity so the taskbar and window switcher treat this dialog as
@@ -539,28 +579,27 @@ pub fn run(ticket: &str, start: Option<&Path>) -> Result<(), Box<dyn std::error:
 
 /// Builds the chooser `Panel` around `crate::browser` (keeping the user's sidebar state); the
 /// request kind constrains only what can be answered, never browser capabilities.
-fn panel_for(
-    question: &Question,
-    text: Text,
-    start: Option<&Path>,
-    memory: Option<&split_pane::Memory>,
-) -> Chooser {
+fn panel_for(question: &Question, text: Text, start: Option<&Path>, kept: &crate::Kept) -> Chooser {
     let home = seeddesk_app_file_browser::places::home();
     let asked = question.folder_path();
     // Validation belongs to the browser's listing worker. A stalled mount
     // must not delay creating the chooser window.
-    let directory = [Some(asked.as_path()), start]
-        .into_iter()
-        .flatten()
-        .next()
-        .map_or_else(|| home.clone(), Path::to_path_buf);
+    let directory = [
+        (!asked.as_os_str().is_empty()).then_some(asked.as_path()),
+        start,
+    ]
+    .into_iter()
+    .flatten()
+    .next()
+    .map_or_else(|| home.clone(), Path::to_path_buf);
     let purpose = match question.asking {
         Asking::OpenFile => Purpose::Open,
         Asking::SaveFile => Purpose::Save,
         Asking::OpenFolder | Asking::SaveFiles => Purpose::Folder,
     };
     let proposed = directory.clone();
-    let mut chooser = Chooser::in_window(crate::browser(text, home, directory, memory), purpose);
+    let browser = crate::browser(text, home, directory, kept);
+    let mut chooser = Chooser::in_window(browser, purpose);
     if question.confirm_broad_folder && question.asking == Asking::OpenFolder {
         use std::os::unix::ffi::OsStringExt;
         chooser.ask_before_sharing(proposed);
@@ -678,6 +717,9 @@ fn command_number(target: Target) -> Option<u32> {
         | Target::Item(_)
         | Target::PlaceScrollbar
         | Target::NameField
+        | Target::FilterBox
+        | Target::FilterOption(_)
+        | Target::FilterList
         | Target::Scrim => None,
     }
 }
@@ -773,8 +815,8 @@ impl Terminal {
             } => {
                 if let Some(kind) = receipt_kind {
                     if !replacing.is_empty() {
-                        return Err(portal_chooser::Failure::Refused(
-                            "Selection receipts cannot approve replacement.".into(),
+                        return Err(portal_chooser::Failure::refused_message(
+                            "File Explorer could not prepare this selection.",
                         ));
                     }
                     portal_chooser::choose_selected(ticket, paths, choices, *filter, *kind)
@@ -1075,6 +1117,7 @@ impl Answering {
 
     pub fn lay_out(&mut self) {
         use seeddesk_app_file_browser::scroll_view::Extent;
+        self.chooser.keys_elsewhere = self.strip.has_keys();
         let window = Rect::new(
             0,
             header_height(),
@@ -1144,25 +1187,34 @@ impl Answering {
         self.chooser.question_stands()
     }
 
-    pub fn strip_has_keys(&self) -> bool {
-        !self.browser_is_modal() && self.strip.has_keys()
+    /// Whether the asking program's questions or its list of file kinds have
+    /// the keys, so that no field of the browser does.
+    pub fn questions_have_keys(&self) -> bool {
+        !self.browser_is_modal() && (self.strip.has_keys() || self.chooser.filter_has_keys())
     }
 
     fn browser_is_modal(&self) -> bool {
-        self.chooser.browser.network.panel_open()
-            || self.chooser.browser.dialog.is_some()
-            || self.chooser.browser.context_menu.is_some()
+        browser_is_modal(&self.chooser)
+    }
+
+    /// What of the strip and its scrollbar lies under the pointer, with
+    /// nothing of the panel in front of it.
+    fn hovered(&self, chrome: &Chrome) -> Option<Hit> {
+        let (x, y) = self.chooser.pointer?;
+        let (x, y) = (f64::from(x), f64::from(y));
+        if self.chooser.filter_list_holds(x, y) || !choices_usable(&self.chooser) {
+            return None;
+        }
+        self.strip
+            .at(chrome, &self.question.choices, x, y)
+            .or_else(|| (chrome.bar.is_shown() && chrome.bar.track.holds(x, y)).then_some(Hit::Bar))
     }
 
     pub fn paint(&mut self, canvas: &mut Canvas) {
         self.lay_out();
         let chrome = self.chrome();
-        let enabled = !self.question_stands()
-            && (!self.browser_is_modal() || self.chooser.browser.renaming());
-        let hovered = self
-            .strip
-            .hovered(&chrome, &self.question.choices, self.chooser.pointer)
-            .filter(|_| enabled);
+        let enabled = choices_usable(&self.chooser);
+        let hovered = self.hovered(&chrome);
         canvas.clear(theme::role_chrome());
         self.chooser.browser.text.draw_in(
             canvas,
@@ -1173,7 +1225,7 @@ impl Answering {
             theme::role_text_muted(),
         );
         canvas.clipped(chrome.panel, |canvas| {
-            chooser::paint::frame(canvas, &self.chooser)
+            chooser::paint::panel(canvas, &self.chooser);
         });
         paint_choices(
             canvas,
@@ -1184,6 +1236,9 @@ impl Answering {
             hovered,
             enabled,
         );
+        canvas.clipped(chrome.panel, |canvas| {
+            chooser::paint::in_front(canvas, &self.chooser);
+        });
     }
 
     /// Handles a key press or repeat not consumed by a text field; returns `(needs_redraw,
@@ -1210,24 +1265,18 @@ impl Answering {
         }
         if !self.question_stands() && !self.browser_is_modal() {
             let mut chrome = self.chrome();
-            if pressed == Key::Tab && modifiers.shift && !self.question.choices.is_empty() {
-                self.strip.close();
-                self.strip.focused = match self.strip.focused {
-                    None => Some(self.question.choices.len() - 1),
-                    Some(0) => None,
-                    Some(index) => Some(index - 1),
-                };
-                self.strip.reveal = true;
-                self.lay_out();
-                if self.strip.focused.is_none() {
-                    self.reveal_browser();
-                }
+            if pressed == Key::Tab
+                && !modifiers.control
+                && !modifiers.alt
+                && !self.question.choices.is_empty()
+            {
+                self.walk_by_tab(modifiers.shift);
                 return (true, None);
             }
             if self
                 .strip
                 .focused
-                .is_some_and(|index| chrome.choices[index].control.is_empty())
+                .is_some_and(|index| !chrome.shows_whole(index))
             {
                 self.strip.reveal = true;
                 self.lay_out();
@@ -1237,13 +1286,6 @@ impl Answering {
                 .strip
                 .key(&mut self.question.choices, &chrome, pressed, typed)
             {
-                if pressed == Key::Tab {
-                    self.strip.reveal = true;
-                    self.lay_out();
-                    if self.strip.focused.is_none() {
-                        self.reveal_browser();
-                    }
-                }
                 return (true, None);
             }
         }
@@ -1265,24 +1307,25 @@ impl Answering {
     ) -> bool {
         let (x, y) = event.position;
         match &event.kind {
-            PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => self.moved(x, y),
-            PointerEventKind::Leave { .. } => {
-                self.strip.pressed = None;
-                self.strip.view.release();
-                self.strip.view.reset_wheel();
-                self.chooser.pointer_left()
-            }
+            // [`Self::hover`] answers for these.
+            PointerEventKind::Enter { .. }
+            | PointerEventKind::Motion { .. }
+            | PointerEventKind::Leave { .. } => false,
             PointerEventKind::Press { button, .. } if *button == BTN_LEFT => {
                 self.moved(x, y);
                 // When an in-panel prompt or modal is active, bypass the strip and fields so only
                 // the panel's prompt buttons can receive the press.
-                if !self.question_stands() && !self.browser_is_modal() {
-                    // When the strip held keyboard focus, the shell skipped `desk.fields()` for
-                    // this press; if the strip did not claim it, retroactively offer it to the
-                    // fields now.
-                    let fields_passed_over = self.strip.has_keys();
+                if !self.question_stands()
+                    && !self.browser_is_modal()
+                    && !self.chooser.filter_list_open()
+                {
+                    // When the strip or the list of file kinds held keyboard focus, the shell
+                    // skipped `desk.fields()` for this press; if the strip did not claim it,
+                    // retroactively offer it to the fields now.
+                    let fields_passed_over = self.questions_have_keys();
                     let chrome = self.chrome();
                     if self.strip.press(&chrome, &self.question.choices, x, y) {
+                        self.chooser.give_up_keys();
                         return true;
                     }
                     if self.strip.view.press(chrome.bar, x, y, chrome.extent) {
@@ -1295,8 +1338,8 @@ impl Answering {
                         return true;
                     }
                 }
-                self.chooser.press_with_modifiers(desk.modifiers());
-                true
+                // Only the words of a dialog are left for selecting them.
+                self.chooser.press_with_modifiers(desk.modifiers()) || !self.browser_is_modal()
             }
             PointerEventKind::Press { button, .. } if *button == BTN_RIGHT => {
                 self.moved(x, y);
@@ -1305,6 +1348,11 @@ impl Answering {
             PointerEventKind::Press { button, .. } if *button == BTN_MIDDLE => {
                 self.moved(x, y);
                 self.chooser.middle_press()
+            }
+            PointerEventKind::Press { button, .. } if matches!(*button, BTN_SIDE | BTN_EXTRA) => {
+                self.moved(x, y);
+                self.strip.close();
+                self.chooser.step_history(*button == BTN_EXTRA)
             }
             PointerEventKind::Release { button, time, .. } if *button == BTN_LEFT => {
                 self.moved(x, y);
@@ -1327,6 +1375,12 @@ impl Answering {
             PointerEventKind::Axis { vertical, .. } => {
                 let wheel = seeddesk_app_file_browser::scroll_view::Wheel::of(vertical);
                 let chrome = self.chrome();
+                if self.chooser.pointer.is_some_and(|(x, y)| {
+                    self.chooser.filter_list_holds(f64::from(x), f64::from(y))
+                }) {
+                    self.strip.view.reset_wheel();
+                    return self.chooser.wheel(wheel);
+                }
                 if !self.question_stands()
                     && !self.browser_is_modal()
                     && self.strip.wheel(
@@ -1367,12 +1421,52 @@ impl Answering {
         }
     }
 
+    /// Tab and Shift+Tab go round the whole window: the panel's own places,
+    /// then the asking program's questions, and the panel again.
+    fn walk_by_tab(&mut self, backwards: bool) {
+        if self.strip.focused.is_some() {
+            if !self.strip.step_by_tab(backwards) {
+                self.chooser.enter_by_tab(backwards);
+                self.reveal_browser();
+                return;
+            }
+        } else if self.chooser.step_by_tab(backwards) {
+            self.strip.close();
+            return;
+        } else {
+            self.strip.close();
+            self.chooser.give_up_keys();
+            self.strip.enter_by_tab(backwards);
+        }
+        self.strip.reveal = true;
+        self.lay_out();
+    }
+
     fn reveal_browser(&mut self) {
         self.strip.view.reset();
         self.lay_out();
     }
 
-    fn moved(&mut self, x: f64, y: f64) -> bool {
+    /// The pointer moved over the window or left it, and what of the window
+    /// looks different for it.
+    pub fn hover(&mut self, event: &PointerEvent) -> Damage {
+        if !matches!(event.kind, PointerEventKind::Leave { .. }) {
+            return self.moved(event.position.0, event.position.1);
+        }
+        let chrome = self.chrome();
+        let lit = self.hovered(&chrome).is_some() || self.strip.pressed.is_some();
+        self.strip.pressed = None;
+        let held = self.strip.view.release();
+        self.strip.view.reset_wheel();
+        let left = self.chooser.leave_pointer();
+        if lit || held {
+            Damage::Everything
+        } else {
+            left
+        }
+    }
+
+    fn moved(&mut self, x: f64, y: f64) -> Damage {
         let at = (
             i32::try_from(x as i64).unwrap_or(i32::MAX),
             i32::try_from(y as i64).unwrap_or(i32::MAX),
@@ -1382,8 +1476,9 @@ impl Answering {
             let moved = self.strip.view.drag(chrome.bar, x, y, chrome.extent);
             if moved {
                 self.lay_out();
+                return Damage::Everything;
             }
-            return moved;
+            return Damage::Nothing;
         }
         let in_body = |at: Option<(i32, i32)>| {
             at.is_some_and(|(x, y)| {
@@ -1394,19 +1489,21 @@ impl Answering {
         if in_body(self.chooser.pointer) != in_body(Some(at)) {
             self.strip.view.reset_wheel();
         }
-        let choices = &self.question.choices;
-        let before = self.strip.hovered(&chrome, choices, self.chooser.pointer);
-        let changed = self.chooser.pointer_moved(Some(at));
-        let highlighted = self.strip.pointed(&chrome, choices, x, y);
-        changed || highlighted || before != self.strip.hovered(&chrome, choices, Some(at))
+        let before = self.hovered(&chrome);
+        let changed = self.chooser.move_pointer(Some(at));
+        let highlighted = self.strip.pointed(&chrome, &self.question.choices, x, y);
+        if highlighted || before != self.hovered(&chrome) {
+            Damage::Everything
+        } else {
+            changed
+        }
     }
 
     fn hovered_button_state(&self) -> Option<ButtonState> {
         let chrome = self.chrome();
         let over_strip = self
-            .strip
-            .hovered(&chrome, &self.question.choices, self.chooser.pointer)
-            .is_some_and(|hit| hit != Hit::List);
+            .hovered(&chrome)
+            .is_some_and(|hit| !matches!(hit, Hit::List | Hit::Bar));
         if over_strip && !self.question_stands() && !self.browser_is_modal() {
             return Some(ButtonState::Hovered);
         }
@@ -1414,7 +1511,7 @@ impl Answering {
     }
 
     pub fn cursor(&self) -> CursorShape {
-        if self.chooser.browser.sidebar_split.cursor().is_some()
+        if self.chooser.browser.divider_cursor().is_some()
             || (!self.question_stands() && self.chooser.hovered() == Some(Target::Browser))
         {
             return self.chooser.browser.cursor();
@@ -1858,6 +1955,18 @@ fn path_bytes(path: &Path) -> Option<Vec<u8>> {
     (!bytes.is_empty() && !bytes.contains(&0)).then(|| bytes.to_vec())
 }
 
+fn browser_is_modal(chooser: &Chooser) -> bool {
+    chooser.browser.network.panel_open()
+        || chooser.browser.dialog.is_some()
+        || chooser.browser.context_menu.is_some()
+}
+
+/// Whether the asking program's own questions can be answered just now, which
+/// is what they are drawn, inspected and reported as.
+fn choices_usable(chooser: &Chooser) -> bool {
+    !chooser.question_stands() && (!browser_is_modal(chooser) || chooser.browser.renaming())
+}
+
 /// Everything a **Point at...** answer about this window reads: the same
 /// panel, questions and chrome the frame was painted from.
 struct Scene<'a> {
@@ -1903,10 +2012,12 @@ fn payload_in(
         );
         return hierarchy.finish(x, y);
     }
-    let usable = !scene.chooser.question_stands()
-        && !scene.chooser.browser.network.panel_open()
-        && scene.chooser.browser.dialog.is_none()
-        && scene.chooser.browser.context_menu.is_none();
+    // The panel's open list of file kinds stands over the questions too.
+    if scene.chooser.filter_list_holds(x, y) {
+        chooser::inspect::nodes_in(scene.chooser, browser, &mut hierarchy, x, y);
+        return hierarchy.finish(x, y);
+    }
+    let usable = choices_usable(scene.chooser);
     // An open list stands over everything else, the panel included.
     if let Some((index, list)) = scene.strip.open_list(chrome, choices).filter(|_| usable) {
         if list.frame.holds(x, y) {
@@ -1950,17 +2061,18 @@ fn payload_in(
         return hierarchy.finish(x, y);
     }
     for (choice, area) in choices.iter().zip(&chrome.choices) {
-        if area.label.holds(x, y) {
+        let (label, control) = (chrome.shown(area.label), chrome.shown(area.control));
+        if label.holds(x, y) {
             hierarchy.push_rect(
                 choice.label.clone(),
                 "text",
                 false,
-                area.label,
+                label,
                 &[CHOICES_DEFINITION, CHROME_DRAW],
             );
             return hierarchy.finish(x, y);
         }
-        if !area.control.holds(x, y) {
+        if !control.holds(x, y) {
             continue;
         }
         if choice.is_yes_or_no() {
@@ -1968,7 +2080,7 @@ fn payload_in(
                 choice.label.clone(),
                 "checkbox",
                 usable,
-                area.control,
+                control,
                 &[CHOICES_DEFINITION, CHROME_DRAW, CHOICE_ACTION],
             );
         } else {
@@ -1976,7 +2088,7 @@ fn payload_in(
                 choice_label(choice),
                 "combobox",
                 usable,
-                area.control,
+                control,
                 &[CHOICES_DEFINITION, combobox::FIELD_DRAW, CHOICE_ACTION],
             );
         }
@@ -1993,7 +2105,7 @@ fn inventory(scene: &Scene<'_>, max_nodes: u32) -> seeddesk_app_ui::inventory::I
     let chrome = &scene.chrome;
     let choices = &scene.question.choices;
     let window = chrome.window;
-    let usable = !scene.chooser.question_stands();
+    let usable = choices_usable(scene.chooser);
     let list = scene.strip.open_list(chrome, choices).filter(|_| usable);
     let mut points = Vec::new();
     probe!(&mut points, window, window, chrome.header);
@@ -2001,7 +2113,12 @@ fn inventory(scene: &Scene<'_>, max_nodes: u32) -> seeddesk_app_ui::inventory::I
         probe!(&mut points, window, chrome.bar.track);
     }
     for area in &chrome.choices {
-        probe!(&mut points, window, area.label, area.control);
+        probe!(
+            &mut points,
+            window,
+            chrome.shown(area.label),
+            chrome.shown(area.control)
+        );
     }
     if let Some((_, list)) = list {
         probe!(&mut points, window, Rect::from(list.frame));
@@ -2024,7 +2141,7 @@ fn inventory(scene: &Scene<'_>, max_nodes: u32) -> seeddesk_app_ui::inventory::I
             let mut interaction =
                 chooser::inspect::inventory_interaction_in(scene.chooser, &browser, node);
             for (index, (choice, area)) in choices.iter().zip(&chrome.choices).enumerate() {
-                if !is_rect!(node, area.control) || !interaction.interactive {
+                if !is_rect!(node, chrome.shown(area.control)) || !interaction.interactive {
                     continue;
                 }
                 interaction.enabled(usable);
@@ -2052,7 +2169,7 @@ fn inventory(scene: &Scene<'_>, max_nodes: u32) -> seeddesk_app_ui::inventory::I
             continue;
         }
         for node in &mut answer.nodes {
-            if node.role == "combobox" && is_rect!(node, area.control) {
+            if node.role == "combobox" && is_rect!(node, chrome.shown(area.control)) {
                 node.value = Some(seeddesk_app_ui::inventory::Value::text(
                     choice.selected_label(),
                     None,
@@ -2060,19 +2177,7 @@ fn inventory(scene: &Scene<'_>, max_nodes: u32) -> seeddesk_app_ui::inventory::I
             }
         }
     }
-    chooser::inspect::attach_panel_identity(scene.chooser, &mut answer);
-    seeddesk_app_file_browser::inspect::attach_browser_inventory(
-        &scene.chooser.browser,
-        &mut answer,
-    );
-    seeddesk_app_file_browser::inspect::attach_device_inventory(
-        &scene.chooser.browser,
-        &mut answer,
-    );
-    seeddesk_app_file_browser::inspect::attach_network_inventory(
-        &scene.chooser.browser,
-        &mut answer,
-    );
+    chooser::inspect::attach_inventory_in(scene.chooser, &browser, &mut answer);
     answer.bound();
     answer
 }
@@ -2081,6 +2186,19 @@ impl Drop for Answering {
     fn drop(&mut self) {
         self.stop_sources();
     }
+}
+
+/// A question asking for several files, standing in `folder`.
+#[cfg(test)]
+pub(crate) fn answering_for_test(folder: &Path) -> Answering {
+    tests::answering(folder)
+}
+
+#[cfg(test)]
+pub(crate) fn panel_for_test(folder: &Path, kept: &crate::Kept) -> Chooser {
+    let mut question = tests::question(Asking::OpenFile);
+    question.folder = folder.as_os_str().as_encoded_bytes().to_vec();
+    panel_for(&question, Text::new().unwrap(), None, kept)
 }
 
 #[cfg(test)]
@@ -2099,9 +2217,13 @@ mod tests {
         question: &Question,
         text: Text,
         start: Option<&Path>,
-        memory: Option<&split_pane::Memory>,
+        sidebar: Option<&split_pane::Memory>,
     ) -> Chooser {
-        let mut chooser = super::panel_for(question, text, start, memory);
+        let kept = crate::Kept {
+            sidebar: sidebar.cloned(),
+            ..crate::Kept::default()
+        };
+        let mut chooser = super::panel_for(question, text, start, &kept);
         crate::finish_fixture_listing(&mut chooser.browser);
         chooser
     }
@@ -2126,6 +2248,14 @@ mod tests {
             places: Vec::new(),
             place_sources: Vec::new(),
         }
+    }
+
+    pub(super) fn answering(folder: &Path) -> Answering {
+        let mut asked = question(Asking::OpenFile);
+        asked.folder = folder.as_os_str().as_bytes().to_vec();
+        asked.multiple = true;
+        let chooser = fixture_panel_for(&asked, Text::new().unwrap(), None, None);
+        Answering::new(asked, "file-chooser:abcd".into(), chooser)
     }
 
     #[test]
@@ -2194,7 +2324,7 @@ mod tests {
             busy: false,
             revision: 5,
         });
-        let chooser = panel_for(&asked, Text::new().unwrap(), None, None);
+        let chooser = panel_for(&asked, Text::new().unwrap(), None, &crate::Kept::default());
         let mut answering = Answering::new(asked.clone(), "fixture-ticket".into(), chooser);
         let (send, receive) = std::sync::mpsc::channel();
         answering.source_task = Some((0, OperationTask::from_receiver(receive)));
@@ -2458,7 +2588,7 @@ mod tests {
         assert!(ContentRetirement::acquire().is_none());
         assert!(matches!(
             request.get().run(),
-            Err(portal_chooser::Failure::Refused(_))
+            Err(portal_chooser::Failure::OwnedRefused(_))
         ));
         drop(request);
         seeddesk_app_ui::retirement::finish_retirements_for_test();
@@ -3206,6 +3336,402 @@ mod tests {
         assert!(!answer.chooser.layout().browser.is_empty());
     }
 
+    fn kinds(count: usize) -> Vec<Filter> {
+        (0..count)
+            .map(|at| Filter {
+                label: format!("Kind {at} (*.f{at:02})"),
+                rules: vec![(0, format!("*.f{at:02}"))],
+            })
+            .collect()
+    }
+
+    /// A question standing in a window of its own, as the desktop opens it.
+    fn question_window(
+        asked: Question,
+        (width, height): (i32, i32),
+        prepare: impl FnOnce(&mut Answering),
+    ) -> seeddesk_app_file_browser::shell::test::TestWindow<Explorer> {
+        use seeddesk_app_file_browser::shell::test::TestWindow;
+        let chooser = fixture_panel_for(&asked, Text::new().unwrap(), None, None);
+        let mut answer = Answering::new(asked, "file-chooser:abcd".into(), chooser);
+        answer.executor = TerminalExecutor::Manual(ManualTerminals::default());
+        prepare(&mut answer);
+        answer.resized(width, height);
+        TestWindow::open(
+            seeddesk_app_ui::this_application!(),
+            shell::Window::new("Question", width, height),
+            |desk, window| {
+                Explorer::start(desk, window, Browser::Answering(Box::new(answer))).unwrap()
+            },
+        )
+    }
+
+    #[test]
+    fn tab_leaves_the_questions_for_the_rest_of_a_save_window_and_comes_back() {
+        use seeddesk_app_file_browser::shell::{test::SHIFT, Application as _, Keysym};
+        let scratch = Directory::new("chooser-save-tab-ring");
+        scratch.write("one.f00", "kept");
+        let mut asked = question(Asking::SaveFile);
+        asked.folder = scratch.path.as_os_str().as_bytes().to_vec();
+        asked.name = "report".into();
+        asked.filters = kinds(5);
+        asked.choices = vec![encoding(), read_only()];
+        let mut window = question_window(asked, (900, 640), |_| {});
+        // The name, the list of kinds, and which question has the keys; with
+        // none of them, the files have.
+        let standing = |window: &seeddesk_app_file_browser::shell::test::TestWindow<Explorer>| {
+            let answer = window.app().app.answering().unwrap();
+            (
+                answer.chooser.name_has_keys(),
+                answer.chooser.filter_has_keys(),
+                answer.strip.focused,
+            )
+        };
+        let ring = [
+            (true, false, None),
+            (false, false, None),
+            (false, true, None),
+            (false, false, Some(0)),
+            (false, false, Some(1)),
+        ];
+        assert_eq!(standing(&window), ring[0]);
+        for at in 1..=ring.len() {
+            window.press_key(Key::Tab);
+            assert_eq!(standing(&window), ring[at % ring.len()], "step {at}");
+        }
+        for at in (0..ring.len()).rev() {
+            window.chord(SHIFT, Keysym::Tab);
+            assert_eq!(standing(&window), ring[at], "back to {at}");
+        }
+        // The name is typed in again once Tab came back to it.
+        let id = window.window();
+        assert!(window.app_mut().fields(id).is_some());
+        window.type_text("final");
+        let answer = window.app().app.answering().unwrap();
+        assert_eq!(answer.chooser.name.text(), "final");
+        assert_eq!(answer.question.choices[0].selected, "utf8");
+    }
+
+    #[test]
+    fn tab_goes_on_from_the_questions_to_a_places_retry() {
+        let mut asked = question(Asking::OpenFile);
+        asked.choices = vec![read_only()];
+        asked.places.push(portal_chooser::Place {
+            label: "Recent files".into(),
+            when_empty: "No recent files".into(),
+            items: Vec::new(),
+        });
+        asked.place_sources.push(portal_chooser::PlaceSource {
+            place: 0,
+            status: Some("Drive is offline".into()),
+            retry: true,
+            busy: false,
+            revision: 1,
+        });
+        let mut window = question_window(asked, (900, 640), |answer| {
+            answer.chooser.show_place(0);
+        });
+        let retry = |window: &mut seeddesk_app_file_browser::shell::test::TestWindow<Explorer>| {
+            let answer = window.app().app.answering().unwrap();
+            let area = answer.chooser.layout().place_retry;
+            let found = answer.inventory(4096);
+            let node = found
+                .nodes
+                .iter()
+                .find(|node| node.is_rect(area.x, area.y, area.width, area.height))
+                .expect("Retry");
+            (node.interaction.focused, answer.strip.focused)
+        };
+        assert_eq!(retry(&mut window), (Some(false), None));
+        for expected in [
+            (Some(true), None),
+            (Some(false), Some(0)),
+            (Some(false), None),
+            (Some(true), None),
+        ] {
+            window.press_key(Key::Tab);
+            assert_eq!(retry(&mut window), expected);
+        }
+    }
+
+    #[test]
+    fn the_list_of_kinds_opens_over_the_questions_and_answers_there() {
+        let scratch = Directory::new("chooser-kinds-over-questions");
+        scratch.write("one.f00", "kept");
+        scratch.write("two.f02", "kept");
+        let mut asked = question(Asking::SaveFile);
+        asked.folder = scratch.path.as_os_str().as_bytes().to_vec();
+        asked.name = "report".into();
+        asked.filters = kinds(12);
+        asked.choices = vec![encoding(), read_only(), encoding(), read_only()];
+        let mut window = question_window(asked, (900, 640), |_| {});
+        let (x, y) = middle(
+            window
+                .app()
+                .app
+                .answering()
+                .unwrap()
+                .chooser
+                .layout()
+                .filter_box,
+        );
+        window.click(x, y);
+        let answer = window.app().app.answering().unwrap();
+        assert!(answer.questions_have_keys());
+        let list = answer
+            .chooser
+            .layout()
+            .filter_options
+            .expect("an open list");
+        let chrome = answer.chrome();
+        let covered = chrome
+            .choices
+            .iter()
+            .flat_map(|area| [area.label, area.control])
+            .map(|area| area.intersect(list.frame.into()))
+            .find(|area| !area.is_empty())
+            .expect("the list stands over a question");
+        let before = answer.question.choices.clone();
+        let (x, y) = middle(covered);
+        let picture = window.frame();
+        let row = combobox::option(&list, 0).unwrap();
+        assert_eq!(
+            picture.at(row.x + 2, row.centre_y()),
+            theme::row_selected(),
+            "the list is in front"
+        );
+
+        window.move_to(x, y);
+        let answer = window.app().app.answering().unwrap();
+        assert_eq!(answer.hovered(&answer.chrome()), None);
+        let words = answer.inspect(x, y).unwrap();
+        assert!(
+            words.nodes.iter().any(|node| node.role == "menu"),
+            "{words:?}"
+        );
+        let third = combobox::option(&list, 2).unwrap();
+        let (x, y) = middle(third);
+        window.click(x, y);
+        let answer = window.app().app.answering().unwrap();
+        assert_eq!(answer.chooser.active_filter(), 2);
+        assert_eq!(answer.chooser.name.text(), "report.f02");
+        assert_eq!(answer.question.choices, before);
+        assert!(!answer.questions_have_keys());
+
+        // A press on a question while the list is open only closes the list.
+        let (x, y) = middle(answer.chooser.layout().filter_box);
+        let check = answer.chrome().choices[3].control;
+        window.click(x, y);
+        let (x, y) = middle(check);
+        let open = window.app().app.answering().unwrap();
+        assert!(open.chooser.filter_list_open());
+        assert!(!open.chooser.filter_list_holds(x, y));
+        window.click(x, y);
+        let answer = window.app().app.answering().unwrap();
+        assert!(!answer.chooser.filter_list_open());
+        assert_eq!(answer.question.choices, before);
+        window.click(x, y);
+        let answer = window.app().app.answering().unwrap();
+        assert_ne!(answer.question.choices, before);
+    }
+
+    #[test]
+    fn a_german_save_window_keeps_its_words_its_list_and_its_waiting_verb_apart() {
+        use seeddesk_app_file_browser::regional::{self, Language, Preferences};
+        let german = Preferences {
+            language: Language::German,
+            ..Default::default()
+        };
+        let scratch = Directory::new("chooser-german");
+        scratch.write("bericht.f00", "kept");
+        regional::with_preferences(&german, || {
+            for asking in [Asking::SaveFile, Asking::OpenFolder] {
+                let mut asked = question(asking);
+                asked.title = "Speichern unter".into();
+                asked.accept = "Ausgewählte Bilder speichern".into();
+                asked.folder = scratch.path.as_os_str().as_bytes().to_vec();
+                asked.name = "bericht".into();
+                asked.filters = kinds(8);
+                let mut window = question_window(asked, (900, 640), |_| {});
+                window.with(|explorer, _| {
+                    let answer = explorer.app.answering_mut().unwrap();
+                    answer.chooser.set_confirm_busy(true);
+                });
+                window.repaint();
+                let answer = window.app().app.answering().unwrap();
+                let layout = answer.chooser.layout();
+                let (column, word) = if asking == Asking::SaveFile {
+                    (layout.name_label, "Name")
+                } else {
+                    (layout.answer_label, "Folder")
+                };
+                let word = seeddesk_app_file_browser::localization::text(word);
+                let text = &answer.chooser.browser.text;
+                assert!(
+                    text.measure(word, theme::text_size()) < column.width,
+                    "{word}"
+                );
+                assert!(answer.chooser.confirm_busy());
+                let verb = &answer.question.accept;
+                assert!(text.measure(verb, theme::text_size()) < layout.confirm.width);
+            }
+        });
+    }
+
+    #[test]
+    fn a_question_naming_no_folder_starts_where_the_caller_stands_or_at_home() {
+        let scratch = Directory::new("chooser-empty-folder");
+        let mut asked = question(Asking::OpenFile);
+        asked.folder = Vec::new();
+        let kept = crate::Kept::default();
+        let started = super::panel_for(&asked, Text::new().unwrap(), Some(&scratch.path), &kept);
+        assert_eq!(started.browser.directory, scratch.path);
+        let home = super::panel_for(&asked, Text::new().unwrap(), None, &kept);
+        assert_eq!(home.browser.directory, home.browser.home);
+        asked.folder = b"/tmp".to_vec();
+        let named = super::panel_for(&asked, Text::new().unwrap(), Some(&scratch.path), &kept);
+        assert_eq!(named.browser.directory, Path::new("/tmp"));
+    }
+
+    #[test]
+    fn the_window_names_its_files_its_fields_and_the_browsers_own_question() {
+        let scratch = Directory::new("chooser-inventory");
+        scratch.write("one.txt", "kept");
+        let mut asked = question(Asking::SaveFile);
+        asked.folder = scratch.path.as_os_str().as_bytes().to_vec();
+        asked.name = "report".into();
+        asked.choices = vec![read_only()];
+        let mut window = question_window(asked, (900, 640), |_| {});
+        let found = window.app().app.answering().unwrap().inventory(4096);
+        assert!(found.nodes_complete);
+        let named = |found: &seeddesk_app_ui::inventory::Inventory, id: &str| {
+            found
+                .nodes
+                .iter()
+                .find(|node| node.control_id.as_deref() == Some(id))
+                .cloned()
+        };
+        let path = scratch.path.join("one.txt");
+        let entry = path
+            .as_os_str()
+            .as_bytes()
+            .iter()
+            .fold(String::from("file-entry-"), |id, byte| {
+                format!("{id}{byte:02x}")
+            });
+        if seeddesk_app_ui::inventory::is_semantic() {
+            assert_eq!(named(&found, &entry).expect("the file").label, "one.txt");
+        }
+        let name = named(&found, "file-chooser-name").expect("the name field");
+        assert_eq!(
+            name.value,
+            window
+                .app()
+                .app
+                .answering()
+                .unwrap()
+                .chooser
+                .name
+                .inventory_value()
+        );
+        assert!(named(&found, "file-chooser-panel").is_some());
+
+        // A question of the browser's own stands over everything else.
+        window.press_key(Key::Tab);
+        window.press_key(Key::Down);
+        window.press_key(Key::Delete);
+        let dialog = window.app().app.dialog.as_ref().expect("a question");
+        let id = format!("dialog-{}", dialog.identity());
+        let answer = window.app().app.answering().unwrap();
+        assert!(answer.browser_is_modal());
+        let found = answer.inventory(4096);
+        assert_eq!(named(&found, &id).expect("the question").role, "dialog");
+        assert!(named(&found, "file-chooser-panel").is_some());
+        let check = found
+            .nodes
+            .iter()
+            .find(|node| node.role == "checkbox" && node.label == "Read only")
+            .expect("the asking program's question");
+        assert!(
+            !check.interaction.enabled,
+            "it cannot be answered behind the browser's question"
+        );
+    }
+
+    #[test]
+    fn a_question_scrolled_half_out_shows_and_answers_its_visible_half() {
+        let scratch = Directory::new("chooser-clipped-question");
+        let mut window = scrolling_question_window(&scratch);
+        window.with(|explorer, _| {
+            let answer = explorer.app.answering_mut().unwrap();
+            let chrome = answer.chrome();
+            answer.strip.view.set(
+                chrome.extent.content
+                    - chrome.extent.viewport
+                    - theme::button_height() as usize / 2,
+                chrome.extent,
+            );
+            answer.lay_out();
+        });
+        window.repaint();
+        let answer = window.app().app.answering().unwrap();
+        let chrome = answer.chrome();
+        let (index, whole, shown) = chrome
+            .choices
+            .iter()
+            .enumerate()
+            .map(|(index, area)| (index, area.control, chrome.shown(area.control)))
+            .find(|(_, whole, shown)| !shown.is_empty() && whole != shown)
+            .expect("a question half in sight");
+        let cut_off = if whole.y < shown.y {
+            shown.y - 1
+        } else {
+            shown.bottom()
+        };
+        assert!(whole.y <= cut_off && cut_off < whole.bottom());
+        assert!(!chrome.shows_whole(index));
+        let (x, _) = middle(whole);
+        let inside = f64::from(shown.centre_y());
+        assert_eq!(
+            answer
+                .strip
+                .at(&chrome, &answer.question.choices, x, inside),
+            Some(Hit::Control(index))
+        );
+        assert_eq!(
+            answer
+                .strip
+                .at(&chrome, &answer.question.choices, x, f64::from(cut_off)),
+            None,
+            "what is cut off is not pressed"
+        );
+        let found = answer.inventory(4096);
+        assert!(found.nodes.iter().any(|node| node.interaction.enabled
+            && node.is_rect(shown.x, shown.y, shown.width, shown.height)));
+        let picture = window.frame();
+        assert!(
+            picture.count_other_than(shown, theme::role_chrome()) > 0,
+            "its visible half is drawn"
+        );
+    }
+
+    #[test]
+    fn the_question_bar_answers_the_pointer_and_shows_when_it_is_held() {
+        let scratch = Directory::new("chooser-bar-look");
+        let mut window = scrolling_question_window(&scratch);
+        let bar = window.app().app.answering().unwrap().chrome().bar;
+        let resting = window.frame().colours(bar.thumb);
+        let (x, y) = middle(bar.thumb);
+        window.move_to(x, y);
+        let lit = window.frame().colours(bar.thumb);
+        assert_ne!(lit, resting, "the bar lights under the pointer");
+        window.press(BTN_LEFT);
+        assert!(window.app().app.answering().unwrap().strip.view.held());
+        window.release(BTN_LEFT);
+        window.move_to(x - 200.0, 5.0);
+        assert_eq!(window.frame().colours(bar.thumb), resting);
+    }
+
     fn scrolling_question_window(
         scratch: &Directory,
     ) -> seeddesk_app_file_browser::shell::test::TestWindow<Explorer> {
@@ -3368,7 +3894,12 @@ mod tests {
         ] {
             let mut request = question(asking);
             request.multiple = true;
-            let panel = panel_for(&request, Text::new().unwrap(), None, None);
+            let panel = panel_for(
+                &request,
+                Text::new().unwrap(),
+                None,
+                &crate::Kept::default(),
+            );
             assert_eq!(
                 panel.answers_several(),
                 matches!(asking, Asking::OpenFile | Asking::OpenFolder)
@@ -3505,20 +4036,30 @@ mod tests {
         let mut strip = Strip::new(choices.len());
         assert!(!strip.key(&mut choices, &laid, Key::Right, None));
         assert!(!strip.has_keys());
-        assert!(strip.key(&mut choices, &laid, Key::Tab, None));
+        assert!(
+            !strip.key(&mut choices, &laid, Key::Tab, None),
+            "Tab is the whole window's"
+        );
+        assert!(!strip.step_by_tab(false));
+        strip.enter_by_tab(false);
         assert_eq!(strip.focused, Some(0));
         assert!(strip.key(&mut choices, &laid, Key::Right, None));
         assert_eq!(choices[0].selected, "latin1");
         assert!(strip.key(&mut choices, &laid, Key::Left, None));
         assert_eq!(choices[0].selected, "utf8");
-        assert!(strip.key(&mut choices, &laid, Key::Tab, None));
+        assert!(strip.step_by_tab(false));
         assert_eq!(strip.focused, Some(1));
         assert!(strip.key(&mut choices, &laid, Key::Character, Some(" ")));
         assert_eq!(choices[1].selected, "true", "Space ticks the box");
         assert!(strip.key(&mut choices, &laid, Key::Down, None));
         assert_eq!(choices[1].selected, "false", "and an arrow turns it over");
-        assert!(strip.key(&mut choices, &laid, Key::Tab, None));
+        assert!(!strip.step_by_tab(false), "the last question is left");
         assert_eq!(strip.focused, None);
+        strip.enter_by_tab(true);
+        assert_eq!(strip.focused, Some(1));
+        assert!(strip.step_by_tab(true));
+        assert_eq!(strip.focused, Some(0));
+        assert!(!strip.step_by_tab(true), "and so is the first, backwards");
         strip.focused = Some(0);
         assert!(!strip.key(&mut choices, &laid, Key::Enter, None));
         assert!(!strip.key(&mut choices, &laid, Key::Escape, None));
@@ -3566,10 +4107,10 @@ mod tests {
         assert_eq!(answering.question.choices[0].selected, "utf8");
         assert_eq!(answering.question.choices[1].selected, "false");
         assert_eq!(answering.strip.focused, focused);
-        assert!(!answering.strip_has_keys());
+        assert!(!answering.questions_have_keys());
         window.press_key(Key::Escape);
         assert!(window.app().app.dialog.is_none());
-        assert!(window.app().app.answering().unwrap().strip_has_keys());
+        assert!(window.app().app.answering().unwrap().questions_have_keys());
 
         // The same gate yields navigation to a context menu, without losing
         // the choice that resumes after dismissal.
@@ -3649,7 +4190,7 @@ mod tests {
                 window.app().app.answering().unwrap().strip.focused,
                 Some(if strip_focus.is_some() { 1 } else { 0 })
             );
-            assert!(window.app().app.answering().unwrap().strip_has_keys());
+            assert!(window.app().app.answering().unwrap().questions_have_keys());
         }
     }
 
@@ -3705,7 +4246,7 @@ mod tests {
         );
 
         assert!(strip.key(&mut choices, &laid, Key::Character, Some(" ")));
-        assert!(strip.key(&mut choices, &laid, Key::Tab, None));
+        assert!(strip.step_by_tab(false));
         assert!(strip.open_list(&laid, &choices).is_none());
         assert_eq!(strip.focused, Some(1));
     }
@@ -4128,7 +4669,7 @@ mod tests {
                         Text::new().expect("the font"),
                         home.clone(),
                         scratch.path.clone(),
-                        None,
+                        &crate::Kept::default(),
                     );
                     crate::finish_fixture_listing(&mut app);
                     let standalone = describe(app.command_table());

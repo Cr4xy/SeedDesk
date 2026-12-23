@@ -100,6 +100,7 @@ pub struct BrokeredOperation<'a> {
     pub vm_selection: Option<&'a VmTestSelection>,
     pub profile: bool,
     pub keep_going: bool,
+    pub vm_keep_going: bool,
     pub focused_command: Option<&'a FocusedCommand>,
     pub fresh_install: Option<&'a FreshInstallArguments>,
 }
@@ -112,6 +113,7 @@ impl BrokeredOperation<'static> {
             vm_selection: None,
             profile: false,
             keep_going: false,
+            vm_keep_going: false,
             focused_command: None,
             fresh_install: None,
         }
@@ -126,6 +128,7 @@ impl<'a> BrokeredOperation<'a> {
             vm_selection: requested.vm_selection.as_ref(),
             profile: requested.profile,
             keep_going: requested.keep_going,
+            vm_keep_going: requested.vm_keep_going,
             focused_command: requested.focused_command.as_ref(),
             fresh_install: requested.fresh_install.as_ref(),
         }
@@ -178,30 +181,13 @@ pub fn run_brokered_vm_lab_build(
     )
 }
 
-pub fn run_brokered_test_all_profile(
-    stream: UnixStream,
-    execution: &BuildBrokerExecution,
-    build_state: &Arc<Mutex<BrokerBuildState>>,
-    stop: &Arc<seeddesk_wait::Flag>,
-    active_build: &ActiveBrokerBuild,
-    mode: TestAllProfileMode,
-) -> Result<()> {
-    run_brokered_operation(
-        stream,
-        execution,
-        build_state,
-        stop,
-        active_build,
-        BrokeredOperation::plain(BuildRequestKind::TestAllProfile(mode)),
-    )
-}
-
 pub(in crate::gate) fn broker_make_arguments(
     kind: BuildRequestKind,
     vm_case: Option<&VmTestCase>,
     vm_selection: Option<&VmTestSelection>,
     profile: bool,
     keep_going: bool,
+    vm_keep_going: bool,
 ) -> (&'static str, Vec<String>) {
     let (target, mut arguments) = match kind {
         // The validated option travels as the same `make check` variable a
@@ -234,12 +220,12 @@ pub(in crate::gate) fn broker_make_arguments(
         BuildRequestKind::FreshInstall => ("fresh-install-test", Vec::new()),
         BuildRequestKind::PreviewBuild => ("preview-build", vec!["preview-build".to_owned()]),
     };
-    if matches!(
-        kind,
-        BuildRequestKind::Acceptance | BuildRequestKind::FlakeGate
-    ) && keep_going
-    {
+    if kind.takes_keep_going() && keep_going {
         arguments.push("KEEP_GOING=1".to_owned());
+        if vm_keep_going {
+            debug_assert!(matches!(kind, BuildRequestKind::TestAllProfile(_)));
+            arguments.push("VM_KEEP_GOING=1".to_owned());
+        }
     }
     if let Some(vm_case) = vm_case {
         debug_assert!(matches!(kind, BuildRequestKind::FocusedVm(_)));
@@ -348,6 +334,26 @@ pub(in crate::gate) fn resolve_vm_selection(
     Ok(selection.with_revision(Some(commit)))
 }
 
+/// The maintenance commands [`FOCUSED_COMMAND_ROUTER`] runs in the checkout at
+/// once. None compiles or tests the source, so none gets a source receipt.
+pub(in crate::gate) const LOCAL_MAINTENANCE_COMMANDS: [&str; 8] = [
+    "make fmt",
+    "make lockfiles",
+    "make lockfiles CHECK=1",
+    "make gate-info",
+    "make gate-info GATE_INFO_FORMAT=json",
+    "make flake-gate-info",
+    "make tree-check",
+    "make third-party-notices",
+];
+
+/// Whether a focused command may reach a Cargo phase, whose source its
+/// receipts compare with the request's.
+pub(in crate::gate) fn takes_source_receipts(command: &str) -> bool {
+    !LOCAL_MAINTENANCE_COMMANDS.contains(&command)
+        && !matches!(super::footage_base::requested(command), Ok(Some(_)))
+}
+
 /// Sandboxed focused-command router (`$1` = raw command): local maintenance commands run directly
 /// (`make footage-base` only reports status since the broker already ran `footage_base::set`);
 /// others use `scripts/focused.sh` when `SDSCHEDULER_SOCKET` is set, else `/bin/sh`.
@@ -392,6 +398,7 @@ pub(in crate::gate) fn broker_sandbox_command(
                 operation.vm_selection,
                 operation.profile,
                 operation.keep_going,
+                operation.vm_keep_going,
             );
             (Path::new("/usr/bin/make"), target, arguments)
         }
@@ -431,6 +438,7 @@ fn run_brokered_operation_inner(
         vm_selection,
         profile,
         keep_going,
+        vm_keep_going,
         focused_command,
         fresh_install,
     } = operation;
@@ -444,12 +452,12 @@ fn run_brokered_operation_inner(
         "only an acceptance gate takes the profile option"
     );
     ensure!(
-        !keep_going
-            || matches!(
-                kind,
-                BuildRequestKind::Acceptance | BuildRequestKind::FlakeGate
-            ),
-        "only an acceptance gate or a Flake Gate takes the keep-going option"
+        !keep_going || kind.takes_keep_going(),
+        "only an acceptance gate, a Flake Gate or a Full Repository diagnostic takes the keep-going option"
+    );
+    ensure!(
+        !vm_keep_going || (keep_going && matches!(kind, BuildRequestKind::TestAllProfile(_))),
+        "only a Full Repository diagnostic that keeps going takes the VM keep-going option"
     );
     ensure!(
         focused_command.is_some() == (kind == BuildRequestKind::FocusedCommand),
@@ -464,7 +472,8 @@ fn run_brokered_operation_inner(
     }
     // A diagnostic is named before anything else, so every inspection of
     // the attempt says what it runs and its park, its wake and a restart's
-    // rerun all know which request it was.
+    // rerun all know which request it was. A Full Repository diagnostic's
+    // keep-going options are not part of it: only a focused command is rerun.
     let diagnostic = DiagnosticOperation::new(kind, vm_case, vm_selection, focused_command).map(
         |mut diagnostic| {
             diagnostic.fresh_install = fresh_install.cloned();
@@ -496,8 +505,9 @@ fn run_brokered_operation_inner(
     // preview and validated source are still determined below as before.
     let preparing_head = workspace.chat_git()?.head()?;
     active_build.note_phase("preparing", Some(&preparing_head));
-    let focused_source = (kind == BuildRequestKind::FocusedCommand)
-        .then(|| crate::gate::focused_source::request(workspace));
+    let focused_source = focused_command
+        .filter(|command| takes_source_receipts(command.as_str()))
+        .map(|_| crate::gate::focused_source::request(workspace));
     #[cfg(any(test, feature = "test-support"))]
     super::preparation_hold::hold(workspace, "preparing", active_build, stop)?;
     let vm_selection = vm_selection
@@ -1499,7 +1509,7 @@ fn run_brokered_operation_inner(
     stdout_result?;
     stderr_result?;
 
-    if kind == BuildRequestKind::FocusedCommand {
+    if focused_source.is_some() {
         let report = active_build
             .output
             .lock()

@@ -12,38 +12,32 @@ use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
 pub(crate) mod accent;
-pub mod braid;
+#[cfg(test)]
+mod architecture_tests;
 pub mod bundle;
 pub mod bundle_assets;
+pub mod bundle_fonts;
 mod color;
-pub mod contours;
 #[cfg(test)]
 mod contract_tests;
 pub mod daylight;
-pub mod dimensions;
 #[cfg(test)]
 mod draft_tests;
+pub mod effect_material;
 pub mod elevation;
-pub mod flock;
-pub mod flow_print;
 pub mod forms;
-pub mod granular;
-pub mod growth;
 pub mod icons;
-pub mod inlay;
-pub mod kinegram;
-pub mod magnetism;
+pub mod layout;
+#[cfg(test)]
+mod layout_tests;
 pub mod motion;
 pub mod mutator;
-pub mod optics;
 #[cfg(test)]
 mod particle_tests;
 pub mod particles;
-pub mod photogram;
 pub mod pointer_flair;
 pub mod probe;
 pub mod published;
-pub mod puppet;
 #[cfg(test)]
 mod reaction_tests;
 pub mod reactions;
@@ -52,28 +46,38 @@ pub mod readability;
 mod readability_tests;
 pub mod report;
 pub mod repository;
-pub mod route;
 pub mod scenes;
 pub mod settings;
 pub mod shape;
 pub mod shell;
 mod shipped;
-pub mod skins;
+pub mod shipped_discovery;
 #[cfg(test)]
 mod sound_tests;
+pub mod sound_wav;
 pub mod sounds;
 pub mod spacing;
-pub mod strings;
 #[cfg(test)]
 mod tests;
 pub mod typography;
 pub mod widgets;
 
+pub use super::skin::recipe::SkinRecipes;
 pub use accent::{AccentGround, AccentRoles};
 pub use bundle::{
-    budgets_for_trust, ApprovedThemeModule, AssetDecodeBudgets, AssetThemeSource, BundleAsset,
-    BundleAssetKind, BundleMaterial, BundleMaterialRole, BundleWasmModule, ModuleDigest,
+    budgets_for_trust, parse_accent_frame_path, AccentPathCommand, ApprovedThemeModule,
+    AssetDecodeBudgets, AssetThemeSource, BundleAccentFrame, BundleAccentPlinth, BundleAccentSpec,
+    BundleAsset, BundleAssetKind, BundleBackgroundImage, BundleChromeSlotKind, BundleFonts,
+    BundleMaterial, BundleMaterialRole, BundlePingPongFormat, BundleWasmModule, ModuleDigest,
     ThemeBundleSpec, WasmDecorationLayer, WasmOriginPolicy, WasmTrustContext, BUNDLE_SCHEMA,
+    DEFAULT_ACCENT_FRAME_WIDTH, DEFAULT_ACCENT_PLINTH_ROUGHNESS, DEFAULT_EMBLEM_OPACITY,
+    EMBLEM_INSET_SHARE, EMBLEM_LEAST_INSET, EMBLEM_PLINTH_SHARE, EMBLEM_SHARE, EMBLEM_SIDES,
+    MIN_PING_PONG_SCALE,
+};
+pub use bundle_fonts::{
+    bundle_face_id, cached_bundle_face_by_id, current_bundle_face, current_bundle_face_id,
+    theme_bundle_fonts_key, FaceKey, ThemeBundleFont, ThemeBundleFontsKey, MAX_CACHED_BUNDLE_FONTS,
+    MAX_CACHED_BUNDLE_FONT_BYTES,
 };
 pub use color::Color;
 pub use elevation::{Elevation, Shadow};
@@ -83,8 +87,15 @@ pub use published::{Published, MAX_PUBLISHED_BYTES, PUBLISHED_SCHEMA};
 pub use reactions::Reactions;
 pub use scenes::Scenes;
 pub use shape::{CornerStyle, RadiusScale, Shape};
-pub use shipped::{carried, named, scheme_of, shipped, Shipped, SHIPPED};
-pub use skins::Skins;
+pub use shipped::{
+    carried, named, scheme_of, shipped, shipped_bundle_file, shipped_bundle_files, Shipped,
+    ShippedBundleFiles, SHIPPED, SHIPPED_BUNDLE_FILES,
+};
+pub use sound_wav::{
+    decode_wav_resampled, theme_sample_fingerprint, validate_wav_pcm, DecodedAudio, SampleBank,
+    ThemeBundleAudio, ThemeSampleFingerprint, MAX_CACHED_BUNDLE_AUDIO,
+    MAX_CACHED_BUNDLE_AUDIO_BYTES, MAX_SAMPLE_RATE, MIN_SAMPLE_RATE,
+};
 pub use spacing::Spacing;
 pub use typography::{Face, FaceFile, FaceRole, Faces, TextStyle, Typography};
 
@@ -109,42 +120,263 @@ pub enum Scheme {
     Light,
 }
 
-/// A still illustration built into the desktop generation. A theme chooses
-/// a print by name, never a file to open on the person's machine.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DesktopPrint {
-    Koi,
+/// Where a theme's declarative bundle asset bytes live (shared across
+/// background images, fonts, and audio clips).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BundleFileSource {
+    /// Embedded sidecar bytes compiled into SeedDesk for a built-in packaged theme.
+    Shipped,
+    /// Materialized bundle directory under the user's home directory for an
+    /// installed or previewed Asset Repository theme.
+    Repository {
+        repository: String,
+        id: String,
+        commit: String,
+        preview: bool,
+    },
 }
 
-impl DesktopPrint {
-    /// Only the desktop and the Settings preview need the bytes. Decode
-    /// them off the window thread, on each consumer's picture worker.
-    pub fn png(self) -> &'static [u8] {
-        match self {
-            Self::Koi => include_bytes!("../../themes/kohaku.png"),
+/// Backwards-compatible alias for [`BundleFileSource`].
+pub type BackgroundImageSource = BundleFileSource;
+
+/// Reads and verifies one declared bundle file from either compiled-in shipped
+/// bundle files or a materialized Asset Repository bundle under `home`,
+/// enforcing relative path safety, trust-appropriate byte limits, regular-file
+/// identity (`dev`/`ino`), and exact SHA-256 integrity.
+pub(crate) fn read_verified_bundle_file(
+    theme_name: &str,
+    source: &BundleFileSource,
+    path: &str,
+    sha256: &str,
+    max_bytes: u64,
+    kind: BundleAssetKind,
+    home: Option<&std::path::Path>,
+) -> Result<(std::borrow::Cow<'static, [u8]>, AssetDecodeBudgets), String> {
+    let what = kind.described();
+    match source {
+        BundleFileSource::Shipped => {
+            let budgets = bundle::budgets_for_trust(WasmTrustContext::BuiltInTheme);
+            let limit = max_bytes.min(budgets.max_file_bytes(kind));
+            let bytes = shipped_bundle_file(theme_name, path).ok_or_else(|| {
+                format!("The theme {theme_name:?} does not carry the {what} file {path:?}.")
+            })?;
+            if bytes.len() as u64 > limit {
+                return Err(format!(
+                    "The {what} file {path:?} exceeds its {} size limit.",
+                    bundle_assets::size_text(limit)
+                ));
+            }
+            if bundle_assets::sha256_hex(bytes) != sha256 {
+                return Err(format!(
+                    "The {what} file {path:?} does not match its declared SHA-256."
+                ));
+            }
+            Ok((std::borrow::Cow::Borrowed(bytes), budgets))
         }
+        BundleFileSource::Repository {
+            repository,
+            id,
+            commit,
+            preview,
+        } => {
+            use std::io::Read as _;
+            use std::os::unix::fs::MetadataExt as _;
+
+            bundle::validate_relative_asset_path(path)?;
+            let home = home.ok_or_else(|| {
+                "SeedDesk did not provide a home directory for the theme bundle.".to_owned()
+            })?;
+            let trust = WasmTrustContext::for_repository_theme(
+                repository::is_co_dev_repository(home, repository),
+                None,
+                false,
+            );
+            let budgets = bundle::budgets_for_trust(trust);
+            let limit = max_bytes.min(budgets.max_file_bytes(kind));
+            let root = if *preview {
+                repository::preview_bundle_dir(home, repository, id, commit)
+            } else {
+                repository::bundle_dir(home, repository, id, commit)
+            };
+            // Refuse symbolic links on the bundle root and on every component
+            // of `path` (matching `theme_preview::bundle::open_beneath`).
+            let root_meta = std::fs::symlink_metadata(&root).map_err(|error| {
+                format!("The theme {what} folder could not be inspected: {error}")
+            })?;
+            if !root_meta.file_type().is_dir() {
+                return Err(format!(
+                    "The theme {what} folder is not a regular directory."
+                ));
+            }
+            let mut current = root.clone();
+            let components: Vec<&str> = path.split('/').collect();
+            for (idx, component) in components.iter().enumerate() {
+                current.push(component);
+                let meta = std::fs::symlink_metadata(&current)
+                    .map_err(|error| format!("The theme {what} could not be inspected: {error}"))?;
+                if meta.file_type().is_symlink() {
+                    return Err(format!(
+                        "The theme {what} path {path:?} contains a symbolic link, which is refused."
+                    ));
+                }
+                let is_last = idx + 1 == components.len();
+                if is_last {
+                    if !meta.file_type().is_file() {
+                        return Err(format!("The theme {what} is not a regular file."));
+                    }
+                } else if !meta.file_type().is_dir() {
+                    return Err(format!("The theme {what} folder is not a directory."));
+                }
+            }
+            let named = std::fs::symlink_metadata(&current)
+                .map_err(|error| format!("The theme {what} could not be inspected: {error}"))?;
+            if !named.file_type().is_file() {
+                return Err(format!("The theme {what} is not a regular file."));
+            }
+            let canon_root = root
+                .canonicalize()
+                .map_err(|error| format!("The theme {what} folder could not be opened: {error}"))?;
+            let resolved = current
+                .canonicalize()
+                .map_err(|error| format!("The theme {what} could not be opened: {error}"))?;
+            if !resolved.starts_with(&canon_root) {
+                return Err(format!(
+                    "The theme {what} leads outside the theme bundle folder."
+                ));
+            }
+            let file = std::fs::File::open(&current)
+                .map_err(|error| format!("The theme {what} could not be opened: {error}"))?;
+            let opened = file
+                .metadata()
+                .map_err(|error| format!("The theme {what} could not be inspected: {error}"))?;
+            if !opened.is_file() || opened.dev() != named.dev() || opened.ino() != named.ino() {
+                return Err(format!("The theme {what} changed while it was opened."));
+            }
+            let mut bytes = Vec::new();
+            file.take(limit.saturating_add(1))
+                .read_to_end(&mut bytes)
+                .map_err(|error| format!("The theme {what} could not be read: {error}"))?;
+            if bytes.len() as u64 > limit {
+                return Err(format!(
+                    "The {what} file {path:?} exceeds its {} size limit.",
+                    bundle_assets::size_text(limit)
+                ));
+            }
+            if bundle_assets::sha256_hex(&bytes) != sha256 {
+                return Err(format!(
+                    "The {what} file {path:?} does not match its declared SHA-256."
+                ));
+            }
+            Ok((std::borrow::Cow::Owned(bytes), budgets))
+        }
+    }
+}
+
+/// Resolved declarative background image for the active theme (shipped or Asset Repository).
+/// Carries everything desktop and Settings background workers need without reading thread-local
+/// theme state off the main thread.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ThemeBackgroundImage {
+    pub theme_name: String,
+    pub asset_id: String,
+    pub path: String,
+    pub sha256: String,
+    pub max_bytes: u64,
+    pub rotate_portrait: bool,
+    pub source: BackgroundImageSource,
+}
+
+impl ThemeBackgroundImage {
+    /// Resolves the declarative bundle background image for `theme`, whether it
+    /// is a built-in packaged theme or an Asset Repository theme.
+    #[must_use]
+    pub fn for_theme(theme: &Theme) -> Option<Self> {
+        if let Some((repo, id)) = repository::split_reference(&theme.name) {
+            let available = repository::available();
+            let entry = available.find(&theme.name)?;
+            let commit = entry.commit.as_deref()?;
+            // Published repository themes omit `bundle` for older-build
+            // compatibility; fall back to the authoritative catalogue entry's bundle.
+            let bundle = theme.bundle.as_ref().or(entry.theme.bundle.as_ref())?;
+            let (bg, asset) = bundle.background_image_asset()?;
+            return Some(Self {
+                theme_name: theme.name.clone(),
+                asset_id: asset.id.clone(),
+                path: asset.path.clone(),
+                sha256: asset.sha256.clone(),
+                max_bytes: asset.max_bytes,
+                rotate_portrait: bg.rotate_portrait,
+                source: BackgroundImageSource::Repository {
+                    repository: repo.to_owned(),
+                    id: id.to_owned(),
+                    commit: commit.to_owned(),
+                    preview: entry.preview_owner.is_some(),
+                },
+            });
+        }
+        let (bg, asset) = theme.bundle.as_ref()?.background_image_asset()?;
+        shipped_bundle_file(&theme.name, &asset.path)?;
+        Some(Self {
+            theme_name: theme.name.clone(),
+            asset_id: asset.id.clone(),
+            path: asset.path.clone(),
+            sha256: asset.sha256.clone(),
+            max_bytes: asset.max_bytes,
+            rotate_portrait: bg.rotate_portrait,
+            source: BackgroundImageSource::Shipped,
+        })
     }
 
     /// A still picture needs no motion clock. Respect both switches that
     /// ask for the theme's plain ground instead of background art.
+    #[must_use]
     pub fn current() -> Option<Self> {
         if super::high_contrast() || !super::screen_effects() {
             return None;
         }
-        with(|theme| theme.desktop_print)
+        with(Self::for_theme)
     }
 
-    /// Both the desktop and Settings fill from the centre, turning the
-    /// composition clockwise with a portrait display to keep the pair together.
-    pub fn sample(self, image: &super::Image, [w, h]: [u32; 2], [x, y]: [u32; 2]) -> [u8; 4] {
+    /// Reads the encoded image bytes from either compiled-in shipped bundle
+    /// files or the materialized Asset Repository bundle under `home`,
+    /// verifying declared size limits, SHA-256 integrity, trust-appropriate
+    /// image budgets, and non-interlaced PNG framing.
+    pub fn read_bytes(
+        &self,
+        home: Option<&std::path::Path>,
+    ) -> Result<std::borrow::Cow<'static, [u8]>, String> {
+        let (bytes, budgets) = read_verified_bundle_file(
+            &self.theme_name,
+            &self.source,
+            &self.path,
+            &self.sha256,
+            self.max_bytes,
+            BundleAssetKind::Texture,
+            home,
+        )?;
+        bundle_assets::validate_background_image_png(&bytes, &budgets)
+            .map_err(|error| format!("The theme background image was refused: {error}"))?;
+        Ok(bytes)
+    }
+
+    /// Reads the encoded image bytes using the session's `HOME` directory when
+    /// resolving a repository theme bundle.
+    pub fn read_bytes_for_session(&self) -> Result<std::borrow::Cow<'static, [u8]>, String> {
+        let home = repository::bundle_home();
+        self.read_bytes(home.as_deref())
+    }
+
+    /// Both the desktop and Settings fill from the centre, rotating 90 degrees
+    /// clockwise on portrait displays when `rotate_portrait` is enabled.
+    #[must_use]
+    pub fn sample(&self, image: &super::Image, [w, h]: [u32; 2], [x, y]: [u32; 2]) -> [u8; 4] {
         const FILL: super::Background = super::Background::Image {
             asset: String::new(),
             placement: super::Placement::Fill,
             position: [500, 500],
             backing: [0; 3],
         };
-        if w < h {
+        if self.rotate_portrait && w < h {
             image.sample(&FILL, [h, w], [y, w.saturating_sub(1).saturating_sub(x)])
         } else {
             image.sample(&FILL, [w, h], [x, y])
@@ -175,9 +407,14 @@ pub struct Theme {
     pub shape: Shape,
     pub spacing: Spacing,
     pub elevation: Elevation,
-    /// The skin variant each kind of control is drawn by; Original names
-    /// none, so every control keeps its standard painter.
-    pub skins: Skins,
+    /// Controls the theme draws by its own declarative recipe instead of the standard painter;
+    /// omitted when none, and passed over by a SeedDesk from before recipes.
+    #[serde(default, skip_serializing_if = "SkinRecipes::is_empty")]
+    pub skin_recipes: SkinRecipes,
+    /// Where the window buttons, a window's name and the bar's sections stand; Original's
+    /// arrangement when left out.
+    #[serde(default, skip_serializing_if = "layout::ShellLayout::is_original")]
+    pub layout: layout::ShellLayout,
     /// Every desktop event sound, including the native countdown alarm.
     pub sounds: sounds::Sounds,
     /// How the icon set and the pointer are drawn.
@@ -187,70 +424,10 @@ pub struct Theme {
     /// from JSON when empty so Original and pre-reactions files keep their format.
     #[serde(default, skip_serializing_if = "Reactions::is_empty")]
     pub reactions: Reactions,
-    /// What is laid over the whole composed screen: nothing (`null`), or
-    /// layers of SeedDesk's screen effects with their parameters
-    /// ([`super::effect`]). Original and Paper lay nothing.
-    pub effect: Option<Vec<super::effect::Layer>>,
     #[serde(default, skip_serializing_if = "particles::Particles::is_empty")]
     pub particles: particles::Particles,
     #[serde(default, skip_serializing_if = "daylight::Daylight::is_empty")]
     pub daylight: daylight::Daylight,
-    /// A fixed print in place of the desktop colour on the built-in background.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub desktop_print: Option<DesktopPrint>,
-    /// Passive measurement of the gaps between ordinary windows.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dimensions: Option<dimensions::Dimensions>,
-    /// A measured page of host poetry flowing around ordinary windows.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub flow_print: Option<flow_print::FlowPrint>,
-    /// Living background drawn beneath desktop icons and all windows while keeping the theme's own
-    /// background; omitted when none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub living_background: Option<super::living_background::Spec>,
-    /// A field displaced by the edges of visible windows, instead of
-    /// a print or a timed program.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub wave_field: Option<super::living_background::WaveField>,
-    /// A fixed cast flying between free formations.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub flock: Option<flock::Flock>,
-    /// A finite granular bed supported by window tops.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub granular: Option<granular::Granular>,
-    /// Pairs of fitted pieces in the space between windows.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub inlay: Option<inlay::Inlay>,
-    /// Dispersive glass and specular reflections from ordinary window edges.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub optics: Option<optics::Optics>,
-    /// A group of followers travelling through open desktop space.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub route: Option<route::Route>,
-    /// A jointed figure on a paper stage behind the desktop grid.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub puppet: Option<puppet::Puppet>,
-    /// A bounded ribbon braid made by crossing windows.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub braid: Option<braid::Braid>,
-    /// An exposure made by carrying an ordinary window over coated paper.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub photogram: Option<photogram::Photogram>,
-    /// Nested depth and elevation lines driven by ordinary window geometry.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub contours: Option<contours::Contours>,
-    /// Rooted shoots that compete for light between ordinary windows.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub growth: Option<growth::Growth>,
-    /// Signed window dipoles observed by filings and compass needles.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub magnetism: Option<magnetism::Magnetism>,
-    /// A bank of strings plucked by a dragged window corner.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub strings: Option<strings::Strings>,
-    /// A spatially registered print in spare title-bar space.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kinegram: Option<kinegram::Kinegram>,
     /// Short scenes played on lock, unlock, session end, and wake; omitted from JSON when empty for
     /// backwards compatibility.
     #[serde(default, skip_serializing_if = "Scenes::is_empty")]
@@ -267,6 +444,7 @@ pub struct Theme {
 #[serde(deny_unknown_fields)]
 pub struct Palette {
     pub shell: shell::ShellPalette,
+    #[serde(deserialize_with = "widgets::read_palette")]
     pub widgets: widgets::WidgetPalette,
     pub forms: forms::FormPalette,
     pub settings: settings::SettingsPalette,
@@ -302,6 +480,14 @@ impl Theme {
         self.validate_drawable()
     }
 
+    /// Validates a theme read from a published `theme.json`, where `bundle` is
+    /// intentionally omitted for older-build compatibility: checks sound-sample
+    /// cross-references whenever `bundle` is present (and always for Original).
+    pub(super) fn validate_published(&self) -> Result<(), String> {
+        self.validate_structure_with_samples(self.bundle.is_some() || self.name == ORIGINAL_NAME)?;
+        self.validate_drawable()
+    }
+
     /// The rules each theme meets beyond its structure: positive
     /// denominators, bounded text sizes and an opaque curtain. Catalogue
     /// admission checks exactly these per theme.
@@ -314,6 +500,10 @@ impl Theme {
     // Every check but the drawing rules. A catalogue runs it beside each
     // entry's identity checks.
     fn validate_structure(&self) -> Result<(), String> {
+        self.validate_structure_with_samples(true)
+    }
+
+    fn validate_structure_with_samples(&self, check_bundle_samples: bool) -> Result<(), String> {
         if self.schema != FILE_SCHEMA {
             return Err(format!(
                 "The theme {:?} was written for another SeedDesk version.",
@@ -357,11 +547,18 @@ impl Theme {
         self.reactions
             .validate()
             .map_err(|reason| format!("The theme {:?} cannot react: {reason}.", self.name))?;
-        if let Some(layers) = &self.effect {
-            super::effect::validate(layers).map_err(|reason| {
-                format!("The theme {:?} cannot be drawn: {reason}.", self.name)
-            })?;
+        if self.name == ORIGINAL_NAME && !self.skin_recipes.is_empty() {
+            return Err("Original draws every control by its standard skin.".into());
         }
+        self.skin_recipes
+            .validate()
+            .map_err(|reason| format!("The theme {:?} cannot be drawn: {reason}.", self.name))?;
+        if self.name == ORIGINAL_NAME && !self.layout.is_original() {
+            return Err("Original keeps the shell's own arrangement.".into());
+        }
+        self.layout
+            .validate()
+            .map_err(|reason| format!("The theme {:?} cannot be laid out: {reason}.", self.name))?;
         if self.name == ORIGINAL_NAME && !self.particles.is_empty() {
             return Err("Original sends no particles flying.".into());
         }
@@ -369,14 +566,6 @@ impl Theme {
             .validate()
             .map_err(|reason| format!("The theme {:?} cannot be drawn: {reason}.", self.name))?;
         self.validate_background()?;
-        if let Some(print) = &self.kinegram {
-            if self.name == ORIGINAL_NAME || self.bundle.is_some() {
-                return Err(
-                    "Choose a moving print outside Original and without a theme bundle.".into(),
-                );
-            }
-            print.validate()?;
-        }
         self.daylight.validate(self).map_err(|reason| {
             format!(
                 "The theme {:?} cannot turn with the day: {reason}.",
@@ -394,111 +583,68 @@ impl Theme {
                 bundle.validate_for_repository().map_err(bundled)?;
             }
         }
+        if check_bundle_samples {
+            self.validate_sound_samples()?;
+            for (transition, material) in self.motion.effect_materials() {
+                material
+                    .validate_in(self.bundle.as_ref())
+                    .map_err(|reason| {
+                        format!(
+                            "The theme {:?} cannot move: its {transition} transition {reason}.",
+                            self.name
+                        )
+                    })?;
+            }
+        }
         Ok(())
     }
 
-    fn validate_background(&self) -> Result<(), String> {
-        if self.desktop_print.is_some() && self.living_background.is_some() {
-            return Err("Choose either a desktop print or a living background.".into());
-        }
-        // A reactive background owns the desktop behind the icons. Check
-        // its alternatives together so a new kind excludes every other one.
-        let mut reactive = [
-            self.wave_field.is_some().then_some("wave field"),
-            self.flow_print.is_some().then_some("flowing page"),
-            self.route.is_some().then_some("route"),
-            self.dimensions.is_some().then_some("dimension drawing"),
-            self.puppet.is_some().then_some("puppet"),
-            self.flock.is_some().then_some("flock"),
-            self.granular.is_some().then_some("granular bed"),
-            self.inlay.is_some().then_some("fitted inlay"),
-            self.optics.is_some().then_some("prism"),
-            self.braid.is_some().then_some("ribbon loom"),
-            self.photogram.is_some().then_some("photogram"),
-            self.contours.is_some().then_some("contour chart"),
-            self.growth.is_some().then_some("growing tree"),
-            self.magnetism.is_some().then_some("magnetic field"),
-            self.strings.is_some().then_some("string bank"),
-        ]
-        .into_iter()
-        .flatten();
-        if let Some(kind) = reactive.next() {
-            if self.name == ORIGINAL_NAME {
-                return Err(format!("Original has no {kind}."));
-            }
-            if self.bundle.is_some()
-                && (self.puppet.is_some()
-                    || self.optics.is_some()
-                    || self.braid.is_some()
-                    || self.photogram.is_some()
-                    || self.contours.is_some()
-                    || self.growth.is_some()
-                    || self.magnetism.is_some()
-                    || self.strings.is_some()
-                    || self.flock.is_some()
-                    || self.granular.is_some()
-                    || self.inlay.is_some())
-            {
-                return Err(format!("Choose a {kind} without a theme bundle."));
-            }
-            if self.desktop_print.is_some()
-                || self.living_background.is_some()
-                || reactive.next().is_some()
-            {
+    fn validate_sound_samples(&self) -> Result<(), String> {
+        for (slot, asset_id) in self.sounds.referenced_sample_assets() {
+            let Some(bundle) = &self.bundle else {
                 return Err(format!(
-                    "Choose a {kind} on its own, without another desktop background."
+                    "The theme {:?} cannot sound {slot}: sound sample {asset_id:?} requires a theme bundle.",
+                    self.name
                 ));
+            };
+            match bundle.assets.iter().find(|asset| asset.id == asset_id) {
+                None => {
+                    return Err(format!(
+                        "The theme {:?} cannot sound {slot}: sound sample {asset_id:?} is not listed in bundle.assets.",
+                        self.name
+                    ));
+                }
+                Some(asset) if asset.kind != BundleAssetKind::Audio => {
+                    return Err(format!(
+                        "The theme {:?} cannot sound {slot}: asset {asset_id:?} is a {}, not a sound.",
+                        self.name,
+                        asset.kind.described()
+                    ));
+                }
+                Some(_) => {}
             }
         }
-        if let Some(field) = self.wave_field {
-            field.validate()?;
-        }
-        if let Some(page) = self.flow_print {
-            page.validate()?;
-        }
-        if let Some(route) = &self.route {
-            route.validate()?;
-        }
-        if let Some(spec) = self.dimensions {
-            spec.validate()?;
-        }
-        if let Some(puppet) = self.puppet {
-            puppet.validate()?;
-        }
-        if let Some(flock) = &self.flock {
-            flock.validate()?;
-        }
-        if let Some(bed) = self.granular {
-            bed.validate()?;
-        }
-        if let Some(spec) = self.inlay {
-            spec.validate()?;
-        }
-        if let Some(optics) = self.optics {
-            optics.validate()?;
-        }
-        if let Some(braid) = self.braid {
-            braid.validate()?;
-        }
-        if let Some(print) = self.photogram {
-            print.validate()?;
-        }
-        if let Some(chart) = &self.contours {
-            chart.validate()?;
-        }
-        if let Some(spec) = self.growth {
-            spec.validate()?;
-        }
-        if let Some(spec) = &self.magnetism {
-            spec.validate()?;
-        }
-        if let Some(strings) = &self.strings {
-            strings.validate()?;
-        }
-        if let Some(background) = &self.living_background {
-            super::living_background::validate(background).map_err(|reason| {
-                format!("The theme {:?} cannot be drawn: {reason}.", self.name)
-            })?;
+        Ok(())
+    }
+
+    fn has_background_image(&self) -> bool {
+        self.bundle
+            .as_ref()
+            .is_some_and(|bundle| bundle.background_image.is_some())
+    }
+
+    fn has_bundle_living_background(&self) -> bool {
+        self.bundle.as_ref().is_some_and(|bundle| {
+            bundle
+                .materials
+                .iter()
+                .any(|material| material.role == BundleMaterialRole::LivingBackground)
+        })
+    }
+
+    fn validate_background(&self) -> Result<(), String> {
+        if self.has_background_image() && self.has_bundle_living_background() {
+            return Err("Choose either a background image or a living background.".into());
         }
         Ok(())
     }
@@ -605,11 +751,21 @@ impl Theme {
     }
 
     /// Selects the active theme in order: matching generation Published (already accent-resolved)
-    /// -> this build's copy -> Original, resolving the chosen accent into the latter two.
+    /// -> this build's copy -> Original, resolving the chosen accent into the latter two. A
+    /// published repository theme takes up the bundle it was published without wherever the
+    /// catalogue was adopted, as on the desktop.
     #[must_use]
     pub fn chosen(preferences: &Preferences, published: Option<&Published>) -> Self {
         if let Some(published) = published.filter(|published| published.describes(preferences)) {
-            return published.theme.clone();
+            let mut theme = published.theme.clone();
+            if theme.bundle.is_none() && repository::split_reference(&theme.name).is_some() {
+                if let Some(entry) = repository::available().find(&theme.name) {
+                    theme.bundle.clone_from(&entry.theme.bundle);
+                    // The catalogue may have moved on since the theme was published.
+                    theme.motion = theme.motion.with_effects_of(theme.bundle.as_ref());
+                }
+            }
+            return theme;
         }
         (if repository::split_reference(preferences.theme.as_str()).is_some() {
             repository::available().resolve(preferences.theme.as_str())
@@ -618,6 +774,158 @@ impl Theme {
         })
         .unwrap_or_else(Self::original)
         .resolved(preferences.accent)
+    }
+
+    /// Derives the privileged renderer bundle permissions required by this theme's declared
+    /// bundle contents, independent of theme name.
+    #[must_use]
+    pub fn required_bundle_permissions(&self) -> RequiredBundlePermissions {
+        let Some(bundle) = &self.bundle else {
+            return RequiredBundlePermissions::default();
+        };
+        let read_pointer = bundle
+            .materials
+            .iter()
+            .any(|material| material.uses_pointer)
+            || bundle
+                .wasm
+                .as_ref()
+                .is_some_and(|module| module.uses_pointer)
+            || bundle
+                .accent
+                .as_ref()
+                .and_then(|accent| accent.plinth.as_ref())
+                .is_some_and(|plinth| plinth.pointer_light.is_some());
+        // Only `screen_post` and `window_effect` materials may set `reads_screen`.
+        let read_screen = bundle
+            .materials
+            .iter()
+            .any(|material| material.reads_screen);
+        let run_module = bundle.wasm.is_some();
+        let deform_windows = bundle
+            .wasm
+            .as_ref()
+            .is_some_and(|module| module.deforms_windows);
+        let draw_overlay = bundle
+            .materials
+            .iter()
+            .any(|material| material.role == BundleMaterialRole::ScreenPost)
+            || bundle.wasm.as_ref().is_some_and(|module| {
+                module
+                    .allowed_layers
+                    .iter()
+                    .any(|layer| *layer != WasmDecorationLayer::Background)
+            });
+        // Chrome slots are drawn at the chrome's own depth, clipped to where they show: they
+        // ask for the desktop's permission to link controls or react to windows, never for an
+        // overlay or the pointer.
+        let link_controls = bundle
+            .wasm
+            .as_ref()
+            .is_some_and(BundleWasmModule::links_controls);
+        let react_to_windows = bundle
+            .wasm
+            .as_ref()
+            .is_some_and(BundleWasmModule::decorates_title_bars);
+        RequiredBundlePermissions {
+            read_pointer,
+            read_screen,
+            run_module,
+            draw_overlay,
+            deform_windows,
+            link_controls,
+            react_to_windows,
+        }
+    }
+
+    /// Derives the desktop operations required by this theme's declared bundle,
+    /// independent of theme name.
+    #[must_use]
+    pub fn required_desktop_operations(&self) -> RequiredDesktopOperations {
+        self.required_desktop_operations_with_bundle(self.required_bundle_permissions())
+    }
+
+    fn required_desktop_operations_with_bundle(
+        &self,
+        bundle: RequiredBundlePermissions,
+    ) -> RequiredDesktopOperations {
+        RequiredDesktopOperations {
+            react_to_windows: bundle.react_to_windows,
+            deform_windows: bundle.deform_windows,
+            link_controls: bundle.link_controls,
+            read_pointer: bundle.read_pointer,
+        }
+    }
+
+    /// Derives both desktop operations and renderer bundle permissions required by this theme's
+    /// declared contents, independent of theme name.
+    #[must_use]
+    pub fn required_built_in_permissions(&self) -> RequiredBuiltInPermissions {
+        let bundle = self.required_bundle_permissions();
+        let desktop = self.required_desktop_operations_with_bundle(bundle);
+        RequiredBuiltInPermissions { desktop, bundle }
+    }
+}
+
+/// Desktop inputs a theme's own declared bundle requires.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RequiredDesktopOperations {
+    pub react_to_windows: bool,
+    pub deform_windows: bool,
+    pub link_controls: bool,
+    pub read_pointer: bool,
+}
+
+impl RequiredDesktopOperations {
+    #[must_use]
+    pub const fn is_empty(self) -> bool {
+        !(self.react_to_windows || self.deform_windows || self.link_controls || self.read_pointer)
+    }
+}
+
+/// Privileged renderer bundle permissions a theme's own declared bundle requires.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RequiredBundlePermissions {
+    pub read_pointer: bool,
+    pub read_screen: bool,
+    pub run_module: bool,
+    pub draw_overlay: bool,
+    /// The bundle's module bends windows, which the desktop grants as
+    /// [`RequiredDesktopOperations::deform_windows`]: the renderer needs no
+    /// permission of its own for it beyond running the module.
+    pub deform_windows: bool,
+    /// The bundle's module is told the bar's controls switching or decorates the panel bar's
+    /// spare strip, which the desktop grants as [`RequiredDesktopOperations::link_controls`].
+    pub link_controls: bool,
+    /// The bundle's module decorates ordinary windows' title-bar room, which the desktop
+    /// grants as [`RequiredDesktopOperations::react_to_windows`].
+    pub react_to_windows: bool,
+}
+
+impl RequiredBundlePermissions {
+    #[must_use]
+    pub const fn is_empty(self) -> bool {
+        !(self.read_pointer
+            || self.read_screen
+            || self.run_module
+            || self.draw_overlay
+            || self.deform_windows
+            || self.link_controls
+            || self.react_to_windows)
+    }
+}
+
+/// Combined desktop and bundle permissions derived purely from a parsed [`Theme`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RequiredBuiltInPermissions {
+    pub desktop: RequiredDesktopOperations,
+    pub bundle: RequiredBundlePermissions,
+}
+
+impl RequiredBuiltInPermissions {
+    #[must_use]
+    pub const fn is_empty(self) -> bool {
+        self.desktop.is_empty() && self.bundle.is_empty()
     }
 }
 
@@ -742,6 +1050,7 @@ thread_local! {
 /// super::adopt and repository::adopt_available, and subsequent lookups skip comparison.
 pub(super) fn recheck() {
     RESOLVED.with(|resolved| resolved.checked.set(false));
+    bundle_fonts::recheck();
 }
 
 /// Out-of-line (#[cold] #[inline(never)]) so moving large Theme values does not inflate every

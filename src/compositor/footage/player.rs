@@ -6,6 +6,7 @@
 //! glides carry the timestamps a person's would. Nothing here reads real
 //! time; a recording depends only on the script and the build.
 
+use super::audio::Soundtrack;
 use super::background::{BackgroundHalves, Half};
 use super::clock::{self, FootageClock};
 use super::encoder::{Encoder, VIDEO_FILE};
@@ -14,6 +15,7 @@ use super::keyboard::{self, Stroke};
 use super::machine::{self, Machine};
 use super::script::{self, Action, App, Button, Ease, KeyChord, Script, Target, BROWSER};
 use super::sidecar::{self, Sidecar};
+use super::theme_artwork;
 use crate::compositor::headless::actual_clients::{ClientProgram, OwnedClient};
 use crate::compositor::headless::launches::{HeadlessLaunch, StandIn};
 use crate::compositor::headless::software_rendering::SoftwareFrame;
@@ -209,8 +211,8 @@ pub(super) fn at_marks<T>(
     Ok(read)
 }
 
-/// [`record`] without the video: the sidecar and the marked pictures, for a
-/// test on a machine without the video encoder.
+/// [`record`] without the video: the sound, the sidecar and the marked pictures,
+/// for a test on a machine without the video encoder.
 pub(in crate::compositor) fn record_without_video(
     script: &Script,
     script_text: &str,
@@ -372,7 +374,8 @@ impl<'a> Player<'a> {
             &[(display.width, display.height, display.refresh_hz)],
         )])
         .host_keyboard(&script.keyboard.layout, &script.keyboard.variant, "")
-        // What the generation plays, by name and instant; nothing is heard.
+        // What the generation plays, for the sidecar and the sound file; no
+        // device sounds it.
         .record_sounds()
         // Programs show the home's path; a random directory name would
         // differ between recordings.
@@ -500,6 +503,15 @@ impl<'a> Player<'a> {
         let footage = FootageClock::offer(&session.runtime.wayland.display_handle, session.clock());
         let layout = session.layout();
         let output_rectangle = layout[0];
+        if script.theme_artwork {
+            let daemon = theme_artwork::start(&display, output_rectangle)?;
+            session
+                .runtime
+                .software_rendering
+                .as_mut()
+                .expect("enabled above")
+                .background_daemon = Some(daemon);
+        }
         let scale = f64::from(display.scale_percent) / 100.0;
         let refresh_mhz = u64::try_from(session.displays()[0].mode.refresh_mhz)?;
         // The hand rests a little right of and below the middle of the
@@ -541,6 +553,7 @@ impl<'a> Player<'a> {
             },
         );
         sidecar.pointer_hidden = script.pointer_hidden;
+        sidecar.theme_artwork = script.theme_artwork.then_some("full");
         // A repository app's background half runs on the machine's clock.
         sidecar.exact = script.exact() && halves.is_empty();
         sidecar.network = script.internet.then_some("internet");
@@ -597,6 +610,7 @@ impl<'a> Player<'a> {
         for _ in 0..lead_in_frames {
             let next = player.frame_time(1);
             player.advance_to(next)?;
+            player.session.prepare_background();
             player.session.render_output(OUTPUT);
             player.fence()?;
             player.origin = player.session.clock().elapsed();
@@ -633,7 +647,9 @@ impl<'a> Player<'a> {
     fn close(&mut self) -> Result<serde_json::Value> {
         self.wake_applications()?;
         self.sidecar.video.frames = self.frame;
-        self.sidecar.sounds = self.sounds()?;
+        let soundtrack = self.soundtrack()?;
+        self.sidecar.sounds = soundtrack.named();
+        self.sidecar.audio = Some(soundtrack.write(self.output, self.frame, self.refresh_mhz)?);
         let sidecar = serde_json::to_value(&self.sidecar)?;
         if let Some(encoder) = self.encoder.take() {
             encoder.finish()?;
@@ -654,16 +670,10 @@ impl<'a> Player<'a> {
         Ok(sidecar)
     }
 
-    fn sounds(&self) -> Result<Vec<sidecar::Sound>> {
-        #[derive(serde::Deserialize)]
-        struct Played {
-            event: String,
-            theme: String,
-            wall_nanos: u64,
-        }
+    fn soundtrack(&self) -> Result<Soundtrack> {
         let path = self.session.sounds_played();
-        let text = match std::fs::read_to_string(&path) {
-            Ok(text) => text,
+        let journal = match std::fs::read_to_string(&path) {
+            Ok(journal) => journal,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
             Err(error) => {
                 return Err(error).with_context(|| format!("read the sounds {}", path.display()))
@@ -673,28 +683,16 @@ impl<'a> Player<'a> {
             .origin_wall
             .duration_since(std::time::UNIX_EPOCH)
             .context("the session's time is after the epoch")?;
-        let mut sounds = Vec::new();
-        for line in text.lines() {
-            let played: Played =
-                serde_json::from_str(line).context("read a sound the generation played")?;
-            // What the desktop played while it came up is no part of this.
-            if let Some(time) = Duration::from_nanos(played.wall_nanos).checked_sub(origin) {
-                sounds.push(sidecar::Sound {
-                    event: played.event,
-                    theme: played.theme,
-                    time: time.as_secs_f64(),
-                });
-            }
-        }
-        Ok(sounds)
+        Soundtrack::read(&journal, origin)
     }
 
-    /// On failure, saves the current screen as `marks/failed.png` and closes the video and sidecar
-    /// (marked `incomplete`) up to the last kept frame.
+    /// On failure, saves the current screen as `marks/failed.png` and closes the video, sound and
+    /// sidecar (marked `incomplete`) up to the last kept frame.
     fn keep_failure(&mut self) -> Result<()> {
         if self.output.is_none() {
             return Ok(());
         }
+        self.session.prepare_background();
         let frame = self.session.render_output(OUTPUT);
         self.keep_picture(FAILED_PICTURE, &frame)?;
         self.sidecar.incomplete = true;
@@ -1026,6 +1024,7 @@ impl<'a> Player<'a> {
         self.pace();
         self.fence()?;
         self.settle_started_windows()?;
+        self.session.prepare_background();
         let layout = self.layout()?;
         let frame = self.session.render_output(OUTPUT);
         // What the presented frame lets the applications draw next reaches
@@ -2745,39 +2744,9 @@ fn footage_build(
     // The Mutator's test executable, which `build-rust-mutator` builds and
     // records, in its footage role; it reaches no host, guardian or provider
     // and runs on the recorder's clock.
-    #[derive(serde::Deserialize)]
-    struct Record {
-        executables: Vec<Executable>,
-        library_paths: Vec<std::path::PathBuf>,
-        target_directory: std::path::PathBuf,
-    }
-    #[derive(serde::Deserialize)]
-    struct Executable {
-        executable: std::path::PathBuf,
-        kind: String,
-        name: String,
-    }
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-jobs/rust/mutator.json");
-    let record: Record = serde_json::from_slice(&std::fs::read(&path).with_context(|| {
-        format!(
-            "read {} (build the Mutator's tests with `make job ID=build-rust-mutator`)",
-            path.display()
-        )
-    })?)
-    .with_context(|| format!("read {}", path.display()))?;
-    let executable = record
-        .executables
-        .into_iter()
-        .find(|executable| executable.kind == "bin" && executable.name == "seeddesk-mutator")
-        .context("build-rust-mutator recorded no test executable of the Mutator's binary")?;
-    let libraries = record
-        .library_paths
-        .iter()
-        .chain([&record.target_directory.join("release/deps")])
-        .map(|path| path.as_os_str().to_owned())
-        .collect::<Vec<_>>()
-        .join(std::ffi::OsStr::new(":"));
-    Ok(ClientProgram::executable(executable.executable)
+    let (executable, libraries) = recorded_executable(MUTATOR, "bin", "seeddesk-mutator")
+        .context("build the Mutator's tests with `make job ID=build-rust-mutator`")?;
+    Ok(ClientProgram::executable(executable)
         .arg("--exact")
         .arg(MUTATOR_ROLE)
         .arg("--include-ignored")
@@ -2820,6 +2789,47 @@ fn footage_build(
         // session's time, so their ids are the same in every recording.
         .env("GIT_AUTHOR_DATE", git_date(script))
         .env("GIT_COMMITTER_DATE", git_date(script)))
+}
+
+/// The test executable of target `name` that `record`'s build job compiled,
+/// and the libraries it loads, as a child finds them.
+pub(super) fn recorded_executable(
+    record: &str,
+    kind: &str,
+    name: &str,
+) -> Result<(std::path::PathBuf, std::ffi::OsString)> {
+    #[derive(serde::Deserialize)]
+    struct Record {
+        executables: Vec<Executable>,
+        library_paths: Vec<std::path::PathBuf>,
+        target_directory: std::path::PathBuf,
+    }
+    #[derive(serde::Deserialize)]
+    struct Executable {
+        executable: std::path::PathBuf,
+        kind: String,
+        name: String,
+    }
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target/test-jobs/rust")
+        .join(format!("{record}.json"));
+    let record: Record = serde_json::from_slice(
+        &std::fs::read(&path).with_context(|| format!("read {}", path.display()))?,
+    )
+    .with_context(|| format!("read {}", path.display()))?;
+    let executable = record
+        .executables
+        .into_iter()
+        .find(|executable| executable.kind == kind && executable.name == name)
+        .with_context(|| format!("{} records no test executable of {name}", path.display()))?;
+    let libraries = record
+        .library_paths
+        .iter()
+        .chain([&record.target_directory.join("release/deps")])
+        .map(|path| path.as_os_str().to_owned())
+        .collect::<Vec<_>>()
+        .join(std::ffi::OsStr::new(":"));
+    Ok((executable.executable, libraries))
 }
 
 /// Where SeedTerm's sealed shell is described for it, in the session's
@@ -2941,6 +2951,6 @@ pub(in crate::compositor) fn changed_footage_executable(
         .join(app)
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(super) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }

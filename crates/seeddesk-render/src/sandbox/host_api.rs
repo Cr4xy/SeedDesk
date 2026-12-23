@@ -1,22 +1,65 @@
 //! Zero-I/O `"seeddesk_theme_v1"` WebAssembly host interface for Theme Bundles 2.0.
 //!
 //! Theme modules may read bounded frame inputs and emit visual-only scene
-//! decorations (`Group`, `SdfBox`, `Image`, `MaterialPass`, `Mesh3D`).
-//! Deliberately no host imports exist for `GlyphRun`, `ShownLine`,
+//! decorations (`Group`, `SdfBox`, `Image`, `MaterialPass`, `Mesh3D`), plus
+//! strictly `DecorationLayer::Background`-only decorative `GlyphRun` lines
+//! and bounded `VectorPath`s during `world_render_output`, and a world module
+//! may write bounded float data textures. Deliberately no host imports exist for
+//! non-background `GlyphRun`, `ShownLine`, `ShownTextMeta`,
 //! `ControlAnchorNode`, `ExternalSurface`, `BackdropBlur`, filesystem,
 //! network, clocks, or OS syscalls.
 
+use std::sync::Arc;
+
 use anyhow::Context;
 use seeddesk_scene::{
-    BoxFill, ColorRgba, CornerSpec, ImageSampling, LightSource, MaterialInput, MaterialRef, NodeId,
-    NodeKind, RectF, ResourceId, SceneNode, ShaderId, TileCacheHint, Transform3D, Vertex3D,
+    BoxFill, ColorRgba, CornerSpec, ImageSampling, MaterialInput, MaterialRef, NodeId, NodeKind,
+    RectF, ResourceId, SceneNode, ShaderId, TileCacheHint, Transform3D, Vertex3D,
 };
+use wasmi::{AsContext, AsContextMut};
 
 use crate::sandbox::anti_spoof::SandboxPlanePolicy;
+use crate::sandbox::chrome_slots::{ChromeSlot, CHROME_SLOT_INFO_BYTES};
+use crate::sandbox::data_textures::{
+    check_data_texture_request, decode_data_texture, PendingDataTextures,
+};
+use crate::sandbox::events::WorldEvent;
+use crate::sandbox::mesh3d_buffers::{
+    decode_mesh3d, Mesh3dBytes, Mesh3dCounts, SANDBOX_MESH3D_DESCRIPTOR_BYTES,
+    SANDBOX_MESH3D_INDEX_BYTES, SANDBOX_MESH3D_LIGHT_BYTES, SANDBOX_MESH3D_VERTEX_BYTES,
+};
+use crate::sandbox::synth::{StepVoices, SynthAnswer, SynthRequest};
+use crate::sandbox::text_decor::{
+    build_background_glyph_run_node, clamp_font_px, measure_background_text, shape_background_text,
+    unpack_rgba_u32, validate_decorative_text, MAX_SANDBOX_BG_TEXT_CHARS_PER_FRAME,
+    MAX_SANDBOX_BG_TEXT_NODES_PER_FRAME, MAX_SANDBOX_TEXT_LINE_BYTES, MAX_TEXT_MEASURE_BYTES,
+};
+use crate::sandbox::vector_paths::{
+    check_vector_budget, decode_vector_path, VectorPathStyle, HOST_FUEL_VECTOR_COMMAND,
+    SANDBOX_VECTOR_COMMAND_BYTES,
+};
+use crate::sandbox::world_vm::WorldWakeState;
+use crate::vector::{MAX_VECTOR_SCALE, MIN_VECTOR_SCALE};
 use crate::wgsl::ShaderCostReport;
 
 /// The only WebAssembly import module namespace exposed to theme modules.
 pub const HOST_MODULE_NAME: &str = "seeddesk_theme_v1";
+
+/// Frozen public version of the `"seeddesk_theme_v1"` WebAssembly ABI.
+pub const THEME_WASM_ABI_VERSION: u32 = 1;
+
+const _: () = {
+    const EXPECTED_MODULE: &[u8] = b"seeddesk_theme_v1";
+    let actual = HOST_MODULE_NAME.as_bytes();
+    assert!(THEME_WASM_ABI_VERSION == 1);
+    assert!(seeddesk_appearance::appearance::theme::bundle::BUNDLE_SCHEMA == 2);
+    assert!(actual.len() == EXPECTED_MODULE.len());
+    let mut index = 0;
+    while index < EXPECTED_MODULE.len() {
+        assert!(actual[index] == EXPECTED_MODULE[index]);
+        index += 1;
+    }
+};
 
 pub const DEFAULT_FRAME_FUEL: u64 =
     seeddesk_appearance::appearance::theme::bundle::DEFAULT_WASM_FUEL_PER_FRAME;
@@ -38,6 +81,66 @@ pub const SANDBOX_FRAME_FILL_OUTPUTS: u64 = 6;
 /// Dedicated high [`NodeId`] range reserved exclusively for sandbox decorations,
 /// strictly disjoint from host and application client node IDs.
 pub const SANDBOX_NODE_ID_BASE: u64 = 0x7000_0000_0000_0000;
+
+/// Maximum anonymized open windows exposed to a world module at once.
+pub const MAX_SANDBOX_WINDOWS: usize = 64;
+
+/// Maximum UTF-8 bytes copied per single `host_read_text_asset` call.
+pub const MAX_TEXT_ASSET_READ_BYTES: usize = 4096;
+
+/// Base WASM fuel charged per host call that reads linear memory or performs
+/// text validation/shaping, preventing host-side work from escaping frame fuel.
+const HOST_FUEL_CALL_BASE: u64 = 16;
+const HOST_FUEL_WINDOW_RECT: u64 = 4;
+
+/// Wire size in bytes of one [`AnonymizedWindowRect`] written by `host_window_rect`:
+/// `[0..8] id: u64`, `[8..24] rect: [f32; 4]`, `[24..28] focused: u32 (0 | 1)`.
+pub const SANDBOX_WINDOW_RECT_BYTES: usize = 28;
+
+/// Error code returned when policy, lock state, or layer rules forbid a host call.
+pub const HOST_ERR_FORBIDDEN: i32 = -1;
+/// Error code returned when a world host call runs outside its permitted export phase.
+pub const HOST_ERR_WRONG_PHASE: i32 = -2;
+/// Error code returned when an index or byte offset is out of range.
+pub const HOST_ERR_OUT_OF_RANGE: i32 = -3;
+/// Error code returned when linear memory is missing or a pointer/length is out of bounds.
+pub const HOST_ERR_BAD_MEMORY: i32 = -4;
+/// Error code returned when a float, UTF-8 slice, or character is invalid or disallowed.
+pub const HOST_ERR_INVALID_INPUT: i32 = -5;
+/// Error code returned when a per-frame node or character budget is exceeded.
+pub const HOST_ERR_BUDGET_EXCEEDED: i32 = -6;
+
+/// One open window's anonymized geometry snapshot exposed to a world module
+/// when `WorldPolicy::allow_window_geometry` permits it. Deliberately carries
+/// no title, application ID, PID, or pixel content.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AnonymizedWindowRect {
+    pub id: u64,
+    /// `[x, y, width, height]` in session logical coordinates.
+    pub rect: [f32; 4],
+    pub focused: bool,
+}
+
+impl AnonymizedWindowRect {
+    /// Returns `true` when all coordinates are finite and width/height are non-negative.
+    #[must_use]
+    pub fn is_valid(&self) -> bool {
+        all_finite(&self.rect) && self.rect[2] >= 0.0 && self.rect[3] >= 0.0
+    }
+
+    /// Encodes this record in little-endian wire layout for `host_window_rect`.
+    #[must_use]
+    pub fn to_wire_bytes(self) -> [u8; SANDBOX_WINDOW_RECT_BYTES] {
+        let mut out = [0u8; SANDBOX_WINDOW_RECT_BYTES];
+        out[0..8].copy_from_slice(&self.id.to_le_bytes());
+        out[8..12].copy_from_slice(&self.rect[0].to_le_bytes());
+        out[12..16].copy_from_slice(&self.rect[1].to_le_bytes());
+        out[16..20].copy_from_slice(&self.rect[2].to_le_bytes());
+        out[20..24].copy_from_slice(&self.rect[3].to_le_bytes());
+        out[24..28].copy_from_slice(&u32::from(self.focused).to_le_bytes());
+        out
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DecorationLayer {
@@ -94,12 +197,31 @@ impl Default for SandboxFrameInput {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SandboxMaterial {
     pub shader_id: ShaderId,
+    /// Where the bundle's manifest declares the material among its materials, which is where
+    /// `host_material_id` finds it, whatever was withheld before it.
+    pub declared_index: usize,
     /// The one simulation this material may step; a pass naming any other
     /// is refused.
     pub ping_pong_id: Option<u64>,
+    /// The simulation of the same bundle a pass of this material that steps none reads as
+    /// `input0`, without writing it.
+    pub read_ping_pong_id: Option<u64>,
+    /// The bundle's sixteen uniforms for this material. A pass starts from them, and the module
+    /// gives only the first four (`mp.params[0]`) each frame.
+    pub default_uniforms: [f32; 16],
+    /// Whether the bundle draws this material as the desktop's background
+    /// ([`seeddesk_appearance::appearance::theme::BundleMaterialRole::LivingBackground`]).
+    pub living_background: bool,
+    /// Whether the bundle keeps the material under Reduce motion, drawn still.
+    pub kept_under_reduce_motion: bool,
+    /// The share of the display its simulation's targets cover each way; 1 for a material
+    /// stepping none.
+    pub ping_pong_scale: f32,
+    /// How its simulation holds its state: only `Rgba8` state is also shown on the screen.
+    pub ping_pong_format: crate::pass3d::PingPongFormat,
     /// What the bundle declares the material costs per pixel. The bundle's
     /// author writes it, so it only ever raises [`Self::fill_weight`].
     pub quality_cost: u16,
@@ -115,13 +237,42 @@ impl SandboxMaterial {
     }
 }
 
+/// What the sanitizer needs to know of a decoration that is a material pass, beyond the node
+/// itself. Every other decoration carries the default.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MaterialPassTraits {
+    /// Its material is kept under Reduce motion, so the pass is drawn still rather than dropped.
+    pub kept_under_reduce_motion: bool,
+    /// It draws the bundle's background material without stepping a simulation, as the desktop
+    /// draws it for a theme without a module.
+    pub background: bool,
+    /// The share of the pixels its bounds cover that the pass runs on: for a pass stepping a
+    /// simulation, the share its smaller targets hold (`ping_pong_scale` squared); else 1.
+    pub pixel_share: f32,
+    /// Whether what it draws is also shown over its whole bounds, which costs at least a plain
+    /// fill there however few pixels it runs on. Only a step of a simulation held in floats is
+    /// never shown.
+    pub shown: bool,
+}
+
+impl Default for MaterialPassTraits {
+    fn default() -> Self {
+        Self {
+            kept_under_reduce_motion: false,
+            background: false,
+            pixel_share: 1.0,
+            shown: true,
+        }
+    }
+}
+
 /// Static [`ShaderCostReport::cost_score`] points per plain fill; equals the max score
 /// of a [`crate::wgsl::ShaderQualityClass::Low`] shader (solid fill or simple gradient).
 pub const COST_SCORE_PER_FILL: u32 = 128;
 
 /// Measured per-pixel fill weight (`cost_score` / [`COST_SCORE_PER_FILL`] rounded up, min 1).
 /// `ShaderPolicy::theme_material` caps `cost_score` at 2,864 (2,048 ALU, 32 texture samples,
-/// depth-3 loops) = 23 fills.
+/// depth-3 loops) = 23 fills, and `ShaderPolicy::window_effect_material` at 9,008 = 71.
 pub fn measured_quality_cost(cost: &ShaderCostReport) -> u16 {
     let fills = cost.cost_score.div_ceil(COST_SCORE_PER_FILL).max(1);
     u16::try_from(fills).unwrap_or(u16::MAX)
@@ -132,6 +283,41 @@ pub struct EmittedDecoration {
     pub layer: DecorationLayer,
     pub parent_id: Option<NodeId>,
     pub node: SceneNode,
+    /// What the sanitizer weighs a material pass by; the default for every other decoration.
+    pub material: MaterialPassTraits,
+    /// The host's chrome slot this decoration is drawn in
+    /// ([`crate::sandbox::ChromeSlot`]): a group `host_emit_chrome_slot_group`
+    /// made and everything put in it. Such a decoration is drawn at the
+    /// chrome's own depth, clipped to where the slot shows.
+    pub chrome_slot: Option<u64>,
+}
+
+/// One `world_step` call: the events it reads and what it asked for.
+#[derive(Debug, Default)]
+pub(crate) struct WorldStepCall {
+    pub(crate) events: Vec<WorldEvent>,
+    pub(crate) voices: StepVoices,
+    /// Idle unless the step asks to be woken.
+    pub(crate) next_wake: WorldWakeState,
+}
+
+/// Which world export runs now, and so which of the world's host calls
+/// answer. Outside a world module neither ever does.
+#[derive(Debug, Default)]
+enum WorldCall {
+    #[default]
+    None,
+    Step(WorldStepCall),
+    /// Drawing the output whose top left corner lies here in the session.
+    Render {
+        origin: [f32; 2],
+    },
+    /// Bending one window with `eval_window_lattice`: no events, no sound,
+    /// no windows, nothing drawn and nothing written.
+    Lattice {
+        /// Where the window's transition leads, from its middle.
+        target: Option<[f32; 2]>,
+    },
 }
 
 pub(crate) struct SandboxHostState {
@@ -143,6 +329,21 @@ pub(crate) struct SandboxHostState {
     emitted: Vec<EmittedDecoration>,
     next_node_seq: u64,
     in_frame: bool,
+    world: WorldCall,
+    window_rects: Arc<[AnonymizedWindowRect]>,
+    window_geometry_allowed: bool,
+    /// The output's chrome slots, while its picture is drawn.
+    chrome_slots: Vec<ChromeSlot>,
+    text_assets: Arc<[Arc<str>]>,
+    bg_text_nodes_emitted: usize,
+    bg_text_chars_emitted: usize,
+    vector_paths_emitted: usize,
+    vector_commands_emitted: usize,
+    /// Vertices and indices of the frame's `emit_mesh3d_buffers` meshes.
+    mesh_vertices_emitted: usize,
+    mesh_indices_emitted: usize,
+    /// What `write_data_texture` wrote during the running world call.
+    data_textures: PendingDataTextures,
 }
 
 impl SandboxHostState {
@@ -161,6 +362,18 @@ impl SandboxHostState {
             emitted: Vec::new(),
             next_node_seq: 0,
             in_frame: false,
+            world: WorldCall::None,
+            window_rects: Arc::from([]),
+            window_geometry_allowed: false,
+            chrome_slots: Vec::new(),
+            text_assets: Arc::from([]),
+            bg_text_nodes_emitted: 0,
+            bg_text_chars_emitted: 0,
+            vector_paths_emitted: 0,
+            vector_commands_emitted: 0,
+            mesh_vertices_emitted: 0,
+            mesh_indices_emitted: 0,
+            data_textures: PendingDataTextures::default(),
         }
     }
 
@@ -172,12 +385,162 @@ impl SandboxHostState {
         self.input = input;
         self.emitted.clear();
         self.next_node_seq = 0;
+        self.bg_text_nodes_emitted = 0;
+        self.bg_text_chars_emitted = 0;
+        self.vector_paths_emitted = 0;
+        self.vector_commands_emitted = 0;
+        self.mesh_vertices_emitted = 0;
+        self.mesh_indices_emitted = 0;
         self.in_frame = true;
     }
 
     pub(crate) fn finish_frame(&mut self) -> Vec<EmittedDecoration> {
         self.in_frame = false;
         std::mem::take(&mut self.emitted)
+    }
+
+    /// Starts a `world_step`. No frame begins, so every emitter refuses.
+    pub(crate) fn begin_world_step(
+        &mut self,
+        input: SandboxFrameInput,
+        call: WorldStepCall,
+        window_rects: Arc<[AnonymizedWindowRect]>,
+        window_geometry_allowed: bool,
+        text_assets: Arc<[Arc<str>]>,
+    ) {
+        let allowed =
+            window_geometry_allowed && input.plane_policy != SandboxPlanePolicy::ExclusiveLock;
+        self.input = input;
+        self.window_geometry_allowed = allowed;
+        self.window_rects = if allowed { window_rects } else { Arc::from([]) };
+        self.text_assets = text_assets;
+        self.data_textures = PendingDataTextures::default();
+        self.world = WorldCall::Step(call);
+    }
+
+    pub(crate) fn finish_world_step(&mut self) -> WorldStepCall {
+        self.window_geometry_allowed = false;
+        self.window_rects = Arc::from([]);
+        match std::mem::take(&mut self.world) {
+            WorldCall::Step(call) => call,
+            WorldCall::None | WorldCall::Render { .. } | WorldCall::Lattice { .. } => {
+                WorldStepCall::default()
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn begin_world_render(
+        &mut self,
+        input: SandboxFrameInput,
+        origin: [f32; 2],
+        window_rects: Arc<[AnonymizedWindowRect]>,
+        window_geometry_allowed: bool,
+        text_assets: Arc<[Arc<str>]>,
+        chrome_slots: Vec<ChromeSlot>,
+    ) {
+        let allowed =
+            window_geometry_allowed && input.plane_policy != SandboxPlanePolicy::ExclusiveLock;
+        self.chrome_slots = if input.plane_policy == SandboxPlanePolicy::ExclusiveLock {
+            Vec::new()
+        } else {
+            chrome_slots
+        };
+        self.window_geometry_allowed = allowed;
+        self.window_rects = if allowed { window_rects } else { Arc::from([]) };
+        self.text_assets = text_assets;
+        self.data_textures = PendingDataTextures::default();
+        self.world = WorldCall::Render { origin };
+        self.begin_frame(input);
+    }
+
+    pub(crate) fn finish_world_render(&mut self) -> Vec<EmittedDecoration> {
+        self.world = WorldCall::None;
+        self.chrome_slots.clear();
+        self.window_geometry_allowed = false;
+        self.window_rects = Arc::from([]);
+        self.finish_frame()
+    }
+
+    /// Starts an `eval_window_lattice` call. No frame begins and no window
+    /// is exposed, so every emitter and writer refuses.
+    pub(crate) fn begin_window_lattice(
+        &mut self,
+        input: SandboxFrameInput,
+        text_assets: Arc<[Arc<str>]>,
+        target: Option<[f32; 2]>,
+    ) {
+        self.input = input;
+        self.window_geometry_allowed = false;
+        self.window_rects = Arc::from([]);
+        self.text_assets = text_assets;
+        self.data_textures = PendingDataTextures::default();
+        self.in_frame = false;
+        self.world = WorldCall::Lattice { target };
+    }
+
+    pub(crate) fn finish_window_lattice(&mut self) {
+        self.world = WorldCall::None;
+        self.data_textures = PendingDataTextures::default();
+    }
+
+    /// The data textures the world call just finished wrote.
+    pub(crate) fn take_data_textures(&mut self) -> PendingDataTextures {
+        std::mem::take(&mut self.data_textures)
+    }
+
+    fn may_write_data_texture(&self) -> bool {
+        match self.world {
+            WorldCall::Step(_) => true,
+            WorldCall::Render { .. } => self.in_frame,
+            WorldCall::None | WorldCall::Lattice { .. } => false,
+        }
+    }
+
+    fn is_world_rendering(&self) -> bool {
+        self.in_frame && matches!(self.world, WorldCall::Render { .. })
+    }
+
+    fn is_window_geometry_exposed(&self) -> bool {
+        self.window_geometry_allowed
+            && self.input.plane_policy != SandboxPlanePolicy::ExclusiveLock
+            && !matches!(self.world, WorldCall::None | WorldCall::Lattice { .. })
+    }
+
+    fn exposed_window_rects(&self) -> &[AnonymizedWindowRect] {
+        if self.is_window_geometry_exposed() {
+            &self.window_rects
+        } else {
+            &[]
+        }
+    }
+
+    fn world_events(&self) -> &[WorldEvent] {
+        match &self.world {
+            WorldCall::Step(call) => &call.events,
+            WorldCall::None | WorldCall::Render { .. } | WorldCall::Lattice { .. } => &[],
+        }
+    }
+
+    fn world_event(&self, index: i32) -> Option<&WorldEvent> {
+        self.world_events().get(usize::try_from(index).ok()?)
+    }
+
+    fn viewport_origin(&self) -> [f32; 2] {
+        match self.world {
+            WorldCall::Render { origin } => origin,
+            WorldCall::None | WorldCall::Step(_) | WorldCall::Lattice { .. } => [0.0; 2],
+        }
+    }
+
+    fn play_synth(&mut self, request: &SynthRequest) -> SynthAnswer {
+        let time_ms = self.input.time_ms;
+        match &mut self.world {
+            WorldCall::Step(call) => call.voices.play(request, time_ms),
+            WorldCall::None | WorldCall::Render { .. } | WorldCall::Lattice { .. } => {
+                SynthAnswer::NotStepping
+            }
+        }
     }
 
     fn parse_allowed_layer(&self, raw: i32) -> Option<DecorationLayer> {
@@ -187,6 +550,73 @@ impl SandboxHostState {
         } else {
             None
         }
+    }
+
+    /// The layer `raw` names for a node under `parent_id`: one the bundle
+    /// allows, or the chrome layer inside a chrome slot's group, which the
+    /// slot itself allows.
+    fn parse_layer(&self, raw: i32, parent_id: i64) -> Option<DecorationLayer> {
+        self.parse_allowed_layer(raw).or_else(|| {
+            let layer = DecorationLayer::from_i32(raw)?;
+            (layer == DecorationLayer::WindowChromeDecoration
+                && self.slot_of_parent(parent_id).is_some())
+            .then_some(layer)
+        })
+    }
+
+    /// The chrome slot of the emitted group `parent_id`, if it is in one.
+    fn slot_of_parent(&self, parent_id: i64) -> Option<u64> {
+        let target = NodeId(u64::try_from(parent_id).ok()?);
+        self.emitted
+            .iter()
+            .find(|dec| dec.node.id == target)
+            .and_then(|dec| dec.chrome_slot)
+    }
+
+    /// The output's chrome slots while its picture is drawn, else none.
+    fn exposed_chrome_slots(&self) -> &[ChromeSlot] {
+        if self.is_world_rendering() {
+            &self.chrome_slots
+        } else {
+            &[]
+        }
+    }
+
+    /// Opens a group in the chrome slot `slot_id`, at the slot's own place.
+    fn emit_chrome_slot_group(&mut self, slot_id: i64, opacity: f32) -> i64 {
+        if !self.is_world_rendering() {
+            return i64::from(HOST_ERR_WRONG_PHASE);
+        }
+        if !opacity.is_finite() {
+            return i64::from(HOST_ERR_INVALID_INPUT);
+        }
+        let Ok(slot_id) = u64::try_from(slot_id) else {
+            return i64::from(HOST_ERR_FORBIDDEN);
+        };
+        if !self.chrome_slots.iter().any(|slot| slot.slot_id == slot_id) {
+            return i64::from(HOST_ERR_FORBIDDEN);
+        }
+        let Some(id) = self.alloc_id() else {
+            return i64::from(HOST_ERR_BUDGET_EXCEEDED);
+        };
+        let node = SceneNode::new(
+            id,
+            NodeKind::Group {
+                transform: Transform3D::IDENTITY,
+                clip: None,
+                opacity: opacity.clamp(0.0, 1.0),
+                tile_cache: TileCacheHint::Dynamic,
+                children: Vec::new(),
+            },
+        );
+        self.emitted.push(EmittedDecoration {
+            layer: DecorationLayer::WindowChromeDecoration,
+            parent_id: None,
+            node,
+            material: MaterialPassTraits::default(),
+            chrome_slot: Some(slot_id),
+        });
+        id.0 as i64
     }
 
     fn resolve_parent(&self, parent_id: i64, layer: DecorationLayer) -> Option<Option<NodeId>> {
@@ -226,20 +656,72 @@ impl SandboxHostState {
         parent_id: Option<NodeId>,
         node: SceneNode,
     ) -> i64 {
+        self.push_traited_decoration(layer, parent_id, node, MaterialPassTraits::default())
+    }
+
+    fn push_traited_decoration(
+        &mut self,
+        layer: DecorationLayer,
+        parent_id: Option<NodeId>,
+        node: SceneNode,
+        material: MaterialPassTraits,
+    ) -> i64 {
         let id = node.id;
+        let mut chrome_slot = None;
         if let Some(pid) = parent_id {
             if let Some(parent) = self.emitted.iter_mut().find(|dec| dec.node.id == pid) {
                 if let NodeKind::Group { children, .. } = &mut parent.node.kind {
                     children.push(id);
                 }
+                chrome_slot = parent.chrome_slot;
             }
         }
         self.emitted.push(EmittedDecoration {
             layer,
             parent_id,
             node,
+            material,
+            chrome_slot,
         });
         id.0 as i64
+    }
+
+    /// How much the renderer will enlarge what is drawn now. It draws a world
+    /// in logical pixels, and what `tick` drew as it stands.
+    fn picture_scale(&self) -> f32 {
+        let scale = self.input.scale_factor;
+        if self.is_world_rendering() && scale.is_finite() && scale > 0.0 {
+            scale.clamp(MIN_VECTOR_SCALE, MAX_VECTOR_SCALE)
+        } else {
+            1.0
+        }
+    }
+
+    /// Adds every node of one mesh, or none when they do not all fit, and
+    /// answers the first; 0 when there is nothing to see.
+    fn push_mesh3d(
+        &mut self,
+        layer: DecorationLayer,
+        parent: Option<NodeId>,
+        counts: Mesh3dCounts,
+        draws: Vec<NodeKind>,
+    ) -> i64 {
+        if self.emitted.len() + draws.len() > MAX_SANDBOX_NODES {
+            return i64::from(HOST_ERR_BUDGET_EXCEEDED);
+        }
+        self.mesh_vertices_emitted += counts.vertices;
+        self.mesh_indices_emitted += counts.indices;
+        let mut first = 0;
+        for kind in draws {
+            let Some(id) = self.alloc_id() else {
+                return i64::from(HOST_ERR_BUDGET_EXCEEDED);
+            };
+            let node = self.push_decoration(layer, parent, SceneNode::new(id, kind));
+            if first == 0 {
+                first = node;
+            }
+        }
+        first
     }
 
     fn emit_group(&mut self, tx: f32, ty: f32, tz: f32, opacity: f32, layer_raw: i32) -> i64 {
@@ -283,7 +765,7 @@ impl SandboxHostState {
         if !all_finite(&[x, y, w, h, radius, r, g, b, a]) || w < 0.0 || h < 0.0 || radius < 0.0 {
             return 0;
         }
-        let Some(layer) = self.parse_allowed_layer(layer_raw) else {
+        let Some(layer) = self.parse_layer(layer_raw, parent_id) else {
             return 0;
         };
         let Some(parent) = self.resolve_parent(parent_id, layer) else {
@@ -334,7 +816,7 @@ impl SandboxHostState {
         if !self.allowed_resource_ids.contains(&res_id) {
             return 0;
         }
-        let Some(layer) = self.parse_allowed_layer(layer_raw) else {
+        let Some(layer) = self.parse_layer(layer_raw, parent_id) else {
             return 0;
         };
         let Some(parent) = self.resolve_parent(parent_id, layer) else {
@@ -355,6 +837,30 @@ impl SandboxHostState {
             },
         );
         self.push_decoration(layer, parent, node)
+    }
+
+    /// What `host_asset_id` answers: the resource id of the asset the bundle declares at `index`
+    /// in its own order, or 0 where there is none.
+    fn asset_id(&self, index: i32) -> i64 {
+        usize::try_from(index)
+            .ok()
+            .and_then(|index| self.allowed_resource_ids.get(index))
+            .and_then(|id| i64::try_from(id.0).ok())
+            .unwrap_or(0)
+    }
+
+    /// What `host_material_id` answers: the shader id of the material the bundle declares at
+    /// `index` in its own order, or 0 where there is none or it was withheld.
+    fn material_id(&self, index: i32) -> i64 {
+        usize::try_from(index)
+            .ok()
+            .and_then(|index| {
+                self.allowed_materials
+                    .iter()
+                    .find(|material| material.declared_index == index)
+            })
+            .and_then(|material| i64::try_from(material.shader_id.0).ok())
+            .unwrap_or(0)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -392,7 +898,7 @@ impl SandboxHostState {
             id if id > 0 && material.ping_pong_id == Some(id as u64) => Some(id as u64),
             _ => return 0,
         };
-        let Some(layer) = self.parse_allowed_layer(layer_raw) else {
+        let Some(layer) = self.parse_layer(layer_raw, parent_id) else {
             return 0;
         };
         let Some(parent) = self.resolve_parent(parent_id, layer) else {
@@ -401,8 +907,12 @@ impl SandboxHostState {
         let Some(id) = self.alloc_id() else {
             return 0;
         };
-        let inputs = ping_pong.map_or_else(Vec::new, |pid| vec![MaterialInput::PingPong(pid)]);
-        let mut uniforms = [0.0f32; 16];
+        // A pass stepping a simulation reads its own state; one stepping none reads the
+        // simulation its material declares, if any, and writes nothing of it.
+        let inputs = ping_pong
+            .or(material.read_ping_pong_id)
+            .map_or_else(Vec::new, |pid| vec![MaterialInput::PingPong(pid)]);
+        let mut uniforms = material.default_uniforms;
         uniforms[0] = u0;
         uniforms[1] = u1;
         uniforms[2] = u2;
@@ -418,7 +928,21 @@ impl SandboxHostState {
                 quality_cost: material.fill_weight(),
             },
         );
-        self.push_decoration(layer, parent, node)
+        let scale = crate::pass3d::clamp_ping_pong_scale(material.ping_pong_scale);
+        let traits = MaterialPassTraits {
+            kept_under_reduce_motion: material.kept_under_reduce_motion,
+            background: material.living_background
+                && ping_pong.is_none()
+                && layer == DecorationLayer::Background,
+            pixel_share: if ping_pong.is_some() {
+                scale * scale
+            } else {
+                1.0
+            },
+            shown: ping_pong.is_none()
+                || material.ping_pong_format == crate::pass3d::PingPongFormat::Rgba8,
+        };
+        self.push_traited_decoration(layer, parent, node, traits)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -441,7 +965,7 @@ impl SandboxHostState {
         if !all_finite(&[x, y, w, h, z, tilt_x, tilt_y, r, g, b, a]) || w < 0.0 || h < 0.0 {
             return 0;
         }
-        let Some(layer) = self.parse_allowed_layer(layer_raw) else {
+        let Some(layer) = self.parse_layer(layer_raw, parent_id) else {
             return 0;
         };
         let Some(parent) = self.resolve_parent(parent_id, layer) else {
@@ -519,741 +1043,64 @@ impl SandboxHostState {
         );
         self.push_decoration(layer, parent, node)
     }
-
-    /// Emits a 3D faceted cathedral crystal octahedron centered at `(cx, cy, z)`
-    /// with half-extents `(rx, ry)` and full 3D rotation `(rot_x, rot_y, rot_z)`.
-    /// Only front-facing facets are emitted so translucent glass crystals draw
-    /// cleanly without self-overdraw, shaded by a cathedral zenith directional
-    /// light and a pointer-tracking specular point light using the sandbox's own
-    /// (privacy-filtered) pointer input.
-    #[allow(clippy::too_many_arguments)]
-    fn emit_mesh3d_crystal(
-        &mut self,
-        parent_id: i64,
-        cx: f32,
-        cy: f32,
-        rx: f32,
-        ry: f32,
-        z: f32,
-        rot_x: f32,
-        rot_y: f32,
-        rot_z: f32,
-        r: f32,
-        g: f32,
-        b: f32,
-        a: f32,
-        layer_raw: i32,
-    ) -> i64 {
-        if !all_finite(&[cx, cy, rx, ry, z, rot_x, rot_y, rot_z, r, g, b, a])
-            || rx <= 0.0
-            || ry <= 0.0
-        {
-            return 0;
-        }
-        let Some(layer) = self.parse_allowed_layer(layer_raw) else {
-            return 0;
-        };
-        let Some(parent) = self.resolve_parent(parent_id, layer) else {
-            return 0;
-        };
-        let Some(id) = self.alloc_id() else {
-            return 0;
-        };
-
-        let rz = rx.min(ry) * 0.78;
-        let local_pts = [
-            [0.0, -ry, 0.0], // 0: top spire
-            [0.0, ry, 0.0],  // 1: bottom spire
-            [rx, 0.0, 0.0],  // 2: right belt
-            [-rx, 0.0, 0.0], // 3: left belt
-            [0.0, 0.0, rz],  // 4: front belt
-            [0.0, 0.0, -rz], // 5: back belt
-        ];
-        let rot = Transform3D::rotation_z(rot_z)
-            .then(Transform3D::rotation_y(rot_y))
-            .then(Transform3D::rotation_x(rot_x));
-        let mut rotated = [[0.0f32; 3]; 6];
-        for (dst, src) in rotated.iter_mut().zip(local_pts) {
-            let p = rot.transform_point(src[0], src[1], src[2]);
-            if !all_finite(&p) {
-                return 0;
-            }
-            *dst = p;
-        }
-
-        const FACES: [[usize; 3]; 8] = [
-            [0, 4, 2],
-            [0, 2, 5],
-            [0, 5, 3],
-            [0, 3, 4],
-            [1, 2, 4],
-            [1, 5, 2],
-            [1, 3, 5],
-            [1, 4, 3],
-        ];
-        const FACE_UVS: [[f32; 2]; 3] = [[0.5, 0.0], [0.0, 1.0], [1.0, 1.0]];
-
-        let mut vertices = Vec::with_capacity(18);
-        let mut indices = Vec::with_capacity(18);
-        let mut min_x = f32::INFINITY;
-        let mut max_x = f32::NEG_INFINITY;
-        let mut min_y = f32::INFINITY;
-        let mut max_y = f32::NEG_INFINITY;
-
-        for [i0, i1, i2] in FACES {
-            let p0 = rotated[i0];
-            let p1 = rotated[i1];
-            let p2 = rotated[i2];
-            let e1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
-            let e2 = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
-            let mut n = [
-                e1[1] * e2[2] - e1[2] * e2[1],
-                e1[2] * e2[0] - e1[0] * e2[2],
-                e1[0] * e2[1] - e1[1] * e2[0],
-            ];
-            let centroid = [
-                (p0[0] + p1[0] + p2[0]) / 3.0,
-                (p0[1] + p1[1] + p2[1]) / 3.0,
-                (p0[2] + p1[2] + p2[2]) / 3.0,
-            ];
-            if n[0] * centroid[0] + n[1] * centroid[1] + n[2] * centroid[2] < 0.0 {
-                n = [-n[0], -n[1], -n[2]];
-            }
-            let n_len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
-            if !n_len.is_finite() || n_len <= 1e-6 {
-                continue;
-            }
-            let normal = [n[0] / n_len, n[1] / n_len, n[2] / n_len];
-            // Emit only front-facing facets (camera looks from +z toward 0).
-            if normal[2] <= 0.01 {
-                continue;
-            }
-            let base = vertices.len() as u32;
-            for (pt, uv) in [p0, p1, p2].into_iter().zip(FACE_UVS) {
-                let pos = [cx + pt[0], cy + pt[1], z + pt[2]];
-                if !all_finite(&pos) {
-                    return 0;
-                }
-                min_x = min_x.min(pos[0]);
-                max_x = max_x.max(pos[0]);
-                min_y = min_y.min(pos[1]);
-                max_y = max_y.max(pos[1]);
-                vertices.push(Vertex3D { pos, normal, uv });
-            }
-            indices.extend_from_slice(&[base, base + 1, base + 2]);
-        }
-
-        if vertices.is_empty() {
-            return 0;
-        }
-        let bounds = RectF::new(
-            min_x,
-            min_y,
-            (max_x - min_x).max(0.0),
-            (max_y - min_y).max(0.0),
-        );
-        if !bounds.is_valid() {
-            return 0;
-        }
-
-        let px = finite_or_zero(self.input.pointer_pos[0]);
-        let py = finite_or_zero(self.input.pointer_pos[1]);
-        let node = SceneNode::new(
-            id,
-            NodeKind::Mesh3D {
-                bounds,
-                vertices,
-                indices,
-                material: MaterialRef {
-                    shader_id: None,
-                    base_color: clamped_color(r, g, b, a),
-                    roughness: 0.16,
-                    metallic: 0.36,
-                    albedo_texture: None,
-                    normal_texture: None,
-                },
-                lights: vec![
-                    LightSource::Directional {
-                        direction: [0.32, 0.52, -0.79],
-                        color: ColorRgba([1.0, 0.94, 0.80, 1.0]),
-                        intensity: 1.15,
-                    },
-                    LightSource::Point {
-                        position: [px, py, 220.0],
-                        color: ColorRgba([0.92, 0.97, 1.0, 1.0]),
-                        intensity: 1.55,
-                        radius: 680.0, // theme-ratchet: content; 3D point-light reach, not a corner radius.
-                    },
-                ],
-            },
-        );
-        self.push_decoration(layer, parent, node)
-    }
-
-    /// Emits a 3D interlocking Gothic cathedral astrolabe (bevelled 12-segment
-    /// ecliptic ring with four cardinal finial diamonds plus a tilted inner
-    /// meridian ring) as a single depth-buffered metallic-gold `Mesh3D` node.
-    #[allow(clippy::too_many_arguments)]
-    fn emit_mesh3d_astrolabe(
-        &mut self,
-        parent_id: i64,
-        cx: f32,
-        cy: f32,
-        outer_r: f32,
-        band: f32,
-        z: f32,
-        rot_x: f32,
-        rot_y: f32,
-        rot_z: f32,
-        r: f32,
-        g: f32,
-        b: f32,
-        a: f32,
-        layer_raw: i32,
-    ) -> i64 {
-        if !all_finite(&[cx, cy, outer_r, band, z, rot_x, rot_y, rot_z, r, g, b, a])
-            || outer_r <= 2.0
-            || band <= 0.5
-            || band >= outer_r * 0.85
-        {
-            return 0;
-        }
-        let Some(layer) = self.parse_allowed_layer(layer_raw) else {
-            return 0;
-        };
-        let Some(parent) = self.resolve_parent(parent_id, layer) else {
-            return 0;
-        };
-        let Some(id) = self.alloc_id() else {
-            return 0;
-        };
-
-        let rot = Transform3D::rotation_z(rot_z)
-            .then(Transform3D::rotation_y(rot_y))
-            .then(Transform3D::rotation_x(rot_x));
-        let mut vertices = Vec::with_capacity(288);
-        let mut indices = Vec::with_capacity(288);
-        let mut min_x = f32::INFINITY;
-        let mut max_x = f32::NEG_INFINITY;
-        let mut min_y = f32::INFINITY;
-        let mut max_y = f32::NEG_INFINITY;
-
-        let mut push_facet = |p0: [f32; 3], p1: [f32; 3], p2: [f32; 3], ref_center: [f32; 3]| {
-            let e1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
-            let e2 = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
-            let mut n = [
-                e1[1] * e2[2] - e1[2] * e2[1],
-                e1[2] * e2[0] - e1[0] * e2[2],
-                e1[0] * e2[1] - e1[1] * e2[0],
-            ];
-            let centroid = [
-                (p0[0] + p1[0] + p2[0]) / 3.0,
-                (p0[1] + p1[1] + p2[1]) / 3.0,
-                (p0[2] + p1[2] + p2[2]) / 3.0,
-            ];
-            let out_dir = [
-                centroid[0] - ref_center[0],
-                centroid[1] - ref_center[1],
-                centroid[2] - ref_center[2],
-            ];
-            if n[0] * out_dir[0] + n[1] * out_dir[1] + n[2] * out_dir[2] < 0.0 {
-                n = [-n[0], -n[1], -n[2]];
-            }
-            let n_len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
-            if !n_len.is_finite() || n_len <= 1e-6 {
-                return;
-            }
-            let normal = [n[0] / n_len, n[1] / n_len, n[2] / n_len];
-            // Emit only front-facing facets (camera looks from +z toward 0).
-            if normal[2] <= 0.01 {
-                return;
-            }
-            const FACE_UVS: [[f32; 2]; 3] = [[0.0, 0.0], [1.0, 0.0], [0.5, 1.0]];
-            let base = vertices.len() as u32;
-            for (pt, uv) in [p0, p1, p2].into_iter().zip(FACE_UVS) {
-                let pos = [cx + pt[0], cy + pt[1], z + pt[2]];
-                if !all_finite(&pos) {
-                    return;
-                }
-                min_x = min_x.min(pos[0]);
-                max_x = max_x.max(pos[0]);
-                min_y = min_y.min(pos[1]);
-                max_y = max_y.max(pos[1]);
-                vertices.push(Vertex3D { pos, normal, uv });
-            }
-            indices.extend_from_slice(&[base, base + 1, base + 2]);
-        };
-
-        let mut emit_ring = |r_out: f32, r_band: f32, ring_xform: Transform3D| -> bool {
-            const SEGMENTS: usize = 12;
-            let r_in = (r_out - r_band).max(r_out * 0.25);
-            let r_mid = (r_out + r_in) * 0.5;
-            let half_z = (r_band * 0.62).max(1.8);
-            // Cross-section profile around each segment: outer, front ridge, inner, back ridge.
-            let mut ring_pts = [[[0.0f32; 3]; 4]; SEGMENTS];
-            for (i, slot) in ring_pts.iter_mut().enumerate() {
-                let theta = (i as f32) * std::f32::consts::TAU / (SEGMENTS as f32);
-                let (st, ct) = theta.sin_cos();
-                let profile = [
-                    [r_out * ct, r_out * st, 0.0],
-                    [r_mid * ct, r_mid * st, half_z],
-                    [r_in * ct, r_in * st, 0.0],
-                    [r_mid * ct, r_mid * st, -half_z],
-                ];
-                for (dst, src) in slot.iter_mut().zip(profile) {
-                    let p = ring_xform.transform_point(src[0], src[1], src[2]);
-                    if !all_finite(&p) {
-                        return false;
-                    }
-                    *dst = p;
-                }
-            }
-            for i in 0..SEGMENTS {
-                let j = (i + 1) % SEGMENTS;
-                let theta_mid = ((i as f32) + 0.5) * std::f32::consts::TAU / (SEGMENTS as f32);
-                let (sm, cm) = theta_mid.sin_cos();
-                let tube_mid = ring_xform.transform_point(r_mid * cm, r_mid * sm, 0.0);
-                if !all_finite(&tube_mid) {
-                    return false;
-                }
-                for s in 0..4 {
-                    let sn = (s + 1) % 4;
-                    let a0 = ring_pts[i][s];
-                    let a1 = ring_pts[j][s];
-                    let b1 = ring_pts[j][sn];
-                    let b0 = ring_pts[i][sn];
-                    push_facet(a0, a1, b1, tube_mid);
-                    push_facet(a0, b1, b0, tube_mid);
-                }
-            }
-            true
-        };
-
-        // 1. Primary ecliptic ring.
-        if !emit_ring(outer_r, band, rot) {
-            return 0;
-        }
-        // 2. Interlocking inner meridian armillary ring tilted 58 deg across the ecliptic.
-        let meridian_xform = rot.then(Transform3D::rotation_x(1.012));
-        if !emit_ring(outer_r * 0.84, band * 0.76, meridian_xform) {
-            return 0;
-        }
-        // 3. Four Gothic cardinal finial diamonds on the outer ecliptic rim.
-        let finial_tip_r = outer_r + band * 1.48;
-        let finial_base_r = outer_r - band * 0.20;
-        let finial_half_w = band * 0.72;
-        let finial_half_z = (band * 0.65).max(1.8);
-        for k in 0..4 {
-            let theta = (k as f32) * std::f32::consts::FRAC_PI_2;
-            let (st, ct) = theta.sin_cos();
-            let (tx, ty) = (-st, ct);
-            let local = [
-                [finial_tip_r * ct, finial_tip_r * st, 0.0], // 0: outer spire
-                [
-                    finial_base_r * ct + finial_half_w * tx,
-                    finial_base_r * st + finial_half_w * ty,
-                    0.0,
-                ], // 1: +tangent shoulder
-                [
-                    finial_base_r * ct - finial_half_w * tx,
-                    finial_base_r * st - finial_half_w * ty,
-                    0.0,
-                ], // 2: -tangent shoulder
-                [
-                    (finial_base_r + band * 0.45) * ct,
-                    (finial_base_r + band * 0.45) * st,
-                    finial_half_z,
-                ], // 3: front crest
-                [
-                    (finial_base_r + band * 0.45) * ct,
-                    (finial_base_r + band * 0.45) * st,
-                    -finial_half_z,
-                ], // 4: back crest
-            ];
-            let mut pts = [[0.0f32; 3]; 5];
-            for (dst, src) in pts.iter_mut().zip(local) {
-                let p = rot.transform_point(src[0], src[1], src[2]);
-                if !all_finite(&p) {
-                    return 0;
-                }
-                *dst = p;
-            }
-            let finial_mid = rot.transform_point(
-                (finial_base_r + band * 0.40) * ct,
-                (finial_base_r + band * 0.40) * st,
-                0.0,
-            );
-            if !all_finite(&finial_mid) {
-                return 0;
-            }
-            for [i0, i1, i2] in [[0, 3, 1], [0, 2, 3], [0, 1, 4], [0, 4, 2]] {
-                push_facet(pts[i0], pts[i1], pts[i2], finial_mid);
-            }
-        }
-
-        if vertices.is_empty() {
-            return 0;
-        }
-        let bounds = RectF::new(
-            min_x,
-            min_y,
-            (max_x - min_x).max(0.0),
-            (max_y - min_y).max(0.0),
-        );
-        if !bounds.is_valid() {
-            return 0;
-        }
-
-        let px = finite_or_zero(self.input.pointer_pos[0]);
-        let py = finite_or_zero(self.input.pointer_pos[1]);
-        let node = SceneNode::new(
-            id,
-            NodeKind::Mesh3D {
-                bounds,
-                vertices,
-                indices,
-                material: MaterialRef {
-                    shader_id: None,
-                    base_color: clamped_color(r, g, b, a),
-                    roughness: 0.14,
-                    metallic: 0.86,
-                    albedo_texture: None,
-                    normal_texture: None,
-                },
-                lights: vec![
-                    LightSource::Directional {
-                        direction: [0.34, 0.48, -0.81],
-                        color: ColorRgba([1.0, 0.94, 0.78, 1.0]),
-                        intensity: 1.35,
-                    },
-                    LightSource::Point {
-                        position: [px, py, 220.0],
-                        color: ColorRgba([1.0, 0.95, 0.84, 1.0]),
-                        intensity: 1.75,
-                        radius: 680.0, // theme-ratchet: content; 3D point-light reach, not a corner radius.
-                    },
-                ],
-            },
-        );
-        self.push_decoration(layer, parent, node)
-    }
-
-    /// Emits a pierced open-tracery 3D 8-spoke Gothic cathedral rose-window
-    /// medallion: bevelled octagonal outer ring, eight radiating mullion
-    /// spokes with gothic rim finials, and a raised central diamond oculus boss.
-    #[allow(clippy::too_many_arguments)]
-    fn emit_mesh3d_rosette(
-        &mut self,
-        parent_id: i64,
-        cx: f32,
-        cy: f32,
-        outer_r: f32,
-        thickness: f32,
-        z: f32,
-        rot_x: f32,
-        rot_y: f32,
-        rot_z: f32,
-        r: f32,
-        g: f32,
-        b: f32,
-        a: f32,
-        layer_raw: i32,
-    ) -> i64 {
-        if !all_finite(&[
-            cx, cy, outer_r, thickness, z, rot_x, rot_y, rot_z, r, g, b, a,
-        ]) || outer_r <= 4.0
-            || thickness <= 0.5
-            || thickness > outer_r * 0.75
-        {
-            return 0;
-        }
-        let Some(layer) = self.parse_allowed_layer(layer_raw) else {
-            return 0;
-        };
-        let Some(parent) = self.resolve_parent(parent_id, layer) else {
-            return 0;
-        };
-        let Some(id) = self.alloc_id() else {
-            return 0;
-        };
-
-        const SPOKES: usize = 8;
-        let band = (outer_r * 0.16).max(2.4);
-        let r_in = outer_r - band;
-        let r_mid = (outer_r + r_in) * 0.5;
-        let r_boss = outer_r * 0.30;
-        let half_z = (thickness * 0.55).max(1.8);
-        let boss_z = thickness * 1.15;
-        let spoke_w = (outer_r * 0.065).max(1.2);
-        let rot = Transform3D::rotation_z(rot_z)
-            .then(Transform3D::rotation_y(rot_y))
-            .then(Transform3D::rotation_x(rot_x));
-
-        let mut vertices = Vec::with_capacity(240);
-        let mut indices = Vec::with_capacity(240);
-        let mut min_x = f32::INFINITY;
-        let mut max_x = f32::NEG_INFINITY;
-        let mut min_y = f32::INFINITY;
-        let mut max_y = f32::NEG_INFINITY;
-
-        let mut push_facet = |p0: [f32; 3], p1: [f32; 3], p2: [f32; 3], ref_center: [f32; 3]| {
-            let e1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
-            let e2 = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
-            let mut n = [
-                e1[1] * e2[2] - e1[2] * e2[1],
-                e1[2] * e2[0] - e1[0] * e2[2],
-                e1[0] * e2[1] - e1[1] * e2[0],
-            ];
-            let centroid = [
-                (p0[0] + p1[0] + p2[0]) / 3.0,
-                (p0[1] + p1[1] + p2[1]) / 3.0,
-                (p0[2] + p1[2] + p2[2]) / 3.0,
-            ];
-            let out_dir = [
-                centroid[0] - ref_center[0],
-                centroid[1] - ref_center[1],
-                centroid[2] - ref_center[2],
-            ];
-            if n[0] * out_dir[0] + n[1] * out_dir[1] + n[2] * out_dir[2] < 0.0 {
-                n = [-n[0], -n[1], -n[2]];
-            }
-            let n_len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
-            if !n_len.is_finite() || n_len <= 1e-6 {
-                return;
-            }
-            let normal = [n[0] / n_len, n[1] / n_len, n[2] / n_len];
-            if normal[2] <= 0.01 {
-                return;
-            }
-            const FACE_UVS: [[f32; 2]; 3] = [[0.5, 0.5], [0.0, 1.0], [1.0, 1.0]];
-            let base = vertices.len() as u32;
-            for (pt, uv) in [p0, p1, p2].into_iter().zip(FACE_UVS) {
-                let pos = [cx + pt[0], cy + pt[1], z + pt[2]];
-                if !all_finite(&pos) {
-                    return;
-                }
-                min_x = min_x.min(pos[0]);
-                max_x = max_x.max(pos[0]);
-                min_y = min_y.min(pos[1]);
-                max_y = max_y.max(pos[1]);
-                vertices.push(Vertex3D { pos, normal, uv });
-            }
-            indices.extend_from_slice(&[base, base + 1, base + 2]);
-        };
-
-        let xform = |p: [f32; 3]| -> Option<[f32; 3]> {
-            let out = rot.transform_point(p[0], p[1], p[2]);
-            all_finite(&out).then_some(out)
-        };
-
-        // 1. Bevelled 8-segment outer Gothic rose-window ring (pierced center).
-        let mut ring_pts = [[[0.0f32; 3]; 4]; SPOKES];
-        for (i, slot) in ring_pts.iter_mut().enumerate() {
-            let theta = (i as f32) * std::f32::consts::TAU / (SPOKES as f32);
-            let (st, ct) = theta.sin_cos();
-            let profile = [
-                [outer_r * ct, outer_r * st, 0.0],
-                [r_mid * ct, r_mid * st, half_z],
-                [r_in * ct, r_in * st, 0.0],
-                [r_mid * ct, r_mid * st, -half_z],
-            ];
-            for (dst, src) in slot.iter_mut().zip(profile) {
-                let Some(p) = xform(src) else {
-                    return 0;
-                };
-                *dst = p;
-            }
-        }
-        for i in 0..SPOKES {
-            let j = (i + 1) % SPOKES;
-            let theta_mid = ((i as f32) + 0.5) * std::f32::consts::TAU / (SPOKES as f32);
-            let (sm, cm) = theta_mid.sin_cos();
-            let Some(tube_mid) = xform([r_mid * cm, r_mid * sm, 0.0]) else {
-                return 0;
-            };
-            for s in 0..4 {
-                let sn = (s + 1) % 4;
-                push_facet(ring_pts[i][s], ring_pts[j][s], ring_pts[j][sn], tube_mid);
-                push_facet(ring_pts[i][s], ring_pts[j][sn], ring_pts[i][sn], tube_mid);
-            }
-        }
-
-        // 2. Raised central 8-faceted diamond oculus boss (front & back).
-        let Some(boss_f) = xform([0.0, 0.0, boss_z]) else {
-            return 0;
-        };
-        let Some(boss_b) = xform([0.0, 0.0, -boss_z]) else {
-            return 0;
-        };
-        let mut boss_ring = [[0.0f32; 3]; SPOKES];
-        for (i, slot) in boss_ring.iter_mut().enumerate() {
-            let theta = (i as f32) * std::f32::consts::TAU / (SPOKES as f32);
-            let (st, ct) = theta.sin_cos();
-            let Some(p) = xform([r_boss * ct, r_boss * st, 0.0]) else {
-                return 0;
-            };
-            *slot = p;
-        }
-        for i in 0..SPOKES {
-            let j = (i + 1) % SPOKES;
-            push_facet(boss_f, boss_ring[i], boss_ring[j], [0.0, 0.0, 0.0]);
-            push_facet(boss_b, boss_ring[j], boss_ring[i], [0.0, 0.0, 0.0]);
-        }
-
-        // 3. Eight open-tracery bevelled mullion spokes + outward Gothic crown finials.
-        let spoke_r0 = r_boss * 0.85;
-        let spoke_r1 = r_in + band * 0.25;
-        let spoke_rm = (spoke_r0 + spoke_r1) * 0.5;
-        let finial_tip = outer_r + band * 1.25;
-        let finial_base = outer_r - band * 0.15;
-        let finial_w = band * 0.65;
-        for i in 0..SPOKES {
-            let theta = (i as f32) * std::f32::consts::TAU / (SPOKES as f32);
-            let (st, ct) = theta.sin_cos();
-            let (tx, ty) = (-st, ct);
-            // Mullion spoke diamond prism from boss to outer ring.
-            let Some(s0) = xform([spoke_r0 * ct, spoke_r0 * st, 0.0]) else {
-                return 0;
-            };
-            let Some(s1) = xform([spoke_r1 * ct, spoke_r1 * st, 0.0]) else {
-                return 0;
-            };
-            let Some(sl) = xform([
-                spoke_rm * ct + spoke_w * tx,
-                spoke_rm * st + spoke_w * ty,
-                0.0,
-            ]) else {
-                return 0;
-            };
-            let Some(sr) = xform([
-                spoke_rm * ct - spoke_w * tx,
-                spoke_rm * st - spoke_w * ty,
-                0.0,
-            ]) else {
-                return 0;
-            };
-            let Some(sf) = xform([spoke_rm * ct, spoke_rm * st, half_z * 0.85]) else {
-                return 0;
-            };
-            let Some(sb) = xform([spoke_rm * ct, spoke_rm * st, -half_z * 0.85]) else {
-                return 0;
-            };
-            let Some(smid) = xform([spoke_rm * ct, spoke_rm * st, 0.0]) else {
-                return 0;
-            };
-            for (p0, p1, p2) in [
-                (sf, s0, sl),
-                (sf, sl, s1),
-                (sf, s1, sr),
-                (sf, sr, s0),
-                (sb, sl, s0),
-                (sb, s1, sl),
-                (sb, sr, s1),
-                (sb, s0, sr),
-            ] {
-                push_facet(p0, p1, p2, smid);
-            }
-            // Outward Gothic finial spike on each cardinal/intercardinal spoke.
-            let Some(ftip) = xform([finial_tip * ct, finial_tip * st, 0.0]) else {
-                return 0;
-            };
-            let Some(fl) = xform([
-                finial_base * ct + finial_w * tx,
-                finial_base * st + finial_w * ty,
-                0.0,
-            ]) else {
-                return 0;
-            };
-            let Some(fr) = xform([
-                finial_base * ct - finial_w * tx,
-                finial_base * st - finial_w * ty,
-                0.0,
-            ]) else {
-                return 0;
-            };
-            let Some(ff) = xform([
-                (finial_base + band * 0.35) * ct,
-                (finial_base + band * 0.35) * st,
-                half_z,
-            ]) else {
-                return 0;
-            };
-            let Some(fb) = xform([
-                (finial_base + band * 0.35) * ct,
-                (finial_base + band * 0.35) * st,
-                -half_z,
-            ]) else {
-                return 0;
-            };
-            let Some(fmid) = xform([
-                (finial_base + band * 0.30) * ct,
-                (finial_base + band * 0.30) * st,
-                0.0,
-            ]) else {
-                return 0;
-            };
-            for (p0, p1, p2) in [
-                (ftip, ff, fl),
-                (ftip, fr, ff),
-                (ftip, fl, fb),
-                (ftip, fb, fr),
-            ] {
-                push_facet(p0, p1, p2, fmid);
-            }
-        }
-
-        if vertices.is_empty() {
-            return 0;
-        }
-        let bounds = RectF::new(
-            min_x,
-            min_y,
-            (max_x - min_x).max(0.0),
-            (max_y - min_y).max(0.0),
-        );
-        if !bounds.is_valid() {
-            return 0;
-        }
-
-        let px = finite_or_zero(self.input.pointer_pos[0]);
-        let py = finite_or_zero(self.input.pointer_pos[1]);
-        let node = SceneNode::new(
-            id,
-            NodeKind::Mesh3D {
-                bounds,
-                vertices,
-                indices,
-                material: MaterialRef {
-                    shader_id: None,
-                    base_color: clamped_color(r, g, b, a),
-                    roughness: 0.15,
-                    metallic: 0.64,
-                    albedo_texture: None,
-                    normal_texture: None,
-                },
-                lights: vec![
-                    LightSource::Directional {
-                        direction: [0.28, 0.54, -0.79],
-                        color: ColorRgba([1.0, 0.95, 0.80, 1.0]),
-                        intensity: 1.30,
-                    },
-                    LightSource::Point {
-                        position: [px, py, 220.0],
-                        color: ColorRgba([0.96, 0.98, 1.0, 1.0]),
-                        intensity: 1.70,
-                        radius: 680.0, // theme-ratchet: content; 3D point-light reach, not a corner radius.
-                    },
-                ],
-            },
-        );
-        self.push_decoration(layer, parent, node)
-    }
 }
 
 /// Registers every zero-I/O host import in [`HOST_MODULE_NAME`] on `linker`.
 pub(crate) fn register_host_functions(
     linker: &mut wasmi::Linker<SandboxHostState>,
 ) -> anyhow::Result<()> {
+    register_host_functions_into(linker)
+}
+
+pub(crate) trait HostLinker {
+    fn func_wrap<Params, Results>(
+        &mut self,
+        module: &str,
+        name: &str,
+        func: impl wasmi::IntoFunc<SandboxHostState, Params, Results> + Copy,
+    ) -> Result<&mut Self, wasmi::Error>;
+}
+
+impl HostLinker for wasmi::Linker<SandboxHostState> {
+    fn func_wrap<Params, Results>(
+        &mut self,
+        module: &str,
+        name: &str,
+        func: impl wasmi::IntoFunc<SandboxHostState, Params, Results> + Copy,
+    ) -> Result<&mut Self, wasmi::Error> {
+        Ok(wasmi::Linker::func_wrap(self, module, name, func)?)
+    }
+}
+
+#[cfg(test)]
+pub(crate) struct RecordingLinker<'a> {
+    pub(crate) linker: &'a mut wasmi::Linker<SandboxHostState>,
+    pub(crate) store: &'a mut wasmi::Store<SandboxHostState>,
+    pub(crate) recorded: Vec<(String, String, Vec<wasmi::ValType>, Vec<wasmi::ValType>)>,
+}
+
+#[cfg(test)]
+impl HostLinker for RecordingLinker<'_> {
+    fn func_wrap<Params, Results>(
+        &mut self,
+        module: &str,
+        name: &str,
+        func: impl wasmi::IntoFunc<SandboxHostState, Params, Results> + Copy,
+    ) -> Result<&mut Self, wasmi::Error> {
+        let probe = wasmi::Func::wrap(&mut *self.store, func);
+        let ty = probe.ty(&*self.store);
+        self.linker.func_wrap(module, name, func)?;
+        self.recorded.push((
+            module.to_owned(),
+            name.to_owned(),
+            ty.params().to_vec(),
+            ty.results().to_vec(),
+        ));
+        Ok(self)
+    }
+}
+
+pub(crate) fn register_host_functions_into<L: HostLinker>(linker: &mut L) -> anyhow::Result<()> {
     linker
         .func_wrap(
             HOST_MODULE_NAME,
@@ -1540,92 +1387,802 @@ pub(crate) fn register_host_functions(
         )
         .context("failed to register emit_mesh3d_quad")?;
 
+    // Answers the mesh's first node, 0 when nothing of it can be seen, or a
+    // negative host error.
     linker
         .func_wrap(
             HOST_MODULE_NAME,
-            "emit_mesh3d_crystal",
+            "emit_mesh3d_buffers",
             #[allow(clippy::too_many_arguments)]
             |mut caller: wasmi::Caller<'_, SandboxHostState>,
              parent_id: i64,
-             cx: f32,
-             cy: f32,
-             rx: f32,
-             ry: f32,
-             z: f32,
-             rot_x: f32,
-             rot_y: f32,
-             rot_z: f32,
-             r: f32,
-             g: f32,
-             b: f32,
-             a: f32,
-             layer: i32|
-             -> i64 {
-                caller.data_mut().emit_mesh3d_crystal(
-                    parent_id, cx, cy, rx, ry, z, rot_x, rot_y, rot_z, r, g, b, a, layer,
-                )
+             layer: i32,
+             descriptor_ptr: u32,
+             vertices_ptr: u32,
+             vertex_count: u32,
+             indices_ptr: u32,
+             index_count: u32,
+             lights_ptr: u32,
+             light_count: u32|
+             -> Result<i64, wasmi::Error> {
+                charge_host_fuel(&mut caller, HOST_FUEL_CALL_BASE)?;
+                let state = caller.data();
+                if !state.in_frame {
+                    return Ok(i64::from(HOST_ERR_WRONG_PHASE));
+                }
+                let Some(layer) = state.parse_layer(layer, parent_id) else {
+                    return Ok(i64::from(HOST_ERR_FORBIDDEN));
+                };
+                let Some(parent) = state.resolve_parent(parent_id, layer) else {
+                    return Ok(i64::from(HOST_ERR_INVALID_INPUT));
+                };
+                let scale = state.picture_scale();
+                let counts = match Mesh3dCounts::check(
+                    vertex_count,
+                    index_count,
+                    light_count,
+                    state.mesh_vertices_emitted,
+                    state.mesh_indices_emitted,
+                ) {
+                    Ok(counts) => counts,
+                    Err(code) => return Ok(i64::from(code)),
+                };
+                charge_host_fuel(&mut caller, counts.fuel())?;
+                let Some(memory) = guest_memory(&mut caller) else {
+                    return Ok(i64::from(HOST_ERR_BAD_MEMORY));
+                };
+                let draws = {
+                    let data = memory.data(&caller);
+                    let run =
+                        |ptr: u32, count: usize, size: usize| guest_records(data, ptr, count, size);
+                    let (Some(descriptor), Some(vertices), Some(indices), Some(lights)) = (
+                        run(descriptor_ptr, 1, SANDBOX_MESH3D_DESCRIPTOR_BYTES),
+                        run(vertices_ptr, counts.vertices, SANDBOX_MESH3D_VERTEX_BYTES),
+                        run(indices_ptr, counts.indices, SANDBOX_MESH3D_INDEX_BYTES),
+                        run(lights_ptr, counts.lights, SANDBOX_MESH3D_LIGHT_BYTES),
+                    ) else {
+                        return Ok(i64::from(HOST_ERR_BAD_MEMORY));
+                    };
+                    let bytes = Mesh3dBytes {
+                        descriptor,
+                        vertices,
+                        indices,
+                        lights,
+                    };
+                    match decode_mesh3d(bytes, scale) {
+                        Ok(draws) => draws,
+                        Err(code) => return Ok(i64::from(code)),
+                    }
+                };
+                Ok(caller.data_mut().push_mesh3d(layer, parent, counts, draws))
             },
         )
-        .context("failed to register emit_mesh3d_crystal")?;
+        .context("failed to register emit_mesh3d_buffers")?;
 
+    // The shader id of the bundle's material at `index`, in the order the bundle lists them, so a
+    // module finds its materials without knowing the name its theme goes by. 0 past the end.
     linker
         .func_wrap(
             HOST_MODULE_NAME,
-            "emit_mesh3d_astrolabe",
-            #[allow(clippy::too_many_arguments)]
+            "host_material_id",
             |mut caller: wasmi::Caller<'_, SandboxHostState>,
-             parent_id: i64,
-             cx: f32,
-             cy: f32,
-             outer_r: f32,
-             band: f32,
-             z: f32,
-             rot_x: f32,
-             rot_y: f32,
-             rot_z: f32,
-             r: f32,
-             g: f32,
-             b: f32,
-             a: f32,
-             layer: i32|
-             -> i64 {
-                caller.data_mut().emit_mesh3d_astrolabe(
-                    parent_id, cx, cy, outer_r, band, z, rot_x, rot_y, rot_z, r, g, b, a, layer,
-                )
+             index: i32|
+             -> Result<i64, wasmi::Error> {
+                charge_host_fuel(&mut caller, HOST_FUEL_CALL_BASE)?;
+                Ok(caller.data().material_id(index))
             },
         )
-        .context("failed to register emit_mesh3d_astrolabe")?;
+        .context("failed to register host_material_id")?;
 
+    // The resource id of the bundle's asset at `index`, in the order the bundle lists them, so a
+    // module finds its pictures without knowing the name its theme goes by. 0 past the end.
     linker
         .func_wrap(
             HOST_MODULE_NAME,
-            "emit_mesh3d_rosette",
-            #[allow(clippy::too_many_arguments)]
+            "host_asset_id",
             |mut caller: wasmi::Caller<'_, SandboxHostState>,
-             parent_id: i64,
-             cx: f32,
-             cy: f32,
-             outer_r: f32,
-             thickness: f32,
-             z: f32,
-             rot_x: f32,
-             rot_y: f32,
-             rot_z: f32,
-             r: f32,
-             g: f32,
-             b: f32,
-             a: f32,
-             layer: i32|
-             -> i64 {
-                caller.data_mut().emit_mesh3d_rosette(
-                    parent_id, cx, cy, outer_r, thickness, z, rot_x, rot_y, rot_z, r, g, b, a,
-                    layer,
-                )
+             index: i32|
+             -> Result<i64, wasmi::Error> {
+                charge_host_fuel(&mut caller, HOST_FUEL_CALL_BASE)?;
+                Ok(caller.data().asset_id(index))
             },
         )
-        .context("failed to register emit_mesh3d_rosette")?;
+        .context("failed to register host_asset_id")?;
 
     Ok(())
+}
+
+/// Registers what only a world module may import, beside everything
+/// [`register_host_functions`] offers: the step's events, the output's place
+/// in the session, `audio_play_synth`, `host_set_next_wake_ms`,
+/// `emit_vector_path` and `write_data_texture`.
+pub(crate) fn register_world_host_functions(
+    linker: &mut wasmi::Linker<SandboxHostState>,
+) -> anyhow::Result<()> {
+    register_world_host_functions_into(linker)
+}
+
+pub(crate) fn register_world_host_functions_into<L: HostLinker>(
+    linker: &mut L,
+) -> anyhow::Result<()> {
+    linker
+        .func_wrap(
+            HOST_MODULE_NAME,
+            "host_event_count",
+            |caller: wasmi::Caller<'_, SandboxHostState>| -> i32 {
+                caller.data().world_events().len() as i32
+            },
+        )
+        .context("failed to register host_event_count")?;
+
+    linker
+        .func_wrap(
+            HOST_MODULE_NAME,
+            "host_event_kind",
+            |caller: wasmi::Caller<'_, SandboxHostState>, index: i32| -> i32 {
+                caller
+                    .data()
+                    .world_event(index)
+                    .map_or(0, WorldEvent::kind_code)
+            },
+        )
+        .context("failed to register host_event_kind")?;
+
+    linker
+        .func_wrap(
+            HOST_MODULE_NAME,
+            "host_event_id",
+            |caller: wasmi::Caller<'_, SandboxHostState>, index: i32| -> i64 {
+                caller.data().world_event(index).map_or(0, WorldEvent::id) as i64
+            },
+        )
+        .context("failed to register host_event_id")?;
+
+    linker
+        .func_wrap(
+            HOST_MODULE_NAME,
+            "host_event_value",
+            |caller: wasmi::Caller<'_, SandboxHostState>, index: i32, field: i32| -> f32 {
+                let Some(event) = caller.data().world_event(index) else {
+                    return 0.0;
+                };
+                usize::try_from(field)
+                    .ok()
+                    .and_then(|field| event.values().get(field).copied())
+                    .unwrap_or(0.0)
+            },
+        )
+        .context("failed to register host_event_value")?;
+
+    linker
+        .func_wrap(
+            HOST_MODULE_NAME,
+            "host_event_time_ms",
+            |caller: wasmi::Caller<'_, SandboxHostState>, index: i32| -> f64 {
+                caller
+                    .data()
+                    .world_event(index)
+                    .map_or(0.0, WorldEvent::timestamp_ms)
+            },
+        )
+        .context("failed to register host_event_time_ms")?;
+
+    linker
+        .func_wrap(
+            HOST_MODULE_NAME,
+            "host_viewport_x",
+            |caller: wasmi::Caller<'_, SandboxHostState>| -> f32 {
+                caller.data().viewport_origin()[0]
+            },
+        )
+        .context("failed to register host_viewport_x")?;
+
+    linker
+        .func_wrap(
+            HOST_MODULE_NAME,
+            "host_viewport_y",
+            |caller: wasmi::Caller<'_, SandboxHostState>| -> f32 {
+                caller.data().viewport_origin()[1]
+            },
+        )
+        .context("failed to register host_viewport_y")?;
+
+    linker
+        .func_wrap(
+            HOST_MODULE_NAME,
+            "host_set_next_wake_ms",
+            |mut caller: wasmi::Caller<'_, SandboxHostState>, delay_ms: i32| {
+                if let WorldCall::Step(call) = &mut caller.data_mut().world {
+                    call.next_wake = WorldWakeState::from_delay_ms(delay_ms as u32);
+                }
+            },
+        )
+        .context("failed to register host_set_next_wake_ms")?;
+
+    linker
+        .func_wrap(
+            HOST_MODULE_NAME,
+            "audio_play_synth",
+            #[allow(clippy::too_many_arguments)]
+            |mut caller: wasmi::Caller<'_, SandboxHostState>,
+             waveform: i32,
+             frequency_hz: f32,
+             duration_ms: f32,
+             gain: f32,
+             attack_ms: f32,
+             decay_ms: f32,
+             brightness: f32,
+             pan: f32|
+             -> i32 {
+                caller.data_mut().play_synth(&SynthRequest {
+                    waveform,
+                    frequency_hz,
+                    duration_ms,
+                    gain,
+                    attack_ms,
+                    decay_ms,
+                    brightness,
+                    pan,
+                }) as i32
+            },
+        )
+        .context("failed to register audio_play_synth")?;
+
+    linker
+        .func_wrap(
+            HOST_MODULE_NAME,
+            "host_window_count",
+            |caller: wasmi::Caller<'_, SandboxHostState>| -> u32 {
+                caller.data().exposed_window_rects().len() as u32
+            },
+        )
+        .context("failed to register host_window_count")?;
+
+    linker
+        .func_wrap(
+            HOST_MODULE_NAME,
+            "host_window_rect",
+            |mut caller: wasmi::Caller<'_, SandboxHostState>,
+             index: u32,
+             out_ptr: u32|
+             -> Result<i32, wasmi::Error> {
+                charge_host_fuel(&mut caller, HOST_FUEL_WINDOW_RECT)?;
+                if !caller.data().is_window_geometry_exposed() {
+                    return Ok(HOST_ERR_FORBIDDEN);
+                }
+                let Some(&rect) = caller.data().exposed_window_rects().get(index as usize) else {
+                    return Ok(HOST_ERR_OUT_OF_RANGE);
+                };
+                let bytes = rect.to_wire_bytes();
+                Ok(write_guest_memory(&mut caller, out_ptr, &bytes))
+            },
+        )
+        .context("failed to register host_window_rect")?;
+
+    linker
+        .func_wrap(
+            HOST_MODULE_NAME,
+            "host_lattice_target",
+            |mut caller: wasmi::Caller<'_, SandboxHostState>,
+             out_ptr: u32|
+             -> Result<i32, wasmi::Error> {
+                charge_host_fuel(&mut caller, HOST_FUEL_WINDOW_RECT)?;
+                let WorldCall::Lattice { target } = caller.data().world else {
+                    return Ok(HOST_ERR_WRONG_PHASE);
+                };
+                let Some([dx, dy]) = target else {
+                    return Ok(0);
+                };
+                let mut bytes = [0; 8];
+                bytes[..4].copy_from_slice(&dx.to_le_bytes());
+                bytes[4..].copy_from_slice(&dy.to_le_bytes());
+                let written = write_guest_memory(&mut caller, out_ptr, &bytes);
+                Ok(if written < 0 { written } else { 1 })
+            },
+        )
+        .context("failed to register host_lattice_target")?;
+
+    linker
+        .func_wrap(
+            HOST_MODULE_NAME,
+            "host_text_asset_len",
+            |caller: wasmi::Caller<'_, SandboxHostState>, asset_index: u32| -> i32 {
+                let Some(asset) = caller.data().text_assets.get(asset_index as usize) else {
+                    return HOST_ERR_OUT_OF_RANGE;
+                };
+                i32::try_from(asset.len()).unwrap_or(HOST_ERR_OUT_OF_RANGE)
+            },
+        )
+        .context("failed to register host_text_asset_len")?;
+
+    linker
+        .func_wrap(
+            HOST_MODULE_NAME,
+            "host_read_text_asset",
+            |mut caller: wasmi::Caller<'_, SandboxHostState>,
+             asset_index: u32,
+             offset: u32,
+             out_ptr: u32,
+             out_len: u32|
+             -> Result<i32, wasmi::Error> {
+                charge_host_fuel(&mut caller, HOST_FUEL_CALL_BASE)?;
+                let Some(asset) = caller.data().text_assets.get(asset_index as usize).cloned()
+                else {
+                    return Ok(HOST_ERR_OUT_OF_RANGE);
+                };
+                let bytes = asset.as_bytes();
+                let start = offset as usize;
+                if start > bytes.len() {
+                    return Ok(HOST_ERR_OUT_OF_RANGE);
+                }
+                let Some(memory) = guest_memory(&mut caller) else {
+                    return Ok(HOST_ERR_BAD_MEMORY);
+                };
+                let ptr = out_ptr as usize;
+                let capped_requested = (out_len as usize).min(MAX_TEXT_ASSET_READ_BYTES);
+                let Some(req_end) = ptr.checked_add(capped_requested) else {
+                    return Ok(HOST_ERR_BAD_MEMORY);
+                };
+                if req_end > memory.data(&caller).len() {
+                    return Ok(HOST_ERR_BAD_MEMORY);
+                }
+                let to_copy = (bytes.len() - start).min(capped_requested);
+                charge_host_fuel(&mut caller, (to_copy as u64).div_ceil(4))?;
+                let data = memory.data_mut(&mut caller);
+                data[ptr..ptr + to_copy].copy_from_slice(&bytes[start..start + to_copy]);
+                Ok(i32::try_from(to_copy).unwrap_or(HOST_ERR_OUT_OF_RANGE))
+            },
+        )
+        .context("failed to register host_read_text_asset")?;
+
+    linker
+        .func_wrap(
+            HOST_MODULE_NAME,
+            "host_measure_background_text",
+            |mut caller: wasmi::Caller<'_, SandboxHostState>,
+             text_ptr: u32,
+             text_len: u32,
+             font_px: f32,
+             out_ptr: u32|
+             -> Result<i32, wasmi::Error> {
+                charge_host_fuel(&mut caller, HOST_FUEL_CALL_BASE)?;
+                if text_len as usize > MAX_TEXT_MEASURE_BYTES || clamp_font_px(font_px).is_err() {
+                    return Ok(HOST_ERR_INVALID_INPUT);
+                }
+                let Some(memory) = guest_memory(&mut caller) else {
+                    return Ok(HOST_ERR_BAD_MEMORY);
+                };
+                let (t_ptr, t_len) = (text_ptr as usize, text_len as usize);
+                let Some(t_end) = t_ptr.checked_add(t_len) else {
+                    return Ok(HOST_ERR_BAD_MEMORY);
+                };
+                let o_ptr = out_ptr as usize;
+                let Some(o_end) = o_ptr.checked_add(8) else {
+                    return Ok(HOST_ERR_BAD_MEMORY);
+                };
+                let mem_len = memory.data(&caller).len();
+                if t_end > mem_len || o_end > mem_len {
+                    return Ok(HOST_ERR_BAD_MEMORY);
+                }
+                charge_host_fuel(&mut caller, (t_len as u64).saturating_mul(2))?;
+                let measured = {
+                    let data = memory.data(&caller);
+                    let Ok(text) =
+                        validate_decorative_text(&data[t_ptr..t_end], MAX_TEXT_MEASURE_BYTES, true)
+                    else {
+                        return Ok(HOST_ERR_INVALID_INPUT);
+                    };
+                    match measure_background_text(text, font_px) {
+                        Ok(measured) => measured,
+                        Err(_) => return Ok(HOST_ERR_INVALID_INPUT),
+                    }
+                };
+                let mut out = [0u8; 8];
+                out[0..4].copy_from_slice(&measured.width.to_le_bytes());
+                out[4..8].copy_from_slice(&measured.height.to_le_bytes());
+                memory.data_mut(&mut caller)[o_ptr..o_end].copy_from_slice(&out);
+                Ok(0)
+            },
+        )
+        .context("failed to register host_measure_background_text")?;
+
+    linker
+        .func_wrap(
+            HOST_MODULE_NAME,
+            "host_emit_background_text",
+            #[allow(clippy::too_many_arguments)]
+            |mut caller: wasmi::Caller<'_, SandboxHostState>,
+             layer: i32,
+             x: f32,
+             y: f32,
+             font_px: f32,
+             rgba_u32: u32,
+             text_ptr: u32,
+             text_len: u32|
+             -> Result<i32, wasmi::Error> {
+                charge_host_fuel(&mut caller, HOST_FUEL_CALL_BASE)?;
+                if !caller.data().is_world_rendering() {
+                    return Ok(HOST_ERR_WRONG_PHASE);
+                }
+                if layer != DecorationLayer::Background as i32
+                    || !caller
+                        .data()
+                        .allowed_layers
+                        .contains(&DecorationLayer::Background)
+                {
+                    return Ok(HOST_ERR_FORBIDDEN);
+                }
+                if !all_finite(&[x, y])
+                    || clamp_font_px(font_px).is_err()
+                    || text_len == 0
+                    || text_len as usize > MAX_SANDBOX_TEXT_LINE_BYTES
+                {
+                    return Ok(HOST_ERR_INVALID_INPUT);
+                }
+                // Enforce hard node/char ceilings BEFORE touching memory or shaping.
+                {
+                    let state = caller.data();
+                    if state.bg_text_nodes_emitted >= MAX_SANDBOX_BG_TEXT_NODES_PER_FRAME
+                        || state.bg_text_chars_emitted >= MAX_SANDBOX_BG_TEXT_CHARS_PER_FRAME
+                        || state.emitted.len() >= MAX_SANDBOX_NODES
+                    {
+                        return Ok(HOST_ERR_BUDGET_EXCEEDED);
+                    }
+                }
+                let Some(memory) = guest_memory(&mut caller) else {
+                    return Ok(HOST_ERR_BAD_MEMORY);
+                };
+                let (t_ptr, t_len) = (text_ptr as usize, text_len as usize);
+                let Some(t_end) = t_ptr.checked_add(t_len) else {
+                    return Ok(HOST_ERR_BAD_MEMORY);
+                };
+                if t_end > memory.data(&caller).len() {
+                    return Ok(HOST_ERR_BAD_MEMORY);
+                }
+                charge_host_fuel(&mut caller, (t_len as u64).saturating_mul(4))?;
+                let (shaped, char_count) = {
+                    let existing_chars = caller.data().bg_text_chars_emitted;
+                    let data = memory.data(&caller);
+                    let Ok(text) = validate_decorative_text(
+                        &data[t_ptr..t_end],
+                        MAX_SANDBOX_TEXT_LINE_BYTES,
+                        false,
+                    ) else {
+                        return Ok(HOST_ERR_INVALID_INPUT);
+                    };
+                    let count = text.chars().count();
+                    // Check exact character budget BEFORE shaping.
+                    if existing_chars.saturating_add(count) > MAX_SANDBOX_BG_TEXT_CHARS_PER_FRAME {
+                        return Ok(HOST_ERR_BUDGET_EXCEEDED);
+                    }
+                    let Ok(shaped) = shape_background_text(text, font_px) else {
+                        return Ok(HOST_ERR_INVALID_INPUT);
+                    };
+                    (shaped, count)
+                };
+                if !all_finite(&[
+                    x + shaped.metrics.width,
+                    y + shaped.metrics.height,
+                    y + shaped.metrics.ascent,
+                ]) {
+                    return Ok(HOST_ERR_INVALID_INPUT);
+                }
+                let state = caller.data_mut();
+                let Some(id) = state.alloc_id() else {
+                    return Ok(HOST_ERR_BUDGET_EXCEEDED);
+                };
+                let color = unpack_rgba_u32(rgba_u32);
+                let node = build_background_glyph_run_node(id, x, y, color, shaped);
+                state.bg_text_nodes_emitted += 1;
+                state.bg_text_chars_emitted += char_count;
+                state.push_decoration(DecorationLayer::Background, None, node);
+                Ok(0)
+            },
+        )
+        .context("failed to register host_emit_background_text")?;
+
+    linker
+        .func_wrap(
+            HOST_MODULE_NAME,
+            "emit_vector_path",
+            #[allow(clippy::too_many_arguments)]
+            |mut caller: wasmi::Caller<'_, SandboxHostState>,
+             layer: i32,
+             commands_ptr: u32,
+             command_count: u32,
+             flags: u32,
+             fill_rgba: u32,
+             stroke_rgba: u32,
+             stroke_width: f32,
+             miter_limit: f32,
+             opacity: f32|
+             -> Result<i32, wasmi::Error> {
+                let style = VectorPathStyle {
+                    flags,
+                    fill_rgba,
+                    stroke_rgba,
+                    stroke_width,
+                    miter_limit,
+                    opacity,
+                };
+                emit_vector_path_under(&mut caller, 0, layer, commands_ptr, command_count, style)
+            },
+        )
+        .context("failed to register emit_vector_path")?;
+
+    // The same, as a child of the group `parent_id` (a chrome slot's among them), so a path is
+    // placed and clipped with it.
+    linker
+        .func_wrap(
+            HOST_MODULE_NAME,
+            "emit_vector_path_in",
+            #[allow(clippy::too_many_arguments)]
+            |mut caller: wasmi::Caller<'_, SandboxHostState>,
+             parent_id: i64,
+             layer: i32,
+             commands_ptr: u32,
+             command_count: u32,
+             flags: u32,
+             fill_rgba: u32,
+             stroke_rgba: u32,
+             stroke_width: f32,
+             miter_limit: f32,
+             opacity: f32|
+             -> Result<i32, wasmi::Error> {
+                let style = VectorPathStyle {
+                    flags,
+                    fill_rgba,
+                    stroke_rgba,
+                    stroke_width,
+                    miter_limit,
+                    opacity,
+                };
+                emit_vector_path_under(
+                    &mut caller,
+                    parent_id,
+                    layer,
+                    commands_ptr,
+                    command_count,
+                    style,
+                )
+            },
+        )
+        .context("failed to register emit_vector_path_in")?;
+
+    linker
+        .func_wrap(
+            HOST_MODULE_NAME,
+            "host_chrome_slot_count",
+            |caller: wasmi::Caller<'_, SandboxHostState>| -> i32 {
+                caller.data().exposed_chrome_slots().len() as i32
+            },
+        )
+        .context("failed to register host_chrome_slot_count")?;
+
+    linker
+        .func_wrap(
+            HOST_MODULE_NAME,
+            "host_chrome_slot_info",
+            |mut caller: wasmi::Caller<'_, SandboxHostState>,
+             index: i32,
+             out_ptr: i32|
+             -> Result<i32, wasmi::Error> {
+                charge_host_fuel(&mut caller, HOST_FUEL_WINDOW_RECT)?;
+                if !caller.data().is_world_rendering() {
+                    return Ok(HOST_ERR_WRONG_PHASE);
+                }
+                let Some(bytes) = usize::try_from(index).ok().and_then(|index| {
+                    caller
+                        .data()
+                        .exposed_chrome_slots()
+                        .get(index)
+                        .map(ChromeSlot::to_wire_bytes)
+                }) else {
+                    return Ok(HOST_ERR_OUT_OF_RANGE);
+                };
+                let Ok(out_ptr) = u32::try_from(out_ptr) else {
+                    return Ok(HOST_ERR_BAD_MEMORY);
+                };
+                debug_assert_eq!(bytes.len(), CHROME_SLOT_INFO_BYTES);
+                Ok(write_guest_memory(&mut caller, out_ptr, &bytes))
+            },
+        )
+        .context("failed to register host_chrome_slot_info")?;
+
+    linker
+        .func_wrap(
+            HOST_MODULE_NAME,
+            "host_chrome_slot_control",
+            |caller: wasmi::Caller<'_, SandboxHostState>,
+             slot_index: i32,
+             control_index: i32|
+             -> i64 {
+                let slots = caller.data().exposed_chrome_slots();
+                usize::try_from(slot_index)
+                    .ok()
+                    .and_then(|slot| slots.get(slot))
+                    .zip(usize::try_from(control_index).ok())
+                    .and_then(|(slot, control)| slot.linked_controls.get(control))
+                    .and_then(|control| i64::try_from(*control).ok())
+                    .unwrap_or(0)
+            },
+        )
+        .context("failed to register host_chrome_slot_control")?;
+
+    linker
+        .func_wrap(
+            HOST_MODULE_NAME,
+            "host_emit_chrome_slot_group",
+            |mut caller: wasmi::Caller<'_, SandboxHostState>,
+             slot_id: i64,
+             opacity: f32|
+             -> Result<i64, wasmi::Error> {
+                charge_host_fuel(&mut caller, HOST_FUEL_CALL_BASE)?;
+                Ok(caller.data_mut().emit_chrome_slot_group(slot_id, opacity))
+            },
+        )
+        .context("failed to register host_emit_chrome_slot_group")?;
+
+    linker
+        .func_wrap(
+            HOST_MODULE_NAME,
+            "write_data_texture",
+            |mut caller: wasmi::Caller<'_, SandboxHostState>,
+             slot: u32,
+             width: u32,
+             height: u32,
+             rgba32f_ptr: u32,
+             len_bytes: u32|
+             -> Result<i32, wasmi::Error> {
+                charge_host_fuel(&mut caller, HOST_FUEL_CALL_BASE)?;
+                if !caller.data().may_write_data_texture() {
+                    return Ok(HOST_ERR_WRONG_PHASE);
+                }
+                let len = match check_data_texture_request(slot, width, height, len_bytes) {
+                    Ok(len) => len,
+                    Err(code) => return Ok(code),
+                };
+                // One unit for every value copied and checked.
+                charge_host_fuel(&mut caller, (len as u64).div_ceil(4))?;
+                let Some(memory) = guest_memory(&mut caller) else {
+                    return Ok(HOST_ERR_BAD_MEMORY);
+                };
+                let start = rgba32f_ptr as usize;
+                let Some(end) = start.checked_add(len) else {
+                    return Ok(HOST_ERR_BAD_MEMORY);
+                };
+                let written = {
+                    let Some(bytes) = memory.data(&caller).get(start..end) else {
+                        return Ok(HOST_ERR_BAD_MEMORY);
+                    };
+                    decode_data_texture(slot, width, height, bytes)
+                };
+                caller.data_mut().data_textures[slot as usize] = Some(written);
+                Ok(0)
+            },
+        )
+        .context("failed to register write_data_texture")?;
+
+    Ok(())
+}
+
+/// `emit_vector_path` and `emit_vector_path_in`: one path on `layer`, under the group `parent_id`
+/// or at the top level for 0. Answers 0 or a negative host error.
+fn emit_vector_path_under(
+    caller: &mut wasmi::Caller<'_, SandboxHostState>,
+    parent_id: i64,
+    layer: i32,
+    commands_ptr: u32,
+    command_count: u32,
+    style: VectorPathStyle,
+) -> Result<i32, wasmi::Error> {
+    charge_host_fuel(caller, HOST_FUEL_CALL_BASE)?;
+    if !caller.data().is_world_rendering() {
+        return Ok(HOST_ERR_WRONG_PHASE);
+    }
+    let Some(layer) = caller.data().parse_layer(layer, parent_id) else {
+        return Ok(HOST_ERR_FORBIDDEN);
+    };
+    let Some(parent) = caller.data().resolve_parent(parent_id, layer) else {
+        return Ok(HOST_ERR_INVALID_INPUT);
+    };
+    let count = {
+        let state = caller.data();
+        if state.emitted.len() >= MAX_SANDBOX_NODES {
+            return Ok(HOST_ERR_BUDGET_EXCEEDED);
+        }
+        match check_vector_budget(
+            command_count,
+            state.vector_paths_emitted,
+            state.vector_commands_emitted,
+        ) {
+            Ok(count) => count,
+            Err(code) => return Ok(code),
+        }
+    };
+    charge_host_fuel(
+        caller,
+        (count as u64).saturating_mul(HOST_FUEL_VECTOR_COMMAND),
+    )?;
+    let Some(memory) = guest_memory(caller) else {
+        return Ok(HOST_ERR_BAD_MEMORY);
+    };
+    let start = commands_ptr as usize;
+    let Some(end) = count
+        .checked_mul(SANDBOX_VECTOR_COMMAND_BYTES)
+        .and_then(|len| start.checked_add(len))
+    else {
+        return Ok(HOST_ERR_BAD_MEMORY);
+    };
+    let viewport = caller.data().input.viewport_size;
+    let scale_factor = caller.data().input.scale_factor;
+    let decoded = {
+        let Some(bytes) = memory.data(&*caller).get(start..end) else {
+            return Ok(HOST_ERR_BAD_MEMORY);
+        };
+        match decode_vector_path(bytes, style, viewport, scale_factor) {
+            Ok(decoded) => decoded,
+            Err(code) => return Ok(code),
+        }
+    };
+    let state = caller.data_mut();
+    let Some(id) = state.alloc_id() else {
+        return Ok(HOST_ERR_BUDGET_EXCEEDED);
+    };
+    state.vector_paths_emitted += 1;
+    state.vector_commands_emitted += decoded.commands;
+    state.push_decoration(layer, parent, SceneNode::new(id, decoded.kind));
+    Ok(0)
+}
+
+fn charge_host_fuel(
+    caller: &mut wasmi::Caller<'_, SandboxHostState>,
+    cost: u64,
+) -> Result<(), wasmi::Error> {
+    let remaining = caller.as_context().get_fuel().unwrap_or(0);
+    if remaining < cost {
+        let _ = caller.as_context_mut().set_fuel(0);
+        return Err(wasmi::Error::from(wasmi::TrapCode::OutOfFuel));
+    }
+    let _ = caller.as_context_mut().set_fuel(remaining - cost);
+    Ok(())
+}
+
+fn guest_memory(caller: &mut wasmi::Caller<'_, SandboxHostState>) -> Option<wasmi::Memory> {
+    caller
+        .get_export("memory")
+        .and_then(wasmi::Extern::into_memory)
+}
+
+/// `count` records of `size` bytes at `ptr`, or none when they do not all lie
+/// in the module's memory. No records need no pointer.
+fn guest_records(data: &[u8], ptr: u32, count: usize, size: usize) -> Option<&[u8]> {
+    if count == 0 {
+        return Some(&[]);
+    }
+    let start = ptr as usize;
+    let end = start.checked_add(count.checked_mul(size)?)?;
+    data.get(start..end)
+}
+
+fn write_guest_memory(
+    caller: &mut wasmi::Caller<'_, SandboxHostState>,
+    out_ptr: u32,
+    bytes: &[u8],
+) -> i32 {
+    let Some(memory) = guest_memory(caller) else {
+        return HOST_ERR_BAD_MEMORY;
+    };
+    let start = out_ptr as usize;
+    let Some(end) = start.checked_add(bytes.len()) else {
+        return HOST_ERR_BAD_MEMORY;
+    };
+    let data = memory.data_mut(caller);
+    if end > data.len() {
+        return HOST_ERR_BAD_MEMORY;
+    }
+    data[start..end].copy_from_slice(bytes);
+    0
 }
 
 fn all_finite(values: &[f32]) -> bool {

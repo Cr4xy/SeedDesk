@@ -1,4 +1,5 @@
 use super::support::*;
+use crate::ui::view::panels_localization::text as panel_text;
 use crate::{themed, themed_metric, themed_text};
 
 thread_local! {
@@ -156,15 +157,26 @@ pub(crate) fn bubble_text_inset() -> i32 {
 // Recovery footer for deferred rows when memory pressure prevents viewport replacement: offers full
 // retained text in a bounded window, and is part of the message block so scrolling, drawing, and
 // hit testing reserve space for it.
-#[cfg(test)]
 pub(crate) fn open_message_button_width() -> i32 {
-    themed_metric(|spacing| spacing.transcript.open_message_button_width)
+    crate::localization::transcript_button_width(
+        crate::localization::TranscriptButton::OpenMessage,
+        themed_metric(|spacing| spacing.transcript.open_message_button_width),
+    )
 }
-pub(crate) const OPEN_MESSAGE_BUTTON_LABEL: &str = "Open message";
-pub(crate) const DELETE_QUEUED_BUTTON_LABEL: &str = "Delete";
-#[cfg(test)]
+pub(crate) fn save_template_button_width() -> i32 {
+    crate::localization::transcript_button_width(
+        crate::localization::TranscriptButton::SaveTemplate,
+        themed_metric(|spacing| spacing.transcript.save_template_button_width),
+    )
+}
+pub(crate) fn open_message_button_label() -> &'static str {
+    panel_text("transcript.open_message")
+}
 pub(crate) fn empty_chat_template_button_width() -> i32 {
-    themed_metric(|spacing| spacing.transcript.empty_chat_template_button_width)
+    crate::localization::transcript_button_width(
+        crate::localization::TranscriptButton::UseTemplate,
+        themed_metric(|spacing| spacing.transcript.empty_chat_template_button_width),
+    )
 }
 #[cfg(test)]
 pub(crate) fn empty_chat_template_button_height() -> i32 {
@@ -201,7 +213,9 @@ pub(crate) const HOVER_CARD_MARGIN: i32 = 12;
 /// cards) so both card types share identical chrome and window/anchor clearances.
 pub(crate) const HOVER_CARD_PADDING: i32 = 10;
 pub(crate) const MESSAGE_INLAY_CARD_MAX_WIDTH: i32 = 720;
-pub(crate) const MESSAGE_INLAY_CARD_HEADING: &str = "Sent to the agent as";
+pub(crate) fn message_inlay_card_heading() -> &'static str {
+    panel_text("transcript.sent_as")
+}
 /// The color a code span and a fenced code block are drawn in, warm enough to
 /// read as machine text against every bubble color.
 pub(crate) const CODE_TEXT_COLOR: Color = Color(247, 214, 165); // theme-ratchet: content
@@ -242,9 +256,13 @@ pub(crate) const PREPARED_STARTS_BUTTON_SIZE: i32 = 18;
 pub(crate) const PREPARED_STARTS_GAP: i32 = 10;
 /// Label for the add-model button ending the prepared-hint sentence line; sits in a fixed-width
 /// slot rather than fitting its text so the button never shifts.
-pub(crate) const PREPARED_FLEET_ADD_LABEL: &str = "+ model";
+pub(crate) fn prepared_fleet_add_label() -> &'static str {
+    panel_text("transcript.add_model")
+}
 pub(crate) const PREPARED_ACCOUNT_PADDING: i32 = 7;
-pub(crate) const PREPARED_ACCOUNT_AUTO_LABEL: &str = "Auto";
+pub(crate) fn prepared_account_auto_label() -> &'static str {
+    panel_text("transcript.account_auto")
+}
 /// How far above the baseline the middle of a button's sign is drawn, at the
 /// size the line is written in. Both signs are math symbols standing on the
 /// same axis, which is what a button is centered on.
@@ -310,7 +328,9 @@ pub(crate) const TRANSCRIPT_JUMP_RESTING_OPACITY: u8 = u8::MAX / 5;
 
 /// What the card writes where the bubble draws a picture, so a message that
 /// was one picture and nothing else still reads as something.
-pub(super) const TRANSCRIPT_MARK_CARD_PICTURE: &str = "[picture]";
+pub(super) fn transcript_mark_card_picture() -> &'static str {
+    panel_text("transcript.picture")
+}
 
 pub(crate) const TRANSCRIPT_MARK_CARD_LINES: usize = 6;
 
@@ -344,16 +364,8 @@ pub(crate) const TRANSCRIPT_MARK_RAIL_WIDTH: i32 = BUBBLE_SIDE_MARGIN;
 pub(crate) fn transcript_mark_rail_width() -> i32 {
     bubble_side_margin()
 }
-/// Width of the hover Copy pill on fenced code blocks; placed inside the panel's top-right corner
-/// rather than outside so it never overflows the bubble or overlaps surrounding text.
-#[cfg(test)]
-pub(crate) fn code_copy_width() -> i32 {
-    themed_metric(|spacing| spacing.transcript.code_copy_width)
-}
-#[cfg(test)]
-pub(crate) fn code_copy_height() -> i32 {
-    themed_metric(|spacing| spacing.transcript.code_copy_height)
-}
+/// The Copy pill in a fenced code block's bar; inside the panel rather than outside so it never
+/// overflows the bubble or overlaps surrounding text.
 pub(crate) const CODE_COPY_INSET: i32 = 4;
 pub(crate) const CODE_COPY_TEXT_INSET: i32 = 8;
 #[cfg(test)]
@@ -374,8 +386,44 @@ pub(crate) fn code_copy_hover_color() -> Color {
 }
 /// What the control says before it has handed the block over, and what it
 /// says for as long as the clipboard is still holding what it handed over.
-pub(crate) const CODE_COPY_LABEL: &str = "Copy";
-pub(crate) const CODE_COPY_HELD_LABEL: &str = "Copied";
+pub(crate) fn code_copy_label(held: bool) -> &'static str {
+    panel_text(if held {
+        "transcript.copied"
+    } else {
+        "transcript.copy"
+    })
+}
+/// The clear columns before and after the language in a code block's bar.
+pub(crate) const CODE_BAR_LABEL_INSET: i32 = 8;
+/// How a conversation stands its fenced blocks: under a bar with the language
+/// and the Copy control, tall enough to keep the control clear of the code.
+/// The control is as wide as its longer label needs.
+pub(crate) fn code_bar_style(font: &Font) -> crate::markdown::FenceStyle {
+    let theme = mutator_theme();
+    let spacing = &theme.spacing().transcript;
+    let size = theme.text(theme.typography().transcript.code_copy);
+    let label = [false, true]
+        .map(|held| text_width(font, code_copy_label(held), size).ceil() as i32)
+        .into_iter()
+        .fold(0, i32::max);
+    crate::markdown::FenceStyle {
+        bar: theme.metric(spacing.code_copy_height) + CODE_COPY_INSET * 2,
+        control: theme
+            .metric(spacing.code_copy_width)
+            .max(label + CODE_COPY_TEXT_INSET * 2),
+        label_size: size,
+        label_inset: CODE_BAR_LABEL_INSET,
+    }
+}
+/// What the conversation says over a chart it cannot draw and in place of a
+/// message still being laid out.
+pub(crate) fn markdown_captions() -> crate::markdown::Captions<'static> {
+    crate::markdown::Captions {
+        unclosed_chart: panel_text("transcript.chart_unclosed"),
+        undrawable_chart: panel_text("transcript.chart_undrawable"),
+        loading: panel_text("transcript.loading"),
+    }
+}
 pub(crate) const FIND_BAR_TOP_GAP: i32 = 2;
 /// Vertical band reserved at the top of the transcript for the find bar; laid out above the
 /// conversation rather than floating over it so matched lines near the top are not obscured.
@@ -493,8 +541,12 @@ pub(crate) const CHAT_BADGE_MARK: i32 = WIDGET_BADGE_MARK;
 pub(crate) const CHAT_BADGE_LABEL_LEFT: i32 =
     WIDGET_BADGE_PADDING + CHAT_BADGE_MARK + WIDGET_BADGE_MARK_GAP;
 /// Hint under prepared messages explaining the non-obvious empty-field Enter trigger; placed
-/// directly before the launch-count stepper so the sentence reads continuously into the count.
-pub(crate) const PREPARED_MESSAGES_HINT: &str = "Send an empty message to start";
+/// directly before the Start button, which does the same.
+pub(crate) fn prepared_messages_hint() -> &'static str {
+    crate::ui::view::panels_localization::text("prepared.hint")
+}
+/// The clear columns between the Edit and the Delete of one prepared message.
+pub(crate) const PREPARED_MESSAGE_BUTTON_GAP: i32 = 8;
 
 /// Returns `(line_height, baseline_offset)` for `size` text; keeps body metrics exact and scales
 /// headings proportionally from `message_text_size()`.

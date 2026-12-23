@@ -1552,7 +1552,7 @@ mod tests {
                 "ram": 1024
             })))
             .collect();
-        let _sds = crate::test_jobs::serve_test_sdscheduler_status(
+        let _sds = seeddesk_mutator_test_jobs::test_jobs::serve_test_sdscheduler_status(
             cache.path(),
             json!({
                 "done": true,

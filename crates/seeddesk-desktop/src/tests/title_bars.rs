@@ -1342,12 +1342,21 @@ fn sci_fi_title_controls_keep_the_cut_corner_edge_and_input_targets() {
                 match control {
                     TitleControl::Close => {
                         assert_eq!(action, DesktopAction::None);
+                        let (asked, action) = settle(after);
                         assert_eq!(
-                            settle(after).1,
+                            action,
                             DesktopAction::RequestWindow {
                                 window: 1,
                                 request: WindowRequest::Close
                             }
+                        );
+                        // Nobody takes the window away: it stands again, and
+                        // has the keyboard back, before the next desktop.
+                        pointer_event(
+                            asked,
+                            DesktopEvent::Wake {
+                                elapsed_micros: CLOSE_HOLD_MICROS,
+                            },
                         );
                     }
                     TitleControl::Minimize => assert!(!presentation(&settle(after).0, 1).shown),

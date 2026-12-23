@@ -12,7 +12,9 @@
 //! [`PATIENCE`] and [`MAXIMUM_OUTPUT`] bytes. A cancellation, or the page
 //! closing, stops it within a tenth of a second.
 
+use std::fs::File;
 use std::io;
+use std::os::unix::fs::FileExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -31,6 +33,10 @@ pub const PATIENCE: Duration = Duration::from_secs(60);
 /// The most `pamu2fcfg` may print. One credential is a few hundred bytes.
 pub const MAXIMUM_OUTPUT: usize = 16 * 1024;
 
+/// The most of what `pamu2fcfg` says went wrong that is kept, and of that, shown.
+const MAXIMUM_COMPLAINT: u64 = 4 * 1024;
+const SHOWN_COMPLAINT: usize = 300;
+
 /// How often a running registration looks whether it was cancelled.
 const LOOK: Duration = Duration::from_millis(100);
 
@@ -39,7 +45,8 @@ pub enum Answer {
     /// The new key's credential, without the colon `pamu2fcfg` puts first.
     Credential(String),
     Missing,
-    Failed,
+    /// With what `pamu2fcfg` said about it, or nothing.
+    Failed(String),
     TimedOut,
     Cancelled,
     /// `pamu2fcfg` printed something other than one credential.
@@ -62,6 +69,39 @@ pub fn credential(output: &[u8]) -> Option<String> {
     let allowed = |c: char| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=' | ',' | '-');
     (!handle.is_empty() && !rest.is_empty() && credential.chars().all(allowed))
         .then(|| credential.to_owned())
+}
+
+/// Where `pamu2fcfg` writes what goes wrong: memory that cannot grow, so a program that never stops
+/// complaining fills nothing, and whose end never has to be waited for.
+fn complaints() -> io::Result<File> {
+    use rustix::fs::{fcntl_add_seals, memfd_create, MemfdFlags, SealFlags};
+    let memory = memfd_create(
+        c"settings-security-key",
+        MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING,
+    )?;
+    let file = File::from(memory);
+    file.set_len(MAXIMUM_COMPLAINT)?;
+    fcntl_add_seals(&file, SealFlags::GROW | SealFlags::SHRINK | SealFlags::SEAL)?;
+    Ok(file)
+}
+
+/// The end of what was written to `complaints`, as one line of readable text.
+fn complaint(complaints: &File) -> String {
+    let mut bytes = vec![0; MAXIMUM_COMPLAINT as usize];
+    let read = complaints.read_at(&mut bytes, 0).unwrap_or(0);
+    // What was never written reads as zeros.
+    let written = bytes[..read].split(|byte| *byte == 0).next().unwrap_or(&[]);
+    let text = String::from_utf8_lossy(written);
+    let words: Vec<&str> = text
+        .split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|word| !word.is_empty())
+        .collect();
+    let line = words.join(" ");
+    let over = line.chars().count().saturating_sub(SHOWN_COMPLAINT);
+    if over == 0 {
+        return line;
+    }
+    format!("…{}", line.chars().skip(over).collect::<String>())
 }
 
 /// Run `program -n` until it prints a credential, fails, runs out of
@@ -89,13 +129,19 @@ pub(super) fn ask_among(
         Ok(Seen::Authenticators(0)) => {}
         Ok(Seen::Authenticators(count)) => return Answer::Attached(count),
         Ok(Seen::Unknown) => return Answer::Unchecked,
-        Err(_) => return Answer::Failed,
+        Err(_) => return Answer::Failed(String::new()),
     }
+    // Without a place for its complaints the program still registers a key.
+    let said = complaints().ok();
+    let stderr = said
+        .as_ref()
+        .and_then(|said| said.try_clone().ok())
+        .map_or_else(Stdio::null, Stdio::from);
+    let failed = || Answer::Failed(said.as_ref().map(complaint).unwrap_or_default());
     let mut command = Command::new(program);
     // `-n` leaves the user name out: Settings puts the key on the account's
-    // own line. What the program says on stderr is not shown, so it is not
-    // kept either.
-    command.arg("-n").stdin(Stdio::null()).stderr(Stdio::null());
+    // own line.
+    command.arg("-n").stdin(Stdio::null()).stderr(stderr);
     let deadline = patience.map(|patience| Instant::now() + patience);
     let bound = || {
         if cancelled.load(Ordering::Acquire) {
@@ -115,14 +161,14 @@ pub(super) fn ask_among(
     }
     match answer {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Answer::Missing,
-        Err(_) => Answer::Failed,
+        Err(_) => failed(),
         Ok(Bounded::TimedOut) => Answer::TimedOut,
         Ok(Bounded::TooLong) => Answer::Unexpected,
         Ok(Bounded::Finished { status, output }) if status.success() => match credential(&output) {
             None => Answer::Unexpected,
             Some(credential) => registered(class, credential),
         },
-        Ok(Bounded::Finished { .. }) => Answer::Failed,
+        Ok(Bounded::Finished { .. }) => failed(),
     }
 }
 
@@ -134,6 +180,6 @@ fn registered(class: &Path, credential: String) -> Answer {
         Ok(Seen::Authenticators(count)) if count >= 2 => Answer::Attached(count),
         Ok(Seen::Authenticators(_)) => Answer::Credential(credential),
         Ok(Seen::Unknown) => Answer::Unchecked,
-        Err(_) => Answer::Failed,
+        Err(_) => Answer::Failed(String::new()),
     }
 }

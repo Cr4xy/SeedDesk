@@ -24,6 +24,7 @@
 
 use anyhow::{bail, ensure, Context, Result};
 use seeddesk_appearance::appearance::theme::bundle_assets::plan_svg_document;
+use seeddesk_appearance::appearance::theme::BundleMaterialRole;
 use serde::{Deserialize, Serialize};
 
 use crate::pass3d::pingpong::VerifiedMaterialShader;
@@ -77,10 +78,49 @@ impl VulkanShaderFacts {
     }
 }
 
+/// Which limits a material's shader is held to, by what its role draws.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MaterialBudget {
+    /// [`ShaderPolicy::theme_material`]
+    #[default]
+    Standard,
+    /// [`ShaderPolicy::window_effect_material`]
+    WindowEffect,
+}
+
+impl MaterialBudget {
+    #[must_use]
+    pub const fn of(role: BundleMaterialRole) -> Self {
+        match role {
+            BundleMaterialRole::WindowEffect => Self::WindowEffect,
+            BundleMaterialRole::ScreenPost
+            | BundleMaterialRole::LivingBackground
+            | BundleMaterialRole::SurfaceMaterial
+            | BundleMaterialRole::PingPongSim => Self::Standard,
+        }
+    }
+
+    #[must_use]
+    pub fn policy(self) -> ShaderPolicy {
+        match self {
+            Self::Standard => ShaderPolicy::theme_material(),
+            Self::WindowEffect => ShaderPolicy::window_effect_material(),
+        }
+    }
+}
+
+/// One material to compile: its WGSL, and the limits it is held to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MaterialSource {
+    pub wgsl: String,
+    pub budget: MaterialBudget,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ContentRequest {
     pub budgets: AssetDecodeBudgets,
-    pub materials: Vec<String>,
+    pub materials: Vec<MaterialSource>,
     pub emblems: Vec<Vec<u8>>,
     /// Daemon-planned emblem sizes; not sent to the preparer, which re-plans independently.
     pub planned: Vec<(u32, u32)>,
@@ -98,6 +138,8 @@ pub struct PreparedMaterial {
     pub compiled: CompiledShader,
     pub uses_time: bool,
     pub uses_pointer: bool,
+    pub reads_input0: bool,
+    pub reads_input1: bool,
 }
 
 impl PreparedMaterial {
@@ -106,12 +148,20 @@ impl PreparedMaterial {
             compiled: verified.compiled().clone(),
             uses_time: verified.uses_time(),
             uses_pointer: verified.uses_pointer(),
+            reads_input0: verified.reads_input0(),
+            reads_input1: verified.reads_input1(),
         }
     }
 
     /// The verified shader, built without compiling or parsing anything.
     pub fn into_verified(self) -> VerifiedMaterialShader {
-        VerifiedMaterialShader::prepared(self.compiled, self.uses_time, self.uses_pointer)
+        VerifiedMaterialShader::prepared(
+            self.compiled,
+            self.uses_time,
+            self.uses_pointer,
+            self.reads_input0,
+            self.reads_input1,
+        )
     }
 }
 
@@ -149,7 +199,7 @@ impl ThemeContentPreparer for ShaderCompileWorker {
             self.compile_batch(
                 sources
                     .iter()
-                    .map(|wgsl| CompileRequest::new(wgsl.clone(), ShaderPolicy::theme_material()))
+                    .map(|source| CompileRequest::new(source.wgsl.clone(), source.budget.policy()))
                     .collect(),
             )
             .wait()
@@ -167,12 +217,12 @@ pub struct ContentWork {
     pub spirv_writes: u32,
 }
 
-/// Shared preparation path for both preparers: compiles under ShaderPolicy::theme_material, checks
+/// Shared preparation path for both preparers: compiles under each role's [`MaterialBudget`], checks
 /// the material-pass interface, runs wgpu passes when Vulkan facts are present, and re-plans and
 /// draws each emblem.
 pub fn prepare_content_with(
     request: &ContentRequest,
-    compile: impl FnOnce(&[String]) -> Vec<Result<CompiledShader, String>>,
+    compile: impl FnOnce(&[MaterialSource]) -> Vec<Result<CompiledShader, String>>,
 ) -> ContentWork {
     let mut spirv_writes = 0;
     let mut compiled = compile(&request.materials).into_iter();
@@ -223,8 +273,8 @@ pub fn prepare_in_child(request: &ContentRequest) -> ContentWork {
     let mut work = prepare_content_with(request, |sources| {
         sources
             .iter()
-            .map(|wgsl| {
-                validate_and_compile_with_policy(wgsl, &ShaderPolicy::theme_material())
+            .map(|source| {
+                validate_and_compile_with_policy(&source.wgsl, &source.budget.policy())
                     .map_err(|error| format!("{error:#}"))
             })
             .collect()
@@ -479,7 +529,7 @@ impl<'a> Parts<'a> {
 #[derive(Serialize, Deserialize)]
 struct RequestHeader {
     budgets: AssetDecodeBudgets,
-    materials: usize,
+    materials: Vec<MaterialBudget>,
     emblems: usize,
     vulkan: Option<FactBits>,
 }
@@ -495,7 +545,11 @@ struct FactBits {
 pub fn encode_request(request: &ContentRequest) -> Result<Vec<u8>> {
     let header = RequestHeader {
         budgets: request.budgets,
-        materials: request.materials.len(),
+        materials: request
+            .materials
+            .iter()
+            .map(|source| source.budget)
+            .collect(),
         emblems: request.emblems.len(),
         vulkan: request.vulkan.map(|facts| FactBits {
             features: [
@@ -509,8 +563,8 @@ pub fn encode_request(request: &ContentRequest) -> Result<Vec<u8>> {
     };
     let mut out = Vec::new();
     put_part(&mut out, &serde_json::to_vec(&header)?);
-    for wgsl in &request.materials {
-        put_part(&mut out, wgsl.as_bytes());
+    for source in &request.materials {
+        put_part(&mut out, source.wgsl.as_bytes());
     }
     for svg in &request.emblems {
         put_part(&mut out, svg);
@@ -524,10 +578,14 @@ pub fn decode_request(bytes: &[u8]) -> Result<ContentRequest> {
     let mut parts = Parts { rest: bytes };
     let header: RequestHeader = parts.json(u64::MAX, "the request")?;
     let unlimited = |_| String::new();
-    let materials = (0..header.materials)
-        .map(|_| {
+    let materials = header
+        .materials
+        .into_iter()
+        .map(|budget| {
             let part = parts.next(u64::MAX, unlimited)?;
-            String::from_utf8(part.to_vec()).context("a material's WGSL is not UTF-8")
+            let wgsl =
+                String::from_utf8(part.to_vec()).context("a material's WGSL is not UTF-8")?;
+            Ok(MaterialSource { wgsl, budget })
         })
         .collect::<Result<_>>()?;
     let emblems = (0..header.emblems)

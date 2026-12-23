@@ -98,7 +98,7 @@ fn every_sort_direction_filters_and_counts_the_entire_folder() {
                     arrival_order: false,
                     show_hidden,
                     search: crate::search::Query::new("entry"),
-                    kinds: files::Filter::everything(),
+                    ..Query::default()
                 };
                 let queried = original.query(query.clone(), &mut || false).unwrap();
                 assert_eq!(
@@ -126,6 +126,49 @@ fn every_sort_direction_filters_and_counts_the_entire_folder() {
         }
     }
     drop(original);
+    crate::owned_work::finish_retirements_for_test();
+}
+
+#[test]
+fn directories_among_the_files_keep_one_order_through_queries_and_changes() {
+    let values = entries();
+    let query = Query {
+        directories_first: false,
+        show_hidden: true,
+        ..Query::default()
+    };
+    let mixed = model(&values, Query::default(), None)
+        .query(query.clone(), &mut || false)
+        .unwrap();
+    let by_name = |values: &[Entry]| {
+        let mut expected = values.iter().collect::<Vec<_>>();
+        expected
+            .sort_by(|left, right| files::compare_rooms(left, 0, right, 0, Sort::default(), false));
+        expected
+            .into_iter()
+            .map(|entry| entry.path.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(paths(&mixed), by_name(&values));
+    let first_file = values
+        .iter()
+        .filter(|entry| !entry.is_directory())
+        .map(|entry| entry.path.clone())
+        .min_by_key(|path| paths(&mixed).iter().position(|shown| shown == path))
+        .unwrap();
+    let last_folder = paths(&mixed)
+        .iter()
+        .rposition(|path| {
+            values
+                .iter()
+                .any(|entry| entry.path == *path && entry.is_directory())
+        })
+        .unwrap();
+    assert!(
+        paths(&mixed).iter().position(|path| *path == first_file) < Some(last_folder),
+        "a file stands before a folder"
+    );
+    drop(mixed);
     crate::owned_work::finish_retirements_for_test();
 }
 
@@ -1934,5 +1977,116 @@ fn arrival_order_appends_at_end_keeps_selection_and_supports_location_sort_and_m
     drop(by_location);
     drop(appended);
     drop(model);
+    crate::owned_work::finish_retirements_for_test();
+}
+
+/// Neither a search that keeps finding things nor a link being looked up may
+/// copy the whole folder for each step, and each step must still be exactly
+/// the folder it would be if it were read afresh.
+#[test]
+fn small_changes_share_the_folder_they_do_not_touch() {
+    let make = |index: usize, facts: files::Facts| files::Entry {
+        path: format!("/root/{index:06}").into(),
+        name: format!("{index:06}"),
+        kind: files::Kind::File,
+        link: true,
+        executable: false,
+        size: 1,
+        total: None,
+        modified: None,
+        preview_revision: None,
+        facts,
+    };
+    let shown = |model: &Handle| -> Vec<files::Entry> {
+        let entry = |id: &Id| model.0.entry(*id).clone();
+        model.0.view.iter().map(entry).collect()
+    };
+    let query = Query {
+        arrival_order: true,
+        ..Query::default()
+    };
+    let facts = |index: usize| match index % 300 {
+        7 => files::Facts::Unreadable(format!("no {index}")),
+        8 => files::Facts::Pending,
+        _ => files::Facts::Known,
+    };
+    let everything: Vec<_> = (0..4096).map(|index| make(index, facts(index))).collect();
+    let mut grown = Handle::from_arrival(
+        everything[..64].to_vec(),
+        query.clone(),
+        Configuration::browser(),
+        None,
+        &mut || false,
+    )
+    .unwrap();
+    for batch in everything[64..].chunks(64) {
+        let next = grown.append_arrival(batch.to_vec(), &mut || false).unwrap();
+        let shared = next.0.source.entries.shared_blocks(&grown.0.source.entries);
+        let whole = grown.0.source.len() / 256;
+        assert!(
+            shared >= whole,
+            "{shared} of {whole} full blocks are shared"
+        );
+        grown = next;
+    }
+    let afresh = Handle::from_arrival(
+        everything.clone(),
+        query,
+        Configuration::browser(),
+        None,
+        &mut || false,
+    )
+    .unwrap();
+    assert_eq!(shown(&grown), shown(&afresh));
+    assert_eq!(grown.0.source.info, afresh.0.source.info);
+    assert_eq!(grown.0.summary, afresh.0.summary);
+
+    let folder = Handle::from_arrival(
+        everything.clone(),
+        Query::default(),
+        Configuration::browser(),
+        None,
+        &mut || false,
+    )
+    .unwrap();
+    // A pending link turns out readable, another one not, and an unreadable
+    // one becomes readable.
+    for (index, facts) in [
+        (8, files::Facts::Known),
+        (308, files::Facts::Unreadable("gone".into())),
+        (7, files::Facts::Known),
+    ] {
+        let mut now = everything.clone();
+        now[index] = make(index, facts.clone());
+        let updated = folder
+            .updated(
+                &[now[index].clone()],
+                &[],
+                InputRevision::default(),
+                &mut || false,
+            )
+            .unwrap();
+        let blocks = everything.len().div_ceil(256);
+        assert_eq!(
+            updated
+                .0
+                .source
+                .entries
+                .shared_blocks(&folder.0.source.entries),
+            blocks - 1
+        );
+        let afresh = Handle::from_arrival(
+            now,
+            Query::default(),
+            Configuration::browser(),
+            None,
+            &mut || false,
+        )
+        .unwrap();
+        assert_eq!(updated.0.source.info, afresh.0.source.info, "{facts:?}");
+        assert_eq!(updated.0.summary, afresh.0.summary);
+        assert_eq!(shown(&updated), shown(&afresh));
+    }
+    drop((grown, afresh, folder));
     crate::owned_work::finish_retirements_for_test();
 }

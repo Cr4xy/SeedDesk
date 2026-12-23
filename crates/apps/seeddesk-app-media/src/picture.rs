@@ -127,10 +127,16 @@ impl Picture {
         if self.width <= max_width && self.height <= max_height {
             return self;
         }
-        let ratio = (f64::from(max_width) / f64::from(self.width))
-            .min(f64::from(max_height) / f64::from(self.height));
-        let side = |edge: i32| ((f64::from(edge) * ratio).round() as i32).max(1);
-        let (width, height) = (side(self.width), side(self.height));
+        let (width, height) = fitted_size((self.width, self.height), (max_width, max_height));
+        self.reduced_to(width, height)
+    }
+
+    /// Averages down to exactly `width` by `height`, each at least 1 and no
+    /// larger than the picture's own.
+    fn reduced_to(self, width: i32, height: i32) -> Self {
+        if (width, height) == (self.width, self.height) {
+            return self;
+        }
         let span = |at: i32, small: i32, large: i32| {
             let from = i64::from(at) * i64::from(large) / i64::from(small);
             let to = (i64::from(at) + 1) * i64::from(large) / i64::from(small);
@@ -168,6 +174,17 @@ impl Picture {
             pixels,
         }
     }
+}
+
+/// The size a picture of `size` is reduced to so that it fits within `most`,
+/// keeping its shape: its own size when it fits already.
+fn fitted_size((width, height): (i32, i32), most: (i32, i32)) -> (i32, i32) {
+    if width <= most.0 && height <= most.1 {
+        return (width, height);
+    }
+    let ratio = (f64::from(most.0) / f64::from(width)).min(f64::from(most.1) / f64::from(height));
+    let side = |edge: i32| ((f64::from(edge) * ratio).round() as i32).max(1);
+    (side(width), side(height))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -432,24 +449,82 @@ pub(super) fn decode_checked(
 ) -> Result<Picture, CancellableError<Unreadable>> {
     check.check()?;
     let format = check.finish(Format::of(bytes).ok_or(Unreadable::NotAPicture))?;
-    let picture = match format {
-        Format::Png => png(bytes, limits),
-        Format::Jpeg => jpeg::decode(bytes, limits),
-        Format::Gif => gif::decode(bytes, limits),
-        Format::Bmp => bmp::decode(bytes, limits),
-        Format::Ico => ico::decode(bytes, limits),
-        Format::WebP => webp::decode(bytes, limits),
-    };
-    let picture = check.finish(picture)?;
+    let picture = check.finish(decode_format(format, bytes, limits))?;
     let orientation =
         orientation::read(&mut std::io::Cursor::new(bytes), format, bytes.len() as u64);
     check.check()?;
     check.finish(orientation.apply(picture))
 }
 
+/// The pixels as the file stores them, before any orientation.
+fn decode_format(format: Format, bytes: &[u8], limits: Limits) -> Result<Picture, Unreadable> {
+    match format {
+        Format::Png => png(bytes, limits),
+        Format::Jpeg => jpeg::decode(bytes, limits),
+        Format::Gif => gif::decode(bytes, limits),
+        Format::Bmp => bmp::decode(bytes, limits),
+        Format::Ico => ico::decode(bytes, limits),
+        Format::WebP => webp::decode(bytes, limits),
+    }
+}
+
+/// A picture made no larger than it is drawn.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fitted {
+    pub picture: Picture,
+    /// How wide and how tall the picture in the file is, the way up it is
+    /// meant to be seen.
+    pub original: (i32, i32),
+}
+
+/// Decodes a picture to fit within `edge` both ways, keeping its shape and never enlarging it.
+/// A JPEG is read at the smallest [`jpeg::Reduction`] that still covers that size, and every
+/// picture is turned the way up its camera held it after it was made small, so neither step
+/// touches the pixels of the full picture. `limits` apply to the size the file states, and
+/// `cancelled` is asked between the steps as in [`decode_cancellable`].
+pub fn decode_fitted(
+    bytes: &[u8],
+    limits: Limits,
+    edge: i32,
+    cancelled: &impl Fn() -> bool,
+) -> Result<Fitted, CancellableError<Unreadable>> {
+    let check = ReadCheck::new(cancelled);
+    check.check()?;
+    let edge = edge.max(1);
+    let format = check.finish(Format::of(bytes).ok_or(Unreadable::NotAPicture))?;
+    let (picture, stated) = if format == Format::Jpeg {
+        let (width, height) = check.finish(jpeg::size(bytes))?;
+        check.finish(self::check(width, height, limits))?;
+        // `check` allowed both edges, so both are whole `i32`s.
+        let stated = (width as i32, height as i32);
+        let wanted = fitted_size(stated, (edge, edge));
+        let reduction =
+            jpeg::Reduction::covering(width, height, (wanted.0 as u32, wanted.1 as u32));
+        let picture = check.finish(jpeg::decode_reduced(bytes, limits, reduction))?;
+        (picture, stated)
+    } else {
+        let picture = check.finish(decode_format(format, bytes, limits))?;
+        let stated = (picture.width, picture.height);
+        (picture, stated)
+    };
+    let (width, height) = fitted_size(stated, (edge, edge));
+    let picture = picture.reduced_to(width, height);
+    let orientation =
+        orientation::read(&mut std::io::Cursor::new(bytes), format, bytes.len() as u64);
+    check.check()?;
+    Ok(Fitted {
+        picture: check.finish(orientation.apply(picture))?,
+        original: orientation.dimensions(stated.0, stated.1),
+    })
+}
+
 #[cfg(test)]
 #[path = "picture/cancellation_tests.rs"]
 mod cancellation_tests;
+
+#[cfg(test)]
+#[path = "picture/fitted_tests.rs"]
+mod fitted_tests;
 
 #[cfg(test)]
 #[path = "picture/admission_tests.rs"]

@@ -3,6 +3,9 @@
   "files": {
     "fixtures/qr/text.modules": "MIT",
     "fixtures/qr/binary.modules": "MIT",
-    "fixtures/qr/empty.modules": "MIT"
+    "fixtures/qr/empty.modules": "MIT",
+    "fixtures/qr/latin1.modules": "MIT",
+    "fixtures/qr/shift-jis.modules": "MIT",
+    "fixtures/qr/micro.modules": "MIT"
   }
 }

@@ -6,9 +6,7 @@ use crate::events::mpsc::{self, TryRecvError};
 use crate::gate::artifacts::receipts::{
     clear_protected_build, clear_vm_lab_bundle, restore_protected_build, restore_vm_lab_bundle,
 };
-use crate::gate::broker::operation::{
-    run_brokered_build, run_brokered_test_all_profile, run_brokered_vm_lab_build,
-};
+use crate::gate::broker::operation::{run_brokered_build, run_brokered_vm_lab_build};
 use crate::gate::broker::state::{
     ActiveBrokerBuild, BrokerBuildState, BuildBrokerAccess, BuildBrokerExecution, ChatBuildBroker,
     GateLifecycleEvent, RunningGate,
@@ -745,6 +743,7 @@ impl ChatBuildBroker {
                     | BuildRequestKind::PreviewBuild
             ) && !requested.profile
                 && !requested.keep_going
+                && !requested.vm_keep_going
                 && requested.vm_case.is_none()
                 && requested.vm_selection.is_none()
                 && requested.focused_command.is_some()
@@ -1536,16 +1535,10 @@ fn run_authenticated_build(
             b"GATE_FRESH changes nothing: a job that passed for these inputs never runs again.\n",
         )?;
     }
-    if (requested.profile && requested.kind != BuildRequestKind::Acceptance)
-        || (requested.keep_going
-            && !matches!(
-                requested.kind,
-                BuildRequestKind::Acceptance | BuildRequestKind::FlakeGate
-            ))
-    {
+    if !requested.options_fit() {
         let _ = send_build_broker_error(
             &mut stream,
-            "only an acceptance gate takes the profile option, and only it or a Flake Gate keep-going; make test-all-profile is its own operation",
+            "only an acceptance gate takes the profile option, only it, a Flake Gate or make test-all-profile keep-going, and only make test-all-profile the VM keep-going beside it",
         );
         bail!("an acceptance option arrived on a build request that takes none");
     }
@@ -1578,15 +1571,8 @@ fn run_authenticated_build(
             active_build,
             fault_twins,
         ),
-        BuildRequestKind::TestAllProfile(mode) => run_brokered_test_all_profile(
-            stream.try_clone()?,
-            execution,
-            build_state,
-            stop,
-            active_build,
-            mode,
-        ),
         BuildRequestKind::FocusedVm(_)
+        | BuildRequestKind::TestAllProfile(_)
         | BuildRequestKind::FocusedCommand
         | BuildRequestKind::FreshInstall
         | BuildRequestKind::PreviewBuild => super::operation::run_brokered_operation(

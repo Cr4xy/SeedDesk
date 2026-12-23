@@ -756,11 +756,29 @@ mod tests {
 
     #[test]
     fn every_shipped_material_holds_in_range_on_gles() {
-        for material in crate::theme_bundle::shipped_bundles::SHIPPED_MATERIALS {
-            let compiled =
-                validate_and_compile_with_policy(&material.wgsl(), &ShaderPolicy::theme_material())
+        use crate::theme_bundle::{
+            shipped_bundle_source, BundleAssetSource, MAX_MATERIAL_WGSL_BYTES,
+        };
+        use seeddesk_appearance::appearance::theme::{Theme, SHIPPED};
+        let mut checked = 0usize;
+        for shipped in SHIPPED {
+            let theme = Theme::parse(shipped.file).expect("shipped theme parses");
+            let Some(bundle) = theme.bundle else {
+                continue;
+            };
+            let source = shipped_bundle_source(shipped.name).expect("bundled theme carries files");
+            for material in &bundle.materials {
+                let bytes = source
+                    .read_asset(&material.wgsl_path, MAX_MATERIAL_WGSL_BYTES)
                     .unwrap_or_else(|e| panic!("{}: {e:#}", material.id));
-            assert_eq!(compiled.glsl_es.len(), 2, "{}", material.id);
+                let wgsl = String::from_utf8(bytes).expect("material WGSL is UTF-8");
+                let policy = crate::theme_bundle::preparation::MaterialBudget::of(material.role);
+                let compiled = validate_and_compile_with_policy(&wgsl, &policy.policy())
+                    .unwrap_or_else(|e| panic!("{}: {e:#}", material.id));
+                assert_eq!(compiled.glsl_es.len(), 2, "{}", material.id);
+                checked += 1;
+            }
         }
+        assert!(checked > 0, "at least one shipped bundle material checked");
     }
 }

@@ -16,10 +16,7 @@ use seeddesk_app_ui::search::Query;
 use seeddesk_control_ui::{Action, Model, Row, View};
 
 use self::controller::Controller;
-use self::model::{
-    Acceptance, Failure, Operation, SavedBuildEntry, Snapshot, StatusMessage,
-    MAX_DISPLAYED_SAVED_BUILDS,
-};
+use self::model::{Acceptance, Failure, Operation, SavedBuildEntry, Snapshot, StatusMessage};
 
 pub struct Installations {
     controller: Controller,
@@ -134,14 +131,6 @@ fn failure_notice(failure: &Failure) -> String {
         }
         Failure::TimedOut => locale::text("error-timed-out").to_owned(),
         Failure::Transport => locale::text("error-transport").to_owned(),
-    }
-}
-
-fn failure_detail(failure: &Failure) -> Option<&str> {
-    match failure {
-        Failure::AuthorizationCancelled(Some(detail)) if !detail.is_empty() => Some(detail),
-        Failure::CommandFailed(detail) if !detail.is_empty() => Some(detail),
-        _ => None,
     }
 }
 
@@ -329,7 +318,6 @@ impl Model for Installations {
                     .saved_builds
                     .iter()
                     .filter(|saved_build| saved_build_matches(&query, saved_build))
-                    .take(MAX_DISPLAYED_SAVED_BUILDS)
                     .collect();
                 let mut build_counts: HashMap<String, usize> = HashMap::new();
                 for saved_build in &visible {
@@ -361,7 +349,7 @@ impl Model for Installations {
             }
         }
 
-        // Place status/error rows below controls so toggling them never shifts buttons above.
+        // Place status rows below controls so toggling them never shifts buttons above.
         match &state.running {
             Some(Operation::Load {
                 requires_root_switch,
@@ -389,9 +377,6 @@ impl Model for Installations {
                         StatusMessage::HelperOutput(text) => text.clone(),
                     };
                     rows.push(Row::text("status:last", line));
-                }
-                if let Some(detail) = state.failure.as_ref().and_then(failure_detail) {
-                    rows.push(Row::text("error:detail", detail));
                 }
             }
         }

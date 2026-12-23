@@ -23,7 +23,6 @@ test-support = [
     "seeddesk-core/harness-clock",
     "seeddesk-core/lock-contention",
     "seeddesk-mutator-paint/test-support",
-    "seeddesk-mutator-test-jobs/test-support",
 ]
 
 [dependencies]
@@ -42,7 +41,6 @@ seeddesk-contract-source = { path = "../seeddesk-contract-source" }
 seeddesk-locale = { path = "../seeddesk-locale" }
 seeddesk-mutator-locale = { path = "../seeddesk-mutator-locale" }
 seeddesk-mutator-paint = { path = "../seeddesk-mutator-paint" }
-seeddesk-mutator-test-jobs = { path = "../seeddesk-mutator-test-jobs" }
 seeddesk-tool-sandbox = { path = "../seeddesk-tool-sandbox" }
 # The bounded SVG path parser theme installation and preview read bundle
 # pictures with, the one the renderer uses, so both count path data alike.
@@ -63,6 +61,7 @@ seeddesk-asset-repositories = { path = "../seeddesk-asset-repositories", feature
 seeddesk-atomic-file = { path = "../seeddesk-atomic-file", features = ["test-support"] }
 seeddesk-core = { path = "../seeddesk-core", features = ["harness-clock", "lock-contention"] }
 seeddesk-mutator-paint = { path = "../seeddesk-mutator-paint", features = ["test-support"] }
+# The scheduler status stand-in the gate inspection tests ask.
 seeddesk-mutator-test-jobs = { path = "../seeddesk-mutator-test-jobs", features = ["test-support"] }
 seeddesk-test-seal = { path = "../seeddesk-test-seal" }
 # The measurement support of the ignored workload tests (scripts/performance.py).

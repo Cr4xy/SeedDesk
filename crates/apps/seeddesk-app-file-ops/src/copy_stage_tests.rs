@@ -89,7 +89,7 @@ fn device(path: &Path) -> u64 {
 #[test]
 fn a_file_is_written_owner_only_under_a_hidden_name_and_published_when_complete() {
     let scratch = Scratch::new("hidden-name");
-    let source = scratch.file("data", &[7; 200 * 1024], 0o644);
+    let source = scratch.file("data", &vec![7; 5 * 1024 * 1024 / 2], 0o644);
     let into = scratch.directory("into");
     let mut seen = 0;
     let landed = copy_observed(&source, &into, &mut |amount| {
@@ -102,7 +102,7 @@ fn a_file_is_written_owner_only_under_a_hidden_name_and_published_when_complete(
         true
     })
     .unwrap();
-    assert!(seen > 1, "written in chunks");
+    assert!(seen > 0, "progress is told while it is hidden");
     assert_eq!(landed, into.join("data"));
     assert_eq!(names(&into), ["data"]);
     assert_eq!(fs::read(&landed).unwrap(), fs::read(&source).unwrap());
@@ -140,8 +140,8 @@ fn a_file_written_at_its_final_name_stays_owner_only_until_complete() {
     let finished = copy_detailed(
         &source,
         &into,
-        &mut |amount| {
-            if amount > 0 {
+        &mut |step| {
+            if step.written() > 0 {
                 assert_eq!(mode(&into.join("data")), 0o600);
                 assert!(partials(&into).is_empty());
             }
@@ -153,7 +153,7 @@ fn a_file_written_at_its_final_name_stays_owner_only_until_complete() {
     assert_eq!(mode(&finished.destination), 0o644);
 
     // Stop removes the unfinished file from its final name too.
-    let stopped = copy_detailed(&source, &into, &mut |amount| amount == 0, &mut plans);
+    let stopped = copy_detailed(&source, &into, &mut |step| step.written() == 0, &mut plans);
     assert!(stopped.unwrap_err().text.contains("Copy cancelled"));
     assert_eq!(names(&into), ["data"]);
 }

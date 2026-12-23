@@ -1,6 +1,6 @@
 use super::*;
 use seeddesk_ui::appearance::{
-    contrast_ratio, contrasted_in, high_contrast, motion, skin,
+    contrast_ratio, contrasted_in, high_contrast, skin,
     theme::{shell::ShellPalette, Color, Scheme, Theme},
     Ink, TrustedSurface,
 };
@@ -866,7 +866,7 @@ pub(super) fn push_bar(
 /// Dark bars keep Original's exact shades; light bars use a built-in dark-ink
 /// counterpart so notices read cleanly on light themes without stamping a dark
 /// slab across the bar.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct BarNoticePalette {
     warning: Color,
     on_warning: Color,
@@ -892,29 +892,24 @@ impl BarNoticePalette {
         scheme: Scheme::Dark,
     };
 
-    fn light() -> Self {
-        static LIGHT: std::sync::OnceLock<BarNoticePalette> = std::sync::OnceLock::new();
-        *LIGHT.get_or_init(|| {
-            let paper = seeddesk_ui::appearance::theme::SHIPPED
-                .iter()
-                .find(|shipped| shipped.name == "paper")
-                .and_then(|shipped| Theme::parse(shipped.file).ok())
-                .expect("embedded Paper theme parses");
-            let p = &paper.palette.shell;
-            Self {
-                warning: p.status.warning,
-                on_warning: p.status.on_warning,
-                recording: p.status.recording,
-                text: p.text,
-                // Paper's `panel_disabled` clears 3:1 across every light bar
-                // and hover shade as well as high-contrast white.
-                status_dim: p.panel_disabled,
-                volume_muted: p.panel_disabled,
-                panel_disabled: p.panel_disabled,
-                button_hover: p.button_hover,
-                scheme: Scheme::Light,
-            }
-        })
+    /// Built-in dark-ink counterpart for light bars and high-contrast light
+    /// grounds. Stored directly as compile-time constants beside
+    /// `ShellPalette::ORIGINAL` so light bars never depend on optional
+    /// packaged themes in `SHIPPED`.
+    const LIGHT: Self = Self {
+        warning: ShellPalette::LIGHT_BAR_NOTICE_WARNING,
+        on_warning: ShellPalette::LIGHT_BAR_NOTICE_ON_WARNING,
+        recording: ShellPalette::LIGHT_BAR_NOTICE_RECORDING,
+        text: ShellPalette::LIGHT_BAR_NOTICE_TEXT,
+        status_dim: ShellPalette::LIGHT_BAR_NOTICE_MUTED,
+        volume_muted: ShellPalette::LIGHT_BAR_NOTICE_MUTED,
+        panel_disabled: ShellPalette::LIGHT_BAR_NOTICE_MUTED,
+        button_hover: ShellPalette::LIGHT_BAR_NOTICE_BUTTON_HOVER,
+        scheme: Scheme::Light,
+    };
+
+    const fn light() -> Self {
+        Self::LIGHT
     }
 
     /// Lighter built-in neutral ink for a hovered dark-bar dim or muted
@@ -1022,11 +1017,14 @@ fn bar_slot_clear(output: ShellOutput, inlay_slots: &[Rect], slot: Rect) -> bool
 
 /// Checks whether the active theme's already-painted bar gives `slot` an
 /// opaque, unobstructed, high-contrast ground for SeedDesk's built-in dark or
-/// light notice palette. Returns `None` when an opaque built-in backing is
-/// needed to keep the mark visible.
+/// light notice palette. `painted` is what the bar's skin or recipe painted
+/// ([`painted_bar`]); the palette must read against all of it that stands over
+/// `slot` beyond the face ([`skin::bar_surface_over`]) as well as against the
+/// face. Returns `None` when an opaque built-in backing is needed to keep the
+/// mark visible.
 fn bar_notice_ground(
     active: &Theme,
-    active_bar_look: &skin::Look,
+    painted: Option<&[skin::Op]>,
     output: ShellOutput,
     inlay_slots: &[Rect],
     slot: Rect,
@@ -1051,26 +1049,65 @@ fn bar_notice_ground(
             }
         };
     }
-    let bar_rgb = bar.rgb_channels();
-    let vitrail_sheen = (skin::Kind::Bar.variant_for(active, active_bar_look) == skin::VITRAIL
-        && !output.edge.is_side())
-    .then(|| {
-        let sheen = motion::blend(
-            Color::TRANSPARENT,
-            active.palette.widgets.shared_bevel_light,
-            0.14,
-        );
-        composite_over_opaque(bar_rgb, sheen)
-    });
+    let layers = match painted {
+        Some(painted) => skin::bar_surface_over(painted, area(bar_rect(output)), area(slot))?,
+        None => Vec::new(),
+    };
+    // Every ground a mark may stand on: the face, and each layer laid over every ground under it,
+    // which may cover the slot only in part and so leaves those showing too.
+    let mut grounds = vec![bar.rgb_channels()];
+    for layer in layers {
+        let laid = grounds
+            .iter()
+            .flat_map(|ground| {
+                layer
+                    .iter()
+                    .map(move |tint| composite_over_opaque(*ground, *tint))
+            })
+            .collect::<Vec<_>>();
+        for ground in laid {
+            if !grounds.contains(&ground) {
+                grounds.push(ground);
+            }
+        }
+        if grounds.len() > MAX_NOTICE_GROUNDS {
+            return None;
+        }
+    }
     let light = BarNoticePalette::light();
     let order = match active.scheme {
         Scheme::Light => [light, BarNoticePalette::DARK],
         Scheme::Dark => [BarNoticePalette::DARK, light],
     };
     order.into_iter().find(|candidate| {
-        candidate.contrasts_with(bar_rgb)
-            && vitrail_sheen.is_none_or(|sheen| candidate.contrasts_with(sheen))
+        grounds
+            .iter()
+            .all(|ground| candidate.contrasts_with(*ground))
     })
+}
+
+/// The most grounds a bar's art may leave under one notice before SeedDesk lays its own backing
+/// there instead of weighing them all.
+const MAX_NOTICE_GROUNDS: usize = 64;
+
+/// What `active` paints `output`'s bar with, exactly as it is drawn; nothing for a bar drawn by
+/// the plain standard skin, which lays only its face and edge.
+fn painted_bar(active: &Theme, output: ShellOutput) -> Option<Vec<skin::Op>> {
+    // High contrast draws the standard bar, and its notices are judged on its face alone.
+    if high_contrast() || skin::Kind::Bar.draws_standard(active) {
+        return None;
+    }
+    let mut painted = skin::Recording::new();
+    paint_bar(&mut painted, active, output.edge, bar_rect(output));
+    Some(painted.ops)
+}
+
+/// Which built-in notice palette `slot` on `output`'s bar is drawn in under `active`, as the bar's
+/// notices decide it; none where it needs an opaque built-in backing.
+#[cfg(test)]
+pub(super) fn bar_notice_scheme(active: &Theme, output: ShellOutput, slot: Rect) -> Option<Scheme> {
+    let painted = painted_bar(active, output);
+    bar_notice_ground(active, painted.as_deref(), output, &[], slot).map(|palette| palette.scheme)
 }
 
 fn bar_notice_active_hover(
@@ -1153,7 +1190,7 @@ impl BarNotices {
         }
         let bar = bar_rect(output);
         let active_theme = shell_theme();
-        let active_bar_look = bar_look();
+        let active_bar_painted = painted_bar(&active_theme, output);
         let active_button_look = bar_button_look();
         let mut runs = Vec::new();
 
@@ -1169,7 +1206,7 @@ impl BarNotices {
          -> bool {
             let ground = bar_notice_ground(
                 &active_theme,
-                &active_bar_look,
+                active_bar_painted.as_deref(),
                 output,
                 &self.inlay_slots,
                 slot,
@@ -2057,11 +2094,8 @@ pub(super) fn push_window_buttons(
         return;
     };
     push_shell_scrollbar(scene.solids, grid, view.scrollbar, false);
-    if theme.reactions.mechanism.is_some()
-        && detail.draws_readings()
-        && detail.draws_labels_as_images()
-    {
-        bar::place_link(state, output, index, &view, &mut scene);
+    if detail.draws_readings() && detail.draws_labels_as_images() {
+        chrome_slots::offer_panel_bar(state, output, index, &view);
     }
     for button in view.buttons {
         // Closed pinned apps sink darker than the bar and put-away windows draw as a shallower
@@ -2846,3 +2880,27 @@ pub(super) fn push_arrow(
 pub(super) const START_MENU_DRAW: WidgetSite = widget_site!(Draw);
 
 pub(super) use seeddesk_shell_paint::primitives::push_solid;
+
+#[cfg(test)]
+pub(super) mod bar_notice_palette_checks {
+    use super::*;
+
+    pub(in crate::desktop) fn assert_bar_notice_light_palette_const() {
+        // Compile-time evaluation proves `BarNoticePalette::light()` is a pure
+        // constant with zero runtime lookup into `SHIPPED`.
+        const LIGHT: BarNoticePalette = BarNoticePalette::light();
+        assert_eq!(BarNoticePalette::light(), LIGHT);
+        assert_eq!(LIGHT, BarNoticePalette::LIGHT);
+        assert_eq!(LIGHT.warning.to_rgba(), [0x6c, 0x49, 0x00, 0xff]);
+        assert_eq!(LIGHT.on_warning.to_rgba(), [0xee, 0xea, 0xe5, 0xff]);
+        assert_eq!(LIGHT.recording.to_rgba(), [0xae, 0x2b, 0x23, 0xff]);
+        assert_eq!(LIGHT.text.to_rgba(), [0x1b, 0x18, 0x13, 0xff]);
+        assert_eq!(LIGHT.status_dim.to_rgba(), [0x50, 0x4c, 0x47, 0xff]);
+        assert_eq!(LIGHT.volume_muted.to_rgba(), [0x50, 0x4c, 0x47, 0xff]);
+        assert_eq!(LIGHT.panel_disabled.to_rgba(), [0x50, 0x4c, 0x47, 0xff]);
+        assert_eq!(LIGHT.button_hover.to_rgba(), [0xcb, 0xc0, 0xac, 0xff]);
+        assert_eq!(LIGHT.scheme, Scheme::Light);
+        assert!(LIGHT.contrasts_with([0xff, 0xff, 0xff]));
+        assert!(LIGHT.contrasts_with([0xef, 0xea, 0xe0]));
+    }
+}

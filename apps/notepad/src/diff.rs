@@ -183,6 +183,62 @@ pub fn align(left: &[&str], right: &[&str]) -> Vec<DiffRow> {
     rows
 }
 
+/// The runs of neighbouring rows the two sides differ on, from the top: the changes a reader steps
+/// through.
+pub fn changes(rows: &[DiffRow]) -> Vec<Range<usize>> {
+    let mut found: Vec<Range<usize>> = Vec::new();
+    for (index, _) in rows.iter().enumerate().filter(|(_, row)| row.changed) {
+        match found.last_mut() {
+            Some(last) if last.end == index => last.end = index + 1,
+            _ => found.push(index..index + 1),
+        }
+    }
+    found
+}
+
+/// Which of `changes` follows the one `row` stands in or after, or comes before it, coming round
+/// at either end.
+pub fn step(changes: &[Range<usize>], row: usize, later: bool) -> Option<usize> {
+    let last = changes.len().checked_sub(1)?;
+    Some(if later {
+        let next = changes.partition_point(|change| change.start <= row);
+        if next > last {
+            0
+        } else {
+            next
+        }
+    } else {
+        changes
+            .partition_point(|change| change.end <= row)
+            .checked_sub(1)
+            .unwrap_or(last)
+    })
+}
+
+/// The line one side shows on row `at`, or on the nearest row to it where that side has one; the
+/// row below wins over one as far above.
+pub fn nearest_line(
+    rows: &[DiffRow],
+    at: usize,
+    side: impl Fn(&DiffRow) -> Option<usize>,
+) -> Option<usize> {
+    let at = at.min(rows.len());
+    let below = rows[at..]
+        .iter()
+        .enumerate()
+        .find_map(|(away, row)| Some((away, side(row)?)));
+    let above = rows[..at]
+        .iter()
+        .rev()
+        .enumerate()
+        .find_map(|(away, row)| Some((away + 1, side(row)?)));
+    [below, above]
+        .into_iter()
+        .flatten()
+        .min_by_key(|(away, _)| *away)
+        .map(|(_, line)| line)
+}
+
 /// How many lines went out of the left side and came in on the right.
 pub fn tally(rows: &[DiffRow]) -> (usize, usize) {
     rows.iter()
@@ -286,7 +342,9 @@ pub fn changed_parts(left: &str, right: &str) -> (Vec<Range<usize>>, Vec<Range<u
 
 #[cfg(test)]
 mod tests {
-    use super::{align, changed_parts, shortest_edit, tally, DiffRow, Step};
+    use super::{
+        align, changed_parts, changes, nearest_line, shortest_edit, step, tally, DiffRow, Step,
+    };
 
     fn row(left: Option<usize>, right: Option<usize>, changed: bool) -> DiffRow {
         DiffRow {
@@ -332,6 +390,49 @@ mod tests {
             ]
         );
         assert_eq!(tally(&rows), (2, 1));
+    }
+
+    #[test]
+    fn changes_are_stepped_through_from_any_row_and_come_round() {
+        assert!(changes(&[]).is_empty());
+        assert_eq!(step(&[], 0, true), None);
+        let rows = align(
+            &["a", "old", "gone", "b", "c", "d", "last"],
+            &["a", "new", "b", "c", "came", "d"],
+        );
+        let found = changes(&rows);
+        assert_eq!(found, vec![1..3, 5..6, 7..8]);
+        for (row, next, previous) in [
+            (0, 0, 2),
+            (1, 1, 2),
+            (2, 1, 2),
+            (3, 1, 0),
+            (5, 2, 0),
+            (6, 2, 1),
+            (7, 0, 1),
+        ] {
+            assert_eq!(step(&found, row, true), Some(next), "after row {row}");
+            assert_eq!(step(&found, row, false), Some(previous), "before row {row}");
+        }
+    }
+
+    #[test]
+    fn a_row_one_side_left_empty_has_the_nearest_line_of_that_side() {
+        let left = |row: &DiffRow| row.left;
+        let right = |row: &DiffRow| row.right;
+        let gone = align(&["a", "x", "y", "b"], &["a", "b"]);
+        assert_eq!(nearest_line(&gone, 1, left), Some(1));
+        assert_eq!(nearest_line(&gone, 1, right), Some(0), "the line above");
+        assert_eq!(nearest_line(&gone, 2, right), Some(1), "the line below");
+        let one = align(&["a", "b"], &["a", "x", "b"]);
+        assert_eq!(nearest_line(&one, 1, left), Some(1), "as near, so below");
+        let top = align(&["x", "y", "b"], &["b"]);
+        assert_eq!(
+            nearest_line(&top, 0, right),
+            Some(0),
+            "nothing stands above"
+        );
+        assert_eq!(nearest_line(&[], 0, left), None);
     }
 
     #[test]

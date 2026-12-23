@@ -353,3 +353,64 @@ fn a_child_replaced_by_a_link_after_it_was_listed_is_unlinked_and_never_entered(
     assert_eq!(fs::read(moved.join("inner")).unwrap(), b"inner");
     fs::set_permissions(&keep, fs::Permissions::from_mode(0o700)).unwrap();
 }
+
+#[test]
+fn a_stopped_removal_keeps_everything_it_had_not_reached_and_counts_what_is_gone() {
+    seeddesk_test_seal::seal_test!();
+    let fixture = tempfile::tempdir().unwrap();
+    let tree = fixture.path().join("tree");
+    fs::create_dir_all(tree.join("inner")).unwrap();
+    for index in 0..8 {
+        seeddesk_atomic_file::write(tree.join(format!("file-{index}")), b"x").unwrap();
+        seeddesk_atomic_file::write(tree.join(format!("inner/file-{index}")), b"x").unwrap();
+    }
+    let left = |root: &Path| {
+        let files = |path: &Path| {
+            fs::read_dir(path).map_or(0, |entries| {
+                entries
+                    .filter(|entry| entry.as_ref().unwrap().file_type().unwrap().is_file())
+                    .count()
+            })
+        };
+        files(root) + files(&root.join("inner"))
+    };
+    let cancelled = AtomicBool::new(false);
+    let mut gone = 0;
+    let error = remove_watched(
+        &tree,
+        &mut Watch {
+            cancelled: &cancelled,
+            removed: &mut || {
+                gone += 1;
+                cancelled.store(gone == 3, Ordering::Relaxed);
+            },
+        },
+    )
+    .unwrap_err();
+    assert!(matches!(error, Error::Cancelled(path) if path.starts_with(&tree)));
+    assert_eq!(gone, 3);
+    assert_eq!(left(&tree), 16 - gone);
+
+    cancelled.store(true, Ordering::Relaxed);
+    let mut watch = Watch {
+        cancelled: &cancelled,
+        removed: &mut || unreachable!("nothing is removed once stopped"),
+    };
+    assert!(matches!(
+        remove_watched(&tree, &mut watch),
+        Err(Error::Cancelled(path)) if path == tree
+    ));
+    cancelled.store(false, Ordering::Relaxed);
+    let mut rest = 0;
+    remove_watched(
+        &tree,
+        &mut Watch {
+            cancelled: &cancelled,
+            removed: &mut || rest += 1,
+        },
+    )
+    .unwrap();
+    // Sixteen files, the inner folder and the folder itself.
+    assert_eq!(gone + rest, 18);
+    assert!(!tree.exists());
+}

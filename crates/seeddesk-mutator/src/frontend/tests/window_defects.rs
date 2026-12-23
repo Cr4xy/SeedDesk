@@ -1156,17 +1156,19 @@ fn archive_explanation_scrolls_without_moving_or_activating_the_underlying_chat(
     window.mutator.scroll_sidebar(5);
     assert!(window.mutator.sidebar_first_visible > 0);
     window.mutator.window_question = Some(WindowQuestion::Archive(ArchiveConfirmation {
-        chat: window.mutator.chats[index].identity().to_owned(),
-        title: "Captured chat".to_owned(),
         scroll: 0,
-        keeps_worktree: false,
-        concerns: vec![
-            ArchiveConcern::Working,
-            ArchiveConcern::Building,
-            ArchiveConcern::Uncommitted,
-            ArchiveConcern::Conflict,
-            ArchiveConcern::Unaccepted,
-        ],
+        chats: vec![crate::ConcernedChat {
+            chat: window.mutator.chats[index].identity().to_owned(),
+            title: "Captured chat".to_owned(),
+            keeps_worktree: false,
+            concerns: vec![
+                ArchiveConcern::Working,
+                ArchiveConcern::Building,
+                ArchiveConcern::Uncommitted,
+                ArchiveConcern::Conflict,
+                ArchiveConcern::Unaccepted,
+            ],
+        }],
     }));
     window.draw();
     let transcript = window.mutator.chats[index].chat.scroll;

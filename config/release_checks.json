@@ -23,13 +23,13 @@
         "de": "Frische Installation: Linux Mint"
       },
       "description": {
-        "en": "Installs SeedDesk into a fresh Linux Mint virtual machine as the README says, checks what it installed, reboots and uninstalls it.",
-        "de": "Installiert SeedDesk wie im README beschrieben in eine frische virtuelle Linux-Mint-Maschine, prüft, was es installiert hat, startet neu und deinstalliert es."
+        "en": "Installs SeedDesk into a fresh Linux Mint virtual machine as the README says, checks what it installed, reboots, logs in at the login screen and uninstalls it.",
+        "de": "Installiert SeedDesk wie im README beschrieben in eine frische virtuelle Linux-Mint-Maschine, prüft, was es installiert hat, startet neu, meldet sich am Anmeldebildschirm an und deinstalliert es."
       },
       "repeatable": false,
       "steps": [
         ["make", "fresh-install-test", "ARGS=--distro mint base"],
-        ["make", "fresh-install-test", "ARGS=--distro mint run --revision HEAD --footprint --footprint-reboot --uninstall"]
+        ["make", "fresh-install-test", "ARGS=--distro mint run --revision HEAD --footprint --footprint-reboot --desktop-checks-after-footprint --uninstall"]
       ]
     },
     {
@@ -39,13 +39,13 @@
         "de": "Frische Installation: Arch Linux"
       },
       "description": {
-        "en": "Installs SeedDesk into a fresh Arch Linux virtual machine as the README says, checks what it installed, reboots and uninstalls it.",
-        "de": "Installiert SeedDesk wie im README beschrieben in eine frische virtuelle Arch-Linux-Maschine, prüft, was es installiert hat, startet neu und deinstalliert es."
+        "en": "Installs SeedDesk into a fresh Arch Linux virtual machine as the README says, checks what it installed, reboots, logs in at the login screen and uninstalls it.",
+        "de": "Installiert SeedDesk wie im README beschrieben in eine frische virtuelle Arch-Linux-Maschine, prüft, was es installiert hat, startet neu, meldet sich am Anmeldebildschirm an und deinstalliert es."
       },
       "repeatable": false,
       "steps": [
         ["make", "fresh-install-test", "ARGS=--distro arch base"],
-        ["make", "fresh-install-test", "ARGS=--distro arch run --revision HEAD --footprint --footprint-reboot --uninstall"]
+        ["make", "fresh-install-test", "ARGS=--distro arch run --revision HEAD --footprint --footprint-reboot --desktop-checks-after-footprint --uninstall"]
       ]
     },
     {
@@ -55,13 +55,13 @@
         "de": "Frische Installation: Ubuntu"
       },
       "description": {
-        "en": "Installs SeedDesk into a fresh Ubuntu virtual machine as the README says, checks what it installed, reboots and uninstalls it.",
-        "de": "Installiert SeedDesk wie im README beschrieben in eine frische virtuelle Ubuntu-Maschine, prüft, was es installiert hat, startet neu und deinstalliert es."
+        "en": "Installs SeedDesk into a fresh Ubuntu virtual machine as the README says, checks what it installed, reboots, logs in at the login screen and uninstalls it.",
+        "de": "Installiert SeedDesk wie im README beschrieben in eine frische virtuelle Ubuntu-Maschine, prüft, was es installiert hat, startet neu, meldet sich am Anmeldebildschirm an und deinstalliert es."
       },
       "repeatable": false,
       "steps": [
         ["make", "fresh-install-test", "ARGS=--distro ubuntu base"],
-        ["make", "fresh-install-test", "ARGS=--distro ubuntu run --revision HEAD --footprint --footprint-reboot --uninstall"]
+        ["make", "fresh-install-test", "ARGS=--distro ubuntu run --revision HEAD --footprint --footprint-reboot --desktop-checks-after-footprint --uninstall"]
       ]
     },
     {
@@ -71,13 +71,13 @@
         "de": "Frische Installation: Fedora"
       },
       "description": {
-        "en": "Installs SeedDesk into a fresh Fedora virtual machine as the README says, checks what it installed, reboots and uninstalls it.",
-        "de": "Installiert SeedDesk wie im README beschrieben in eine frische virtuelle Fedora-Maschine, prüft, was es installiert hat, startet neu und deinstalliert es."
+        "en": "Installs SeedDesk into a fresh Fedora virtual machine as the README says, checks what it installed, reboots, logs in at the login screen and uninstalls it.",
+        "de": "Installiert SeedDesk wie im README beschrieben in eine frische virtuelle Fedora-Maschine, prüft, was es installiert hat, startet neu, meldet sich am Anmeldebildschirm an und deinstalliert es."
       },
       "repeatable": false,
       "steps": [
         ["make", "fresh-install-test", "ARGS=--distro fedora base"],
-        ["make", "fresh-install-test", "ARGS=--distro fedora run --revision HEAD --footprint --footprint-reboot --uninstall"]
+        ["make", "fresh-install-test", "ARGS=--distro fedora run --revision HEAD --footprint --footprint-reboot --desktop-checks-after-footprint --uninstall"]
       ]
     }
   ]

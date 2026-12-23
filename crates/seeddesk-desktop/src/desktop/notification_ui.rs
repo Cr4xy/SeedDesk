@@ -1102,17 +1102,26 @@ fn notification_center_layout_for(
         remember_notification_targets(true, std::iter::empty());
         return None;
     }
-    // In the corner the bell that opens it stands nearest.
+    // In the corner the bell that opens it stands nearest: against the bar, and along it at the
+    // end of the bar the status section stands at, or beside that section between the others.
+    let along = |low: i32, high: i32, length: i32| {
+        let start = match section_panel_along(output, BarSection::Status, NOTIFICATION_MARGIN) {
+            PanelAlong::Start(start) => start,
+            PanelAlong::End(end) => end - length,
+        };
+        let low = low + NOTIFICATION_MARGIN;
+        start.clamp(low, (high - NOTIFICATION_MARGIN - length).max(low))
+    };
     let panel = Rect {
-        x: if output.edge == BarEdge::Left {
-            area.x + NOTIFICATION_MARGIN
-        } else {
-            area.right() - NOTIFICATION_MARGIN - width
+        x: match output.edge {
+            BarEdge::Left => area.x + NOTIFICATION_MARGIN,
+            BarEdge::Right => area.right() - NOTIFICATION_MARGIN - width,
+            BarEdge::Top | BarEdge::Bottom => along(area.x, area.right(), width),
         },
-        y: if output.edge == BarEdge::Top {
-            area.y + NOTIFICATION_MARGIN
-        } else {
-            area.bottom() - NOTIFICATION_MARGIN - height
+        y: match output.edge {
+            BarEdge::Top => area.y + NOTIFICATION_MARGIN,
+            BarEdge::Bottom => area.bottom() - NOTIFICATION_MARGIN - height,
+            BarEdge::Left | BarEdge::Right => along(area.y, area.bottom(), height),
         },
         width,
         height,

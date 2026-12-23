@@ -1,15 +1,21 @@
 //! Purely decorative theme reactions suppressed under reduced motion, high contrast, or Screen
 //! effects off (reaction::plays).
-//! Optional for older theme compatibility (unknown acts/personalities draw nothing); multi-pulse
-//! reactions give each pulse at least 2 * MIN_FLASH_HALF_MS.
+//! Optional for older theme compatibility; multi-pulse reactions give each pulse at least
+//! 2 * MIN_FLASH_HALF_MS.
+//!
+//! A reaction is drawn by its own [`ReactionRecipe`], and a notification personality by its own
+//! [`PersonalityRecipe`].
 
-pub mod mechanism;
+pub mod recipe;
 
 use super::motion::MIN_FLASH_HALF_MS;
 use super::sounds::Sound;
 use super::Color;
+use crate::appearance::skin::reaction::flashes;
+pub use recipe::{PersonalityRecipe, ReactionRecipe};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use std::sync::Arc;
 
 /// The longest a reaction may play. Like a transition, anything longer stops
 /// reading as the interface answering something and starts to get in the way.
@@ -22,9 +28,6 @@ pub const MAX_COLOURS: usize = 4;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Reactions {
-    /// A train of linked indicators for the bar's window buttons.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mechanism: Option<mechanism::Mechanism>,
     /// How a notification arrives, beyond the `notification` transition
     /// that brings it on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -37,7 +40,6 @@ pub struct Reactions {
 
 impl Reactions {
     pub const NONE: Self = Self {
-        mechanism: None,
         notification: None,
         mutator: MutatorReactions::NONE,
         desktop: DesktopReactions::NONE,
@@ -45,16 +47,10 @@ impl Reactions {
 
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.mechanism.is_none()
-            && self.notification.is_none()
-            && self.mutator.is_empty()
-            && self.desktop.is_empty()
+        self.notification.is_none() && self.mutator.is_empty() && self.desktop.is_empty()
     }
 
     pub fn validate(&self) -> Result<(), String> {
-        if let Some(train) = &self.mechanism {
-            train.validate()?;
-        }
         if let Some(personality) = &self.notification {
             personality
                 .validate()
@@ -78,16 +74,12 @@ impl Reactions {
     }
 
     /// Parses each reaction part independently so an unreadable newer field drops only that part
-    /// instead of failing the theme; unknown Act or Style names still read and draw nothing.
+    /// instead of failing the theme.
     #[must_use]
     pub fn readable(written: &Value) -> Self {
         let Value::Object(parts) = written else {
             return Self::NONE;
         };
-        let mechanism = parts
-            .get("mechanism")
-            .and_then(|value| serde_json::from_value::<mechanism::Mechanism>(value.clone()).ok())
-            .filter(|train| train.validate().is_ok());
         let notification = parts
             .get("notification")
             .and_then(|personality| serde_json::from_value::<Personality>(personality.clone()).ok())
@@ -109,7 +101,6 @@ impl Reactions {
             *desktop.slot(event) = entry("desktop", event.name());
         }
         Self {
-            mechanism,
             notification,
             mutator,
             desktop,
@@ -120,7 +111,6 @@ impl Reactions {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Personality {
-    pub style: Style,
     /// Duration in ms that the personality plays after the notification transition finishes
     /// bringing the card on screen.
     pub duration_ms: u32,
@@ -133,6 +123,28 @@ pub struct Personality {
     /// `warning`.
     #[serde(default, skip_serializing_if = "Sound::is_silent")]
     pub sound: Sound,
+    /// What is drawn. Shared, as it is read anew for every frame.
+    #[serde(with = "shared")]
+    pub recipe: Arc<PersonalityRecipe>,
+}
+
+/// A recipe is written as itself, whoever else holds it.
+mod shared {
+    use super::Arc;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub(super) fn serialize<T: Serialize, S: Serializer>(
+        recipe: &Arc<T>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        recipe.as_ref().serialize(serializer)
+    }
+
+    pub(super) fn deserialize<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Arc<T>, D::Error> {
+        Ok(Arc::new(T::deserialize(deserializer)?))
+    }
 }
 
 impl Personality {
@@ -141,7 +153,11 @@ impl Personality {
         colour_bounds(&self.colours)?;
         self.sound
             .validate()
-            .map_err(|reason| format!("has an invalid sound: {reason}"))
+            .map_err(|reason| format!("has an invalid sound: {reason}"))?;
+        self.recipe
+            .validate()
+            .map_err(|reason| format!("has a recipe that {reason}"))?;
+        flashes::personality(self)
     }
 
     #[must_use]
@@ -150,33 +166,11 @@ impl Personality {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Style {
-    /// Header bar sweeps across and words type in behind a scanning cursor; text is present for
-    /// screen readers from the start (only drawing is held back, and never under reduced motion).
-    Transmission,
-    /// A sticky note slapped onto the screen: a strip of tape holds it, and
-    /// a smudge of the slap fades round it.
-    StickyNote,
-    /// A cushion: the card lands with a warm glow that swells round it and
-    /// fades, puffing up a little dust where it lands.
-    Cushion,
-    /// A leaded stained-glass cartouche: a gilded crown crest sits on the
-    /// card, a multi-jewel halo and diamond light motes swell behind it, and
-    /// a diagonal cathedral sunbeam flashes across its corners.
-    StainedGlass,
-    /// A personality this build does not know: the card simply arrives.
-    #[serde(other)]
-    Unknown,
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Reaction {
-    pub act: Act,
     pub duration_ms: u32,
-    /// How many times the act plays within its duration, each pulse an even
+    /// How many times the recipe plays within its duration, each pulse an even
     /// share of it: one unless written.
     #[serde(default = "one", skip_serializing_if = "is_one")]
     pub pulses: u32,
@@ -185,6 +179,9 @@ pub struct Reaction {
     /// Reactions are always silent; desktop events play the theme's own sound in sounds.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub colours: Vec<Color>,
+    /// What is drawn. Shared, as it is read anew for every frame.
+    #[serde(with = "shared")]
+    pub recipe: Arc<ReactionRecipe>,
 }
 
 const fn one() -> u32 {
@@ -215,7 +212,11 @@ impl Reaction {
                 2 * MIN_FLASH_HALF_MS
             ));
         }
-        colour_bounds(&self.colours)
+        colour_bounds(&self.colours)?;
+        self.recipe
+            .validate()
+            .map_err(|reason| format!("has a recipe that {reason}"))?;
+        flashes::reaction(self)
     }
 }
 
@@ -235,37 +236,6 @@ fn colour_bounds(colours: &[Color]) -> Result<(), String> {
     } else {
         Err(format!("may name at most {MAX_COLOURS} colours"))
     }
-}
-
-/// The acts SeedDesk's library draws a reaction with. Each draws over the
-/// box the reaction concerns — a chat's row, a captured region, the volume
-/// panel — and only there.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Act {
-    /// A band of light sweeping across, leaving a glow along the box's
-    /// edge behind it: mission accomplished.
-    Sweep,
-    /// The box's edge glowing and fading, once a pulse: red alert.
-    Alert,
-    /// An ink stamp slammed onto the box, its word in a ruled frame, a
-    /// spatter of ink round it, fading out at the end.
-    Stamp,
-    /// Seventies stripes of warm colour sliding across the box's foot and
-    /// away again, with a bounce.
-    Groove,
-    /// A shutter's line of light scanning down the box, its corners
-    /// bracketed.
-    Scan,
-    /// A camera's flash fading off the box, photo corners settling on it.
-    Flash,
-    Ripple,
-    /// A faceted stained-glass diamond wave sweeping across the box in
-    /// jewel bands with gilded bevel flashes.
-    Prism,
-    /// An act this build does not know: nothing is drawn.
-    #[serde(other)]
-    Unknown,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

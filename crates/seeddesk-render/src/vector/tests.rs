@@ -1119,6 +1119,8 @@ fn strict_untrusted_budgets_are_no_looser_than_the_defaults() {
     assert!(s.max_font_bytes <= d.max_font_bytes);
     assert!(s.max_audio_bytes <= d.max_audio_bytes);
     assert!(s.max_audio_duration_ms <= d.max_audio_duration_ms);
+    assert!(s.max_text_bytes <= d.max_text_bytes);
+    assert!(s.max_bundle_text_bytes <= d.max_bundle_text_bytes);
     assert!(s.max_wasm_bytes <= d.max_wasm_bytes);
     assert!(s.max_bundle_total_bytes <= d.max_bundle_total_bytes);
     assert!(s.max_bundle_asset_count <= d.max_bundle_asset_count);
@@ -1138,8 +1140,9 @@ fn svg_pixel(picture: &RasterizedSvgDocument, x: u32, y: u32) -> [u8; 4] {
 
 #[test]
 fn every_shipped_svg_emblem_rasterises_to_a_crisp_bounded_picture() {
+    use crate::theme_bundle::{shipped_bundle_source, BundleAssetSource};
+    use seeddesk_appearance::appearance::theme::{BundleAssetKind, Theme, SHIPPED};
     let budgets = AssetDecodeBudgets::strict_untrusted();
-    let shipped = crate::theme_bundle::shipped_bundles::SHIPPED_ASSETS;
     // (asset, a user-space point inside the shape, one in a hole, its fill)
     let expected = [
         ("paper-seal", (50, 10), (50, 20), [0x2b, 0x21, 0x18]),
@@ -1147,8 +1150,20 @@ fn every_shipped_svg_emblem_rasterises_to_a_crisp_bounded_picture() {
         ("pit-arch", (20, 80), (50, 60), [0xb4, 0x53, 0x2a]),
     ];
     for (id, inside, hole, rgb) in expected {
-        let asset = shipped.iter().find(|a| a.id == id).unwrap();
-        let picture = rasterize_svg_document(asset.bytes, &budgets)
+        let bytes = SHIPPED
+            .iter()
+            .find_map(|shipped| {
+                let theme = Theme::parse(shipped.file).ok()?;
+                let asset = theme
+                    .bundle?
+                    .assets
+                    .into_iter()
+                    .find(|a| a.id == id && a.kind == BundleAssetKind::Svg)?;
+                let source = shipped_bundle_source(shipped.name)?;
+                source.read_asset(&asset.path, asset.max_bytes).ok()
+            })
+            .unwrap_or_else(|| panic!("shipped SVG asset {id}"));
+        let picture = rasterize_svg_document(&bytes, &budgets)
             .unwrap()
             .unwrap_or_else(|| panic!("{id} paints something"));
         // 100 × 100 user units at twice their size.

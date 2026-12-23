@@ -34,6 +34,7 @@ pub fn window_transform(window: u64) -> WindowVisualTransform {
         track: None,
         deform: None,
         catch: None,
+        toward: None,
     }
 }
 #[must_use]

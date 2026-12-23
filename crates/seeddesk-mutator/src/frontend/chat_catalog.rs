@@ -1205,6 +1205,10 @@ impl ChatCatalogPass {
         }
     }
 
+    pub(crate) fn finished_once(&self) -> bool {
+        self.reported_first
+    }
+
     pub(crate) fn archive_arriving(&self) -> Option<usize> {
         self.listed_archived.filter(|_| !self.reported_first)
     }

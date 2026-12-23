@@ -1,6 +1,7 @@
 use super::*;
 use crate::compositor::hardware_outputs::{sync_theme_bundle, theme_repository_listing};
 use crate::compositor::{RepositoryListing, ResolvedThemeBundle};
+use seeddesk_core::renderer_protocol::WireSynthVoice;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -17,6 +18,9 @@ const BIN_LKG: &str = "/lkg/seeddesk-renderer";
 const THEME_COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 
 type Peer = (PeerBehavior, PeerTelemetry);
+/// The voices and the wake each frame reports of a running world module.
+type WorldReport = (Vec<WireSynthVoice>, Option<u32>);
+type SaidOfWorld = Arc<Mutex<Option<WorldReport>>>;
 type OfferedPixels = (u64, Option<ClientBufferDamage>, Vec<u8>);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -37,15 +41,24 @@ struct PeerBehavior {
     hang_on_hello: bool,
     fail_ping: bool,
     crash_on_frame: Option<u32>,
+    reject_on_frame: Option<u32>,
     hang_on_frame: bool,
     hang_on_capture: bool,
     normal_tag_rgba: [u8; 4],
+    background_tag_rgba: [u8; 4],
+    /// Paints a background's left upper, right upper, left lower and right
+    /// lower quarters apart, instead of one plain colour.
+    background_quarters: Option<[[u8; 4]; 4]>,
     render_done_fence: bool,
     shown_reply: ShownReply,
     raster_capacity: Option<usize>,
     crash_on_raster: bool,
     crash_on_client_buffer: bool,
     refuse_client_buffer: bool,
+    /// Layouts the driver fails to import although the renderer listed them.
+    refuse_client_modifiers: Vec<u64>,
+    /// Draws into DMA-BUF swapchains too, whose plain memory stands in for the GPU's.
+    import_dmabuf_swapchains: bool,
     gpu_reads: Arc<Mutex<Vec<u64>>>,
     crash_on_stage_theme: bool,
     /// Disconnects on a staged bundle, never on Original (`Clear`).
@@ -60,6 +73,8 @@ struct PeerBehavior {
     protocol_minor: u16,
     transport: TransportKind,
     importable_formats: Vec<DrmFormatModifier>,
+    /// What each frame says of the theme's world module, while it runs one.
+    world: SaidOfWorld,
 }
 
 impl Default for PeerBehavior {
@@ -71,15 +86,20 @@ impl Default for PeerBehavior {
             hang_on_hello: false,
             fail_ping: false,
             crash_on_frame: None,
+            reject_on_frame: None,
             hang_on_frame: false,
             hang_on_capture: false,
             normal_tag_rgba: [220, 40, 20, 255],
+            background_tag_rgba: [20, 200, 90, 255],
+            background_quarters: None,
             render_done_fence: false,
             shown_reply: ShownReply::Presents,
             raster_capacity: None,
             crash_on_raster: false,
             crash_on_client_buffer: false,
             refuse_client_buffer: false,
+            refuse_client_modifiers: Vec::new(),
+            import_dmabuf_swapchains: false,
             gpu_reads: Arc::default(),
             crash_on_stage_theme: false,
             crash_on_bundle: false,
@@ -93,6 +113,7 @@ impl Default for PeerBehavior {
             protocol_minor: RENDERER_PROTOCOL_MINOR,
             transport: TransportKind::MemfdShm,
             importable_formats: Vec::new(),
+            world: Arc::default(),
         }
     }
 }
@@ -153,11 +174,14 @@ struct PeerLog {
     rasters_released: Vec<u64>,
     raster_offers: Vec<u64>,
     frame_surfaces: Vec<(u32, ScenePlaneKind, bool, Vec<u64>)>,
+    frame_surface_flags: Vec<Vec<(u64, bool, bool)>>,
     applied_deltas: Vec<(ScenePlaneKind, bool, Option<u64>, Vec<u8>)>,
     staged_themes: Vec<(String, Option<String>, Trust)>,
     output_color_tables: Vec<(u32, Vec<u8>)>,
     host_cards: Vec<bool>,
     particle_payloads: Vec<Option<Vec<u8>>>,
+    /// Every world message, and every frame as `None`, in the order they came.
+    world: Vec<Option<RendererMessage>>,
 }
 
 #[derive(Clone, Default)]
@@ -193,6 +217,16 @@ fn fill_rgba(buf: &mut [u8], w: u32, h: u32, stride: u32, rgba: [u8; 4]) {
     }
 }
 
+fn fill_quarters(buf: &mut [u8], (w, h): (u32, u32), stride: u32, quarters: [[u8; 4]; 4]) {
+    for y in 0..h {
+        for x in 0..w {
+            let quarter = usize::from(x >= w / 2) + 2 * usize::from(y >= h / 2);
+            let at = (y * stride + x * 4) as usize;
+            buf[at..at + 4].copy_from_slice(&quarters[quarter]);
+        }
+    }
+}
+
 fn apply_matrix(m: [[f32; 3]; 3], rgba: [u8; 4]) -> [u8; 4] {
     let rgb = [f32::from(rgba[0]), f32::from(rgba[1]), f32::from(rgba[2])];
     let ch = |r: [f32; 3]| {
@@ -218,7 +252,7 @@ enum MockStep {
     NoReply,
     Reply {
         proto_minor: u16,
-        msg: RendererMessage,
+        msg: Box<RendererMessage>,
         fds: Vec<OwnedFd>,
     },
     TimedOut,
@@ -278,14 +312,14 @@ impl MockDaemonState {
             .collect();
         MockStep::Reply {
             proto_minor: self.behavior.protocol_minor,
-            msg: RendererMessage::RendererReady {
+            msg: Box::new(RendererMessage::RendererReady {
                 backend: self.behavior.backend,
                 transport: self.behavior.transport,
                 device_identity: "mock-cpu".to_owned(),
                 fp16_linear_verified: self.behavior.fp16_linear_verified,
                 importable_formats: self.behavior.importable_formats.clone(),
                 build_id: self.behavior.build_id.clone(),
-            },
+            }),
             fds,
         }
     }
@@ -293,7 +327,7 @@ impl MockDaemonState {
     fn reply(msg: RendererMessage, fds: Vec<OwnedFd>) -> MockStep {
         MockStep::Reply {
             proto_minor: RENDERER_PROTOCOL_MINOR,
-            msg,
+            msg: Box::new(msg),
             fds,
         }
     }
@@ -322,12 +356,34 @@ impl MockDaemonState {
                 reused_idle_frame: status == FrameStatus::ReusedIdle,
                 timings,
                 theme_settled,
+                synth_voices: Vec::new(),
+                world_wake_after_ms: None,
+                world_active: false,
             },
             fence.into_iter().collect(),
         )
     }
 
     fn handle(&mut self, msg: &RendererMessage, fds: &[BorrowedFd<'_>]) -> MockStep {
+        let mut step = self.answer(msg, fds);
+        if let MockStep::Reply { msg, .. } = &mut step {
+            if let RendererMessage::FrameReady {
+                synth_voices,
+                world_wake_after_ms,
+                world_active,
+                ..
+            } = &mut **msg
+            {
+                self.telemetry.log().world.push(None);
+                if let Some((voices, wake)) = self.behavior.world.lock().unwrap().clone() {
+                    (*synth_voices, *world_wake_after_ms, *world_active) = (voices, wake, true);
+                }
+            }
+        }
+        step
+    }
+
+    fn answer(&mut self, msg: &RendererMessage, fds: &[BorrowedFd<'_>]) -> MockStep {
         use RendererMessage as M;
         let b = &self.behavior;
         match msg {
@@ -346,6 +402,14 @@ impl MockDaemonState {
                         SwapchainSlotDesc::MemfdShm {
                             stride, size_bytes, ..
                         } => Some((map_fd(*fd, *size_bytes as usize).unwrap(), *stride)),
+                        SwapchainSlotDesc::DmaBuf { planes, height, .. }
+                            if b.import_dmabuf_swapchains =>
+                        {
+                            let plane = &planes[0];
+                            let size = (plane.stride * height) as usize;
+                            let fd = fds[plane.fd_index as usize];
+                            Some((map_fd(fd, size).unwrap(), plane.stride))
+                        }
                         SwapchainSlotDesc::DmaBuf { .. } => None,
                     })
                     .collect();
@@ -398,7 +462,12 @@ impl MockDaemonState {
                 if b.crash_on_client_buffer {
                     return MockStep::Disconnect;
                 }
-                let (ok, error, reading) = if b.refuse_client_buffer {
+                let refused_layout = matches!(
+                    backing,
+                    ClientBufferBacking::DmaBuf { modifier, .. }
+                        if b.refuse_client_modifiers.contains(modifier)
+                );
+                let (ok, error, reading) = if b.refuse_client_buffer || refused_layout {
                     (false, Some("unsupported format".to_owned()), Vec::new())
                 } else {
                     if let (ClientBufferBacking::MemfdShm { size_bytes, .. }, Some(fd)) =
@@ -516,14 +585,17 @@ impl MockDaemonState {
                 plane,
                 shell_above_clients,
                 surfaces,
+                ..
             } => {
                 let ids = surfaces.iter().map(|s| s.surface_id).collect();
-                self.telemetry.log().frame_surfaces.push((
-                    *output_id,
-                    *plane,
-                    *shell_above_clients,
-                    ids,
-                ));
+                let flags = surfaces
+                    .iter()
+                    .map(|s| (s.surface_id, s.deform.is_some(), s.effect.is_some()))
+                    .collect();
+                let mut log = self.telemetry.log();
+                log.frame_surfaces
+                    .push((*output_id, *plane, *shell_above_clients, ids));
+                log.frame_surface_flags.push(flags);
                 MockStep::NoReply
             }
             M::ApplySceneDelta {
@@ -553,6 +625,7 @@ impl MockDaemonState {
                 host_card_shown,
                 shown_slot,
                 particles_ring_slice,
+                background_only,
                 ..
             } => {
                 self.telemetry.log().shown_slots.push(*shown_slot);
@@ -563,6 +636,17 @@ impl MockDaemonState {
                 self.telemetry.log().host_cards.push(*host_card_shown);
                 if b.crash_on_frame == Some(self.frame_counter) {
                     return MockStep::Disconnect;
+                }
+                if b.reject_on_frame == Some(self.frame_counter) {
+                    return Self::frame_ready(
+                        *output_id,
+                        *swapchain_slot,
+                        FrameStatus::Rejected,
+                        Vec::new(),
+                        None,
+                        false,
+                        0,
+                    );
                 }
                 if b.hang_on_frame {
                     return MockStep::TimedOut;
@@ -617,6 +701,7 @@ impl MockDaemonState {
                         255,
                     ];
                     let base = match plane {
+                        Normal if *background_only => b.background_tag_rgba,
                         Normal if out.last_normal.is_empty() => bg,
                         Normal => b.normal_tag_rgba,
                         Exclusive => [40, 40, 60, 255],
@@ -624,6 +709,14 @@ impl MockDaemonState {
                     let live = apply_matrix(out.color_matrix, base);
                     let (mem, stride) = &mut out.slots[*swapchain_slot as usize];
                     fill_rgba(mem.as_mut_slice(), out.width, out.height, *stride, live);
+                    if let Some(quarters) = b.background_quarters.filter(|_| *background_only) {
+                        fill_quarters(
+                            mem.as_mut_slice(),
+                            (out.width, out.height),
+                            *stride,
+                            quarters,
+                        );
+                    }
                     out.last_plane = Some(*plane);
                     out.last_slot = Some(*swapchain_slot);
                 }
@@ -706,6 +799,10 @@ impl MockDaemonState {
                 };
                 Self::reply(msg, Vec::new())
             }
+            M::WorldStepInput { .. } | M::DropOutput { .. } | M::ClearOutputLockdown { .. } => {
+                self.telemetry.log().world.push(Some(msg.clone()));
+                MockStep::NoReply
+            }
             M::Ping { nonce } => {
                 if b.fail_ping {
                     return MockStep::Disconnect;
@@ -723,7 +820,7 @@ impl MockDaemonState {
 }
 
 enum SyncQueuedReply {
-    Ready(RecvEvent),
+    Ready(Box<RecvEvent>),
     HeldHello { seq: u64 },
 }
 
@@ -750,17 +847,19 @@ impl SyncDaemonTransport for SyncDaemonPeer {
                 msg,
                 fds,
             } => {
-                g.1.push_back(SyncQueuedReply::Ready(RecvEvent::Message {
+                g.1.push_back(SyncQueuedReply::Ready(Box::new(RecvEvent::Message {
                     seq,
                     proto_minor,
-                    msg,
+                    msg: *msg,
                     fds,
-                }));
+                })));
             }
-            MockStep::TimedOut => g.1.push_back(SyncQueuedReply::Ready(RecvEvent::TimedOut)),
+            MockStep::TimedOut => {
+                g.1.push_back(SyncQueuedReply::Ready(Box::new(RecvEvent::TimedOut)))
+            }
             MockStep::Disconnect => {
                 self.killed.store(true, Ordering::SeqCst);
-                g.1.push_back(SyncQueuedReply::Ready(RecvEvent::PeerClosed));
+                g.1.push_back(SyncQueuedReply::Ready(Box::new(RecvEvent::PeerClosed)));
             }
         }
         Ok(())
@@ -769,7 +868,7 @@ impl SyncDaemonTransport for SyncDaemonPeer {
     fn recv_event(&self) -> Result<RecvEvent> {
         let queued = self.inner.lock().unwrap().1.pop_front();
         match queued {
-            Some(SyncQueuedReply::Ready(ev)) => Ok(ev),
+            Some(SyncQueuedReply::Ready(ev)) => Ok(*ev),
             Some(SyncQueuedReply::HeldHello { seq }) => {
                 if let Some(hold) = &self.hold_hello {
                     if hold.lock().unwrap().recv().is_err() {
@@ -788,7 +887,7 @@ impl SyncDaemonTransport for SyncDaemonPeer {
                     } => Ok(RecvEvent::Message {
                         seq,
                         proto_minor,
-                        msg,
+                        msg: *msg,
                         fds,
                     }),
                     MockStep::TimedOut => Ok(RecvEvent::TimedOut),
@@ -1037,11 +1136,19 @@ fn sealed_cfg() -> RenderDaemonConfig {
 pub(in crate::compositor) fn mock_daemon_importing(
     importable: Vec<DrmFormatModifier>,
 ) -> (RenderDaemonHost, Arc<AtomicUsize>) {
+    mock_daemon_importing_minor(importable, RENDERER_PROTOCOL_MINOR)
+}
+
+pub(in crate::compositor) fn mock_daemon_importing_minor(
+    importable: Vec<DrmFormatModifier>,
+    protocol_minor: u16,
+) -> (RenderDaemonHost, Arc<AtomicUsize>) {
     let t = tel();
     let registered = Arc::clone(&t.buffers_counter);
     let b = PeerBehavior::default().with(|b| {
         b.transport = TransportKind::DmaBufSyncFile;
         b.importable_formats = importable;
+        b.protocol_minor = protocol_minor;
     });
     let cfg = RenderDaemonConfig {
         allow_software_vulkan: true,
@@ -1052,6 +1159,104 @@ pub(in crate::compositor) fn mock_daemon_importing(
     host.start_and_wait(pb("/headless/seeddesk-renderer"))
         .expect("start mock daemon");
     (host, registered)
+}
+
+/// A daemon answering for the background of display `output_id`, `width` by
+/// `height` pixels, with one plain colour.
+pub(in crate::compositor) fn mock_daemon_drawing_backgrounds(
+    output_id: u32,
+    (width, height): (u32, u32),
+    rgba: [u8; 4],
+) -> RenderDaemonHost {
+    let (mut host, _) = start_single(
+        PeerBehavior::default().with(|b| b.background_tag_rgba = rgba),
+        "/headless/seeddesk-renderer",
+    );
+    cfg_out(&mut host, output_id, width, height, 60_000, 100);
+    host
+}
+
+/// What a [`mock_daemon_drawing_quarters`] was asked.
+pub(in crate::compositor) struct AskedBackgrounds {
+    /// Frames of every display.
+    pub(in crate::compositor) frames: usize,
+    /// Swapchains configured for every display.
+    pub(in crate::compositor) swapchains: usize,
+    /// Display, origin and scale, in the order they were set.
+    pub(in crate::compositor) viewports: Vec<(u32, f32, f32, u16)>,
+    /// Display and surfaces, for every list of placed surfaces sent.
+    pub(in crate::compositor) surfaces: Vec<(u32, Vec<u64>)>,
+    /// Whether each frame said that a card shows.
+    pub(in crate::compositor) host_cards: Vec<bool>,
+}
+
+/// A daemon with no display yet whose backgrounds hold four plain quarters:
+/// left upper, right upper, left lower and right lower.
+pub(in crate::compositor) fn mock_daemon_drawing_quarters(
+    quarters: [[u8; 4]; 4],
+) -> (RenderDaemonHost, impl Fn() -> AskedBackgrounds) {
+    let t = tel();
+    let peer = PeerBehavior::default().with(|b| {
+        b.background_quarters = Some(quarters);
+        // As on a graphics card without linear FP16 blending.
+        b.fp16_linear_verified = false;
+    });
+    let host = start_with(
+        RenderDaemonConfig::default(),
+        ScriptedLauncher::sync(vec![(peer, t.clone())]),
+        "/headless/seeddesk-renderer",
+    );
+    (host, move || {
+        let log = t.log();
+        AskedBackgrounds {
+            frames: log.frames,
+            swapchains: log.outputs,
+            viewports: log.viewports.clone(),
+            surfaces: log
+                .frame_surfaces
+                .iter()
+                .map(|(output, _, _, surfaces)| (*output, surfaces.clone()))
+                .collect(),
+            host_cards: log.host_cards.clone(),
+        }
+    })
+}
+
+/// A daemon drawing into DMA-BUFs no renderer of the broker's can import, and
+/// one more swapchain of them, `width` by `height` pixels.
+pub(in crate::compositor) fn mock_daemon_drawing_unshowable_dmabufs(
+) -> (RenderDaemonHost, impl Fn(u32, u32) -> SwapchainBacking) {
+    let (host, _) = start_single(
+        PeerBehavior::default().with(|b| {
+            b.transport = TransportKind::DmaBufSyncFile;
+            b.import_dmabuf_swapchains = true;
+        }),
+        "/headless/seeddesk-renderer",
+    );
+    (host, profiles::unshowable_swapchain)
+}
+
+/// [`mock_daemon_importing`] whose driver then fails to import `refused`, with
+/// how many client buffers it was asked about.
+pub(in crate::compositor) fn mock_daemon_refusing(
+    importable: Vec<DrmFormatModifier>,
+    refused: &[u64],
+) -> (RenderDaemonHost, impl Fn() -> usize) {
+    let t = tel();
+    let b = PeerBehavior::default().with(|b| {
+        b.transport = TransportKind::DmaBufSyncFile;
+        b.importable_formats = importable;
+        b.refuse_client_modifiers = refused.to_vec();
+    });
+    let host = start_with(
+        RenderDaemonConfig {
+            allow_software_vulkan: true,
+            ..RenderDaemonConfig::default()
+        },
+        ScriptedLauncher::sync(vec![(b, t.clone())]),
+        "/headless/seeddesk-renderer",
+    );
+    (host, move || t.log().buffer_offers)
 }
 
 #[track_caller]
@@ -1080,10 +1285,20 @@ fn wake_ready(fd: &OwnedFd) -> bool {
     seeddesk_wait::ready(fd, seeddesk_wait::Interest::Readable, &seeddesk_wait::Now).unwrap()
 }
 
+fn shape(width: u32, height: u32, refresh_mhz: u32, scale_percent: u16) -> OutputShape {
+    OutputShape {
+        width,
+        height,
+        refresh_mhz,
+        scale_percent,
+        scans_out: true,
+    }
+}
+
 #[track_caller]
 fn cfg_out(host: &mut RenderDaemonHost, id: u32, w: u32, h: u32, hz: u32, scale: u16) {
     let backing = SwapchainBacking::allocate_memfd_shm(w, h, None).unwrap();
-    host.configure_output_swapchain(id, w, h, hz, scale, backing)
+    host.configure_output_swapchain(id, shape(w, h, hz, scale), backing)
         .unwrap();
 }
 
@@ -1101,6 +1316,7 @@ fn frame_req(output_id: u32, delta: &[u8]) -> FrameSubmitRequest<'_> {
         plane: Normal,
         scene_delta_bytes: delta,
         frame_particles: &[],
+        frame_particle_sprites: &[],
         background_rgba: [0.0, 0.0, 0.0, 1.0],
         pointer_pos: [0.0, 0.0],
         pointer_vel: [0.0, 0.0],
@@ -1108,6 +1324,7 @@ fn frame_req(output_id: u32, delta: &[u8]) -> FrameSubmitRequest<'_> {
         high_contrast: false,
         screen_effects_off: false,
         host_card_shown: false,
+        background_only: false,
     }
 }
 
@@ -1140,6 +1357,7 @@ fn retained_payload(
         is_full_reset,
         has_active_animations: false,
         delta_bytes: Arc::from(bytes),
+        chrome_windows: Vec::new(),
     }
 }
 
@@ -1479,7 +1697,7 @@ fn end_to_end_swapchain_frame_submission_idle_reuse_and_canonical_sdr_capture() 
         (backing.slot_count(), backing.transport_kind()),
         (3, TransportKind::MemfdShm)
     );
-    host.configure_output_swapchain(1, 32, 24, 144_000, 100, backing)
+    host.configure_output_swapchain(1, shape(32, 24, 144_000, 100), backing)
         .unwrap();
     let client = shm_memfd("client-buf", 16, 16);
     reg_shm(&mut host, 42, 42, 100, &client, 16, 16).unwrap();
@@ -1989,7 +2207,7 @@ fn scanout_format_negotiation_and_gbm_attempts() {
         let got = negotiate_scanout_formats(plane, &rend, c.req_lin);
         match c.want {
             None => assert!(
-                got.is_empty() && gbm_allocation_attempts(&got).is_empty(),
+                got.is_empty() && gbm_allocation_attempts(&got, SCANOUT_SWAPCHAIN_FLAGS).is_empty(),
                 "{}",
                 c.name
             ),
@@ -2006,7 +2224,7 @@ fn scanout_format_negotiation_and_gbm_attempts() {
                     "{}",
                     c.name
                 );
-                let att = gbm_allocation_attempts(&got);
+                let att = gbm_allocation_attempts(&got, SCANOUT_SWAPCHAIN_FLAGS);
                 if c.name == "nv" {
                     let lin = vec![Modifier::Linear];
                     let exp = vec![
@@ -3163,14 +3381,17 @@ fn viewport_raster_and_frame_surface_dedup_refusal_reload_and_crash() {
         color_description_id: None,
         y_inverted: false,
         shows_host_card: false,
+        deform: None,
+        effect: None,
+        chrome: None,
     };
-    host.set_frame_surfaces(7, Normal, false, vec![pl.clone()])
+    host.set_frame_surfaces(7, Normal, false, vec![pl.clone()], Vec::new())
         .unwrap();
-    host.set_frame_surfaces(7, Normal, false, vec![pl.clone()])
+    host.set_frame_surfaces(7, Normal, false, vec![pl.clone()], Vec::new())
         .unwrap();
-    host.set_frame_surfaces(7, Normal, true, vec![pl.clone()])
+    host.set_frame_surfaces(7, Normal, true, vec![pl.clone()], Vec::new())
         .unwrap();
-    host.set_frame_surfaces(7, Exclusive, true, vec![pl])
+    host.set_frame_surfaces(7, Exclusive, true, vec![pl], Vec::new())
         .unwrap();
     submit_ok(&mut host, 7);
     assert_eq!(
@@ -3222,14 +3443,14 @@ fn viewport_raster_and_frame_surface_dedup_refusal_reload_and_crash() {
     host.set_output_viewport(9, 2560.0, 0.0, 125).unwrap();
     let px = [1_u8, 2, 3, 255].repeat(4);
     host.register_raster_image(0x51, 2, 2, &px, true).unwrap();
-    host.set_frame_surfaces(9, Normal, true, Vec::new())
+    host.set_frame_surfaces(9, Normal, true, Vec::new(), Vec::new())
         .unwrap();
     host.begin_candidate_reload_and_wait(pb(BIN_B)).unwrap();
     assert_eq!(tb.log().viewports, vec![(9, 2560.0, 0.0, 125)]);
     host.commit_candidate_on_vblank().unwrap();
     assert!(host.raster_image_ids().is_empty());
     host.register_raster_image(0x51, 2, 2, &px, true).unwrap();
-    host.set_frame_surfaces(9, Normal, true, Vec::new())
+    host.set_frame_surfaces(9, Normal, true, Vec::new(), Vec::new())
         .unwrap();
     submit_ok(&mut host, 9);
     assert_eq!(
@@ -4183,8 +4404,8 @@ fn retained_scene_payload_forwarding_tracks_revisions_reloads_and_captures() {
     let pb_p = peer("gen-b").with(|b| b.normal_tag_rgba = [20, 200, 80, 255]);
     let mut host = start_peers(vec![(pa, ta.clone()), (pb_p, tb.clone())], BIN_A);
     cfg_out(&mut host, 1, 16, 16, 144_000, 100);
-    assert!(host.output_matches(1, 16, 16, 144_000, 100));
-    assert!(!host.output_matches(1, 32, 32, 144_000, 100));
+    assert!(host.output_matches(1, &shape(16, 16, 144_000, 100)));
+    assert!(!host.output_matches(1, &shape(32, 32, 144_000, 100)));
 
     let submit_ret = |h: &mut RenderDaemonHost, ns, payload| {
         let inp = RetainedSceneFrameInput {
@@ -4857,6 +5078,7 @@ fn frame_particles_respect_protocol_minor_and_sync_full_ring_safely() {
     let sample = [FrameParticle {
         layer: FrameParticleLayer::Front,
         sprite: 4,
+        custom_sprite_id: 0,
         centre: [24.0, 18.0],
         axis: [1.0, 0.0],
         extent: [5.0, 3.0],
@@ -4898,4 +5120,1170 @@ fn frame_particles_respect_protocol_minor_and_sync_full_ring_safely() {
     .unwrap();
     assert_eq!(tel.log().particle_payloads.last().cloned().flatten(), None);
     host.shutdown();
+
+    // Custom particle sprites require RENDERER_CUSTOM_PARTICLES_MINOR (SDP2), avoid resending
+    // unchanged bitmaps across repeated frames, re-send on bitmap change, and re-send fresh after
+    // daemon restart.
+    use seeddesk_core::desktop_protocol::CustomParticleSprite;
+    use seeddesk_core::renderer_protocol::{
+        decode_frame_particles_with_sprites, FrameParticleSprite, RENDERER_CUSTOM_PARTICLES_MINOR,
+    };
+    let mut rgba = vec![0_u8; 4 * 4 * 4];
+    for y in 1..3 {
+        for x in 1..3 {
+            let idx = (y * 4 + x) * 4;
+            rgba[idx] = 255;
+            rgba[idx + 3] = 255;
+        }
+    }
+    let custom_sprite = CustomParticleSprite {
+        id: 77,
+        width: 4,
+        height: 4,
+        tumble_shade: false,
+        rgba: Arc::from(rgba.clone()),
+    };
+    let expected_wire_sprite = FrameParticleSprite {
+        id: custom_sprite.id,
+        width: custom_sprite.width,
+        height: custom_sprite.height,
+        tumble_shade: custom_sprite.tumble_shade,
+        rgba: rgba.clone(),
+    };
+    let custom_particle = [FrameParticle {
+        custom_sprite_id: custom_sprite.id,
+        ..sample[0]
+    }];
+
+    let (ta, tb) = (PeerTelemetry::default(), PeerTelemetry::default());
+    let pa = PeerBehavior::default().with(|b| b.crash_on_frame = Some(4));
+    let launcher =
+        ScriptedLauncher::sync(vec![(pa, ta.clone())]).with_fallback(peer("daemon-b"), tb.clone());
+    let mut host = start_with(sync_cfg(), launcher, BIN_A);
+    assert!(host.supports_custom_particle_sprites());
+    cfg_def(&mut host, 1);
+
+    // Frame 1: first upload includes the bitmap in SDP2.
+    host.submit_frame(FrameSubmitRequest {
+        frame_particles: &custom_particle,
+        frame_particle_sprites: std::slice::from_ref(&custom_sprite),
+        ..frame_req(1, b"delta-with-custom-particles-1")
+    })
+    .unwrap();
+    let sent1 = ta.log().particle_payloads.last().cloned().flatten();
+    let (decoded_sprites1, decoded_particles1) =
+        decode_frame_particles_with_sprites(&sent1.expect("frame 1 receives SDP2")).unwrap();
+    assert_eq!(decoded_sprites1, vec![expected_wire_sprite.clone()]);
+    assert_eq!(decoded_particles1, custom_particle);
+
+    // Frame 2: unchanged sprite bitmap is NOT re-sent (empty sprite table in SDP2).
+    host.submit_frame(FrameSubmitRequest {
+        frame_particles: &custom_particle,
+        frame_particle_sprites: std::slice::from_ref(&custom_sprite),
+        ..frame_req(1, b"delta-with-custom-particles-2")
+    })
+    .unwrap();
+    let sent2 = ta.log().particle_payloads.last().cloned().flatten();
+    let (decoded_sprites2, decoded_particles2) =
+        decode_frame_particles_with_sprites(&sent2.expect("frame 2 receives cached SDP2")).unwrap();
+    assert!(
+        decoded_sprites2.is_empty(),
+        "repeated frame must not resend unchanged custom sprite bitmap"
+    );
+    assert_eq!(decoded_particles2, custom_particle);
+
+    // Frame 3: changed bitmap digest under the same id re-uploads the new bitmap.
+    let mut updated_rgba = rgba.clone();
+    updated_rgba[(4 + 1) * 4 + 1] = 180;
+    let updated_sprite = CustomParticleSprite {
+        rgba: Arc::from(updated_rgba.clone()),
+        ..custom_sprite.clone()
+    };
+    let expected_updated_wire = FrameParticleSprite {
+        rgba: updated_rgba,
+        ..expected_wire_sprite.clone()
+    };
+    host.submit_frame(FrameSubmitRequest {
+        frame_particles: &custom_particle,
+        frame_particle_sprites: std::slice::from_ref(&updated_sprite),
+        ..frame_req(1, b"delta-with-custom-particles-3")
+    })
+    .unwrap();
+    let sent3 = ta.log().particle_payloads.last().cloned().flatten();
+    let (decoded_sprites3, _) =
+        decode_frame_particles_with_sprites(&sent3.expect("frame 3 receives updated SDP2"))
+            .unwrap();
+    assert_eq!(decoded_sprites3, vec![expected_updated_wire.clone()]);
+
+    // Frame 4 crashes daemon-a and respawns daemon-b; frame 5 re-sends the bitmap to daemon-b.
+    let crashed = host
+        .submit_frame(FrameSubmitRequest {
+            frame_particles: &custom_particle,
+            frame_particle_sprites: std::slice::from_ref(&updated_sprite),
+            ..frame_req(1, b"delta-triggers-crash-4")
+        })
+        .unwrap();
+    assert!(matches!(crashed, FrameOutcome::DaemonFailed { .. }));
+    host.wait_for_warmup();
+    let recovered = host
+        .submit_frame(FrameSubmitRequest {
+            frame_particles: &custom_particle,
+            frame_particle_sprites: std::slice::from_ref(&updated_sprite),
+            ..frame_req(1, b"delta-after-respawn-5")
+        })
+        .unwrap();
+    assert!(matches!(recovered, FrameOutcome::Presented { .. }));
+    let sent_after_restart = tb.log().particle_payloads.last().cloned().flatten();
+    let (decoded_restart_sprites, decoded_restart_particles) = decode_frame_particles_with_sprites(
+        &sent_after_restart.expect("respawned daemon receives fresh SDP2"),
+    )
+    .unwrap();
+    assert_eq!(decoded_restart_sprites, vec![expected_updated_wire]);
+    assert_eq!(decoded_restart_particles, custom_particle);
+    host.shutdown();
+
+    let pre_custom =
+        PeerBehavior::default().with(|b| b.protocol_minor = RENDERER_CUSTOM_PARTICLES_MINOR - 1);
+    let (mut host, tel) = start_single(pre_custom, BIN_A);
+    assert!(host.supports_frame_particles());
+    assert!(!host.supports_custom_particle_sprites());
+    cfg_def(&mut host, 1);
+    host.submit_frame(FrameSubmitRequest {
+        frame_particles: &custom_particle,
+        frame_particle_sprites: &[custom_sprite],
+        ..frame_req(1, b"pre-custom-delta")
+    })
+    .unwrap();
+    assert_eq!(tel.log().particle_payloads.last().cloned().flatten(), None);
+    host.shutdown();
+}
+
+/// Host custom particle sprite tracking mirrors the daemon's 16-entry eviction in lockstep when
+/// wrapping past 16 sprites, and clears its upload tracking on any `FrameStatus::Rejected` so a
+/// rejected frame carrying a 17th sprite can never leave sprite #1 silently un-uploaded.
+#[test]
+fn custom_particle_sprite_eviction_lockstep_and_rejected_frame_recovery() {
+    seeddesk_test_seal::seal_test!();
+    use seeddesk_core::desktop_protocol::{CustomParticleSprite, MAX_CUSTOM_PARTICLE_SPRITES};
+    use seeddesk_core::renderer_protocol::{
+        decode_frame_particles_with_sprites, FrameParticleLayer,
+    };
+
+    let make_sprite = |id: u64| {
+        let mut rgba = vec![0_u8; 4 * 4 * 4];
+        for y in 1..3 {
+            for x in 1..3 {
+                let idx = (y * 4 + x) * 4;
+                rgba[idx] = (id as u8).saturating_mul(13).max(1);
+                rgba[idx + 3] = 255;
+            }
+        }
+        CustomParticleSprite {
+            id,
+            width: 4,
+            height: 4,
+            tumble_shade: false,
+            rgba: Arc::from(rgba),
+        }
+    };
+    let make_particle = |id: u64| FrameParticle {
+        layer: FrameParticleLayer::Front,
+        sprite: 0,
+        custom_sprite_id: id,
+        centre: [24.0, 24.0],
+        axis: [1.0, 0.0],
+        extent: [6.0, 6.0],
+        flip: 1.0,
+        colour: [1.0, 0.5, 0.25, 1.0],
+        glow: 0.0,
+        variant: 0.0,
+    };
+
+    // Part 1: > 16 eviction lockstep.
+    let (mut host, tel) = start_single(PeerBehavior::default(), BIN_A);
+    cfg_def(&mut host, 1);
+    let sprites_1_to_16: Vec<CustomParticleSprite> = (1..=MAX_CUSTOM_PARTICLE_SPRITES as u64)
+        .map(make_sprite)
+        .collect();
+    let particles_1_to_16: Vec<FrameParticle> = (1..=MAX_CUSTOM_PARTICLE_SPRITES as u64)
+        .map(make_particle)
+        .collect();
+    let sprite_17 = make_sprite(17);
+
+    // Frame 1: uploads all 16 sprites.
+    host.submit_frame(FrameSubmitRequest {
+        frame_particles: &particles_1_to_16,
+        frame_particle_sprites: &sprites_1_to_16,
+        ..frame_req(1, b"evict-1")
+    })
+    .unwrap();
+    let (s1, _) = decode_frame_particles_with_sprites(
+        &tel.log()
+            .particle_payloads
+            .last()
+            .cloned()
+            .flatten()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(s1.len(), MAX_CUSTOM_PARTICLE_SPRITES);
+
+    // Frame 2: reusing sprite 1 hits cache (0 bitmaps sent).
+    host.submit_frame(FrameSubmitRequest {
+        frame_particles: &[make_particle(1)],
+        frame_particle_sprites: &sprites_1_to_16,
+        ..frame_req(1, b"evict-2")
+    })
+    .unwrap();
+    let (s2, _) = decode_frame_particles_with_sprites(
+        &tel.log()
+            .particle_payloads
+            .last()
+            .cloned()
+            .flatten()
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(s2.is_empty(), "sprite 1 must hit cache before eviction");
+
+    // Frame 3: introducing sprite 17 evicts unreferenced 1..=16 in lockstep with the daemon.
+    host.submit_frame(FrameSubmitRequest {
+        frame_particles: &[make_particle(17)],
+        frame_particle_sprites: std::slice::from_ref(&sprite_17),
+        ..frame_req(1, b"evict-3")
+    })
+    .unwrap();
+    let (s3, _) = decode_frame_particles_with_sprites(
+        &tel.log()
+            .particle_payloads
+            .last()
+            .cloned()
+            .flatten()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(s3.iter().map(|s| s.id).collect::<Vec<_>>(), vec![17]);
+
+    // Frame 4: reusing sprite 1 after eviction MUST re-send sprite 1's bitmap.
+    host.submit_frame(FrameSubmitRequest {
+        frame_particles: &[make_particle(1)],
+        frame_particle_sprites: &sprites_1_to_16,
+        ..frame_req(1, b"evict-4")
+    })
+    .unwrap();
+    let (s4, _) = decode_frame_particles_with_sprites(
+        &tel.log()
+            .particle_payloads
+            .last()
+            .cloned()
+            .flatten()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        s4.iter().map(|s| s.id).collect::<Vec<_>>(),
+        vec![1],
+        "host must re-send sprite 1 after >16 eviction"
+    );
+    host.shutdown();
+
+    // Part 2: a rejected frame carrying sprite 17 clears host tracking so the next frame using
+    // sprite 1 re-sends its bitmap (defense-in-depth against any daemon-side rejection).
+    let rejecting = PeerBehavior::default().with(|b| b.reject_on_frame = Some(2));
+    let (mut host, tel) = start_single(rejecting, BIN_A);
+    cfg_def(&mut host, 1);
+
+    // Frame 1: upload sprites 1..=16.
+    host.submit_frame(FrameSubmitRequest {
+        frame_particles: &particles_1_to_16,
+        frame_particle_sprites: &sprites_1_to_16,
+        ..frame_req(1, b"rej-1")
+    })
+    .unwrap();
+
+    // Frame 2: rejected frame carrying sprite 17.
+    let outcome2 = host
+        .submit_frame(FrameSubmitRequest {
+            frame_particles: &[make_particle(17)],
+            frame_particle_sprites: std::slice::from_ref(&sprite_17),
+            ..frame_req(1, b"rej-2")
+        })
+        .unwrap();
+    assert!(matches!(
+        outcome2,
+        FrameOutcome::Presented {
+            status: FrameStatus::Rejected,
+            ..
+        }
+    ));
+
+    // Frame 3: referencing sprite 1 re-uploads sprite 1 cleanly rather than assuming daemon cache.
+    host.submit_frame(FrameSubmitRequest {
+        frame_particles: &[make_particle(1)],
+        frame_particle_sprites: &sprites_1_to_16,
+        ..frame_req(1, b"rej-3")
+    })
+    .unwrap();
+    let (s_after_rej, _) = decode_frame_particles_with_sprites(
+        &tel.log()
+            .particle_payloads
+            .last()
+            .cloned()
+            .flatten()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        s_after_rej.iter().map(|s| s.id).collect::<Vec<_>>(),
+        vec![1],
+        "host must re-send sprite 1 after a rejected frame"
+    );
+    host.shutdown();
+
+    // Part 3: strict-subset divergence after a rejected frame (`D = {1..=16}`, `H = ∅`):
+    // Frame 3 sends `{1, 2, 3}` (`H = {1, 2, 3}`), then frame 4 sends `{1, 17..=29}` (`13` new
+    // sprites: `3 + 13 == 16` on host, while `16 + 13 > 16` evicts `2..=16` on daemon). Because
+    // host conservatively retains only `active_ids` whenever uploading new sprites, frame 5
+    // referencing sprite `2` MUST re-send sprite `2`'s bitmap (`H ⊆ D` preserved inductively).
+    let rejecting_subset = PeerBehavior::default().with(|b| b.reject_on_frame = Some(2));
+    let (mut host, tel) = start_single(rejecting_subset, BIN_A);
+    cfg_def(&mut host, 1);
+
+    // Frame 1: D = {1..=16}, H = {1..=16}.
+    host.submit_frame(FrameSubmitRequest {
+        frame_particles: &particles_1_to_16,
+        frame_particle_sprites: &sprites_1_to_16,
+        ..frame_req(1, b"subset-1")
+    })
+    .unwrap();
+
+    // Frame 2 (Rejected): H cleared to ∅ while D remains {1..=16}.
+    let rej = host
+        .submit_frame(FrameSubmitRequest {
+            frame_particles: &[make_particle(1)],
+            frame_particle_sprites: &sprites_1_to_16[..1],
+            ..frame_req(1, b"subset-2-rejected")
+        })
+        .unwrap();
+    assert!(matches!(
+        rej,
+        FrameOutcome::Presented {
+            status: FrameStatus::Rejected,
+            ..
+        }
+    ));
+
+    // Frame 3: sends {1, 2, 3} -> H = {1, 2, 3}.
+    let particles_1_2_3: Vec<FrameParticle> = [1, 2, 3].into_iter().map(make_particle).collect();
+    host.submit_frame(FrameSubmitRequest {
+        frame_particles: &particles_1_2_3,
+        frame_particle_sprites: &sprites_1_to_16[..3],
+        ..frame_req(1, b"subset-3")
+    })
+    .unwrap();
+    let (s_sub3, _) = decode_frame_particles_with_sprites(
+        &tel.log()
+            .particle_payloads
+            .last()
+            .cloned()
+            .flatten()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        s_sub3.iter().map(|s| s.id).collect::<Vec<_>>(),
+        vec![1, 2, 3]
+    );
+
+    // Frame 4: sends {1, 17..=29} (13 new sprites; 3 + 13 == 16). Host reuses sprite 1, uploads
+    // 17..=29, and drops inactive {2, 3} from H so H = {1, 17..=29} ⊆ D.
+    let mut sprites_f4 = vec![sprites_1_to_16[0].clone()];
+    let mut particles_f4 = vec![make_particle(1)];
+    for id in 17..=29_u64 {
+        sprites_f4.push(make_sprite(id));
+        particles_f4.push(make_particle(id));
+    }
+    host.submit_frame(FrameSubmitRequest {
+        frame_particles: &particles_f4,
+        frame_particle_sprites: &sprites_f4,
+        ..frame_req(1, b"subset-4")
+    })
+    .unwrap();
+    let (s_sub4, _) = decode_frame_particles_with_sprites(
+        &tel.log()
+            .particle_payloads
+            .last()
+            .cloned()
+            .flatten()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        s_sub4.iter().map(|s| s.id).collect::<Vec<_>>(),
+        (17..=29_u64).collect::<Vec<_>>(),
+        "frame 4 must reuse cached sprite 1 and upload only 17..=29"
+    );
+
+    // Frame 5: references sprite 2 -> MUST re-send sprite 2's bitmap.
+    host.submit_frame(FrameSubmitRequest {
+        frame_particles: &[make_particle(2)],
+        frame_particle_sprites: &sprites_1_to_16[1..2],
+        ..frame_req(1, b"subset-5")
+    })
+    .unwrap();
+    let (s_sub5, _) = decode_frame_particles_with_sprites(
+        &tel.log()
+            .particle_payloads
+            .last()
+            .cloned()
+            .flatten()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        s_sub5.iter().map(|s| s.id).collect::<Vec<_>>(),
+        vec![2],
+        "host must re-send sprite 2 after conservative retain dropped inactive sprites on upload"
+    );
+    host.shutdown();
+}
+
+/// A background goes into a slot neither on screen nor behind the broker's
+/// last frame, whose GPU work may still read it, and the daemon is told that
+/// slot so an unchanged background need not be drawn again.
+#[test]
+fn a_background_avoids_the_slot_behind_the_brokers_last_frame_and_names_it() {
+    seeddesk_test_seal::seal_test!();
+    let (mut host, telemetry, shown) = host_showing(PeerBehavior::default());
+    assert!(host.supports_background_only());
+    let background = |host: &mut RenderDaemonHost| {
+        let outcome = host
+            .submit_frame(FrameSubmitRequest {
+                background_only: true,
+                ..frame_req(5, &[])
+            })
+            .unwrap();
+        match outcome {
+            FrameOutcome::Presented { swapchain_slot, .. } => swapchain_slot,
+            other => panic!("the daemon drew no background: {other:?}"),
+        }
+    };
+    // The display still shows the daemon's last whole frame.
+    let first = background(&mut host);
+    assert_ne!(first, shown);
+    let second = background(&mut host);
+    assert!(![shown, first].contains(&second));
+    // The broker's own frame replaced it.
+    host.clear_scanout_slots(5);
+    let mut behind = second;
+    for _ in 0..6 {
+        let next = background(&mut host);
+        assert_ne!(next, behind);
+        behind = next;
+    }
+    // A whole frame is not told of a background, nor the background after it.
+    let whole = submit_ok(&mut host, 5);
+    assert_ne!(whole, behind);
+    background(&mut host);
+    let named = telemetry.log().shown_slots.clone();
+    assert_eq!(&named[1..4], [None, Some(first), Some(second)]);
+    assert_eq!(&named[named.len() - 2..], [None, None]);
+    host.shutdown();
+
+    let older =
+        PeerBehavior::default().with(|b| b.protocol_minor = RENDERER_BACKGROUND_ONLY_MINOR - 1);
+    let (mut host, _) = start_single(older, BIN_A);
+    assert!(
+        !host.supports_background_only(),
+        "an earlier daemon would draw the whole desktop"
+    );
+    host.shutdown();
+}
+
+#[test]
+fn surface_effects_capability_tracks_protocol_minor_strips_dedups_and_guards_wire_cap() {
+    seeddesk_test_seal::seal_test!();
+    use seeddesk_core::renderer_protocol::{
+        CompositedSurfaceLayer, SurfaceDeform, SurfaceDeformLattice, SurfaceWindowEffect,
+        SurfaceWindowEffectShader, MAX_FRAME_DEFORM_LATTICES, MAX_SURFACE_DEFORM_SIDE,
+        RENDERER_SURFACE_EFFECTS_MINOR,
+    };
+
+    let sample = || {
+        let base = CompositedSurfacePlacement {
+            surface_id: 101,
+            buffer_id: 1001,
+            bounds: [10.0, 20.0, 100.0, 80.0],
+            source_rect: [0.0; 4],
+            clip: None,
+            corner_radius: 0.0,
+            opacity: 1.0,
+            layer: CompositedSurfaceLayer::Window,
+            above_shell: false,
+            color_description_id: None,
+            y_inverted: false,
+            shows_host_card: false,
+            deform: None,
+            effect: None,
+            chrome: None,
+        };
+        let lattice = SurfaceDeformLattice {
+            lattice: [2, 2],
+            frame: [10.0, 20.0, 100.0, 80.0],
+            smooth: false,
+            offsets: vec![[0.0, 0.0]; 4],
+            shade: vec![0.0; 4],
+        };
+        let bent = CompositedSurfacePlacement {
+            deform: Some(SurfaceDeform {
+                lattice_index: 0,
+                unbent_bounds: [10.0, 20.0, 100.0, 80.0],
+                scale: [1.0, 1.0],
+                pivot: [10.0, 20.0],
+                translation: [0.0, 0.0],
+            }),
+            ..base.clone()
+        };
+        let effected = CompositedSurfacePlacement {
+            surface_id: 102,
+            buffer_id: 1002,
+            effect: Some(SurfaceWindowEffect {
+                shader: SurfaceWindowEffectShader::Builtin("wipe".to_owned()),
+                uniforms: [0.0; 16],
+                progress: 0.5,
+                time_ms: Some(150),
+                margin: [0.0; 4],
+                unscaled_size: None,
+                morph_reach: None,
+                reads_backdrop: false,
+                quality_cost: 0,
+                frame: None,
+            }),
+            ..base
+        };
+        (vec![bent, effected], vec![lattice])
+    };
+
+    let (mut host, tel) = start_single(PeerBehavior::default(), BIN_A);
+    assert!(host.supports_surface_effects());
+    cfg_def(&mut host, 1);
+    let (surfaces, lattices) = sample();
+    host.set_frame_surfaces(1, Normal, false, surfaces, lattices)
+        .unwrap();
+    submit_ok(&mut host, 1);
+    assert_eq!(
+        tel.log().frame_surface_flags.last().cloned(),
+        Some(vec![(101, true, false), (102, false, true)])
+    );
+
+    // Oversized SetFrameSurfaces (> 256 KiB, e.g. 64 maximal 17x17 shaded lattices) must be
+    // refused locally WITHOUT killing or respawning the healthy daemon.
+    let huge_lattices: Vec<_> = (0..MAX_FRAME_DEFORM_LATTICES)
+        .map(|i| {
+            let n = usize::from(MAX_SURFACE_DEFORM_SIDE) * usize::from(MAX_SURFACE_DEFORM_SIDE);
+            SurfaceDeformLattice {
+                lattice: [MAX_SURFACE_DEFORM_SIDE, MAX_SURFACE_DEFORM_SIDE],
+                frame: [i as f32, 0.0, 400.0, 300.0],
+                smooth: true,
+                offsets: vec![[12.34567, -9.87654]; n],
+                shade: vec![0.12345; n],
+            }
+        })
+        .collect();
+    let (mut huge_surfaces, _) = sample();
+    huge_surfaces.pop();
+    assert!(host
+        .set_frame_surfaces(1, Normal, false, huge_surfaces, huge_lattices)
+        .is_err());
+    assert!(
+        host.is_running(),
+        "oversized SetFrameSurfaces must never kill the daemon"
+    );
+    assert_eq!(host.total_failures(), 0);
+    submit_ok(&mut host, 1);
+    host.shutdown();
+
+    // Older daemon (minor < 15): strips deform/effect before dedup so repeated sends cost no IPC.
+    let older =
+        PeerBehavior::default().with(|b| b.protocol_minor = RENDERER_SURFACE_EFFECTS_MINOR - 1);
+    let (mut host, tel) = start_single(older, BIN_A);
+    assert!(!host.supports_surface_effects());
+    cfg_def(&mut host, 1);
+    let (surfaces1, lattices1) = sample();
+    let (surfaces2, lattices2) = sample();
+    host.set_frame_surfaces(1, Normal, false, surfaces1, lattices1)
+        .unwrap();
+    host.set_frame_surfaces(1, Normal, false, surfaces2, lattices2)
+        .unwrap();
+    submit_ok(&mut host, 1);
+    assert_eq!(
+        tel.log().frame_surface_flags.len(),
+        1,
+        "stripped minor<15 placements must deduplicate cleanly across consecutive frames"
+    );
+    assert_eq!(
+        tel.log().frame_surface_flags.last().cloned(),
+        Some(vec![(101, false, false), (102, false, false)])
+    );
+    host.shutdown();
+}
+
+/// Only a daemon from the first minor that draws a bend and an effect together is sent both on one
+/// surface; the ones before it drew either alone, and reading both would end them.
+#[test]
+fn combined_surface_effects_are_supported_from_their_own_protocol_minor() {
+    seeddesk_test_seal::seal_test!();
+    use seeddesk_core::renderer_protocol::{
+        CompositedSurfaceLayer, SurfaceDeform, SurfaceDeformLattice, SurfaceWindowEffect,
+        SurfaceWindowEffectShader, RENDERER_COMBINED_SURFACE_EFFECTS_MINOR,
+        RENDERER_SURFACE_EFFECTS_MINOR,
+    };
+    let frame = [10.0, 20.0, 100.0, 80.0];
+    let lattice = SurfaceDeformLattice {
+        lattice: [2, 2],
+        frame,
+        smooth: false,
+        offsets: vec![[0.0, 0.0]; 4],
+        shade: Vec::new(),
+    };
+    let both = CompositedSurfacePlacement {
+        surface_id: 101,
+        buffer_id: 1001,
+        bounds: frame,
+        source_rect: [0.0; 4],
+        clip: None,
+        corner_radius: 0.0,
+        opacity: 1.0,
+        layer: CompositedSurfaceLayer::Window,
+        above_shell: false,
+        color_description_id: None,
+        y_inverted: false,
+        shows_host_card: false,
+        deform: Some(SurfaceDeform {
+            lattice_index: 0,
+            unbent_bounds: frame,
+            scale: [1.0, 1.0],
+            pivot: [10.0, 20.0],
+            translation: [0.0, 0.0],
+        }),
+        effect: Some(SurfaceWindowEffect {
+            shader: SurfaceWindowEffectShader::Custom(42),
+            uniforms: [0.0; 16],
+            progress: 0.5,
+            time_ms: Some(150),
+            margin: [0.0; 4],
+            unscaled_size: None,
+            morph_reach: None,
+            reads_backdrop: false,
+            quality_cost: 0,
+            frame: None,
+        }),
+        chrome: None,
+    };
+    for (minor, alone, combined) in [
+        (RENDERER_SURFACE_EFFECTS_MINOR - 1, false, false),
+        (RENDERER_SURFACE_EFFECTS_MINOR, true, false),
+        (RENDERER_COMBINED_SURFACE_EFFECTS_MINOR - 1, true, false),
+        (RENDERER_COMBINED_SURFACE_EFFECTS_MINOR, true, true),
+        (RENDERER_PROTOCOL_MINOR, true, true),
+    ] {
+        let peer = PeerBehavior::default().with(|b| b.protocol_minor = minor);
+        let (mut host, telemetry) = start_single(peer, BIN_A);
+        assert_eq!(host.supports_surface_effects(), alone, "minor {minor}");
+        assert_eq!(
+            host.supports_combined_surface_effects(),
+            combined,
+            "minor {minor}"
+        );
+        cfg_def(&mut host, 1);
+        let sent =
+            host.set_frame_surfaces(1, Normal, false, vec![both.clone()], vec![lattice.clone()]);
+        // One that draws neither is sent the plain surface, as it is for either alone.
+        assert_eq!(sent.is_ok(), combined || !alone, "minor {minor}");
+        submit_ok(&mut host, 1);
+        assert_eq!(
+            telemetry.log().frame_surface_flags.last().cloned(),
+            sent.is_ok().then(|| vec![(101, combined, combined)]),
+            "minor {minor}"
+        );
+        assert_eq!(host.total_failures(), 0, "minor {minor}");
+        host.shutdown();
+        assert!(!host.supports_combined_surface_effects(), "no daemon runs");
+    }
+}
+
+#[test]
+fn socket_backed_daemon_delivers_large_frame_and_refuses_above_clamped_sndbuf_without_killing() {
+    seeddesk_test_seal::seal_test!();
+    use seeddesk_core::renderer_protocol::{
+        CompositedSurfaceLayer, SurfaceDeform, SurfaceDeformLattice, MAX_FRAME_SURFACES,
+    };
+
+    let t = tel();
+    let launcher = ScriptedLauncher::socket(vec![(PeerBehavior::default(), t.clone())]);
+    let mut host = start_with(sync_cfg(), launcher, BIN_A);
+    cfg_def(&mut host, 1);
+
+    let max_payload = host.max_frame_surfaces_payload_bytes();
+    assert!(
+        max_payload >= 230 * 1024,
+        "socket-backed daemon should raise SO_SNDBUF past Linux default, got {max_payload}"
+    );
+
+    // Build a crowded 512-surface bent frame (~230 KiB, above Linux's 212,960-byte default
+    // SO_SNDBUF limit) and verify real SOCK_SEQPACKET delivery succeeds cleanly.
+    let lattices: Vec<_> = (0..12)
+        .map(|i| SurfaceDeformLattice {
+            lattice: [9, 9],
+            frame: [i as f32 * 10.5, 20.25, 1280.5, 720.25],
+            smooth: true,
+            offsets: vec![[-12.3456, 8.9123]; 81],
+            shade: vec![0.3456; 81],
+        })
+        .collect();
+    let surfaces: Vec<_> = (0..MAX_FRAME_SURFACES as u64)
+        .map(|i| CompositedSurfacePlacement {
+            surface_id: 0x0010_0000_0000_0000 + i,
+            buffer_id: 0x0020_0000_0000_0000 + i,
+            bounds: [12.5 + i as f32, 24.5, 320.25, 240.75],
+            source_rect: [0.0, 0.0, 640.0, 480.0],
+            clip: Some([0.0, 0.0, 1920.0, 1080.0]),
+            corner_radius: 12.0,
+            opacity: 0.95,
+            layer: CompositedSurfaceLayer::Window,
+            above_shell: false,
+            color_description_id: Some(0x0030_0000_0000_0000 + i),
+            y_inverted: false,
+            shows_host_card: false,
+            deform: Some(SurfaceDeform {
+                lattice_index: (i % lattices.len() as u64) as u16,
+                unbent_bounds: [12.5 + i as f32, 24.5, 320.25, 240.75],
+                scale: [0.985, 0.985],
+                pivot: [160.0, 120.0],
+                translation: [1.5, -2.5],
+            }),
+            effect: None,
+            chrome: None,
+        })
+        .collect();
+
+    host.set_frame_surfaces(1, Normal, false, surfaces.clone(), lattices.clone())
+        .unwrap();
+    submit_ok(&mut host, 1);
+    assert_eq!(
+        t.log().frame_surface_flags.last().map(Vec::len),
+        Some(MAX_FRAME_SURFACES)
+    );
+    assert!(host.is_running());
+    assert_eq!(host.total_failures(), 0);
+
+    // Lower SO_SNDBUF on the active broker socket (simulating tight net.core.wmem_max) and
+    // verify an ~110 KiB payload (below 256 KiB, above clamped SO_SNDBUF) is cleanly refused
+    // before send without killing or respawning the daemon.
+    let raw_fd = host
+        .active
+        .as_ref()
+        .expect("active socket daemon")
+        .conn
+        .endpoint
+        .as_socket_fd()
+        .as_raw_fd();
+    let small_buf: libc::c_int = 32 * 1024;
+    // SAFETY: `raw_fd` is the live broker socket owned by `host.active`; `small_buf` lives across the call.
+    assert_eq!(
+        unsafe {
+            libc::setsockopt(
+                raw_fd,
+                libc::SOL_SOCKET,
+                libc::SO_SNDBUF,
+                (&raw const small_buf).cast(),
+                std::mem::size_of_val(&small_buf) as libc::socklen_t,
+            )
+        },
+        0
+    );
+    let clamped_max = host.max_frame_surfaces_payload_bytes();
+    assert!(
+        clamped_max < 100 * 1024,
+        "clamped SO_SNDBUF should lower max_frame_surfaces_payload_bytes, got {clamped_max}"
+    );
+    let mid_surfaces = surfaces[..256].to_vec();
+    assert!(
+        host.set_frame_surfaces(1, Normal, false, mid_surfaces, lattices.clone())
+            .is_err(),
+        "frame exceeding clamped SO_SNDBUF must be refused before send"
+    );
+    assert!(
+        host.is_running(),
+        "refusing an over-SO_SNDBUF frame must never kill or respawn the daemon"
+    );
+    assert_eq!(host.total_failures(), 0);
+
+    // A smaller frame within the clamped socket limit still delivers cleanly over the same socket.
+    let small_surfaces = surfaces[..32].to_vec();
+    host.set_frame_surfaces(1, Normal, false, small_surfaces, lattices)
+        .unwrap();
+    submit_ok(&mut host, 1);
+    assert_eq!(t.log().frame_surface_flags.last().map(Vec::len), Some(32));
+    assert_eq!(host.total_failures(), 0);
+    host.shutdown();
+}
+
+#[path = "daemon_host_profile_tests.rs"]
+mod profiles;
+
+/// A daemon whose every frame says it runs a world module, with the host's own
+/// record of what that world was told.
+pub(in crate::compositor) fn mock_daemon_running_world(
+    output_id: u32,
+) -> (RenderDaemonHost, impl Fn() -> Vec<RendererMessage>) {
+    let (mut host, t, _) = world_host(RENDERER_PROTOCOL_MINOR);
+    cfg_def(&mut host, output_id);
+    submit_ok(&mut host, output_id);
+    assert!(host.runs_world());
+    (host, move || {
+        t.log().world.iter().flatten().cloned().collect()
+    })
+}
+
+fn world_host(minor: u16) -> (RenderDaemonHost, PeerTelemetry, SaidOfWorld) {
+    let says: SaidOfWorld = Arc::new(Mutex::new(Some((Vec::new(), None))));
+    let (host, t) = start_single(
+        PeerBehavior::default().with(|b| {
+            b.protocol_minor = minor;
+            b.world = Arc::clone(&says);
+        }),
+        BIN_R,
+    );
+    (host, t, says)
+}
+
+fn world_messages(t: &PeerTelemetry) -> Vec<Option<RendererMessage>> {
+    std::mem::take(&mut t.log().world)
+}
+
+fn world_answer(h: &mut RenderDaemonHost, out: u32) -> WorldAnswer {
+    match sub(h, out) {
+        FrameOutcome::Presented { world, .. } => world,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A daemon older than the message, and a frame naming a display never
+/// configured, are told nothing.
+#[test]
+fn an_unplugged_display_is_dropped_by_every_daemon_that_knows_the_message() {
+    let dropped = |t: &PeerTelemetry| {
+        world_messages(t)
+            .into_iter()
+            .flatten()
+            .collect::<Vec<RendererMessage>>()
+    };
+    for (minor, told) in [(RENDERER_WORLD_VM_MINOR, true), (16, false)] {
+        let (mut host, t) = start_single(
+            PeerBehavior::default().with(|b| b.protocol_minor = minor),
+            BIN_R,
+        );
+        cfg_def(&mut host, 5);
+        host.remove_output_swapchain(6);
+        assert!(dropped(&t).is_empty());
+        host.remove_output_swapchain(5);
+        host.remove_output_swapchain(5);
+        let want = told.then_some(RendererMessage::DropOutput { output_id: 5 });
+        assert_eq!(dropped(&t), Vec::from_iter(want), "minor {minor}");
+        assert_eq!(host.total_failures(), 0);
+    }
+
+    for (minor, told) in [(RENDERER_WORLD_VM_MINOR, true), (16, false)] {
+        let mut f = staged_fixture(
+            PeerBehavior::default().with(|b| b.protocol_minor = minor),
+            true,
+        );
+        f.host.remove_output_swapchain(1);
+        assert!(f.host.has_staged_candidate());
+        let want = told.then_some(RendererMessage::DropOutput { output_id: 1 });
+        assert_eq!(dropped(&f.candidate), Vec::from_iter(want));
+    }
+
+    // Unplugged while a daemon that was already given the display warms up.
+    let (behavior, release) = held("warming");
+    let warming = tel();
+    let mut host = start_peers(vec![def_peer(), (behavior, warming.clone())], BIN_A);
+    cfg_def(&mut host, 1);
+    host.begin_candidate_reload(pb(BIN_B)).unwrap();
+    host.remove_output_swapchain(1);
+    release.send(()).unwrap();
+    host.wait_for_warmup();
+    assert!(host.has_staged_candidate());
+    assert_eq!(
+        dropped(&warming),
+        [RendererMessage::DropOutput { output_id: 1 }]
+    );
+}
+
+/// A daemon from before title bars were carried is sent neither those nor where
+/// a transition leads.
+#[test]
+fn an_older_daemon_is_told_neither_of_title_bars_nor_of_a_transitions_end() {
+    use super::super::world_feed::{WorldTransition, WorldWindow};
+    use seeddesk_core::renderer_protocol::{
+        RENDERER_MORPH_CHROME_MINOR, RENDERER_WINDOW_CHROME_MINOR,
+    };
+    for (minor, told) in [
+        (RENDERER_WINDOW_CHROME_MINOR - 1, None),
+        (RENDERER_WINDOW_CHROME_MINOR, Some([3.0, 4.0])),
+        (RENDERER_MORPH_CHROME_MINOR, Some([3.0, 4.0])),
+    ] {
+        let (mut host, t, _) = world_host(minor);
+        cfg_def(&mut host, 1);
+        submit_ok(&mut host, 1);
+        assert_eq!(host.moves_window_chrome(), told.is_some());
+        let window = |minimized| WorldWindow {
+            id: 9,
+            rect: [0.0, 0.0, 200.0, 100.0],
+            shown: true,
+            focused: true,
+            minimized,
+            maximized: false,
+            surface: Some(12),
+            transition: minimized.then_some(WorldTransition {
+                track: 5,
+                progress: 0.5,
+                fades_out: true,
+                toward: Some([3.0, 4.0]),
+                morph: None,
+            }),
+        };
+        for minimized in [false, true] {
+            let facts = WorldFacts {
+                windows: vec![window(minimized)],
+                deform_granted: true,
+                ..WorldFacts::default()
+            };
+            host.send_world_step(&facts).unwrap();
+        }
+        submit_ok(&mut host, 1);
+        let sent = world_messages(&t);
+        let bends: Vec<_> = sent
+            .iter()
+            .flatten()
+            .filter_map(|message| match message {
+                RendererMessage::WorldStepInput {
+                    lattice_requests, ..
+                } => lattice_requests.first(),
+                _ => None,
+            })
+            .map(|request| request.toward)
+            .collect();
+        assert_eq!(bends, [told], "minor {minor}");
+
+        let placement = CompositedSurfacePlacement {
+            surface_id: 42,
+            buffer_id: 4200,
+            bounds: [0.0, 20.0, 4.0, 4.0],
+            source_rect: [0.0; 4],
+            clip: None,
+            corner_radius: 0.0,
+            opacity: 1.0,
+            layer: seeddesk_core::renderer_protocol::CompositedSurfaceLayer::Window,
+            above_shell: false,
+            color_description_id: None,
+            y_inverted: false,
+            shows_host_card: false,
+            deform: None,
+            effect: Some(seeddesk_core::renderer_protocol::SurfaceWindowEffect {
+                shader: seeddesk_core::renderer_protocol::SurfaceWindowEffectShader::Custom(42),
+                uniforms: [0.0; 16],
+                progress: 0.5,
+                time_ms: Some(100),
+                margin: [0.0; 4],
+                unscaled_size: None,
+                morph_reach: Some([0.6, 0.8]),
+                reads_backdrop: false,
+                quality_cost: 1,
+                frame: None,
+            }),
+            chrome: Some(seeddesk_core::renderer_protocol::SurfaceWindowChrome {
+                window: 9,
+                frame: [0.0, 0.0, 4.0, 24.0],
+                scale: [1.0; 2],
+                pivot: [0.0; 2],
+                translation: [0.0; 2],
+                clip: Some([0.0, 0.0, 2.0, 24.0]),
+                opacity: Some(0.0),
+            }),
+        };
+        let normal = ScenePlaneKind::Normal;
+        host.set_frame_surfaces(1, normal, false, vec![placement], Vec::new())
+            .unwrap();
+        let sent = &host.sent_frame_surfaces[&(1, normal)].surfaces[0];
+        let clips = minor >= seeddesk_core::renderer_protocol::RENDERER_MORPH_CHROME_MINOR;
+        assert_eq!(host.clips_window_chrome(), clips, "minor {minor}");
+        assert_eq!(
+            sent.effect.as_ref().and_then(|effect| effect.morph_reach),
+            clips.then_some([0.6, 0.8]),
+            "minor {minor}"
+        );
+        assert_eq!(sent.chrome.is_some(), told.is_some(), "minor {minor}");
+        if let Some(chrome) = sent.chrome {
+            assert_eq!(chrome.clip.is_some(), clips, "minor {minor}");
+            assert_eq!(chrome.opacity.is_some(), clips, "minor {minor}");
+        }
+    }
+}
+
+#[test]
+fn a_theme_without_a_world_costs_no_message_and_a_world_is_fed_ahead_of_its_frame() {
+    let facts = WorldFacts::default();
+    let (mut host, t, says) = world_host(RENDERER_PROTOCOL_MINOR);
+    cfg_def(&mut host, 1);
+    *says.lock().unwrap() = None;
+    for _ in 0..3 {
+        assert_eq!(world_answer(&mut host, 1), WorldAnswer::default());
+        assert!(!host.runs_world());
+        assert!(host.moves_window_chrome());
+        host.world_mut().pointer_moved([1.0, 2.0], 3.0);
+        assert!(!host.send_world_step(&facts).unwrap());
+        host.output_left_daemon(1, true);
+    }
+    assert!(world_messages(&t).iter().all(Option::is_none));
+
+    *says.lock().unwrap() = Some((Vec::new(), None));
+    assert!(world_answer(&mut host, 1).began);
+    host.send_world_step(&facts).unwrap();
+    assert!(!world_answer(&mut host, 1).began);
+    host.send_world_step(&facts).unwrap();
+    submit_ok(&mut host, 1);
+    assert!(
+        matches!(
+            world_messages(&t)[..],
+            [
+                None,
+                Some(RendererMessage::WorldStepInput { .. }),
+                None,
+                None
+            ]
+        ),
+        "an unchanged session is not told again"
+    );
+    // Its module was stopped: it is told nothing more.
+    *says.lock().unwrap() = None;
+    submit_ok(&mut host, 1);
+    host.world_mut().pointer_moved([4.0, 2.0], 5.0);
+    host.send_world_step(&facts).unwrap();
+    assert_eq!(world_messages(&t), [None]);
+}
+
+#[test]
+fn direct_scanout_clears_only_the_lockdown_and_keeps_the_swapchain() {
+    let clears = |t: &PeerTelemetry| {
+        world_messages(t)
+            .into_iter()
+            .flatten()
+            .filter(|message| matches!(message, RendererMessage::ClearOutputLockdown { .. }))
+            .count()
+    };
+    let (mut host, t, says) = world_host(RENDERER_PROTOCOL_MINOR);
+    cfg_def(&mut host, 1);
+    cfg_def(&mut host, 2);
+    let lock = |host: &mut RenderDaemonHost, out| {
+        host.submit_frame(FrameSubmitRequest {
+            plane: Exclusive,
+            ..frame_req(out, &[])
+        })
+        .unwrap()
+    };
+    lock(&mut host, 1);
+    lock(&mut host, 2);
+    let generation = host.swapchain_generation(1);
+    assert!(host.drew_output(1) && host.drew_output(2));
+    assert!(host.output_left_daemon(1, true));
+    assert!(!host.output_left_daemon(1, true), "told once each time");
+    assert!(!host.drew_output(1) && host.drew_output(2));
+    assert_eq!(clears(&t), 1);
+    assert!(host.output_swapchain(1).is_some());
+    assert_eq!(host.swapchain_generation(1), generation);
+    submit_ok(&mut host, 1);
+    assert_eq!(t.log().outputs, 2, "it returns without a new swapchain");
+    assert!(host.output_left_daemon(1, true));
+    assert_eq!(clears(&t), 1);
+
+    // Something protected may still show there: the daemon holds the world back
+    // until it is known to be gone, though it draws the display no more.
+    lock(&mut host, 1);
+    assert!(!host.output_left_daemon(1, false));
+    assert!(!host.drew_output(1));
+    assert_eq!(clears(&t), 0);
+    assert!(host.output_left_daemon(1, true));
+    assert_eq!(clears(&t), 1);
+
+    // Locked under a theme without a world, whose successor brings one.
+    *says.lock().unwrap() = None;
+    submit_ok(&mut host, 2);
+    lock(&mut host, 1);
+    assert!(!host.output_left_daemon(1, true));
+    assert_eq!(clears(&t), 0);
+    *says.lock().unwrap() = Some((Vec::new(), None));
+    submit_ok(&mut host, 2);
+    let private = WorldFacts {
+        withheld: true,
+        ..WorldFacts::default()
+    };
+    host.send_world_step(&private).unwrap();
+    assert_eq!(clears(&t), 0, "never while something private shows");
+    host.send_world_step(&WorldFacts::default()).unwrap();
+    assert_eq!(clears(&t), 1);
+
+    let (mut old, t, _) = world_host(16);
+    cfg_def(&mut old, 1);
+    lock(&mut old, 1);
+    old.output_left_daemon(1, true);
+    old.send_world_step(&WorldFacts::default()).unwrap();
+    assert!(world_messages(&t).iter().all(Option::is_none));
+}
+
+#[test]
+fn a_frame_hands_over_the_worlds_voices_and_wake_and_a_new_daemon_begins_anew() {
+    let voice = WireSynthVoice {
+        waveform: 3,
+        frequency_hz: 440.0,
+        duration_ms: 100.0,
+        gain: 0.5,
+        attack_ms: 1.0,
+        decay_ms: 50.0,
+        brightness: 0.5,
+        pan: 0.0,
+        time_ms: 1.0,
+    };
+    let mut behavior = peer("rejects-second").with(|b| b.reject_on_frame = Some(2));
+    behavior.world = Arc::new(Mutex::new(Some((vec![voice], Some(250)))));
+    let (mut host, _) = start_single(behavior, BIN_R);
+    cfg_def(&mut host, 1);
+    assert_eq!(
+        world_answer(&mut host, 1),
+        WorldAnswer {
+            synth_voices: vec![voice],
+            wake_after_ms: Some(250),
+            began: true,
+        }
+    );
+    assert!(!world_answer(&mut host, 1).began);
+    assert!(host.runs_world(), "a rejected frame says nothing of it");
+    host.crash_active();
+    let _ = sub(&mut host, 1);
+    assert!(!host.runs_world());
+    assert!(!host.drew_output(1));
+}
+
+#[test]
+fn a_rejected_frame_draws_no_display() {
+    let (mut host, _) = start_single(
+        peer("rejects-first").with(|b| b.reject_on_frame = Some(1)),
+        BIN_R,
+    );
+    cfg_def(&mut host, 1);
+    let _ = sub(&mut host, 1);
+    assert!(!host.drew_output(1));
+    submit_ok(&mut host, 1);
+    assert!(host.drew_output(1));
 }

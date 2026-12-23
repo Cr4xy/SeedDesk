@@ -25,6 +25,8 @@ type Start =
     Box<dyn Fn(Operation, Arc<AtomicBool>, SharedProgress) -> Result<Box<dyn Job>, Failure> + Send>;
 struct Active {
     revision: u64,
+    /// A change the person asked for, rather than a look at the reader.
+    changing: bool,
     cancelled: Arc<AtomicBool>,
     progress: SharedProgress,
     job: Box<dyn Job>,
@@ -100,6 +102,7 @@ impl Controller {
             Ok(job) => {
                 self.active = Some(Active {
                     revision: operation.revision(),
+                    changing: operation.expected().is_some(),
                     cancelled,
                     progress,
                     job,
@@ -119,6 +122,17 @@ impl Controller {
         };
         self.view.failure = Some(failure);
     }
+    /// Says what went wrong beside the reader and fingers last read, so the person can try again
+    /// or pick another finger. Without any there is nothing to act on.
+    fn retry_after(&mut self, failure: Failure) {
+        self.view.progress = None;
+        self.view.phase = if self.view.snapshot.is_some() {
+            Phase::Ready
+        } else {
+            Phase::Dormant
+        };
+        self.view.failure = Some(failure);
+    }
     /// A deliberate refresh may activate the installed service, but never claims a reader.
     pub fn refresh(&mut self) -> bool {
         if !self.available() {
@@ -128,7 +142,7 @@ impl Controller {
             self.refuse(Failure::Transport);
             return true;
         };
-        self.view.snapshot = None;
+        // What was read last stays until the answer, so a cancelled look loses nothing.
         self.submit(Operation::Refresh { revision })
     }
     fn selection(&mut self, target: &Target, finger: Finger, enrolling: bool) -> bool {
@@ -139,7 +153,11 @@ impl Controller {
             snapshot.target == *target && snapshot.enrolled.contains(&finger) != enrolling
         });
         if !valid {
-            self.refuse(Failure::StaleSelection);
+            if self.view.snapshot.is_some() {
+                self.retry_after(Failure::StaleSelection);
+            } else {
+                self.refuse(Failure::StaleSelection);
+            }
             return false;
         }
         true
@@ -179,7 +197,6 @@ impl Controller {
         if let Some(active) = &self.active {
             active.cancelled.store(true, Ordering::Release);
             if !self.locked {
-                self.view.snapshot = None;
                 self.view.progress = None;
                 self.view.failure = Some(Failure::Cancelled);
                 self.view.phase = Phase::Stopping;
@@ -244,10 +261,15 @@ impl Controller {
             return true;
         }
         if cancelled {
-            self.view = View {
-                failure: Some(Failure::Cancelled),
-                ..View::default()
-            };
+            match outcome {
+                // It finished before it could be stopped: these are the fingers there are now.
+                Ok(snapshot) if snapshot.target.revision == active.revision => {
+                    self.view.snapshot = Some(snapshot);
+                    self.retry_after(Failure::Cancelled);
+                }
+                Err(failure) if failure.loses_reader() => self.refuse(failure),
+                _ => self.retry_after(Failure::Cancelled),
+            }
             return true;
         }
         match outcome {
@@ -259,6 +281,9 @@ impl Controller {
                 };
             }
             Ok(_) => self.refuse(Failure::StaleSelection),
+            Err(failure) if active.changing && !failure.loses_reader() => {
+                self.retry_after(failure);
+            }
             Err(failure) => self.refuse(failure),
         }
         true

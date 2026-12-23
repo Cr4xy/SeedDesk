@@ -1,4 +1,9 @@
 use super::*;
+use seeddesk_core::desktop_protocol::{MAX_CURSOR_EXTENT, MAX_CURSOR_SPANS};
+use seeddesk_ui::appearance::theme::icons::{
+    compose_move_pieces, CursorLineStyle, CursorPack, CursorPiece, CursorRole, Pointer,
+};
+use std::sync::{LazyLock, Mutex};
 
 /// Two-color contrast invariant: the outline separates the fill from dark backgrounds and the fill
 /// separates the outline from light ones.
@@ -14,51 +19,133 @@ pub(super) fn cursor_outline_rgba() -> [u8; 4] {
 pub(super) const CURSOR_OUTLINE: f32 = 1.25;
 
 /// How far the outline reaches out of the pointer's drawing under the current
-/// theme, in cursor pixels.
+/// theme, in cursor pixels. Under High Contrast, preserves at least the standard
+/// outline width so the two-color contrast invariant stays visible even if a
+/// theme configures a thinner outline.
 pub(super) fn cursor_outline() -> f32 {
-    seeddesk_ui::appearance::theme::with(|theme| theme.icons.pointer.outline)
+    let outline = seeddesk_ui::appearance::theme::with(|theme| theme.icons.pointer.outline);
+    if seeddesk_ui::appearance::high_contrast() {
+        outline.max(Pointer::ORIGINAL.outline)
+    } else {
+        outline
+    }
 }
 
-/// Pointer drawing sets selected by theme icons.pointer.shapes; unknown names fall back to
-/// Standard.
+/// Bounded process-wide registry mapping [`CursorPack::content_hash()`] to its
+/// [`CursorPack`], allowing `Copy` [`PointerLook`] cache keys to resolve custom
+/// packs even outside the active thread-local theme snapshot.
+const MAX_CURSOR_PACK_CACHE: usize = 32;
+
+struct CachedCursorPack {
+    hash: u64,
+    pack: Arc<CursorPack>,
+}
+
+static CURSOR_PACK_CACHE: LazyLock<Mutex<Vec<CachedCursorPack>>> =
+    LazyLock::new(|| Mutex::new(Vec::new()));
+
+struct CachedThemeShapes {
+    /// Holds the exact immutable `Arc<Theme>` whose `PointerShapes` (and `CursorPack`
+    /// content hash) was computed, avoiding rehashing on every `PointerLook::current()`
+    /// while preventing pointer-reuse ABA collisions.
+    theme: Arc<seeddesk_ui::appearance::theme::Theme>,
+    shapes: PointerShapes,
+}
+
+thread_local! {
+    static CACHED_THEME_SHAPES: RefCell<Option<CachedThemeShapes>> = const { RefCell::new(None) };
+}
+
+fn register_cursor_pack(hash: u64, pack: &CursorPack) {
+    let mut cache = CURSOR_PACK_CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(pos) = cache.iter().position(|entry| entry.hash == hash) {
+        let entry = cache.remove(pos);
+        cache.push(entry);
+        return;
+    }
+    if cache.len() >= MAX_CURSOR_PACK_CACHE {
+        cache.remove(0);
+    }
+    cache.push(CachedCursorPack {
+        hash,
+        pack: Arc::new(pack.clone()),
+    });
+}
+
+fn lookup_cursor_pack(hash: u64) -> Option<Arc<CursorPack>> {
+    let cache = CURSOR_PACK_CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    cache
+        .iter()
+        .rev()
+        .find(|entry| entry.hash == hash)
+        .map(|entry| Arc::clone(&entry.pack))
+}
+
+/// Snapshots the active theme's declarative [`CursorPack`], if any, so background
+/// workers (such as Xcursor generation) evaluate the exact pack captured beside
+/// [`PointerLook::current()`] without touching thread-local theme state.
+pub(super) fn current_cursor_pack() -> Option<Arc<CursorPack>> {
+    let theme = seeddesk_ui::appearance::theme::current();
+    theme.icons.pointer.pack.as_ref().map(|pack| {
+        let _ = PointerShapes::current();
+        Arc::new(pack.clone())
+    })
+}
+
+/// Pointer drawing sets: the theme's `icons.pointer.pack` when it has one, the standard set
+/// otherwise.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(super) enum PointerShapes {
     #[default]
     Standard,
-    /// A dart for the arrow, and every other drawing with its rounded ends
-    /// and joins cut straight across.
-    Angular,
-    /// A carved Gothic cathedral lancet spear with an open diamond jewel
-    /// cutout, diamond-serifed text beam, lancet crosshair and faceted cuts
-    /// throughout the rest of the set.
-    Cathedral,
+    /// A declarative [`CursorPack`] identified by its deterministic 64-bit
+    /// content hash (`CursorPack::content_hash()`).
+    Pack(u64),
 }
 
 impl PointerShapes {
-    pub(super) const ALL: [(Self, &'static str); 3] = [
-        (
-            Self::Standard,
-            seeddesk_ui::appearance::theme::icons::STANDARD_POINTER,
-        ),
-        (Self::Angular, "angular"),
-        (Self::Cathedral, "cathedral"),
-    ];
+    #[cfg(test)]
+    pub(super) fn from_pack(pack: &CursorPack) -> Self {
+        let hash = pack.content_hash();
+        register_cursor_pack(hash, pack);
+        Self::Pack(hash)
+    }
 
-    pub(super) fn named(name: &str) -> Self {
-        Self::ALL
-            .into_iter()
-            .find(|(_, known)| *known == name)
-            .map_or(Self::Standard, |(shapes, _)| shapes)
+    pub(super) const fn pack_hash(self) -> Option<u64> {
+        match self {
+            Self::Pack(hash) => Some(hash),
+            Self::Standard => None,
+        }
     }
 
     pub(super) fn current() -> Self {
-        seeddesk_ui::appearance::theme::with(|theme| Self::named(&theme.icons.pointer.shapes))
+        let theme = seeddesk_ui::appearance::theme::current();
+        CACHED_THEME_SHAPES.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            if let Some(cached) = slot.as_ref().filter(|c| Arc::ptr_eq(&c.theme, &theme)) {
+                return cached.shapes;
+            }
+            let shapes = if let Some(pack) = theme.icons.pointer.pack.as_ref() {
+                let hash = pack.content_hash();
+                register_cursor_pack(hash, pack);
+                Self::Pack(hash)
+            } else {
+                Self::Standard
+            };
+            *slot = Some(CachedThemeShapes { theme, shapes });
+            shapes
+        })
     }
 }
 
 /// Everything a theme says about how the pointer is drawn: its two colours,
-/// how wide its outline is and which drawings it is made of. Every sampled
-/// cursor is kept under it, and the X cursor theme is drawn in it.
+/// how wide its outline is and which drawings it is made of (including any
+/// declarative [`CursorPack`] content hash). Every sampled cursor is kept under
+/// it, and the X cursor theme is drawn in it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct PointerLook {
     pub(super) colours: PointerColours,
@@ -85,9 +172,49 @@ impl PointerLook {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn with_pack(colours: PointerColours, outline: f32, pack: &CursorPack) -> Self {
+        Self {
+            colours,
+            outline: outline.to_bits(),
+            shapes: PointerShapes::from_pack(pack),
+        }
+    }
+
+    pub(super) fn with_standard_shapes(self) -> Self {
+        Self {
+            shapes: PointerShapes::Standard,
+            ..self
+        }
+    }
+
     pub(super) fn outline(self) -> f32 {
         f32::from_bits(self.outline)
     }
+
+    #[cfg(test)]
+    pub(super) const fn pack_hash(self) -> Option<u64> {
+        self.shapes.pack_hash()
+    }
+}
+
+/// Matches the broker migration limits (`MAX_CURSOR_SPANS` and `MAX_CURSOR_EXTENT`) so a custom
+/// [`CursorPack`] that overflows span count or span extent at extreme display/cursor/shake scale
+/// falls back cleanly to standard ink instead of failing the generation.
+pub(super) fn cursor_spans_valid_for_broker(spans: &[CursorSpan]) -> bool {
+    let extent = MAX_CURSOR_EXTENT * SCENE_UNITS_PER_PIXEL;
+    !spans.is_empty()
+        && spans.len() <= MAX_CURSOR_SPANS
+        && spans.iter().all(|span| {
+            span.rgba[3] > 0
+                && span.rgba[..3]
+                    .iter()
+                    .all(|&channel| channel <= span.rgba[3])
+                && (1..=extent).contains(&span.width)
+                && (1..=extent).contains(&span.height)
+                && (-extent..=extent).contains(&span.dx)
+                && (-extent..=extent).contains(&span.dy)
+        })
 }
 
 /// Closed arrow fill polygon in cursor pixels (tip hotspot at (0, 0), +y down). Kept continuous
@@ -156,170 +283,279 @@ pub(super) fn cursor_ink(cursor: PointerCursor) -> Vec<CursorInk> {
 }
 
 pub(super) fn cursor_ink_in(cursor: PointerCursor, shapes: PointerShapes) -> Vec<CursorInk> {
-    let ink = standard_cursor_ink(cursor);
+    cursor_ink_with_pack(cursor, shapes, None)
+}
+
+pub(super) fn cursor_ink_with_pack(
+    cursor: PointerCursor,
+    shapes: PointerShapes,
+    explicit_pack: Option<&CursorPack>,
+) -> Vec<CursorInk> {
     match shapes {
-        PointerShapes::Standard => ink,
-        PointerShapes::Angular => angular_ink(ink),
-        PointerShapes::Cathedral => cathedral_ink(cursor, ink),
+        PointerShapes::Standard => standard_cursor_ink(cursor),
+        PointerShapes::Pack(hash) => {
+            if let Some(pack) = explicit_pack.filter(|pack| pack.content_hash() == hash) {
+                return cursor_ink_for_pack(cursor, pack);
+            }
+            if let Some(ink) = CACHED_THEME_SHAPES.with(|slot| {
+                slot.borrow()
+                    .as_ref()
+                    .filter(|cached| cached.shapes == PointerShapes::Pack(hash))
+                    .and_then(|cached| cached.theme.icons.pointer.pack.as_ref())
+                    .map(|pack| cursor_ink_for_pack(cursor, pack))
+            }) {
+                return ink;
+            }
+            if let Some(pack) = lookup_cursor_pack(hash) {
+                return cursor_ink_for_pack(cursor, &pack);
+            }
+            standard_cursor_ink(cursor)
+        }
     }
 }
 
-pub(super) const ANGULAR_CURSOR_POLYGON: &[(f32, f32)] =
-    &[(0.0, 0.0), (14.0, 14.0), (6.2, 12.6), (0.0, 20.0)];
-
-pub(super) const CATHEDRAL_CURSOR_POLYGON: &[(f32, f32)] = &[
-    (0.0, 0.0),
-    (7.4, 5.6),
-    (13.8, 12.6),
-    (8.0, 13.1),
-    (10.8, 18.2),
-    (9.2, 22.8),
-    (6.2, 18.8),
-    (4.6, 14.5),
-    (0.0, 19.4),
-    (0.4, 9.8),
-];
-
-/// A diamond rose opening carved out of the heart of [`CATHEDRAL_CURSOR_POLYGON`]
-/// so the theme's pointer outline shines inside the spearhead like inlaid gold.
-pub(super) const CATHEDRAL_CURSOR_GEM_CUT: &[(f32, f32)] =
-    &[(3.5, 6.8), (6.7, 9.5), (5.2, 12.1), (2.6, 9.7)];
-
-const CATHEDRAL_DOUBLE_ARROW_POLYGON: &[(f32, f32)] = &[
-    (-11.2, 0.0),
-    (-5.0, -5.6),
-    (-6.0, -1.6),
-    (-2.8, -1.6),
-    (0.0, -3.6),
-    (2.8, -1.6),
-    (6.0, -1.6),
-    (5.0, -5.6),
-    (11.2, 0.0),
-    (5.0, 5.6),
-    (6.0, 1.6),
-    (2.8, 1.6),
-    (0.0, 3.6),
-    (-2.8, 1.6),
-    (-6.0, 1.6),
-    (-5.0, 5.6),
-];
-
-const CATHEDRAL_DOUBLE_ARROW_CUT: &[(f32, f32)] =
-    &[(0.0, -1.4), (1.4, 0.0), (0.0, 1.4), (-1.4, 0.0)];
-
-fn cathedral_arrow_ink() -> Vec<CursorInk> {
-    vec![
-        CursorInk::polygon(CATHEDRAL_CURSOR_POLYGON),
-        CursorInk::polygon(CATHEDRAL_CURSOR_GEM_CUT).cut(),
-    ]
-}
-
-fn cathedral_text_beam_ink() -> Vec<CursorInk> {
-    vec![
-        CursorInk::polygon(&[(-0.9, -7.0), (0.9, -7.0), (0.9, 7.0), (-0.9, 7.0)]),
-        CursorInk::polygon(&[(-4.0, -8.4), (0.0, -6.2), (4.0, -8.4), (0.0, -9.8)]),
-        CursorInk::polygon(&[(-4.0, 8.4), (0.0, 9.8), (4.0, 8.4), (0.0, 6.2)]),
-        CursorInk::polygon(&[(0.0, -2.2), (2.0, 0.0), (0.0, 2.2), (-2.0, 0.0)]),
-    ]
-}
-
-fn cathedral_crosshair_ink() -> Vec<CursorInk> {
-    vec![
-        CursorInk::polygon(&[(-10.2, 0.0), (-6.2, -1.7), (-3.4, 0.0), (-6.2, 1.7)]),
-        CursorInk::polygon(&[(10.2, 0.0), (6.2, -1.7), (3.4, 0.0), (6.2, 1.7)]),
-        CursorInk::polygon(&[(0.0, -10.2), (-1.7, -6.2), (0.0, -3.4), (1.7, -6.2)]),
-        CursorInk::polygon(&[(0.0, 10.2), (-1.7, 6.2), (0.0, 3.4), (1.7, 6.2)]),
-    ]
-}
-
-fn cathedral_double_arrow_ink(turn: f32) -> Vec<CursorInk> {
-    vec![
-        CursorInk::polygon(CATHEDRAL_DOUBLE_ARROW_POLYGON).placed(1.0, turn, (0.0, 0.0)),
-        CursorInk::polygon(CATHEDRAL_DOUBLE_ARROW_CUT)
-            .cut()
-            .placed(1.0, turn, (0.0, 0.0)),
-    ]
-}
-
-fn cathedral_ink(cursor: PointerCursor, ink: Vec<CursorInk>) -> Vec<CursorInk> {
+pub(super) fn cursor_ink_for_pack(cursor: PointerCursor, pack: &CursorPack) -> Vec<CursorInk> {
     match cursor {
-        PointerCursor::Text => return cathedral_text_beam_ink(),
-        PointerCursor::VerticalText => {
-            return placed_ink(
-                &cathedral_text_beam_ink(),
-                1.0,
-                CURSOR_QUARTER_TURN,
-                (0.0, 0.0),
-            );
+        PointerCursor::Default | PointerCursor::Hidden | PointerCursor::ClientSurface => {
+            apply_line_style(pack_arrow_raw_ink(pack), pack.line_style)
         }
-        PointerCursor::Crosshair => return cathedral_crosshair_ink(),
+        PointerCursor::Pointer => pack_role_or(pack, CursorRole::Pointer, pointing_hand_ink),
+        PointerCursor::Grab => pack_role_or(pack, CursorRole::Grab, open_hand_ink),
+        PointerCursor::Grabbing => pack_role_or(pack, CursorRole::Grabbing, closed_hand_ink),
+        PointerCursor::Text => pack_role_or(pack, CursorRole::Text, text_beam_ink),
+        PointerCursor::VerticalText => {
+            if let Some(custom) = role_raw_ink(pack, CursorRole::VerticalText) {
+                apply_line_style(custom, pack.line_style)
+            } else {
+                let base = role_raw_ink(pack, CursorRole::Text).unwrap_or_else(text_beam_ink);
+                apply_line_style(
+                    placed_ink(&base, 1.0, CURSOR_QUARTER_TURN, (0.0, 0.0)),
+                    pack.line_style,
+                )
+            }
+        }
+        PointerCursor::Crosshair => pack_role_or(pack, CursorRole::Crosshair, crosshair_ink),
+        PointerCursor::Cell => pack_role_or(pack, CursorRole::Cell, cell_ink),
         PointerCursor::EResize
         | PointerCursor::WResize
         | PointerCursor::EwResize
-        | PointerCursor::ColResize => return cathedral_double_arrow_ink(0.0),
+        | PointerCursor::ColResize => pack_resize_ink(pack, CursorRole::ResizeHorizontal, 0.0),
         PointerCursor::NResize
         | PointerCursor::SResize
         | PointerCursor::NsResize
-        | PointerCursor::RowResize => return cathedral_double_arrow_ink(CURSOR_QUARTER_TURN),
+        | PointerCursor::RowResize => {
+            pack_resize_ink(pack, CursorRole::ResizeVertical, CURSOR_QUARTER_TURN)
+        }
         PointerCursor::NwResize | PointerCursor::SeResize | PointerCursor::NwseResize => {
-            return cathedral_double_arrow_ink(CURSOR_EIGHTH_TURN);
+            pack_resize_ink(pack, CursorRole::ResizeNwse, CURSOR_EIGHTH_TURN)
         }
         PointerCursor::NeResize | PointerCursor::SwResize | PointerCursor::NeswResize => {
-            return cathedral_double_arrow_ink(-CURSOR_EIGHTH_TURN);
+            pack_resize_ink(pack, CursorRole::ResizeNesw, -CURSOR_EIGHTH_TURN)
         }
         PointerCursor::Move | PointerCursor::AllScroll | PointerCursor::AllResize => {
-            return vec![
-                CursorInk::polygon(CATHEDRAL_DOUBLE_ARROW_POLYGON),
-                CursorInk::polygon(CATHEDRAL_DOUBLE_ARROW_POLYGON).placed(
-                    1.0,
-                    CURSOR_QUARTER_TURN,
-                    (0.0, 0.0),
-                ),
-                CursorInk::polygon(CATHEDRAL_DOUBLE_ARROW_CUT).cut(),
-            ];
+            pack_move_ink(pack)
         }
-        _ => {}
+        PointerCursor::Wait => pack_role_or(pack, CursorRole::Wait, hourglass_ink),
+        PointerCursor::Progress => pack_badged_ink(
+            pack,
+            CursorRole::Progress,
+            &hourglass_ink(),
+            CURSOR_HOURGLASS_BADGE_SIZE,
+        ),
+        PointerCursor::Help | PointerCursor::DndAsk => pack_badged_ink(
+            pack,
+            CursorRole::Help,
+            &question_mark_ink(),
+            CURSOR_BADGE_SIZE,
+        ),
+        PointerCursor::Copy => {
+            pack_badged_ink(pack, CursorRole::Copy, &plus_ink(), CURSOR_BADGE_SIZE)
+        }
+        PointerCursor::Alias => {
+            pack_badged_ink(pack, CursorRole::Alias, &shortcut_ink(), CURSOR_BADGE_SIZE)
+        }
+        PointerCursor::ContextMenu => pack_badged_ink(
+            pack,
+            CursorRole::ContextMenu,
+            &menu_ink(),
+            CURSOR_BADGE_SIZE,
+        ),
+        PointerCursor::NoDrop => pack_badged_ink(
+            pack,
+            CursorRole::NoDrop,
+            &no_entry_ink(),
+            CURSOR_NO_ENTRY_BADGE_SIZE,
+        ),
+        PointerCursor::NotAllowed => pack_role_or(pack, CursorRole::NotAllowed, no_entry_ink),
+        PointerCursor::ZoomIn => pack_role_or(pack, CursorRole::ZoomIn, || magnifier_ink(true)),
+        PointerCursor::ZoomOut => pack_role_or(pack, CursorRole::ZoomOut, || magnifier_ink(false)),
     }
-    let arrow = InkShape::Polygon(CURSOR_POLYGON.to_vec());
+}
+
+fn role_raw_ink(pack: &CursorPack, role: CursorRole) -> Option<Vec<CursorInk>> {
+    let drawing = pack.roles.get(&role)?;
+    let pieces = drawing.expand().ok()?;
+    if pieces.is_empty() {
+        return None;
+    }
+    Some(
+        pieces
+            .into_iter()
+            .map(|piece| CursorInk {
+                shape: piece.shape,
+                cut: piece.cut,
+            })
+            .collect(),
+    )
+}
+
+fn apply_line_style(ink: Vec<CursorInk>, style: CursorLineStyle) -> Vec<CursorInk> {
+    let Some(pen) = style.pen() else {
+        return ink;
+    };
     ink.into_iter()
         .flat_map(|piece| {
-            if piece.shape == arrow {
-                return cathedral_arrow_ink();
-            }
             let cut = piece.cut;
-            seeddesk_ui::appearance::icon_set::ink::penned(
-                piece.shape,
-                seeddesk_ui::appearance::icon_set::Pen::Cut,
-                1.0,
-            )
-            .into_iter()
-            .map(|shape| CursorInk { shape, cut })
-            .collect()
+            seeddesk_ui::appearance::icon_set::ink::penned(piece.shape, pen, 1.0)
+                .into_iter()
+                .map(move |shape| CursorInk { shape, cut })
         })
         .collect()
 }
 
-fn angular_ink(ink: Vec<CursorInk>) -> Vec<CursorInk> {
-    let arrow = InkShape::Polygon(CURSOR_POLYGON.to_vec());
-    ink.into_iter()
-        .flat_map(|piece| {
-            if piece.shape == arrow {
-                return vec![CursorInk::polygon(ANGULAR_CURSOR_POLYGON)];
-            }
-            let cut = piece.cut;
-            seeddesk_ui::appearance::icon_set::ink::penned(
-                piece.shape,
-                seeddesk_ui::appearance::icon_set::Pen::Cut,
-                1.0,
-            )
-            .into_iter()
-            .map(|shape| CursorInk { shape, cut })
-            .collect()
-        })
-        .collect()
+fn pack_arrow_raw_ink(pack: &CursorPack) -> Vec<CursorInk> {
+    role_raw_ink(pack, CursorRole::Arrow)
+        .unwrap_or_else(|| vec![CursorInk::polygon(CURSOR_POLYGON)])
 }
 
-fn standard_cursor_ink(cursor: PointerCursor) -> Vec<CursorInk> {
+fn pack_role_or(
+    pack: &CursorPack,
+    role: CursorRole,
+    fallback: impl FnOnce() -> Vec<CursorInk>,
+) -> Vec<CursorInk> {
+    let raw = role_raw_ink(pack, role).unwrap_or_else(fallback);
+    apply_line_style(raw, pack.line_style)
+}
+
+fn pack_badged_ink(
+    pack: &CursorPack,
+    role: CursorRole,
+    badge: &[CursorInk],
+    scale: f32,
+) -> Vec<CursorInk> {
+    if let Some(custom) = role_raw_ink(pack, role) {
+        return apply_line_style(custom, pack.line_style);
+    }
+    let mut ink = pack_arrow_raw_ink(pack);
+    ink.extend(placed_ink(badge, scale, 0.0, CURSOR_BADGE_AT));
+    apply_line_style(ink, pack.line_style)
+}
+
+fn pack_resize_ink(pack: &CursorPack, role: CursorRole, turn: f32) -> Vec<CursorInk> {
+    if let Some(custom) = role_raw_ink(pack, role) {
+        return apply_line_style(custom, pack.line_style);
+    }
+    if let Some(double_arrow) = role_raw_ink(pack, CursorRole::DoubleArrow) {
+        return apply_line_style(
+            placed_ink(&double_arrow, 1.0, turn, (0.0, 0.0)),
+            pack.line_style,
+        );
+    }
+    apply_line_style(double_arrow_ink(turn), pack.line_style)
+}
+
+fn pack_move_ink(pack: &CursorPack) -> Vec<CursorInk> {
+    if let Some(custom) = role_raw_ink(pack, CursorRole::Move) {
+        return apply_line_style(custom, pack.line_style);
+    }
+    if let Some(double_arrow) = role_raw_ink(pack, CursorRole::DoubleArrow) {
+        let pieces: Vec<CursorPiece> = double_arrow
+            .into_iter()
+            .map(|piece| CursorPiece {
+                shape: piece.shape,
+                cut: piece.cut,
+            })
+            .collect();
+        let ink = compose_move_pieces(&pieces)
+            .into_iter()
+            .map(|piece| CursorInk {
+                shape: piece.shape,
+                cut: piece.cut,
+            })
+            .collect();
+        return apply_line_style(ink, pack.line_style);
+    }
+    let mut ink = double_arrow_ink(0.0);
+    ink.extend(double_arrow_ink(CURSOR_QUARTER_TURN));
+    apply_line_style(ink, pack.line_style)
+}
+
+/// A declarative pack with a dart for the arrow and cut ends and joins.
+#[cfg(test)]
+pub(super) const ANGULAR_CURSOR_PACK_JSON: &str = r#"{
+  "line_style": "cut",
+  "roles": {
+    "arrow": {
+      "shapes": [
+        { "kind": "path", "d": "M 0 0 L 14 14 L 6.2 12.6 L 0 20 Z" }
+      ]
+    }
+  }
+}"#;
+
+/// A declarative pack with a lancet arrow, a jewel-cut text beam, crosshair and double arrow.
+#[cfg(test)]
+pub(super) const CATHEDRAL_CURSOR_PACK_JSON: &str = r#"{
+  "line_style": "cut",
+  "roles": {
+    "arrow": {
+      "shapes": [
+        { "kind": "path", "d": "M 0 0 L 7.4 5.6 L 13.8 12.6 L 8 13.1 L 10.8 18.2 L 9.2 22.8 L 6.2 18.8 L 4.6 14.5 L 0 19.4 L 0.4 9.8 Z" },
+        { "kind": "path", "d": "M 3.5 6.8 L 6.7 9.5 L 5.2 12.1 L 2.6 9.7 Z", "cut": true }
+      ]
+    },
+    "text": {
+      "shapes": [
+        { "kind": "path", "d": "M -0.9 -7 H 0.9 V 7 H -0.9 Z" },
+        { "kind": "path", "d": "M -4 -8.4 L 0 -6.2 L 4 -8.4 L 0 -9.8 Z" },
+        { "kind": "path", "d": "M -4 8.4 L 0 9.8 L 4 8.4 L 0 6.2 Z" },
+        { "kind": "path", "d": "M 0 -2.2 L 2 0 L 0 2.2 L -2 0 Z" }
+      ]
+    },
+    "crosshair": {
+      "shapes": [
+        { "kind": "path", "d": "M -10.2 0 L -6.2 -1.7 L -3.4 0 L -6.2 1.7 Z" },
+        { "kind": "path", "d": "M 10.2 0 L 6.2 -1.7 L 3.4 0 L 6.2 1.7 Z" },
+        { "kind": "path", "d": "M 0 -10.2 L -1.7 -6.2 L 0 -3.4 L 1.7 -6.2 Z" },
+        { "kind": "path", "d": "M 0 10.2 L -1.7 6.2 L 0 3.4 L 1.7 6.2 Z" }
+      ]
+    },
+    "double_arrow": {
+      "shapes": [
+        { "kind": "path", "d": "M -11.2 0 L -5 -5.6 L -6 -1.6 H -2.8 L 0 -3.6 L 2.8 -1.6 H 6 L 5 -5.6 L 11.2 0 L 5 5.6 L 6 1.6 H 2.8 L 0 3.6 L -2.8 1.6 H -6 L -5 5.6 Z" },
+        { "kind": "path", "d": "M 0 -1.4 L 1.4 0 L 0 1.4 L -1.4 0 Z", "cut": true }
+      ]
+    }
+  }
+}"#;
+
+#[cfg(test)]
+pub(super) fn angular_cursor_pack() -> CursorPack {
+    let pack: CursorPack =
+        serde_json::from_str(ANGULAR_CURSOR_PACK_JSON).expect("angular cursor pack JSON parses");
+    pack.validate().expect("angular cursor pack validates");
+    pack
+}
+
+#[cfg(test)]
+pub(super) fn cathedral_cursor_pack() -> CursorPack {
+    let pack: CursorPack = serde_json::from_str(CATHEDRAL_CURSOR_PACK_JSON)
+        .expect("cathedral cursor pack JSON parses");
+    pack.validate().expect("cathedral cursor pack validates");
+    pack
+}
+
+pub(super) fn standard_cursor_ink(cursor: PointerCursor) -> Vec<CursorInk> {
     match cursor {
         // Hiding is answered before any of this, with a cursor that has no
         // drawing at all; a figure is still named here so that nothing about

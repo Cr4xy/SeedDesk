@@ -4,6 +4,7 @@
 
 use super::super::theme::{Color, CornerStyle, FaceRole, Shadow, Shape, TextStyle};
 use super::super::{metric, Ink};
+use super::geometry::polygon_bounds;
 use super::{Kind, Look, State};
 
 /// A box in logical pixels, the unit every surface lays itself out in.
@@ -362,6 +363,12 @@ pub trait Painter {
         1
     }
 
+    /// Device pixels along one logical pixel of the display or buffer drawn on: what a skin weighs
+    /// the cost of a slope or a shadow by.
+    fn density(&self) -> f32 {
+        1.0
+    }
+
     fn fill(&mut self, area: Area, color: Color);
 
     /// Draws a shaped box: its glow or shadow, then its fill, then the line
@@ -369,6 +376,15 @@ pub trait Painter {
     fn shaped(&mut self, shaped: &Shaped);
 
     fn stroke(&mut self, from: Point, to: Point, width: f32, color: Color);
+
+    /// Fills a polygon, its first and last points joined, inside by the even-odd rule. Painters
+    /// smooth its sides; one that does not say how fills it row by row.
+    fn polygon(&mut self, points: &[Point], color: Color) {
+        let unit = self.unit().max(1);
+        for strip in polygon_rows(points, unit) {
+            self.fill(strip, color);
+        }
+    }
 
     fn text(&mut self, area: Area, text: &Text<'_>);
 
@@ -414,6 +430,13 @@ pub trait Painter {
         }
     }
 
+    /// Keeps every shadow and glow from here on off `inner`, until it is called with nothing: a
+    /// ring's art may be lit by its theme, and what the ring surrounds is somebody else's. Only the
+    /// desktop draws rings round anything, so a painter that never does need not cut.
+    fn cast_outside(&mut self, inner: Option<Area>) {
+        let _ = inner;
+    }
+
     /// Queries the animated `Look` for a control at `area` in `state`: painters easing faces with
     /// `motion::Faces` return an interpolated face, while others return `*look` unchanged.
     fn settle(&mut self, kind: Kind, area: Area, look: &Look, state: State) -> Look {
@@ -425,4 +448,40 @@ pub trait Painter {
     fn dialog_plate(&mut self, area: Area) {
         let _ = area;
     }
+}
+
+/// The most rows a polygon is cut into; a taller one gets deeper rows.
+const MAX_POLYGON_ROWS: i32 = 64;
+
+/// A polygon as level strips of whole logical pixels, each as wide as the polygon is at its middle.
+fn polygon_rows(points: &[Point], unit: i32) -> impl Iterator<Item = Area> + '_ {
+    let (first, last) = polygon_bounds(points, [f32::MIN, f32::MIN, f32::MAX, f32::MAX])
+        .map_or((0, 0), |[_, top, _, bottom]| (top, bottom));
+    let height = last.saturating_sub(first);
+    let rows = height / unit + i32::from(height % unit > 0);
+    let depth = (rows / MAX_POLYGON_ROWS + i32::from(rows % MAX_POLYGON_ROWS > 0))
+        .max(1)
+        .saturating_mul(unit);
+    (first..last).step_by(depth as usize).flat_map(move |y| {
+        let middle = y as f32 + depth as f32 / 2.0;
+        let mut crossings: Vec<f32> = points
+            .iter()
+            .zip(points.iter().cycle().skip(1))
+            .filter(|(from, to)| (from.y > middle) != (to.y > middle))
+            .map(|(from, to)| from.x + (to.x - from.x) * (middle - from.y) / (to.y - from.y))
+            .collect();
+        crossings.sort_by(f32::total_cmp);
+        let height = depth.min(last.saturating_sub(y));
+        let spans: Vec<Area> = crossings
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| {
+                let [left, right] = pair.map(|x| x.round() as i32);
+                Area::new(left, y, right.saturating_sub(left), height)
+            })
+            .filter(|area| !area.is_empty())
+            .collect();
+        spans
+    })
 }

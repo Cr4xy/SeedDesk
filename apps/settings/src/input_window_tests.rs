@@ -164,3 +164,111 @@ mod mouse {
         window.ask_to_close();
     }
 }
+
+/// The inventory labels of everything that can be chosen on the shown page.
+fn choices(
+    window: &mut seeddesk_app_window::shell::test::TestWindow<crate::Settings>,
+) -> Vec<(String, bool)> {
+    let inventory =
+        crate::shell::inspect::inventory(&mut window.app_mut().shell, 1024).expect("a page");
+    (inventory["nodes"].as_array().unwrap().iter())
+        .filter(|node| node["role"] == seeddesk_app_widgets::choice::ROLE)
+        .map(|node| {
+            (
+                node["label"].as_str().unwrap().to_owned(),
+                node["interaction"]["checked"] == true,
+            )
+        })
+        .collect()
+}
+
+/// The Settings window at the size it opens with and at its smallest, in both reviewed languages.
+fn at_every_size(check: impl Fn(i32, i32)) {
+    let (width, height) = crate::shell::layout::minimum_window();
+    for language in [
+        seeddesk_locale::Language::English,
+        seeddesk_locale::Language::German,
+    ] {
+        seeddesk_settings_ui::test_support::with_language(language, || {
+            check(1280, 800);
+            check(width as i32, height as i32);
+        });
+    }
+}
+
+#[test]
+fn the_wheel_amount_is_chosen_in_the_settings_window() {
+    use crate::page::PageId;
+    use crate::pages::mouse::test_support::controlled_buttons;
+    use crate::pages::mouse::{fixture, layout, model, MousePage};
+    at_every_size(|width, height| {
+        let app = fixture::app(fixture::two_devices());
+        let (monitor, _readings) = controlled_buttons();
+        let mut window = crate::test_support::open_page_window(
+            width,
+            height,
+            PageId::Mouse,
+            Box::new(MousePage::controlled(app, monitor)),
+            true,
+        );
+        let page = crate::shell::layout::page(&window.app().shell);
+        let app = crate::test_support::page_mut::<MousePage>(&mut window, PageId::Mouse).test_app();
+        app.reveal("Wheel scroll amount");
+        let wheel = layout::compute(app).wheel.expect("a wheel to change");
+        let (x, y) = wheel.answers[3].middle();
+        window.move_to(f64::from(page.x) + x, f64::from(page.y) + y);
+        window
+            .press(smithay_client_toolkit::seat::pointer::BTN_LEFT)
+            .release(smithay_client_toolkit::seat::pointer::BTN_LEFT);
+        let shown = choices(&mut window);
+        for answer in 0..model::WHEEL_ANSWERS {
+            assert!(
+                shown.contains(&(model::wheel_label(answer), answer == 3)),
+                "{answer} at {width}x{height}: {shown:?}"
+            );
+        }
+    });
+}
+
+#[test]
+fn the_layout_memory_is_chosen_in_the_settings_window() {
+    use crate::localization::text as t;
+    use crate::page::PageId;
+    use crate::pages::keyboard::{app::View, fixture, layout::MEMORY_MODES, KeyboardPage};
+    at_every_size(|width, height| {
+        drop(fixture::app_with("de,us,fr,es", ",,,", ""));
+        let page = KeyboardPage::new(
+            seeddesk_app_drawing::text::Text::new().unwrap(),
+            View::Layouts,
+        );
+        let mut window = crate::test_support::open_page_window(
+            width,
+            height,
+            PageId::Keyboard,
+            Box::new(page),
+            true,
+        );
+        let [_, (_, per_window)] = MEMORY_MODES;
+        let table = window.app().shell.command_table();
+        let choose = seeddesk_settings_ui::test_support::command_by_name(&table, t(per_window));
+        assert!(choose.enabled);
+        let choose = choose.action;
+        window.with(|settings, desk| {
+            settings.shell.run_table_command(
+                desk.fields(),
+                &mut |_| unreachable!("it is open"),
+                choose,
+            );
+        });
+        // Below the layouts in a low window: the wheel over the column brings it up.
+        let page = crate::shell::layout::page(&window.app().shell);
+        window.move_to(f64::from(page.x + 40), f64::from(page.y + 200));
+        window.wheel(20, false);
+        let shown = choices(&mut window);
+        assert_eq!(
+            shown,
+            MEMORY_MODES.map(|(_, words)| (t(words).to_owned(), words == per_window)),
+            "{width}x{height}"
+        );
+    });
+}

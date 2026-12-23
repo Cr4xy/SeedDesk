@@ -146,6 +146,13 @@ impl<W: Worker> Model<W> {
         self.pending.is_some()
     }
 
+    /// Whether a change is on its way to the person's settings, rather than a reading.
+    pub fn saving(&self) -> bool {
+        self.pending
+            .as_ref()
+            .is_some_and(|pending| !matches!(pending.command, Command::Refresh { .. }))
+    }
+
     pub fn completion(&self) -> Option<&Completion> {
         self.completion.as_ref()
     }

@@ -2144,12 +2144,9 @@ fn a_quarantine_conversation_is_text_to_read_and_opens_nothing() {
         "0123456789abcdef0123456789abcdef"
     );
     let message = format!(
-        "Links follow here.\n\
-         [the docs](https://example.test/a?b=c)\n\
-         <https://example.test/x>\n\
-         see https://example.test/y now\n\
-         [f](/tmp/a.rs:3)\n\
-         [the chat](chat:0123456789abcdef0123456789abcdef)\n\
+        "Links follow here. <https://example.test/x>\n\
+         [the docs](https://example.test/a?b=c) see https://example.test/y now\n\
+         [f](/tmp/a.rs:3) [the chat](chat:0123456789abcdef0123456789abcdef)\n\
          [the entry](seeddesk-wishlist:0123456789abcdef0123456789abcdef)\n\
          ```text\n\
          tag\u{e0041}here\n\

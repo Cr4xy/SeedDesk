@@ -101,7 +101,7 @@ impl GeminiSessionContext {
                 .or(chosen.as_deref());
             registry
                 .for_conversation(previous, model, now)
-                .context("Add or enable a Gemini account in Settings before starting a chat")?
+                .with_context(|| format!("Add or enable a Gemini account with access to {} in Settings before starting a chat", model.label()))?
                 .clone()
         };
         let home = accounts.profile(&selected.id)?;

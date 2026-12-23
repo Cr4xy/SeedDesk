@@ -3,7 +3,7 @@
 //! `build-calculator-footage` builds. A sibling of the recorder's own
 //! tests, with its own job, so those need no app build.
 
-use super::footage::{player, script};
+use super::footage::{audio::tests::Heard, player, script};
 use std::path::{Path, PathBuf};
 
 const HELPER: &str = "compositor::footage_client_tests::recorded_calculator_helper";
@@ -154,6 +154,28 @@ click control button "Minimize" in "Calculator"
 mark leaving
 wait 500ms
 mark minimized
+"#;
+
+/// Calculator typed into, then minimized and brought back a second later, in a
+/// theme that gives each of the two a single note of its own.
+const MINIMIZED_AND_BACK: &str = r#"
+display 960x720@30
+theme hourglass
+appearance typing_sounds true
+lead-in 300ms
+app calculator
+open "Calculator"
+wait for control text-field "the line being typed, still empty" in calculator
+wait 500ms
+mark opened
+type "6*7" cadence 200ms
+key enter
+wait 1s
+mark typed
+click control button "Minimize" in "Calculator"
+wait 1s
+click control window_button "Calculator window"
+wait 1s
 "#;
 
 /// Records `CALCULATOR` in a process of its own, as one `make footage`
@@ -477,6 +499,71 @@ fn an_application_on_the_recorders_clock_records_the_same_frames_twice() {
             .any(|window| window["app"] == "calculator"),
         "Calculator is minimized: {minimized:#?}"
     );
+}
+
+/// What a person at the desktop would have heard is in `footage.wav`, as long
+/// as the video: each key struck, and the window going and coming back, each at
+/// its instant and its own pitch.
+#[test]
+fn typed_keys_and_a_minimized_window_are_heard_when_they_sound() {
+    seeddesk_test_seal::seal_test!();
+    let directory = tempfile::tempdir().unwrap();
+    let script = script::parse(MINIMIZED_AND_BACK).unwrap();
+    let recording = player::record_without_video(&script, MINIMIZED_AND_BACK, directory.path())
+        .unwrap_or_else(|error| panic!("{error:#}"));
+    let sidecar = &recording.sidecar;
+    let heard = Heard::read(directory.path());
+    assert_eq!(sidecar["audio"]["file"], "footage.wav");
+    assert_eq!(heard.0.len(), recording.frames.len() * 48_000 / 30);
+
+    let sounds = sidecar["sounds"].as_array().unwrap();
+    let named = |prefix: &str| {
+        sounds
+            .iter()
+            .filter(|sound| sound["event"].as_str().unwrap().starts_with(prefix))
+            .map(|sound| sound["time"].as_f64().unwrap())
+            .collect::<Vec<_>>()
+    };
+    let marked = |name| marked_frame(sidecar, name).0["time"].as_f64().unwrap();
+    let typing = marked("opened")..marked("typed");
+    let keys = sidecar["keys"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|key| key["time"].as_f64().unwrap())
+        .filter(|time| typing.contains(time))
+        .collect::<Vec<_>>();
+    assert_eq!(keys.len(), 4);
+    let typed = named("typing_");
+    assert_eq!(typed.len(), keys.len(), "one sound a key: {sounds:#?}");
+    for (sound, key) in typed.iter().zip(&keys) {
+        assert!((sound - key).abs() < 1e-6, "{typed:?} and {keys:?}");
+        assert!(!heard.silent(*sound, sound + 0.02));
+    }
+
+    // Hourglass's B for a window minimized and F sharp for one brought back, each
+    // as the button that did it was let go.
+    let presses = sidecar["presses"].as_array().unwrap();
+    let [minimize, restore] = presses.as_slice() else {
+        panic!("two clicks: {presses:#?}");
+    };
+    for (event, press, note) in [
+        ("window_minimise", minimize, 59),
+        ("window_unminimise", restore, 66),
+    ] {
+        let heard_at = named(event);
+        let [time] = heard_at[..] else {
+            panic!("one {event}: {sounds:#?}");
+        };
+        let released = press["released"].as_f64().unwrap();
+        assert!(
+            (time - released).abs() < 1e-6,
+            "{event} at {time}, let go at {released}"
+        );
+        assert!(heard.silent(time - 0.1, time - 0.001));
+        assert!(!heard.silent(time, time + 0.02));
+        assert_eq!(heard.note(time, time + 0.24), note);
+    }
 }
 
 /// Calculator finishes rendering each 3D view while the recorder's clock pauses

@@ -490,6 +490,7 @@ pub(crate) mod wasm {
         funcs: Vec<WasmFunc>,
         memories: Vec<(u32, Option<u32>)>,
         exports: Vec<WasmExport>,
+        data_segments: Vec<(i32, Vec<u8>)>,
     }
 
     impl WasmBuilder {
@@ -521,6 +522,20 @@ pub(crate) mod wasm {
 
         pub(crate) fn add_memory(&mut self, min_pages: u32, max_pages: Option<u32>) {
             self.memories.push((min_pages, max_pages));
+        }
+
+        pub(crate) fn add_exported_memory(&mut self, min_pages: u32, max_pages: Option<u32>) {
+            let idx = self.memories.len() as u32;
+            self.memories.push((min_pages, max_pages));
+            self.exports.push(WasmExport {
+                name: "memory".to_owned(),
+                kind: 0x02,
+                idx,
+            });
+        }
+
+        pub(crate) fn add_data_segment(&mut self, offset: i32, bytes: Vec<u8>) {
+            self.data_segments.push((offset, bytes));
         }
 
         pub(crate) fn add_func(
@@ -635,6 +650,19 @@ pub(crate) mod wasm {
                     sec.extend_from_slice(&fn_buf);
                 }
                 push_section(10, &sec, &mut out);
+            }
+
+            if !self.data_segments.is_empty() {
+                let mut sec = Vec::new();
+                uleb128(self.data_segments.len() as u32, &mut sec);
+                for (offset, bytes) in &self.data_segments {
+                    sec.push(0x00); // active segment, memory 0
+                    op_i32_const(*offset, &mut sec);
+                    sec.push(0x0B); // end offset expr
+                    uleb128(bytes.len() as u32, &mut sec);
+                    sec.extend_from_slice(bytes);
+                }
+                push_section(11, &sec, &mut out);
             }
 
             out

@@ -57,11 +57,18 @@ impl Row {
 }
 
 impl App {
+    /// The box under a row's words. A number's is only as wide as a number, its unit and its
+    /// arrows need together.
     pub fn field_box(&self, row: &Row, rect: Rect) -> Rect {
+        let width = if matches!(row.kind, RowKind::Number(_)) {
+            rect.width.min(theme::number_width())
+        } else {
+            rect.width
+        };
         Rect::new(
             rect.x,
             rect.y + self.label_height(row) + theme::field_gap(),
-            rect.width,
+            width,
             theme::field_height(),
         )
     }
@@ -90,14 +97,18 @@ impl App {
             .into_iter()
             .find(|(index, _)| &self.view.rows[*index].id == id)?;
         let anchor = self.field_box(&self.view.rows[index], rect);
+        if self.visible_rect(anchor).is_empty() {
+            return None;
+        }
         let window = Rect::new(0, 0, self.width, self.height);
         Some((picker, picker.layout(anchor, window)))
     }
 
     pub fn open_picker_at(&mut self, id: &str, now: Value) -> bool {
-        let Some(row) = self.view.rows.iter().find(|row| row.id == id) else {
+        let Some(index) = self.view.rows.iter().position(|row| row.id == id) else {
             return false;
         };
+        let row = &self.view.rows[index];
         let RowKind::Picker(spec) = &row.kind else {
             return false;
         };
@@ -115,6 +126,8 @@ impl App {
             return false;
         };
         picker.open_from(field, &spec.kind, now);
+        // It opens from its whole field, not from a piece the form's edge cuts off.
+        self.scroll_to(index);
         self.focus = Some(id.to_owned());
         self.pressed = None;
         self.picker = Some((id.to_owned(), picker));
@@ -155,10 +168,7 @@ impl App {
             self.respond(response);
             return Some(true);
         }
-        let (index, rect) = self
-            .layout()
-            .into_iter()
-            .find(|(_, rect)| rect.holds(x, y))?;
+        let (index, rect) = self.row_at(x, y)?;
         let button = self.picker_button(index, rect)?;
         if !button.holds(x, y) || !self.enabled(&self.view.rows[index]) {
             return None;
@@ -237,7 +247,8 @@ impl App {
         let row = &self.view.rows[index];
         ButtonState::from_pointer(
             self.enabled(row),
-            self.picker.is_none() && self.pointer.is_some_and(|(x, y)| button.holds(x, y)),
+            self.pointer_on_rows()
+                .is_some_and(|(x, y)| button.holds(x, y)),
             false,
         )
     }
@@ -273,7 +284,7 @@ mod tests {
             rows: vec![
                 Row::text("scope", "These settings affect the whole machine."),
                 Row::picker("manual", "Manual date and time", value, KIND),
-                Row::button("set", "Set date and time", true),
+                Row::check("set", "Set date and time", false, true),
             ],
             notice: None,
         };

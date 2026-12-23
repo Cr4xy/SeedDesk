@@ -766,6 +766,7 @@ pub fn run() -> Result<(), String> {
     let mut next_view: u64 = 1;
     let mut item: Option<tray::Item> = None;
     let mut tray_claim = None;
+    let mut tray_menu = crate::desktop::TrayMenu::new();
     let mut saving = false;
     let mut display_dirty = true;
     let mut published_trouble = crate::warn::Trouble::default();
@@ -812,19 +813,82 @@ pub fn run() -> Result<(), String> {
         }
         while let Ok(event) = received.try_recv() {
             let operation = match event {
-                DesktopEvent::Tray(tray::Event::Menu(1)) => {
-                    clock::Operation::SetChime(clock.session.muted)
-                }
-                DesktopEvent::Tray(tray::Event::Activate | tray::Event::Menu(2)) => {
-                    clock::Operation::Silence
-                }
-                DesktopEvent::Notification(notifications::Event::Action { slot, key })
-                    if key == "silence" =>
-                {
-                    if let Some(client) = &watch.notifications {
-                        let _ = client.close(slot);
+                DesktopEvent::Tray(tray::Event::Menu(id)) => match tray_menu.action(id) {
+                    Some(crate::desktop::TrayAction::ToggleChime) => {
+                        clock::Operation::SetChime(clock.session.muted)
                     }
-                    clock::Operation::Silence
+                    Some(crate::desktop::TrayAction::Silence) => clock::Operation::Silence,
+                    Some(crate::desktop::TrayAction::StopStopwatch) => clock::Operation::Stop,
+                    Some(crate::desktop::TrayAction::HoldTimer(timer)) => {
+                        clock::Operation::Hold(timer)
+                    }
+                    Some(crate::desktop::TrayAction::ResumeTimer(timer)) => {
+                        clock::Operation::Resume(timer)
+                    }
+                    Some(crate::desktop::TrayAction::ExtendRunning(timer)) => {
+                        let still_active = clock
+                            .timers
+                            .iter()
+                            .position(|held| *held == timer)
+                            .is_some_and(|index| {
+                                matches!(
+                                    clock.session.countdowns[index].countdown,
+                                    crate::model::Countdown::Running(_)
+                                        | crate::model::Countdown::Held(_)
+                                )
+                            });
+                        if !still_active {
+                            continue;
+                        }
+                        clock::Operation::Extend {
+                            timer,
+                            extra: crate::app::EXTENSION,
+                        }
+                    }
+                    Some(crate::desktop::TrayAction::ExtendRinging { timer, at }) => {
+                        clock::Operation::ExtendOccurrence {
+                            timer,
+                            at,
+                            extra: crate::app::EXTENSION,
+                        }
+                    }
+                    Some(crate::desktop::TrayAction::RestartRinging { timer, at }) => {
+                        clock::Operation::RestartOccurrence { timer, at }
+                    }
+                    None => continue,
+                },
+                DesktopEvent::Tray(tray::Event::Activate) => clock::Operation::Silence,
+                DesktopEvent::Notification(notifications::Event::Action { slot, key }) => {
+                    if let Some(client) = &watch.notifications {
+                        let _ = client.close(slot.clone());
+                    }
+                    match key.as_str() {
+                        "silence" => {
+                            watch.forget_notification(&slot);
+                            clock::Operation::Silence
+                        }
+                        "extend" => {
+                            let Some((timer, at)) = watch.take_notification_target(&slot) else {
+                                continue;
+                            };
+                            clock::Operation::ExtendOccurrence {
+                                timer,
+                                at,
+                                extra: crate::app::EXTENSION,
+                            }
+                        }
+                        "restart" => {
+                            let Some((timer, at)) = watch.take_notification_target(&slot) else {
+                                continue;
+                            };
+                            clock::Operation::RestartOccurrence { timer, at }
+                        }
+                        _ => continue,
+                    }
+                }
+                DesktopEvent::Notification(notifications::Event::Closed { slot, .. }) => {
+                    watch.forget_notification(&slot);
+                    continue;
                 }
                 DesktopEvent::Notification(notifications::Event::Undelivered { slot, reason }) => {
                     clock.warning = Some(crate::locale::message(
@@ -962,7 +1026,12 @@ pub fn run() -> Result<(), String> {
         // worker's descriptor; only a ring actually playing needs the beat.
         let active = clock.session.is_counting() || watch.needs_playback_poll();
         if Instant::now() >= next_beat || semantic_changed || locale_changed {
-            match crate::desktop::state(&clock.session, now) {
+            match crate::desktop::state_with_menu(
+                &clock.session,
+                &clock.timers,
+                now,
+                &mut tray_menu,
+            ) {
                 Some(state) => {
                     if let Some(item) = &item {
                         item.update(state);
@@ -977,6 +1046,7 @@ pub fn run() -> Result<(), String> {
                 None => {
                     item = None;
                     tray_claim = None;
+                    tray_menu = crate::desktop::TrayMenu::new();
                 }
             }
             next_beat = Instant::now() + Duration::from_secs(1);

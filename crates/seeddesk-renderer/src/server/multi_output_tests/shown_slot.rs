@@ -247,6 +247,7 @@ impl Display {
                 host_card_shown: false,
                 shown_slot,
                 particles_ring_slice: None,
+                background_only: false,
             },
             Vec::new(),
         );

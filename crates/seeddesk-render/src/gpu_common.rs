@@ -4,16 +4,16 @@
 
 use bytemuck::{Pod, Zeroable};
 use seeddesk_scene::{
-    BoxFill, ColorRgba, CornerSpec, EvaluatedNode, EvaluatedScene, ImageSampling, MaterialInput,
-    NodeKind, RectF, ResourceId, SurfaceId, Vertex3D,
+    BoxFill, BoxShadow, ColorRgba, CornerSpec, EvaluatedNode, EvaluatedScene, ImageSampling,
+    MaterialInput, NodeKind, RectF, ResourceId, SurfaceId, Transform3D, Vertex3D,
 };
 
 use crate::atlas::{AtlasRegion, TextureAtlas};
 use crate::color::{present_lut_lengths, OutputColorTransform};
-use crate::effects::{self, BuiltinEffect, EffectFamily, EffectUniforms, FrameInputs, Gate};
+use crate::effects::{self, BuiltinEffect, EffectUniforms, FrameInputs, Gate};
 use crate::engine::SurfaceAlpha;
 use crate::group_layers::{GroupLayer, GroupLayers, LayerStep};
-use crate::pass3d::{self, CustomPassPlan, Pass3dFrame};
+use crate::pass3d::{self, CombinedDeformEffectPlan, CustomPassPlan, Pass3dFrame};
 use crate::quality::{AccessibilityOverrides, QualityBudget};
 
 #[repr(C)]
@@ -107,6 +107,7 @@ pub(crate) struct PresentUniform {
     pub row_g: [f32; 4],
     pub row_b: [f32; 4],
     pub lut_len: [f32; 4],
+    pub src_region: [f32; 4],
 }
 
 impl PresentUniform {
@@ -147,11 +148,18 @@ impl PresentUniform {
                 },
             ],
             lut_len: [lut_len[0], lut_len[1], lut_len[2], 0.0],
+            src_region: [0.0, 0.0, 1.0, 1.0],
         }
     }
 
-    pub(crate) fn straight_encoded_input(size: [u32; 2], linear: bool, opaque: bool) -> Self {
-        let [width, height] = size;
+    pub(crate) fn straight_encoded_input_region(
+        src_size: [u32; 2],
+        src_origin: [f32; 2],
+        inv_scale: [f32; 2],
+        linear: bool,
+        opaque: bool,
+    ) -> Self {
+        let [width, height] = src_size;
         Self {
             screen_size: [
                 width as f32,
@@ -163,6 +171,7 @@ impl PresentUniform {
             row_g: [0.0, 1.0, 0.0, 0.0],
             row_b: [0.0, 0.0, 1.0, 0.0],
             lut_len: [0.0, 0.0, 0.0, if opaque { 1.0 } else { 0.0 }],
+            src_region: [src_origin[0], src_origin[1], inv_scale[0], inv_scale[1]],
         }
     }
 }
@@ -212,6 +221,11 @@ pub(crate) enum BatchOp {
         plain: bool,
         opacity: f32,
     },
+    CombinedDeformEffect {
+        node: usize,
+        plan: usize,
+        opacity: f32,
+    },
     Mesh {
         node: usize,
         opacity: f32,
@@ -219,22 +233,6 @@ pub(crate) enum BatchOp {
     CustomPass {
         node: usize,
         plan: usize,
-        opacity: f32,
-    },
-    WaveField {
-        node: usize,
-        opacity: f32,
-    },
-    Optics {
-        node: usize,
-        opacity: f32,
-    },
-    ContourChart {
-        node: usize,
-        opacity: f32,
-    },
-    MagneticField {
-        node: usize,
         opacity: f32,
     },
     LayerBegin(GroupLayer),
@@ -250,6 +248,7 @@ pub(crate) struct LoweredScene<'a> {
     pub sdfs: Vec<SdfBoxInstance>,
     pub ops: Vec<BatchOp>,
     pub custom_plans: Vec<CustomPassPlan<'a>>,
+    pub combined_plans: Vec<CombinedDeformEffectPlan<'a>>,
     pub has_mesh: bool,
     pub needed_resources: Vec<ResourceId>,
 }
@@ -258,9 +257,11 @@ pub(crate) fn cache_scene_vectors(
     evaluated: &EvaluatedScene,
     atlas: &mut TextureAtlas,
     scale_percent: u16,
-) -> Vec<Option<(AtlasRegion, RectF)>> {
+    viewport: [u32; 2],
+) -> Vec<Vec<(AtlasRegion, RectF)>> {
     let mut stats = crate::vector::VectorCacheStats::default();
     let mut regions = Vec::with_capacity(evaluated.nodes.len());
+    let output = RectF::new(0.0, 0.0, viewport[0] as f32, viewport[1] as f32);
     for node in &evaluated.nodes {
         if let NodeKind::VectorPath {
             commands,
@@ -270,26 +271,75 @@ pub(crate) fn cache_scene_vectors(
             ..
         } = &node.kind
         {
-            match crate::vector::cache_scene_vector(
+            let shown = node
+                .clip
+                .map_or(Some(output), |clip| clip.intersect(output));
+            let Some(shown) = shown else {
+                regions.push(Vec::new());
+                continue;
+            };
+            match crate::vector::cache_scene_vector_tiles(
                 atlas,
                 commands,
                 *fill,
                 *stroke,
                 *fill_rule,
                 scale_percent,
+                visible_in_local(node.world_transform, shown),
                 &mut stats,
             ) {
-                Ok((cached, local)) => regions.push(Some((cached.region, local))),
+                Ok(tiles) => regions.push(
+                    tiles
+                        .into_iter()
+                        .map(|(cached, local)| (cached.region, local))
+                        .collect(),
+                ),
                 Err(error) => {
                     tracing::debug!(error = %error, "vector path skipped");
-                    regions.push(None);
+                    regions.push(Vec::new());
                 }
             }
         } else {
-            regions.push(None);
+            regions.push(Vec::new());
         }
     }
     regions
+}
+
+/// What of `shown`, a rectangle on the output, lies in the local units of a
+/// node `transform` places: the bounds of its corners carried back, or `None`
+/// where a corner cannot be.
+pub(crate) fn visible_in_local(transform: Transform3D, shown: RectF) -> Option<RectF> {
+    let corners = [
+        [shown.x, shown.y],
+        [shown.right(), shown.y],
+        [shown.x, shown.bottom()],
+        [shown.right(), shown.bottom()],
+    ];
+    let mut bounds = [
+        f32::INFINITY,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NEG_INFINITY,
+    ];
+    for [x, y] in corners {
+        let [lx, ly] = transform.unproject_xy_to_local_plane(x, y)?;
+        if !lx.is_finite() || !ly.is_finite() {
+            return None;
+        }
+        bounds = [
+            bounds[0].min(lx),
+            bounds[1].min(ly),
+            bounds[2].max(lx),
+            bounds[3].max(ly),
+        ];
+    }
+    Some(RectF::new(
+        bounds[0],
+        bounds[1],
+        bounds[2] - bounds[0],
+        bounds[3] - bounds[1],
+    ))
 }
 
 /// Sorted, deduplicated external surface IDs referenced by `evaluated`.
@@ -344,6 +394,33 @@ pub(crate) fn clamp_source_rect(
     (sw > 0 && sh > 0).then_some([origin[0] + ox, origin[1] + oy, sw, sh])
 }
 
+/// How much `transform` scales lengths in the plane it draws on: the mean of what it does to
+/// either axis, exactly 1 for a translation.
+pub(crate) fn planar_scale(transform: Transform3D) -> f32 {
+    let c = transform.to_cols_array();
+    let x = c[0].hypot(c[1]);
+    let y = c[4].hypot(c[5]);
+    let scale = (x * y).sqrt();
+    if scale.is_finite() && scale > 0.0 && (scale - 1.0).abs() > 1e-6 {
+        scale
+    } else {
+        1.0
+    }
+}
+
+/// `corner` as large again as `scale` makes its box.
+pub(crate) fn scaled_corner(corner: CornerSpec, scale: f32) -> CornerSpec {
+    if scale == 1.0 {
+        return corner;
+    }
+    match corner {
+        CornerSpec::Square => CornerSpec::Square,
+        CornerSpec::Radius(r) => CornerSpec::Radius(r * scale),
+        CornerSpec::Cut(c) => CornerSpec::Cut(c * scale),
+        CornerSpec::Scoop(s) => CornerSpec::Scoop(s * scale),
+    }
+}
+
 /// Lowers `evaluated` into batched GPU draw operations preserving strict
 /// painter's z-order and isolated translucent group layers.
 #[allow(clippy::too_many_arguments)]
@@ -355,7 +432,7 @@ pub(crate) fn lower_scene<'a>(
     budget: QualityBudget,
     overrides: AccessibilityOverrides,
     atlas: &mut TextureAtlas,
-    vector_regions: &[Option<(AtlasRegion, RectF)>],
+    vector_regions: &[Vec<(AtlasRegion, RectF)>],
     pass3d_frame: &Pass3dFrame<'a>,
     lookup_surface: impl Fn(SurfaceId) -> Option<ResolvedSurface>,
 ) -> LoweredScene<'a> {
@@ -370,6 +447,7 @@ pub(crate) fn lower_scene<'a>(
     let mut sdfs: Vec<SdfBoxInstance> = Vec::new();
     let mut ops: Vec<BatchOp> = Vec::new();
     let mut custom_plans: Vec<CustomPassPlan<'a>> = Vec::new();
+    let mut combined_plans: Vec<CombinedDeformEffectPlan<'a>> = Vec::new();
     let mut needed_resources: Vec<ResourceId> = Vec::new();
     let mut has_mesh = false;
 
@@ -456,7 +534,19 @@ pub(crate) fn lower_scene<'a>(
                 shadow,
             } => {
                 let world_box = node.world_transform.transform_rect_aabb(*bounds);
-                let shadow = if budget.allow_shadows { *shadow } else { None };
+                // The shader measures corners, border and shadow on the output, so a box
+                // a group scales (a world module's drawing on a HiDPI display, a window's
+                // zoom) has them scaled with it, as Tier 0 measures them in the box's own
+                // space: a circle stays a circle at every scale.
+                let scale = planar_scale(node.world_transform);
+                let corners = corners.map(|corner| scaled_corner(corner, scale));
+                let border_width = border_width * scale;
+                let shadow = if budget.allow_shadows { *shadow } else { None }.map(|s| BoxShadow {
+                    offset: [s.offset[0] * scale, s.offset[1] * scale],
+                    blur_radius: s.blur_radius * scale,
+                    spread: s.spread * scale,
+                    ..s
+                });
                 let mut quad_bounds = world_box.expand(1.0);
                 let (glow, glow_geom) = if let Some(s) = shadow {
                     if s.color.0[3] > 0.0 {
@@ -638,27 +728,26 @@ pub(crate) fn lower_scene<'a>(
                 );
             }
             NodeKind::VectorPath { .. } => {
-                let Some((region, local)) = vector_regions[node_idx] else {
-                    continue;
-                };
-                let dst = node.world_transform.transform_rect_aabb(local);
-                push_quad(
-                    &mut quads,
-                    &mut ops,
-                    QuadInstance {
-                        rect: [dst.x, dst.y, dst.right(), dst.bottom()],
-                        clip: clip_arr,
-                        color: [1.0, 1.0, 1.0, opacity],
-                        source: [
-                            region.x as f32,
-                            region.y as f32,
-                            region.width as f32,
-                            region.height as f32,
-                        ],
-                        options: [1.0, 0.0, linear_flag, 1.0],
-                    },
-                    TextureRef::AtlasPage(region.page),
-                );
+                for &(region, local) in &vector_regions[node_idx] {
+                    let dst = node.world_transform.transform_rect_aabb(local);
+                    push_quad(
+                        &mut quads,
+                        &mut ops,
+                        QuadInstance {
+                            rect: [dst.x, dst.y, dst.right(), dst.bottom()],
+                            clip: clip_arr,
+                            color: [1.0, 1.0, 1.0, opacity],
+                            source: [
+                                region.x as f32,
+                                region.y as f32,
+                                region.width as f32,
+                                region.height as f32,
+                            ],
+                            options: [1.0, 0.0, linear_flag, 1.0],
+                        },
+                        TextureRef::AtlasPage(region.page),
+                    );
+                }
             }
             NodeKind::ExternalSurface {
                 bounds,
@@ -712,7 +801,9 @@ pub(crate) fn lower_scene<'a>(
                     let wb = node.world_transform.transform_rect_aabb(*bounds);
                     ops.push(BatchOp::BackdropBlur(BackdropBlurOp {
                         bounds: [wb.x, wb.y, wb.right(), wb.bottom()],
-                        corners: corners.map(|c| c.to_signed_f32()),
+                        corners: corners.map(|c| {
+                            scaled_corner(c, planar_scale(node.world_transform)).to_signed_f32()
+                        }),
                         clip: clip_arr,
                         radius: blur_radius.max(0.0),
                         tint: tint.0,
@@ -722,6 +813,22 @@ pub(crate) fn lower_scene<'a>(
             }
             NodeKind::Mesh3D { .. } if effects::builtin_of(&node.kind).is_some() => {
                 let plain = effects::gate(BuiltinEffect::Deform, overrides) == Gate::Plain;
+                if !plain && node.surface_effect.is_some() {
+                    if let Some(plan) = pass3d::plan_combined_deform_effect(
+                        node,
+                        pass3d_frame.registry,
+                        budget,
+                        overrides,
+                    ) {
+                        ops.push(BatchOp::CombinedDeformEffect {
+                            node: node_idx,
+                            plan: combined_plans.len(),
+                            opacity,
+                        });
+                        combined_plans.push(plan);
+                        continue;
+                    }
+                }
                 ops.push(BatchOp::Effect {
                     node: node_idx,
                     effect: BuiltinEffect::Deform,
@@ -746,11 +853,14 @@ pub(crate) fn lower_scene<'a>(
                     });
                 }
             }
-            NodeKind::MaterialPass { .. } => {
+            NodeKind::MaterialPass { inputs, .. } => {
                 if let Some((effect, still)) = effects::builtin_of(&node.kind) {
                     let gate =
                         effects::budgeted_gate(effect, overrides, budget.allow_material_passes);
                     if gate != Gate::Skip {
+                        if let Some(res_id) = effects::resource_input(inputs) {
+                            needed_resources.push(res_id);
+                        }
                         ops.push(BatchOp::Effect {
                             node: node_idx,
                             effect,
@@ -775,38 +885,6 @@ pub(crate) fn lower_scene<'a>(
                     custom_plans.push(plan);
                 }
             }
-            NodeKind::WaveField { bounds, .. } => {
-                if !bounds.is_empty() && crate::wave_field::wave_field_allowed(overrides) {
-                    ops.push(BatchOp::WaveField {
-                        node: node_idx,
-                        opacity,
-                    });
-                }
-            }
-            NodeKind::Optics { bounds, .. } => {
-                if !bounds.is_empty() && crate::optics::optics_allowed(overrides) {
-                    ops.push(BatchOp::Optics {
-                        node: node_idx,
-                        opacity,
-                    });
-                }
-            }
-            NodeKind::ContourChart { bounds, .. } => {
-                if !bounds.is_empty() && crate::contour_chart::contour_chart_allowed(overrides) {
-                    ops.push(BatchOp::ContourChart {
-                        node: node_idx,
-                        opacity,
-                    });
-                }
-            }
-            NodeKind::MagneticField { bounds, .. } => {
-                if !bounds.is_empty() && crate::magnetic_field::magnetic_field_allowed(overrides) {
-                    ops.push(BatchOp::MagneticField {
-                        node: node_idx,
-                        opacity,
-                    });
-                }
-            }
         }
     }
 
@@ -819,6 +897,7 @@ pub(crate) fn lower_scene<'a>(
         sdfs,
         ops,
         custom_plans,
+        combined_plans,
         has_mesh,
         needed_resources,
     }
@@ -850,6 +929,7 @@ pub(crate) fn custom_pass_quad(
 pub(crate) struct PreparedEffect {
     pub uniforms: EffectUniforms,
     pub surface: Option<SurfaceId>,
+    pub resource: Option<ResourceId>,
     pub mesh: Option<(Vec<Vertex3D>, Vec<u32>)>,
 }
 
@@ -859,7 +939,6 @@ pub(crate) struct PreparedEffect {
 pub(crate) fn prepare_effect(
     node: &EvaluatedNode,
     opacity: f32,
-    effect: BuiltinEffect,
     still: bool,
     plain: bool,
     viewport: [u32; 2],
@@ -881,49 +960,27 @@ pub(crate) fn prepare_effect(
         ..EffectUniforms::default()
     };
     let mut surface = None;
+    let mut resource = None;
     let mut mesh = None;
     match &node.kind {
         NodeKind::MaterialPass {
             bounds,
-            shader_id,
             uniforms: params,
             inputs,
             ..
         } => {
             let world = node.world_transform.transform_rect_aabb(*bounds);
             uniforms.set_params(*params);
-            uniforms.flags[1] = if effects::ground_only(*shader_id) {
-                1.0
-            } else {
-                0.0
-            };
             uniforms.quad = [world.x, world.y, world.right(), world.bottom()];
             uniforms.rect = [world.x, world.y, world.width, world.height];
             let source = effects::surface_input(inputs);
+            resource = effects::resource_input(inputs);
             uniforms.clock = [
                 frame.clock(still),
                 frame.progress_of(source),
                 opacity,
                 if plain { 1.0 } else { 0.0 },
             ];
-            match effect.family() {
-                EffectFamily::Screen => {
-                    uniforms.source = [width as f32, height as f32, 0.0, 0.0];
-                }
-                EffectFamily::Window => {
-                    let frame_rect = node
-                        .world_transform
-                        .transform_rect_aabb(effects::window::frame_of(effect, *bounds, params));
-                    uniforms.rect = [
-                        frame_rect.x,
-                        frame_rect.y,
-                        frame_rect.width,
-                        frame_rect.height,
-                    ];
-                    surface = source;
-                }
-                EffectFamily::Background | EffectFamily::Particles | EffectFamily::Deform => {}
-            }
         }
         NodeKind::Mesh3D {
             vertices,
@@ -976,6 +1033,74 @@ pub(crate) fn prepare_effect(
     Some(PreparedEffect {
         uniforms,
         surface,
+        resource,
         mesh,
+    })
+}
+
+/// Prepares [`EffectUniforms`] and vertex geometry for the `Deform` stage of a combined
+/// `Deform` + `WindowEffect` pass, mapping pass-space UVs onto the bounded offscreen image.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn prepare_combined_deform_mesh(
+    node: &EvaluatedNode,
+    plan: &CombinedDeformEffectPlan<'_>,
+    opacity: f32,
+    viewport: [u32; 2],
+    use_fp16: bool,
+    clip: [f32; 4],
+) -> Option<PreparedEffect> {
+    let NodeKind::Mesh3D {
+        vertices, indices, ..
+    } = &node.kind
+    else {
+        return None;
+    };
+    let [width, height] = viewport;
+    let [pw, ph] = plan.target_size;
+    let placed: Vec<Vertex3D> = vertices
+        .iter()
+        .map(|vertex| {
+            let [x, y, _] = node
+                .world_transform
+                .transform_point(vertex.pos[0], vertex.pos[1], 0.0);
+            Vertex3D {
+                pos: [x, y, vertex.pos[2]],
+                normal: vertex.normal,
+                uv: [
+                    plan.uv_offset[0] + vertex.uv[0] * plan.uv_scale[0],
+                    plan.uv_offset[1] + vertex.uv[1] * plan.uv_scale[1],
+                ],
+            }
+        })
+        .collect();
+    let valid: Vec<u32> = indices
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .filter(|tri| tri.iter().all(|i| (*i as usize) < placed.len()))
+        .flatten()
+        .copied()
+        .collect();
+    if valid.is_empty() {
+        return None;
+    }
+    let uniforms = EffectUniforms {
+        target: [
+            width as f32,
+            height as f32,
+            0.0,
+            if use_fp16 { 1.0 } else { 0.0 },
+        ],
+        clip,
+        clock: [0.0, 1.0, opacity.clamp(0.0, 1.0), 0.0],
+        source: [pw as f32, ph as f32, 0.0, 0.0],
+        flags: [1.0, 0.0, SurfaceAlpha::Straight.shader_flag(), 0.0],
+        ..EffectUniforms::default()
+    };
+    Some(PreparedEffect {
+        uniforms,
+        surface: Some(plan.surface_id),
+        resource: None,
+        mesh: Some((placed, valid)),
     })
 }

@@ -32,6 +32,11 @@ name = "seeddesk-theme-check"
 path = "src/bin/seeddesk-theme-check.rs"
 test = false
 
+[[bin]]
+name = "seeddesk-theme-convert"
+path = "src/bin/seeddesk-theme-convert.rs"
+test = false
+
 [lints.clippy]
 all = { level = "deny", priority = -1 }
 module_name_repetitions = "allow"

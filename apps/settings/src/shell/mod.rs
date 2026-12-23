@@ -3,6 +3,7 @@
 
 mod close;
 mod commands;
+mod history;
 pub mod inspect;
 pub mod layout;
 pub mod paint;
@@ -67,6 +68,13 @@ pub struct Shell {
     review_after_wait: bool,
     pending_navigation: Option<PageId>,
     ready_navigation: Option<PageId>,
+    /// The setting to show on the page being waited for, once the window may go there.
+    pending_reveal: Option<(PageId, &'static str)>,
+    history: history::History,
+    /// The keyboard moved to the page by a press the page itself had no use for, which the next
+    /// turn draws: asking for a frame at once would count as using the press, and keep it from
+    /// selecting the text under it.
+    focus_undrawn: bool,
     pub text: Text,
     pub width: i32,
     pub height: i32,
@@ -106,37 +114,32 @@ pub struct Shell {
 
 fn navigation_tree(icons: &paint::Icons) -> seeddesk_app_widgets::tree::Tree<Navigation> {
     use seeddesk_app_widgets::tree::{Node, Tree};
-    let roots = [
-        crate::page::Group::Personal,
-        crate::page::Group::Devices,
-        crate::page::Group::Connections,
-        crate::page::Group::System,
-    ]
-    .into_iter()
-    .map(|group| {
-        let children = CATALOG
-            .iter()
-            .filter(|e| e.group == group)
-            .map(|e| {
-                let mut node = Node::leaf(Navigation::Page(e.id), e.display_title()).with_icon(
-                    seeddesk_app_widgets::tree::Icon::Artwork {
-                        picture: icons
-                            .of(e.id)
-                            .expect("Every Settings page has an icon")
-                            .clone(),
-                        mark: e.id.mark(),
-                    },
-                );
-                node.height = Some(seeddesk_ui::appearance::metric(38));
-                node
-            })
-            .collect();
-        let mut node = Node::branch(Navigation::Group(group), group.label(), children);
-        node.expanded = true;
-        node.height = Some(seeddesk_ui::appearance::metric(30));
-        node
-    })
-    .collect();
+    let roots = crate::page::Group::ALL
+        .into_iter()
+        .map(|group| {
+            let children = CATALOG
+                .iter()
+                .filter(|e| e.group == group)
+                .map(|e| {
+                    let mut node = Node::leaf(Navigation::Page(e.id), e.display_title()).with_icon(
+                        seeddesk_app_widgets::tree::Icon::Artwork {
+                            picture: icons
+                                .of(e.id)
+                                .expect("Every Settings page has an icon")
+                                .clone(),
+                            mark: e.id.mark(),
+                        },
+                    );
+                    node.height = Some(seeddesk_ui::appearance::metric(38));
+                    node
+                })
+                .collect();
+            let mut node = Node::branch(Navigation::Group(group), group.label(), children);
+            node.expanded = true;
+            node.height = Some(seeddesk_ui::appearance::metric(30));
+            node
+        })
+        .collect();
     let mut tree = Tree::new(roots).expect("Unique settings pages");
     tree.select(&Navigation::Page(PageId::Appearance));
     tree
@@ -179,6 +182,9 @@ impl Shell {
             review_after_wait: false,
             pending_navigation: None,
             ready_navigation: None,
+            pending_reveal: None,
+            history: history::History::default(),
+            focus_undrawn: false,
             text,
             width: 1280,
             height: 800,
@@ -312,6 +318,7 @@ impl Shell {
         self.capture = None;
         self.pressed = None;
         drop(previous);
+        self.history.went(self.selected, id);
         self.selected = id;
         let _appearance = self.decision_appearance();
         self.tree.select(&Navigation::Page(id));
@@ -511,15 +518,12 @@ impl Shell {
     pub fn appearance_changed(&mut self) {
         // Rebuild stored labels without changing the tree's navigation state.
         let selected = self.tree.selected().cloned();
-        let collapsed: Vec<_> = [
-            crate::page::Group::Personal,
-            crate::page::Group::Devices,
-            crate::page::Group::Connections,
-            crate::page::Group::System,
-        ]
-        .into_iter()
-        .filter(|group| self.tree.interaction(&Navigation::Group(*group)).expanded == Some(false))
-        .collect();
+        let collapsed: Vec<_> = crate::page::Group::ALL
+            .into_iter()
+            .filter(|group| {
+                self.tree.interaction(&Navigation::Group(*group)).expanded == Some(false)
+            })
+            .collect();
         self.tree = navigation_tree(&self.icons);
         for group in collapsed {
             self.tree.toggle(&Navigation::Group(group));
@@ -567,7 +571,7 @@ impl Shell {
         let selected = self.selected;
         let page_has_keyboard =
             self.focus == Focus::Page && self.keyboard && !self.leaving.asking();
-        let mut changed = false;
+        let mut changed = std::mem::take(&mut self.focus_undrawn);
         if self.focus == Focus::Search && !self.leaving.asking() {
             let _appearance = self.decision_appearance();
             input.set_surface_offset(0, 0);
@@ -675,13 +679,35 @@ impl Shell {
     fn open_hit(&mut self, hit: Hit, input: &mut Input, open: Opener<'_>) -> bool {
         self.highlighted = self.hits.iter().position(|shown| *shown == hit);
         self.select(hit.page(), input, open);
-        let _appearance = self.decision_appearance();
-        if let Hit::Setting(_, setting) = hit {
-            if let Some(page) = self.current() {
-                page.reveal(setting);
+        if let Hit::Setting(page, setting) = hit {
+            if self.selected == page {
+                self.reveal_on_page(setting);
+            } else if self.pending_navigation == Some(page) {
+                self.pending_reveal = Some((page, setting));
             }
         }
         true
+    }
+
+    fn reveal_on_page(&mut self, setting: &str) {
+        let _appearance = self.decision_appearance();
+        if let Some(page) = self.current() {
+            page.reveal(setting);
+        }
+    }
+
+    /// Back to the page shown before this one, or forward again. A page with unsaved changes is
+    /// asked about first, as on any other way out of it.
+    fn travel(&mut self, way: history::Way, input: &mut Input, open: Opener<'_>) -> bool {
+        let Some(id) = self.history.begin(way) else {
+            return false;
+        };
+        let changed = self.select(id, input, open);
+        if self.pending_navigation.is_none() {
+            self.history.stay();
+        }
+        self.reveal(Target::Page(self.selected));
+        changed
     }
 
     fn move_highlight(&mut self, step: isize) -> bool {
@@ -751,7 +777,7 @@ impl Shell {
         // The divider owns its adjustment keys until it declines one; F8
         // still reaches the command that cycles through the window's dividers.
         let mut gave_back = false;
-        if self.sidebar_split.has_keys() && press.named != Some(keys::Key::F8) {
+        if self.sidebar_split.has_keys() && press.named != Some(keys::Key::F8) && !modifiers.alt {
             let before = layout::page(self);
             let split = layout::split(self);
             let key = press.named.unwrap_or(keys::Key::Character);
@@ -945,7 +971,7 @@ impl Shell {
                 if *button == BTN_LEFT {
                     self.capture = Some(Capture::Page);
                 }
-                changed |= self.focus_on(Focus::Page, input);
+                self.focus_undrawn |= self.focus_on(Focus::Page, input);
             }
             let translated = (x - f64::from(page_area.x), y - f64::from(page_area.y));
             self.over_page = !matches!(kind, PointerEventKind::Leave { .. });

@@ -102,11 +102,13 @@ fn render_chime(seed: u64) -> Option<seeddesk_ui::appearance::theme::sounds::Ren
     if !seeddesk_ui::appearance::event_sounds() {
         return None;
     }
+    let home = seeddesk_ui::appearance::theme::repository::bundle_home();
     seeddesk_ui::appearance::theme::with(|theme| {
-        theme
-            .sounds
-            .countdown
-            .render_with(seeddesk_ui::appearance::theme::sounds::RenderOptions { seed, pan: 0.0 })
+        theme.sounds.countdown.render_for_theme(
+            theme,
+            seeddesk_ui::appearance::theme::sounds::RenderOptions { seed, pan: 0.0 },
+            home.as_deref(),
+        )
     })
     .ok()
     .flatten()
@@ -196,6 +198,7 @@ fn reusable_across_seeds(sound: &seeddesk_ui::appearance::theme::sounds::Sound) 
     use seeddesk_ui::appearance::theme::sounds::{Envelope, Sound, Waveform};
     match sound {
         Sound::Bundled { .. } => true,
+        Sound::Sample { variation, .. } => variation.is_none(),
         // A conservative subset of legacy definitions, including Original:
         // no enhanced voice, synthesis, envelope or noise can use the seed.
         Sound::Synthesized(synth) => {
@@ -217,6 +220,8 @@ fn reusable_across_seeds(sound: &seeddesk_ui::appearance::theme::sounds::Sound) 
 struct Signature {
     event_sounds: bool,
     countdown: seeddesk_ui::appearance::theme::sounds::Sound,
+    sample: Option<seeddesk_ui::appearance::theme::sounds::ThemeBundleAudio>,
+    home: Option<std::path::PathBuf>,
 }
 
 #[derive(Debug)]
@@ -589,11 +594,33 @@ fn prepare(
         &snapshot.preferences,
         snapshot.theme.as_deref(),
     );
+    let home = seeddesk_ui::appearance::theme::repository::bundle_home();
+    let sample = match &theme.sounds.countdown {
+        seeddesk_ui::appearance::theme::sounds::Sound::Sample { asset, .. } => {
+            seeddesk_ui::appearance::theme::sounds::ThemeBundleAudio::for_theme_with_home(
+                &theme,
+                asset,
+                home.as_deref(),
+            )
+        }
+        _ => None,
+    };
     let signature = Signature {
         event_sounds: snapshot.preferences.event_sounds,
         countdown: theme.sounds.countdown.clone(),
+        sample,
+        home,
     };
-    let sound = match previous.filter(|previous| previous.signature == signature) {
+    let reuse_previous = previous.filter(|previous| {
+        previous.signature == signature
+            && (previous.sound.is_some()
+                || !signature.event_sounds
+                || matches!(
+                    signature.countdown,
+                    seeddesk_ui::appearance::theme::sounds::Sound::Silent
+                ))
+    });
+    let sound = match reuse_previous {
         Some(previous) => previous.sound.clone(),
         None => render(&signature, 0),
     };
@@ -608,11 +635,23 @@ fn render(signature: &Signature, seed: u64) -> Option<Prepared> {
     if !signature.event_sounds {
         return None;
     }
-    let rendered = signature
-        .countdown
-        .render_with(seeddesk_ui::appearance::theme::sounds::RenderOptions { seed, pan: 0.0 })
-        .ok()
-        .flatten()?;
+    let options = seeddesk_ui::appearance::theme::sounds::RenderOptions { seed, pan: 0.0 };
+    let rendered = match &signature.countdown {
+        seeddesk_ui::appearance::theme::sounds::Sound::Sample { asset, .. } => {
+            let audio = signature.sample.as_ref()?;
+            let decoded = audio.load_decoded(signature.home.as_deref()).ok()?;
+            let bank = seeddesk_ui::appearance::theme::sounds::SampleBank::from_entries([(
+                asset.clone(),
+                decoded,
+            )]);
+            signature
+                .countdown
+                .render_with_samples(options, Some(&bank))
+                .ok()
+                .flatten()?
+        }
+        _ => signature.countdown.render_with(options).ok().flatten()?,
+    };
     let pcm: Vec<u8> = rendered
         .samples
         .into_iter()
@@ -2166,5 +2205,141 @@ mod tests {
         assert!(alarm.take_complaint().is_none());
         alarm.silence();
         assert!(!alarm.is_ringing());
+    }
+
+    #[test]
+    fn sample_backed_countdown_prepares_verified_wav_and_silences_corrupt_audio() {
+        use super::prepare;
+        use seeddesk_ui::appearance::theme::bundle::{
+            BundleAsset, BundleAssetKind, BundleFonts, ThemeBundleSpec, BUNDLE_SCHEMA,
+        };
+        use seeddesk_ui::appearance::theme::{
+            bundle_assets, repository, sounds::Sound, Published, Theme, ThemeName,
+        };
+        use seeddesk_ui::appearance::{Accent, Snapshot};
+        use std::sync::Arc;
+
+        let home = std::env::temp_dir().join(format!(
+            "seeddesk-stopwatch-wav-{}-{}",
+            std::process::id(),
+            line!()
+        ));
+        let _ = std::fs::remove_dir_all(&home);
+        let commit = "0123456789abcdef0123456789abcdef01234567";
+        let samples: Vec<i16> = (0..4_800)
+            .map(|i| {
+                (((i as f64 / 48_000.0) * 880.0 * std::f64::consts::TAU).sin() * 18_000.0) as i16
+            })
+            .collect();
+        let data_bytes = (samples.len() * 2) as u32;
+        let mut wav = Vec::with_capacity(44 + data_bytes as usize);
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16_u32.to_le_bytes());
+        wav.extend_from_slice(&1_u16.to_le_bytes());
+        wav.extend_from_slice(&1_u16.to_le_bytes());
+        wav.extend_from_slice(&48_000_u32.to_le_bytes());
+        wav.extend_from_slice(&96_000_u32.to_le_bytes());
+        wav.extend_from_slice(&2_u16.to_le_bytes());
+        wav.extend_from_slice(&16_u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data_bytes.to_le_bytes());
+        for s in samples {
+            wav.extend_from_slice(&s.to_le_bytes());
+        }
+        let sha = bundle_assets::sha256_hex(&wav);
+        let bundle_root = repository::bundle_dir(&home, "demo", "alarm", commit);
+        std::fs::create_dir_all(bundle_root.join("assets")).unwrap();
+        // Start with a corrupt WAV on disk before the cache has seen this SHA
+        // so N4 retry recovery is tested under the exact same signature.
+        seeddesk_atomic_file::write(bundle_root.join("assets/alarm.wav"), b"bad").unwrap();
+
+        let reference = repository::reference("demo", "alarm").unwrap();
+        let mut theme = Theme::original();
+        theme.name = reference.clone();
+        theme.label = "Alarm".into();
+        theme.sounds.countdown = Sound::Sample {
+            asset: "alarm".into(),
+            gain: 0.3,
+            variation: None,
+            stereo: false,
+        };
+        theme.bundle = Some(ThemeBundleSpec {
+            bundle_schema: BUNDLE_SCHEMA,
+            assets: vec![BundleAsset {
+                id: "alarm".into(),
+                kind: BundleAssetKind::Audio,
+                path: "assets/alarm.wav".into(),
+                sha256: sha,
+                max_bytes: wav.len() as u64,
+            }],
+            materials: Vec::new(),
+            wasm: None,
+            accent: None,
+            background_image: None,
+            fonts: BundleFonts::default(),
+        });
+
+        let previous_available = repository::available();
+        let previous_home = repository::bundle_home();
+        let mut next = (*previous_available).clone();
+        next.themes.push(repository::AvailableTheme {
+            reference: reference.clone(),
+            repository: Some("demo".into()),
+            commit: Some(commit.into()),
+            preview_owner: None,
+            request: None,
+            theme: Arc::new(theme.clone()),
+        });
+        repository::adopt_available(Arc::new(next));
+        repository::adopt_bundle_home(Some(home.clone()));
+
+        let mut snap = Snapshot::default();
+        snap.preferences.theme = ThemeName::new(&reference).unwrap();
+        snap.theme = Some(Arc::new(Published {
+            accent: Accent::ORIGINAL,
+            theme: theme.clone(),
+        }));
+
+        // Initial corrupt WAV fails cleanly to silence (sound == None), and N4
+        // ensures the failure is NOT permanently cached across retries.
+        let broken = prepare(&snap, None, 100);
+        assert!(broken.sound.is_none());
+
+        // Writing the valid WAV under the same signature recovers on retry.
+        seeddesk_atomic_file::write(bundle_root.join("assets/alarm.wav"), &wav).unwrap();
+        let policy = prepare(&snap, Some(&broken), 150);
+        let prepared = policy
+            .sound
+            .as_ref()
+            .expect("failed sample load retries and prepares verified sample WAV");
+        assert_eq!(prepared.rate, 48_000);
+        assert_eq!(prepared.channels, 1);
+        assert!(prepared.pcm.iter().any(|&b| b != 0));
+
+        // Mismatched SHA-256 falls back cleanly to silence (sound == None).
+        let mut bad_theme = theme;
+        bad_theme.bundle.as_mut().unwrap().assets[0].sha256 = "0".repeat(64);
+        let mut bad_avail = (*previous_available).clone();
+        bad_avail.themes.push(repository::AvailableTheme {
+            reference: reference.clone(),
+            repository: Some("demo".into()),
+            commit: Some(commit.into()),
+            preview_owner: None,
+            request: None,
+            theme: Arc::new(bad_theme.clone()),
+        });
+        repository::adopt_available(Arc::new(bad_avail));
+        snap.theme = Some(Arc::new(Published {
+            accent: Accent::ORIGINAL,
+            theme: bad_theme,
+        }));
+        let mismatched = prepare(&snap, Some(&policy), 300);
+        assert!(mismatched.sound.is_none());
+
+        repository::adopt_bundle_home(previous_home);
+        repository::adopt_available(previous_available);
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

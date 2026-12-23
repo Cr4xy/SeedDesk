@@ -23,12 +23,9 @@ use crate::pages::keyrings::theme;
 use crate::pages::keyrings::widget::WidgetSource;
 use crate::service_locale as loc;
 
-/// Header strip title; must match the catalog title.
-pub const TITLE: &str = "Your keyrings";
 pub const PAGE: &str = "Keyrings page";
 
 pub const WINDOW_DRAW: WidgetSource = widget_source!(Draw);
-pub const HEADER_DRAW: WidgetSource = widget_source!(Draw);
 pub const SIDEBAR_DRAW: WidgetSource = widget_source!(Draw);
 pub const DETAIL_DRAW: WidgetSource = widget_source!(Draw);
 pub const SECRET_DRAW: WidgetSource = widget_source!(Draw);
@@ -84,7 +81,6 @@ impl Painter<'_, '_> {
 
 pub fn draw(canvas: &mut Canvas, app: &App, layout: &Layout) {
     canvas.clear(theme::role_background());
-    header(canvas, app, layout);
     sidebar(canvas, app, &layout.sidebar);
     detail(canvas, app, &layout.detail);
     layout
@@ -100,32 +96,6 @@ pub fn draw(canvas: &mut Canvas, app: &App, layout: &Layout) {
     if let (Some(dialog), Some(placed)) = (app.dialog.as_ref(), layout.dialog.as_ref()) {
         self::dialog(canvas, app, dialog, placed);
     }
-}
-
-fn header(canvas: &mut Canvas, app: &App, layout: &Layout) {
-    canvas.fill(layout.header, theme::role_header());
-    canvas.fill(
-        Rect::new(
-            layout.header.x,
-            layout.header.bottom() - 1,
-            layout.header.width,
-            1,
-        ),
-        theme::role_divider(),
-    );
-    let (mark, rest) = layout.title.split_left(theme::header_height() / 2);
-    canvas.padlock(
-        Rect::centred_in(mark, mark.width, mark.width).intersect(layout.title),
-        theme::accent(),
-    );
-    app.text.heading().draw_in(
-        canvas,
-        rest.split_left(theme::role_gap()).1,
-        Align::Left,
-        loc::text(TITLE),
-        theme::title_size(),
-        theme::role_text_strong(),
-    );
 }
 
 #[must_use]
@@ -499,7 +469,7 @@ fn paragraph(canvas: &mut Canvas, text: &Text, area: Rect, sentence: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{draw, frame, TITLE};
+    use super::{draw, frame};
     use crate::pages::keyrings::app::{self, Action, Target};
     use crate::pages::keyrings::dialog::Kind;
     use crate::pages::keyrings::fixture::{app, filled_item, paint_frame, type_into};
@@ -546,7 +516,6 @@ mod tests {
         let layout = layout::compute(&app);
         let painted = paint_frame(&app, 1);
         for area in [
-            layout.header,
             layout.sidebar.area,
             layout.detail.card,
             layout.detail.name.area,
@@ -573,7 +542,7 @@ mod tests {
         app.apply(Update::Secret {
             id: 1,
             item: "/c/login/1".to_owned(),
-            result: Ok("correct horse".to_owned()),
+            result: Ok("correct horse".into()),
         });
         assert!(app.form.revealed);
         let revealed = paint_frame(&app, 1);
@@ -601,7 +570,6 @@ mod tests {
     fn every_word_this_window_says_is_in_the_font() {
         let app = app();
         let mut words: Vec<String> = vec![
-            TITLE.to_owned(),
             app::RESTING_LINE.to_owned(),
             app::NOTHING_PICKED_LINE.to_owned(),
             app::LOCKED_KEYRING_LINE.to_owned(),

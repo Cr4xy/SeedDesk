@@ -618,6 +618,8 @@ pub fn activate_application_preview_with_scope(
     app_work: &[crate::AppWorktreeWork],
     scoped: &std::collections::BTreeMap<String, ExpectedUserApplication>,
 ) -> Result<PreviewActivation> {
+    // The controller only names these files to the broker, which opens them itself.
+    let store = protected.host_path()?;
     let mut changed = Vec::new();
     let mut removed = Vec::new();
     for identifier in application_ids {
@@ -644,7 +646,7 @@ pub fn activate_application_preview_with_scope(
         match fs::symlink_metadata(&manifest) {
             Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {
                 let name = app_preview_payload_name(identifier);
-                let artifact = protected.inherited_publication_path(&name);
+                let artifact = store.join(&name);
                 changed.push((identifier, artifact, build_id));
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -676,9 +678,7 @@ pub fn activate_application_preview_with_scope(
             let build = builds.first().map_or(revision_oid, |build| *build);
             command.arg("--catalog").arg(format!(
                 "{build}={}",
-                protected
-                    .inherited_publication_path(&app_preview_catalog_name(None))
-                    .display()
+                store.join(app_preview_catalog_name(None)).display()
             ));
             append_scoped_identities(&mut command, scoped)?;
             build.to_owned()
@@ -686,16 +686,14 @@ pub fn activate_application_preview_with_scope(
             for build in &builds {
                 command.arg("--catalog").arg(format!(
                     "{build}={}",
-                    protected
-                        .inherited_publication_path(&app_preview_catalog_name(Some(build)))
-                        .display()
+                    store.join(app_preview_catalog_name(Some(build))).display()
                 ));
             }
             append_scoped_identities(&mut command, scoped)?;
             revision_oid.to_owned()
         }
     } else if builds.len() <= 1 {
-        let catalog = protected.inherited_publication_path(&app_preview_catalog_name(None));
+        let catalog = store.join(app_preview_catalog_name(None));
         command
             .arg("activate-apps")
             .arg("--preview-id")
@@ -715,8 +713,8 @@ pub fn activate_application_preview_with_scope(
         for build_id in &builds {
             command.arg("--catalog").arg(format!(
                 "{build_id}={}",
-                protected
-                    .inherited_publication_path(&app_preview_catalog_name(Some(build_id)))
+                store
+                    .join(app_preview_catalog_name(Some(build_id)))
                     .display()
             ));
         }
@@ -731,11 +729,10 @@ pub fn activate_application_preview_with_scope(
         command.arg("--removed").arg(identifier);
     }
     command.arg("--expected-build-id").arg(&expected_build_id);
-    let output = command_stdout_with_own_proc(
+    let output = command_stdout_with_timeout(
         &mut command,
         "activate accepted application preview",
         PREVIEW_PUBLISH_TIMEOUT,
-        AuxiliaryDescriptors::opened(&[protected.inherited()]),
     )?;
     parse_activation_response(&output, preview_id, &expected_build_id)
 }
@@ -1078,15 +1075,6 @@ pub struct RepositoryAppBesideGeneration {
     pub build_id: String,
 }
 
-/// The retained catalog of the repository build `build_id`, named through
-/// the directory descriptor the controller inherits.
-fn repository_build_catalog_beside_generation(
-    protected: &ProtectedArtifactDirectory,
-    build_id: &str,
-) -> PathBuf {
-    protected.inherited_publication_path(&app_preview_catalog_name(Some(build_id)))
-}
-
 /// Collect retained asset-repo apps to overlay a full-generation preview. If an older gate staged
 /// none, fail and ask to re-gate rather than showing the generation without them.
 pub fn staged_repository_apps_beside_generation(
@@ -1094,6 +1082,7 @@ pub fn staged_repository_apps_beside_generation(
     protected: &ProtectedArtifactDirectory,
     app_work: &[crate::AppWorktreeWork],
 ) -> Result<Vec<RepositoryAppBesideGeneration>> {
+    let store = protected.host_path()?;
     let mut staged = Vec::new();
     for identifier in crate::repository_apps_beside_generation(&gated.path, app_work)? {
         if application_repository(&gated.path, app_work, &identifier).is_some_and(|work| {
@@ -1121,11 +1110,11 @@ pub fn staged_repository_apps_beside_generation(
             )
         })?;
         let name = app_preview_payload_name(&identifier);
-        let payload = protected.inherited_publication_path(&name);
+        let payload = store.join(&name);
         ensure!(
-            protected.publication_path(&name).is_file()
-                && protected
-                    .publication_path(&app_preview_catalog_name(Some(&build_id)))
+            payload.is_file()
+                && store
+                    .join(app_preview_catalog_name(Some(&build_id)))
                     .is_file(),
             "the gate that accepted this revision did not stage {identifier} from {} beside its \
              complete generation, so Try cannot show it; run make check again, and the gate \
@@ -1204,6 +1193,7 @@ fn activate_repository_apps_over_generation(
     removed: &std::collections::BTreeSet<String>,
     activation: &PreviewActivation,
 ) -> Result<PreviewActivation> {
+    let store = protected.host_path()?;
     let mut command = Command::new(controller);
     command
         .arg("activate-scoped-apps")
@@ -1234,7 +1224,9 @@ fn activate_repository_apps_over_generation(
     for build_id in builds {
         command.arg("--catalog").arg(format!(
             "{build_id}={}",
-            repository_build_catalog_beside_generation(protected, build_id).display()
+            store
+                .join(app_preview_catalog_name(Some(build_id)))
+                .display()
         ));
     }
     for app in apps {
@@ -1254,11 +1246,10 @@ fn activate_repository_apps_over_generation(
         .arg("--expected-active-token")
         .arg(&activation.token);
     command.arg("--expected-build-id").arg(revision_oid);
-    let output = command_stdout_with_own_proc(
+    let output = command_stdout_with_timeout(
         &mut command,
         "lay this chat's asset repository apps over its previewed generation",
         PREVIEW_PUBLISH_TIMEOUT,
-        AuxiliaryDescriptors::opened(&[protected.inherited()]),
     )?;
     drop(removal_catalog);
     parse_activation_response(&output, candidate_id, revision_oid)

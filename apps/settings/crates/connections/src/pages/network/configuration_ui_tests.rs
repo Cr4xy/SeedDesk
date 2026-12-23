@@ -625,7 +625,7 @@ fn minimum_window_large_text_and_both_scales_keep_controls_reachable_and_frames(
             for id in [
                 profile("field.ipv4.method=manual"),
                 profile("save"),
-                "proxy:load".into(),
+                "proxy:reload".into(),
             ] {
                 let area = h.reveal(&id);
                 assert!(area.width > 0 && area.height > 0);
@@ -637,6 +637,43 @@ fn minimum_window_large_text_and_both_scales_keep_controls_reachable_and_frames(
                 );
                 h.paint(scale);
             }
+        }
+    }
+}
+
+#[test]
+fn what_scrolls_under_the_header_or_the_footer_is_not_text_to_copy() {
+    use seeddesk_app_drawing::shown_text;
+    let mut h = Editor::loaded();
+    h.app
+        .resize(crate::page::PAGE_MINIMUM.0, crate::page::PAGE_MINIMUM.1);
+    let furthest = sheet(&h.app).extent.furthest();
+    assert!(furthest > 0);
+    // Wherever a scroll may stop, part of a row over an edge included.
+    for offset in (0..furthest).step_by(7) {
+        let extent = sheet(&h.app).extent;
+        let panel = h.app.configuration_ui.as_mut().unwrap();
+        panel.scroll.set(offset, extent);
+        let laid = sheet(&h.app);
+        let (width, height) = h.app.size();
+        let (_, shown) = shown_text::recording(Vec::new(), (1, (width, height)), || {
+            Frame::render(width, height, 1, |canvas| h.app.draw(canvas))
+        });
+        assert!(!shown.is_empty());
+        for line in shown.lines() {
+            let seen = line.bounds();
+            let seen = Rect::new(seen.x, seen.y, seen.width, seen.height);
+            let within = |area: Rect| seen.intersect(area) == seen;
+            // Words in the header and the footer are its own, never a row's.
+            let fixed = laid
+                .items
+                .iter()
+                .any(|item| !item.scrolled && !item.area.intersect(seen).is_empty());
+            assert!(
+                within(laid.body) || within(laid.footer) || (fixed && within(laid.header)),
+                "{} at {seen:?}, scrolled {offset}",
+                line.text
+            );
         }
     }
 }
@@ -692,4 +729,385 @@ fn failed_save_stays_in_the_footer_after_an_earlier_successful_reconnect() {
         "Retained on refusal"
     );
     h.paint(1);
+}
+
+#[test]
+fn a_search_result_opens_the_part_of_the_sheet_it_names() {
+    let mut h = Editor::new();
+    for (setting, part) in [
+        ("Proxy", "proxy:heading"),
+        ("WireGuard", "new:wireguard"),
+        ("Saved profiles", "profiles:heading"),
+        ("Hotspot", "new:hotspot:"),
+        ("VPN", "profiles:heading"),
+        ("Static IP", "profiles:heading"),
+        ("Profiles and settings", "profiles:heading"),
+    ] {
+        h.app.close_configuration();
+        assert!(h.app.reveal_setting(setting), "{setting}");
+        assert!(h.app.configuration_open(), "{setting}");
+        let laid = sheet(&h.app);
+        let item = laid
+            .items
+            .iter()
+            .find(|item| item.id.starts_with(part))
+            .or_else(|| laid.find("new:heading").filter(|_| setting == "Hotspot"))
+            .unwrap_or_else(|| panic!("{part} is on the sheet"));
+        assert_eq!(laid.visible(item), item.area, "{setting} is in view");
+        let focused = h.app.configuration_ui.as_ref().unwrap().focused.as_deref();
+        let focused = laid.find(focused.expect(setting)).unwrap();
+        assert!(focused.enabled(), "{setting}");
+        assert!(!laid.visible(focused).is_empty(), "{setting}");
+    }
+    // A setting on the page under the sheet takes the sheet away.
+    assert!(h.app.reveal_setting("Wi-Fi"));
+    assert!(!h.app.configuration_open());
+    assert!(!h.app.reveal_setting("Wi-Fi"), "it already shows");
+    assert!(h.app.reveal_setting("Airplane mode"));
+    assert!(h.app.sheets.open.is_some());
+    assert!(
+        !h.app.reveal_setting("Proxy"),
+        "a sheet already open over the page stays"
+    );
+}
+
+#[test]
+fn a_part_looked_for_before_the_profiles_were_read_stays_in_view_as_they_push_it_down() {
+    let proxy_in_view = |app: &App| {
+        let laid = sheet(app);
+        let heading = laid.find("proxy:heading").unwrap();
+        laid.visible(heading) == heading.area
+    };
+    let profiles: Vec<_> = (0..40)
+        .map(|index| make_identity(":1.7", &format!("profile-{index}")))
+        .collect();
+    for taken_over in [false, true] {
+        appearance::adopt(Snapshot::default());
+        let mut app = App::for_test();
+        app.resize(1000, 680);
+        assert!(app.reveal_setting("Proxy"));
+        assert!(proxy_in_view(&app));
+        if taken_over {
+            app.configuration_key(seeddesk_app_widgets::keys::Key::Tab, PLAIN, None);
+        }
+        app.configuration_event(c::Event::Inventory(Ok(profile_inventory(&profiles))));
+        app.configuration_tick();
+        assert_eq!(proxy_in_view(&app), !taken_over);
+        // Only the first reading: the sheet is the person's from then on.
+        app.configuration_key(seeddesk_app_widgets::keys::Key::Tab, PLAIN, None);
+        assert!(app.configuration_ui.as_ref().unwrap().looked_for.is_none());
+    }
+}
+
+/// What the sheet offers, by identity and whether it can be pressed.
+fn offered(app: &App, id: &str) -> Option<bool> {
+    sheet(app).find(id).map(Item::enabled)
+}
+
+#[test]
+fn the_sheet_offers_no_control_that_can_do_nothing() {
+    let mut h = Editor::loaded();
+    for gone in ["drafts:keep-editing", "proxy:load"] {
+        assert_eq!(offered(&h.app, gone), None, "{gone}");
+    }
+    let labels: Vec<_> = sheet(&h.app).items.into_iter().map(|i| i.label).collect();
+    assert!(!labels
+        .iter()
+        .any(|label| label == "Keep editing" || label == "Load proxy preferences"));
+    for drafts in ["drafts:save-all", "drafts:discard-all"] {
+        let laid = sheet(&h.app);
+        let item = laid.find(drafts).unwrap();
+        assert!(!item.enabled());
+        assert_eq!(item.reason(), Some("No unsaved changes."));
+    }
+    assert_eq!(offered(&h.app, "proxy:discard"), Some(false));
+    h.replace(&profile("field.name"), "Renamed");
+    for drafts in ["drafts:save-all", "drafts:discard-all"] {
+        assert_eq!(offered(&h.app, drafts), Some(true), "{drafts}");
+    }
+    h.click("drafts:discard-all");
+    assert_eq!(offered(&h.app, "drafts:discard-all"), Some(false));
+}
+
+#[test]
+fn proxy_controls_follow_what_was_read_and_what_is_typed() {
+    use crate::pages::network::proxy_preferences::{ProxyMode, ProxyWorker, Store};
+    use seeddesk_app_storage::owned_work::RunWorkers;
+    let directory = seeddesk_app_storage::test_support::Directory::new("network-proxy-sheet");
+    let workers = RunWorkers::default();
+    let mut h = Editor::new();
+    h.app.configuration.proxy = ProxyWorker::with_store_and_workers(
+        Store::at(directory.join("proxy.json")),
+        workers.clone(),
+    );
+    // Before a first reading has worked, Reload is that reading.
+    h.click("proxy:reload");
+    assert_eq!(offered(&h.app, "proxy:reload"), Some(false), "it is busy");
+    workers.clone().finish();
+    assert!(h.app.configuration.poll());
+    h.app.configuration_sync();
+    assert!(h.app.configuration.proxy.model().is_some());
+    assert!(h.app.configuration.proxy_error.is_none());
+    assert_eq!(offered(&h.app, "proxy:reload"), Some(true));
+    assert_eq!(offered(&h.app, "proxy:discard"), Some(false));
+    h.app
+        .configuration_action(Action::ProxyMode(ProxyMode::Direct));
+    assert_eq!(offered(&h.app, "proxy:discard"), Some(true));
+    assert_eq!(offered(&h.app, "drafts:save-all"), Some(true));
+    h.click("proxy:discard");
+    assert_eq!(offered(&h.app, "proxy:discard"), Some(false));
+    assert_eq!(h.app.configuration.close_state(), CloseState::Clean);
+    workers.finish();
+}
+
+#[test]
+fn opening_a_new_profile_to_look_at_it_leaves_nothing_unsaved_and_cancel_takes_its_card_away() {
+    use crate::pages::network::nm::hotspot::Capabilities;
+    let capabilities = Capabilities {
+        device: "/org/freedesktop/NetworkManager/Devices/1".into(),
+        interface: "wlan0".into(),
+        managed: true,
+        available: true,
+        radio_enabled: true,
+        hardware_enabled: true,
+        ap: Some(true),
+        wpa2: Some(true),
+        ..Default::default()
+    };
+    for kind in [
+        NewKind::Ethernet,
+        NewKind::Wifi,
+        NewKind::WireGuard,
+        NewKind::Hotspot {
+            device: capabilities.device.clone(),
+        },
+    ] {
+        let mut h = Editor::new();
+        let hotspot = matches!(kind, NewKind::Hotspot { .. });
+        h.app
+            .configuration
+            .opened(
+                kind.clone(),
+                UUID.into(),
+                hotspot.then(|| (identity().owner, capabilities.clone())),
+            )
+            .unwrap();
+        h.app.configuration_sync();
+        assert_eq!(
+            h.app.configuration.close_state(),
+            CloseState::Clean,
+            "{kind:?} was only opened"
+        );
+        assert_eq!(offered(&h.app, "drafts:save-all"), Some(false));
+        h.replace(&draft("name"), "Typed");
+        assert_eq!(h.app.configuration.close_state(), CloseState::Unsaved);
+        h.click(&draft("cancel"));
+        assert!(h.app.configuration.forms.is_empty(), "{kind:?}");
+        assert!(!sheet(&h.app)
+            .items
+            .iter()
+            .any(|item| item.id.starts_with("draft:")));
+        assert_eq!(h.app.configuration.close_state(), CloseState::Clean);
+    }
+}
+
+#[test]
+fn a_card_whose_save_was_under_way_stays_for_the_answer_and_can_then_be_dismissed() {
+    for saved in [true, false] {
+        let mut h = Editor::new();
+        h.app
+            .configuration
+            .opened(NewKind::Wifi, UUID.into(), None)
+            .unwrap();
+        h.app.configuration_sync();
+        h.replace(&draft("name"), "Private wifi");
+        h.replace(&draft("ssid"), "private ssid");
+        h.replace(&draft("secret"), "private passphrase");
+        h.click(&draft("save"));
+        let command = h.commands().remove(0);
+        h.click(&draft("cancel"));
+        // Its answer decides what became of it, so the card waits with nothing to press.
+        assert_eq!(offered(&h.app, &draft("cancel")), Some(false));
+        assert_eq!(offered(&h.app, &draft("secret")), None);
+        if !saved {
+            h.app
+                .configuration_event(command.failed(c::Failure::Permission));
+            assert!(h.app.configuration.forms.is_empty());
+            continue;
+        }
+        h.app.configuration_event(c::Event::Created {
+            token: command.token(),
+            result: Ok(identity()),
+        });
+        let words = &sheet(&h.app);
+        assert!(words
+            .find(&draft("message"))
+            .unwrap()
+            .label
+            .contains("saved before cancellation"));
+        assert_eq!(words.find(&draft("cancel")).unwrap().label, "Dismiss");
+        h.click(&draft("cancel"));
+        assert!(h.app.configuration.forms.is_empty());
+    }
+}
+
+#[test]
+fn secrets_can_be_looked_at_and_stay_out_of_everything_that_records_or_copies_them() {
+    use seeddesk_app_drawing::shown_text;
+    let mut h = Editor::new();
+    h.app
+        .configuration
+        .opened(NewKind::WireGuard, UUID.into(), None)
+        .unwrap();
+    h.app.configuration_sync();
+    for (id, secret) in [
+        (draft("private-key"), "private-key-typed"),
+        (draft("peer.0.preshared-key"), "preshared-key-typed"),
+    ] {
+        let show = format!("{id}.show");
+        h.replace(&id, secret);
+        let field = |h: &Editor| h.app.configuration_ui.as_ref().unwrap().fields[&id].display();
+        assert!(!field(&h).contains("typed"));
+        let closed = sheet(&h.app).find(&show).unwrap().area;
+        h.click(&show);
+        assert_eq!(field(&h), secret);
+        let laid = sheet(&h.app);
+        let button = laid.find(&show).unwrap();
+        assert!(button.label.starts_with("Hide · "), "{}", button.label);
+        assert_eq!(button.area, closed, "the button keeps its place");
+
+        let (width, height) = h.app.size();
+        let (_, shown) = shown_text::recording(Vec::new(), (1, (width, height)), || {
+            Frame::render(width, height, 1, |canvas| h.app.draw(canvas))
+        });
+        assert!(!shown.is_empty());
+        assert!(!shown.lines().iter().any(|line| line.text.contains("typed")));
+        assert!(!serde_json::to_string(&inventory_for(&h.app))
+            .unwrap()
+            .contains("typed"));
+        h.click(&id);
+        h.key(0x61, Key::Character, CTRL, None);
+        h.input.clipboard.serial(1);
+        h.input.clipboard.copy("sentinel".into());
+        h.key(0x63, Key::Character, CTRL, None);
+        assert_eq!(
+            h.input.clipboard.held("text/plain").unwrap().as_ref(),
+            b"sentinel"
+        );
+        h.paint(1);
+        // Leaving the page covers it again; what was typed stays.
+        h.app.page_hidden();
+        assert!(!field(&h).contains("typed"));
+        assert_eq!(
+            h.app.configuration_ui.as_ref().unwrap().fields[&id].text(),
+            secret
+        );
+        h.click(&show);
+        h.click(&show);
+        assert!(!field(&h).contains("typed"), "pressed twice it is hidden");
+    }
+    // Another key read into the form is not the one the person chose to see.
+    let key = draft("private-key");
+    h.click(&format!("{key}.show"));
+    let revision = h.app.configuration.forms[UUID].revision;
+    h.app.configuration_action(Action::WireGuard(
+        UUID.into(),
+        revision,
+        WireGuardEdit::PrivateKey(Secret("imported".into())),
+    ));
+    assert!(h.app.configuration_ui.as_ref().unwrap().fields[&key].is_secret());
+}
+
+#[test]
+fn pointing_at_a_control_that_explains_itself_moves_nothing() {
+    for width in [1000, crate::page::PAGE_MINIMUM.0] {
+        let mut h = Editor::loaded();
+        h.app.resize(width, 680);
+        h.replace(&profile("field.ipv4.route-metric"), "not a number");
+        h.app.configuration_pointer_left();
+        let still = sheet(&h.app);
+        let places: Vec<_> = still.items.iter().map(|item| item.area).collect();
+        let mut explained = 0;
+        for item in still.items.iter().filter(|item| item.reason().is_some()) {
+            h.app.configuration_ui.as_mut().unwrap().hovered = Some(item.id.clone());
+            let laid = sheet(&h.app);
+            assert_eq!(laid.footer_text, item.reason().unwrap());
+            assert_eq!(laid.body, still.body, "{}", item.id);
+            assert!(laid.items.iter().map(|item| item.area).eq(places.clone()));
+            explained += 1;
+        }
+        assert!(explained > 1);
+    }
+}
+
+#[test]
+fn deleting_a_saved_profile_asks_beside_its_button_and_starts_on_the_answer_that_keeps_it() {
+    let delete = profile("delete");
+    let confirm = format!("confirmation:{delete}");
+    let cancel = "confirmation:drafts:keep-editing";
+    let focused = |h: &Editor| h.app.configuration_ui.as_ref().unwrap().focused.clone();
+    let mut h = Editor::loaded();
+    h.click(&delete);
+    assert!(h.commands().is_empty(), "nothing is deleted unasked");
+    assert_eq!(focused(&h).as_deref(), Some(cancel));
+    let laid = sheet(&h.app);
+    let question = laid.find(CONFIRMATION).unwrap();
+    assert!(question
+        .label
+        .starts_with("Delete “Lab” from this computer?"));
+    for id in [CONFIRMATION, cancel, confirm.as_str()] {
+        let item = laid.find(id).unwrap();
+        assert_eq!(laid.visible(item), item.area, "{id} is in view");
+    }
+    assert_eq!(offered(&h.app, &delete), Some(false), "one such button");
+    h.paint(1);
+
+    // Enter keeps the profile, and so do Escape, another action and leaving the page.
+    h.key(0xff0d, Key::Enter, PLAIN, None);
+    assert_eq!(offered(&h.app, CONFIRMATION), None);
+    assert_eq!(focused(&h), Some(delete.clone()));
+    h.click(&delete);
+    h.key(0xff1b, Key::Escape, PLAIN, None);
+    assert!(h.app.configuration_open());
+    assert_eq!(offered(&h.app, CONFIRMATION), None);
+    h.click(&delete);
+    h.replace(&profile("field.name"), "Renamed");
+    assert_eq!(offered(&h.app, CONFIRMATION), None);
+    h.click("drafts:discard-all");
+    assert!(h.commands().is_empty());
+
+    let mut h = Editor::loaded();
+    h.click(&delete);
+    h.app.page_hidden();
+    assert_eq!(offered(&h.app, CONFIRMATION), None);
+    // An answer to a question that is no longer asked deletes nothing.
+    h.app.configuration_action(Action::Delete {
+        profile: identity(),
+        discard: false,
+        confirmed: true,
+    });
+    assert!(h.commands().is_empty());
+    assert!(h.app.configuration.error.is_some());
+
+    h.click(&delete);
+    h.click(&confirm);
+    assert!(matches!(
+        h.commands().as_slice(),
+        [Command::Delete { snapshot, .. }] if snapshot.identity == identity()
+    ));
+    with_language(seeddesk_locale::Language::German, || {
+        let mut h = Editor::loaded();
+        h.app.appearance_changed();
+        h.click(&profile("delete"));
+        let laid = sheet(&h.app);
+        assert!(laid
+            .find(CONFIRMATION)
+            .unwrap()
+            .label
+            .starts_with("„Lab“ von diesem Computer löschen?"));
+        assert_eq!(
+            h.app.configuration.close_name(),
+            "den Netzwerkeinstellungen"
+        );
+    });
 }

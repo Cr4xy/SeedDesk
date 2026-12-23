@@ -12,7 +12,7 @@ use super::runtime_events::{
     LocalShellInput, ResponseActivationContext, ResponseActivationEvidence,
 };
 use super::*;
-use crate::desktop_protocol::PersistentWriteId;
+use crate::desktop_protocol::{PersistentWriteId, MAX_THEME_SYNTH_VOICES};
 
 /// Overall cap above all per-client budgets and `MAX_DESKTOP_SERVICE_REQUESTS`;
 /// `QueuedEvent::coalesces_with` items, window-state requests (1 per window/axis), and bounded keys
@@ -119,7 +119,9 @@ impl DesktopWork {
             Self::Wake | Self::WakeOrDoorbell | Self::Doorbell | Self::RuntimeExports => false,
             Self::Event(queued) => !matches!(
                 queued.event,
-                DesktopEvent::Clock { .. } | DesktopEvent::Frames { .. }
+                DesktopEvent::Clock { .. }
+                    | DesktopEvent::Frames { .. }
+                    | DesktopEvent::ThemeSynthVoices { .. }
             ),
             Self::Reconcile
             | Self::Motion { .. }
@@ -127,6 +129,13 @@ impl DesktopWork {
             | Self::VirtualInput { .. }
             | Self::WindowState(_) => true,
         }
+    }
+
+    fn sounds_a_world(&self) -> bool {
+        matches!(
+            self,
+            Self::Event(queued) if matches!(queued.event, DesktopEvent::ThemeSynthVoices { .. })
+        )
     }
 
     fn coalesces_with(&self, other: &Self) -> bool {
@@ -160,6 +169,15 @@ impl QueuedEvent {
     /// reads the desktop when it is sent, so one copy still waiting says
     /// everything an identical second one would.
     fn coalesces_with(&self, waiting: &Self) -> bool {
+        if matches!(
+            (&self.event, &waiting.event),
+            (
+                DesktopEvent::ThemeSynthVoices { .. },
+                DesktopEvent::ThemeSynthVoices { .. }
+            )
+        ) {
+            return true;
+        }
         matches!(
             self.event,
             DesktopEvent::StateChanged
@@ -492,6 +510,15 @@ impl DesktopWorkQueue {
             .count()
     }
 
+    /// The event the generation is answering now, by its kind.
+    #[cfg(test)]
+    pub(super) fn event_in_flight(&self) -> Option<&'static str> {
+        match &self.in_flight.as_ref()?.work {
+            InFlightWork::Event { kind, .. } => Some(kind),
+            _ => None,
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn queued_events(&self) -> Vec<DesktopEvent> {
         self.queue
@@ -625,6 +652,19 @@ impl Runtime {
                 (DesktopWork::Doorbell, DesktopWork::Wake | DesktopWork::WakeOrDoorbell)
                 | (DesktopWork::Wake, DesktopWork::Doorbell | DesktopWork::WakeOrDoorbell) => {
                     waiting.work = DesktopWork::WakeOrDoorbell;
+                }
+                // A generation that keeps up hears every voice; one that does
+                // not hears the newest of them.
+                (DesktopWork::Event(waiting), DesktopWork::Event(arriving)) => {
+                    if let (
+                        DesktopEvent::ThemeSynthVoices { voices },
+                        DesktopEvent::ThemeSynthVoices { voices: arriving },
+                    ) = (&mut waiting.event, arriving.event)
+                    {
+                        voices.extend(arriving);
+                        let excess = voices.len().saturating_sub(MAX_THEME_SYNTH_VOICES);
+                        voices.drain(..excess);
+                    }
                 }
                 _ => {}
             }
@@ -889,6 +929,9 @@ impl Runtime {
         }
         self.desktop_work.advancing = true;
         while self.desktop_work.in_flight.is_none() {
+            // The answer adopted last may have changed the theme. Sent with the old theme's access,
+            // what waits behind it would be refused as stale and the event lost.
+            self.forward_theme_access_change();
             let Some(queued) = self.desktop_work.next_to_send() else {
                 break;
             };
@@ -899,6 +942,11 @@ impl Runtime {
     }
 
     fn start_desktop_work(&mut self, queued: QueuedWork) {
+        // A program may have shown a private field while the voices waited.
+        if queued.work.sounds_a_world() && !self.wayland.world_audio_allowed() {
+            self.finish_input_work(queued.input, true);
+            return;
+        }
         // Whatever a person or a program brought first brings the desktop's
         // motion up to the moment it arrived, so whatever it starts starts
         // then.
@@ -1920,6 +1968,22 @@ impl Runtime {
             )),
         );
         self.desktop_work.advancing = advancing;
+    }
+
+    /// Drops the voices of a theme's world module still waiting for the generation: another theme
+    /// is on by now, or something shows that no voice may be heard over.
+    pub(super) fn drop_queued_world_voices(&mut self) {
+        let mut dropped = Vec::new();
+        self.desktop_work.queue.retain(|queued| {
+            let voices = queued.work.sounds_a_world();
+            if voices {
+                dropped.push(queued.input);
+            }
+            !voices
+        });
+        for input in dropped {
+            self.finish_input_work(input, true);
+        }
     }
 
     /// Drops all queued keys at a session protection boundary so pre-curtain typing is never

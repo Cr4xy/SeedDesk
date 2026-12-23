@@ -155,6 +155,9 @@ pub fn reading(g: &Group, r: &Row) -> &'static str {
     if s == overview::HARDWARE && label.starts_with("Graphics") {
         return crate::locale::text("A graphics adapter recognized by Linux. A card identifier distinguishes adapters when there are several. Open Graphics for its driver, connection, memory and available sensor readings.");
     }
+    if s == overview::HARDWARE && label == "Drivers and firmware" {
+        return crate::locale::text("Summary of missing drivers, firmware or hardware fixes detected on this computer. Open Drivers and firmware to see details and commands.");
+    }
     if s == power::BACKLIGHT {
         return match label {
             "Kind" => crate::locale::text("How Linux exposes this backlight control: raw is a device-level interface, platform is provided by platform firmware or a platform driver, and firmware is a generic firmware interface. This is not the panel's display technology."),
@@ -287,8 +290,8 @@ fn common(label: &str) -> &'static str {
         "Governor" | "Available governors" => crate::locale::text("A CPU governor is a policy for choosing performance levels as demand changes. Governor shows the selected policy; Available governors lists choices the driver offers. The exact behavior of names such as powersave depends on the scaling driver.\n\nPerformance usually favours speed, while a demand-based policy adjusts to the amount of work. Powersave can still allow high speeds with some drivers. The policy name alone therefore does not tell you the current frequency or how quickly a particular task will finish."),
         "Energy preference" => crate::locale::text("The CPU policy's preference between energy saving and performance. It guides hardware or driver decisions rather than setting a fixed clock speed or a power limit in watts."),
         "Base frequency" => crate::locale::text("The nominal base clock reported for CPU 0's frequency policy. Boosting and idle power saving can make actual clocks higher or lower; this is not the current frequency of every core."),
-        "Hardware range" => crate::locale::text("The minimum and maximum frequencies reported as supported by CPU 0's frequency policy. Temperature, power and boost behavior still affect the frequency actually reached."),
-        "Allowed range" => crate::locale::text("The configured minimum and maximum frequencies for CPU 0's scaling policy. These are policy limits, not proof that each core is currently running at either endpoint."),
+        "Hardware range" => crate::locale::text("The lowest minimum and highest maximum frequencies reported across the processor's frequency policies. Temperature, power and boost behavior still affect the frequency actually reached."),
+        "Allowed range" => crate::locale::text("The lowest minimum and highest maximum frequencies currently configured across the processor's scaling policies. These are policy limits, not proof that each core is running at either endpoint."),
         "Boost" => crate::locale::text("Whether the kernel's generic CPU boost control allows operation above the nominal base frequency. Enabled permits boosting when conditions allow it; it does not mean the CPU is boosting at this instant."),
         "Running at" => crate::locale::text("A snapshot of reported CPU frequencies: the average and range across the available per-CPU readings, or the average reported in CPU information when needed. MHz means millions of cycles per second and GHz billions; frequency alone does not measure completed work."),
         "Notable" => crate::locale::text("A readable selection of recognized CPU instruction extensions, such as vector arithmetic, encryption or virtualization support. Presence means Linux advertises the feature, not that your current programs use it.\n\nAn instruction extension adds operations that software can choose to use. Vector instructions can apply one operation to several numbers at once; encryption instructions speed up parts of cryptographic work. Software must be written to use a feature for it to help."),

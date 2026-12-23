@@ -339,3 +339,290 @@ class TheTreeCheckRunsTheRatchetOnTheChange(unittest.TestCase):
     def test_a_checkout_without_a_base_leaves_it_to_the_job(self) -> None:
         self.checkout.write("crates/shell/src/menu.rs", "const MENU: u32 = 0xff1a_201a;\n")
         self.assertEqual(self.problems({}), [])
+
+    def test_runtime_theme_name_leak_is_caught_against_the_base(self) -> None:
+        self.checkout.write("crates/seeddesk-appearance/themes/original.json", "{}\n")
+        self.checkout.write("crates/seeddesk-appearance/themes/vitrail/theme.json", "{}\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "themes")
+        base = self.git("rev-parse", "HEAD")
+
+        self.checkout.write("apps/settings/src/pages/appearance.rs", 'const BAD: &str = "vitrail";\n')
+        problems = self.problems({"SEEDDESK_GATE_BASE_OID": base})
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("apps/settings/src/pages/appearance.rs", problems[0])
+        self.assertIn("'vitrail'", problems[0])
+
+
+class BaselineHygieneTest(unittest.TestCase):
+    """Zero legacy exceptions or retired crates in `config/theme-ratchet.json`."""
+
+    def setUp(self) -> None:
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.checkout = Checkout(Path(self.directory.name))
+        self.checkout.write("src/main.rs", "fn main() {}\n")
+        self.checkout.write("crates/shell/src/lib.rs", "pub fn ok() {}\n")
+        self.checkout.baseline({".": {"colours": 0, "radii": 0}, "crates/shell": {"colours": 0, "radii": 0}})
+
+    def test_legacy_exclusion_tokens_are_refused(self) -> None:
+        for bad in ("crates/seeddesk-render/src/effects/", "crates/seeddesk-reactive/src/"):
+            self.checkout.baseline(
+                {".": {"colours": 0, "radii": 0}, "crates/shell": {"colours": 0, "radii": 0}},
+                excluded=["crates/shell/src/theme/", bad],
+            )
+            problems, _ = self.checkout.check()
+            self.assertTrue(any("legacy exclusion" in p for p in problems), (bad, problems))
+
+    def test_retired_packages_and_nonzero_engine_baselines_are_refused(self) -> None:
+        self.checkout.baseline({
+            ".": {"colours": 0, "radii": 0},
+            "crates/shell": {"colours": 0, "radii": 0},
+            "crates/seeddesk-reactive-background": {"colours": 0, "radii": 0},
+        })
+        problems, _ = self.checkout.check()
+        self.assertTrue(any("retired package" in p for p in problems), problems)
+
+        self.checkout.baseline({
+            ".": {"colours": 0, "radii": 0},
+            "crates/shell": {"colours": 0, "radii": 0},
+            "crates/seeddesk-render": {"colours": 1, "radii": 0},
+        })
+        problems, _ = self.checkout.check()
+        self.assertTrue(any("crates/seeddesk-render" in p and "must stay at 0" in p for p in problems), problems)
+
+    def test_full_appearance_checkout_locks_exact_exclusions_and_engine_packages(self) -> None:
+        packages = {".": {"colours": 0, "radii": 0}, "crates/shell": {"colours": 0, "radii": 0}}
+        self.checkout.write("crates/seeddesk-appearance/Cargo.toml", PACKAGE.format(name="seeddesk-appearance"))
+        packages["crates/seeddesk-appearance"] = {"colours": 0, "radii": 0}
+        for pkg in theme_ratchet.ZERO_LITERAL_ENGINE_PACKAGES:
+            self.checkout.write(f"{pkg}/Cargo.toml", PACKAGE.format(name=Path(pkg).name))
+            self.checkout.write(f"{pkg}/src/lib.rs", "pub fn ok() {}\n")
+            packages[pkg] = {"colours": 0, "radii": 0}
+        for entry in sorted(theme_ratchet.ALLOWED_APPEARANCE_EXCLUDED):
+            if entry.endswith("/"):
+                self.checkout.write(f"{entry}mod_item.rs", "const X: u32 = 0xff112233;\n")
+            else:
+                self.checkout.write(entry, "const X: u32 = 0xff112233;\n")
+
+        self.checkout.baseline(packages, excluded=sorted(theme_ratchet.ALLOWED_APPEARANCE_EXCLUDED))
+        self.assertEqual(self.checkout.check()[0], [])
+
+        # Any extra exclusion is refused immediately.
+        self.checkout.baseline(
+            packages,
+            excluded=sorted(theme_ratchet.ALLOWED_APPEARANCE_EXCLUDED) + ["crates/shell/src/extra.rs"],
+        )
+        self.checkout.write("crates/shell/src/extra.rs", "pub fn extra() {}\n")
+        problems, _ = self.checkout.check()
+        self.assertTrue(any("unexpected excluded entries" in p for p in problems), problems)
+
+
+class WorkspaceThemeNameTest(unittest.TestCase):
+    """Workspace-wide runtime zero-theme-name check across crates/, src/, and apps/settings/."""
+
+    def setUp(self) -> None:
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.checkout = Checkout(Path(self.directory.name))
+        self.checkout.write("src/main.rs", 'const DEFAULT: &str = "original";\n')
+        self.checkout.write("crates/shell/src/lib.rs", "pub fn ok() {}\n")
+        self.checkout.write("crates/seeddesk-appearance/themes/original.json", "{}\n")
+        self.checkout.write("crates/seeddesk-appearance/themes/vitrail/theme.json", "{}\n")
+        self.checkout.write("crates/seeddesk-appearance/themes/paper/theme.json", "{}\n")
+        self.checkout.write("crates/seeddesk-appearance/themes/sci-fi/theme.json", "{}\n")
+        self.checkout.baseline({".": {"colours": 0, "radii": 0}, "crates/shell": {"colours": 0, "radii": 0}})
+
+    def test_runtime_string_literals_skip_comments_and_tests_and_keep_runtime_strings(self) -> None:
+        source = (
+            '//! "module doc"\n'
+            'const A: &str = "a \\" quote"; // "line comment"\n'
+            '/* "block" /* "nested" */ "still" */\n'
+            'fn first<\'a>(x: &\'a str) -> char { let _ = (\'"\', \'\\\'\', \'\\u{22}\', "b"); \'"\' }\n'
+            '#[cfg(test)]\n'
+            '#[path = "elsewhere.rs"]\n'
+            'mod outside;\n'
+            'struct S { #[cfg(test)] work: [&\'static str; 2], shown: &\'static str }\n'
+            '#[cfg(test)]\n'
+            'fn helper(one: u8, two: u8) -> [u8; 2] { let _ = "test {"; [one, two] }\n'
+            'const C: &str = r#"c "raw" text"#;\n'
+            'const D: &[u8] = b"d";\n'
+            '#[cfg(test)]\n'
+            'mod tests { const T: &str = "in tests"; fn f() { g("}"); } }\n'
+            '#[test]\n'
+            'fn solo() { let _ = "vitrail"; }\n'
+            'const E: &str = r"e\\";\n'
+        )
+        texts = [text for _line, text in theme_ratchet.runtime_string_literals(source)]
+        self.assertEqual(texts, ['a \\" quote', "b", 'c "raw" text', "d", "e\\"])
+
+    def test_catches_shipped_theme_names_in_crates_src_and_settings(self) -> None:
+        self.assertEqual(self.checkout.check()[0], [])
+
+        for rel, snippet, expected in (
+            ("crates/shell/src/bad.rs", 'const T: &str = "vitrail";\n', "'vitrail'"),
+            ("src/compositor/bad.rs", 'const P: &str = "themes/sci-fi/theme.json";\n', "'sci-fi'"),
+            ("apps/settings/src/pages/appearance.rs", 'const S: &str = "use paper theme";\n', "'paper'"),
+        ):
+            self.checkout.write(rel, snippet)
+            problems, _ = self.checkout.check()
+            self.assertEqual(len(problems), 1, (rel, problems))
+            self.assertIn(rel, problems[0])
+            self.assertIn(expected, problems[0])
+            (self.checkout.root / rel).unlink()
+
+    def test_ignores_themes_converter_tests_headless_and_physical_printer_paper_prose(self) -> None:
+        self.checkout.write("crates/seeddesk-appearance/themes/vitrail/wasm-src/lib.rs", 'const X: &str = "vitrail";\n')
+        self.checkout.write("crates/seeddesk-appearance/src/theme_convert.rs", 'const X: &str = "vitrail";\n')
+        self.checkout.write("crates/seeddesk-appearance/src/theme_convert/map.rs", 'const X: &str = "sci-fi";\n')
+        self.checkout.write("src/compositor/headless/scene.rs", 'const X: &str = "vitrail";\n')
+        self.checkout.write("crates/shell/src/foo_tests.rs", 'const X: &str = "vitrail";\n')
+        self.checkout.write(
+            "crates/seeddesk-desktop/src/desktop/printing.rs",
+            'const MSG: &str = "Print submits to CUPS; it does not confirm paper completion.";\n',
+        )
+        self.checkout.write(
+            "apps/settings/src/pages/printers/app.rs",
+            'const MSG: &str = "Choose paper size";\n',
+        )
+        self.assertEqual(self.checkout.check()[0], [])
+
+        # Bare theme slug or another theme name in printing files is still refused.
+        self.checkout.write("crates/seeddesk-desktop/src/desktop/printing.rs", 'const BAD: &str = "paper";\n')
+        problems, _ = self.checkout.check()
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("'paper'", problems[0])
+
+    def test_incremental_changed_problems_scans_settings_and_new_manifests_without_os_walk(self) -> None:
+        self.assertTrue(theme_ratchet.watched("apps/settings/src/pages/appearance.rs"))
+        self.assertTrue(theme_ratchet.watched("crates/seeddesk-appearance/themes/cobalt/theme.json"))
+        self.assertFalse(theme_ratchet.watched("apps/calculator/src/main.rs"))
+
+        files = [
+            "Cargo.toml",
+            "crates/shell/Cargo.toml",
+            "crates/shell/src/lib.rs",
+            "src/main.rs",
+            "config/theme-ratchet.json",
+            "crates/seeddesk-appearance/themes/original.json",
+            "crates/seeddesk-appearance/themes/vitrail/theme.json",
+            "apps/settings/src/pages/appearance.rs",
+        ]
+        # Colour literals in apps/settings must NOT bleed into root `.` colour counts.
+        clean_settings = b'const BTN: u32 = 0xff112233;\nconst OK: &str = "original";\n'
+        self.checkout.write("apps/settings/src/pages/appearance.rs", clean_settings.decode())
+        with mock.patch("os.walk", side_effect=AssertionError("os.walk must not run with listed")):
+            self.assertEqual(
+                theme_ratchet.changed_problems(
+                    self.checkout.root,
+                    files,
+                    {"apps/settings/src/pages/appearance.rs": (None, clean_settings)},
+                ),
+                [],
+            )
+
+        bad_settings = b'const BAD: &str = "vitrail";\n'
+        self.checkout.write("apps/settings/src/pages/appearance.rs", bad_settings.decode())
+        with mock.patch("os.walk", side_effect=AssertionError("os.walk must not run with listed")):
+            problems = theme_ratchet.changed_problems(
+                self.checkout.root,
+                files,
+                {"apps/settings/src/pages/appearance.rs": (clean_settings, bad_settings)},
+            )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("'vitrail'", problems[0])
+
+        # Adding a brand-new theme manifest triggers a full workspace name check under `listed`.
+        self.checkout.write("apps/settings/src/pages/appearance.rs", 'const OK: &str = "cobalt";\n')
+        self.checkout.write("crates/seeddesk-appearance/themes/cobalt/theme.json", "{}\n")
+        files_with_cobalt = files + ["crates/seeddesk-appearance/themes/cobalt/theme.json"]
+        with mock.patch("os.walk", side_effect=AssertionError("os.walk must not run with listed")):
+            problems = theme_ratchet.changed_problems(
+                self.checkout.root,
+                files_with_cobalt,
+                {"crates/seeddesk-appearance/themes/cobalt/theme.json": (None, b"{}\n")},
+            )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("'cobalt'", problems[0])
+
+    def test_shipped_theme_manifests_refuse_legacy_motion_effect_blocks(self) -> None:
+        clean = json.dumps({
+            "motion": {
+                "window_open": {"duration_ms": 200, "effect_material": {"id": "wipe"}},
+                "window_close": None,
+            }
+        })
+        self.checkout.write("crates/seeddesk-appearance/themes/paper/theme.json", clean + "\n")
+        self.assertEqual(self.checkout.check()[0], [])
+
+        legacy = json.dumps({
+            "motion": {
+                "window_close": {"duration_ms": 200, "effect": {"name": "burn"}},
+            }
+        })
+        self.checkout.write("crates/seeddesk-appearance/themes/paper/theme.json", legacy + "\n")
+        problems, _ = self.checkout.check()
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("motion.window_close", problems[0])
+        self.assertIn("legacy 'effect'", problems[0])
+
+        files = [
+            "Cargo.toml",
+            "crates/shell/Cargo.toml",
+            "crates/shell/src/lib.rs",
+            "src/main.rs",
+            "config/theme-ratchet.json",
+            "crates/seeddesk-appearance/themes/original.json",
+            "crates/seeddesk-appearance/themes/paper/theme.json",
+        ]
+        with mock.patch("os.walk", side_effect=AssertionError("os.walk must not run with listed")):
+            inc_problems = theme_ratchet.changed_problems(
+                self.checkout.root,
+                files,
+                {"crates/seeddesk-appearance/themes/paper/theme.json": (clean.encode(), legacy.encode())},
+            )
+        self.assertEqual(len(inc_problems), 1, inc_problems)
+        self.assertIn("motion.window_close", inc_problems[0])
+
+    def test_shipped_theme_manifests_refuse_retired_flourish_fields_anywhere(self) -> None:
+        clean = json.dumps({
+            "motion": {"window_open": {"duration_ms": 200, "effect_material": {"id": "wipe"}}},
+            "particles": {"window_open": [{"from": "button", "toward": "middle"}]},
+        })
+        self.checkout.write("crates/seeddesk-appearance/themes/paper/theme.json", clean + "\n")
+        self.assertEqual(self.checkout.check()[0], [])
+
+        retired = json.dumps({
+            "motion": {
+                "window_minimise": {"duration_ms": 200, "flourish": "beam"},
+                "window_maximise": {"duration_ms": 200, "flourish": "cathedral"},
+            },
+            "particles": {"window_open": [{"from": "front", "flourish": "embers"}]},
+        })
+        self.checkout.write("crates/seeddesk-appearance/themes/paper/theme.json", retired + "\n")
+        problems, _ = self.checkout.check()
+        self.assertEqual(len(problems), 3, problems)
+        for place in (
+            "motion.window_minimise.flourish",
+            "motion.window_maximise.flourish",
+            "particles.window_open[0].flourish",
+        ):
+            self.assertTrue(any(place in problem for problem in problems), (place, problems))
+        self.assertTrue(all("retired shell flourish" in problem for problem in problems), problems)
+
+        files = [
+            "Cargo.toml",
+            "crates/shell/Cargo.toml",
+            "crates/shell/src/lib.rs",
+            "src/main.rs",
+            "config/theme-ratchet.json",
+            "crates/seeddesk-appearance/themes/original.json",
+            "crates/seeddesk-appearance/themes/paper/theme.json",
+        ]
+        with mock.patch("os.walk", side_effect=AssertionError("os.walk must not run with listed")):
+            inc_problems = theme_ratchet.changed_problems(
+                self.checkout.root,
+                files,
+                {"crates/seeddesk-appearance/themes/paper/theme.json": (clean.encode(), retired.encode())},
+            )
+        self.assertEqual(len(inc_problems), 3, inc_problems)

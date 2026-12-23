@@ -1170,3 +1170,231 @@ fn an_excerpt_shaped_alone_keeps_absolute_source_offsets() {
         })
         .is_none());
 }
+
+fn rebrand_ttf_ascii(bytes: &[u8], from: &str, to: &str) -> Vec<u8> {
+    assert_eq!(from.len(), to.len());
+    let mut out = bytes.to_vec();
+    let from_ascii = from.as_bytes();
+    let to_ascii = to.as_bytes();
+    let from_utf16: Vec<u8> = from.bytes().flat_map(|b| [0, b]).collect();
+    let to_utf16: Vec<u8> = to.bytes().flat_map(|b| [0, b]).collect();
+    for i in 0..=out.len().saturating_sub(from_utf16.len()) {
+        if &out[i..i + from_utf16.len()] == from_utf16.as_slice() {
+            out[i..i + from_utf16.len()].copy_from_slice(&to_utf16);
+        }
+    }
+    for i in 0..=out.len().saturating_sub(from_ascii.len()) {
+        if &out[i..i + from_ascii.len()] == from_ascii {
+            out[i..i + from_ascii.len()].copy_from_slice(to_ascii);
+        }
+    }
+    out
+}
+
+fn with_custom_name_table(base_ttf: &[u8], entries: &[(u16, &str)]) -> Vec<u8> {
+    let mut out = base_ttf.to_vec();
+    // Pad to 4-byte boundary before appending the new OpenType `name` table.
+    while !out.len().is_multiple_of(4) {
+        out.push(0);
+    }
+    let name_offset = out.len() as u32;
+    let mut sorted: Vec<(u16, &str)> = entries.to_vec();
+    sorted.sort_by_key(|(id, _)| *id);
+    let count = sorted.len() as u16;
+    let storage_offset = 6u16 + count * 12;
+    let mut table = Vec::new();
+    table.extend_from_slice(&0u16.to_be_bytes()); // format 0
+    table.extend_from_slice(&count.to_be_bytes());
+    table.extend_from_slice(&storage_offset.to_be_bytes());
+    let mut string_storage = Vec::new();
+    for (name_id, text) in sorted {
+        let encoded: Vec<u8> = text.encode_utf16().flat_map(u16::to_be_bytes).collect();
+        let str_offset = string_storage.len() as u16;
+        let str_len = encoded.len() as u16;
+        string_storage.extend_from_slice(&encoded);
+        table.extend_from_slice(&3u16.to_be_bytes()); // platformID: Windows
+        table.extend_from_slice(&1u16.to_be_bytes()); // encodingID: Unicode BMP
+        table.extend_from_slice(&0x0409u16.to_be_bytes()); // languageID: en-US
+        table.extend_from_slice(&name_id.to_be_bytes());
+        table.extend_from_slice(&str_len.to_be_bytes());
+        table.extend_from_slice(&str_offset.to_be_bytes());
+    }
+    table.extend_from_slice(&string_storage);
+    let name_len = table.len() as u32;
+    out.extend_from_slice(&table);
+
+    let num_tables = u16::from_be_bytes([out[4], out[5]]) as usize;
+    for i in 0..num_tables {
+        let rec = 12 + i * 16;
+        if &out[rec..rec + 4] == b"name" {
+            out[rec + 8..rec + 12].copy_from_slice(&name_offset.to_be_bytes());
+            out[rec + 12..rec + 16].copy_from_slice(&name_len.to_be_bytes());
+        }
+    }
+    out
+}
+
+fn build_ttc(faces: &[&[u8]]) -> Vec<u8> {
+    let header_len = 12 + faces.len() * 4;
+    let mut out = Vec::new();
+    out.extend_from_slice(b"ttcf");
+    out.extend_from_slice(&0x0001_0000u32.to_be_bytes()); // version 1.0
+    out.extend_from_slice(&(faces.len() as u32).to_be_bytes());
+    let offsets_pos = out.len();
+    out.resize(header_len, 0);
+    for (idx, face) in faces.iter().enumerate() {
+        while !out.len().is_multiple_of(4) {
+            out.push(0);
+        }
+        let base_offset = out.len() as u32;
+        out[offsets_pos + idx * 4..offsets_pos + (idx + 1) * 4]
+            .copy_from_slice(&base_offset.to_be_bytes());
+        let mut adjusted = (*face).to_vec();
+        let num_tables = u16::from_be_bytes([adjusted[4], adjusted[5]]) as usize;
+        for t in 0..num_tables {
+            let rec = 12 + t * 16;
+            let orig = u32::from_be_bytes([
+                adjusted[rec + 8],
+                adjusted[rec + 9],
+                adjusted[rec + 10],
+                adjusted[rec + 11],
+            ]);
+            adjusted[rec + 8..rec + 12].copy_from_slice(&(orig + base_offset).to_be_bytes());
+        }
+        out.extend_from_slice(&adjusted);
+    }
+    out
+}
+
+#[test]
+fn owned_face_supports_static_and_shared_backing_and_extracts_sanitized_family_names() {
+    let orbitron = fonts::orbitron_bytes();
+    let static_face = FontFace::from_bytes(fonts::identity(orbitron, 0), orbitron, 0).unwrap();
+    let from_static = OwnedFace::from_static_face(&static_face);
+    let from_shared = OwnedFace::new(std::sync::Arc::from(orbitron), 0).unwrap();
+    assert_eq!(from_static.id(), from_shared.id());
+    assert!(!fonts::is_bundle_face_id(from_static.id()));
+    assert_eq!(from_static.units_per_em(), from_shared.units_per_em());
+    assert_eq!(from_static.glyph_index('A'), from_shared.glyph_index('A'));
+    assert!(static_face.has_charmap());
+
+    // Built-in theme faces are refused by font_family_name so a bundled theme
+    // font cannot shadow or spoof system/built-in fontconfig families.
+    assert_eq!(from_static.family_name(), None);
+    assert_eq!(font_family_name(fonts::space_grotesk_bytes(), 0), None);
+    assert_eq!(font_family_name(fonts::cabin_bytes(), 0), None);
+    assert_eq!(font_family_name(fonts::jetbrains_mono_bytes(), 0), None);
+
+    // Custom family name parses cleanly from a rebranded TTF.
+    let custom = rebrand_ttf_ascii(orbitron, "Orbitron", "CustomUI");
+    let custom_face = OwnedFace::new(std::sync::Arc::from(custom.as_slice()), 0).unwrap();
+    assert_eq!(custom_face.family_name().as_deref(), Some("CustomUI"));
+
+    assert_eq!(font_family_name(b"not a font", 0), None);
+    for bad in [
+        "",
+        "   ",
+        "12345",
+        "Bad,Name",
+        "Bad:Name",
+        "Bad;Name",
+        "Bad=Name",
+        "Bad/Name",
+        "Bad\\Name",
+        "Bad'Name",
+        "Bad\"Name",
+        "Bad\nName",
+        "Bad\0Name",
+        "Bad\tName",
+        "Bad\u{00A0}Name",
+        "Bad\u{034F}Name",
+        "Bad\u{115F}Name",
+        "Bad\u{180E}Name",
+        "Bad\u{200B}Name",
+        "Bad\u{202E}Name",
+        "Bad\u{2066}Name",
+        "Bad\u{3164}Name",
+        "Bad\u{FE00}Name",
+        "Bad\u{FE0F}Name",
+        "Bad\u{FEFF}Name",
+        "Bad\u{FFA0}Name",
+        "Bad\u{E0020}Name",
+        "sans-serif",
+        "Sans Serif",
+        "Sans_Serif",
+        "\u{017F}ans",
+        "SERIF",
+        "\u{017F}erif",
+        "Monospace",
+        "Mono space",
+        "Mono-Space",
+        "mono\u{017F}pace",
+        "\u{FB01}xed",
+        "system-ui",
+        "System UI",
+        "\u{017F}ystem-ui",
+        "DejaVu Sans",
+        "Deja Vu Sans",
+        "DejaVu-Sans-Mono",
+        "DejaVu Serif",
+        "DejaVu Sans Mono",
+        "Orbitron",
+        "Space Grotesk",
+        "Space_Grotesk",
+        "\u{017F}pace Grotesk",
+        "Cabin",
+        "C a b i n",
+        "JetBrains Mono",
+        "Jet Brains Mono",
+        "JetBrain\u{017F} Mono",
+        "Noto Sans",
+        "NotoSans",
+        "Noto_Serif",
+        "Noto Color Emoji",
+        &"A".repeat(129),
+    ] {
+        assert_eq!(sanitize_font_family_name(bad), None, "{bad:?}");
+    }
+    assert_eq!(
+        sanitize_font_family_name("  Atelier Display  ").as_deref(),
+        Some("Atelier Display")
+    );
+
+    // F2: Dual-record smuggling (ID 16 reserved + ID 1 benign, or vice versa,
+    // or WWS ID 21 reserved) must refuse the ENTIRE font rather than falling
+    // through to the benign record.
+    let benign = with_custom_name_table(orbitron, &[(1, "Harmless UI"), (16, "Harmless UI")]);
+    assert_eq!(font_family_name(&benign, 0).as_deref(), Some("Harmless UI"));
+
+    let smuggle_id16 =
+        with_custom_name_table(orbitron, &[(1, "Harmless UI"), (16, "DejaVu Sans Mono")]);
+    assert_eq!(font_family_name(&smuggle_id16, 0), None);
+
+    let smuggle_id1 = with_custom_name_table(orbitron, &[(1, "Deja Vu Sans"), (16, "Harmless UI")]);
+    assert_eq!(font_family_name(&smuggle_id1, 0), None);
+
+    let smuggle_id21 = with_custom_name_table(
+        orbitron,
+        &[(1, "Harmless UI"), (16, "Harmless UI"), (21, "Mono space")],
+    );
+    assert_eq!(font_family_name(&smuggle_id21, 0), None);
+
+    // F2: Multi-face TTCs must inspect ALL faces; a reserved family in face 1
+    // refuses the entire collection even when querying face 0.
+    let benign_mono =
+        with_custom_name_table(orbitron, &[(1, "Harmless Mono"), (16, "Harmless Mono")]);
+    let clean_ttc = build_ttc(&[&benign, &benign_mono]);
+    assert_eq!(
+        font_family_name(&clean_ttc, 0).as_deref(),
+        Some("Harmless UI")
+    );
+    assert_eq!(
+        font_family_name(&clean_ttc, 1).as_deref(),
+        Some("Harmless Mono")
+    );
+
+    let poisoned_face = with_custom_name_table(orbitron, &[(1, "NotoSans"), (16, "NotoSans")]);
+    let poisoned_ttc = build_ttc(&[&benign, &poisoned_face]);
+    assert_eq!(font_family_name(&poisoned_ttc, 0), None);
+    assert_eq!(font_family_name(&poisoned_ttc, 1), None);
+}

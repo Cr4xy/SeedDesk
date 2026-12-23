@@ -77,6 +77,9 @@ pub(in crate::compositor) struct Script {
     /// Whether frames are composed without the pointer, for a film to draw
     /// a larger one of its own along the path the sidecar records.
     pub(super) pointer_hidden: bool,
+    /// Whether a render daemon draws the theme's whole background behind
+    /// every frame (`theme_artwork.rs`); otherwise none starts.
+    pub(super) theme_artwork: bool,
     /// The machine's wireless network and Bluetooth adapter, which the bar
     /// reads; none is no service, as a machine without them has.
     pub(super) radios: Radios,
@@ -644,7 +647,10 @@ fn legacy_theme_permission(
             .map_err(|_| format!("unknown theme permission `{right}`"))?;
     let supported = crate::compositor::application_repository_listing::built_in_effects(name)
         .is_some_and(|effects| {
-            let ops = &effects.desktop.operations;
+            let ops = effects
+                .desktop
+                .as_deref()
+                .map_or(&[][..], |desktop| desktop.operations.as_slice());
             let bundle = effects
                 .bundle
                 .map(|mode| mode.permissions())
@@ -693,6 +699,7 @@ pub(in crate::compositor) fn parse(text: &str) -> Result<Script, ScriptError> {
         lead_in: Duration::from_secs(1),
         clock: None,
         pointer_hidden: false,
+        theme_artwork: false,
         radios: Radios::default(),
         bar: None,
         internet: false,
@@ -803,6 +810,13 @@ pub(in crate::compositor) fn parse(text: &str) -> Result<Script, ScriptError> {
                             )))
                         }
                     };
+            }
+            "theme-artwork" => {
+                setup("theme-artwork")?;
+                match one(rest, "theme-artwork full").map_err(fail)?.as_str() {
+                    "full" => script.theme_artwork = true,
+                    other => return Err(fail(format!("theme artwork is `full`, not `{other}`"))),
+                }
             }
             "saved-build" => {
                 setup("saved-build")?;

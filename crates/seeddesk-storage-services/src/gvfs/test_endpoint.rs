@@ -31,6 +31,7 @@ fn admitted(
                 handle: Some(fixture::handle(1)),
                 bound: bound("gvfs.fixture", 120),
                 answer,
+                parts: None,
             },
             connection,
         )
@@ -387,6 +388,7 @@ fn cancel_admission_precedes_worker_forget_and_late_cancel_cannot_poison_work() 
                 handle: Some(handle.clone()),
                 bound: Arc::clone(&limit),
                 answer,
+                parts: None,
             },
             &mut connection,
         )
@@ -401,4 +403,179 @@ fn cancel_admission_precedes_worker_forget_and_late_cancel_cannot_poison_work() 
         active.try_lock().is_ok(),
         "reporting admission failure must be unlocked"
     );
+}
+
+/// One entry as its backend describes it.
+fn described(attributes: Vec<(&str, u32, Value)>) -> Value {
+    Value::Array {
+        element: "(suv)".into(),
+        items: attributes
+            .into_iter()
+            .map(|(key, status, value)| {
+                Value::Struct(vec![
+                    Value::Str(key.into()),
+                    Value::Uint32(status),
+                    Value::Variant(Box::new(value)),
+                ])
+            })
+            .collect(),
+    }
+}
+fn named(name: &str) -> Value {
+    described(vec![(
+        "standard::name",
+        0,
+        tracker_protocol::byte_string(name),
+    )])
+}
+fn batch(callback: &str, serial: u32, items: Vec<Value>) -> Message {
+    let mut info =
+        Message::call("us", callback, "org.gtk.vfs.Enumerator", "GotInfo").with_body(vec![
+            Value::Array {
+                element: "a(suv)".into(),
+                items,
+            },
+        ]);
+    info.sender = Some(":1.5".into());
+    info.serial = serial;
+    info
+}
+
+#[test]
+fn a_date_is_read_by_its_type_and_never_costs_the_entry_its_place() {
+    for (date, expected) in [
+        // GIO leaves every attribute it merely read at the status "unset".
+        (Some((0, Value::Uint64(1_700_000_000))), Some(1_700_000_000)),
+        (Some((1, Value::Uint64(1_700_000_000))), Some(1_700_000_000)),
+        (Some((2, Value::Uint64(1_700_000_000))), None),
+        (Some((0, Value::Uint64(0))), None),
+        (Some((0, Value::Uint64(u64::MAX))), None),
+        (Some((0, Value::Str("yesterday".into()))), None),
+        (None, None),
+    ] {
+        let mut attributes = vec![
+            ("standard::name", 0, tracker_protocol::byte_string("a.jpg")),
+            ("standard::size", 0, Value::Uint64(7)),
+        ];
+        let case = format!("{date:?}");
+        attributes.extend(date.map(|(status, value)| ("time::modified", status, value)));
+        let entry = native_info::entry(&described(attributes)).expect(&case);
+        assert_eq!(entry.modified, expected, "{case}");
+        assert_eq!((entry.name.as_str(), entry.size), ("a.jpg", Some(7)));
+    }
+    assert!(native_info::ATTRIBUTES
+        .split(',')
+        .any(|key| key == "time::modified"));
+    let refused = described(vec![
+        ("standard::name", 0, tracker_protocol::byte_string("a.jpg")),
+        ("standard::size", 2, Value::Uint64(7)),
+    ]);
+    assert!(native_info::entry(&refused).is_err());
+}
+
+#[test]
+fn a_listing_of_any_length_passes_the_actor_in_batches_without_one_lost() {
+    const BATCHES: usize = 300;
+    const EACH: usize = 100;
+    let (stream, _peer) = UnixStream::pair().unwrap();
+    let mut connection = Connection::from_peer(stream).unwrap();
+    let callback = "/org/seeddesk/GVfs/enum1".to_owned();
+    let (mut operations, received, serial) = admitted(
+        &mut connection,
+        ":1.5",
+        Kind::Enumeration,
+        "Enumerate",
+        vec![],
+        Some(callback.clone()),
+    );
+    // Nobody receives while the backend talks, so the channel fills up.
+    let (parts, arriving) = mpsc::sync_channel(2).unwrap();
+    operations.pending.get_mut(&serial).unwrap().call.parts = Some(parts);
+    for at in 0..BATCHES {
+        let items = (0..EACH).map(|i| named(&format!("IMG_{at}_{i}.jpg")));
+        let message = batch(&callback, 2 + at as u32, items.collect());
+        operations.observe(message, &mut connection).unwrap();
+    }
+    let mut done = Message::call("us", &callback, "org.gtk.vfs.Enumerator", "Done");
+    done.sender = Some(":1.5".into());
+    done.serial = 1000;
+    operations.observe(done, &mut connection).unwrap();
+    operations
+        .observe(reply(serial, ":1.5", vec![]), &mut connection)
+        .unwrap();
+    assert!(operations.pending.is_empty());
+    let mut names = Vec::new();
+    assert!(receive_parts(&arriving, Duration::ZERO, |entries| {
+        names.extend(entries.into_iter().flatten().map(|entry| entry.name));
+    }));
+    assert_eq!(names.len(), 2 * EACH, "two batches fitted the channel");
+    let response = received.try_recv().unwrap().unwrap();
+    assert!(response.local_failure.is_none());
+    names.extend(response.entries.into_iter().map(|entry| entry.name));
+    assert_eq!(names.len(), BATCHES * EACH);
+    assert_eq!(names[0], "IMG_0_0.jpg");
+    assert_eq!(names.last().unwrap(), "IMG_299_99.jpg");
+}
+
+#[test]
+fn a_name_sent_twice_is_still_noticed_after_its_batch_was_handed_on() {
+    let (stream, _peer) = UnixStream::pair().unwrap();
+    let mut connection = Connection::from_peer(stream).unwrap();
+    let callback = "/org/seeddesk/GVfs/enum1".to_owned();
+    let (mut operations, _received, serial) = admitted(
+        &mut connection,
+        ":1.5",
+        Kind::Enumeration,
+        "Enumerate",
+        vec![],
+        Some(callback.clone()),
+    );
+    let (parts, arriving) = mpsc::sync_channel(2).unwrap();
+    operations.pending.get_mut(&serial).unwrap().call.parts = Some(parts);
+    for at in 2..4 {
+        operations
+            .observe(batch(&callback, at, vec![named("same")]), &mut connection)
+            .unwrap();
+    }
+    assert_eq!(arriving.try_recv().unwrap().len(), 1);
+    let pending = &operations.pending[&serial];
+    assert!(pending.local_failure.is_some());
+    assert!(pending.entries.is_empty());
+}
+
+#[test]
+fn held_entries_are_handed_on_when_nothing_more_comes_and_pieces_fit_a_frame() {
+    let entry = |name: String| Entry {
+        display_name: name.clone(),
+        name,
+        kind: ObjectKind::File,
+        size: None,
+        modified: None,
+    };
+    let (parts, arriving) = mpsc::sync_channel(4).unwrap();
+    parts.send(vec![entry("one".into())]).unwrap();
+    parts.send(vec![entry("two".into())]).unwrap();
+    drop(parts);
+    let mut seen = Vec::new();
+    assert!(receive_parts(&arriving, Duration::ZERO, |entries| {
+        seen.push(entries.map(|entries| entries.len()));
+    }));
+    assert_eq!(seen, [Some(1), None, Some(1), None]);
+
+    let mut pieces = Vec::new();
+    let mut part = |entries: Vec<Entry>| pieces.push(entries);
+    let mut gathered = native_info::Parts::default();
+    // Every control character takes six bytes written out.
+    let long = |at: usize| entry(format!("{at}{}", "\u{1}".repeat(4000)));
+    gathered.add((0..40).map(long).collect(), &mut part);
+    gathered.add(
+        (0..300).map(|at| entry(at.to_string())).collect(),
+        &mut part,
+    );
+    gathered.flush(&mut part);
+    assert_eq!(pieces.iter().map(Vec::len).sum::<usize>(), 340);
+    for piece in &pieces {
+        assert!(!piece.is_empty() && piece.len() <= PAGE_SIZE);
+        assert!(serde_json::to_vec(piece).unwrap().len() <= native_info::PART_BYTES + 2);
+    }
 }

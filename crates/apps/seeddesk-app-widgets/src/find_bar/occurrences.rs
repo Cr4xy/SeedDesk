@@ -90,8 +90,10 @@ impl Kept {
 /// Worker matcher with cancellation between bounded folding and scanning
 /// chunks. Answers the occurrences `keep` asks for, and whether there were
 /// more than it kept. Only those are ever held, however many the text has.
+/// Only `scope` is looked through, while whole words are told by all of `whole`.
 pub(super) fn cancellable(
-    haystack: &str,
+    whole: &str,
+    scope: Range<usize>,
     needle: &str,
     options: Options,
     keep: Keep,
@@ -100,12 +102,15 @@ pub(super) fn cancellable(
     if cancel() {
         return None;
     }
+    let from = scope.start;
+    let haystack = whole.get(scope).unwrap_or("");
     if needle.is_empty() || haystack.is_empty() {
         return Some((Vec::new(), false));
     }
     let mut kept = Kept::new(keep);
     let mut accept = |range: Range<usize>| {
-        if options.whole_word && !stands_alone(haystack, &range) {
+        let range = from + range.start..from + range.end;
+        if options.whole_word && !stands_alone(whole, &range) {
             return true;
         }
         kept.push(range)
@@ -328,6 +333,26 @@ mod tests {
     };
 
     #[test]
+    fn a_scope_is_searched_by_itself_and_its_words_by_what_stands_around_it() {
+        let within = |text: &str, scope: std::ops::Range<usize>, needle: &str, options| {
+            cancellable(text, scope, needle, options, Keep::All, &|| false)
+                .unwrap()
+                .0
+                .into_iter()
+                .map(|range| (range.start, range.end))
+                .collect::<Vec<_>>()
+        };
+        let text = "é cat concat cat";
+        assert_eq!(within(text, 3..13, "cat", CASE), [(3, 6), (10, 13)]);
+        assert_eq!(within(text, 4..13, "cat", CASE), [(10, 13)]);
+        assert_eq!(within(text, 10..17, "cat", WORD), [(14, 17)]);
+        assert_eq!(within("CAFÉ café", 6..11, "cafe", ANY), [(6, 11)]);
+        // Places are counted from where the scope starts, not from where the text does.
+        assert_eq!(within("aaaaa", 1..5, "aa", CASE), [(1, 3), (3, 5)]);
+        assert!(within(text, 1..5, "c", CASE).is_empty(), "inside a letter");
+    }
+
+    #[test]
     fn a_phrase_is_found_everywhere_it_stands_and_never_twice_over() {
         assert_eq!(
             ranges("one two one two one", "one", ANY),
@@ -452,18 +477,32 @@ mod tests {
                 for most in 0..all.len() + 2 {
                     let capped = all.len() > most;
                     assert_eq!(
-                        cancellable(text, needle, options, Keep::First(most), &|| false),
+                        cancellable(
+                            text,
+                            0..text.len(),
+                            needle,
+                            options,
+                            Keep::First(most),
+                            &|| false
+                        ),
                         Some((all[..most.min(all.len())].to_vec(), capped)),
                         "first {most} of {needle:?} with {options:?}"
                     );
                     assert_eq!(
-                        cancellable(text, needle, options, Keep::Last(most), &|| false),
+                        cancellable(
+                            text,
+                            0..text.len(),
+                            needle,
+                            options,
+                            Keep::Last(most),
+                            &|| false
+                        ),
                         Some((all[all.len() - most.min(all.len())..].to_vec(), capped)),
                         "last {most} of {needle:?} with {options:?}"
                     );
                 }
                 assert_eq!(
-                    cancellable(text, needle, options, Keep::All, &|| false),
+                    cancellable(text, 0..text.len(), needle, options, Keep::All, &|| false),
                     Some((all, false))
                 );
             }
@@ -477,7 +516,7 @@ mod tests {
         let text = "a".repeat(1024 * 1024);
         let chunks = |keep| {
             let asked = std::cell::Cell::new(0);
-            let (found, more) = cancellable(&text, "a", CASE, keep, &|| {
+            let (found, more) = cancellable(&text, 0..text.len(), "a", CASE, keep, &|| {
                 asked.set(asked.get() + 1);
                 false
             })

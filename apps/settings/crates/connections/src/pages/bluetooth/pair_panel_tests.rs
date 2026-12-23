@@ -190,6 +190,38 @@ fn the_real_field_routing_masks_input_rejects_bad_pastes_and_submits_a_typed_pas
     assert!(window.app().panel.form.field.is_empty());
 }
 #[test]
+fn a_displayed_code_is_painted_but_is_no_text_to_copy() {
+    use seeddesk_app_drawing::shown_text;
+    use seeddesk_settings_ui::test_support::Frame;
+    let text = Text::new().unwrap();
+    let code = || Code::number(40_917).unwrap();
+    let painted = |kind: Kind| {
+        let mut panel = Panel::new(1, Rect::new(0, 0, 800, 680), labels());
+        panel.update(Some(prompt(10, kind)));
+        shown_text::recording(Vec::new(), (1, (800, 680)), || {
+            Frame::render(800, 680, 1, |canvas| panel.paint(canvas, &text))
+        })
+    };
+    let blank = Panel::new(1, Rect::new(0, 0, 800, 680), labels()).field_area(&text);
+    for kind in [
+        Kind::Compare(code()),
+        Kind::DisplayPin(code()),
+        Kind::DisplayPasskey {
+            code: code(),
+            entered: 3,
+        },
+    ] {
+        let (frame, shown) = painted(kind);
+        assert!(frame.holds(blank, theme::role_text_strong()));
+        let lines: Vec<_> = shown.lines().iter().map(|l| l.text.to_string()).collect();
+        assert!(lines.iter().any(|line| line == "Pairing code"), "{lines:?}");
+        assert!(
+            lines.iter().all(|line| !line.contains("40917")),
+            "{lines:?}"
+        );
+    }
+}
+#[test]
 fn holding_enter_before_a_comparison_arrives_cannot_confirm_it() {
     let mut window = window(None);
     window.key_down(Keysym::Return);

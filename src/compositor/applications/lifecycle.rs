@@ -6351,6 +6351,7 @@ impl Runtime {
             );
             return;
         }
+        let _step = performance::stall_watch::step(performance::stall_watch::Step::XServerAttach);
         let handle = self.loop_handle.clone();
         // Read before the manager attaches, because everything below holds the
         // instance itself and the name belongs to the generation rather than to
@@ -6537,6 +6538,7 @@ impl Runtime {
     }
 
     fn finish_xwayland_readiness(&mut self, display_number: u32) {
+        let _step = performance::stall_watch::step(performance::stall_watch::Step::XServerReady);
         let _pass = self.begin_x_server_pass();
         let Some(instance) = self.wayland.xwayland.iter_mut().find(|instance| {
             instance.display_number == display_number && instance.source.is_some()
@@ -6565,9 +6567,14 @@ impl Runtime {
         // Xwayland binds outputs during startup; restating leaves one consistent logical size in
         // device pixels with no extra scale stacked on top.
         self.restate_display_scales();
-        // Synchronize XRandR primary outputs before releasing the held X11 launch, which reads
-        // display selection on startup.
-        self.synchronize_x_randr_primary_outputs();
+        // The held X11 launch reads the XRandR primary output on startup, so its own server has
+        // to state it first. The other servers were told when they started and at every display
+        // change since; waiting here for all of them had every program start stall the desktop
+        // behind the slowest one.
+        let primary = self.primary_output();
+        if let Some(instance) = current_x_server(&mut self.wayland.xwayland, display_number) {
+            publish_x_randr_primary_output(instance, primary.as_ref());
+        }
         // Must run last: WM identity, scales, XSETTINGS, Xresources, clipboard, and XRandR are all
         // published so the released X client cannot race ahead of them.
         if let Some(pending) = self.take_pending_launch(display_number) {

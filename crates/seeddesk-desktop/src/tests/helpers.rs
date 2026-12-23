@@ -681,27 +681,6 @@ impl AppearanceGuard {
         guard
     }
 
-    #[track_caller]
-    pub(super) fn adopting(
-        theme: seeddesk_ui::appearance::theme::Theme,
-        adjust: impl FnOnce(&mut seeddesk_ui::appearance::Snapshot),
-    ) -> Self {
-        let guard = Self::capture();
-        let mut snapshot = guard.previous.clone();
-        snapshot.preferences.theme = seeddesk_ui::appearance::theme::ThemeName::new(&theme.name)
-            .expect("a name a preference holds");
-        adjust(&mut snapshot);
-        snapshot.theme = Some(std::sync::Arc::new(
-            seeddesk_ui::appearance::theme::Published {
-                accent: snapshot.preferences.accent,
-                theme: theme.resolved(snapshot.preferences.accent),
-            },
-        ));
-        seeddesk_ui::appearance::adopt(snapshot);
-        forget_processor_art();
-        guard
-    }
-
     /// Adopts a copy of a shipped theme installed as an external Asset
     /// Repository theme (`repository:demo:<theme>`) so tests can exercise the
     /// untrusted-theme protection boundary alongside the built-in one.
@@ -710,17 +689,29 @@ impl AppearanceGuard {
         theme: &str,
         adjust: impl FnOnce(&mut seeddesk_ui::appearance::Snapshot),
     ) -> Self {
+        let theme = seeddesk_ui::appearance::theme::named(theme).expect("a shipped theme");
+        Self::installed(theme, adjust)
+    }
+
+    /// Adopts `theme` as `repository:demo:<its name>` the way the running desktop does: its
+    /// bundle in the catalogue, everything else read back from what was published.
+    #[track_caller]
+    pub(super) fn installed(
+        theme: seeddesk_ui::appearance::theme::Theme,
+        adjust: impl FnOnce(&mut seeddesk_ui::appearance::Snapshot),
+    ) -> Self {
         use seeddesk_ui::appearance::theme::repository::{
             self, AvailableThemes, RepositoryTheme, RepositoryThemes, RequestedAccess,
         };
+        use seeddesk_ui::appearance::theme::Published;
         let mut guard = Self::capture();
         guard.previous_available = Some(repository::available());
-        let base = seeddesk_ui::appearance::theme::named(theme).expect("a shipped theme");
+        let reference = format!("repository:demo:{}", theme.name);
         let entries = RepositoryThemes {
             schema: repository::CATALOGUE_SCHEMA,
             themes: vec![RepositoryTheme {
                 repository: "demo".into(),
-                id: theme.into(),
+                id: theme.name.clone(),
                 commit: "a".repeat(40),
                 request: Some(RequestedAccess {
                     source_sha256: "b".repeat(64),
@@ -732,16 +723,20 @@ impl AppearanceGuard {
                     deform_windows: true,
                     link_controls: true,
                 }),
-                theme: base,
+                theme,
             }],
         };
         repository::adopt_available(std::sync::Arc::new(AvailableThemes::of(&entries, None)));
-        let reference = format!("repository:demo:{theme}");
         let mut snapshot = guard.previous.clone();
         snapshot.preferences.theme = seeddesk_ui::appearance::theme::ThemeName::new(&reference)
             .expect("a repository theme reference");
-        snapshot.theme = None;
         adjust(&mut snapshot);
+        let written = Published::of(&snapshot.preferences)
+            .to_bytes()
+            .expect("the theme is published");
+        let read = Published::read(&written).expect("the published theme is read");
+        assert!(read.describes(&snapshot.preferences));
+        snapshot.theme = Some(std::sync::Arc::new(read));
         seeddesk_ui::appearance::adopt(snapshot);
         forget_processor_art();
         guard

@@ -1,6 +1,7 @@
 //! Self-contained PNG codec (straight RGBA): keeps app deps limited to their GUI toolkit and shares
 //! `crate::deflate` for exact test bytes.
-//! Decodes all colour types/depths/Adam7; encodes only 8-bit RGBA so any image survives losslessly.
+//! Decodes all colour types/depths/Adam7; encodes 8-bit RGBA, or RGB when every pixel is opaque, so
+//! any image survives losslessly.
 
 use crate::deflate::{
     adler32, fixed_literal_lengths, zlib, Crc32, DISTANCE_BASE, DISTANCE_EXTRA_BITS, LENGTH_BASE,
@@ -564,7 +565,8 @@ impl From<crate::picture::memory::Shortfall> for Unwritable {
     }
 }
 
-/// Encodes `width * height` straight-alpha RGBA8 pixels into an 8-bit truecolour-alpha PNG.
+/// Encodes `width * height` straight-alpha RGBA8 pixels into an 8-bit truecolour PNG, with an alpha
+/// channel only when some pixel is not opaque.
 /// Errors if `rgba.len()` mismatches, dimensions overflow `usize`, or memory is insufficient.
 pub fn encode(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
     write(width, height, rgba).map_err(|unwritable| unwritable.to_string())
@@ -573,18 +575,49 @@ pub fn encode(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
 /// Like [`encode`], returning [`Unwritable::NeedsMemory`] on OOM; checks memory before allocating
 /// filtered rows (+3 scratch rows), each stream capacity doubling, and final chunk framing.
 pub fn write(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, Unwritable> {
-    let pixels = usize::try_from(u64::from(width) * u64::from(height))
+    let (pixels, rest) = rgba.as_chunks::<4>();
+    if !rest.is_empty() {
+        return Err(format!("{} bytes are not whole pixels", rgba.len()).into());
+    }
+    write_pixels(width, height, pixels, |pixel| pixel)
+}
+
+/// Like [`write`], for pixels held as `0xAARRGGBB` words with straight alpha, which are read in
+/// place rather than copied into bytes first.
+pub fn write_argb(width: u32, height: u32, argb: &[u32]) -> Result<Vec<u8>, Unwritable> {
+    write_pixels(width, height, argb, |pixel| {
+        let [alpha, red, green, blue] = pixel.to_be_bytes();
+        [red, green, blue, alpha]
+    })
+}
+
+/// Writes pixels of any layout that `rgba` turns into red, green, blue and straight alpha.
+fn write_pixels<P: Copy>(
+    width: u32,
+    height: u32,
+    pixels: &[P],
+    rgba: impl Fn(P) -> [u8; 4],
+) -> Result<Vec<u8>, Unwritable> {
+    let count = usize::try_from(u64::from(width) * u64::from(height))
         .map_err(|_| "that picture is too large to write".to_owned())?;
-    if width == 0 || height == 0 || pixels.checked_mul(CHANNELS) != Some(rgba.len()) {
+    if count == 0 || count != pixels.len() {
         return Err(format!(
-            "a {width}x{height} picture needs {} bytes, not {}",
-            pixels.saturating_mul(CHANNELS),
-            rgba.len()
+            "a {width}x{height} picture needs {count} pixels, not {}",
+            pixels.len()
         )
         .into());
     }
     let size = Some((width, height));
-    let filtered = filter_rows(width as usize, height as usize, rgba, size)?;
+    let opaque = pixels.iter().all(|pixel| rgba(*pixel)[3] == 0xff);
+    let (filtered, colour_type) = if opaque {
+        let rgb = |pixel| {
+            let [red, green, blue, _] = rgba(pixel);
+            [red, green, blue]
+        };
+        (filter_rows(width as usize, pixels, rgb, size)?, 2)
+    } else {
+        (filter_rows(width as usize, pixels, rgba, size)?, 6)
+    };
     let stream = try_zlib_stream(&filtered, size)?;
     // The rows are compressed: only the stream and the file are held from
     // here on.
@@ -592,9 +625,9 @@ pub fn write(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, Unwritable
     let mut header = Vec::with_capacity(13);
     header.extend_from_slice(&width.to_be_bytes());
     header.extend_from_slice(&height.to_be_bytes());
-    // Bit depth 8, colour type 6 (truecolour with alpha), the only defined
+    // Bit depth 8, truecolour with or without alpha, the only defined
     // compression and filter methods, and no interlacing.
-    header.extend_from_slice(&[8, 6, 0, 0, 0]);
+    header.extend_from_slice(&[8, colour_type, 0, 0, 0]);
     // The signature, then twelve bytes of framing round each chunk's data.
     let chunks = stream.len().div_ceil(MAX_CHUNK_LENGTH).max(1) + 2;
     let length = chunks
@@ -611,7 +644,6 @@ pub fn write(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, Unwritable
     Ok(file)
 }
 
-const CHANNELS: usize = 4;
 const MAX_CHUNK_LENGTH: usize = (1 << 31) - 1;
 
 pub(crate) fn write_chunk(file: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) -> Result<(), String> {
@@ -652,9 +684,9 @@ fn row(length: usize, size: Option<(u32, u32)>) -> Result<Vec<u8>, Unwritable> {
     Ok(bytes)
 }
 
-fn filter_length(width: usize, height: usize) -> Result<(usize, usize), String> {
+fn filter_length(width: usize, height: usize, channels: usize) -> Result<(usize, usize), String> {
     let row = width
-        .checked_mul(CHANNELS)
+        .checked_mul(channels)
         .ok_or("that picture's row cannot be represented")?;
     let length = row
         .checked_add(1)
@@ -665,60 +697,59 @@ fn filter_length(width: usize, height: usize) -> Result<(usize, usize), String> 
 }
 
 /// Prefixes each scanline with the cheapest of PNG's 5 filters (spec heuristic), turning uniform
-/// regions into zero runs for LZ77 compression.
-fn filter_rows(
+/// regions into zero runs for LZ77 compression. `channels` gives each pixel's `N` stored bytes.
+fn filter_rows<P: Copy, const N: usize>(
     width: usize,
-    height: usize,
-    pixels: &[u8],
+    pixels: &[P],
+    channels: impl Fn(P) -> [u8; N],
     size: Option<(u32, u32)>,
 ) -> Result<Vec<u8>, Unwritable> {
-    let (row_bytes, length) = filter_length(width, height)?;
-    // Admit `filtered` plus 3 scratch rows (previous, candidate, best) up front: on wide, shallow
-    // images, 3 rows rival the whole image.
+    let (row_bytes, length) = filter_length(width, pixels.len() / width, N)?;
+    // Admit `filtered` plus 3 scratch rows (previous, current, candidate) up front: on wide,
+    // shallow images, 3 rows rival the whole image.
     let scratch = (row_bytes as u64).saturating_mul(3);
     crate::picture::memory::admit(size, (length as u64).saturating_add(scratch))?;
     let mut filtered = Vec::new();
     crate::picture::memory::reserve(&mut filtered, length, size)?;
     let mut previous = row(row_bytes, size)?;
+    let mut current = row(row_bytes, size)?;
     let mut candidate = row(row_bytes, size)?;
-    let mut best = row(row_bytes, size)?;
-    for row in 0..height {
-        let current = &pixels[row * row_bytes..(row + 1) * row_bytes];
-        let mut best_filter = 0u8;
-        let mut best_cost = u64::MAX;
-        for filter in 0..=4u8 {
-            apply_filter(filter, current, &previous, &mut candidate);
-            let cost = candidate
-                .iter()
-                .map(|byte| u64::from((*byte as i8).unsigned_abs()))
-                .sum::<u64>();
+    for pixels in pixels.chunks_exact(width) {
+        for (bytes, pixel) in current.as_chunks_mut::<N>().0.iter_mut().zip(pixels) {
+            *bytes = channels(*pixel);
+        }
+        // The first filter leaves the row as it is; a cheaper one replaces it.
+        let start = filtered.len();
+        filtered.push(0);
+        filtered.extend_from_slice(&current);
+        let mut best_cost = filter_cost(&current);
+        for filter in 1..=4u8 {
+            apply_filter::<N>(filter, &current, &previous, &mut candidate);
+            let cost = filter_cost(&candidate);
             if cost < best_cost {
                 best_cost = cost;
-                best_filter = filter;
-                best.copy_from_slice(&candidate);
+                filtered[start] = filter;
+                filtered[start + 1..].copy_from_slice(&candidate);
             }
         }
-        filtered.push(best_filter);
-        filtered.extend_from_slice(&best);
-        previous.copy_from_slice(current);
+        std::mem::swap(&mut previous, &mut current);
     }
     Ok(filtered)
 }
 
-fn apply_filter(filter: u8, current: &[u8], previous: &[u8], out: &mut [u8]) {
+fn filter_cost(row: &[u8]) -> u64 {
+    row.iter()
+        .map(|byte| u64::from((*byte as i8).unsigned_abs()))
+        .sum()
+}
+
+/// Filters one row of `N`-byte pixels.
+fn apply_filter<const N: usize>(filter: u8, current: &[u8], previous: &[u8], out: &mut [u8]) {
     for index in 0..current.len() {
         let raw = current[index];
-        let left = if index >= CHANNELS {
-            current[index - CHANNELS]
-        } else {
-            0
-        };
+        let left = if index >= N { current[index - N] } else { 0 };
         let above = previous[index];
-        let above_left = if index >= CHANNELS {
-            previous[index - CHANNELS]
-        } else {
-            0
-        };
+        let above_left = if index >= N { previous[index - N] } else { 0 };
         out[index] = match filter {
             1 => raw.wrapping_sub(left),
             2 => raw.wrapping_sub(above),
@@ -740,7 +771,6 @@ pub(crate) fn try_zlib_stream(
     writer.push(0x78)?;
     writer.push(0x01)?;
     let mut writer = deflate_into(writer, data)?;
-    writer.flush()?;
     for byte in adler32(data).to_be_bytes() {
         writer.push(byte)?;
     }
@@ -784,51 +814,94 @@ impl MatchHistory {
 
 #[cfg(test)]
 fn deflate(data: &[u8]) -> Vec<u8> {
-    let mut writer = BitWriter::new(data.len().min(64 * 1024), None)
+    BitWriter::new(data.len().min(64 * 1024), None)
         .and_then(|writer| deflate_into(writer, data))
-        .expect("the fixture fits");
-    writer.flush().expect("the fixture fits");
-    writer.bytes
+        .expect("the fixture fits")
+        .bytes
 }
+/// The most bytes one stored block can hold.
+const MAX_STORED: usize = 0xffff;
+
+/// Compresses `data` with the fixed Huffman tables, a stretch at a time. A stretch they would make
+/// larger, as they do noise and photographs, is stored as it is instead, so the stream never grows
+/// past its data by more than the few bytes each stored block is framed in.
 fn deflate_into(mut writer: BitWriter, data: &[u8]) -> Result<BitWriter, Unwritable> {
     let literals = canonical_codes(&fixed_literal_lengths());
     let distances = canonical_codes(&[5u8; 30]);
-    // One final block, using the fixed Huffman tables.
-    writer.write_bits(1, 1)?;
-    writer.write_bits(1, 2)?;
-
     let mut history = MatchHistory::new(data.len())?;
     let mut position = 0;
-    while position < data.len() {
-        let (length, distance) = if position + MIN_MATCH <= data.len() {
-            longest_match(data, position, &history.head, &history.chain)
-        } else {
-            (0, 0)
-        };
-        if length >= MIN_MATCH {
-            let (symbol, extra_bits, extra) = length_symbol(length);
-            writer.write_code(literals[symbol])?;
-            writer.write_bits(extra, extra_bits)?;
-            let (symbol, extra_bits, extra) = distance_symbol(distance);
-            writer.write_code(distances[symbol])?;
-            writer.write_bits(extra, extra_bits)?;
-            for offset in 0..length {
-                insert_hash(
-                    data,
-                    position + offset,
-                    &mut history.head,
-                    &mut history.chain,
-                );
+    // Neighbouring compressed stretches share one block. Which block is the last is known only at
+    // the end, when its header's first bit is set.
+    let mut open = false;
+    let mut last_header = writer.position();
+    loop {
+        let start = position;
+        let before = writer.mark();
+        if !open {
+            last_header = writer.position();
+            writer.write_bits(0, 1)?;
+            writer.write_bits(1, 2)?;
+        }
+        // A stretch ends early enough that its last match cannot carry it past a stored block.
+        while position < data.len() && position - start <= MAX_STORED - MAX_MATCH {
+            let (length, distance) = if position + MIN_MATCH <= data.len() {
+                longest_match(data, position, &history.head, &history.chain)
+            } else {
+                (0, 0)
+            };
+            if length >= MIN_MATCH {
+                let (symbol, extra_bits, extra) = length_symbol(length);
+                writer.write_code(literals[symbol])?;
+                writer.write_bits(extra, extra_bits)?;
+                let (symbol, extra_bits, extra) = distance_symbol(distance);
+                writer.write_code(distances[symbol])?;
+                writer.write_bits(extra, extra_bits)?;
+                for offset in 0..length {
+                    insert_hash(
+                        data,
+                        position + offset,
+                        &mut history.head,
+                        &mut history.chain,
+                    );
+                }
+                position += length;
+            } else {
+                writer.write_code(literals[usize::from(data[position])])?;
+                insert_hash(data, position, &mut history.head, &mut history.chain);
+                position += 1;
             }
-            position += length;
+        }
+        // Each way's end, counting the code that ends a compressed block.
+        let end_of_block = literals[256];
+        let compressed = writer.position() + u64::from(end_of_block.bits);
+        let header = before.position()
+            + if open {
+                u64::from(end_of_block.bits)
+            } else {
+                0
+            };
+        let stretch = &data[start..position];
+        let stored = (header + 3).next_multiple_of(8) + 32 + stretch.len() as u64 * 8;
+        if stored < compressed {
+            writer.return_to(&before);
+            if open {
+                writer.write_code(end_of_block)?;
+            }
+            last_header = writer.position();
+            writer.write_stored(stretch)?;
+            open = false;
         } else {
-            writer.write_code(literals[usize::from(data[position])])?;
-            insert_hash(data, position, &mut history.head, &mut history.chain);
-            position += 1;
+            open = true;
+        }
+        if position == data.len() {
+            break;
         }
     }
-    // End of block.
-    writer.write_code(literals[256])?;
+    if open {
+        writer.write_code(literals[256])?;
+    }
+    writer.flush()?;
+    writer.bytes[(last_header / 8) as usize] |= 1 << (last_header % 8);
     Ok(writer)
 }
 
@@ -970,6 +1043,20 @@ struct BitWriter {
     size: Option<(u32, u32)>,
 }
 
+/// Where a [`BitWriter`] stood, to return to.
+struct Mark {
+    bytes: usize,
+    buffer: u64,
+    count: u32,
+}
+
+impl Mark {
+    /// How many bits were written by then.
+    const fn position(&self) -> u64 {
+        self.bytes as u64 * 8 + self.count as u64
+    }
+}
+
 impl BitWriter {
     fn new(capacity: usize, size: Option<(u32, u32)>) -> Result<Self, Unwritable> {
         let mut bytes = Vec::new();
@@ -999,6 +1086,36 @@ impl BitWriter {
             self.push((self.buffer & 0xff) as u8)?;
             self.buffer >>= 8;
             self.count -= 8;
+        }
+        Ok(())
+    }
+    const fn mark(&self) -> Mark {
+        Mark {
+            bytes: self.bytes.len(),
+            buffer: self.buffer,
+            count: self.count,
+        }
+    }
+    const fn position(&self) -> u64 {
+        self.mark().position()
+    }
+    fn return_to(&mut self, mark: &Mark) {
+        self.bytes.truncate(mark.bytes);
+        self.buffer = mark.buffer;
+        self.count = mark.count;
+    }
+    /// One stored block: its header, then whole bytes of the length, its complement and the data.
+    fn write_stored(&mut self, data: &[u8]) -> Result<(), Unwritable> {
+        let length = u16::try_from(data.len()).map_err(|_| "a stored block is too long")?;
+        self.write_bits(0, 3)?;
+        self.flush()?;
+        for byte in length
+            .to_le_bytes()
+            .into_iter()
+            .chain((!length).to_le_bytes())
+            .chain(data.iter().copied())
+        {
+            self.push(byte)?;
         }
         Ok(())
     }
@@ -1058,7 +1175,7 @@ mod tests {
             assert_eq!(largest_attempt(), 40_100, "nothing past the rows was tried");
         });
         // 128x255 filtered rows (130,815 B) fit in 131,000 B, as does 64->128 KiB stream capacity,
-        // but the next 128 KiB doubling fails.
+        // but the next 128 KiB doubling, for trying to compress the noise's second stretch, fails.
         let pixels = noise(128, 255);
         with_free(Some(131_000), || {
             assert_eq!(
@@ -1073,7 +1190,9 @@ mod tests {
         });
         let written = with_free(Some(1 << 20), || {
             let written = write(128, 255, &pixels).expect("it is written");
-            assert_eq!(largest_attempt(), written.len() as u64);
+            // The stream's last doubling is more than the file, since noise is stored as it is.
+            assert_eq!(largest_attempt(), 128 << 10);
+            assert!(written.len() < 128 << 10, "{}", written.len());
             written
         });
         let read = decode(&written, LIMITS).expect("it reads back");
@@ -1155,15 +1274,49 @@ mod tests {
         let repeated: Vec<u8> = (0..WINDOW_SIZE * 4 + 513)
             .map(|i| b"SeedDesk fixed match history"[i % 27])
             .collect();
-        for (data, expected) in [
-            (noise, (103_939, 1_298_517_096)),
-            (repeated, (1_049, 3_679_908_293)),
+        // Every stretch of the noise is stored, each with three bits, padding and two lengths.
+        let compressed = deflate(&noise);
+        assert_eq!(compressed.len(), noise.len() + 2 * 5);
+        assert_eq!(zlib(&zlib_stream(&noise), noise.len()).unwrap(), noise);
+        let compressed = deflate(&repeated);
+        let mut crc = Crc32::new();
+        crc.update(&compressed);
+        assert_eq!((compressed.len(), crc.finish()), (1_049, 3_679_908_293));
+        assert_eq!(
+            zlib(&zlib_stream(&repeated), repeated.len()).unwrap(),
+            repeated
+        );
+    }
+
+    #[test]
+    fn noise_beside_flat_colour_is_stored_and_the_flat_colour_still_compresses() {
+        // Every order of the two kinds, so each kind of block follows and ends with each other.
+        let noise = noise(200, 200);
+        let flat = vec![7_u8; 200_000];
+        for parts in [
+            vec![&noise, &flat],
+            vec![&flat, &noise],
+            vec![&flat, &noise, &flat],
+            vec![&noise, &flat, &noise],
         ] {
-            let compressed = deflate(&data);
-            let mut crc = Crc32::new();
-            crc.update(&compressed);
-            assert_eq!((compressed.len(), crc.finish()), expected);
-            assert_eq!(zlib(&zlib_stream(&data), data.len()).unwrap(), data);
+            let data: Vec<u8> = parts.iter().flat_map(|part| part.iter().copied()).collect();
+            let noisy = parts
+                .iter()
+                .filter(|part| part.len() == noise.len())
+                .count()
+                * noise.len();
+            let stream = zlib_stream(&data);
+            // A stretch holding both kinds may be stored whole, at most one for each change.
+            let most = noisy + parts.len() * MAX_STORED + 4_096;
+            assert!(stream.len() < most.min(data.len()), "{}", stream.len());
+            assert_eq!(zlib(&stream, data.len()).unwrap(), data);
+        }
+        for length in [0, 1, MAX_STORED - 1, MAX_STORED, MAX_STORED + 1] {
+            let data = &noise[..length];
+            let stream = zlib_stream(data);
+            let blocks = length / (MAX_STORED - MAX_MATCH) + 1;
+            assert!(stream.len() <= length + 2 + 4 + 5 * blocks, "{length}");
+            assert_eq!(zlib(&stream, length).unwrap(), data);
         }
     }
 
@@ -1252,8 +1405,8 @@ mod tests {
             at += len + 12;
         }
         assert_eq!(decoded, data);
-        assert!(filter_length(usize::MAX, 2).is_err());
-        assert!(filter_length(1, usize::MAX).is_err());
+        assert!(filter_length(usize::MAX, 2, 4).is_err());
+        assert!(filter_length(1, usize::MAX, 4).is_err());
         crate::picture::memory::with_free(None, || assert!(row(usize::MAX, None).is_err()));
     }
 
@@ -1361,6 +1514,97 @@ mod tests {
         // Eight bits, truecolour with alpha, no interlacing.
         assert_eq!(&header[8..], &[8, 6, 0, 0, 0]);
         assert!(chunk(&file, b"IEND").expect("and an end").is_empty());
+    }
+
+    #[test]
+    fn an_opaque_picture_is_written_without_alpha_and_smaller() {
+        // A shaded picture whose rows do not repeat, so its size follows its stored bytes.
+        let mut opaque = filled(120, 90, 0xffff_ffff);
+        for y in 0..90 {
+            for x in 0..120 {
+                let value = (x * x + y * 3) % 256;
+                let colour = (value << 16) | (((x * y) % 256) << 8) | ((y * y) % 256);
+                set(&mut opaque, x, y, 0xff00_0000 | colour);
+            }
+        }
+        let file = written(&opaque);
+        let header = chunk(&file, b"IHDR").unwrap();
+        assert_eq!(&header[8..], &[8, 2, 0, 0, 0]);
+        assert_eq!(read(&file).unwrap(), opaque, "and reads back opaque");
+
+        // One pixel short of opaque keeps the channel for the whole picture.
+        let mut nearly = opaque.clone();
+        nearly.rgba[3] = 0xfe;
+        let with_alpha = written(&nearly);
+        let header = chunk(&with_alpha, b"IHDR").unwrap();
+        assert_eq!(&header[8..], &[8, 6, 0, 0, 0]);
+        assert_eq!(read(&with_alpha).unwrap(), nearly);
+        assert!(
+            file.len() < with_alpha.len(),
+            "{} then {}",
+            file.len(),
+            with_alpha.len()
+        );
+    }
+
+    #[test]
+    fn a_picture_with_transparency_keeps_the_bytes_it_was_always_written_with() {
+        let file = written(&drawn());
+        let mut crc = Crc32::new();
+        crc.update(&file);
+        assert_eq!((file.len(), crc.finish()), (268, 759_576_602));
+    }
+
+    #[test]
+    fn noise_is_written_in_hardly_more_than_its_own_bytes() {
+        let (width, height) = (300, 200);
+        let mut pixels = Pixels {
+            width,
+            height,
+            rgba: noise(width, height),
+        };
+        for channels in [4, 3] {
+            if channels == 3 {
+                for pixel in pixels.rgba.as_chunks_mut::<4>().0 {
+                    pixel[3] = 0xff;
+                }
+            }
+            let file = written(&pixels);
+            let rows = ((width * channels + 1) * height) as usize;
+            // Five bytes a stored block, the stream's and the file's own framing.
+            let framing = 5 * (rows / (MAX_STORED - MAX_MATCH) + 1) + 6 + 8 + 25 + 12 + 12;
+            assert!(file.len() <= rows + framing, "{} for {rows}", file.len());
+            assert_eq!(read(&file).unwrap(), pixels);
+        }
+    }
+
+    #[test]
+    fn argb_words_are_written_as_the_same_file_as_their_bytes() {
+        use crate::picture::memory::{largest_attempt, with_free};
+        for pixels in [drawn(), filled(64, 48, 0xff12_3456)] {
+            let argb: Vec<u32> = (0..pixels.height)
+                .flat_map(|y| (0..pixels.width).map(move |x| (x, y)))
+                .map(|(x, y)| pixel(&pixels, x, y))
+                .collect();
+            assert_eq!(
+                write_argb(pixels.width, pixels.height, &argb).unwrap(),
+                written(&pixels)
+            );
+            assert!(write_argb(pixels.width + 1, pixels.height, &argb).is_err());
+        }
+        assert!(write_argb(0, 0, &[]).is_err());
+        // Nothing as large as a copy of the pixels is asked for: only the rows as they are stored.
+        let opaque = vec![0xff12_3456_u32; 400 * 300];
+        with_free(Some(1 << 20), || {
+            write_argb(400, 300, &opaque).expect("it is written");
+            assert_eq!(largest_attempt(), (400 * 3 + 1) * 300);
+        });
+        with_free(Some(100_000), || {
+            assert!(matches!(
+                write_argb(400, 300, &opaque),
+                Err(Unwritable::NeedsMemory(_))
+            ));
+        });
     }
 
     #[test]
@@ -1596,7 +1840,9 @@ mod tests {
                     pass.extend_from_slice(&pixels.rgba[at..at + 4]);
                 }
             }
-            raw.extend(filter_rows(width as usize, height as usize, &pass, None).unwrap());
+            raw.extend(
+                filter_rows(width as usize, pass.as_chunks::<4>().0, |pixel| pixel, None).unwrap(),
+            );
         }
         let mut file = Vec::from(SIGNATURE);
         let mut header = Vec::new();

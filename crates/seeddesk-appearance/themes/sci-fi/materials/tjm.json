@@ -1,0 +1,178 @@
+{
+  "scifi-holo-grid.wgsl": {
+    "jobs": [
+      "clippy-seeddesk-appearance",
+      "tests-root-lib-seeddesk-appearance",
+      "tests-root-nd-lib-seeddesk-appearance",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-renderer",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render",
+      "tests-root-lib-seeddesk-renderer",
+      "tests-root-nd-lib-seeddesk-renderer",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-theme-check",
+      "@app-test-builds-using-seeddesk-appearance",
+      "@app-payloads-using-seeddesk-appearance",
+      "@app-checks-exercising-seeddesk-appearance",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "scifi-phosphor-trail.wgsl": {
+    "jobs": [
+      "clippy-seeddesk-appearance",
+      "tests-root-lib-seeddesk-appearance",
+      "tests-root-nd-lib-seeddesk-appearance",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-renderer",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render",
+      "tests-root-lib-seeddesk-renderer",
+      "tests-root-nd-lib-seeddesk-renderer",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-theme-check",
+      "@app-test-builds-using-seeddesk-appearance",
+      "@app-payloads-using-seeddesk-appearance",
+      "@app-checks-exercising-seeddesk-appearance",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "scifi-starfield.wgsl": {
+    "jobs": [
+      "clippy-seeddesk-appearance",
+      "tests-root-lib-seeddesk-appearance",
+      "tests-root-nd-lib-seeddesk-appearance",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-renderer",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render",
+      "tests-root-lib-seeddesk-renderer",
+      "tests-root-nd-lib-seeddesk-renderer",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-theme-check",
+      "@app-test-builds-using-seeddesk-appearance",
+      "@app-payloads-using-seeddesk-appearance",
+      "@app-checks-exercising-seeddesk-appearance",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "scifi-scanlines.wgsl": {
+    "jobs": [
+      "clippy-seeddesk-appearance",
+      "tests-root-lib-seeddesk-appearance",
+      "tests-root-nd-lib-seeddesk-appearance",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-renderer",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render",
+      "tests-root-lib-seeddesk-renderer",
+      "tests-root-nd-lib-seeddesk-renderer",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-theme-check",
+      "@app-test-builds-using-seeddesk-appearance",
+      "@app-payloads-using-seeddesk-appearance",
+      "@app-checks-exercising-seeddesk-appearance",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "scifi-hologram.wgsl": {
+    "jobs": [
+      "clippy-seeddesk-appearance",
+      "tests-root-lib-seeddesk-appearance",
+      "tests-root-nd-lib-seeddesk-appearance",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-renderer",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render",
+      "tests-root-lib-seeddesk-renderer",
+      "tests-root-nd-lib-seeddesk-renderer",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-theme-check",
+      "@app-test-builds-using-seeddesk-appearance",
+      "@app-payloads-using-seeddesk-appearance",
+      "@app-checks-exercising-seeddesk-appearance",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "scifi-crt-close.wgsl": {
+    "jobs": [
+      "clippy-seeddesk-appearance",
+      "tests-root-lib-seeddesk-appearance",
+      "tests-root-nd-lib-seeddesk-appearance",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-renderer",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render",
+      "tests-root-lib-seeddesk-renderer",
+      "tests-root-nd-lib-seeddesk-renderer",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-theme-check",
+      "@app-test-builds-using-seeddesk-appearance",
+      "@app-payloads-using-seeddesk-appearance",
+      "@app-checks-exercising-seeddesk-appearance",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "scifi-slices.wgsl": {
+    "jobs": [
+      "clippy-seeddesk-appearance",
+      "tests-root-lib-seeddesk-appearance",
+      "tests-root-nd-lib-seeddesk-appearance",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-renderer",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render",
+      "tests-root-lib-seeddesk-renderer",
+      "tests-root-nd-lib-seeddesk-renderer",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-theme-check",
+      "@app-test-builds-using-seeddesk-appearance",
+      "@app-payloads-using-seeddesk-appearance",
+      "@app-checks-exercising-seeddesk-appearance",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  },
+  "scifi-materialise.wgsl": {
+    "jobs": [
+      "clippy-seeddesk-appearance",
+      "tests-root-lib-seeddesk-appearance",
+      "tests-root-nd-lib-seeddesk-appearance",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-renderer",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render",
+      "tests-root-lib-seeddesk-renderer",
+      "tests-root-nd-lib-seeddesk-renderer",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-theme-check",
+      "@app-test-builds-using-seeddesk-appearance",
+      "@app-payloads-using-seeddesk-appearance",
+      "@app-checks-exercising-seeddesk-appearance",
+      "build-calculator-footage",
+      "build-seedterm-footage"
+    ]
+  }
+}

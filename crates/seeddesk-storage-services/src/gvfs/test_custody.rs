@@ -825,3 +825,163 @@ fn lease_descriptors_require_connected_streams_and_ignore_readable_bytes() {
     assert_ended(&endpoint.0, true);
     assert!(runtime::lease_ended(&endpoint));
 }
+
+fn part(ticket: u64, range: std::ops::Range<usize>) -> Event {
+    Event::EnumeratedPart {
+        ticket,
+        entries: entries(range.end).split_off(range.start),
+    }
+}
+
+#[track_caller]
+fn read(page: requests::Page) -> Enumeration {
+    match page {
+        requests::Page::Read(page) => *page,
+        requests::Page::Awaited(_) => panic!("the page had to be there already"),
+    }
+}
+
+#[test]
+fn a_huge_folder_is_paged_while_its_backend_still_reads_it() {
+    const COUNT: usize = 20_000;
+    let (shared, _host) = shared();
+    let object = object(&ready_mount(&mut shared.lock().unwrap()));
+    let (caller, endpoint) = lease();
+    let mut service = shared.lock().unwrap();
+    let first = service
+        .begin_enumeration(object.clone(), Some(endpoint))
+        .unwrap();
+    let ticket = service.ticket;
+    let revision = service.revision;
+    service.event(part(ticket, 0..3));
+    assert_eq!(
+        service.revision, revision,
+        "entries arriving are no news to whoever follows the snapshot"
+    );
+    let page = first.try_recv().unwrap();
+    assert_eq!(page.entries.len(), 3, "the first entries answer at once");
+    assert_eq!(page.completeness, Completeness::Partial { failure: None });
+    let mut seen = page.entries;
+    let cursor = page.cursor.unwrap();
+
+    // The caller is as far as the backend, and waits for what comes next.
+    let requests::Page::Awaited(next) = service.next_page(&object, cursor).unwrap() else {
+        panic!("nothing more was read yet");
+    };
+    assert!(next.try_recv().is_err());
+    service.event(part(ticket, 3..COUNT - 5));
+    let mut page = next.try_recv().unwrap();
+    loop {
+        assert!(page.entries.len() <= PAGE_SIZE);
+        seen.append(&mut page.entries);
+        let cursor = page.cursor.take().expect("the folder is not complete yet");
+        if seen.len() == COUNT - 5 {
+            let requests::Page::Awaited(last) = service.next_page(&object, cursor).unwrap() else {
+                panic!("nothing more was read yet");
+            };
+            service.event(Event::Enumerated {
+                ticket,
+                enumeration: Enumeration {
+                    entries: entries(COUNT).split_off(COUNT - 5),
+                    ..enumeration(&object, 0)
+                },
+            });
+            page = last.try_recv().unwrap();
+            break;
+        }
+        page = read(service.next_page(&object, cursor).unwrap());
+    }
+    seen.append(&mut page.entries);
+    assert!(page.cursor.is_none());
+    assert_eq!(page.completeness, Completeness::Complete);
+    assert!(seen == entries(COUNT));
+    assert!(service.listings.is_empty() && service.pending.is_empty());
+    drop(service);
+    assert_ended(&caller, true);
+}
+
+#[test]
+fn a_listing_that_ends_where_its_caller_stands_says_how_it_ended() {
+    let (shared, _host) = shared();
+    let object = object(&ready_mount(&mut shared.lock().unwrap()));
+    let mut service = shared.lock().unwrap();
+    let first = service.begin_enumeration(object.clone(), None).unwrap();
+    let ticket = service.ticket;
+    service.event(part(ticket, 0..2));
+    let cursor = first.try_recv().unwrap().cursor.unwrap();
+    let failure = Failure::new(FailureKind::Io, "terminal native error");
+    let ended = Completeness::Partial {
+        failure: Some(failure),
+    };
+    service.event(Event::Enumerated {
+        ticket,
+        enumeration: Enumeration {
+            completeness: ended.clone(),
+            ..enumeration(&object, 0)
+        },
+    });
+    let page = read(service.next_page(&object, cursor).unwrap());
+    assert!(page.entries.is_empty() && page.cursor.is_none());
+    assert_eq!(page.completeness, ended);
+    assert!(service.listings.is_empty());
+}
+
+#[test]
+fn leaving_a_folder_while_it_is_read_drops_what_was_read_and_all_that_follows() {
+    let (shared, _host) = shared();
+    let object = object(&ready_mount(&mut shared.lock().unwrap()));
+    let (caller, endpoint) = lease();
+    let mut service = shared.lock().unwrap();
+    let first = service
+        .begin_enumeration(object.clone(), Some(endpoint))
+        .unwrap();
+    let ticket = service.ticket;
+    service.event(part(ticket, 0..PAGE_SIZE));
+    let cursor = first.try_recv().unwrap().cursor.unwrap();
+    let requests::Page::Awaited(next) = service.next_page(&object, cursor.clone()).unwrap() else {
+        panic!("nothing more was read yet");
+    };
+    caller.shutdown(Shutdown::Both).unwrap();
+    let observed = service.observed_leases();
+    assert_eq!(observed.len(), 1, "one scan holds one lease");
+    assert!(runtime::lease_ended(&observed[0].1));
+    service.end_lease(&observed[0].0);
+    assert!(matches!(
+        next.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Disconnected)
+    ));
+    assert!(service.listings.is_empty() && service.listing_leases.is_empty());
+    service.event(part(ticket, PAGE_SIZE..PAGE_SIZE * 2));
+    assert!(service.listings.is_empty());
+    assert_eq!(service.pending.len(), 1, "the backend still owes its end");
+    assert!(service.next_page(&object, cursor).is_err());
+    service.event(Event::Enumerated {
+        ticket,
+        enumeration: enumeration(&object, 1),
+    });
+    assert!(service.pending.is_empty() && service.listings.is_empty());
+}
+
+#[test]
+fn a_page_of_long_names_stays_within_a_packet() {
+    let (shared, _host) = shared();
+    let object = object(&ready_mount(&mut shared.lock().unwrap()));
+    let mut service = shared.lock().unwrap();
+    let mut listing = enumeration(&object, PAGE_SIZE + 1);
+    for (at, entry) in listing.entries.iter_mut().enumerate() {
+        entry.name = format!("{at}{}", "\u{1}".repeat(4000));
+        entry.display_name.clone_from(&entry.name);
+    }
+    let mut page = service.retain_listing(listing);
+    let mut seen = 0;
+    loop {
+        seen += page.entries.len();
+        assert!(!page.entries.is_empty());
+        assert!(serde_json::to_vec(&page).unwrap().len() < MAX_PACKET / 2);
+        let Some(cursor) = page.cursor.take() else {
+            break;
+        };
+        page = read(service.next_page(&object, cursor).unwrap());
+    }
+    assert_eq!(seen, PAGE_SIZE + 1);
+}

@@ -708,7 +708,7 @@ fn folder_select_during_a_fallback_refresh_answers_with_the_open_folder() {
     );
     assert!(!chooser.browser.listing_selection_pending());
 
-    // The fallback timer fires (main.rs, DIRECTORY_WATCH_RETRY) and the
+    // The calm refresh comes due (main.rs, reading::REFRESH) and the
     // person presses Select while that refresh is still being read.
     chooser.browser.reload();
     assert!(chooser.browser.listing_selection_pending());

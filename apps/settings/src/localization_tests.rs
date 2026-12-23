@@ -56,6 +56,7 @@ fn german_catalog_covers_navigation_and_preserves_canonical_search_results() {
         for key in std::iter::once(page.title)
             .chain(std::iter::once(page.summary))
             .chain(page.every_setting())
+            .chain(page.every_synonym())
             .chain(page.tabs.iter().map(|tab| tab.title))
         {
             for language in [Language::English, Language::German] {
@@ -193,7 +194,7 @@ fn a_live_german_switch_relabels_real_sidebar_and_controls_without_changing_draf
 fn german_appearance_controls_keep_their_real_hit_targets_at_large_text_sizes() {
     regional::with_preferences(&german(), || {
         let (mut model, _requests) = App::controlled();
-        model.page = crate::pages::appearance::app::Page::Appearance;
+        model.page = crate::pages::appearance::app::Page::Colors;
         model.preview_field.set("Einstellungen {font} user draft");
         let mut window = open_window(model, false);
         window.resize(1280, 1000);

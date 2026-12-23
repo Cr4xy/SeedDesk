@@ -57,6 +57,10 @@ pub fn usage_limit_has_capacity(
     let Some(usage_provider) = wait.model.backend().map(Backend::usage_provider) else {
         return false;
     };
+    if wait.window == UsageLimitWindowKind::ModelAccess {
+        // A usage reading, even a new one, says nothing about access.
+        return false;
+    }
     // Model-capacity and transient errors spend no account quota, so meter readings cannot predict
     // recovery; wait out the backoff ladder and ask again.
     if let UsageLimitWindowKind::ModelCapacity { attempts }
@@ -131,6 +135,7 @@ fn usage_limit_relevant_window(
         // credential waits from reading freshness before reaching window lookup.
         UsageLimitWindowKind::ModelCapacity { .. }
         | UsageLimitWindowKind::TransientError { .. }
+        | UsageLimitWindowKind::ModelAccess
         | UsageLimitWindowKind::Credential => None,
     }
 }
@@ -459,6 +464,101 @@ pub fn claude_usage_limit_window(message: &Value, detail: &str) -> Option<UsageL
     .into_iter()
     .any(|key| message.get(key).and_then(Value::as_u64) == Some(429))
     .then_some(UsageLimitWindowKind::Account)
+}
+
+/// Only provider errors scoped to the selected model and login establish
+/// a refusal. Missing models, unsupported parameters, policy blocks, login
+/// failures and overload alone are not evidence about account access.
+pub fn model_access_refusal(model: AgentModel, detail: &str) -> bool {
+    let normalized = detail.to_ascii_lowercase().replace(['\'', '"', '`'], "");
+    let id = model.id().to_ascii_lowercase();
+    let subjects = [format!("the {id} model"), format!("model {id}"), id];
+    let message = normalized
+        .trim()
+        .trim_start_matches("api error: ")
+        .trim_start_matches("error: ");
+    // Compare complete sentences. Model IDs can themselves contain periods.
+    let rest = message.split(" (status ").next().unwrap_or(message);
+    let rest = rest
+        .split(". ")
+        .next()
+        .unwrap_or(rest)
+        .trim_end_matches('.');
+    if model.backend() == Some(Backend::Codex)
+        && rest
+            == format!(
+                "{} is not supported when using codex with a chatgpt account",
+                subjects[0]
+            )
+    {
+        return true;
+    }
+    for subject in &subjects {
+        let Some(reason) = rest.strip_prefix(subject.as_str()) else {
+            continue;
+        };
+        if [
+            " is not supported",
+            " is not available",
+            " is unavailable",
+            " is not enabled",
+        ]
+        .iter()
+        .filter_map(|phrase| reason.strip_prefix(phrase))
+        .any(|scope| {
+            [
+                " for your account",
+                " for this account",
+                " for your plan",
+                " on your plan",
+                " for your organization",
+                " for your subscription",
+            ]
+            .contains(&scope)
+        }) {
+            return true;
+        }
+    }
+    [
+        "you do not have access to ",
+        "your account does not have access to ",
+        "this account does not have access to ",
+        "your organization does not have access to ",
+    ]
+    .iter()
+    .filter_map(|prefix| rest.strip_prefix(prefix))
+    .any(|target| {
+        let target = target.strip_prefix("the model ").unwrap_or(target);
+        subjects.iter().any(|subject| target == subject)
+    })
+}
+
+/// Called only for a terminal provider refusal, never an assistant message
+/// or warning banner. Publish the account evidence before the durable wait.
+pub fn handle_model_refusal(
+    chat: &mut crate::ConversationCore,
+    epoch: u64,
+    model: AgentModel,
+    detail: &str,
+    account: Option<(&crate::AccountsStore, &mut crate::ProviderAccount)>,
+) -> anyhow::Result<bool> {
+    let (Some((accounts, selected)), Some(backend)) = (account, model.backend()) else {
+        return Ok(false);
+    };
+    if !model_access_refusal(model, detail) || !accounts.is_configured() {
+        return Ok(false);
+    }
+    if !chat.quarantine_review {
+        let observed = crate::now_unix_ms();
+        accounts.note_model_refusal(selected, model, observed)?;
+        // The process still holds the old sign-in even if the same account
+        // is reconnected before the host observes the wait.
+        selected
+            .model_refusals
+            .insert(model.context_key().to_owned(), observed);
+    }
+    chat.fail_turn_for_usage(epoch, backend, UsageLimitWindowKind::ModelAccess, detail);
+    Ok(true)
 }
 
 pub fn codex_usage_limit_window(message: &Value, detail: &str) -> Option<UsageLimitWindowKind> {

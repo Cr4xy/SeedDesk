@@ -140,6 +140,7 @@ pub fn turn_takes_a_message(status: &ChatStatus) -> bool {
         | ChatStatus::UsageLimited
         | ChatStatus::CapacityLimited
         | ChatStatus::TransientError
+        | ChatStatus::ModelAccessLimited
         | ChatStatus::CredentialLimited
         | ChatStatus::Failed(_) => false,
     }

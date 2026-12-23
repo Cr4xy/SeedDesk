@@ -8,7 +8,7 @@ use crate::{
 
 use bounded_damage::BoundedDamage;
 
-/// Caps raw damage rects before collapsing to bounding box to bound O(N^2) merge_and_coalesce work.
+/// Caps raw damage rects before collapsing to bounding box to bound O(N^2) coalescing work.
 const MAX_RAW_DAMAGE_RECTS: usize = 64;
 
 /// Caps backdrop propagation rounds before falling back to full-viewport damage: a reverse-ordered
@@ -18,7 +18,7 @@ const MAX_BACKDROP_ROUNDS: usize = 16;
 /// The one form a frame's collected damage takes. Its list is private to this module, so nothing
 /// in [`DamageTracker::compute_damage`] can add a rectangle past [`MAX_RAW_DAMAGE_RECTS`].
 mod bounded_damage {
-    use super::{rects_overlap, visual_bounds, MAX_RAW_DAMAGE_RECTS};
+    use super::{coalesce_rects, rects_overlap, visual_bounds, MAX_RAW_DAMAGE_RECTS};
     use crate::{EvaluatedNode, RectF};
 
     #[derive(Debug, Default)]
@@ -46,6 +46,10 @@ mod bounded_damage {
             if let Some(rect) = visual_bounds(node, viewport) {
                 self.push(rect);
             }
+        }
+
+        pub(super) fn coalesce(&mut self, viewport: RectF) {
+            coalesce_rects(&mut self.rects, viewport);
         }
 
         pub(super) fn overlaps(&self, rect: RectF) -> bool {
@@ -198,27 +202,64 @@ impl DamageTracker {
             return Vec::new();
         }
 
-        // Propagate invalidation to backdrop and ping-pong readers until fixpoint; BoundedDamage
-        // and MAX_BACKDROP_ROUNDS keep this linear and only over-damage on overflow.
-        let readers: Vec<&EvaluatedNode> = current
+        // Coalesce damage and propagate invalidation to backdrop and ping-pong readers together
+        // until a joint fixpoint: merging overlapping/edge-sharing rects can expand a damage box
+        // over a reader that neither raw rect intersected, and adding that reader can coalesce
+        // further. BoundedDamage and MAX_BACKDROP_ROUNDS keep this bounded and only over-damage
+        // on overflow.
+        raw_damage.coalesce(viewport);
+
+        struct ReaderTarget<'a> {
+            node: &'a EvaluatedNode,
+            visual_rect: RectF,
+            backdrop_rect: Option<RectF>,
+            reads_backdrop: bool,
+        }
+
+        let readers: Vec<ReaderTarget<'_>> = current
             .nodes
             .iter()
-            .filter(|node| node.kind.reads_backdrop() || reads_ping_pong(&node.kind))
+            .filter_map(|node| {
+                let reads_backdrop = node.kind.reads_backdrop()
+                    || node
+                        .surface_effect
+                        .as_ref()
+                        .is_some_and(|effect| effect.reads_backdrop);
+                if !reads_backdrop && !reads_ping_pong(&node.kind) {
+                    return None;
+                }
+                let visual_rect = visual_bounds(node, viewport)?;
+                let backdrop_rect = node
+                    .surface_effect
+                    .as_ref()
+                    .filter(|effect| effect.reads_backdrop)
+                    .and_then(|effect| {
+                        node.world_transform
+                            .transform_rect_aabb(effect.pass_bounds())
+                            .intersect(viewport)
+                    });
+                Some(ReaderTarget {
+                    node,
+                    visual_rect,
+                    backdrop_rect,
+                    reads_backdrop,
+                })
+            })
             .collect();
         let mut invalidated = vec![false; readers.len()];
         let mut rounds = 0usize;
         loop {
             let mut changed = false;
-            for (index, node) in readers.iter().enumerate() {
+            for (index, reader) in readers.iter().enumerate() {
                 if invalidated[index] {
                     continue;
                 }
-                let Some(rect) = visual_bounds(node, viewport) else {
-                    continue;
-                };
-                let reads_damaged_backdrop =
-                    node.kind.reads_backdrop() && raw_damage.overlaps(rect);
-                let reads_damaged_ping_pong = match &node.kind {
+                let reads_damaged_backdrop = reader.reads_backdrop
+                    && (raw_damage.overlaps(reader.visual_rect)
+                        || reader
+                            .backdrop_rect
+                            .is_some_and(|pass_rect| raw_damage.overlaps(pass_rect)));
+                let reads_damaged_ping_pong = match &reader.node.kind {
                     NodeKind::MaterialPass { inputs, .. } => inputs.iter().any(|i| {
                         matches!(i, MaterialInput::PingPong(pid) if damaged_ping_pongs.contains(pid))
                     }),
@@ -226,11 +267,14 @@ impl DamageTracker {
                 };
                 if reads_damaged_backdrop || reads_damaged_ping_pong {
                     invalidated[index] = true;
-                    raw_damage.push(rect);
+                    raw_damage.push(reader.visual_rect);
+                    if let Some(pass_rect) = reader.backdrop_rect {
+                        raw_damage.push(pass_rect);
+                    }
                     if let NodeKind::MaterialPass {
                         ping_pong_id: Some(pid),
                         ..
-                    } = node.kind
+                    } = reader.node.kind
                     {
                         damaged_ping_pongs.insert(pid);
                     }
@@ -244,15 +288,21 @@ impl DamageTracker {
             if rounds == MAX_BACKDROP_ROUNDS {
                 return vec![viewport];
             }
+            raw_damage.coalesce(viewport);
         }
 
-        merge_and_coalesce(raw_damage, viewport, self.max_damage_rects)
+        let rects = raw_damage.into_rects();
+        if rects.len() > self.max_damage_rects {
+            return vec![viewport];
+        }
+        rects
     }
 }
 
 /// Computes the visual footprint of an [`EvaluatedNode`] in world coordinates,
-/// including `SdfBox` shadows, `BackdropBlur` sample radius, and `VectorPath`
-/// stroke expansion, clamped to `node.clip` and `viewport`.
+/// including `SdfBox` shadows, `BackdropBlur` sample radius, `VectorPath`
+/// stroke expansion, and any attached `SurfaceEffectPass` bounds, clamped to
+/// `node.clip` and `viewport`.
 pub fn visual_bounds(node: &EvaluatedNode, viewport: RectF) -> Option<RectF> {
     if matches!(node.kind, NodeKind::ControlAnchorNode { .. }) {
         return None;
@@ -290,6 +340,12 @@ pub fn visual_bounds(node: &EvaluatedNode, viewport: RectF) -> Option<RectF> {
             rect = rect.union(world_stroked);
         }
         _ => {}
+    }
+    if let Some(effect) = node.surface_effect.as_deref() {
+        let world_pass = node
+            .world_transform
+            .transform_rect_aabb(effect.pass_bounds());
+        rect = rect.union(world_pass);
     }
 
     if let Some(clip) = node.clip {
@@ -343,17 +399,21 @@ fn span<'s>(scene: &'s EvaluatedScene, group: &EvaluatedGroup) -> &'s [Evaluated
 /// a mesh, the same material shader, which decides whether it is a bent
 /// window).
 fn same_leaves(a: &[EvaluatedNode], b: &[EvaluatedNode]) -> bool {
-    fn class(kind: &NodeKind) -> (std::mem::Discriminant<NodeKind>, Option<ShaderId>) {
-        let shader = match kind {
+    fn class(node: &EvaluatedNode) -> (std::mem::Discriminant<NodeKind>, Option<ShaderId>, bool) {
+        let shader = match &node.kind {
             NodeKind::Mesh3D { material, .. } => material.shader_id,
             _ => None,
         };
-        (std::mem::discriminant(kind), shader)
+        (
+            std::mem::discriminant(&node.kind),
+            shader,
+            node.surface_effect.is_some(),
+        )
     }
     a.len() == b.len()
         && a.iter()
             .zip(b)
-            .all(|(a, b)| a.id == b.id && class(&a.kind) == class(&b.kind))
+            .all(|(a, b)| a.id == b.id && class(a) == class(b))
 }
 
 fn reads_ping_pong(kind: &NodeKind) -> bool {
@@ -377,17 +437,19 @@ fn rects_overlap_or_share_edge(a: RectF, b: RectF) -> bool {
     (x_overlap && y_touch) || (y_overlap && x_touch)
 }
 
-fn merge_and_coalesce(raw: BoundedDamage, viewport: RectF, max_damage_rects: usize) -> Vec<RectF> {
-    let mut rects: Vec<RectF> = raw
-        .into_rects()
-        .into_iter()
-        .filter_map(|r| r.intersect(viewport))
-        .collect();
+fn coalesce_rects(rects: &mut Vec<RectF>, viewport: RectF) {
+    rects.retain_mut(|r| match r.intersect(viewport) {
+        Some(clipped) => {
+            *r = clipped;
+            true
+        }
+        None => false,
+    });
     if rects.is_empty() {
-        return Vec::new();
+        return;
     }
 
-    sort_rects(&mut rects);
+    sort_rects(rects);
 
     loop {
         let mut merged = false;
@@ -410,11 +472,7 @@ fn merge_and_coalesce(raw: BoundedDamage, viewport: RectF, max_damage_rects: usi
         }
     }
 
-    sort_rects(&mut rects);
-    if rects.len() > max_damage_rects {
-        return vec![viewport];
-    }
-    rects
+    sort_rects(rects);
 }
 
 fn sort_rects(rects: &mut [RectF]) {
@@ -1091,5 +1149,278 @@ mod tests {
             lights: Vec::new(),
         }
         .reads_backdrop());
+    }
+
+    #[test]
+    fn surface_effect_pass_fingerprints_and_propagates_backdrop_damage() {
+        let mut tree = SceneTree::new(SceneId(9));
+        let effect = crate::SurfaceEffectPass {
+            shader_id: ShaderId(0x5eed_e001),
+            uniforms: [0.0; 16],
+            margin: [8.0; 4],
+            window_bounds: RectF::new(100.0, 100.0, 80.0, 60.0),
+            unscaled_size: [80.0, 60.0],
+            reads_backdrop: true,
+            quality_cost: 1,
+        };
+        // Displaced mesh sits right of its unbent window_bounds (x = 220..300) so a backdrop
+        // change behind the unbent pass_bounds [92..188, 92..168] still damages the mesh.
+        let displaced_mesh = NodeKind::Mesh3D {
+            bounds: RectF::new(220.0, 100.0, 80.0, 60.0),
+            vertices: Vec::new(),
+            indices: Vec::new(),
+            material: MaterialRef::default(),
+            lights: Vec::new(),
+        };
+        tree.upsert_node(sdf_box(2, 110.0, 110.0, 20.0, 20.0, None))
+            .unwrap();
+        tree.upsert_node(
+            SceneNode::new(NodeId(3), displaced_mesh.clone()).with_surface_effect(effect.clone()),
+        )
+        .unwrap();
+        tree.upsert_node(SceneNode::new(
+            NodeId(1),
+            NodeKind::Group {
+                transform: Transform3D::IDENTITY,
+                clip: None,
+                opacity: 1.0,
+                tile_cache: TileCacheHint::Auto,
+                children: vec![NodeId(2), NodeId(3)],
+            },
+        ))
+        .unwrap();
+        tree.set_root(Some(NodeId(1))).unwrap();
+
+        let tracker = DamageTracker::default();
+        let ctx = FrameEvalContext::default();
+        let prev = tree.evaluate(&ctx);
+
+        // visual_bounds must union both the displaced mesh and the unbent pass_bounds.
+        let combined_eval = prev.nodes.iter().find(|n| n.id == NodeId(3)).unwrap();
+        let vb = visual_bounds(combined_eval, VIEWPORT).unwrap();
+        assert!(
+            vb.contains(250.0, 130.0) && vb.contains(175.0, 155.0),
+            "visual_bounds must include both displaced mesh and unbent pass_bounds: {vb:?}"
+        );
+
+        // Changing box 2 under the unbent pass_bounds must damage BOTH the displaced combined
+        // mesh AND the full unbent pass_bounds (away from box 2's [110..132, 110..130]).
+        tree.upsert_node(sdf_box(2, 112.0, 110.0, 20.0, 20.0, None))
+            .unwrap();
+        let after_bg = tree.evaluate(&ctx);
+        let dmg = tracker.compute_damage(Some(&prev), &after_bg, VIEWPORT);
+        assert!(
+            dmg.iter().any(|r| r.contains(250.0, 130.0)),
+            "backdrop mutation under unbent pass_bounds must damage displaced mesh: {dmg:?}"
+        );
+        assert!(
+            dmg.iter().any(|r| r.contains(175.0, 155.0)),
+            "backdrop mutation under unbent pass_bounds must damage full pass_bounds: {dmg:?}"
+        );
+
+        // Changing a uniform on SurfaceEffectPass must alter fingerprint and damage both the
+        // displaced mesh and the full unbent pass_bounds (preventing stale backdrop reads and
+        // kept_under_reduce_motion ghosts).
+        let mut updated = effect;
+        updated.uniforms[0] = 0.75;
+        tree.upsert_node(SceneNode::new(NodeId(3), displaced_mesh).with_surface_effect(updated))
+            .unwrap();
+        let after_uniform = tree.evaluate(&ctx);
+        let dmg_u = tracker.compute_damage(Some(&after_bg), &after_uniform, VIEWPORT);
+        assert!(
+            dmg_u.iter().any(|r| r.contains(250.0, 130.0)),
+            "changing SurfaceEffectPass uniform must damage displaced mesh: {dmg_u:?}"
+        );
+        assert!(
+            dmg_u.iter().any(|r| r.contains(175.0, 155.0)),
+            "changing SurfaceEffectPass uniform must damage full unbent pass_bounds: {dmg_u:?}"
+        );
+
+        // Removing the combined node must damage both displaced mesh and unbent pass_bounds.
+        tree.upsert_node(SceneNode::new(
+            NodeId(1),
+            NodeKind::Group {
+                transform: Transform3D::IDENTITY,
+                clip: None,
+                opacity: 1.0,
+                tile_cache: TileCacheHint::Auto,
+                children: vec![NodeId(2)],
+            },
+        ))
+        .unwrap();
+        let after_remove = tree.evaluate(&ctx);
+        let dmg_rm = tracker.compute_damage(Some(&after_uniform), &after_remove, VIEWPORT);
+        assert!(
+            dmg_rm.iter().any(|r| r.contains(250.0, 130.0))
+                && dmg_rm.iter().any(|r| r.contains(175.0, 155.0)),
+            "removing combined node must damage both displaced mesh and unbent pass_bounds: {dmg_rm:?}"
+        );
+    }
+
+    /// Two raw damage rects `(0,0)-(20,10)` and `(10,5)-(60,60)` are each disjoint from a backdrop
+    /// reader at `(50,0)-(120,4)`, yet coalesce into `(0,0)-(60,60)` which overlaps `(50,0)-(60,4)`.
+    /// Coalescing and backdrop invalidation must reach a joint fixpoint for `BackdropBlur`,
+    /// `MaterialPass(reads_backdrop)`, and combined `SurfaceEffectPass(reads_backdrop)`.
+    #[test]
+    fn coalesced_damage_reaches_fixpoint_with_all_backdrop_reader_kinds() {
+        let tracker = DamageTracker::default();
+        let ctx = FrameEvalContext::default();
+        let reader_rect = RectF::new(50.0, 0.0, 70.0, 4.0);
+        let raw_a = RectF::new(0.0, 0.0, 20.0, 10.0);
+        let raw_b = RectF::new(10.0, 5.0, 50.0, 55.0);
+        assert!(!rects_overlap(raw_a, reader_rect));
+        assert!(!rects_overlap(raw_b, reader_rect));
+
+        let run_case = |scene_id: u64, extra_nodes: Vec<SceneNode>| -> Vec<RectF> {
+            let mut tree = SceneTree::new(SceneId(scene_id));
+            let mut base_children = Vec::new();
+            for node in extra_nodes {
+                let id = node.id;
+                tree.upsert_node(node).unwrap();
+                base_children.push(id);
+            }
+            tree.upsert_node(group(1, 1.0, base_children.clone()))
+                .unwrap();
+            tree.set_root(Some(NodeId(1))).unwrap();
+            let before = tree.evaluate(&ctx);
+
+            tree.upsert_node(sdf_box(
+                2,
+                raw_a.x,
+                raw_a.y,
+                raw_a.width,
+                raw_a.height,
+                None,
+            ))
+            .unwrap();
+            tree.upsert_node(sdf_box(
+                3,
+                raw_b.x,
+                raw_b.y,
+                raw_b.width,
+                raw_b.height,
+                None,
+            ))
+            .unwrap();
+            let mut after_children = vec![NodeId(2), NodeId(3)];
+            after_children.extend(base_children);
+            tree.upsert_node(group(1, 1.0, after_children)).unwrap();
+            let after = tree.evaluate(&ctx);
+            tracker.compute_damage(Some(&before), &after, VIEWPORT)
+        };
+
+        // 1. BackdropBlur at (50,0)-(120,4).
+        let blur_dmg = run_case(30, vec![backdrop_blur(10, reader_rect)]);
+        assert_eq!(blur_dmg, vec![RectF::new(0.0, 0.0, 120.0, 60.0)]);
+
+        // 2. MaterialPass reading Backdrop at (50,0)-(120,4), with a downstream PingPong reader.
+        let mat_pass = SceneNode::new(
+            NodeId(10),
+            NodeKind::MaterialPass {
+                bounds: reader_rect,
+                shader_id: ShaderId(1),
+                uniforms: [0.0; 16],
+                inputs: vec![MaterialInput::Backdrop],
+                ping_pong_id: Some(42),
+                quality_cost: 2,
+            },
+        );
+        let downstream = SceneNode::new(
+            NodeId(11),
+            NodeKind::MaterialPass {
+                bounds: RectF::new(300.0, 300.0, 40.0, 30.0),
+                shader_id: ShaderId(2),
+                uniforms: [0.0; 16],
+                inputs: vec![MaterialInput::PingPong(42)],
+                ping_pong_id: None,
+                quality_cost: 2,
+            },
+        );
+        let mat_dmg = run_case(31, vec![mat_pass, downstream]);
+        assert_eq!(
+            mat_dmg,
+            vec![
+                RectF::new(0.0, 0.0, 120.0, 60.0),
+                RectF::new(300.0, 300.0, 40.0, 30.0),
+            ]
+        );
+
+        // 3a. Combined SurfaceEffectPass(reads_backdrop) at (50,0)-(120,4).
+        let combined_effect = crate::SurfaceEffectPass {
+            shader_id: ShaderId(0x5eed_e002),
+            uniforms: [0.0; 16],
+            margin: [0.0; 4],
+            window_bounds: reader_rect,
+            unscaled_size: [reader_rect.width, reader_rect.height],
+            reads_backdrop: true,
+            quality_cost: 1,
+        };
+        let combined_flat = SceneNode::new(
+            NodeId(10),
+            NodeKind::Mesh3D {
+                bounds: reader_rect,
+                vertices: Vec::new(),
+                indices: Vec::new(),
+                material: MaterialRef::default(),
+                lights: Vec::new(),
+            },
+        )
+        .with_surface_effect(combined_effect.clone());
+        let combined_dmg = run_case(32, vec![combined_flat]);
+        assert_eq!(combined_dmg, vec![RectF::new(0.0, 0.0, 120.0, 60.0)]);
+
+        // 3b. Combined SurfaceEffectPass(reads_backdrop) whose mesh is displaced to (200,0)-(240,4)
+        // while pass_bounds sits at (50,0)-(120,4): still disjoint from both raw rects (y <= 4 < 5),
+        // and coalesced damage must expand to include both full pass_bounds and displaced mesh.
+        let combined_displaced = SceneNode::new(
+            NodeId(10),
+            NodeKind::Mesh3D {
+                bounds: RectF::new(200.0, 0.0, 40.0, 4.0),
+                vertices: Vec::new(),
+                indices: Vec::new(),
+                material: MaterialRef::default(),
+                lights: Vec::new(),
+            },
+        )
+        .with_surface_effect(combined_effect);
+        let displaced_dmg = run_case(33, vec![combined_displaced]);
+        assert_eq!(displaced_dmg, vec![RectF::new(0.0, 0.0, 240.0, 60.0)]);
+    }
+
+    /// Expanding a backdrop reader discovered via coalescing can itself coalesce into a larger box
+    /// overlapping a second backdrop reader that intersected neither the raw rects, their first
+    /// coalesced union, nor the first reader.
+    #[test]
+    fn coalesced_backdrop_fixpoint_cascades_across_secondary_readers() {
+        let mut tree = SceneTree::new(SceneId(34));
+        let r1 = RectF::new(50.0, 0.0, 70.0, 4.0);
+        let r2 = RectF::new(110.0, 50.0, 50.0, 30.0);
+        let untouched = RectF::new(500.0, 500.0, 40.0, 40.0);
+        tree.upsert_node(backdrop_blur(10, r1)).unwrap();
+        tree.upsert_node(backdrop_blur(11, r2)).unwrap();
+        tree.upsert_node(backdrop_blur(12, untouched)).unwrap();
+        tree.upsert_node(group(1, 1.0, vec![NodeId(10), NodeId(11), NodeId(12)]))
+            .unwrap();
+        tree.set_root(Some(NodeId(1))).unwrap();
+
+        let ctx = FrameEvalContext::default();
+        let before = tree.evaluate(&ctx);
+
+        // Neither raw rect touches r1 or r2; their union (0,0)-(60,60) touches r1 (50,0)-(120,4),
+        // expanding to (0,0)-(120,60), which then overlaps r2 (110,50)-(160,80).
+        tree.upsert_node(sdf_box(2, 0.0, 0.0, 20.0, 10.0, None))
+            .unwrap();
+        tree.upsert_node(sdf_box(3, 10.0, 5.0, 50.0, 55.0, None))
+            .unwrap();
+        tree.upsert_node(group(
+            1,
+            1.0,
+            vec![NodeId(2), NodeId(3), NodeId(10), NodeId(11), NodeId(12)],
+        ))
+        .unwrap();
+        let after = tree.evaluate(&ctx);
+
+        let dmg = DamageTracker::default().compute_damage(Some(&before), &after, VIEWPORT);
+        assert_eq!(dmg, vec![RectF::new(0.0, 0.0, 160.0, 80.0)]);
     }
 }

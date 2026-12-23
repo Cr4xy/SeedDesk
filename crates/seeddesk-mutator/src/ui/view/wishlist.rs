@@ -310,7 +310,7 @@ impl WishlistPanel {
 pub(crate) struct WishlistDetailKey {
     session: uuid::Uuid,
     revision: u64,
-    face: seeddesk_ui::appearance::theme::Face,
+    face: seeddesk_ui::appearance::theme::FaceKey,
     entry: String,
     room: i32,
     size: u32,
@@ -700,7 +700,7 @@ pub(crate) fn wishlist_detail_key(
     WishlistDetailKey {
         session: panel.paste_session,
         revision: panel.detail_revision.get(),
-        face: font.chosen_face(),
+        face: font.chosen_face_key(),
         entry: entry.id.clone(),
         room,
         size: wishlist_text_size().to_bits(),

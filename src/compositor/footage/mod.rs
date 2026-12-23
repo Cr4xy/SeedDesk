@@ -4,6 +4,7 @@
 //! control is in each frame. `docs/agents/reference/FOOTAGE.md` is its manual;
 //! `make footage SCRIPT=…` (through `make focused`) is how it is run.
 
+pub(in crate::compositor) mod audio;
 mod background;
 mod clock;
 mod encoder;
@@ -15,6 +16,7 @@ pub(in crate::compositor) mod script;
 mod sidecar;
 #[cfg(test)]
 mod tests;
+mod theme_artwork;
 
 use anyhow::Context;
 use std::path::PathBuf;

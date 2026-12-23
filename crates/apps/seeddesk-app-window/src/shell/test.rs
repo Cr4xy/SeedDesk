@@ -26,7 +26,9 @@
 //! the text fields asked to be woken at, in order, as an idle machine would.
 //! A fade, a caret's blink, a double press or a deadline therefore happens
 //! at exactly the moment the test names, however busy the machine running
-//! it is. Sources the app put on the loop ([`Desk::handle`]) are run only
+//! it is. While the window is open, the toolkit's clock
+//! ([`seeddesk_ui::clock::behaviour`]) tells the same moment on the test's
+//! thread, unless the test installed a clock of its own first. Sources the app put on the loop ([`Desk::handle`]) are run only
 //! when the test asks ([`TestWindow::dispatch`]), because a timer there
 //! counts the machine's time, not the window's.
 //!
@@ -47,6 +49,7 @@
 //! assert_eq!(window.app().items(), ["Milk"]);
 //! ```
 
+use std::cell::Cell;
 use std::time::{Duration, Instant, SystemTime};
 
 use calloop::EventLoop;
@@ -101,6 +104,35 @@ const MAXIMUM_TRANSFER_TURNS: usize = 256;
 
 /// Wait for parallel test child processes to exec and drop inherited pipe FDs.
 const TRANSFER_PATIENCE: Duration = Duration::from_millis(250);
+
+thread_local! {
+    /// What this thread's test window has its clock at.
+    static WINDOW_TIME: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+/// Puts the toolkit's clock on this thread's test window until dropped. A field stamps its caret,
+/// and a moved control its settling, by that clock, while the window decides by its own what they
+/// look like now: two clocks would make the answer depend on how long the machine took.
+struct ToolkitClock;
+
+impl ToolkitClock {
+    fn tell(now: Instant) -> Self {
+        WINDOW_TIME.set(Some(now));
+        seeddesk_ui::clock::install(seeddesk_ui::clock::Source {
+            behaviour: || WINDOW_TIME.get().unwrap_or_else(Instant::now),
+            measurement: Instant::now,
+            measurement_wall: SystemTime::now,
+        });
+        Self
+    }
+}
+
+impl Drop for ToolkitClock {
+    fn drop(&mut self) {
+        // The thread may be ending, its own values already gone.
+        let _ = WINDOW_TIME.try_with(|time| time.set(None));
+    }
+}
 
 /// A frame a test window painted, kept by the test: its pixels, four bytes
 /// to a pixel as [`crate::canvas::Canvas`] paints them, row after row.
@@ -212,6 +244,8 @@ pub struct TestWindow<A: Application> {
     /// When true, paced frames stay pending until released with
     /// [`TestWindow::hold_frames`], as while the compositor waits for vblank.
     hold_frames: bool,
+    /// Last, so that what the app does as it is dropped still reads the window's clock.
+    _toolkit_clock: ToolkitClock,
 }
 
 impl<A: Application> TestWindow<A> {
@@ -226,6 +260,7 @@ impl<A: Application> TestWindow<A> {
         let sources: EventLoop<'static, Shell<A>> =
             EventLoop::try_new().expect("a poller for the test window's loop");
         let opened = Instant::now();
+        let toolkit_clock = ToolkitClock::tell(opened);
         // Keep thread's pre-test appearance because reading the empty store overwrites it.
         let chosen = appearance::current();
         let appearance = appearance::Client::new(appearance::Store::new(
@@ -263,6 +298,7 @@ impl<A: Application> TestWindow<A> {
             reader: None,
             described: 0,
             hold_frames: false,
+            _toolkit_clock: toolkit_clock,
         };
         let shell = &mut test.shell;
         if shell.app.pointer_added(&mut shell.desk) {
@@ -499,6 +535,7 @@ impl<A: Application> TestWindow<A> {
         let now = self.shell.desk.now();
         let wall = self.shell.desk.wall() + next.saturating_duration_since(now);
         self.shell.desk.clock = Clock::Stepped { now: next, wall };
+        WINDOW_TIME.set(Some(next));
     }
 
     /// The compositor makes the window `width` by `height` logical pixels.

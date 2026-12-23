@@ -11,13 +11,21 @@
 //! The read runs on its own slow worker.  A disk service that has stopped
 //! answering must not hold up the one-second processor and memory measurement.
 
-use std::sync::mpsc::{self, Receiver, TryRecvError, TrySendError};
+use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
 use std::thread;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+/// Drive health changes slowly, and reading it is only useful as background
+/// context. Five minutes also keeps a broken system service from being asked
+/// over and over by a process that otherwise samples once a second.
 const REFRESH_INTERVAL: Duration = Duration::from_secs(5 * 60);
+
+/// The sooner looks after a first one that found nothing yet. The recorder
+/// starts with the session, which can be before the disk service runs or has
+/// read the drives once.
+const FIRST_RETRIES: [Duration; 2] = [Duration::from_secs(5), Duration::from_secs(30)];
 
 /// A desktop machine cannot usefully present an unbounded firmware inventory.
 pub const MAX_DRIVES: usize = 16;
@@ -71,7 +79,24 @@ pub struct SolidStateDrive {
     pub available_spare_percent: Option<u8>,
     /// NVMe media/data-integrity errors, or ATA bad sectors when reported.
     pub media_errors: Option<u64>,
+    /// How warm the drive said it was when its data was last read.
+    pub temperature_celsius: Option<i16>,
     pub health: Health,
+}
+
+/// What a drive that works can be measured at. A sensor that reports anything
+/// else reports nothing.
+const PLAUSIBLE_CELSIUS: std::ops::RangeInclusive<i16> = -40..=150;
+
+/// A temperature the disk service states in kelvins, which it gives as zero
+/// where the drive reports none.
+#[must_use]
+pub fn celsius(kelvins: f64) -> Option<i16> {
+    let celsius = (kelvins - 273.15).round();
+    // The cast saturates, so a figure beyond the type is refused as well.
+    (celsius.is_finite())
+        .then_some(celsius as i16)
+        .filter(|celsius| PLAUSIBLE_CELSIUS.contains(celsius))
 }
 
 impl SolidStateDrive {
@@ -88,6 +113,9 @@ impl SolidStateDrive {
             && self
                 .available_spare_percent
                 .is_none_or(|percent| percent <= 100)
+            && self
+                .temperature_celsius
+                .is_none_or(|celsius| PLAUSIBLE_CELSIUS.contains(&celsius))
             && self.power_on_seconds.is_none_or(|seconds| seconds > 0)
             && !(self.health == Health::NoWarning
                 && self.media_errors.is_some_and(|errors| errors > 0))
@@ -185,14 +213,48 @@ impl StorageFreshness {
     }
 }
 
+/// The drives the disk service listed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Inventory {
+    pub drives: Vec<SolidStateDrive>,
+    /// Whether the service has yet to read one drive's own data for the first
+    /// time, so that asking again soon says more.
+    pub unread: bool,
+}
+
 pub struct Collection {
     taken: u64,
     outcome: Result<Vec<SolidStateDrive>, ()>,
 }
 
+/// How long to wait between two looks at the drives.
+#[derive(Default)]
+struct Pace {
+    /// How many looks there were, until one found everything.
+    unsettled: usize,
+    settled: bool,
+}
+
+impl Pace {
+    /// The wait after a look that found everything there is to read, or did
+    /// not.
+    fn after(&mut self, complete: bool) -> Duration {
+        self.settled |= complete;
+        if self.settled {
+            return REFRESH_INTERVAL;
+        }
+        let wait = FIRST_RETRIES.get(self.unsettled).copied();
+        self.unsettled += 1;
+        wait.unwrap_or(REFRESH_INTERVAL)
+    }
+}
+
 /// A nonblocking view of the slow UDisks worker.
 pub struct Monitor {
     receiver: Receiver<Collection>,
+    /// Held where no worker sends, so that nobody to ask is not taken for a
+    /// worker that stopped.
+    _without_worker: Option<SyncSender<Collection>>,
     freshness: StorageFreshness,
     current: Option<Vec<SolidStateDrive>>,
 }
@@ -201,15 +263,17 @@ impl Monitor {
     /// A monitor whose own worker asks `collect` for the drives every few
     /// minutes. This machine's is Task Manager's `udisks::collect`.
     #[must_use]
-    pub fn new(collect: fn() -> Result<Vec<SolidStateDrive>, String>) -> Self {
+    pub fn new(collect: fn() -> Result<Inventory, String>) -> Self {
         let (sender, receiver) = mpsc::sync_channel(1);
+        let mut pace = Pace::default();
         let _ = thread::Builder::new()
             .name("task-manager-storage".to_owned())
             .spawn(move || loop {
-                let outcome = collect().map_err(|_| ());
+                let outcome = collect();
+                let wait = pace.after(outcome.as_ref().is_ok_and(|found| !found.unread));
                 let reading = Collection {
                     taken: crate::history::now_seconds(),
-                    outcome,
+                    outcome: outcome.map(|found| found.drives).map_err(|_| ()),
                 };
                 match sender.try_send(reading) {
                     Ok(()) | Err(TrySendError::Full(_)) => {}
@@ -219,10 +283,11 @@ impl Monitor {
                 // sleep: exempt this reader subscribes to nothing, so a
                 // drive's health changes without a word to it, and only
                 // asking UDisks again shows the change
-                thread::sleep(REFRESH_INTERVAL);
+                thread::sleep(wait);
             });
         Self {
             receiver,
+            _without_worker: None,
             current: None,
             freshness: StorageFreshness::default(),
         }
@@ -232,9 +297,10 @@ impl Monitor {
     /// service is not this one's to ask.
     #[must_use]
     pub fn without_provider() -> Self {
-        let (_sender, receiver) = mpsc::sync_channel(1);
+        let (sender, receiver) = mpsc::sync_channel(1);
         Self {
             receiver,
+            _without_worker: Some(sender),
             current: None,
             freshness: StorageFreshness::default(),
         }
@@ -292,10 +358,51 @@ impl Monitor {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_machine_with_no_disk_service_to_ask_has_not_lost_a_worker() {
+        let mut monitor = super::Monitor::without_provider();
+        for now in [10, 400] {
+            assert_eq!(monitor.refresh_at(now), None);
+            assert_eq!(monitor.freshness(), super::StorageFreshness::default());
+            assert!(monitor.freshness().plausible(false));
+        }
+    }
+
+    #[test]
+    fn the_first_looks_come_soon_until_one_finds_everything() {
+        use std::time::Duration;
+        let seconds = Duration::from_secs;
+        let mut boot = super::Pace::default();
+        assert_eq!(boot.after(false), seconds(5));
+        assert_eq!(boot.after(false), seconds(30));
+        assert_eq!(boot.after(false), seconds(300));
+        assert_eq!(boot.after(false), seconds(300), "and no more often again");
+
+        let mut late = super::Pace::default();
+        assert_eq!(late.after(false), seconds(5));
+        assert_eq!(late.after(true), seconds(300));
+        assert_eq!(
+            late.after(false),
+            seconds(300),
+            "a service that fails later is asked at the ordinary pace"
+        );
+    }
+
+    #[test]
+    fn a_temperature_in_kelvins_becomes_one_a_drive_can_have() {
+        assert_eq!(super::celsius(315.0), Some(42));
+        assert_eq!(super::celsius(300.15), Some(27));
+        assert_eq!(super::celsius(233.15), Some(-40));
+        for nonsense in [0.0, 1.0, 500.0, 65_535.0, -5.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(super::celsius(nonsense), None, "{nonsense}");
+        }
+    }
+
+    #[test]
     fn worker_outcomes_keep_the_values_and_first_failure_time_and_distinguish_empty_success() {
         let (sender, receiver) = std::sync::mpsc::sync_channel(1);
         let mut monitor = super::Monitor {
             receiver,
+            _without_worker: None,
             current: None,
             freshness: Default::default(),
         };
@@ -356,6 +463,7 @@ mod tests {
         let (sender, receiver) = std::sync::mpsc::sync_channel(1);
         let mut monitor = super::Monitor {
             receiver,
+            _without_worker: None,
             current: None,
             freshness: Default::default(),
         };
@@ -386,6 +494,7 @@ mod tests {
         let (sender, receiver) = std::sync::mpsc::sync_channel(1);
         let mut monitor = super::Monitor {
             receiver,
+            _without_worker: None,
             current: None,
             freshness: Default::default(),
         };

@@ -1,10 +1,10 @@
 //! Prepared controls and action bindings. A painter needs no device policy.
 use super::{
-    locale::text,
+    locale::{format, text},
     model::{Action, Change, Notice, PageModel, Target},
     service::{Area, Button, Device, Output, Pressure},
 };
-use seeddesk_control_ui::{Row, View};
+use seeddesk_control_ui::{DropdownOption, Row, View};
 use seeddesk_locale::Language;
 use std::collections::BTreeMap;
 
@@ -68,6 +68,63 @@ fn number(
     row.enabled = enabled;
     row
 }
+/// What one of a pen's buttons does, as a list of everything it can do. Each
+/// answer is bound to the tablet shown, as a pressed row is.
+fn button_row(
+    device: &Device,
+    target: Target,
+    buttons: &[Button],
+    (from, label): (u32, &str),
+    language: Language,
+    enabled: bool,
+) -> Row {
+    let current = buttons
+        .iter()
+        .find(|button| button.from == from)
+        .map_or(Some(from), |button| button.to);
+    let answers = [
+        ("identity", Some(from)),
+        ("disabled", None),
+        ("primary", Some(272)),
+        ("secondary", Some(273)),
+        ("middle", Some(274)),
+    ];
+    let options = answers
+        .iter()
+        .map(|(key, to)| {
+            let to = to.map_or("off".into(), |code| code.to_string());
+            DropdownOption::new(
+                binding(target, &format!("button:{from}:{to}")),
+                text(language, key),
+            )
+        })
+        .collect();
+    Row::dropdown(
+        &format!("tablet-{}-button-{from}", device.device),
+        text(language, label),
+        options,
+        answers.iter().position(|(_, to)| *to == current),
+        enabled,
+    )
+    .with_placeholder(text(language, "other_button"))
+}
+/// The tablet's drawing surface, when it says how large it is.
+fn size_row(device: &Device, language: Language) -> Option<Row> {
+    let size = device.size_mm?;
+    let usable = |side: f64| side.is_finite() && side > 0.0;
+    if !usable(size.x) || !usable(size.y) {
+        return None;
+    }
+    let side = |value: f64| seeddesk_app_services::regional::decimal(value, 0);
+    Some(Row::text(
+        "tablet-size",
+        format(
+            language,
+            "size",
+            &[("width", &side(size.x)), ("height", &side(size.y))],
+        ),
+    ))
+}
 /// The row id is stable for focus, while action_id captures the shown target.
 pub fn view(model: &PageModel, language: Language, drafts: &Drafts) -> View {
     let tr = |key| text(language, key);
@@ -75,6 +132,9 @@ pub fn view(model: &PageModel, language: Language, drafts: &Drafts) -> View {
         Row::text("tablet-scope", tr("scope")),
         Row::button("tablet-refresh", tr("refresh"), !model.busy()),
     ];
+    if !model.read && model.notice.is_none() {
+        rows.push(Row::text("tablet-status", tr("loading")));
+    }
     for device in &model.inventory.devices {
         rows.push(
             Row::choice(
@@ -99,6 +159,7 @@ pub fn view(model: &PageModel, language: Language, drafts: &Drafts) -> View {
                 "connection"
             }),
         ));
+        rows.extend(size_row(device, language));
         if !available {
             rows.push(Row::text(
                 "tablet-problem",
@@ -179,21 +240,14 @@ pub fn view(model: &PageModel, language: Language, drafts: &Drafts) -> View {
         } else {
             rows.push(Row::text("tablet-area-unsupported", tr("unsupported")));
         }
-        rows.push(Row::heading("tablet-aspect", tr("aspect")));
         if let Some(aspect) = device.current.preserve_aspect {
-            for (operation, key, on) in [("aspect-on", "on", true), ("aspect-off", "off", false)] {
-                rows.push(bound(
-                    Row::choice(
-                        format!("tablet-{operation}"),
-                        tr(key),
-                        aspect == on,
-                        available,
-                    ),
-                    target,
-                    operation,
-                ));
-            }
+            rows.push(bound(
+                Row::check("tablet-aspect", tr("aspect"), aspect, available),
+                target,
+                if aspect { "aspect-off" } else { "aspect-on" },
+            ));
         } else {
+            rows.push(Row::heading("tablet-aspect", tr("aspect")));
             rows.push(Row::text("tablet-aspect-unsupported", tr("unsupported")));
         }
         rows.push(Row::heading("tablet-pressure", tr("pressure")));
@@ -218,33 +272,10 @@ pub fn view(model: &PageModel, language: Language, drafts: &Drafts) -> View {
         }
         rows.push(Row::heading("tablet-buttons", tr("buttons")));
         if let Some(buttons) = &device.current.buttons {
-            for (from, label) in [(331, "first_button"), (332, "second_button")] {
-                rows.push(Row::heading(&format!("tablet-button-{from}"), tr(label)));
-                let current = buttons
-                    .iter()
-                    .find(|button| button.from == from)
-                    .map_or(Some(from), |button| button.to);
-                for (key, to) in [
-                    ("identity", Some(from)),
-                    ("disabled", None),
-                    ("primary", Some(272)),
-                    ("secondary", Some(273)),
-                    ("middle", Some(274)),
-                ] {
-                    rows.push(bound(
-                        Row::choice(
-                            format!("tablet-button-{from}-{key}"),
-                            tr(key),
-                            current == to,
-                            available,
-                        ),
-                        target,
-                        &format!(
-                            "button:{from}:{}",
-                            to.map_or("off".into(), |code| code.to_string())
-                        ),
-                    ));
-                }
+            for button in [(331, "first_button"), (332, "second_button")] {
+                rows.push(button_row(
+                    device, target, buttons, button, language, available,
+                ));
             }
         } else {
             rows.push(Row::text("tablet-buttons-unsupported", tr("unsupported")));
@@ -254,13 +285,16 @@ pub fn view(model: &PageModel, language: Language, drafts: &Drafts) -> View {
             target,
             "reset",
         ));
-        rows.push(Row::heading("tablet-tools", tr("tools")));
-        for tool in model
+        let mut tools = model
             .inventory
             .tools
             .iter()
             .filter(|tool| tool.device == device.device)
-        {
+            .peekable();
+        if tools.peek().is_some() {
+            rows.push(Row::heading("tablet-tools", tr("tools")));
+        }
+        for tool in tools {
             let kind = match tool.kind.as_str() {
                 "pen" => "pen",
                 "eraser" => "eraser",
@@ -291,27 +325,29 @@ pub fn view(model: &PageModel, language: Language, drafts: &Drafts) -> View {
                 ));
             }
         }
-    } else if model.inventory.serial != 0 {
+    } else if model.read {
         rows.push(Row::text("tablet-empty", tr("empty")));
     }
-    let notice = model.notice.as_ref().map(|notice| {
-        tr(match notice {
-            Notice::Loading => "loading",
-            Notice::Changing => "changing",
-            Notice::Unconfirmed => "unconfirmed",
-            Notice::Unreachable => "unreachable",
-            Notice::Incompatible => "incompatible",
-            Notice::Refused => "refused",
-            Notice::Removed => "removed",
-            Notice::Stale => "stale",
-            Notice::Failed => "failed",
-            Notice::RollbackFailed => "rollback_failed",
-            Notice::Saved => "saved",
-            Notice::Unsaved => "unsaved",
-            Notice::RestoreFailed => "restore_failed",
-        })
-        .to_owned()
-    });
+    // The notice band is for what went wrong. A save that worked is said
+    // below everything else, so no control moves when it appears.
+    let notice = match &model.notice {
+        None => None,
+        Some(Notice::Saved) => {
+            rows.push(Row::text("tablet-status", tr("saved")));
+            None
+        }
+        Some(Notice::Unconfirmed) => Some("unconfirmed"),
+        Some(Notice::Unreachable) => Some("unreachable"),
+        Some(Notice::Incompatible) => Some("incompatible"),
+        Some(Notice::Refused) => Some("refused"),
+        Some(Notice::Removed) => Some("removed"),
+        Some(Notice::Stale) => Some("stale"),
+        Some(Notice::Failed) => Some("failed"),
+        Some(Notice::RollbackFailed) => Some("rollback_failed"),
+        Some(Notice::Unsaved) => Some("unsaved"),
+        Some(Notice::RestoreFailed) => Some("restore_failed"),
+    }
+    .map(|key| tr(key).to_owned());
     View {
         title: tr("title").into(),
         rows,
@@ -369,13 +405,14 @@ pub fn action(id: &str, fields: &BTreeMap<String, String>) -> Result<Action, &'s
     let serial = parts.next().ok_or("stale")?.parse().map_err(|_| "stale")?;
     let device = parts.next().ok_or("stale")?.parse().map_err(|_| "stale")?;
     let operation = parts.next().ok_or("stale")?;
-    let percent = |name: &str| -> Result<f64, &'static str> {
+    let percent = |name: &str, refusal: &'static str| -> Result<f64, &'static str> {
         fields
             .get(&number_id(device, name))
-            .ok_or("area_error")?
+            .ok_or(refusal)?
+            .trim()
             .parse::<i64>()
             .map(|value| value as f64 / 100.0)
-            .map_err(|_| "area_error")
+            .map_err(|_| refusal)
     };
     let change = match operation {
         "output-auto" => Change::Output(Output::Automatic),
@@ -385,10 +422,10 @@ pub fn action(id: &str, fields: &BTreeMap<String, String>) -> Result<Action, &'s
         "reset" => Change::Reset,
         "area" => {
             let area = Area {
-                x: percent("area-x")?,
-                y: percent("area-y")?,
-                width: percent("area-width")?,
-                height: percent("area-height")?,
+                x: percent("area-x", "area_error")?,
+                y: percent("area-y", "area_error")?,
+                width: percent("area-width", "area_error")?,
+                height: percent("area-height", "area_error")?,
             };
             if area.x < 0.0
                 || area.y < 0.0
@@ -402,9 +439,9 @@ pub fn action(id: &str, fields: &BTreeMap<String, String>) -> Result<Action, &'s
             Change::Area(area)
         }
         "pressure" => {
-            let gamma = percent("pressure")?;
+            let gamma = percent("pressure", "pressure_error")?;
             if !(0.1..=10.0).contains(&gamma) {
-                return Err("refused");
+                return Err("pressure_error");
             }
             Change::Pressure(Pressure { gamma })
         }
@@ -459,5 +496,227 @@ mod tests {
         .into_iter()
         .collect();
         assert_eq!(action(&binding(target, "area"), &fields), Err("area_error"));
+    }
+
+    fn tablet() -> Device {
+        use crate::tablet::service::Settings;
+        let current = Settings {
+            output: Some(Output::Automatic),
+            active_area: Some(Area {
+                x: 0.0,
+                y: 0.0,
+                width: 1.0,
+                height: 1.0,
+            }),
+            preserve_aspect: Some(false),
+            pressure_curve: Some(Pressure { gamma: 1.0 }),
+            buttons: Some(Vec::new()),
+        };
+        Device {
+            device: 7,
+            name: "Tablet".into(),
+            size_mm: None,
+            association: "serial".into(),
+            defaults: current.clone(),
+            current,
+            configured: Settings::default(),
+            problem: None,
+            problem_code: None,
+        }
+    }
+    fn model(device: Device) -> PageModel {
+        let mut model = PageModel::default();
+        model.selected = Some(device.device);
+        model.read = true;
+        model.inventory.serial = 4;
+        model.inventory.devices = vec![device];
+        model
+    }
+    fn shown(model: &PageModel) -> View {
+        view(model, Language::English, &Drafts::new())
+    }
+    fn row<'a>(view: &'a View, id: &str) -> Option<&'a Row> {
+        view.rows.iter().find(|row| row.id == id)
+    }
+    fn change(id: &str) -> Change {
+        match action(id, &BTreeMap::new()).unwrap() {
+            Action::Change { change, .. } => change,
+            other => panic!("not a change: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn typed_numbers_may_stand_between_spaces_and_a_bad_pressure_names_its_range() {
+        let target = Target {
+            serial: 4,
+            device: 7,
+        };
+        let typed = |values: &[(&str, &str)]| -> BTreeMap<String, String> {
+            values
+                .iter()
+                .map(|(name, value)| (number_id(7, name), (*value).to_owned()))
+                .collect()
+        };
+        let area = typed(&[
+            ("area-x", " 10"),
+            ("area-y", "0 "),
+            ("area-width", " 80 "),
+            ("area-height", "\t100"),
+        ]);
+        assert_eq!(
+            action(&binding(target, "area"), &area).unwrap(),
+            Action::Change {
+                target,
+                change: Change::Area(Area {
+                    x: 0.1,
+                    y: 0.0,
+                    width: 0.8,
+                    height: 1.0
+                })
+            }
+        );
+        for refused in ["9", "1001", "", "much"] {
+            assert_eq!(
+                action(
+                    &binding(target, "pressure"),
+                    &typed(&[("pressure", refused)])
+                ),
+                Err("pressure_error"),
+                "{refused:?}"
+            );
+        }
+        assert!(action(
+            &binding(target, "pressure"),
+            &typed(&[("pressure", " 1000 ")])
+        )
+        .is_ok());
+        let words = text(Language::English, "pressure_error");
+        assert!(words.contains("10%") && words.contains("1000%"), "{words}");
+    }
+
+    #[test]
+    fn only_failures_reach_the_notice_band() {
+        let opening = shown(&PageModel::default());
+        assert_eq!(opening.notice, None);
+        assert_eq!(
+            row(&opening, "tablet-status").unwrap().label,
+            text(Language::English, "loading")
+        );
+
+        let mut none = PageModel::default();
+        none.read = true;
+        let none = shown(&none);
+        assert!(row(&none, "tablet-status").is_none());
+        assert!(
+            row(&none, "tablet-empty").is_some(),
+            "a desktop with no tablet answers serial zero"
+        );
+
+        let mut model = model(tablet());
+        let idle = shown(&model);
+        assert_eq!(idle.notice, None);
+        assert!(row(&idle, "tablet-status").is_none());
+
+        model.notice = Some(Notice::Saved);
+        let saved = shown(&model);
+        assert_eq!(saved.notice, None);
+        assert_eq!(
+            saved.rows[..idle.rows.len()],
+            idle.rows[..],
+            "nothing moved"
+        );
+        assert_eq!(
+            saved.rows.last().unwrap().label,
+            text(Language::English, "saved")
+        );
+
+        model.notice = Some(Notice::Failed);
+        assert_eq!(
+            shown(&model).notice.as_deref(),
+            Some(text(Language::English, "failed"))
+        );
+    }
+
+    #[test]
+    fn aspect_is_one_check_box_that_asks_for_the_other_state() {
+        let mut device = tablet();
+        for on in [false, true] {
+            device.current.preserve_aspect = Some(on);
+            let view = shown(&model(device.clone()));
+            let aspect = row(&view, "tablet-aspect").unwrap();
+            assert_eq!(aspect.kind, seeddesk_control_ui::RowKind::Check(on));
+            assert_eq!(
+                change(aspect.action_id.as_deref().unwrap()),
+                Change::Aspect(!on)
+            );
+        }
+    }
+
+    #[test]
+    fn each_pen_button_is_one_list_naming_what_it_does() {
+        let mut device = tablet();
+        device.current.buttons = Some(vec![
+            Button {
+                from: 331,
+                to: Some(273),
+            },
+            Button {
+                from: 332,
+                to: Some(999),
+            },
+        ]);
+        let view = shown(&model(device));
+        let list = |id: &str| match &row(&view, id).unwrap().kind {
+            seeddesk_control_ui::RowKind::Dropdown(list) => list.clone(),
+            other => panic!("not a list: {other:?}"),
+        };
+        let first = list("tablet-7-button-331");
+        assert_eq!(first.shown(), (text(Language::English, "secondary"), true));
+        let asked: Vec<_> = first
+            .options
+            .iter()
+            .map(|option| change(&option.id))
+            .collect();
+        assert_eq!(
+            asked,
+            [Some(331), None, Some(272), Some(273), Some(274)]
+                .map(|to| Change::Button(Button { from: 331, to }))
+        );
+        assert_eq!(
+            list("tablet-7-button-332").shown(),
+            (text(Language::English, "other_button"), false),
+            "a button set to something this page does not offer says so"
+        );
+    }
+
+    #[test]
+    fn the_size_and_the_tools_heading_appear_only_with_something_to_say() {
+        use crate::tablet::service::{Capabilities, Point, Tool};
+        let mut model = model(tablet());
+        let bare = shown(&model);
+        assert!(row(&bare, "tablet-size").is_none());
+        assert!(row(&bare, "tablet-tools").is_none());
+
+        model.inventory.devices[0].size_mm = Some(Point { x: 224.0, y: 148.4 });
+        model.inventory.tools = vec![Tool {
+            device: 8,
+            tool: 1,
+            kind: "pen".into(),
+            hardware_serial: 0,
+            hardware_id: 0,
+            unique: false,
+            capabilities: Capabilities::default(),
+        }];
+        let sized = shown(&model);
+        assert_eq!(
+            row(&sized, "tablet-size").unwrap().label,
+            "Drawing surface: 224 × 148 mm"
+        );
+        assert!(
+            row(&sized, "tablet-tools").is_none(),
+            "another tablet's pen is not this one's"
+        );
+        model.inventory.tools[0].device = 7;
+        assert!(row(&shown(&model), "tablet-tools").is_some());
     }
 }

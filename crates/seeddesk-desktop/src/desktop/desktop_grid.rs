@@ -93,10 +93,11 @@ thread_local! {
 /// rather than absent and needs the directory to exist so files can be placed in it.
 pub(super) fn adopt_session_home(session_home: &str) -> Result<()> {
     // Broker starts this process with an empty environment, so forward `session_home` to the
-    // desktop-entry, file-chooser, and warning scans that read user data directories.
+    // desktop-entry, file-chooser, theme-bundle, and warning scans that read user data directories.
     program::adopt_session_home(Path::new(session_home));
     super::file_chooser::adopt_session_documents(Path::new(session_home));
     warnings::adopt_session_home(Path::new(session_home));
+    seeddesk_ui::appearance::theme::repository::adopt_session_home(Path::new(session_home));
     let _ = SESSION_HOME.set(PathBuf::from(session_home));
     let path = Path::new(session_home).join(DESKTOP_DIRECTORY_NAME);
     #[cfg(not(test))]
@@ -2255,6 +2256,8 @@ pub(super) struct SettingsLayout {
     pub(super) scale: Rect,
     pub(super) lock_after: Rect,
     pub(super) inhibit_status: Rect,
+    /// The way to the same page in Settings, where the display has room for one more row.
+    pub(super) open_settings: Option<Rect>,
     pub(super) apply: Rect,
     pub(super) close: Rect,
 }
@@ -2283,6 +2286,18 @@ pub(super) fn settings_chrome_height() -> i32 {
 /// Returns `None` only when the output lacks room; displays below the protocol's scaling floor are
 /// unscaled, so render scaling can never make the settings panel unreachable.
 pub(super) fn settings_layout(output: ShellOutput) -> Option<SettingsLayout> {
+    settings_layout_at(output, true)
+}
+
+/// Whether the display settings panel fits on `output`'s bar at all, wherever along it the theme
+/// opens it. What the bar's status section is laid out by, before any section is moved.
+pub(super) fn settings_fit(output: ShellOutput) -> bool {
+    settings_layout_at(output, false).is_some()
+}
+
+/// The panel lined up with the status section where the theme puts it (`placed`), or where
+/// Original's order of the bar does.
+fn settings_layout_at(output: ShellOutput, placed: bool) -> Option<SettingsLayout> {
     if !output.shows_bar() {
         return None;
     }
@@ -2321,12 +2336,15 @@ pub(super) fn settings_layout(output: ShellOutput) -> Option<SettingsLayout> {
     if width < settings_min_width() || height > area.height {
         return None;
     }
-    let panel = panel_on_bar(
-        output,
-        width,
-        height,
-        PanelAlong::End(output.edge.end(bar) - clock),
-    );
+    let link_height = row_height + gap;
+    let linked = !compact && height + link_height <= area.height;
+    let height = height + i32::from(linked) * link_height;
+    let along = if placed {
+        section_panel_along(output, BarSection::Status, clock)
+    } else {
+        PanelAlong::End(output.edge.end(bar) - clock)
+    };
+    let panel = panel_on_bar(output, width, height, along);
     let left = panel.x + padding;
     let content_width = panel.width - padding * 2;
     let row = |y: i32, height: i32| Rect {
@@ -2348,7 +2366,8 @@ pub(super) fn settings_layout(output: ShellOutput) -> Option<SettingsLayout> {
     let scale = row(refresh.bottom() + gap, row_height);
     let lock_after = row(scale.bottom() + gap, row_height);
     let inhibit_status = row(lock_after.bottom() + gap, row_height);
-    let buttons_y = inhibit_status.bottom() + gap * 2;
+    let open_settings = linked.then(|| row(inhibit_status.bottom() + gap, row_height));
+    let buttons_y = open_settings.unwrap_or(inhibit_status).bottom() + gap * 2;
     let close = Rect {
         x: panel.right() - padding - button_width,
         y: buttons_y,
@@ -2404,6 +2423,7 @@ pub(super) fn settings_layout(output: ShellOutput) -> Option<SettingsLayout> {
         scale,
         lock_after,
         inhibit_status,
+        open_settings,
         apply,
         close,
     })
@@ -2466,8 +2486,13 @@ pub(super) struct WarningWindowLayout {
     pub(super) shown: usize,
 }
 
+#[cfg(test)]
 pub(super) fn warning_tray_item_rect(output: ShellOutput) -> Option<Rect> {
-    let tray = bar_status(output).tray?;
+    warning_tray_item_rect_in(output, bar_layout())
+}
+
+fn warning_tray_item_rect_in(output: ShellOutput, layout: BarLayout) -> Option<Rect> {
+    let tray = bar_status_in(output, layout).tray?;
     built_in_tray_items()
         .iter()
         .position(|item| *item == TrayItem::Warnings)
@@ -2507,9 +2532,13 @@ pub(super) fn warning_window_layout(
     if total == 0 || !output.shows_bar() {
         return None;
     }
+    // The panel stands at the end of the bar the theme puts the status section at, so the theme's
+    // order of the bar is taken before everything else is measured in SeedDesk's appearance.
+    let order = bar_layout();
     // Enter trusted surface style so layout, drawing, inspection, and hit-testing measure text
     // identically.
     let _trusted = seeddesk_ui::appearance::TrustedSurface::enter();
+    let anchor = warning_tray_item_rect_in(output, order)?;
     let s = shell_spacing();
     let padding = shell_px(s.warning_window_padding);
     let title_height = shell_px(s.warning_window_title_height);
@@ -2518,7 +2547,6 @@ pub(super) fn warning_window_layout(
     let row_text_gap = shell_px(s.warning_window_row_text_gap);
     let row_height = shell_px(s.warning_window_row_height);
     let scrollbar = shell_px(s.start_scrollbar_width) + shell_px(s.start_scrollbar_gap);
-    let anchor = warning_tray_item_rect(output)?;
     let area = clear_of_bar(output);
     let available_width = area.width.saturating_sub(shell_px(s.clock_margin) * 2);
     let width = shell_px(s.warning_window_width).min(available_width);

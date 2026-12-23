@@ -1,9 +1,12 @@
 //! File mutations; observations and chooser contracts are shared with listing.
+use crate::conflict::{Operation, Resolver};
 use crate::explorer_locale as ui;
+use crate::recovery::{History, Journal};
+use crate::transfer::{Report, Step};
 pub use seeddesk_app_file_listing::files::*;
 pub use seeddesk_app_services::files::{
-    free_name_candidates, move_entry, move_entry_presented, unique_destination,
-    unique_raw_destination, write_new, write_new_private,
+    free_destination, free_name_candidates, move_entry, move_entry_presented, numbered_destination,
+    unique_destination, unique_raw_destination, write_new, write_new_private,
 };
 use std::os::{
     fd::AsRawFd,
@@ -209,13 +212,20 @@ pub fn delete_permanently(path: &Path) -> Result<(), String> {
     delete_permanently_presented(path).map_err(|error| error.text)
 }
 pub(crate) fn delete_permanently_presented(path: &Path) -> Result<(), ui::Presented> {
+    crate::deletion::Watch::none(|watch| delete_watched(path, watch))
+}
+pub(crate) fn delete_watched(
+    path: &Path,
+    watch: &mut crate::deletion::Watch<'_>,
+) -> Result<(), ui::Presented> {
     if path.parent().is_none() {
         return Err(ui::Presented::from(ui::owned(
             "The root directory cannot be deleted.",
             &[],
         )));
     }
-    seeddesk_filesystem::remove::remove(path).map_err(|error| deletion_error(path, error))
+    seeddesk_filesystem::remove::remove_watched(path, watch)
+        .map_err(|error| deletion_error(path, error))
 }
 
 pub(crate) fn deletion_error(
@@ -227,6 +237,8 @@ pub(crate) fn deletion_error(
             ui::owned("delete.mount_boundary", &[]),
             boundary.display().to_string(),
         ),
+        // The heading of the whole operation already says what went and what stayed.
+        seeddesk_filesystem::remove::Error::Cancelled(_) => ui::owned("delete.stopped", &[]).into(),
         error => ui::format_presented(
             "Could not delete {name}: {error}",
             &[
@@ -270,8 +282,13 @@ pub(crate) fn copy_observed_presented(
     into: &Path,
     progress: &mut dyn FnMut(u64) -> bool,
 ) -> Result<PathBuf, ui::Presented> {
-    copy_detailed(source, into, progress, &mut CopyPlans::default())
-        .map(|finished| finished.destination)
+    copy_detailed(
+        source,
+        into,
+        &mut |step| progress(step.written()),
+        &mut CopyPlans::default(),
+    )
+    .map(|finished| finished.destination)
 }
 
 /// Copy one entry returning destination and metadata status; plans caches per-filesystem publish
@@ -280,19 +297,44 @@ pub(crate) fn copy_observed_presented(
 pub fn copy_detailed(
     source: &Path,
     into: &Path,
-    progress: &mut dyn FnMut(u64) -> bool,
+    progress: &mut Report<'_>,
     plans: &mut CopyPlans,
 ) -> Result<Finished, ui::Presented> {
-    copy_stage::copy(source, into, progress, plans, &mut |_, metadata| {
-        (metadata.dev(), metadata.ino())
-    })
+    copy_resolved(
+        source,
+        into,
+        progress,
+        plans,
+        &mut Resolver::unasked(Operation::Copy),
+        &mut Journal::new(&mut History::default()),
+    )
+    .map(|finished| finished.expect("an unasked copy leaves nothing out"))
 }
 
-fn stop_when_asked(
-    progress: &mut dyn FnMut(u64) -> bool,
-    amount: u64,
-) -> Result<(), ui::Presented> {
-    if progress(amount) {
+/// [`copy_detailed`], asking `resolver` wherever something already has the name a copied item
+/// needs. `None` when the person left the item out. What was put aside for it, and then every
+/// item of the copy, is recorded in `journal`.
+pub fn copy_resolved(
+    source: &Path,
+    into: &Path,
+    progress: &mut Report<'_>,
+    plans: &mut CopyPlans,
+    resolver: &mut Resolver<'_>,
+    journal: &mut Journal<'_>,
+) -> Result<Option<Finished>, ui::Presented> {
+    copy_stage::copy(
+        source,
+        into,
+        progress,
+        plans,
+        &mut |_, metadata| (metadata.dev(), metadata.ino()),
+        resolver,
+        journal,
+    )
+}
+
+fn stop_when_asked(progress: &mut Report<'_>, step: Step<'_>) -> Result<(), ui::Presented> {
+    if progress(step) {
         Ok(())
     } else {
         Err(ui::owned("Copy cancelled.", &[]).into())
@@ -394,6 +436,7 @@ impl CopySource {
     }
 }
 
+#[derive(Clone)]
 struct CopyDirectory {
     path: PathBuf,
     file: Rc<fs::File>,
@@ -415,9 +458,12 @@ impl CopyDirectory {
         })
     }
 
-    fn unique_target(&self, name: &std::ffi::OsStr) -> Option<CopyTarget> {
-        let candidate = unique_raw_destination(&copy_descriptor_path(&self.file), name)?;
-        Some(self.target(candidate.file_name()?))
+    /// The first free name for a copy called `name`, or `None` when all are
+    /// taken. A folder whose names cannot be looked up says why.
+    fn unique_target(&self, name: &std::ffi::OsStr) -> Result<Option<CopyTarget>, ui::Presented> {
+        let candidate =
+            free_destination(&copy_descriptor_path(&self.file), name).map_err(copy_io_error)?;
+        Ok(candidate.and_then(|path| Some(self.target(path.file_name()?))))
     }
 
     fn target(&self, name: &std::ffi::OsStr) -> CopyTarget {
@@ -461,8 +507,8 @@ impl CopyTarget {
 }
 
 /// Check one entry before anything is written for it: it has a name, it is a
-/// kind of thing Copy makes, a directory is not being copied into itself, and
-/// a free name is left for it. Answers its raw name and its own metadata.
+/// kind of thing Copy makes, and a directory is not being copied into itself.
+/// Answers its raw name and its own metadata.
 fn copy_admission(
     source: &CopySource,
     into: &CopyDirectory,
@@ -514,9 +560,6 @@ fn copy_admission(
         )
         .into());
     }
-    if into.unique_target(&name).is_none() {
-        return Err(too_many_copies());
-    }
     Ok((name, metadata))
 }
 
@@ -537,8 +580,10 @@ fn copy_tree_with_identity(
         &mut |_| true,
         &mut CopyPlans::default(),
         identity_of,
+        &mut Resolver::unasked(Operation::Copy),
+        &mut Journal::new(&mut History::default()),
     )
-    .map(|finished| finished.destination)
+    .map(|finished| finished.unwrap().destination)
 }
 
 fn copy_memory_error(source: &Path) -> ui::Presented {
@@ -560,10 +605,10 @@ fn copy_memory_error(source: &Path) -> ui::Presented {
     )
 }
 
-/// Give a copied entry its source's modification time, leaving its access
-/// time as it is, and answer whether the filesystem kept that time.
-fn carry_modified(place: &Path, modified: (i64, i64)) -> bool {
-    let times = rustix::fs::Timestamps {
+/// A source's modification time for its copy, leaving the copy's access time
+/// as it is.
+const fn only_modified(modified: (i64, i64)) -> rustix::fs::Timestamps {
+    rustix::fs::Timestamps {
         last_access: rustix::fs::Timespec {
             tv_sec: 0,
             tv_nsec: rustix::fs::UTIME_OMIT,
@@ -572,9 +617,24 @@ fn carry_modified(place: &Path, modified: (i64, i64)) -> bool {
             tv_sec: modified.0,
             tv_nsec: modified.1,
         },
-    };
+    }
+}
+
+/// Give a copied folder its source's modification time, and answer whether
+/// the filesystem kept that time.
+fn carry_modified(place: &Path, modified: (i64, i64)) -> bool {
+    let times = only_modified(modified);
     rustix::fs::utimensat(rustix::fs::CWD, place, &times, rustix::fs::AtFlags::empty()).is_ok()
         && fs::metadata(place)
+            .is_ok_and(|metadata| (metadata.mtime(), metadata.mtime_nsec()) == modified)
+}
+
+/// [`carry_modified`] for a copied file, through the descriptor it was
+/// written with.
+fn carry_file_modified(file: &fs::File, modified: (i64, i64)) -> bool {
+    rustix::fs::futimens(file, &only_modified(modified)).is_ok()
+        && file
+            .metadata()
             .is_ok_and(|metadata| (metadata.mtime(), metadata.mtime_nsec()) == modified)
 }
 
@@ -806,8 +866,8 @@ mod tests {
         assert_eq!(
             (first.file_name().unwrap(), second.file_name().unwrap()),
             (
-                std::ffi::OsStr::new("report.tar (copy).gz"),
-                std::ffi::OsStr::new("report.tar (copy 2).gz")
+                std::ffi::OsStr::new("report (copy).tar.gz"),
+                std::ffi::OsStr::new("report (copy 2).tar.gz")
             )
         );
         assert_eq!(fs::read_to_string(&first).unwrap(), "data");

@@ -1,11 +1,13 @@
 //! Ctrl+Shift+F search panel deriving list, order, and daily timeline from crate::chat_search
 //! reports.
-//! Window-known worktree ID matches appear immediately as the query is typed (before transcripts
-//! are read) and sort first.
+//! Window-known worktree ID and title matches appear immediately as the query is typed (before
+//! transcripts are read). Worktree ID matches sort first; title matches take the order in force.
 
 use super::*;
 use crate::chat_search::{ChatSearchHit, ChatSearchSnippet, StripBin, CHAT_SEARCH_STRIP_BINS};
-use crate::{draw_text_clipped, ChatMessage, Speaker, MAX_TRANSCRIPT_FIND_BYTES};
+use crate::{
+    draw_text_clipped, find_folded, folded, ChatMessage, Speaker, MAX_TRANSCRIPT_FIND_BYTES,
+};
 use seeddesk_ui::appearance::metric;
 use std::collections::{HashMap, HashSet};
 
@@ -176,11 +178,33 @@ pub(crate) struct ListedChat {
     /// The chat's worktree ID, when the query is part of it. It stands as
     /// the card's first row, above the quotes.
     pub(crate) worktree: Option<WorktreeIdMatch>,
+    /// Where the title holds the query, which the card's heading lights.
+    pub(crate) titled: Option<std::ops::Range<usize>>,
 }
 
 impl ListedChat {
     pub(crate) fn rows(&self, hit: &ChatSearchHit) -> usize {
-        usize::from(self.worktree.is_some()) + hit.snippets.len()
+        usize::from(self.worktree.is_some() || self.title_row(hit, 0).is_some())
+            + hit.snippets.len()
+    }
+
+    /// The row of a chat found by its title alone, so the keyboard and a
+    /// press have something to open it by, as every other result has.
+    pub(crate) fn title_row(
+        &self,
+        hit: &ChatSearchHit,
+        row: usize,
+    ) -> Option<&std::ops::Range<usize>> {
+        self.titled
+            .as_ref()
+            .filter(|_| row == 0 && self.worktree.is_none() && hit.snippets.is_empty())
+    }
+
+    /// How many matches the card stands for. A title counts only where the
+    /// chat says nothing of the query: it is usually its first message, whose
+    /// matches are counted already.
+    fn matches(&self, hit: &ChatSearchHit) -> usize {
+        hit.matches.max(usize::from(self.titled.is_some()))
     }
 
     pub(crate) fn worktree_row(&self, row: usize) -> Option<&WorktreeIdMatch> {
@@ -254,6 +278,16 @@ pub(crate) fn worktree_id_match(id: &str, query: &str) -> Option<WorktreeIdMatch
     })
 }
 
+/// Where `title` first holds `query`, whatever the case of either and, as in a conversation,
+/// with the query's own spaces.
+pub(crate) fn title_match(title: &str, query: &str) -> Option<std::ops::Range<usize>> {
+    if query.trim().is_empty() {
+        return None;
+    }
+    let query = query.chars().map(folded).collect::<Vec<_>>();
+    find_folded(title, 0, &query)
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TimelineDay {
     pub(crate) working: u32,
@@ -316,7 +350,7 @@ pub(crate) struct ChatSearchPanel {
     pub(crate) answered_query: String,
     /// Every chat the answered search found the query in, at any time, and
     /// an empty entry without messages for each chat listed for its worktree
-    /// ID alone.
+    /// ID or its title alone.
     pub(crate) hits: Vec<ChatSearchHit>,
     pub(crate) searched: usize,
     pub(crate) total: usize,
@@ -455,10 +489,14 @@ impl ChatSearchPanel {
             .map(|(index, entry)| (entry.identity(), index))
             .collect::<HashMap<_, _>>();
         let mut worktrees = HashMap::new();
+        let mut titles = HashMap::new();
         for (index, entry) in chats.iter().enumerate() {
-            if entry.is_searchable() {
+            if entry.is_searchable() && !self.query.text().is_empty() {
                 if let Some(found) = worktree_id_match(entry.worktree_id(), self.query.text()) {
                     worktrees.insert(index, found);
+                }
+                if let Some(found) = title_match(&entry.chat.title(), self.query.text()) {
+                    titles.insert(index, found);
                 }
             }
         }
@@ -470,10 +508,12 @@ impl ChatSearchPanel {
             .collect::<HashSet<_>>();
         let mut unsaid = worktrees
             .keys()
+            .chain(titles.keys())
             .copied()
             .filter(|place| !said.contains(place))
             .collect::<Vec<_>>();
         unsaid.sort_unstable();
+        unsaid.dedup();
         self.hits
             .extend(unsaid.into_iter().map(|place| ChatSearchHit {
                 identity: chats[place].identity().to_owned(),
@@ -525,12 +565,17 @@ impl ChatSearchPanel {
                 });
             }
             let worktree = worktrees.remove(&place);
-            if hit.matches == 0 && worktree.is_none() {
+            let titled = titles.remove(&place);
+            // A title was said on no day, so it is no answer to a list
+            // narrowed to some.
+            let named = worktree.is_some() || (titled.is_some() && self.period.is_none());
+            if hit.matches == 0 && !named {
                 continue;
             }
             listed.push(ListedChat {
                 hit: index,
                 worktree,
+                titled,
                 title: entry.chat.title(),
                 archived,
                 voice: entry.chat.message_voice_label(&ChatMessage {
@@ -552,7 +597,7 @@ impl ChatSearchPanel {
         listed.sort_by(|left, right| {
             let (left_hit, right_hit) = (&hits[left.hit], &hits[right.hit]);
             let newest = right_hit.latest_unix_ms.cmp(&left_hit.latest_unix_ms);
-            let most = right_hit.matches.cmp(&left_hit.matches);
+            let most = right.matches(right_hit).cmp(&left.matches(left_hit));
             named(left)
                 .cmp(&named(right))
                 .then(match self.order {
@@ -616,12 +661,20 @@ impl ChatSearchPanel {
     }
 
     /// How many matches, in how many chats, the list shows, and how many of
-    /// those chats are archived. A worktree ID holding the query is a match.
+    /// those chats are archived. A worktree ID holding the query is a match,
+    /// and so is the title of a chat that does not say it.
     pub(crate) fn totals(&self) -> (usize, usize, usize) {
         let matches = self
             .listed
             .iter()
-            .map(|entry| self.hits[entry.hit].matches + usize::from(entry.worktree.is_some()))
+            .map(|entry| {
+                let hit = &self.hits[entry.hit];
+                if entry.worktree.is_some() {
+                    hit.matches + 1
+                } else {
+                    entry.matches(hit)
+                }
+            })
             .sum();
         let archived = self.listed.iter().filter(|entry| entry.archived).count();
         (matches, self.listed.len(), archived)
@@ -1704,6 +1757,12 @@ fn draw_results(
                     worktree.id.as_str(),
                     std::slice::from_ref(&worktree.mark),
                 )
+            } else if let Some(mark) = entry.title_row(hit, index) {
+                (
+                    crate::ui::view::panels_localization::text("p0687").to_owned(),
+                    entry.title.as_str(),
+                    std::slice::from_ref(mark),
+                )
             } else if let Some(snippet) = entry.quote_row(hit, index) {
                 (
                     quote_label(snippet, entry, chrome.now_unix_ms),
@@ -1761,7 +1820,8 @@ fn draw_card_heading(
         (false, false, true) => "search.card.001",
         (false, false, false) => "search.card.000",
     };
-    // A chat listed for its worktree ID alone says nothing to be counted.
+    // A chat listed for its worktree ID or title alone says nothing to be
+    // counted.
     let counts = if hit.matches == 0 {
         String::new()
     } else {
@@ -1816,12 +1876,25 @@ fn draw_card_heading(
         title_right = badge_x - metric(10);
     }
     let title_size = theme.text(theme.typography().search.title);
+    let shown = fit_text_prefix(font, &entry.title, (title_right - left).max(0), title_size);
+    draw_marks(
+        canvas,
+        font,
+        (left, baseline - metric(15), metric(20)),
+        &entry.title,
+        &shown,
+        entry.titled.as_slice(),
+        title_size,
+        theme.color(theme.palette().transcript.find_match),
+        clip_top,
+        clip_bottom,
+    );
     draw_text_clipped(
         canvas,
         font,
         left,
         baseline,
-        &fit_text_prefix(font, &entry.title, (title_right - left).max(0), title_size),
+        &shown,
         title_size,
         theme.color(palette.title),
         clip_top,
@@ -1908,6 +1981,55 @@ fn quote_label(snippet: &ChatSearchSnippet, entry: &ListedChat, now_unix_ms: u64
     label
 }
 
+/// Light `marks` of `words` behind the text about to be drawn at `left`.
+/// `shown` is the prefix of `words` that fits, perhaps with an ellipsis of
+/// its own; only the marks inside that prefix are drawn.
+#[allow(clippy::too_many_arguments)]
+fn draw_marks(
+    canvas: &mut Canvas<'_>,
+    font: &Font,
+    (left, top, height): (i32, i32, i32),
+    words: &str,
+    shown: &str,
+    marks: &[std::ops::Range<usize>],
+    size: f32,
+    color: Color,
+    clip_top: i32,
+    clip_bottom: i32,
+) {
+    let kept = if shown.len() == words.len() {
+        words.len()
+    } else {
+        shown
+            .strip_suffix('…')
+            .map_or(shown.len(), str::len)
+            .min(words.len())
+    };
+    for mark in marks {
+        if mark.start >= kept || !words.is_char_boundary(mark.start) {
+            continue;
+        }
+        let end = mark.end.min(kept);
+        if !words.is_char_boundary(end) {
+            continue;
+        }
+        let x = left + text_width(font, &words[..mark.start], size).round() as i32;
+        let width = text_width(font, &words[mark.start..end], size).round() as i32;
+        fill_clipped(
+            canvas,
+            Area {
+                x: x - 1,
+                y: top,
+                width: width + 2,
+                height,
+            },
+            color,
+            clip_top,
+            clip_bottom,
+        );
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_quote(
     canvas: &mut Canvas<'_>,
@@ -1942,40 +2064,22 @@ fn draw_quote(
     let text_left = label_left + label_width;
     let room = (area.x + area.width - metric(10) - text_left).max(0);
     let shown = fit_text_prefix(font, words, room, size);
-    // The fitted text is a prefix of the quote, perhaps with an ellipsis of
-    // its own; only the marks inside that prefix are drawn.
-    let kept = shown
-        .strip_suffix('…')
-        .map_or(shown.len(), str::len)
-        .min(words.len());
-    let match_color = theme.color(if lit {
-        palette.transcript.find_current_match
-    } else {
-        palette.transcript.find_match
-    });
-    for mark in marks {
-        if mark.start >= kept || !words.is_char_boundary(mark.start) {
-            continue;
-        }
-        let end = mark.end.min(kept);
-        if !words.is_char_boundary(end) {
-            continue;
-        }
-        let x = text_left + text_width(font, &words[..mark.start], size).round() as i32;
-        let width = text_width(font, &words[mark.start..end], size).round() as i32;
-        fill_clipped(
-            canvas,
-            Area {
-                x: x - 1,
-                y: area.y + metric(4),
-                width: width + 2,
-                height: area.height - metric(8),
-            },
-            match_color,
-            clip_top,
-            clip_bottom,
-        );
-    }
+    draw_marks(
+        canvas,
+        font,
+        (text_left, area.y + metric(4), area.height - metric(8)),
+        words,
+        &shown,
+        marks,
+        size,
+        theme.color(if lit {
+            palette.transcript.find_current_match
+        } else {
+            palette.transcript.find_match
+        }),
+        clip_top,
+        clip_bottom,
+    );
     draw_text_clipped(
         canvas,
         font,

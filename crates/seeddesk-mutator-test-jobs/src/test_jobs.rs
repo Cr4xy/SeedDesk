@@ -630,7 +630,7 @@ pub fn read_health(shared: &Path, _now: f64) -> Vec<&'static str> {
     let socket = sdscheduler_ipc::socket_path(shared);
     match sdscheduler_ipc::status(&socket, SDSCHEDULER_STATUS_TIMEOUT) {
         Ok(status) => {
-            clear_service_stopped(shared);
+            sdscheduler_ipc::clear_service_stopped(shared);
             health_issues_from_status(&status)
         }
         Err(error) => {
@@ -640,46 +640,13 @@ pub fn read_health(shared: &Path, _now: f64) -> Vec<&'static str> {
             let enabled = crate::gate_runners::Locations::of_this_user(shared)
                 .and_then(|locations| crate::gate_runners::read_list(&locations).ok())
                 .is_some_and(|list| list.servers.iter().any(|server| server.enabled));
-            if enabled || service_stopped_at(shared).is_some() {
+            if enabled || sdscheduler_ipc::service_is_noted_stopped(shared) {
                 vec!["jobs.health.stopped"]
             } else {
                 Vec::new()
             }
         }
     }
-}
-
-/// Where a guardian notes that the scheduler service ended.
-const SERVICE_STOPPED_NOTE: &str = "sdscheduler/service-stopped.json";
-
-fn clear_service_stopped(shared: &Path) {
-    let _ = std::fs::remove_file(shared.join(SERVICE_STOPPED_NOTE));
-}
-
-/// Notes that `SDScheduler` is not running, for [`read_health`].
-pub fn record_service_stopped(shared: &Path) -> Result<()> {
-    use std::os::unix::fs::DirBuilderExt;
-    let path = shared.join(SERVICE_STOPPED_NOTE);
-    if let Some(parent) = path.parent() {
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(parent)?;
-    }
-    let now = seeddesk_core::clock::wall_since_epoch().as_secs_f64();
-    seeddesk_atomic_file::write(
-        &path,
-        serde_json::to_vec(&json!({"schema": 1, "stopped_unix": now}))?,
-    )?;
-    Ok(())
-}
-
-fn service_stopped_at(shared: &Path) -> Option<f64> {
-    let note = std::fs::read(shared.join(SERVICE_STOPPED_NOTE)).ok()?;
-    serde_json::from_slice::<Value>(&note)
-        .ok()?
-        .get("stopped_unix")?
-        .as_f64()
 }
 
 /// Per-job overall measurements and per-runner measurements aggregated from CSV history.
@@ -806,7 +773,7 @@ pub fn read_with_status(
     }
     let health = match status_result {
         Ok(status) => {
-            clear_service_stopped(shared_state_directory);
+            sdscheduler_ipc::clear_service_stopped(shared_state_directory);
             let health = health_issues_from_status(&status);
             snapshot.scheduler_status = Some(
                 if status.draining {
@@ -834,7 +801,7 @@ pub fn read_with_status(
                 Vec::new()
             } else {
                 let enabled = snapshot.servers.iter().any(|server| server.enabled);
-                if enabled || service_stopped_at(shared_state_directory).is_some() {
+                if enabled || sdscheduler_ipc::service_is_noted_stopped(shared_state_directory) {
                     vec!["jobs.health.stopped"]
                 } else {
                     Vec::new()

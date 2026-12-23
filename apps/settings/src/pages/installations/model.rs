@@ -12,8 +12,6 @@ pub(super) const MAX_DETAIL_BYTES: usize = 1024;
 /// so verbose package-manager warnings never push recovery commands off screen.
 pub(super) const MAX_DETAIL_LINES: usize = 5;
 pub(super) const MAX_SUCCESS_BYTES: usize = 512;
-/// Maximum saved builds shown to keep form row count comfortably bounded.
-pub(super) const MAX_DISPLAYED_SAVED_BUILDS: usize = 24;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]

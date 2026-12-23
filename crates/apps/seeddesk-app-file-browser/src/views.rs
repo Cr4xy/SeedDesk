@@ -50,6 +50,19 @@ impl View {
         }
     }
 
+    /// What a saved document calls this view, whatever the language.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::List => "list",
+            Self::Preview => "preview",
+            Self::Grid => "grid",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|view| view.name() == name)
+    }
+
     pub const fn digit(self) -> &'static str {
         match self {
             Self::List => "1",

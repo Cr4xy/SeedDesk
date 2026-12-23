@@ -135,9 +135,6 @@ pub struct Coverage {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Batch {
     pub entries: Vec<Entry>,
-    /// Paths within `entries` that matched only through file contents (empty
-    /// when `include_contents` is false). Used to prune on in-place refinement.
-    pub content_only: Vec<PathBuf>,
     pub coverage: Coverage,
     pub complete: bool,
 }
@@ -290,7 +287,6 @@ impl<S: Source> Walker<S> {
 
     pub(crate) fn step(&mut self, cancelled: &mut impl FnMut() -> bool) -> Option<Batch> {
         let mut entries = Vec::new();
-        let mut content_only = Vec::new();
         let mut work = 0usize;
         let mut bytes_budget = PROGRESS_BYTES;
 
@@ -446,7 +442,6 @@ impl<S: Source> Walker<S> {
                                 bytes_budget = bytes_budget.saturating_sub(bytes.max(1));
                                 self.coverage.read += 1;
                                 self.coverage.matches += 1;
-                                content_only.push(entry.path.clone());
                                 entries.push(entry);
                             }
                             Ok(ContentCheck::NotFound { bytes }) => {
@@ -576,7 +571,6 @@ impl<S: Source> Walker<S> {
                                 bytes_budget = bytes_budget.saturating_sub(bytes.max(1));
                                 self.coverage.read += 1;
                                 self.coverage.matches += 1;
-                                content_only.push(entry.path.clone());
                                 entries.push(entry);
                             }
                             Ok(ContentCheck::NotFound { bytes }) => {
@@ -608,7 +602,6 @@ impl<S: Source> Walker<S> {
         }
         Some(Batch {
             entries,
-            content_only,
             coverage: self.coverage.clone(),
             complete: self.complete,
         })
@@ -659,8 +652,7 @@ pub(crate) fn stream_matches_query<R: Read>(
             break;
         }
         total_bytes += scratch.len();
-        let keep = window.len().min(overlap);
-        let tail_start = window.len() - keep;
+        let tail_start = character_start(&window, window.len().saturating_sub(overlap));
         window.drain(..tail_start);
         window.extend_from_slice(&scratch);
         check_chunk(&window, words, &mut matched, &mut remaining);
@@ -677,6 +669,16 @@ pub(crate) enum StreamMatch {
     NotText { bytes: usize },
     Found { bytes: usize },
     NotFound { bytes: usize },
+}
+
+/// Where the character that `at` falls into begins, so that a window cut there
+/// never starts with the rest of a character.
+fn character_start(bytes: &[u8], at: usize) -> usize {
+    // UTF-8 spends at most four bytes on a character.
+    (at.saturating_sub(3)..=at)
+        .rev()
+        .find(|&start| bytes.get(start).is_none_or(|byte| byte & 0xc0 != 0x80))
+        .unwrap_or(at)
 }
 
 fn read_up_to<R: Read>(reader: &mut R, out: &mut Vec<u8>, limit: usize) -> std::io::Result<()> {

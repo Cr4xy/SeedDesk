@@ -20,7 +20,7 @@ keywords = [
 ]
 binary = "task-manager"
 width = 1000
-height = 760
+height = 870
 icon = "icon.png"
 # Started at session start because CPU load is a delta between two readings and users open the window to inspect prior minutes.
 # The desktop starts the background half early while the window acts as its frontend.

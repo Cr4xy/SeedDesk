@@ -208,33 +208,41 @@ fn live_mutation_dialog_defers_without_confirming_and_manual_choice_cancels_resu
     assert!(app.listing_identity().is_none());
 }
 #[test]
-fn properties_lifetime_defers_replacement_and_rejects_late_close_reply_and_show() {
+fn properties_lifetime_defers_replacement_and_rejects_late_cancellation_and_show() {
     let (root, mut app, mut host) = browser();
     let paths = vec![root.join("ordinary")];
     let make = |id| intent(id, super::super::Kind::Properties, &root.path, &paths);
     let update = host.event(&mut app, make(1));
-    assert_eq!(update.properties.as_ref().unwrap().lifetime, 1);
+    assert!(update.changed);
+    assert_eq!(host.properties_request(), Some(1));
     assert!(update.activation_token.is_none());
     assert!(host.properties_shown(9).is_none());
     assert_eq!(host.properties_shown(1).as_deref(), Some("bearer-token"));
     assert!(host.properties_shown(1).is_none());
-    let completion = |id| file_properties::Completion {
-        lifetime: id,
-        entries: paths.iter().map(|p| file_properties::read(p)).collect(),
+    assert_eq!(app.file_manager_properties(), Some(1));
+    let shown = app.dialog.as_ref().unwrap().identity();
+    assert!(!host.event(&mut app, make(2)).changed, "one at a time");
+    assert_eq!(host.properties_request(), Some(1));
+    assert_eq!(app.dialog.as_ref().unwrap().identity(), shown);
+    app.cancel_dialog();
+    assert!(host.settle(&mut app).changed);
+    assert_eq!(host.properties_request(), Some(2));
+    assert_eq!(app.file_manager_properties(), Some(2));
+    assert!(host.properties_shown(1).is_none(), "a late report");
+
+    let cancelled = |correlation| super::super::Event::Cancelled {
+        version: super::super::VERSION,
+        correlation,
     };
-    assert!(host.properties_completed(completion(1)));
-    assert!(host.event(&mut app, make(2)).properties.is_none());
-    assert_eq!(host.properties_request().unwrap().lifetime, 1);
-    assert!(!host.close_properties(2));
-    assert!(host.close_properties(1));
-    assert_eq!(host.settle(&mut app).properties.unwrap().lifetime, 2);
-    assert!(!host.properties_completed(completion(1)));
-    assert!(!host.close_properties(1));
-    assert!(host.properties_shown(1).is_none());
-    assert!(host.properties_completed(completion(2)));
-    assert_eq!(host.close(), Some(2));
-    assert!(!host.properties_completed(completion(2)));
-    assert!(host.properties_request().is_none() && host.properties().is_none());
+    host.event(&mut app, cancelled(1));
+    assert!(app.dialog.is_some(), "a late cancellation");
+    assert!(host.event(&mut app, cancelled(2)).changed);
+    assert!(app.dialog.is_none() && host.properties_request().is_none());
+    assert!(host.properties_shown(2).is_none());
+
+    host.event(&mut app, make(3));
+    host.close();
+    assert!(host.properties_request().is_none());
 }
 
 #[test]
@@ -263,7 +271,7 @@ fn foreground_transfer_and_its_consent_keep_their_owner_until_the_person_answers
             &[root.join("ordinary")],
         ),
     );
-    assert!(update.properties.is_none() && update.activation_token.is_none());
+    assert!(app.file_manager_properties().is_none() && update.activation_token.is_none());
     assert!(
         app.file_operation_event(id, Event::Progress { percent: 25 }),
         "the admitted operation still owns progress after an external intent"

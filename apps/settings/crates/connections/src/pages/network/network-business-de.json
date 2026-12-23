@@ -68,7 +68,6 @@
   "HTTP proxy": "HTTP-Proxy",
   "HTTPS proxy": "HTTPS-Proxy",
   "Bypass hosts": "Ausnahmen",
-  "Load proxy preferences": "Proxy-Einstellungen laden",
   "Reload proxy preferences": "Proxy-Einstellungen neu laden",
   "Save proxy preferences": "Proxy-Einstellungen speichern",
   "Discard proxy draft": "Proxy-Entwurf verwerfen",
@@ -90,7 +89,6 @@
   "Reload this profile before changing it.": "Laden Sie dieses Profil neu, bevor Sie es ändern.",
   "Save or discard the draft first.": "Speichern oder verwerfen Sie zuerst den Entwurf.",
   "Choose manual mode to edit endpoints.": "Wählen Sie den manuellen Modus, um Gegenstellen zu bearbeiten.",
-  "Use Reload to discard the draft explicitly.": "Mit Neu laden können Sie den Entwurf ausdrücklich verwerfen.",
   "Check or change the proxy fields before saving.": "Prüfen oder ändern Sie die Proxy-Felder vor dem Speichern.",
   "Check the proxy fields before saving.": "Prüfen Sie die Proxy-Felder vor dem Speichern.",
   "NetworkManager is unavailable. Retry when the network service is running.": "NetworkManager ist nicht erreichbar. Versuchen Sie es erneut, wenn der Netzwerkdienst läuft.",
@@ -200,7 +198,7 @@
   "Both fields accept http:// proxy URLs. HTTPS destinations use TLS inside the CONNECT tunnel; encrypted connections to the proxy itself are not supported here.": "Beide Felder akzeptieren http://-Proxy-URLs. HTTPS-Ziele verwenden TLS im CONNECT-Tunnel. Verschlüsselte Verbindungen zum Proxy selbst werden hier nicht unterstützt.",
   "An empty endpoint uses a direct connection for that destination scheme.": "Eine leere Gegenstelle verwendet für dieses Zielprotokoll eine direkte Verbindung.",
   "Supported SeedDesk apps use these proxy settings. Reopen an app to apply changes to existing connections. Browsers and system services have their own proxy settings.": "Unterstützte SeedDesk-Apps verwenden diese Proxy-Einstellungen. Öffnen Sie eine App erneut, um Änderungen auf bestehende Verbindungen anzuwenden. Browser und Systemdienste haben eigene Proxy-Einstellungen.",
-  "the network settings": "die Netzwerkeinstellungen",
+  "the network settings": "den Netzwerkeinstellungen",
   "Wait for the current network operation to finish. You can cancel leaving and keep editing.": "Warten Sie auf den laufenden Netzwerkvorgang. Sie können das Verlassen abbrechen und weiter bearbeiten.",
   "No unsaved changes.": "Keine ungespeicherten Änderungen.",
   "Load WireGuard configuration file": "WireGuard-Konfigurationsdatei laden",
@@ -247,5 +245,9 @@
   "Refresh": "Aktualisieren",
   "SeedDesk": "SeedDesk",
   "Unlock": "Entsperren",
-  "Wireless": "Funk"
+  "Wireless": "Funk",
+  "Show": "Anzeigen",
+  "Hide": "Verbergen",
+  "Dismiss": "Ausblenden",
+  "Delete “{name}” from this computer? Its addresses and any passwords and keys saved with it go too, and this cannot be undone.": "„{name}“ von diesem Computer löschen? Auch die Adressen sowie alle mit dem Profil gespeicherten Passwörter und Schlüssel werden gelöscht. Das lässt sich nicht rückgängig machen."
 }

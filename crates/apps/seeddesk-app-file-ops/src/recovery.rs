@@ -138,6 +138,10 @@ pub struct Record {
     parent_handle: Arc<File>,
     pub trash: Option<crate::trash::Item>,
     retained_copy: Option<PathBuf>,
+    /// A copy made here: Undo puts it in Trash, where it can still be found, and never deletes it.
+    landed: bool,
+    /// A part of undoing another record, which is not an item of its own to count.
+    auxiliary: bool,
 }
 impl Record {
     pub fn prepare(path: &Path) -> Result<Prepared, String> {
@@ -179,6 +183,8 @@ impl Record {
             parent_handle,
             trash,
             retained_copy: None,
+            landed: false,
+            auxiliary: false,
         })
     }
     /// Build source recovery from held descriptors, leaving the published
@@ -199,7 +205,52 @@ impl Record {
             parent_handle: Arc::new(parent_handle),
             trash: Some(trash),
             retained_copy: Some(copy),
+            landed: false,
+            auxiliary: false,
         })
+    }
+    /// What stood where a new item went, now in Trash. Undone after the new item is gone again.
+    pub(crate) fn displaced(
+        original: PathBuf,
+        parent_handle: File,
+        item: File,
+        trash: crate::trash::Item,
+    ) -> Result<Self, String> {
+        let parent = Identity::of(&parent_handle.metadata().map_err(|e| e.to_string())?);
+        Ok(Self {
+            original,
+            current: trash.entry.path.clone(),
+            snapshot: Snapshot::held(item)?,
+            parent,
+            parent_handle: Arc::new(parent_handle),
+            trash: Some(trash),
+            retained_copy: None,
+            landed: false,
+            auxiliary: true,
+        })
+    }
+    /// A new item an operation made at `path`.
+    pub(crate) fn landed(path: &Path) -> Result<Self, String> {
+        let prepared = Self::prepare(path)?;
+        let current = prepared.original.clone();
+        Ok(Self {
+            landed: true,
+            ..Self::finish(prepared, current, None)?
+        })
+    }
+    /// The same record, not counted as an item of its own.
+    pub(crate) fn into_part(self) -> Self {
+        Self {
+            auxiliary: true,
+            ..self
+        }
+    }
+    /// The same record, where Undo takes the published copy away as well.
+    pub(crate) fn without_copy(self) -> Self {
+        Self {
+            retained_copy: None,
+            ..self
+        }
     }
     pub fn undo(&self) -> Result<Option<Presented>, Presented> {
         self.snapshot.check(&self.current)?;
@@ -219,6 +270,10 @@ impl Record {
         let now = fs::symlink_metadata(parent).map_err(|_| replaced())?;
         if !self.parent.same_object(&Identity::of(&now)) {
             return Err(replaced());
+        }
+        if self.landed {
+            let item = crate::trash::put_presented(&self.current)?;
+            return Ok(item.problem_source());
         }
         if let Some(item) = &self.trash {
             let mut warning = crate::trash::restore_presented(item, None)?.warning_presentation;
@@ -363,6 +418,104 @@ impl Batch {
     }
 }
 
+/// What one operation did, for Undo, as it happens.
+///
+/// A copy on its own leaves nothing to undo. Once it put something else aside, Undo has to take
+/// every item it made away again before what stood there can come back, so from then on, and for
+/// the items before, each is recorded.
+pub struct Journal<'a> {
+    history: &'a mut History,
+    batch: Batch,
+    landed: Vec<(PathBuf, Identity)>,
+    displaced: bool,
+    /// What the person should know about a finished operation, none of it a failure.
+    pub notes: Vec<Presented>,
+    /// Items that were done but cannot be undone.
+    pub unrecorded: usize,
+}
+
+impl<'a> Journal<'a> {
+    pub fn new(history: &'a mut History) -> Self {
+        Self {
+            history,
+            batch: Batch::default(),
+            landed: Vec::new(),
+            displaced: false,
+            notes: Vec::new(),
+            unrecorded: 0,
+        }
+    }
+    /// Make room for the next record before what it holds is opened.
+    pub fn reserve(&mut self) {
+        self.batch.reserve(self.history);
+    }
+    pub fn push(&mut self, record: Record) {
+        self.batch.push(record);
+    }
+    pub fn record(&mut self, record: Result<Record, String>) {
+        match record {
+            Ok(record) => self.batch.push(record),
+            Err(_) => self.unrecorded += 1,
+        }
+    }
+    /// The entry that stood at `place` is in Trash now.
+    pub(crate) fn displaced(&mut self, record: Result<Record, String>, place: &Path) {
+        if !self.displaced {
+            self.displaced = true;
+            for (path, identity) in std::mem::take(&mut self.landed) {
+                self.record_landed(&path, &identity);
+            }
+        }
+        match record {
+            Ok(record) => self.batch.push(record),
+            // It is in Trash under its own record there, which is where to restore it from.
+            Err(_) => self.notes.push(Presented::with_detail(
+                ui::owned("undo.unavailable.detail", &[]),
+                place.display().to_string(),
+            )),
+        }
+    }
+    /// Whether anything was put in Trash to make room.
+    pub fn replaced(&self) -> bool {
+        self.displaced
+    }
+    /// A copy made a new item at `path`.
+    pub(crate) fn landed(&mut self, path: &Path) {
+        let Ok(identity) = Identity::read(path) else {
+            return;
+        };
+        if self.displaced {
+            self.record_landed(path, &identity);
+        } else {
+            self.landed.push((path.to_owned(), identity));
+        }
+    }
+    fn record_landed(&mut self, path: &Path, identity: &Identity) {
+        self.reserve();
+        match Record::landed(path) {
+            Ok(record) if record.snapshot.root.same_object(identity) => self.batch.push(record),
+            _ => self.unrecorded += 1,
+        }
+    }
+    /// How many of the operation's earliest items Undo had no room for.
+    pub fn dropped(&self) -> usize {
+        self.batch.dropped
+    }
+    pub fn len(&self) -> usize {
+        self.batch
+            .records
+            .iter()
+            .filter(|record| !record.auxiliary)
+            .count()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.batch.is_empty()
+    }
+    pub fn finish(self) {
+        self.batch.finish(self.history);
+    }
+}
+
 /// At most 32 operations, and as many records as the process can hold open.
 #[derive(Debug, Default)]
 pub struct History {
@@ -421,7 +574,7 @@ impl History {
         let Some(batch) = self.batches.back() else {
             return Err(ui::owned("undo.nothing", &[]).into());
         };
-        let total = batch.len();
+        let total = batch.iter().filter(|record| !record.auxiliary).count();
         let mut completed = 0;
         while let Some(record) = self.batches.back().and_then(|b| b.last()) {
             progress(completed, total);
@@ -438,8 +591,8 @@ impl History {
                     ))
                 }
             }
+            completed += usize::from(!record.auxiliary);
             self.batches.back_mut().and_then(Vec::pop);
-            completed += 1;
         }
         self.batches.pop_back();
         Ok(completed)

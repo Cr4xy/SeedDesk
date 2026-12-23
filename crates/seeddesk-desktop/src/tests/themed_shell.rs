@@ -3,7 +3,7 @@
 //! and the opt-in composition timings for the broker's real renderer.
 use super::*;
 use seeddesk_ui::appearance::theme::{
-    Color, Face, Faces, Published, RadiusScale, Shadow, Skins, Theme, ThemeName, SHIPPED,
+    Color, Face, Faces, Published, RadiusScale, Shadow, Theme, ThemeName, SHIPPED,
 };
 use seeddesk_ui::appearance::{self as visual, Snapshot, TextSize};
 use std::collections::BTreeMap;
@@ -34,17 +34,19 @@ fn adopt_theme(name: &str) {
                 spread: 2,
                 color: Color::rgba(30, 180, 255, 140),
             };
-            theme.skins = Skins::standard().with("veil", seeddesk_ui::appearance::skin::FROSTED);
+            // Frosted veils: the veil blurs what it stands over.
+            theme.skin_recipes = seeddesk_ui::appearance::skin::recipe::SkinRecipes::default()
+                .with(
+                    seeddesk_ui::appearance::skin::Kind::Veil,
+                    serde_json::from_value(
+                        serde_json::json!({ "base": { "look_blur": 1.0 }, "ops": [] }),
+                    )
+                    .expect("a recipe"),
+                );
             theme.elevation.shell.veil_blur = 16;
             theme
         }
-        // A screen effect over Original (`effect-layers`, `effect-crt`, …),
-        // so the broker's frames carry the effect's full-screen pass.
-        _ if name.starts_with(seeddesk_ui::appearance::effect::GALLERY_PREFIX) => {
-            seeddesk_ui::appearance::effect::gallery_theme(name).expect("an effect's gallery theme")
-        }
-        _ => seeddesk_ui::appearance::theme::named(name)
-            .expect("a shipped theme, heavy, or an effect's gallery theme"),
+        _ => seeddesk_ui::appearance::theme::named(name).expect("a shipped theme or heavy"),
     };
     let mut snapshot = Snapshot::default();
     snapshot.preferences.theme = ThemeName::new(name).unwrap();

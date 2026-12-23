@@ -4,7 +4,7 @@ use super::configuration_locale::Catalog;
 use super::{
     configuration as c,
     configuration_app::{
-        Action, Configuration, Form, HotspotEdit, NewKind, PeerEdit, WireGuardEdit,
+        Action, CloseState, Configuration, Form, HotspotEdit, NewKind, PeerEdit, WireGuardEdit,
     },
     profile_client::Operation,
     profile_state::{self, FieldId, FieldValue},
@@ -221,6 +221,8 @@ pub struct ProfileView {
     pub statuses: Vec<String>,
     pub feedback: Option<String>,
     pub dirty: bool,
+    /// Asked beside the controls it is about.
+    pub confirmation: Option<Confirmation>,
 }
 
 pub struct ProxyView {
@@ -444,11 +446,14 @@ impl Configuration {
             });
             controls.push(btn(cat, "New hotspot", open, no_service.clone()));
         }
+        let clean = (!self.unsaved()).then(|| cat.text("No unsaved changes."));
+        let undiscardable = clean
+            .clone()
+            .or_else(|| (self.close_state() == CloseState::Pending).then(|| wait.clone()));
         controls.extend([
             plain_btn(cat, "Refresh profiles", Action::Refresh),
-            plain_btn(cat, "Save all drafts", Action::SaveAll),
-            plain_btn(cat, "Discard all drafts", Action::DiscardAll),
-            plain_btn(cat, "Keep editing", Action::KeepEditing),
+            btn(cat, "Save all drafts", Action::SaveAll, clean.clone()),
+            btn(cat, "Discard all drafts", Action::DiscardAll, undiscardable),
         ]);
 
         let confirmation = self.start_confirmation.as_ref().map(|(profile, device)| Confirmation {
@@ -504,6 +509,7 @@ impl Configuration {
                 feedback,
                 fields: vec![],
                 dirty: false,
+                confirmation: None,
                 controls: vec![plain_btn(cat, "Reload and discard draft", reload)],
                 statuses,
             };
@@ -603,16 +609,33 @@ impl Configuration {
         let delete = Action::Delete {
             profile: p.clone(),
             discard: false,
+            confirmed: false,
         };
+        let undeletable = blocked.clone().or_else(dirty_reason);
+        let confirmation = (self.delete_confirmation.as_ref() == Some(p)).then(|| Confirmation {
+            message: cat.format(
+                "Delete “{name}” from this computer? Its addresses and any passwords and keys saved with it go too, and this cannot be undone.",
+                &[("name", &setting_text(&e.snapshot.settings, "connection", "id"))],
+            ),
+            confirm: btn(
+                cat,
+                "Delete saved profile",
+                Action::Delete {
+                    profile: p.clone(),
+                    discard: false,
+                    confirmed: true,
+                },
+                undeletable.clone(),
+            ),
+            cancel: plain_btn(cat, "Cancel", Action::KeepEditing),
+        });
+        let mut delete = btn(cat, "Delete saved profile", delete, undeletable);
+        // The question has that button too, and one at a time is enough.
+        delete.enabled &= confirmation.is_none();
         controls.extend([
             btn(cat, "Save profile", Action::Save(p.clone()), save_reason),
             btn(cat, "Reload and discard draft", reload, no_service.clone()),
-            btn(
-                cat,
-                "Delete saved profile",
-                delete,
-                blocked.clone().or_else(dirty_reason),
-            ),
+            delete,
         ]);
 
         let kind = setting_text(&e.snapshot.settings, "connection", "type");
@@ -648,6 +671,7 @@ impl Configuration {
             statuses,
             feedback,
             dirty: e.is_dirty(),
+            confirmation,
         }
     }
 
@@ -668,6 +692,9 @@ impl Configuration {
         let locked = draft.cancelled
             || form_pending
             || creation.is_some_and(|c| c.receipt.is_some() || c.retry_requires_refresh);
+        let saved = creation.is_some_and(|c| c.receipt.is_some());
+        // Nothing is left to type into a draft that was saved or given up.
+        let finished = saved || draft.cancelled;
         let ro = locked.then(|| wait.to_owned());
         let mut fl = FieldList::new(cat, &ro);
         let mut controls = vec![];
@@ -748,31 +775,35 @@ impl Configuration {
             }
         };
 
-        let fields = fl.out;
-        let validation = draft.settings().err();
+        let fields = if finished { vec![] } else { fl.out };
+        let validation = (!finished).then(|| draft.settings().err()).flatten();
         let save_reason = ro
             .or_else(|| no_service.clone())
             .or_else(|| validation.as_ref().map(|e| cat.failure(e)));
-        controls.extend([
-            btn(
-                cat,
-                "Save new profile",
-                Action::Submit(uuid.to_owned()),
-                save_reason,
-            ),
-            plain_btn(
-                cat,
-                "Cancel and clear credentials",
-                Action::Cancel(uuid.to_owned()),
-            ),
-        ]);
+        let cancel = Action::Cancel(uuid.to_owned());
+        if finished {
+            // While the save is still running its answer decides what this card says.
+            let answered = saved || creation.is_some_and(|c| c.retry_requires_refresh);
+            let running = (!answered).then(|| wait.to_owned());
+            controls = vec![btn(cat, "Dismiss", cancel, running)];
+        } else {
+            controls.extend([
+                btn(
+                    cat,
+                    "Save new profile",
+                    Action::Submit(uuid.to_owned()),
+                    save_reason,
+                ),
+                plain_btn(cat, "Cancel and clear credentials", cancel),
+            ]);
+        }
 
         let form_status = match &draft.form {
             Form::Basic(_) => None,
             Form::WireGuard(f) => f.status.as_deref(),
             Form::Hotspot { form, .. } => form.status.as_deref(),
         };
-        let message = if draft.cancelled && creation.is_some_and(|c| c.receipt.is_some()) {
+        let message = if draft.cancelled && saved {
             Some(cat.text("The profile was saved before cancellation. It remains in saved profiles; it has not been started."))
         } else {
             form_status.map(|s| cat.text(s))
@@ -787,7 +818,7 @@ impl Configuration {
         });
 
         DraftView {
-            file: matches!(draft.form, Form::WireGuard(_)).then(|| FileSelection {
+            file: (!finished && matches!(draft.form, Form::WireGuard(_))).then(|| FileSelection {
                 label: cat.text("Load WireGuard configuration file"),
                 target: FileTarget::WireGuard(uuid.to_owned(), draft.revision),
                 current: Default::default(),
@@ -834,21 +865,24 @@ impl Configuration {
             }
             fields.extend(fl.out);
         }
-        let load_reason = busy.clone().or_else(|| {
-            self.proxy
-                .model()
-                .is_some()
-                .then(|| cat.text("Use Reload to discard the draft explicitly."))
-        });
+        // Network reads the preferences as it opens. Until that has worked once, reading them
+        // again is that same first reading.
+        let reload = if self.proxy.model().is_some() {
+            Action::ProxyReload
+        } else {
+            Action::ProxyLoad
+        };
+        let discard_reason = busy
+            .clone()
+            .or_else(|| (!self.proxy_dirty()).then(|| cat.text("No unsaved changes.")));
         let save_reason = (!self.proxy.can_save())
             .then(|| cat.text("Check or change the proxy fields before saving."));
         ProxyView {
             fields,
             controls: vec![
-                btn(cat, "Load proxy preferences", Action::ProxyLoad, load_reason),
-                btn(cat, "Reload proxy preferences", Action::ProxyReload, busy.clone()),
+                btn(cat, "Reload proxy preferences", reload, busy),
                 btn(cat, "Save proxy preferences", Action::ProxySave, save_reason),
-                btn(cat, "Discard proxy draft", Action::ProxyDiscard, busy),
+                btn(cat, "Discard proxy draft", Action::ProxyDiscard, discard_reason),
             ],
             notices: [
                 "Supported SeedDesk apps use these proxy settings. Reopen an app to apply changes to existing connections. Browsers and system services have their own proxy settings.",

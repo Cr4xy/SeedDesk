@@ -12,9 +12,9 @@ impl App {
     pub(super) fn file_request_refused(&mut self, refusal: remote_places::FileRequestRefusal) {
         use remote_places::FileRequestRefusal;
         self.refuse_remote(match refusal {
-            FileRequestRefusal::ReadOnly => "Files here cannot be changed. Import a file to a local folder before changing it.",
-            FileRequestRefusal::ImportFile => "Use Import to copy an ordinary remote file to a local folder. A clipboard path cannot identify the current device connection.",
-            FileRequestRefusal::ImportSingle => "Import one ordinary remote file at a time. Folders are not imported as a whole.",
+            FileRequestRefusal::ReadOnly => ui::text("Files here cannot be changed. Import a file to a local folder before changing it."),
+            FileRequestRefusal::ImportFile => ui::text("Use Import to copy an ordinary remote file to a local folder. A clipboard path cannot identify the current device connection."),
+            FileRequestRefusal::ImportSingle => ui::text("Import one ordinary remote file at a time. Folders are not imported as a whole."),
         });
     }
 
@@ -56,7 +56,7 @@ impl App {
         let restart = matches!(snapshot.readiness, wire::Readiness::Failed { .. });
         let watch_serial = self.remote.watch_serial;
         let deadline = self.control_now() + std::time::Duration::from_secs(90);
-        self.wait("Refreshing phones and cameras…".into());
+        self.wait(ui::text("Refreshing phones and cameras…").into());
         self.pending_work = Some(PendingWork::RemoteDiscover {
             identity,
             service: service.clone(),
@@ -181,7 +181,7 @@ impl App {
             return false;
         }
         let identity = *identity;
-        self.finish_remote_recovery(identity, Err("The source service did not confirm recovery. Check its packages and use Refresh to try again.".into()));
+        self.finish_remote_recovery(identity, Err(ui::text("The source service did not confirm recovery. Check its packages and use Refresh to try again.").into()));
         true
     }
 
@@ -190,9 +190,9 @@ impl App {
             return;
         }
         let Some(row) = self.remote.live(index) else {
-            self.notice.say(Words::trouble(
+            self.notice.say(Words::trouble(ui::text(
                 "That device connection changed. Choose it again.",
-            ));
+            )));
             return;
         };
         let allowed = match &intent {
@@ -293,9 +293,10 @@ impl App {
                             .any(|device| device.handle == operation.device)
                 })
             {
-                return Err(
-                    "The device connection changed before completion. Choose it again.".into(),
-                );
+                return Err(ui::text(
+                    "The device connection changed before completion. Choose it again.",
+                )
+                .into());
             }
             if let Some(failure) = &done.failure {
                 return Err(failure.message.clone());
@@ -308,10 +309,10 @@ impl App {
                         .iter()
                         .any(|mount| &mount.handle == handle) =>
                 {
-                    Err(
-                        "The device is still connected. Its disconnection could not be confirmed."
-                            .into(),
+                    Err(ui::text(
+                        "The device is still connected. Its disconnection could not be confirmed.",
                     )
+                    .into())
                 }
                 Intent::Disconnect(_) => Ok(done),
                 _ => {
@@ -321,7 +322,7 @@ impl App {
                             && matches!(m.readiness, wire::Readiness::Ready)
                     });
                     let Some(mount) = mount else {
-                        return Err("The device did not finish connecting.".into());
+                        return Err(ui::text("The device did not finish connecting.").into());
                     };
                     let place = remote_places::Place::of(mount);
                     let allowed = match operation.intent {
@@ -332,10 +333,10 @@ impl App {
                         _ => false,
                     };
                     if !allowed || done.root.as_ref() != Some(&place.root) {
-                        return Err(
-                            "The device did not provide the requested way to read its files."
-                                .into(),
-                        );
+                        return Err(ui::text(
+                            "The device did not provide the requested way to read its files.",
+                        )
+                        .into());
                     }
                     Ok(done)
                 }
@@ -347,13 +348,13 @@ impl App {
                 self.remote.observe(&model, false);
             }
             if let Some(root) = &done.root {
-                let mount = done.mount.as_ref().ok_or("The device did not identify its connected folder.")?;
+                let mount = done.mount.as_ref().ok_or(ui::text("The device did not identify its connected folder."))?;
                 if self.remote.place_for(root, Some(mount)).is_none() {
-                    return Err("That folder connection changed before it could be opened.".into());
+                    return Err(ui::text("That folder connection changed before it could be opened.").into());
                 }
             } else if let Intent::Disconnect(handle) = &operation.intent {
                 if self.remote.snapshot.as_ref().is_some_and(|snapshot| snapshot.mounts.iter().any(|mount| &mount.handle == handle)) {
-                    return Err("The current device list still shows that connection. Its retirement was not confirmed.".into());
+                    return Err(ui::text("The current device list still shows that connection. Its retirement was not confirmed.").into());
                 }
             }
             Ok(done)
@@ -392,7 +393,10 @@ impl App {
             self.directory_listed(
                 request,
                 path,
-                Err("That folder connection changed. Open it again from the current list.".into()),
+                Err(ui::text(
+                    "That folder connection changed. Open it again from the current list.",
+                )
+                .into()),
             );
             return true;
         }
@@ -402,15 +406,15 @@ impl App {
                 let main = self.pending_listing_request == Some(request) && self.directory == path;
                 let complete = matches!(listing.completeness, wire::Completeness::Complete);
                 if !main && !complete {
-                    self.directory_listed(request, path, Err("This remote folder was not completely listed. Refresh it to try again.".into()));
+                    self.directory_listed(request, path, Err(ui::text("This remote folder was not completely listed. Refresh it to try again.").into()));
                     return true;
                 }
                 self.directory_listed(request, path, Ok(listing.entries));
                 if main && !complete {
                     self.listing_succeeded = false;
                     self.notice.say(Words::trouble(match listing.completeness {
-                        wire::Completeness::Partial { failure: Some(failure) } | wire::Completeness::Failed { failure } => format!("Only part of this folder was listed: {}", failure.message),
-                        _ => "Only part of this folder was listed. Import individual files; this is not a complete folder.".into(),
+                        wire::Completeness::Partial { failure: Some(failure) } | wire::Completeness::Failed { failure } => ui::format_or_detail("remote.partial", &[("reason", &failure.message)], "Only part of this folder was listed. Import individual files; this is not a complete folder.", failure.message.clone()),
+                        _ => ui::text("Only part of this folder was listed. Import individual files; this is not a complete folder.").into(),
                     }));
                 }
             }
@@ -423,9 +427,9 @@ impl App {
             return;
         }
         if self.reading_directory() || self.showing_remembered() {
-            self.notice.say(Words::quiet(
+            self.notice.say(Words::quiet(ui::text(
                 "Wait for the current device folder to finish listing before choosing a file.",
-            ));
+            )));
             return;
         }
         let source = self
@@ -434,9 +438,9 @@ impl App {
             .filter(|p| self.remote_browse.as_ref() == Some(&p.mount.handle))
             .and_then(|p| p.object(&entry.path));
         if entry.kind != files::Kind::File || entry.link || source.is_none() {
-            self.notice.say(Words::trouble(
+            self.notice.say(Words::trouble(ui::text(
                 "Choose one ordinary file to import. Folders are not imported as a whole.",
-            ));
+            )));
             return;
         }
         let name = entry
@@ -450,14 +454,15 @@ impl App {
         }
         let field = Field::new(self.home.display().to_string());
         self.dialog = Some(Dialog::new(DialogKind::ImportDestination { source: source.unwrap(), name: name.clone() },
-            format!("Import {name}"), "Choose a local destination folder. Existing names are kept. Cancelling preserves a named partial file; the device's original is unchanged.")
-            .with_field(field).confirming("Import"));
+            ui::owned("Import {name}", &[("name", &name)]), ui::key("Choose a local destination folder. Existing names are kept. Cancelling preserves a named partial file; the device's original is unchanged."))
+            .with_field(field).confirming(ui::key("Import")));
     }
 
     pub(crate) fn import_selection(&mut self) {
         let Some(entry) = self.single_selection().cloned() else {
-            self.notice
-                .say(Words::quiet("Choose one ordinary file to import."));
+            self.notice.say(Words::quiet(ui::text(
+                "Choose one ordinary file to import.",
+            )));
             return;
         };
         self.begin_import(&entry);
@@ -480,18 +485,24 @@ impl App {
             return;
         }
         self.busy = Some(match &status.state {
-            wire::ImportState::Running => format!(
-                "Importing… {} copied{}",
-                files::format_size(status.bytes),
-                status
-                    .total
-                    .map(|n| format!(" of {}", files::format_size(n)))
-                    .unwrap_or_default()
-            ),
-            wire::ImportState::Cancelling => "Stopping import; keeping the partial file…".into(),
-            wire::ImportState::Finishing => "Finishing import; publishing the local file…".into(),
-            wire::ImportState::Complete => "Publishing the completed local file…".into(),
-            _ => "Finishing import…".into(),
+            wire::ImportState::Running => {
+                let done = files::format_size(status.bytes);
+                match status.total.map(files::format_size) {
+                    Some(total) => ui::format(
+                        "Importing… {done} copied of {total}",
+                        &[("done", &done), ("total", &total)],
+                    ),
+                    None => ui::format("Importing… {done} copied", &[("done", &done)]),
+                }
+            }
+            wire::ImportState::Cancelling => {
+                ui::text("Stopping import; keeping the partial file…").into()
+            }
+            wire::ImportState::Finishing => {
+                ui::text("Finishing import; publishing the local file…").into()
+            }
+            wire::ImportState::Complete => ui::text("Publishing the completed local file…").into(),
+            _ => ui::text("Finishing import…").into(),
         });
         self.busy_progress = status
             .total
@@ -629,16 +640,16 @@ impl App {
             _ => false,
         };
         if archive_into_share {
-            self.refuse_remote("Archives cannot be made or unpacked directly on a network share or phone. Use a local folder, then copy the result there.");
+            self.refuse_remote(ui::text("Archives cannot be made or unpacked directly on a network share or phone. Use a local folder, then copy the result there."));
             return Err(request);
         }
         if blocked {
             if matches!(&request, Request::PreparePermanentDelete(_)) {
                 self.release_deletion_dialog();
             }
-            self.refuse_remote(
+            self.refuse_remote(ui::text(
                 "Files here cannot be changed. Import a file to a local folder before changing it.",
-            );
+            ));
             return Err(request);
         }
         if matches!(&request, Request::Space { path } | Request::SpaceMeasured { path, .. } if self.remote.projected(path))
@@ -666,7 +677,9 @@ impl App {
                     self.directory_listed(
                         request,
                         path.clone(),
-                        Err("That remote folder is unavailable. Connect it again.".into()),
+                        Err(
+                            ui::text("That remote folder is unavailable. Connect it again.").into(),
+                        ),
                     );
                     return Err(Request::ListDirectory {
                         owner,

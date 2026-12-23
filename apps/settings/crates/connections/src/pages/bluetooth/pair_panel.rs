@@ -235,14 +235,18 @@ impl Panel {
                 theme::text_size(),
                 theme::role_text(),
             );
-            text.display().draw_in(
-                canvas,
-                area,
-                Align::Centre,
-                code.as_str(),
-                theme::heading_text_size(),
-                theme::role_text_strong(),
-            );
+            {
+                // Whoever can copy the code can answer for the person.
+                let _unrecorded = seeddesk_app_drawing::shown_text::unrecorded();
+                text.display().draw_in(
+                    canvas,
+                    area,
+                    Align::Centre,
+                    code.as_str(),
+                    theme::heading_text_size(),
+                    theme::role_text_strong(),
+                );
+            }
             let progress = Rect::new(
                 content.x,
                 area.bottom() + theme::role_gap(),

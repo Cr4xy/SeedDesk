@@ -5,7 +5,11 @@
 use seeddesk_scene::Vertex3D;
 
 use super::pingpong::{reference_material_fragment, MaterialFragment, MaterialPassUniforms};
-use super::{linear_to_srgb, srgb_to_linear, InputImage, MaterialCpuHook, MeshUniforms};
+use super::{
+    linear_to_srgb, srgb_to_linear, InputImage, MaterialCpuHook, MeshUniforms, PingPongFormat,
+};
+use crate::wgsl::cpu_eval::storable;
+use crate::wgsl::{CpuPass, CpuShader};
 
 /// The most pixels one mesh's depth buffer covers: a 4K viewport.
 const MAX_DEPTH_BUFFER_PIXELS: usize = 3840 * 2160;
@@ -262,13 +266,6 @@ fn union_region(regions: &[[i32; 4]], viewport: [f32; 2]) -> Option<[i32; 4]> {
     out
 }
 
-fn texel(image: &InputImage<'_>, x: i32, y: i32) -> [f32; 4] {
-    let cx = x.clamp(0, image.width as i32 - 1) as usize;
-    let cy = y.clamp(0, image.height as i32 - 1) as usize;
-    let at = (cy * image.width as usize + cx) * 4;
-    std::array::from_fn(|c| f32::from(image.rgba[at + c]) / 255.0)
-}
-
 /// Four exact texel fetches mixed bilinearly, edges clamped: the shader's
 /// `bilinear_albedo` / `bilinear_normal`.
 pub fn bilinear(image: &InputImage<'_>, size: [f32; 2], uv: [f32; 2]) -> [f32; 4] {
@@ -279,10 +276,10 @@ pub fn bilinear(image: &InputImage<'_>, size: [f32; 2], uv: [f32; 2]) -> [f32; 4
     let base = [p[0].floor(), p[1].floor()];
     let f = [p[0] - base[0], p[1] - base[1]];
     let (ix, iy) = (base[0] as i32, base[1] as i32);
-    let a = texel(image, ix, iy);
-    let b = texel(image, ix + 1, iy);
-    let c = texel(image, ix, iy + 1);
-    let d = texel(image, ix + 1, iy + 1);
+    let a = image.texel(ix, iy);
+    let b = image.texel(ix + 1, iy);
+    let c = image.texel(ix, iy + 1);
+    let d = image.texel(ix + 1, iy + 1);
     std::array::from_fn(|i| {
         let top = a[i] + (b[i] - a[i]) * f[0];
         let bottom = c[i] + (d[i] - c[i]) * f[0];
@@ -457,49 +454,80 @@ pub fn shade_fragment(
     }
 }
 
-/// Runs a CPU material pass into `target` (straight encoded sRGB RGBA8), clearing outside the pass
-/// rect to transparent and sampling pixel centers with the CPU hook or
-/// `reference_material_fragment` to match GPU tiers.
+/// What computes a material pass's pixels on the CPU.
+#[derive(Clone, Copy)]
+pub enum MaterialKernel<'a> {
+    /// A hand-written stand-in for the shader.
+    Hook(&'a MaterialCpuHook),
+    /// The shader's own `fs_main`.
+    Shader(&'a CpuShader),
+    /// [`reference_material_fragment`].
+    Reference,
+}
+
+/// Runs a CPU material pass into `target` (`size` pixels in `format`), clearing outside the pass
+/// rect to transparent and shading pixel centers as the GPU tiers do. A channel that is no
+/// number is stored as 0, and an infinite one as the largest float.
+///
+/// Returns whether every pixel was drawn: a pass that took more work than one may leaves the rest
+/// transparent.
 pub fn run_material_pass_cpu(
     target: &mut [u8],
+    format: PingPongFormat,
     size: [u32; 2],
     uniforms: &MaterialPassUniforms,
     inputs: [Option<InputImage<'_>>; 2],
-    hook: Option<&MaterialCpuHook>,
-) {
-    let [w, h] = size;
+    kernel: MaterialKernel<'_>,
+) -> bool {
     target.fill(0);
     let rect = uniforms.rect;
     let span = [(rect[2] - rect[0]).max(1e-6), (rect[3] - rect[1]).max(1e-6)];
-    let x0 = rect[0].max(0.0).floor() as u32;
-    let y0 = rect[1].max(0.0).floor() as u32;
-    let x1 = (rect[2].ceil().max(0.0) as u32).min(w);
-    let y1 = (rect[3].ceil().max(0.0) as u32).min(h);
-    for y in y0..y1 {
-        let cy = y as f32 + 0.5;
-        if cy < rect[1] || cy >= rect[3] {
+    // The pixels whose centers the rectangle covers, along one axis.
+    let covered = |low: f32, high: f32, len: u32| {
+        let first = (low - 0.5).ceil().max(0.0) as u32;
+        let end = (high - 0.5).ceil().max(0.0) as u32;
+        first..end.min(len)
+    };
+    let columns = covered(rect[0], rect[2], size[0]);
+    let rows = covered(rect[1], rect[3], size[1]);
+    if columns.is_empty() || rows.is_empty() {
+        return true;
+    }
+    let bytes = format.bytes_per_pixel();
+    let stride = size[0] as usize * bytes;
+    let mut pass = match kernel {
+        MaterialKernel::Shader(shader) => Some(CpuPass::new(shader, uniforms, inputs)),
+        MaterialKernel::Hook(_) | MaterialKernel::Reference => None,
+    };
+    for y in rows {
+        let first = y as usize * stride + columns.start as usize * bytes;
+        let row = &mut target[first..first + columns.len() * bytes];
+        if let Some(pass) = &mut pass {
+            pass.shade_row(columns.clone(), y, |before, count, channels| {
+                let out = &mut row[before * bytes..(before + count) * bytes];
+                format.encode_run(channels, out);
+            });
             continue;
         }
-        for x in x0..x1 {
+        let cy = y as f32 + 0.5;
+        for (x, out) in columns.clone().zip(row.chunks_exact_mut(bytes)) {
             let cx = x as f32 + 0.5;
-            if cx < rect[0] || cx >= rect[2] {
-                continue;
-            }
             let fragment = MaterialFragment {
                 position: [cx, cy],
                 uv: [(cx - rect[0]) / span[0], (cy - rect[1]) / span[1]],
                 uniforms,
                 inputs,
             };
-            let color = match hook {
-                Some(hook) => hook(&fragment),
-                None => reference_material_fragment(&fragment),
+            let color = match kernel {
+                MaterialKernel::Hook(hook) => hook(&fragment),
+                _ => reference_material_fragment(&fragment),
             };
-            let at = (y as usize * w as usize + x as usize) * 4;
-            for c in 0..4 {
-                let v = if color[c].is_finite() { color[c] } else { 0.0 };
-                target[at + c] = (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-            }
+            format.encode(color.map(storable), out);
         }
     }
+    let whole = !pass.is_some_and(|pass| pass.gave_up());
+    if !whole {
+        tracing::warn!("a material pass took too much work on the CPU and was drawn in part");
+    }
+    whole
 }

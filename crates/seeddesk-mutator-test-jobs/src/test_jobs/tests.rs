@@ -85,7 +85,7 @@ fn sdscheduler_health_reports_stopped_server_down_and_login_required() {
     let shared = tempfile::tempdir().unwrap();
     assert!(read_health(shared.path(), 1000.0).is_empty());
 
-    record_service_stopped(shared.path()).unwrap();
+    sdscheduler_ipc::record_service_stopped(shared.path()).unwrap();
     assert_eq!(read_health(shared.path(), 1000.0), ["jobs.health.stopped"]);
 
     {
@@ -158,7 +158,7 @@ fn sdscheduler_health_reports_stopped_server_down_and_login_required() {
     // so once the server stops again without any enabled remote servers or new
     // stopped note, health stays quiet.
     assert!(
-        !shared.path().join(SERVICE_STOPPED_NOTE).exists(),
+        !sdscheduler_ipc::service_is_noted_stopped(shared.path()),
         "healthy status clears stale service-stopped note"
     );
     assert!(read_health(shared.path(), 1000.0).is_empty());

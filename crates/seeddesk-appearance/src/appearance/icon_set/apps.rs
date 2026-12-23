@@ -47,7 +47,7 @@ pub enum Common {
 }
 
 impl Common {
-    pub const ALL: [Self; 62] = [
+    pub const ALL: [Self; 65] = [
         Self::Command(CommandIcon::Print),
         Self::Command(CommandIcon::Help),
         Self::Command(CommandIcon::Refresh),
@@ -63,6 +63,9 @@ impl Common {
         Self::Command(CommandIcon::Rectangle),
         Self::Command(CommandIcon::Ellipse),
         Self::Command(CommandIcon::Crop),
+        Self::Command(CommandIcon::Resize),
+        Self::Command(CommandIcon::FlipAcross),
+        Self::Command(CommandIcon::FlipDown),
         Self::Command(CommandIcon::Rotate),
         Self::Command(CommandIcon::Grid),
         Self::Command(CommandIcon::Move),

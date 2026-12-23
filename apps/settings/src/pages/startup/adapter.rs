@@ -32,6 +32,15 @@ impl StartupPage {
     }
 }
 
+#[cfg(test)]
+impl StartupPage {
+    pub(crate) fn fixture() -> Self {
+        Self {
+            app: App::fixture(),
+        }
+    }
+}
+
 impl Page for StartupPage {
     fn shown(&mut self, shown: bool) {
         self.app.shown(shown);

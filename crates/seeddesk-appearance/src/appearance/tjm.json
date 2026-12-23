@@ -1,25 +1,4 @@
 {
-  "effect.rs": {
-    "jobs": [
-      "fmt-seeddesk-appearance",
-      "clippy-seeddesk-appearance",
-      "tests-root-lib-seeddesk-appearance",
-      "tests-root-nd-lib-seeddesk-appearance",
-      "@app-test-builds-using-seeddesk-appearance",
-      "@app-payloads-using-seeddesk-appearance",
-      "clippy-seeddesk-desktop",
-      "build-rust-desktop-no-default-features",
-      "build-rust-desktop-all-features",
-      "build-runtime-desktop",
-      "build-runtime-renderer",
-      "tests-desktop-bin-seeddesk-desktop",
-      "tests-root-headless-session",
-      "build-theme-check",
-      "@asset-theme-checks",
-      "build-calculator-footage",
-      "build-seedterm-footage"
-    ]
-  },
   "icon_set.rs": {
     "jobs": [
       "fmt-seeddesk-appearance",
@@ -63,27 +42,6 @@
       "tests-desktop-bin-seeddesk-desktop",
       "@app-payloads-using-seeddesk-appearance",
       "tests-mutator-portals",
-      "build-calculator-footage",
-      "build-seedterm-footage"
-    ]
-  },
-  "living_background.rs": {
-    "jobs": [
-      "fmt-seeddesk-appearance",
-      "clippy-seeddesk-appearance",
-      "tests-root-lib-seeddesk-appearance",
-      "tests-root-nd-lib-seeddesk-appearance",
-      "@app-test-builds-using-seeddesk-appearance",
-      "@app-payloads-using-seeddesk-appearance",
-      "clippy-seeddesk-desktop",
-      "build-rust-desktop-no-default-features",
-      "build-rust-desktop-all-features",
-      "build-runtime-desktop",
-      "build-runtime-renderer",
-      "tests-desktop-bin-seeddesk-desktop",
-      "tests-root-headless-session",
-      "build-theme-check",
-      "@asset-theme-checks",
       "build-calculator-footage",
       "build-seedterm-footage"
     ]
@@ -329,27 +287,6 @@
     ]
   },
   "window_deform.rs": {
-    "jobs": [
-      "fmt-seeddesk-appearance",
-      "clippy-seeddesk-appearance",
-      "tests-root-lib-seeddesk-appearance",
-      "tests-root-nd-lib-seeddesk-appearance",
-      "@app-test-builds-using-seeddesk-appearance",
-      "@app-payloads-using-seeddesk-appearance",
-      "clippy-seeddesk-desktop",
-      "build-rust-desktop-no-default-features",
-      "build-rust-desktop-all-features",
-      "build-runtime-desktop",
-      "build-runtime-renderer",
-      "tests-desktop-bin-seeddesk-desktop",
-      "tests-root-headless-session",
-      "build-theme-check",
-      "@asset-theme-checks",
-      "build-calculator-footage",
-      "build-seedterm-footage"
-    ]
-  },
-  "window_effect.rs": {
     "jobs": [
       "fmt-seeddesk-appearance",
       "clippy-seeddesk-appearance",

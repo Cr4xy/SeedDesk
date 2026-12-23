@@ -1,12 +1,12 @@
-//! One owned Settings worker; the model remains the UI's sole owner.
+//! The tablet page's requests. `FormPage` runs the whole model on an actor
+//! thread of its own, so each request is made and answered right there: the
+//! view published after a press already shows what the desktop answered.
 use super::{
-    model::{Action, Job, PageModel},
+    model::{Action, Change, Job, PageModel},
     service::{Failure, Inventory, Request},
 };
-use seeddesk_app_storage::owned_work::{Completion, OwnedWorkSlot, WorkerReply};
-use std::sync::{mpsc, Arc};
 
-type Relay = Arc<
+type Relay = Box<
     dyn Fn(&[u8]) -> Result<Vec<u8>, seeddesk_app_services::desktop_service::NoAnswer>
         + Send
         + Sync,
@@ -14,63 +14,34 @@ type Relay = Arc<
 #[derive(Default)]
 pub struct Worker {
     pub model: PageModel,
-    slot: OwnedWorkSlot<Result<Inventory, Failure>>,
-    job: Option<Job>,
     relay: Option<Relay>,
 }
 impl Worker {
     pub fn dispatch(&mut self, action: Action) {
-        if let Some(job) = self.model.action(action) {
-            self.start(job);
-        }
-    }
-    fn start(&mut self, job: Job) {
-        let relay = self.relay.clone();
-        let request = job.request.clone();
-        let result = self.slot.start_foreground(|| start(request, relay));
-        assert!(result.is_ok(), "model and owned worker admission agree");
-        self.job = Some(job);
-    }
-    pub fn poll(&mut self) -> bool {
-        let Some(received) = self.slot.try_receive() else {
-            return false;
-        };
-        let result = match received.reply {
-            WorkerReply::Answer(result) => result,
-            WorkerReply::Disconnected => Err(Failure::Unreachable),
-        };
-        let completion = if result.is_ok() {
-            Completion::Succeeded
-        } else {
-            Completion::Failed
-        };
-        self.slot
-            .accept(&received.token, completion)
-            .expect("owned tablet result");
-        let job = self.job.take().expect("admitted job");
-        if let Some(next) = self.model.complete(job.identity, result) {
-            self.start(next);
-        }
-        true
-    }
-    /// Wait, on the form's own thread and never a window's, until no request
-    /// is pending, taking each answer as it comes. A save on the way out
-    /// answers only once its writes are done.
-    pub fn finish_pending(&mut self) {
-        while self.model.busy() {
-            if !self.poll() {
-                self.slot.wait_for_reply(std::time::Duration::from_secs(60));
-            }
-        }
+        let job = self.model.action(action);
+        self.run(job);
     }
     /// Change a tablet that need not be the one shown, as saving its drafts
-    /// does. Answers whether the change was started.
-    pub fn save_draft(&mut self, device: u64, changes: Vec<super::model::Change>) -> bool {
-        let Some(job) = self.model.save_draft(device, changes) else {
-            return false;
-        };
-        self.start(job);
-        true
+    /// does. Answers whether the desktop was asked.
+    pub fn save_draft(&mut self, device: u64, changes: Vec<Change>) -> bool {
+        let job = self.model.save_draft(device, changes);
+        let asked = job.is_some();
+        self.run(job);
+        asked
+    }
+    /// Make a request and whatever its answer calls for: an unanswered
+    /// change is followed by a read of what is in use.
+    fn run(&mut self, mut next: Option<Job>) {
+        while let Some(job) = next {
+            let answer = self.ask(&job.request);
+            next = self.model.complete(job.identity, answer);
+        }
+    }
+    fn ask(&self, request: &Request) -> Result<Inventory, Failure> {
+        match &self.relay {
+            Some(relay) => request.call(relay),
+            None => request.run(),
+        }
     }
     #[cfg(any(test, feature = "test-support"))]
     pub fn with_relay(
@@ -80,41 +51,25 @@ impl Worker {
             + 'static,
     ) -> Self {
         Self {
-            relay: Some(Arc::new(relay)),
+            relay: Some(Box::new(relay)),
             ..Self::default()
         }
     }
-}
-fn start(request: Request, relay: Option<Relay>) -> mpsc::Receiver<Result<Inventory, Failure>> {
-    let (send, receive) = mpsc::sync_channel(1);
-    #[cfg(feature = "test-support")]
-    let controlled = relay.is_some();
-    let run = move || {
-        let answer = match relay {
-            Some(relay) => request.call(|body| relay(body)),
-            None => request.run(),
-        };
-        let _ = send.send(answer);
-        seeddesk_settings_ui::wake::ring();
-    };
-    #[cfg(feature = "test-support")]
-    if controlled {
-        run();
-        return receive;
-    }
-    #[cfg(not(test))]
-    std::thread::spawn(run);
-    #[cfg(test)]
-    run();
-    receive
 }
 #[cfg(test)]
 mod tests {
     use super::super::service::{Reply, VERSION};
     use super::*;
+    use std::sync::{Arc, Mutex};
     #[test]
-    fn worker_accepts_owned_reply_and_query_does_not_write_settings() {
-        let mut worker = Worker::with_relay(|body| {
+    fn a_request_is_answered_on_the_calling_thread_before_dispatch_returns() {
+        let caller = std::thread::current().id();
+        let mut worker = Worker::with_relay(move |body| {
+            assert_eq!(
+                std::thread::current().id(),
+                caller,
+                "the form's actor already keeps the window free"
+            );
             assert_eq!(
                 serde_json::from_slice::<Request>(body).unwrap(),
                 Request::query()
@@ -129,10 +84,53 @@ mod tests {
             .unwrap())
         });
         worker.dispatch(Action::Refresh);
-        assert!(worker.model.busy());
-        assert!(worker.poll());
         assert_eq!(worker.model.inventory.serial, 8);
         assert!(!worker.model.busy());
-        assert!(!worker.poll());
+    }
+    #[test]
+    fn an_unanswered_change_is_read_back_once_and_never_resent() {
+        use super::super::model::{Change, Target};
+        use super::super::service::{Device, Settings};
+        use seeddesk_app_services::desktop_service::NoAnswer;
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let seen = asked.clone();
+        let mut worker = Worker::with_relay(move |body| {
+            seen.lock()
+                .unwrap()
+                .push(serde_json::from_slice::<Request>(body).unwrap());
+            Err(NoAnswer::StillWorking("busy".into()))
+        });
+        worker.model.inventory = Inventory {
+            serial: 3,
+            devices: vec![Device {
+                device: 7,
+                name: "Tablet".into(),
+                size_mm: None,
+                association: "serial".into(),
+                defaults: Settings::default(),
+                current: Settings::default(),
+                configured: Settings::default(),
+                problem: None,
+                problem_code: None,
+            }],
+            ..Inventory::default()
+        };
+        worker.model.selected = Some(7);
+        worker.dispatch(Action::Change {
+            target: Target {
+                serial: 3,
+                device: 7,
+            },
+            change: Change::Reset,
+        });
+        assert_eq!(
+            *asked.lock().unwrap(),
+            [Request::reset(3, 7), Request::query()]
+        );
+        assert_eq!(
+            worker.model.notice,
+            Some(super::super::model::Notice::Unconfirmed)
+        );
+        assert!(!worker.model.busy());
     }
 }

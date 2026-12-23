@@ -10,7 +10,7 @@ mod tests;
 use super::theme;
 pub(super) use chooser::Chooser;
 pub(super) use presentation::{Action, Availability, Key, Row};
-use seeddesk_app_drawing::{geom::Rect, text::Text};
+use seeddesk_app_drawing::text::Text;
 use seeddesk_app_widgets::{
     commands, field::Field, field_input, keys::Key as KeyPress, scroll_view::ScrollView,
 };
@@ -220,11 +220,42 @@ impl Panel {
         self.latest = rows.clone();
         // Protective disabling is immediate; enabling, labels and positions wait.
         let mut changed = false;
+        let over = self.holds_still(&rows);
+        // Older rows still waiting are replaced by these.
+        let _ = self.stable.pointer(over);
         if let Some(rows) = self.stable.offer(rows) {
             self.apply(rows);
             changed = true;
+        } else {
+            changed |= self.refresh_words();
         }
         changed || self.shown != self.latest
+    }
+    /// While the rows hold still, what they say goes on changing, such as how
+    /// much of a file has arrived, as long as no control moves for it.
+    fn refresh_words(&mut self) -> bool {
+        let mut rows = self.shown.clone();
+        for row in &mut rows {
+            if let Some(latest) = self.latest.iter().find(|latest| latest.key == row.key) {
+                row.title.clone_from(&latest.title);
+                row.detail.clone_from(&latest.detail);
+            }
+        }
+        if rows == self.shown || !self.layout_of(&rows).same_controls(&self.layout()) {
+            return false;
+        }
+        self.shown = rows;
+        true
+    }
+    fn settle_rows(&mut self) {
+        // With nothing waiting, the next rows decide for themselves.
+        let Some(next) = self.stable.pending() else {
+            return;
+        };
+        let over = self.holds_still(next);
+        if let Some(rows) = self.stable.pointer(over) {
+            self.apply(rows);
+        }
     }
     fn apply(&mut self, rows: Vec<Row>) {
         self.shown = rows;
@@ -428,12 +459,7 @@ impl Panel {
     }
     pub fn pointer_moved(&mut self, x: f64, y: f64) -> bool {
         self.pointer = Some((x, y));
-        if let Some(rows) = self
-            .stable
-            .pointer(Rect::new(0, 0, self.width, self.height).holds(x, y))
-        {
-            self.apply(rows);
-        }
+        self.settle_rows();
         let layout = self.layout();
         let dragged = self.scroll.drag(layout.bar, x, y, layout.extent);
         let target = self.layout().target(x, y);
@@ -447,9 +473,7 @@ impl Panel {
         self.pressing.cancel();
         self.scroll.release();
         self.stable.release();
-        if let Some(rows) = self.stable.pointer(false) {
-            self.apply(rows);
-        }
+        self.settle_rows();
         true
     }
     pub fn press(&mut self) -> bool {
@@ -474,9 +498,7 @@ impl Panel {
                 self.activate(held);
             }
         }
-        if let Some(rows) = self.stable.take_ready() {
-            self.apply(rows);
-        }
+        self.settle_rows();
         true
     }
     pub fn scroll_by(&mut self, pixels: isize) -> bool {

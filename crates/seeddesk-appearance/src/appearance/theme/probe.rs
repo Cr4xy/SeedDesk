@@ -183,13 +183,6 @@ pub fn style_gallery(mut snapshot: Snapshot) -> Snapshot {
         // Original-only colour could not be told from a probe one: the probe
         // draws its high-contrast pictures without it.
         snapshot.preferences.high_contrast = false;
-    } else if let Some(theme) = crate::appearance::effect::gallery_theme(chosen) {
-        snapshot.preferences.theme =
-            ThemeName::new(chosen).expect("a gallery theme's name is one a preference holds");
-        snapshot.theme = Some(Arc::new(Published {
-            accent: snapshot.preferences.accent,
-            theme: theme.resolved(snapshot.preferences.accent),
-        }));
     } else if let Ok(name) = ThemeName::new(chosen) {
         assert!(
             name.is_shipped(),

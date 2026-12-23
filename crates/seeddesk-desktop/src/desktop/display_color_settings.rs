@@ -5,8 +5,8 @@ use seeddesk_ui::appearance::skin;
 
 pub(super) fn color_tab(layout: &SettingsLayout) -> Rect {
     Rect {
-        x: power_tab(layout).x - 120,
-        width: 120,
+        x: power_tab(layout).x - PAGE_TAB_WIDTH,
+        width: PAGE_TAB_WIDTH,
         ..layout.title
     }
 }
@@ -38,10 +38,7 @@ pub(super) fn push_color_settings(
     let prefs = color_preferences_for_ui(state);
     let color = generation_state(state).display_color.clone();
     let ready = color_controls_ready(state);
-    let picker_waiting = generation_state(state)
-        .portal_file_chooser
-        .as_ref()
-        .is_some_and(|chooser| chooser.asker == FileQuestionAsker::DisplayColor);
+    let picker_waiting = color_profile_question_open(state);
     let display = settings_display(state, settings, settings.selected);
     let target = display.and_then(DesktopDisplay::physical_target);
     let controllable = selected_color_target(state, settings).is_some();
@@ -263,12 +260,12 @@ pub(super) fn push_color_settings(
         } else if color.import_busy {
             ui_static("Reading profile… Apply after it finishes.").to_owned()
         } else if let Err(error) = prefs.validate() {
-            error.to_string()
+            ui_text(&error.to_string())
         } else {
             color
                 .notice
-                .clone()
-                .unwrap_or_else(|| color_application_label(state, display))
+                .as_deref()
+                .map_or_else(|| color_application_label(state, display), ui_text)
         };
         let identity = if target
             .as_ref()
@@ -499,6 +496,16 @@ pub(super) fn display_settings_targets(
 ) -> Vec<(Rect, String, &'static str, bool)> {
     let color_page = generation_state(state).display_color.settings_page
         && !generation_state(state).power.settings_page;
+    let open_settings = open_settings_button(layout)
+        .filter(|_| !generation_state(state).power.settings_page)
+        .map(|button| {
+            (
+                button,
+                ui_static("Open in Settings…").to_owned(),
+                "button",
+                true,
+            )
+        });
     let color_label = if color_page {
         ui_static("Displays")
     } else {
@@ -551,6 +558,7 @@ pub(super) fn display_settings_targets(
                 }
             }
         }
+        targets.extend(open_settings);
         return targets;
     }
     let ready = color_controls_ready(state);
@@ -575,10 +583,7 @@ pub(super) fn display_settings_targets(
             ready
                 && physical
                 && !generation_state(state).display_color.import_busy
-                && !generation_state(state)
-                    .portal_file_chooser
-                    .as_ref()
-                    .is_some_and(|chooser| chooser.asker == FileQuestionAsker::DisplayColor)
+                && !color_profile_question_open(state)
                 && color_preferences_for_ui(state).validate().is_ok(),
         ),
         (
@@ -626,6 +631,7 @@ pub(super) fn display_settings_targets(
         "button",
         ready && physical,
     ));
+    targets.extend(open_settings);
     targets
 }
 

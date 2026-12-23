@@ -110,9 +110,6 @@ pub fn tab_height() -> i32 {
 pub fn tab_width() -> i32 {
     scaled_spacing(|s| s.app_stopwatch_tab_width)
 }
-pub fn chime_width() -> i32 {
-    scaled_spacing(|s| s.app_stopwatch_chime_width)
-}
 
 pub fn dial_thickness() -> i32 {
     scaled_spacing(|s| s.app_stopwatch_dial_thickness)
@@ -182,12 +179,6 @@ pub fn lap_time_minimum() -> i32 {
 pub fn field_width() -> i32 {
     scaled_spacing(|s| s.app_stopwatch_field_width)
 }
-pub fn field_label_width() -> i32 {
-    scaled_spacing(|s| s.app_stopwatch_field_label_width)
-}
-pub fn name_label_width() -> i32 {
-    scaled_spacing(|s| s.app_stopwatch_name_label_width)
-}
 pub fn name_field_width() -> i32 {
     scaled_spacing(|s| s.app_stopwatch_name_field_width)
 }
@@ -205,7 +196,9 @@ pub fn tile_ring_inset() -> i32 {
     scaled_spacing(|s| s.app_stopwatch_tile_ring_inset)
 }
 pub fn ticks_from() -> i32 {
-    scaled_spacing(|s| s.app_stopwatch_ticks_from)
+    // Geometric dial-diameter threshold, not a font size: larger interface text
+    // must not hide tick marks on a full-size dial.
+    spacing(|s| s.app_stopwatch_ticks_from)
 }
 pub const LINE_MINIMUM: i32 = 40;
 pub fn remove_width() -> i32 {

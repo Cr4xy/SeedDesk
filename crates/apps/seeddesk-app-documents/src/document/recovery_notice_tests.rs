@@ -168,3 +168,32 @@ fn retrying_a_failed_look_or_read_looks_again_and_offers_the_kept_copy() {
         crate::document::recovery::finish_drains();
     }
 }
+
+#[test]
+fn the_window_is_woken_by_the_writer_for_a_failure_and_for_its_retry() {
+    let directory = Directory::new("recovery-notice-wake");
+    // Copies are kept below a file, where no directory can be made.
+    seeddesk_atomic_file::write(directory.join("in-the-way"), b"a file").unwrap();
+    let mut flow: Flow = Flow::keeping(
+        kind(),
+        Recent::at(directory.join("recent-files.json")),
+        Autosave::in_directory(Some(directory.join("in-the-way/unsaved"))),
+    );
+    let (woke, wakes) = std::sync::mpsc::channel();
+    flow.wake_recovery_with(std::sync::Arc::new(move || {
+        let _ = woke.send(());
+    }));
+    flow.changed(Instant::now());
+    flow.keep_copy(b"a picture".to_vec());
+    wakes.recv().expect("the writer wakes the window");
+    let failed = notice(&mut flow);
+    assert_eq!(failed.failure, RecoveryFailure::Write);
+    assert_eq!(
+        flow.retry_recovery(&failed.retry),
+        RetryRecovery::CaptureNow
+    );
+    flow.keep_copy(b"a picture".to_vec());
+    wakes.recv().expect("and again for the retry");
+    assert_eq!(notice(&mut flow).failure, RecoveryFailure::Write);
+    flow.finish_recovery_for_test();
+}

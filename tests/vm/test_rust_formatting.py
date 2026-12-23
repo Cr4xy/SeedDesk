@@ -574,6 +574,23 @@ rust_formatting.run_units(
         self.assertEqual((root / "crates/apps/unselected/src/lib.rs").read_text(),
                          UNFORMATTED_SOURCE.format(name="unselected", value=2))
 
+    def test_theme_wasm_sources_share_their_package_write_and_check_coverage(self) -> None:
+        root, units = _fleet_checkout(self.directory)
+        wasm_lib = root / "themes/vitrail/wasm-src/lib.rs"
+        wasm_child = root / "themes/vitrail/wasm-src/ornaments.rs"
+        original_lib = "mod ornaments;\n" + UNFORMATTED_SOURCE.format(name="step", value=1)
+        original_child = UNFORMATTED_SOURCE.format(name="ornament", value=2)
+        _write(wasm_lib, original_lib)
+        _write(wasm_child, original_child)
+        for check, expected in ((True, 1), (False, 0), (True, 0)):
+            returncode, stdout, stderr = self.run_fleet(root, units[:1], check=check)
+            self.assertEqual(returncode, expected, stdout + stderr)
+            if check and expected:
+                self.assertEqual(wasm_lib.read_text(), original_lib, "check must not rewrite its input")
+                self.assertEqual(wasm_child.read_text(), original_child)
+        self.assertIn("-> u8 {", wasm_lib.read_text())
+        self.assertIn("-> u8 {", wasm_child.read_text())
+
     def test_include_discovery_excludes_generated_vendored_and_other_package_files(self) -> None:
         root, units = _fleet_checkout(self.directory)
         protected = {

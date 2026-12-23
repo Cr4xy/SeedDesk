@@ -4,7 +4,7 @@
 use crate::format;
 use crate::machine::Machine;
 use crate::probe::util;
-use crate::report::{Category, Group, Tone};
+use crate::report::{BarScale, Category, Group, Tone};
 use seeddesk_app_drawing::widget::WidgetSource;
 use seeddesk_app_drawing::widget_source;
 use seeddesk_app_services::regional;
@@ -131,10 +131,12 @@ pub fn supply(machine: &Machine, name: &str) -> Group {
             }),
     );
     if let Some(capacity) = machine.number(&format!("{directory}/capacity")) {
-        group.bar(
+        let fraction = capacity as f64 / 100.0;
+        group.bar_scaled(
             crate::locale::label("Charge"),
-            format!("{capacity}%"),
-            capacity as f64 / 100.0,
+            format::percent(fraction),
+            fraction,
+            BarScale::Charge,
         );
     }
     group.optional(
@@ -229,21 +231,22 @@ fn energy_rows(group: &mut Group, machine: &Machine, directory: &str) {
         if let (Some(full), Some(design)) = (full, design) {
             if design > 0 {
                 let health = full as f64 / design as f64;
-                group.bar(
+                let full_text = write(full);
+                let design_text = write(design);
+                let percent = format::percent(health);
+                group.bar_scaled(
                     crate::locale::label("Health"),
                     crate::locale::label_message_raw(
-                        "{full} of an original {design}",
+                        "{percent} ({full} of an original {design})",
                         &[
-                            ("full", &(write(full)).to_string()),
-                            ("design", &(write(design)).to_string()),
+                            ("percent", &percent),
+                            ("full", &full_text),
+                            ("design", &design_text),
                         ],
-                        format!(
-                            "{full} of an original {design}",
-                            full = write(full),
-                            design = write(design)
-                        ),
+                        format!("{percent} ({full_text} of an original {design_text})"),
                     ),
                     health,
+                    BarScale::Health,
                 );
             }
         }
@@ -270,18 +273,26 @@ pub fn backlight(machine: &Machine, name: &str) -> Group {
         .number(&format!("{directory}/actual_brightness"))
         .or_else(|| machine.number(&format!("{directory}/brightness")));
     match (current, maximum) {
-        (Some(current), Some(maximum)) if maximum > 0 => group.bar(
-            crate::locale::label("Brightness"),
-            crate::locale::label_message_raw(
-                "{current} of {maximum}",
-                &[
-                    ("current", &(current).to_string()),
-                    ("maximum", &(maximum).to_string()),
-                ],
-                format!("{current} of {maximum}"),
-            ),
-            current as f64 / maximum as f64,
-        ),
+        (Some(current), Some(maximum)) if maximum > 0 => {
+            let fraction = current as f64 / maximum as f64;
+            let percent = format::percent(fraction);
+            let current_text = regional::integer(current);
+            let maximum_text = regional::integer(maximum);
+            group.bar_scaled(
+                crate::locale::label("Brightness"),
+                crate::locale::label_message_raw(
+                    "{percent} ({current} of {maximum})",
+                    &[
+                        ("percent", &percent),
+                        ("current", &current_text),
+                        ("maximum", &maximum_text),
+                    ],
+                    format!("{percent} ({current_text} of {maximum_text})"),
+                ),
+                fraction,
+                BarScale::Neutral,
+            );
+        }
         (Some(current), _) => group.row(crate::locale::label("Brightness"), current.to_string()),
         _ => {}
     }
@@ -410,8 +421,22 @@ mod tests {
             .expect("a battery group");
         assert_eq!(battery.title, "Battery DELL 5XJ2N12");
         assert_eq!(value(battery, "Charge"), "68%");
+        assert_eq!(
+            row(battery, "Charge").bar,
+            Some(crate::report::Bar {
+                fraction: 0.68,
+                scale: crate::report::BarScale::Charge,
+            })
+        );
         assert_eq!(value(battery, "Stored"), "35.36 Wh of 52.00 Wh");
-        assert_eq!(value(battery, "Health"), "52.00 Wh of an original 60.00 Wh");
+        assert_eq!(
+            value(battery, "Health"),
+            "87% (52.00 Wh of an original 60.00 Wh)"
+        );
+        assert_eq!(
+            row(battery, "Health").bar.map(|bar| bar.scale),
+            Some(crate::report::BarScale::Health)
+        );
         assert_eq!(value(battery, "Voltage"), "11.400 V");
         assert_eq!(value(battery, "Power draw"), "8.25 W");
         assert_eq!(value(battery, "Charge cycles"), "214");
@@ -439,11 +464,14 @@ mod tests {
             .iter()
             .find(|group| group.title.starts_with("Backlight"))
             .expect("a backlight group");
-        assert_eq!(value(backlight, "Brightness"), "48000 of 96000");
+        assert_eq!(value(backlight, "Brightness"), "50% (48000 of 96000)");
         assert_eq!(
             row(backlight, "Brightness").bar,
-            Some(0.5),
-            "half of the maximum reads as half a bar"
+            Some(crate::report::Bar {
+                fraction: 0.5,
+                scale: crate::report::BarScale::Neutral,
+            }),
+            "half of the maximum reads as half a neutral bar"
         );
         let policy = category.groups.last().expect("a policy group");
         assert_eq!(value(policy, "Sleep states"), "freeze mem disk");

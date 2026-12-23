@@ -67,6 +67,10 @@ pub struct ProviderAccount {
     /// while another model still has capacity on the same subscription.
     #[serde(default)]
     pub failures: BTreeMap<String, u64>,
+    /// Models explicitly refused on this sign-in, by context key. Access to
+    /// a program and ordinary access to the same provider ID are distinct.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub model_refusals: BTreeMap<String, u64>,
     /// Timestamp when stored sign-in was last refused. Blocks all models on this account until a
     /// subsequent reading succeeds or the account is signed in again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -103,12 +107,19 @@ impl ModelAccess {
     }
 
     pub fn supports(&self, model: &str, program: &str, now: u64) -> bool {
-        self.is_current(now)
-            && self
-                .models
-                .get(model)
-                .and_then(Option::as_ref)
-                .is_some_and(|programs| programs.iter().any(|value| value == program))
+        self.is_current(now) && self.lists(model, Some(program))
+    }
+
+    /// Compare the contents of two catalogues, including the last successful
+    /// one retained after a probe failed. Admission also checks freshness.
+    pub fn lists(&self, model: &str, program: Option<&str>) -> bool {
+        self.models.get(model).is_some_and(|programs| {
+            program.is_none_or(|required| {
+                programs
+                    .as_ref()
+                    .is_some_and(|values| values.iter().any(|value| value == required))
+            })
+        })
     }
 
     /// The models this reading names under Daybreak Blue, whatever its age.
@@ -153,6 +164,7 @@ impl ProviderAccount {
             limit_resets_available: None,
             credits_balance: None,
             failures: BTreeMap::new(),
+            model_refusals: BTreeMap::new(),
             signed_out: None,
             model_access: None,
         }
@@ -179,11 +191,20 @@ impl ProviderAccount {
     /// including last-resort resume and login recovery, must use this fence.
     pub fn admits_model(&self, model: impl Into<RepairModel>, now: u64) -> bool {
         let model = model.into();
-        let Some((spec, offering)) = model
-            .spec()
-            .and_then(|spec| Some((spec, spec.security_offering()?)))
-        else {
+        let Some(spec) = model.spec() else {
             return true;
+        };
+        if self.model_refusals.contains_key(spec.context_key) {
+            return false;
+        }
+        let Some(offering) = spec.security_offering() else {
+            // Codex asks for the full catalogue, including hidden models.
+            // Missing, empty, stale and failed readings leave access unknown.
+            return self.model_access.as_ref().is_none_or(|access| {
+                !access.is_current(now)
+                    || access.models.is_empty()
+                    || access.lists(spec.provider_id, None)
+            });
         };
         self.signed_out.is_none()
             && match offering {
@@ -304,7 +325,8 @@ impl ProviderAccounts {
             ensure!(
                 account.label.len() <= 256
                     && account.name.as_ref().is_none_or(|name| name.len() <= 256)
-                    && account.failures.len() <= MAX_ACCOUNT_FAILURE_MARKS,
+                    && account.failures.len() <= MAX_ACCOUNT_FAILURE_MARKS
+                    && account.model_refusals.len() <= MAX_ACCOUNT_FAILURE_MARKS,
                 "The saved {provider_label} account entry is too large"
             );
         }
@@ -411,7 +433,15 @@ impl ProviderAccounts {
         previous
             .filter(|account| !account.is_exhausted(model, now))
             .or_else(|| self.select(model, now))
+            // An unmeasured login cannot displace a chat waiting for its
+            // sign-in or quota to recover. If the model itself was refused,
+            // the old login is ineligible even for this fallback.
             .or(previous)
+            .or_else(|| {
+                self.accounts
+                    .iter()
+                    .find(|account| account.capacity(model, now) == ProviderCapacity::Unknown)
+            })
             .or_else(|| {
                 self.accounts
                     .iter()

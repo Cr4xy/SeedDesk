@@ -31,6 +31,23 @@ impl Extensions {
     }
 }
 
+/// Bitflags for `OSC 133` semantic prompt integration marks on a line.
+pub const PROMPT_START: u8 = 1 << 0;
+pub const COMMAND_START: u8 = 1 << 1;
+pub const OUTPUT_START: u8 = 1 << 2;
+pub const COMMAND_FINISHED: u8 = 1 << 3;
+pub const ALL_PROMPT_MARKS: u8 = PROMPT_START | COMMAND_START | OUTPUT_START | COMMAND_FINISHED;
+
+/// One contiguous run of cells belonging to an `OSC 8` explicit hyperlink.
+/// Stored sorted and non-overlapping inside `Row` so normal lines allocate nothing
+/// and `Cell` stays 16 bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LinkSpan {
+    pub start: usize,
+    pub end: usize,
+    pub id: u32,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Extension {
     column: usize,
@@ -41,6 +58,7 @@ struct Extension {
 struct Row {
     cells: Vec<Cell>,
     extensions: Vec<Extension>,
+    links: Vec<LinkSpan>,
 }
 
 // Preserve reservations across COW. In particular, a leading run reserved four
@@ -60,6 +78,7 @@ impl Clone for Row {
         Self {
             cells: self.cells.clone(),
             extensions,
+            links: self.links.clone(),
         }
     }
 }
@@ -76,6 +95,8 @@ pub struct Line {
     pub wrapped: bool,
     /// Exclusive text endpoint before a wrap; an early wide-glyph wrap leaves padding.
     continuation_end: usize,
+    /// `OSC 133` semantic prompt marks set on this row (bitmask of `PROMPT_*`).
+    pub prompt_marks: u8,
     quota: Option<Arc<Extensions>>,
     charge: usize,
 }
@@ -87,6 +108,7 @@ impl Clone for Line {
             revision: self.revision,
             wrapped: self.wrapped,
             continuation_end: self.continuation_end,
+            prompt_marks: self.prompt_marks,
             quota: None,
             charge: 0,
         }
@@ -98,6 +120,7 @@ impl PartialEq for Line {
             && self.visible == other.visible
             && self.wrapped == other.wrapped
             && self.continuation_end == other.continuation_end
+            && self.prompt_marks == other.prompt_marks
     }
 }
 impl Eq for Line {}
@@ -144,11 +167,13 @@ impl Line {
             data: Arc::new(Row {
                 cells: vec![Cell::erased(style); columns],
                 extensions: Vec::new(),
+                links: Vec::new(),
             }),
             visible: columns,
             revision: 0,
             wrapped: false,
             continuation_end: 0,
+            prompt_marks: 0,
             quota: None,
             charge: 0,
         }
@@ -164,6 +189,7 @@ impl Line {
         out.usize(self.visible);
         out.bool(self.wrapped);
         out.usize(self.continuation_end);
+        out.u8(self.prompt_marks);
         let cells = &self.data.cells;
         out.usize(cells.len());
         let characters: String = cells.iter().map(|cell| cell.character).collect();
@@ -186,6 +212,12 @@ impl Line {
             out.str(&extension.text);
             out.bool(extension.leading);
         }
+        out.usize(self.data.links.len());
+        for link in &self.data.links {
+            out.usize(link.start);
+            out.usize(link.end);
+            out.u32(link.id);
+        }
     }
 
     /// Decode an encoded line, charging its combined marks to quota; fails on inconsistent
@@ -198,9 +230,13 @@ impl Line {
         let visible = input.usize()?;
         let wrapped = input.bool()?;
         let continuation_end = input.usize()?;
+        let prompt_marks = input.u8()?;
+        if prompt_marks & !ALL_PROMPT_MARKS != 0 {
+            return Err(Malformed("unknown prompt marks"));
+        }
         let length = input.bounded(0, MAX_CARRIED_COLUMNS)?;
         let characters: Vec<char> = input.string()?.chars().collect();
-        if characters.len() != length || visible > length {
+        if characters.len() != length || visible > MAX_CARRIED_COLUMNS {
             return Err(Malformed("a line whose cells do not match its text"));
         }
         let runs = input.count(9)?;
@@ -236,12 +272,32 @@ impl Line {
                 leading,
             });
         }
+        let link_count = input.count(20)?;
+        let mut links: Vec<LinkSpan> = Vec::with_capacity(link_count);
+        for _ in 0..link_count {
+            let start = input.usize()?;
+            let end = input.usize()?;
+            let id = input.u32()?;
+            if id == 0
+                || start >= end
+                || end > length
+                || links.last().is_some_and(|last| last.end > start)
+            {
+                return Err(Malformed("invalid hyperlink span on line"));
+            }
+            links.push(LinkSpan { start, end, id });
+        }
         let mut line = Self {
-            data: Arc::new(Row { cells, extensions }),
+            data: Arc::new(Row {
+                cells,
+                extensions,
+                links,
+            }),
             visible,
             revision: 0,
             wrapped,
             continuation_end,
+            prompt_marks,
             quota: None,
             charge: 0,
         };
@@ -259,7 +315,10 @@ impl Line {
     /// than `before`'s, or nothing when every column is drawn alike.
     pub fn changed_columns(&self, before: &Self) -> Option<std::ops::Range<usize>> {
         let columns = self.visible.max(before.visible);
-        if self.visible != before.visible || self.data.extensions != before.data.extensions {
+        if self.visible != before.visible
+            || self.data.extensions != before.data.extensions
+            || self.data.links != before.data.links
+        {
             return Some(0..columns);
         }
         if self.shares_payload(before) {
@@ -379,6 +438,46 @@ impl Line {
             self.charge = cost;
         }
     }
+    #[must_use]
+    pub fn link_at(&self, column: usize) -> u32 {
+        if column >= self.visible {
+            return 0;
+        }
+        let spans = &self.data.links;
+        let idx = spans.partition_point(|span| span.end <= column);
+        spans
+            .get(idx)
+            .filter(|span| span.start <= column && column < span.end)
+            .map_or(0, |span| span.id)
+    }
+
+    #[must_use]
+    pub fn link_spans(&self) -> &[LinkSpan] {
+        &self.data.links
+    }
+
+    pub fn set_link(&mut self, column: usize, span: usize, id: u32) {
+        let end = column.saturating_add(span).min(self.visible);
+        if column >= end {
+            return;
+        }
+        if id == 0 && self.data.links.is_empty() {
+            return;
+        }
+        let row = Arc::make_mut(&mut self.data);
+        replace_link_span(&mut row.links, column, end, id);
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    pub fn mark_prompt(&mut self, flag: u8) {
+        self.prompt_marks |= flag & ALL_PROMPT_MARKS;
+    }
+
+    #[must_use]
+    pub fn has_prompt_start(&self) -> bool {
+        self.prompt_marks & PROMPT_START != 0
+    }
+
     fn drop_extensions(&mut self, from: usize, to: usize) {
         let row = Arc::make_mut(&mut self.data);
         row.extensions.retain(|e| e.column < from || e.column >= to);
@@ -444,6 +543,9 @@ impl Line {
         }
         text.push(character);
         let row = Arc::make_mut(&mut self.data);
+        if row.cells.len() < self.visible {
+            row.cells.resize(self.visible, Cell::BLANK);
+        }
         match found {
             Ok(i) => row.extensions[i].text = text,
             Err(i) => {
@@ -494,6 +596,9 @@ impl Line {
         }
         text.push_str(unit);
         let row = Arc::make_mut(&mut self.data);
+        if row.cells.len() < self.visible {
+            row.cells.resize(self.visible, Cell::BLANK);
+        }
         match found {
             Ok(i) => row.extensions[i].text = text,
             Err(i) => {
@@ -520,14 +625,34 @@ impl Line {
             if self.visible > 0 && self.stored_cell(self.visible).is_wide_tail() {
                 Arc::make_mut(&mut self.data).cells[self.visible - 1] = Cell::erased(style);
                 self.drop_extensions(self.visible - 1, usize::MAX);
+                if !self.data.links.is_empty() {
+                    replace_link_span(
+                        &mut Arc::make_mut(&mut self.data).links,
+                        self.visible - 1,
+                        usize::MAX,
+                        0,
+                    );
+                }
             } else {
                 self.drop_extensions(self.visible, usize::MAX);
+                if !self.data.links.is_empty() {
+                    replace_link_span(
+                        &mut Arc::make_mut(&mut self.data).links,
+                        self.visible,
+                        usize::MAX,
+                        0,
+                    );
+                }
             }
             Arc::make_mut(&mut self.data).cells.truncate(self.visible);
             if self.continuation_end > self.visible {
                 self.wrapped = false;
                 self.continuation_end = 0;
             }
+        } else if self.stored_columns() < self.visible {
+            Arc::make_mut(&mut self.data)
+                .cells
+                .resize(self.visible, Cell::BLANK);
         }
     }
     pub fn set(&mut self, column: usize, cell: Cell) {
@@ -562,17 +687,23 @@ impl Line {
             self.drop_extensions(column, column + 1);
         }
         Arc::make_mut(&mut self.data).cells[column] = cell;
+        if !self.data.links.is_empty() {
+            replace_link_span(
+                &mut Arc::make_mut(&mut self.data).links,
+                column,
+                column + 1,
+                0,
+            );
+        }
     }
-    pub fn resize(&mut self, columns: usize, style: Style) {
+    pub fn resize(&mut self, columns: usize, _style: Style) {
         if self.visible != columns {
             self.revision = self.revision.wrapping_add(1);
         }
+        // Keep stored cells unpadded on widen so resizing a full scrollback
+        // neither reallocates nor permanently bloats read-only history lines;
+        // `stored_cell` supplies `Cell::BLANK` and `begin_edit` grows on demand.
         self.visible = columns;
-        if columns > self.stored_columns() {
-            Arc::make_mut(&mut self.data)
-                .cells
-                .resize(columns, Cell::erased(style));
-        }
     }
     fn collect(&self, from: usize, to: usize, trim: bool) -> String {
         let mut text = String::new();
@@ -631,9 +762,14 @@ impl Line {
         self.blank_cut_pair(column, style);
         self.blank_cut_pair(end, style);
         self.drop_extensions(column, end);
-        Arc::make_mut(&mut self.data).cells[column..end].fill(Cell::erased(style));
+        let row = Arc::make_mut(&mut self.data);
+        row.cells[column..end].fill(Cell::erased(style));
+        if !row.links.is_empty() {
+            replace_link_span(&mut row.links, column, end, 0);
+        }
         if column == 0 && end >= self.stored_columns() {
             self.wrapped = false;
+            self.prompt_marks = 0;
         }
     }
     pub fn insert(&mut self, column: usize, count: usize, style: Style) {
@@ -652,6 +788,9 @@ impl Line {
             }
             e.column < self.visible
         });
+        if !row.links.is_empty() {
+            insert_link_gap(&mut row.links, column, count, self.visible);
+        }
         row.cells[column..].rotate_right(count);
         row.cells[column..column + count].fill(Cell::erased(style));
         if row.extensions.is_empty() {
@@ -679,6 +818,9 @@ impl Line {
             }
             true
         });
+        if !row.links.is_empty() {
+            delete_link_range(&mut row.links, column, count);
+        }
         row.cells[column..].rotate_left(count);
         row.cells[self.visible - count..].fill(Cell::erased(style));
         if row.extensions.is_empty() {
@@ -689,62 +831,178 @@ impl Line {
     }
 }
 
-/// Cell width: 0 for combining/control, 2 for East Asian wide/fullwidth/emoji, 1 otherwise;
-/// unlisted ranges default to 1 to match standard terminals.
+fn replace_link_span(spans: &mut Vec<LinkSpan>, from: usize, to: usize, id: u32) {
+    if from >= to {
+        return;
+    }
+    let mut updated = Vec::with_capacity(spans.len() + 2);
+    let mut inserted = id == 0;
+    for span in spans.drain(..) {
+        if span.end <= from {
+            updated.push(span);
+        } else if span.start >= to {
+            if !inserted {
+                push_merged_link(
+                    &mut updated,
+                    LinkSpan {
+                        start: from,
+                        end: to,
+                        id,
+                    },
+                );
+                inserted = true;
+            }
+            push_merged_link(&mut updated, span);
+        } else {
+            if span.start < from {
+                push_merged_link(
+                    &mut updated,
+                    LinkSpan {
+                        start: span.start,
+                        end: from,
+                        id: span.id,
+                    },
+                );
+            }
+            if !inserted {
+                push_merged_link(
+                    &mut updated,
+                    LinkSpan {
+                        start: from,
+                        end: to,
+                        id,
+                    },
+                );
+                inserted = true;
+            }
+            if span.end > to {
+                push_merged_link(
+                    &mut updated,
+                    LinkSpan {
+                        start: to,
+                        end: span.end,
+                        id: span.id,
+                    },
+                );
+            }
+        }
+    }
+    if !inserted {
+        push_merged_link(
+            &mut updated,
+            LinkSpan {
+                start: from,
+                end: to,
+                id,
+            },
+        );
+    }
+    *spans = updated;
+}
+
+fn push_merged_link(spans: &mut Vec<LinkSpan>, span: LinkSpan) {
+    if span.start >= span.end || span.id == 0 {
+        return;
+    }
+    if let Some(last) = spans.last_mut() {
+        if last.id == span.id && last.end == span.start {
+            last.end = span.end;
+            return;
+        }
+    }
+    spans.push(span);
+}
+
+fn insert_link_gap(spans: &mut Vec<LinkSpan>, column: usize, count: usize, limit: usize) {
+    let mut updated = Vec::with_capacity(spans.len() + 1);
+    for span in spans.drain(..) {
+        if span.end <= column {
+            push_merged_link(&mut updated, span);
+        } else if span.start >= column {
+            let start = span.start.saturating_add(count).min(limit);
+            let end = span.end.saturating_add(count).min(limit);
+            push_merged_link(
+                &mut updated,
+                LinkSpan {
+                    start,
+                    end,
+                    id: span.id,
+                },
+            );
+        } else {
+            push_merged_link(
+                &mut updated,
+                LinkSpan {
+                    start: span.start,
+                    end: column,
+                    id: span.id,
+                },
+            );
+            let start = column.saturating_add(count).min(limit);
+            let end = span.end.saturating_add(count).min(limit);
+            push_merged_link(
+                &mut updated,
+                LinkSpan {
+                    start,
+                    end,
+                    id: span.id,
+                },
+            );
+        }
+    }
+    *spans = updated;
+}
+
+fn delete_link_range(spans: &mut Vec<LinkSpan>, column: usize, count: usize) {
+    let del_end = column.saturating_add(count);
+    let mut updated = Vec::with_capacity(spans.len());
+    for span in spans.drain(..) {
+        if span.end <= column {
+            push_merged_link(&mut updated, span);
+        } else if span.start >= del_end {
+            push_merged_link(
+                &mut updated,
+                LinkSpan {
+                    start: span.start - count,
+                    end: span.end - count,
+                    id: span.id,
+                },
+            );
+        } else {
+            if span.start < column {
+                push_merged_link(
+                    &mut updated,
+                    LinkSpan {
+                        start: span.start,
+                        end: column,
+                        id: span.id,
+                    },
+                );
+            }
+            if span.end > del_end {
+                push_merged_link(
+                    &mut updated,
+                    LinkSpan {
+                        start: column,
+                        end: span.end - count,
+                        id: span.id,
+                    },
+                );
+            }
+        }
+    }
+    *spans = updated;
+}
+
+/// Cell width: 0 for combining/control, 2 for East Asian wide/fullwidth/emoji, 1 otherwise,
+/// following Unicode Standard widths so shells and TUIs agree on cursor columns.
 #[must_use]
 pub fn character_width(character: char) -> usize {
-    let code = character as u32;
     if character.is_control() {
         return 0;
     }
-    if ZERO_WIDTH.iter().any(|range| range.contains(&code)) {
-        return 0;
-    }
-    if WIDE.iter().any(|range| range.contains(&code)) {
-        return 2;
-    }
-    1
+    unicode_width::UnicodeWidthChar::width(character).unwrap_or(0)
 }
-
-/// Marks and joiners occupying 0 columns so they never push subsequent characters on the line one
-/// column to the right.
-const ZERO_WIDTH: &[std::ops::RangeInclusive<u32>] = &[
-    0x0300..=0x036f, // combining diacritical marks
-    0x0483..=0x0489,
-    0x0591..=0x05bd,
-    0x0610..=0x061a,
-    0x064b..=0x065f,
-    0x0670..=0x0670,
-    0x06d6..=0x06dc,
-    0x0e31..=0x0e31,
-    0x0e34..=0x0e3a,
-    0x0eb1..=0x0eb1,
-    0x200b..=0x200f, // zero width space through the directional marks
-    0x2028..=0x202e,
-    0x20d0..=0x20f0, // combining marks for symbols
-    0xfe00..=0xfe0f, // variation selectors
-    0xfe20..=0xfe2f, // combining half marks
-    0xfeff..=0xfeff, // zero width no-break space
-];
-
-const WIDE: &[std::ops::RangeInclusive<u32>] = &[
-    0x1100..=0x115f,   // Hangul Jamo initial consonants
-    0x2e80..=0x303e,   // CJK radicals through CJK symbols
-    0x3041..=0x33ff,   // Hiragana through CJK compatibility
-    0x3400..=0x4dbf,   // CJK extension A
-    0x4e00..=0x9fff,   // CJK unified ideographs
-    0xa000..=0xa4cf,   // Yi
-    0xa960..=0xa97f,   // Hangul Jamo extended A
-    0xac00..=0xd7a3,   // Hangul syllables
-    0xf900..=0xfaff,   // CJK compatibility ideographs
-    0xfe10..=0xfe19,   // vertical forms
-    0xfe30..=0xfe6f,   // CJK compatibility forms
-    0xff00..=0xff60,   // fullwidth forms
-    0xffe0..=0xffe6,   // fullwidth signs
-    0x1f300..=0x1f64f, // symbols, pictographs and emoticons
-    0x1f900..=0x1f9ff, // supplemental symbols and pictographs
-    0x20000..=0x3fffd, // CJK extensions B and later
-];
 
 #[must_use]
 pub const fn wide_tail(style: Style) -> Cell {
@@ -844,9 +1102,22 @@ mod tests {
         line.wrapped = true;
         line.resize(6, Style::PLAIN);
         assert_eq!(
-            (line.columns(), line.text(0, 6), line.wrapped),
-            (6, "abcd".into(), true)
+            (
+                line.columns(),
+                line.stored_columns(),
+                line.text(0, 6),
+                line.wrapped
+            ),
+            (6, 4, "abcd".into(), true)
         );
+        line.set(5, plain('z'));
+        assert_eq!(
+            (line.stored_columns(), line.text(0, 6)),
+            (6, "abcd z".into())
+        );
+        let mut line = line_of(4, "abcd");
+        line.wrapped = true;
+        line.resize(6, Style::PLAIN);
         line.resize(2, Style::PLAIN);
         assert_eq!((line.text(0, 2), line.wrapped), ("ab".into(), true));
         line.resize(6, Style::PLAIN);
@@ -955,9 +1226,85 @@ mod tests {
             ('한', 2, "hangul"),
             ('！', 2, "fullwidth"),
             ('\u{1f600}', 2, "emoji"),
+            ('\u{1f680}', 2, "rocket"),
+            ('\u{2705}', 2, "check mark button"),
+            ('\u{274c}', 2, "cross mark"),
+            ('\u{26a1}', 2, "high voltage"),
+            ('\u{1fa84}', 2, "magic wand"),
+            ('\u{fe0f}', 0, "variation selector"),
+            ('\u{200d}', 0, "zwj"),
         ];
         for &(ch, expected, label) in CASES {
             assert_eq!(character_width(ch), expected, "{label} ({ch:?})");
         }
+    }
+
+    #[test]
+    fn link_spans_and_prompt_marks_edit_and_roundtrip_cleanly() {
+        let mut line = Line::blank(12);
+        line.mark_prompt(super::PROMPT_START);
+        line.mark_prompt(super::COMMAND_START);
+        assert!(line.has_prompt_start());
+        assert_eq!(
+            line.prompt_marks,
+            super::PROMPT_START | super::COMMAND_START
+        );
+
+        line.set_link(1, 3, 7);
+        line.set_link(4, 2, 7);
+        assert_eq!(
+            line.link_spans(),
+            &[super::LinkSpan {
+                start: 1,
+                end: 6,
+                id: 7
+            }]
+        );
+        assert_eq!(
+            (line.link_at(0), line.link_at(3), line.link_at(6)),
+            (0, 7, 0)
+        );
+
+        // Overwriting a middle cell splits the span.
+        line.set_link(3, 1, 9);
+        assert_eq!(
+            line.link_spans(),
+            &[
+                super::LinkSpan {
+                    start: 1,
+                    end: 3,
+                    id: 7
+                },
+                super::LinkSpan {
+                    start: 3,
+                    end: 4,
+                    id: 9
+                },
+                super::LinkSpan {
+                    start: 4,
+                    end: 6,
+                    id: 7
+                },
+            ]
+        );
+
+        // Insert shifts right; delete pulls back.
+        line.insert(2, 2, Style::PLAIN);
+        assert_eq!(line.link_at(1), 7);
+        assert_eq!(line.link_at(2), 0);
+        assert_eq!(line.link_at(5), 9);
+        line.delete(2, 2, Style::PLAIN);
+        assert_eq!(line.link_at(3), 9);
+        assert_eq!(line.link_at(4), 7);
+
+        // Encode/decode preserves links and prompt marks.
+        let mut out = crate::wire::Writer::default();
+        line.encode(&mut out);
+        let bytes = out.into_bytes();
+        let quota = Extensions::new(1024);
+        let mut reader = crate::wire::Reader::new(&bytes);
+        let decoded = Line::decode(&mut reader, &quota).unwrap();
+        reader.finish().unwrap();
+        assert_eq!(decoded, line);
     }
 }

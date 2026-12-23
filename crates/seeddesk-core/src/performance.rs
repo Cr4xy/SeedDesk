@@ -837,10 +837,11 @@ impl KeyedGroup {
     #[must_use]
     pub const fn max_names(self) -> usize {
         match self {
-            // Each display's broker-drawn frames are counted by reason beside
-            // its ordinary measurements.
+            // Each display's broker-drawn frames are counted by reason, and the
+            // render daemon's completed flips, beside its ordinary measurements.
             Self::Output => {
-                MAX_ORDINARY_KEYED_NAMES + BROKER_FRAME_DISPLAYS * BrokerFrameReason::ALL.len()
+                MAX_ORDINARY_KEYED_NAMES
+                    + BROKER_FRAME_DISPLAYS * (BrokerFrameReason::ALL.len() + 1)
             }
             Self::Generation => MAX_GENERATION_SAMPLES,
             // Registered apps plus installed desktop entries, with four stages.
@@ -871,6 +872,12 @@ macro_rules! broker_frame_reasons {
                 match self {
                     $(Self::$variant => $key,)+
                 }
+            }
+
+            /// The reason a snapshot's key names; `None` for one this build does not know.
+            #[must_use]
+            pub fn from_key(key: &str) -> Option<Self> {
+                Self::ALL.iter().copied().find(|reason| reason.key() == key)
             }
         }
     };
@@ -962,7 +969,75 @@ broker_frame_reasons! {
     DisplayGone => "display_gone",
 }
 
-/// The displays whose broker-drawn frames are counted under every reason
+impl BrokerFrameReason {
+    /// Whether the broker draws this frame by design: what is shown needs it, or the moment
+    /// passes by itself. Every other reason means the daemon's frame should have reached the
+    /// display and did not.
+    #[must_use]
+    pub const fn is_expected(self) -> bool {
+        match self {
+            // What the desktop shows is the broker's to draw.
+            Self::NoScene
+            | Self::DirectScanout
+            | Self::HeldDesktop
+            | Self::BrokerNotice
+            | Self::Magnified
+            | Self::Mirrored
+            | Self::Rotated
+            | Self::WindowEffect
+            | Self::WindowDeform
+            | Self::WindowFitted
+            | Self::ShellArtPresented
+            | Self::SurfaceTransform
+            | Self::TooManySurfaces
+            | Self::ColorManaged
+            | Self::CursorBent
+            | Self::PointerEffects
+            | Self::SceneParticles
+            | Self::CursorColor
+            | Self::CursorSubsurfaces
+            | Self::CursorBuffer
+            | Self::CursorSize
+            // Passing moments: a start, a display still being set up or going away.
+            | Self::SceneReset
+            | Self::DaemonStarting
+            | Self::OutputColor
+            | Self::FlipBusy
+            | Self::DisplayGone => true,
+            Self::NotScannedOut
+            | Self::SwapchainRefused
+            | Self::SwapchainWithoutFramebuffers
+            | Self::DaemonUnavailable
+            | Self::DaemonFailed
+            | Self::FrameError
+            | Self::UploadNotShown
+            | Self::UploadFailed
+            | Self::BufferLayout
+            | Self::BufferFormat
+            | Self::BufferRefused
+            | Self::SourceColor
+            | Self::Raster
+            | Self::Theme
+            | Self::NoCursorPlane
+            | Self::CursorArrow
+            | Self::CursorPlane
+            | Self::NoFence
+            | Self::FrameRejected
+            | Self::DeviceLost
+            | Self::FlipRefused => false,
+        }
+    }
+}
+
+/// What follows a display's name in the `outputs` key counting the render daemon's frames whose
+/// page flip completed on it. `daemon_frame` counts frames drawn, which proves no flip.
+pub const DAEMON_PAGE_FLIPS: &str = "daemon_page_flips";
+/// What follows a display's name in the `outputs` key counting frames the daemon drew.
+pub const DAEMON_FRAME: &str = "daemon_frame";
+/// What stands between a display's name and a [`BrokerFrameReason`] key in `outputs`.
+pub const BROKER_FRAMES: &str = "broker_frames";
+
+/// The displays whose broker-drawn frames and daemon page flips are counted
 /// without taking names from the group's other measurements.
 const BROKER_FRAME_DISPLAYS: usize = 8;
 
@@ -983,9 +1058,6 @@ pub enum GpuPass {
     /// A theme's full-screen effect: composing the display and drawing it
     /// through the effect's program.
     ScreenEffect,
-    /// Window surfaces drawn through a theme's window effect, and its
-    /// overlays.
-    WindowEffect,
     LivingBackground,
     Particles,
     /// Taking a frame through the display's colour pipeline: a physical SDR
@@ -997,12 +1069,11 @@ pub enum GpuPass {
 
 impl GpuPass {
     /// Every pass, in declaration order. The array index is the storage slot.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 8] = [
         Self::Shell,
         Self::Windows,
         Self::BackdropBlur,
         Self::ScreenEffect,
-        Self::WindowEffect,
         Self::LivingBackground,
         Self::Particles,
         Self::ColorTransform,
@@ -1016,7 +1087,6 @@ impl GpuPass {
             Self::Windows => "windows",
             Self::BackdropBlur => "backdrop_blur",
             Self::ScreenEffect => "screen_effect",
-            Self::WindowEffect => "window_effect",
             Self::LivingBackground => "living_background",
             Self::Particles => "particles",
             Self::ColorTransform => "color_transform",
@@ -1038,9 +1108,6 @@ pub enum GpuProgramKind {
     Particle,
     BackdropBlur,
     ScreenEffect,
-    WindowEffectEncoded,
-    WindowEffectLinear,
-    WindowEffectOverlay,
     LivingBackground,
     RetainedShell,
     ColorTransform,
@@ -1048,14 +1115,11 @@ pub enum GpuProgramKind {
 }
 
 impl GpuProgramKind {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 8] = [
         Self::ShapedBox,
         Self::Particle,
         Self::BackdropBlur,
         Self::ScreenEffect,
-        Self::WindowEffectEncoded,
-        Self::WindowEffectLinear,
-        Self::WindowEffectOverlay,
         Self::LivingBackground,
         Self::RetainedShell,
         Self::ColorTransform,
@@ -1069,9 +1133,6 @@ impl GpuProgramKind {
             Self::Particle => "particle",
             Self::BackdropBlur => "backdrop_blur",
             Self::ScreenEffect => "screen_effect",
-            Self::WindowEffectEncoded => "window_effect.encoded",
-            Self::WindowEffectLinear => "window_effect.linear",
-            Self::WindowEffectOverlay => "window_effect.overlay",
             Self::LivingBackground => "living_background",
             Self::RetainedShell => "retained_shell",
             Self::ColorTransform => "color_transform",
@@ -1746,7 +1807,7 @@ impl Recorder {
         if drawn {
             self.record_keyed_duration(
                 KeyedGroup::Output,
-                &format!("{output}.daemon_frame"),
+                &format!("{output}.{DAEMON_FRAME}"),
                 Duration::from_micros(timings.total_us),
             );
         }
@@ -1759,6 +1820,18 @@ impl Recorder {
                 gpu.max_us.saturating_mul(1_000),
             );
         }
+    }
+
+    /// Counts one page flip that put a render daemon's frame on `output`'s display. The kernel
+    /// reported it complete, unlike a frame the daemon only drew.
+    pub fn record_daemon_page_flip(&self, output: &str) {
+        self.record_keyed(
+            KeyedGroup::Output,
+            &format!("{output}.{DAEMON_PAGE_FLIPS}"),
+            1,
+            0,
+            0,
+        );
     }
 
     pub fn record_gpu_program_compiled(&self, kind: GpuProgramKind, elapsed: Duration) {
@@ -2069,6 +2142,7 @@ pub fn span(phase: Phase) -> Span {
         phase,
         started: crate::clock::measurement(),
         started_cpu: thread_cpu_nanoseconds(),
+        _step: stall_watch::Entered::phase(phase),
     }
 }
 
@@ -2076,6 +2150,8 @@ pub struct Span {
     phase: Phase,
     started: Instant,
     started_cpu: Option<u64>,
+    /// Names the phase for a stall that falls into it.
+    _step: stall_watch::Entered,
 }
 
 impl Drop for Span {
@@ -2586,6 +2662,88 @@ pub struct RenderDeviceReport {
     /// otherwise frames omit `gpu_passes` and increment `gpu_timings_unavailable`.
     #[serde(default)]
     pub gpu_timing: bool,
+    /// Who draws for this device. Its absence says the broker predates it, and so counted no
+    /// `daemon_page_flips` either: a reader must not take their absence for zero.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub renderer: Option<ActiveRendererReport>,
+}
+
+/// How the frames of the renderer drawing for a device reach its displays.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RendererTransport {
+    /// No render daemon runs; the broker's own renderer draws everything.
+    #[default]
+    BrokerOnly,
+    /// The daemon's GPU buffers are scanned out directly.
+    DmaBufSyncFile,
+    /// The daemon's frames are copied through shared memory.
+    MemfdShm,
+}
+
+impl From<crate::renderer_protocol::TransportKind> for RendererTransport {
+    fn from(transport: crate::renderer_protocol::TransportKind) -> Self {
+        use crate::renderer_protocol::TransportKind;
+        match transport {
+            TransportKind::DmaBufSyncFile => Self::DmaBufSyncFile,
+            TransportKind::MemfdShm => Self::MemfdShm,
+        }
+    }
+}
+
+/// The renderer that draws for a device when the snapshot is taken.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActiveRendererReport {
+    pub transport: RendererTransport,
+    /// The running daemon's own stamped build; absent while none runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build_id: Option<String>,
+    /// The device the daemon draws with: its PCI address, `gles3` or `cpu-software` for a
+    /// renderer without a Vulkan device, or `other`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+}
+
+impl ActiveRendererReport {
+    /// The report for a running daemon, from what it said of itself when it was greeted. Text
+    /// of any other shape than the documented ones never enters a snapshot.
+    #[must_use]
+    pub fn of_daemon(
+        transport: crate::renderer_protocol::TransportKind,
+        build_id: &str,
+        device: &str,
+    ) -> Self {
+        let safe_build = !build_id.is_empty()
+            && build_id.len() <= 128
+            && build_id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'));
+        let pci_address = (7..=16).contains(&device.len())
+            && device.contains(':')
+            && device
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit() || matches!(byte, b':' | b'.'));
+        Self {
+            transport: transport.into(),
+            build_id: Some(
+                if safe_build {
+                    build_id
+                } else {
+                    crate::build_identity::UNIDENTIFIED_BUILD_ID
+                }
+                .to_owned(),
+            ),
+            device: Some(
+                if pci_address || matches!(device, "gles3" | "cpu-software") {
+                    device
+                } else {
+                    "other"
+                }
+                .to_owned(),
+            ),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -2614,6 +2772,10 @@ pub struct DisplayReport {
     /// Hardware cursor planes available; 0 forces repaints under the cursor on every move, while >0
     /// pairs with `frames_cursor_planed` to show actual offload.
     pub cursor_planes: usize,
+    /// The index in [`GraphicsReport::devices`] of the device this display hangs on. Its absence
+    /// says the broker predates it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<usize>,
 }
 
 /// Formats a DRM fourcc in little-endian packed byte order; falls back to the numeric code if any
@@ -3627,6 +3789,11 @@ mod tests {
                     instancing: true,
                     blit: true,
                     gpu_timing: true,
+                    renderer: Some(ActiveRendererReport::of_daemon(
+                        crate::renderer_protocol::TransportKind::DmaBufSyncFile,
+                        "renderer-build",
+                        "0000:01:00.0",
+                    )),
                 }],
                 displays: vec![DisplayReport {
                     output: "card0_dp_1".to_owned(),
@@ -3640,6 +3807,7 @@ mod tests {
                     modifier: "linear".to_owned(),
                     overlay_planes: 1,
                     cursor_planes: 1,
+                    device: Some(0),
                 }],
             },
             appearance: Some(AppearanceReport::of(
@@ -4208,6 +4376,94 @@ mod tests {
                 .unwrap(),
             dr
         );
+    }
+
+    #[test]
+    fn completed_daemon_flips_count_per_display_apart_from_drawn_frames() {
+        let recorder = Recorder::new();
+        let drawn = crate::renderer_protocol::RendererPassTimings::default();
+        recorder.record_daemon_frame("card1_dp_1", true, &drawn);
+        recorder.record_daemon_frame("card1_dp_2", true, &drawn);
+        recorder.record_daemon_page_flip("card1_dp_2");
+        recorder.record_daemon_page_flip("card1_dp_2");
+        let first = recorder.take();
+        let interval = first.report().outputs;
+        assert_eq!(interval["card1_dp_1.daemon_frame"].count, 1);
+        assert!(!interval.contains_key("card1_dp_1.daemon_page_flips"));
+        assert_eq!(interval["card1_dp_2.daemon_page_flips"].count, 2);
+
+        // The next interval starts over while the session keeps the total.
+        recorder.record_daemon_page_flip("card1_dp_2");
+        let second = recorder.take();
+        assert_eq!(
+            second.report().outputs["card1_dp_2.daemon_page_flips"].count,
+            1
+        );
+        let mut session = first;
+        session.merge(&second);
+        assert_eq!(
+            session.report().outputs["card1_dp_2.daemon_page_flips"].count,
+            3
+        );
+    }
+
+    #[test]
+    fn a_renderer_is_recorded_by_build_transport_and_device_and_no_other_text() {
+        use crate::renderer_protocol::TransportKind;
+        let report = ActiveRendererReport::of_daemon(
+            TransportKind::DmaBufSyncFile,
+            "0123abcd-dirty",
+            "0000:01:00.0",
+        );
+        assert_eq!(
+            serde_json::to_value(&report).unwrap(),
+            serde_json::json!({
+                "transport": "dma_buf_sync_file",
+                "build_id": "0123abcd-dirty",
+                "device": "0000:01:00.0",
+            })
+        );
+        let strange = ActiveRendererReport::of_daemon(
+            TransportKind::MemfdShm,
+            "/home/somebody/build",
+            "4c6c766d70697065",
+        );
+        assert_eq!(strange.transport, RendererTransport::MemfdShm);
+        assert_eq!(
+            strange.build_id.as_deref(),
+            Some(crate::build_identity::UNIDENTIFIED_BUILD_ID)
+        );
+        assert_eq!(strange.device.as_deref(), Some("other"));
+        assert_eq!(
+            serde_json::to_value(ActiveRendererReport::default()).unwrap(),
+            serde_json::json!({"transport": "broker_only"})
+        );
+    }
+
+    #[test]
+    fn fallback_reasons_tell_a_broken_daemon_from_what_the_broker_draws_by_design() {
+        for reason in BrokerFrameReason::ALL {
+            assert_eq!(BrokerFrameReason::from_key(reason.key()), Some(*reason));
+        }
+        assert_eq!(BrokerFrameReason::from_key("not_a_reason"), None);
+        for reason in [
+            BrokerFrameReason::BufferLayout,
+            BrokerFrameReason::DaemonFailed,
+            BrokerFrameReason::DaemonUnavailable,
+            BrokerFrameReason::DeviceLost,
+            BrokerFrameReason::SwapchainRefused,
+        ] {
+            assert!(!reason.is_expected(), "{reason:?}");
+        }
+        for reason in [
+            BrokerFrameReason::HeldDesktop,
+            BrokerFrameReason::ShellArtPresented,
+            BrokerFrameReason::Magnified,
+            BrokerFrameReason::Rotated,
+            BrokerFrameReason::DirectScanout,
+        ] {
+            assert!(reason.is_expected(), "{reason:?}");
+        }
     }
 
     #[test]
@@ -4819,7 +5075,11 @@ mod tests {
             assert!(s.remove("gpu_passes").is_some() && s.remove("gpu_programs").is_some());
         }
         for dev in doc["graphics"]["devices"].as_array_mut().unwrap() {
-            assert!(dev.as_object_mut().unwrap().remove("gpu_timing").is_some());
+            let dev = dev.as_object_mut().unwrap();
+            assert!(dev.remove("gpu_timing").is_some() && dev.remove("renderer").is_some());
+        }
+        for display in doc["graphics"]["displays"].as_array_mut().unwrap() {
+            assert!(display.as_object_mut().unwrap().remove("device").is_some());
         }
         let read: Snapshot = serde_json::from_value(older).unwrap();
         assert_eq!((read.schema, read.appearance), (SNAPSHOT_SCHEMA, None));
@@ -4828,6 +5088,9 @@ mod tests {
                 && read.session.gpu_programs.is_empty()
                 && !read.graphics.devices[0].gpu_timing
         );
+        // An older record says nothing of who drew, rather than that nobody did.
+        assert_eq!(read.graphics.devices[0].renderer, None);
+        assert_eq!(read.graphics.displays[0].device, None);
         assert_eq!(
             serde_json::from_str::<Snapshot>(&serde_json::to_string(&first).unwrap()).unwrap(),
             first
@@ -4883,7 +5146,7 @@ mod tests {
 
         recorder().record_gpu_pass(GpuPass::ScreenEffect, Duration::from_micros(70));
         recorder().record_gpu_program_compiled(
-            GpuProgramKind::WindowEffectOverlay,
+            GpuProgramKind::LivingBackground,
             Duration::from_millis(2),
         );
         let proc_snap = writer.capture(&context());

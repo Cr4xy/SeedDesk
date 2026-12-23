@@ -1,8 +1,16 @@
 //! Session transition scenes (lock, unlock, session_end, resume): purely decorative, never block
 //! input or expose unlocked frames, capped at MAX_SCENE_MS, skipped under reduced motion and screen
-//! captures/shares, and forward-compatible (unknown names no-op; omitted when empty).
+//! captures/shares, and omitted when empty.
+//!
+//! A scene is a [`SceneTimeline`] the theme wrote down itself. A timeline this build cannot read
+//! refuses the theme's file, as a mistake in one must be told; a published theme is read scene by
+//! scene, and goes without that one.
 
-use serde::{Deserialize, Serialize};
+pub mod timeline;
+
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::sync::Arc;
+pub use timeline::SceneTimeline;
 
 /// The longest a scene may run. A scene marks a moment; one that outstays
 /// it starts to read as the desktop making a person wait.
@@ -11,7 +19,7 @@ pub const MAX_SCENE_MS: u32 = 1_000;
 /// The shortest a scene may run and still be seen as one.
 pub const MIN_SCENE_MS: u32 = 120;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Scenes {
     /// Played over the session as the lock screen lifts from it, after the
@@ -47,25 +55,21 @@ impl Scenes {
     }
 
     #[must_use]
-    pub const fn at(&self, moment: Moment) -> Option<Scene> {
+    pub const fn at(&self, moment: Moment) -> Option<&Scene> {
         match moment {
-            Moment::Unlock => self.unlock,
-            Moment::Lock => self.lock,
-            Moment::SessionEnd => self.session_end,
-            Moment::Resume => self.resume,
+            Moment::Unlock => self.unlock.as_ref(),
+            Moment::Lock => self.lock.as_ref(),
+            Moment::SessionEnd => self.session_end.as_ref(),
+            Moment::Resume => self.resume.as_ref(),
         }
     }
 
     pub fn validate(&self) -> Result<(), String> {
         for moment in Moment::ALL {
             if let Some(scene) = self.at(moment) {
-                if !scene.in_bounds() {
-                    return Err(format!(
-                        "its {} scene runs {} ms; a scene runs {MIN_SCENE_MS} to {MAX_SCENE_MS} ms",
-                        moment.name(),
-                        scene.duration_ms
-                    ));
-                }
+                scene
+                    .validate()
+                    .map_err(|reason| format!("its {} scene {reason}", moment.name()))?;
             }
         }
         Ok(())
@@ -94,55 +98,52 @@ impl Moment {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// A scene and how long it runs: the timeline the theme wrote for it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Scene {
-    pub name: SceneName,
     pub duration_ms: u32,
+    /// Shared, as it is read anew for every frame.
+    #[serde(
+        serialize_with = "written_timeline",
+        deserialize_with = "read_timeline"
+    )]
+    pub timeline: Arc<SceneTimeline>,
+}
+
+fn written_timeline<S: Serializer>(
+    timeline: &Arc<SceneTimeline>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    timeline.as_ref().serialize(serializer)
+}
+
+fn read_timeline<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Arc<SceneTimeline>, D::Error> {
+    SceneTimeline::deserialize(deserializer).map(Arc::new)
 }
 
 impl Scene {
     #[must_use]
-    pub const fn duration_micros(self) -> u64 {
+    pub const fn duration_micros(&self) -> u64 {
         self.duration_ms as u64 * 1_000
     }
 
     #[must_use]
-    pub const fn in_bounds(self) -> bool {
-        self.duration_ms >= MIN_SCENE_MS && self.duration_ms <= MAX_SCENE_MS
+    pub fn in_bounds(&self) -> bool {
+        self.validate().is_ok()
     }
-}
 
-/// The scenes this build draws. Each is drawn in the theme's own colours:
-/// its curtain, its lock text, its focus ring and its panels.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SceneName {
-    /// A terminal's boot readout typed line by line over the curtain as it
-    /// rises off the screen, a line of light sweeping along its foot.
-    BootReadout,
-    /// A cathode-ray tube switching off: the picture squeezed to a line of
-    /// light, the line drawn in to a point, the point fading.
-    CrtCollapse,
-    /// A cathode-ray tube warming up: a point of light drawn out to a line,
-    /// the line opening into the picture.
-    CrtWarmup,
-    /// A book opening at its spine: the sheet over the screen split down
-    /// the middle, each half turned back like a cover.
-    BookOpen,
-    /// A book closing: two pages folding in to the spine over the curtain.
-    BookClose,
-    CurtainsOpen,
-    LightsDim,
-    LightsUp,
-    /// A cathedral rose window blooming outward in twelve jewel petals and
-    /// golden sunbeam bands as the session opens.
-    RoseBloom,
-    /// Twelve leaded stained-glass petals folding inward around a glowing
-    /// central rose medallion before settling into candlelit vespers.
-    RoseVespers,
-    /// A scene a newer SeedDesk draws, which this build does not carry. It
-    /// draws nothing.
-    #[serde(other)]
-    Unknown,
+    pub fn validate(&self) -> Result<(), String> {
+        if !(MIN_SCENE_MS..=MAX_SCENE_MS).contains(&self.duration_ms) {
+            return Err(format!(
+                "runs {} ms; a scene runs {MIN_SCENE_MS} to {MAX_SCENE_MS} ms",
+                self.duration_ms
+            ));
+        }
+        self.timeline
+            .validate()
+            .map_err(|reason| format!("has a timeline that {reason}"))
+    }
 }

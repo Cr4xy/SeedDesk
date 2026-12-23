@@ -21,7 +21,7 @@ serde = { version = "=1.0.228", features = ["derive"] }
 serde_json = "=1.0.157"
 # The broker's per-process disk census is stamped on CLOCK_MONOTONIC, which the
 # process monitor reads the same way.
-rustix = { version = "=1.1.6", features = ["time"] }
+rustix = { version = "=1.1.6", features = ["param", "time"] }
 
 [dev-dependencies]
 # Tests build a machine and a measurement out of ordinary files in a directory

@@ -9,6 +9,8 @@ use seeddesk_app_drawing::widget_source;
 use seeddesk_app_ui::{ButtonPalette, ButtonState};
 use seeddesk_app_widgets::choice;
 use seeddesk_app_widgets::controls::{self, Look};
+use seeddesk_app_widgets::scroll_view::ScrollView;
+use seeddesk_app_widgets::scrollbar::{Look as ScrollbarLook, Scrollbar};
 use seeddesk_app_widgets::slider::{self, SliderStyle};
 use seeddesk_app_widgets::split_pane::SplitStyle;
 use seeddesk_app_widgets::status_line::{self, Line, StatusLine, Style};
@@ -31,6 +33,8 @@ pub const SPEED_DRAW: WidgetSource = widget_source!(Draw);
 pub const SWITCH_DRAW: WidgetSource = widget_source!(Draw);
 pub const TOUCHPAD_DRAW: WidgetSource = widget_source!(Draw);
 pub const PRACTICE_DRAW: WidgetSource = widget_source!(Draw);
+pub const WHEEL_DRAW: WidgetSource = widget_source!(Draw);
+pub const SCROLLBAR_DRAW: WidgetSource = widget_source!(Draw);
 
 pub fn frame(canvas: &mut Canvas, app: &App) {
     let layout = layout::compute(app);
@@ -71,10 +75,18 @@ pub fn frame(canvas: &mut Canvas, app: &App) {
                     switch(b, entry.switch, &entry.card);
                 }
             }
+            if let Some(wheel) = b.layout.wheel.filter(|wheel| b.reaches(wheel.area)) {
+                self::wheel(b, &wheel);
+            }
             if b.reaches(b.layout.practice.area) {
                 practice(b);
             }
         });
+        brush.scrollbar(
+            layout.settings_bar,
+            app.settings_scroll,
+            Target::SettingsScrollbar,
+        );
     } else {
         let (title, detail) = app.empty_message();
         brush.body(layout.note, title, theme::text());
@@ -150,6 +162,17 @@ impl Brush<'_, '_> {
             mark,
             &crate::theme::button(Look::Plain, theme::title_size()),
             self.app.state_of(self.layout, Target::Step(notches)),
+        );
+    }
+
+    fn scrollbar(&mut self, bar: Scrollbar, scroll: ScrollView, target: Target) {
+        let pointed_at = self
+            .app
+            .pointer
+            .is_some_and(|(x, y)| self.layout.target(x, y) == Some(target));
+        bar.paint(
+            self.canvas,
+            scroll.look(ScrollbarLook::standard(), pointed_at),
         );
     }
 
@@ -342,6 +365,7 @@ fn rail(b: &mut Brush<'_, '_>) {
             }
         }
     });
+    b.scrollbar(b.layout.rail.bar, b.app.rail_scroll, Target::RailScrollbar);
 }
 
 pub fn device_heading(app: &App) -> String {
@@ -576,6 +600,44 @@ fn touchpad(b: &mut Brush<'_, '_>) {
         touchpad_chosen(b.app),
         b.app.offers_enabled(),
         |answer| Target::Enabled(Touchpad::enabled_by(answer)),
+    );
+}
+
+/// The wheel's standing amount, which an answer marks only when it is one of those offered.
+#[must_use]
+pub fn wheel_amount_reading(app: &App) -> String {
+    #[allow(clippy::cast_possible_truncation)]
+    let percent = (app.wheel_scroll_factor().unwrap_or(1.0) * 100.0).round() as i64;
+    crate::localization::message("wheel-amount-reading", &[("percent", &percent.to_string())])
+}
+
+#[must_use]
+pub fn wheel_explanation(app: &App) -> &'static str {
+    if app.saving_wheel_scroll_factor() {
+        t("Saving… You can choose another answer.")
+    } else {
+        t("How far each turn of the wheel scrolls.")
+    }
+}
+
+fn wheel(b: &mut Brush<'_, '_>, wheel: &layout::WheelLayout) {
+    b.card(wheel.area);
+    b.body(wheel.reading, &wheel_amount_reading(b.app), theme::text());
+    b.muted(wheel.explanation, wheel_explanation(b.app));
+    if b.app.wheel_scroll_factor_chosen() {
+        b.canvas
+            .fill_rounded(wheel.dot, wheel.dot.width / 2, theme::override_dot());
+    }
+    let labels = std::array::from_fn::<_, { model::WHEEL_ANSWERS }, _>(model::wheel_answer);
+    choice::segmented_in(
+        b.canvas,
+        &b.app.text,
+        wheel.row,
+        &wheel.answers,
+        &labels.each_ref().map(String::as_str),
+        b.app.wheel_answer(),
+        |answer| b.app.state_of(b.layout, layout::wheel_target(answer)),
+        &theme::segmented(),
     );
 }
 

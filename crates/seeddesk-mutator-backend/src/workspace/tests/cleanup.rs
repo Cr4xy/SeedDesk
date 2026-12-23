@@ -105,6 +105,98 @@ fn claude_accounts_empty_chat_cleanup_only_removes_that_chats_bindings() {
     );
 }
 
+/// Every file a chat keeps in the store goes with it, including kinds the cleanup was never told
+/// about, while another chat's files and what the rest of the deletion resumes from stay.
+#[test]
+fn empty_chat_cleanup_removes_every_sidecar_behind_one_directory_sync() {
+    let (_temporary, store) = test_chat_store();
+    let removed = "66666666666666666666666666666666";
+    let retained = "77777777777777777777777777777777";
+    let digest = "a".repeat(64);
+    let sidecars = [
+        "name",
+        "questions",
+        "queued",
+        "plan-v1",
+        "path-access-v1",
+        "provider-tools-v1",
+        "child-v1",
+        "child-report-v1",
+        "child-start-taken",
+        "gate-wait-v1",
+        "landing-wait-v1",
+        "release-check-wait-v1",
+        "restart-wait-v1",
+        "restart-notice-v1",
+        "question-routing-v1",
+        "question-routing-host",
+        "quarantine-v1",
+        "quarantine-egress-v1",
+        "quarantine-stderr",
+        "quarantine-host-stderr",
+        "prepared-from-application-crash",
+        "prepared-from-appearance-crash",
+        "prepared-from-app-build-failure",
+        &format!("landed-submission-v1-{digest}"),
+        "a-kind-added-later-v1",
+    ]
+    .map(str::to_owned);
+    let write = |path: &Path| seeddesk_atomic_file::write(path, "{}").unwrap();
+    for identity in [removed, retained] {
+        for suffix in &sidecars {
+            write(&store.directory.join(format!("{identity}.{suffix}")));
+        }
+        write(
+            &store
+                .directory
+                .join(format!(".{identity}.name.sidecar-0123.tmp")),
+        );
+    }
+    let resumed_from = |identity: &str| {
+        [
+            store.log_path(identity),
+            store.archived_path(identity),
+            store.deleting_path(identity),
+            store.owner_lock_path(identity),
+            store.process_lock_path(identity),
+            store.workspace_lock_path(identity),
+        ]
+    };
+    for path in resumed_from(removed) {
+        write(&path);
+    }
+    let names = |identity: &str| {
+        fs::read_dir(&store.directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name.contains(identity))
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let retained_before = names(retained);
+    assert_eq!(retained_before.len(), sidecars.len() + 1);
+
+    // The second pass finds nothing left and still fences: the first one's unlinks may never have
+    // reached the disk.
+    for pass in ["first", "repeated"] {
+        let syncs = crate::gate::directory_syncs_on_this_thread();
+        remove_empty_chat_sidecars(&store, removed).unwrap();
+        assert_eq!(
+            crate::gate::directory_syncs_on_this_thread() - syncs,
+            1,
+            "{pass} pass"
+        );
+        assert_eq!(
+            names(removed),
+            resumed_from(removed)
+                .iter()
+                .map(|path| path.file_name().unwrap().to_str().unwrap().to_owned())
+                .collect(),
+            "{pass} pass"
+        );
+        assert_eq!(names(retained), retained_before, "{pass} pass");
+    }
+}
+
 #[test]
 fn a_message_racing_empty_chat_cleanup_cancels_disposal() {
     let (_temporary, store) = test_chat_store();

@@ -6,6 +6,7 @@
 mod session;
 pub use session::{FactsSession, InputRevision};
 
+use crate::entries::Entries;
 use crate::files::{self, Column, Entry, Sort};
 use std::{
     cmp::Ordering,
@@ -22,6 +23,8 @@ type Id = u32;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Query {
     pub sort: Sort,
+    /// Whether directories stand before files whatever `sort` says.
+    pub directories_first: bool,
     /// When true, keep the source's arrival order instead of sorting by `sort`.
     pub arrival_order: bool,
     pub show_hidden: bool,
@@ -33,6 +36,7 @@ impl Default for Query {
     fn default() -> Self {
         Self {
             sort: Sort::default(),
+            directories_first: true,
             arrival_order: false,
             show_hidden: false,
             kinds: files::Filter::everything(),
@@ -182,10 +186,77 @@ pub struct Window {
 pub enum SelectionChange {
     Only(u64),
     Toggle(u64),
-    Range { target: u64, additive: bool },
+    Range {
+        target: u64,
+        additive: bool,
+    },
+    /// What a box drawn over the list touches, leaving the keys on `cursor`.
+    Block {
+        block: Block,
+        how: Combine,
+        cursor: u64,
+    },
     Cursor(u64),
     All,
     Clear,
+}
+
+/// How what a box touches and what was chosen before it come together.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Combine {
+    /// The box alone is the choice.
+    Only,
+    /// What it touches changes sides.
+    Toggle,
+    /// What it touches joins the choice.
+    Add,
+}
+
+impl Combine {
+    /// Whether a row is chosen, from whether it was and whether the box touches it.
+    #[must_use]
+    pub const fn chosen(self, before: bool, touched: bool) -> bool {
+        match self {
+            Self::Only => touched,
+            Self::Toggle => before != touched,
+            Self::Add => before || touched,
+        }
+    }
+}
+
+/// The entries in a rectangle of lines and columns, first and last included, where every line
+/// stands `across` entries side by side. However many they are, it is as small as this.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Block {
+    pub lines: (u64, u64),
+    pub columns: (u64, u64),
+    pub across: u64,
+}
+
+impl Block {
+    #[must_use]
+    pub const fn contains(&self, index: u64) -> bool {
+        let across = if self.across == 0 { 1 } else { self.across };
+        let (line, column) = (index / across, index % across);
+        self.lines.0 <= line
+            && line <= self.lines.1
+            && self.columns.0 <= column
+            && column <= self.columns.1
+    }
+
+    /// The runs of neighbouring entries in it, of a list of `count`.
+    pub fn runs(self, count: u64) -> impl Iterator<Item = std::ops::Range<u64>> {
+        let across = self.across.max(1);
+        (self.lines.0..=self.lines.1)
+            .map(move |line| {
+                let start = line.saturating_mul(across);
+                start.saturating_add(self.columns.0).min(count)
+                    ..start
+                        .saturating_add(self.columns.1.min(across - 1) + 1)
+                        .min(count)
+            })
+            .take_while(|run| !run.is_empty())
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -313,10 +384,44 @@ impl Bits {
 /// results), read once and shared by every view.
 #[derive(Default)]
 struct Source {
-    entries: Vec<Entry>,
+    entries: Entries,
     info: Arc<SourceInfo>,
     sorted_by_path: bool,
 }
+/// How many unreadable entries are named; the rest are counted.
+const PROBLEMS_NAMED: u64 = 8;
+
+impl SourceInfo {
+    fn take_in(&mut self, entry: &Entry) {
+        self.count += 1;
+        match &entry.facts {
+            files::Facts::Known => {}
+            files::Facts::Pending => self.pending += 1,
+            files::Facts::Unreadable(reason) => {
+                if self.unreadable < PROBLEMS_NAMED {
+                    let problem = format!("{}: {reason}", entry.path.display());
+                    match &mut self.problems {
+                        Some(problems) => {
+                            problems.push('\n');
+                            problems.push_str(&problem);
+                        }
+                        None => self.problems = Some(problem),
+                    }
+                }
+                self.unreadable += 1;
+            }
+        }
+    }
+
+    fn of<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> Self {
+        let mut info = Self::default();
+        for entry in entries {
+            info.take_in(entry);
+        }
+        info
+    }
+}
+
 impl Source {
     fn new(entries: Vec<Entry>) -> io::Result<Self> {
         Self::with_order(entries, true)
@@ -325,37 +430,66 @@ impl Source {
         Self::with_order(entries, false)
     }
     fn with_order(entries: Vec<Entry>, sorted_by_path: bool) -> io::Result<Self> {
-        if Id::try_from(entries.len()).is_err() {
+        Self::admit(entries.len())?;
+        Ok(Self {
+            info: Arc::new(SourceInfo::of(&entries)),
+            entries: Entries::new(entries)?,
+            sorted_by_path,
+        })
+    }
+    fn admit(count: usize) -> io::Result<()> {
+        if Id::try_from(count).is_err() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "This folder holds more entries than a listing can show",
             ));
         }
-        let mut info = SourceInfo {
-            count: entries.len() as u64,
-            ..SourceInfo::default()
-        };
-        let mut problems = Vec::new();
+        Ok(())
+    }
+    /// The same source with `entries` behind what it holds, in the order they
+    /// came, which is no longer the order of their paths.
+    fn with_arrivals(&self, entries: Vec<Entry>) -> io::Result<Self> {
+        let count = self
+            .len()
+            .checked_add(entries.len())
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "Too many entries"))?;
+        Self::admit(count)?;
+        let mut info = (*self.info).clone();
         for entry in &entries {
-            match &entry.facts {
-                files::Facts::Known => {}
-                files::Facts::Pending => info.pending += 1,
-                files::Facts::Unreadable(reason) => {
-                    info.unreadable += 1;
-                    if problems.len() < 8 {
-                        problems.push(format!("{}: {reason}", entry.path.display()));
-                    }
-                }
-            }
+            info.take_in(entry);
         }
-        if !problems.is_empty() {
-            info.problems = Some(problems.join("\n"));
-        }
+        let mut held = self.entries.clone();
+        held.extend(entries)?;
         Ok(Self {
-            entries,
+            entries: held,
             info: Arc::new(info),
-            sorted_by_path,
+            sorted_by_path: false,
         })
+    }
+    /// The same source with each entry of `replaced` in the place of the one
+    /// whose id it comes with.
+    fn with_replaced(&self, replaced: Vec<(Id, Entry)>) -> Self {
+        let mut info = (*self.info).clone();
+        let mut held = self.entries.clone();
+        let mut recount = false;
+        for (id, entry) in replaced {
+            let pending = |entry: &Entry| u64::from(entry.facts == files::Facts::Pending);
+            let unreadable = |entry: &Entry| matches!(entry.facts, files::Facts::Unreadable(_));
+            info.pending += pending(&entry);
+            recount |= unreadable(&entry);
+            let before = held.replace(id as usize, entry);
+            info.pending -= pending(&before);
+            recount |= unreadable(&before);
+        }
+        if recount {
+            // Which problems are named depends on every entry before them.
+            info = SourceInfo::of(held.iter());
+        }
+        Self {
+            entries: held,
+            info: Arc::new(info),
+            sorted_by_path: self.sorted_by_path,
+        }
     }
     fn len(&self) -> usize {
         self.entries.len()
@@ -365,7 +499,6 @@ impl Source {
         if self.sorted_by_path {
             self.entries
                 .binary_search_by(|entry| entry.path.as_os_str().as_bytes().cmp(wanted))
-                .ok()
                 .map(|id| id as Id)
         } else {
             self.entries
@@ -427,12 +560,14 @@ struct Keep {
 
 /// Displayed order: the query's sort, then row id.
 struct Order<'a> {
-    entries: &'a [Entry],
+    entries: &'a Entries,
     rooms: Option<Vec<u64>>,
     sort: Sort,
+    directories_first: bool,
 }
 impl<'a> Order<'a> {
-    fn new(source: &'a Source, facts: &HashMap<Id, Fact>, sort: Sort) -> Self {
+    fn new(source: &'a Source, facts: &HashMap<Id, Fact>, query: &Query) -> Self {
+        let sort = query.sort;
         let rooms = (sort.column == Column::Size).then(|| {
             source
                 .entries
@@ -445,6 +580,7 @@ impl<'a> Order<'a> {
             entries: &source.entries,
             rooms,
             sort,
+            directories_first: query.directories_first,
         }
     }
     fn compare(&self, left: Id, right: Id) -> Ordering {
@@ -455,6 +591,7 @@ impl<'a> Order<'a> {
             &self.entries[right as usize],
             room(right),
             self.sort,
+            self.directories_first,
         )
         .then(left.cmp(&right))
     }
@@ -573,19 +710,24 @@ impl Handle {
                 }
             }
         }
-        for range in &desired.added {
-            let row = model.row_at(range.first)?;
-            model.anchor = Some((range.first, row.id, row.value.path));
-            model.change(
-                SelectionChange::Range {
-                    target: range.last,
-                    additive: true,
-                },
-                cancelled,
-            )?;
-        }
-        for index in &desired.flipped {
-            model.change(SelectionChange::Toggle(*index), cancelled)?;
+        for edits in std::iter::once(&desired.edits).chain(&desired.boxed) {
+            if let Some((block, how, cursor)) = edits.boxed {
+                model.change(SelectionChange::Block { block, how, cursor }, cancelled)?;
+            }
+            for range in &edits.added {
+                let row = model.row_at(range.first)?;
+                model.anchor = Some((range.first, row.id, row.value.path));
+                model.change(
+                    SelectionChange::Range {
+                        target: range.last,
+                        additive: true,
+                    },
+                    cancelled,
+                )?;
+            }
+            for index in &edits.flipped {
+                model.change(SelectionChange::Toggle(*index), cancelled)?;
+            }
         }
         if let Some(index) = desired.cursor {
             model.change(SelectionChange::Cursor(index), cancelled)?;
@@ -798,16 +940,8 @@ impl Handle {
         }
         let old = &self.0;
         let old_len = old.source.len();
-        let new_len = old_len
-            .checked_add(entries.len())
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "Too many entries"))?;
-        let mut combined = Vec::new();
-        combined
-            .try_reserve_exact(new_len)
-            .map_err(io::Error::other)?;
-        combined.extend(old.source.entries.iter().cloned());
-        combined.extend(entries);
-        let source = Arc::new(Source::from_arrival(combined)?);
+        let source = Arc::new(old.source.with_arrivals(entries)?);
+        let new_len = source.len();
         let mut selection = (*old.selection).clone();
         selection.extend_zeros(new_len);
 
@@ -835,7 +969,7 @@ impl Handle {
             next_view.extend(added);
             Arc::new(next_view)
         } else {
-            let order = Order::new(&source, &old.facts, query.sort);
+            let order = Order::new(&source, &old.facts, query);
             order.sort(&mut added, cancelled)?;
             let mut next_view = Vec::new();
             next_view
@@ -996,21 +1130,18 @@ impl Handle {
             Arc::clone(&old.source)
         } else {
             let mut replaced = Vec::new();
-            replaced
-                .try_reserve_exact(old.source.len())
-                .map_err(io::Error::other)?;
-            replaced.extend(old.source.entries.iter().cloned());
             for entry in entries {
                 check(cancelled)?;
                 if let Some(id) = old.source.find(&entry.path) {
-                    let before = &mut replaced[id as usize];
+                    // Its path and so its name stay, and with them whether it
+                    // is hidden.
                     total = total + u64::from(visible(query, entry))
-                        - u64::from(visible(query, before));
-                    *before = entry.clone();
+                        - u64::from(visible(query, old.entry(id)));
+                    replaced.push((id, entry.clone()));
                     affected.push(id);
                 }
             }
-            Arc::new(Source::with_order(replaced, old.source.sorted_by_path)?)
+            Arc::new(old.source.with_replaced(replaced))
         };
         let measured = if facts.is_empty() {
             Arc::clone(&old.facts)
@@ -1082,7 +1213,7 @@ impl Handle {
                         Arc::make_mut(&mut model.selection).set(id, false);
                     }
                 }
-                let order = Order::new(&model.source, &model.facts, query.sort);
+                let order = Order::new(&model.source, &model.facts, query);
                 order.sort(&mut returning, cancelled)?;
                 let mut view = Vec::new();
                 view.try_reserve_exact(kept.len() + returning.len())
@@ -1311,8 +1442,10 @@ impl Handle {
                     files::Facts::Unreadable(reason) => {
                         format!("{}: {reason}", entry.path.display())
                     }
-                    _ => "The selected file is still being checked. Try again when it is ready."
-                        .into(),
+                    _ => crate::diagnostics::text(
+                        "The selected file is still being checked. Try again when it is ready.",
+                    )
+                    .into(),
                 }));
             }
             let offered = match filter {
@@ -1361,7 +1494,7 @@ impl Model {
             }
         }
         if !query.arrival_order {
-            Order::new(&source, &facts, query.sort).sort(&mut view, cancelled)?;
+            Order::new(&source, &facts, &query).sort(&mut view, cancelled)?;
         }
         let mut model = Self {
             inputs,
@@ -1640,7 +1773,8 @@ impl Model {
             SelectionChange::Only(index)
             | SelectionChange::Toggle(index)
             | SelectionChange::Cursor(index)
-            | SelectionChange::Range { target: index, .. } => Some(index),
+            | SelectionChange::Range { target: index, .. }
+            | SelectionChange::Block { cursor: index, .. } => Some(index),
             SelectionChange::All => Some(self.cursor.as_ref().map_or(0, |(index, _)| *index)),
             SelectionChange::Clear => None,
         };
@@ -1666,6 +1800,28 @@ impl Model {
                 self.choose(index, &row, selected);
             }
             SelectionChange::Cursor(_) | SelectionChange::Clear => {}
+            SelectionChange::Block { block, how, .. } => {
+                if how == Combine::Only {
+                    self.reset_selection(false);
+                }
+                let view = Arc::clone(&self.view);
+                for run in block.runs(view.len() as u64) {
+                    for position in run {
+                        check(cancelled)?;
+                        let id = view[position as usize];
+                        let before = self.selection.contains(id);
+                        let chosen = how.chosen(before, true);
+                        if chosen != before {
+                            Arc::make_mut(&mut self.selection).set(id, chosen);
+                            self.count(id, chosen);
+                        }
+                    }
+                }
+                self.summary.selected = self.selection.count;
+                // Rows came and went anywhere among them, so the first few are found anew below.
+                self.sample.clear();
+                self.selected_directory = None;
+            }
             SelectionChange::Range { additive, .. } => {
                 let anchor = self
                     .anchor

@@ -448,19 +448,12 @@ fn run_command_line(arguments: Vec<String>) {
         }
     }
     if arguments.first().map(String::as_str) == Some(TEST_ALL_PROFILE_BROKER_CLIENT_ARGUMENT) {
-        let kind = match arguments.as_slice() {
-            [_] => Ok(BuildRequestKind::TestAllProfile(TestAllProfileMode::Light)),
-            [_, mode] if mode == "light" => {
-                Ok(BuildRequestKind::TestAllProfile(TestAllProfileMode::Light))
-            }
-            [_, mode] if mode == "heavy" => {
-                Ok(BuildRequestKind::TestAllProfile(TestAllProfileMode::Heavy))
-            }
-            _ => Err(anyhow::anyhow!(
-                "usage: {TEST_ALL_PROFILE_BROKER_CLIENT_ARGUMENT} [light|heavy]"
-            )),
-        };
-        match kind.and_then(run_build_broker_client_from_env) {
+        let requested = AuthenticatedBuildRequest::test_all_profile(&arguments[1..]).with_context(|| {
+            format!(
+                "usage: {TEST_ALL_PROFILE_BROKER_CLIENT_ARGUMENT} [light|heavy] [--keep-going [--vm-keep-going]]"
+            )
+        });
+        match requested.and_then(run_build_broker_request_from_env) {
             Ok(raw_status) => exit_with_raw_status(raw_status),
             Err(error) => {
                 eprintln!("SeedDesk Mutator test-all profile client failed: {error:#}");
@@ -782,6 +775,7 @@ pub(crate) mod tests_prelude {
             decoration: None,
             code: None,
             diagram: None,
+            fence: None,
             continuation: false,
             table: false,
         }

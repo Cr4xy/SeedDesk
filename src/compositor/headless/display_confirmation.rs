@@ -16,7 +16,7 @@ use crate::widget_inspection::WidgetWorkState;
 use smithay::backend::input::{Axis, AxisSource};
 use smithay::input::pointer::AxisFrame;
 
-const SETTINGS: &str = "Settings";
+const SETTINGS: &str = "Displays & Power";
 const TRIAL: &str = "Display confirmation";
 
 const LOCK_CURTAIN: [u8; 4] = [13, 13, 13, 255];

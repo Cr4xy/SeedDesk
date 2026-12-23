@@ -63,11 +63,7 @@ pub fn payload(app: &App, x: f64, y: f64) -> Option<WidgetInspectionPayload> {
             return nodes.finish(x, y);
         }
     }
-    if let Some((index, rect)) = app
-        .layout()
-        .into_iter()
-        .find(|(_, r)| app.visible_rect(*r).holds(x, y))
-    {
+    if let Some((index, rect)) = app.row_at(x, y) {
         let row = &app.view.rows[index];
         let sources: &[_] = if matches!(row.kind, RowKind::Dropdown(_)) {
             &[
@@ -99,13 +95,14 @@ pub fn payload(app: &App, x: f64, y: f64) -> Option<WidgetInspectionPayload> {
                 label,
                 number_field::ARROW_ROLE,
                 app.enabled(row),
-                area,
+                app.visible_rect(area),
                 &[number_field::DRAW, App::HIT_TEST, App::ACTION],
             );
         }
         if let (Some(button), RowKind::Picker(picker)) = (app.picker_button(index, rect), &row.kind)
         {
             let words = picker.words.clone().unwrap_or_default();
+            let button = app.visible_rect(button);
             date_picker::inspect_button(&mut nodes, button, picker.kind, &words, x, y);
         }
     }
@@ -140,13 +137,15 @@ pub fn inventory(app: &App, max_nodes: u32) -> seeddesk_app_ui::inventory::Inven
         points.push((f64::from(r.x + 1), f64::from(r.y + 1)));
     }
     points.extend(
-        app.layout()
+        layout
             .iter()
             .map(|(_, r)| app.visible_rect(*r))
             .map(|r| (f64::from(r.x + r.width / 2), f64::from(r.y + r.height / 2))),
     );
     points.extend(layout.iter().filter_map(|(index, rect)| {
         app.picker_button(*index, *rect)
+            .map(|button| app.visible_rect(button))
+            .filter(|button| !button.is_empty())
             .map(|button| (f64::from(button.centre_x()), f64::from(button.centre_y())))
     }));
     if let Some((picker, layout)) = app.open_picker() {
@@ -170,6 +169,7 @@ pub fn inventory(app: &App, max_nodes: u32) -> seeddesk_app_ui::inventory::Inven
         |node| {
             let mut interaction = node.interaction();
             if let Some((index, _)) = layout.iter().find(|(index, rect)| {
+                let rect = app.visible_rect(*rect);
                 app.view.rows[*index].kind.control()
                     && node.is_rect(rect.x, rect.y, rect.width, rect.height)
             }) {

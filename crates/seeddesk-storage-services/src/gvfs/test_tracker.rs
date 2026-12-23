@@ -242,6 +242,7 @@ fn actual_unmounted_before_original_reply_preserves_exact_retirement_and_failure
                     handle: None,
                     bound: Arc::clone(&bound),
                     answer: tx,
+                    parts: None,
                 },
                 &mut actor.connection,
             )
@@ -362,6 +363,7 @@ fn one_cumulative_scan_and_probe_budget_never_resets_for_intermediate_work() {
                 handle: None,
                 bound: query,
                 answer,
+                parts: None,
             },
             &mut connection
         )

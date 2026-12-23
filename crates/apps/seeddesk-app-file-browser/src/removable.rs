@@ -197,6 +197,7 @@ fn drive_row(drive: &wire::Drive, volumes: &[&wire::Volume]) -> Option<Volume> {
         // anything on this drive is currently reachable.
         state: if mounted { State::Mounted } else { State::Idle },
         mount_point: None,
+        read_only: false,
         removable: drive.eligible,
         carries_the_system: false,
         attachment: Some(drive.attachment.clone()),
@@ -223,6 +224,7 @@ fn volume_row(volume: &wire::Volume) -> Volume {
             .mount_point
             .as_ref()
             .map(|at| at.display().to_string()),
+        read_only: volume.read_only,
         removable: volume.eligible,
         carries_the_system: volume.carries_the_system,
         attachment: Some(volume.attachment.clone()),

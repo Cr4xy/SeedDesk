@@ -79,15 +79,7 @@ fn payload_in(app: &App, layout: &Layout, x: f64, y: f64) -> Option<WidgetInspec
     if layout.split.inspect(&mut nodes, divider, x, y) {
         return nodes.finish(x, y);
     }
-    if layout.header.holds(x, y) {
-        nodes.push_rect(
-            loc::text(paint::TITLE),
-            "header",
-            false,
-            layout.header,
-            &[paint::HEADER_DRAW],
-        );
-    } else if layout.sidebar.area.holds(x, y) {
+    if layout.sidebar.area.holds(x, y) {
         sidebar(app, layout, &mut nodes, x, y);
     } else if layout.detail.area.holds(x, y) {
         detail(app, layout, &mut nodes, x, y);
@@ -438,7 +430,7 @@ pub fn inventory(app: &App, max_nodes: u32) -> seeddesk_app_ui::inventory::Inven
     let layout = layout::compute(app);
     let mut points = Vec::new();
     let window = layout.window;
-    probe!(&mut points, window, window, layout.header);
+    probe!(&mut points, window, window);
     probe!(&mut points, window, layout::retry_area(layout.status));
     for area in paint::status(app, layout.status).areas() {
         probe!(&mut points, window, area);

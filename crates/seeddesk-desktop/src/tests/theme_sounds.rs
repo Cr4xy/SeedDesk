@@ -518,6 +518,100 @@ fn the_background_bed_follows_its_switch_the_lock_the_screen_and_other_playback(
     assert!(sound::played().is_empty());
 }
 
+fn world_voice(waveform: u8) -> seeddesk_core::desktop_protocol::ThemeSynthVoice {
+    seeddesk_core::desktop_protocol::ThemeSynthVoice {
+        waveform,
+        frequency_hz: 440.0,
+        duration_ms: 120.0,
+        gain: 0.25,
+        attack_ms: 2.0,
+        decay_ms: 60.0,
+        brightness: 0.5,
+        pan: -0.5,
+    }
+}
+
+fn hear_world(state: DesktopState, waveforms: &[u8]) -> DesktopState {
+    let voices = waveforms.iter().copied().map(world_voice).collect();
+    pointer_event(state, DesktopEvent::ThemeSynthVoices { voices }).0
+}
+
+#[test]
+fn a_worlds_voices_play_as_asked_and_an_unknown_waveform_is_left_out() {
+    use seeddesk_ui::appearance::theme::sounds::{SynthVoice, SynthWaveform};
+    crate::theme_audio::reset_for_test();
+    adopt_theme_personality("sci-fi", false, false, true);
+    let state = hear_world(click_focus_state(), &[3, 200, 0]);
+    let voice = |waveform| SynthVoice {
+        waveform,
+        frequency_hz: 440.0,
+        duration_ms: 120.0,
+        gain: 0.25,
+        attack_ms: 2.0,
+        decay_ms: 60.0,
+        brightness: 0.5,
+        pan: -0.5,
+    };
+    assert_eq!(
+        crate::theme_audio::recorded_synth().played,
+        [
+            voice(SynthWaveform::DampedHarmonic),
+            voice(SynthWaveform::Sine)
+        ]
+    );
+    let _ = hear_world(state, &[]);
+    assert_eq!(crate::theme_audio::recorded_synth().played.len(), 2);
+    crate::theme_audio::clear_synth_voices();
+    assert_eq!(crate::theme_audio::recorded_synth().silenced, 1);
+}
+
+#[test]
+fn a_worlds_voices_stop_at_a_password_prompt() {
+    let _secret = crate::polkit::hold_test_secret();
+    crate::theme_audio::reset_for_test();
+    adopt_theme_personality("sci-fi", false, false, true);
+    let mut state = hear_world(click_focus_state(), &[0]);
+    assert_eq!(crate::theme_audio::recorded_synth().silenced, 0);
+    open_polkit_prompt(&mut state, 852, 102);
+    assert!(generation_state(&state).authentication.is_some());
+    settle_theme_audio(&state);
+    assert_eq!(
+        crate::theme_audio::recorded_synth().silenced,
+        1,
+        "what sounds is cut off at once"
+    );
+    let _ = hear_world(state, &[0]);
+    assert_eq!(crate::theme_audio::recorded_synth().played.len(), 1);
+}
+
+#[test]
+fn a_worlds_voices_stop_with_event_sounds_the_lock_and_the_screen() {
+    let played = || crate::theme_audio::recorded_synth().played.len();
+    let silenced = || crate::theme_audio::recorded_synth().silenced;
+    crate::theme_audio::reset_for_test();
+    adopt_theme_personality("sci-fi", false, false, true);
+    let mut state = hear_world(click_focus_state(), &[0]);
+    assert_eq!((played(), silenced()), (1, 0));
+
+    adopt_theme_personality("sci-fi", false, false, false);
+    settle_theme_audio(&state);
+    assert_eq!(silenced(), 1, "Event sounds off cuts them off at once");
+    state = hear_world(state, &[0]);
+    assert_eq!(played(), 1);
+
+    adopt_theme_personality("sci-fi", false, false, true);
+    settle_theme_audio(&state);
+    state.power.display_power = seeddesk_core::desktop_protocol::DisplayPower::Blank;
+    settle_theme_audio(&state);
+    assert_eq!(silenced(), 2);
+    sound_synth_voices(&state, &[world_voice(0)]);
+    state.power.display_power = seeddesk_core::desktop_protocol::DisplayPower::On;
+    sound_synth_voices(&state, &[world_voice(0)]);
+    assert_eq!(played(), 2);
+    let _ = hear_world(locked_state(), &[0]);
+    assert_eq!(played(), 2);
+}
+
 #[test]
 #[ignore = "opt-in performance workload"]
 fn performance_theme_ambient_generation() {

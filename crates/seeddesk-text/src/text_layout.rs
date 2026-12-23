@@ -6,7 +6,7 @@
 use std::ops::Range;
 
 /// Stable identity of the face whose glyph index a painter must use.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FaceId(pub u64);
 
 /// Paragraph direction, independent of the interface language.
@@ -115,7 +115,8 @@ mod shaping;
 pub mod visibility;
 pub use emoji::presented_as_emoji;
 pub use shaping::{
-    implied_language, shape_line, FontFace, GlyphMetrics, LineMetrics, OwnedFace, Paragraph,
+    font_family_name, implied_language, sanitize_font_family_name, shape_line, FontFace,
+    GlyphMetrics, LineMetrics, OwnedFace, Paragraph,
 };
 
 use unicode_segmentation::UnicodeSegmentation;

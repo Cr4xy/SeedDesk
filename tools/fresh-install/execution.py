@@ -14,6 +14,14 @@ import sdscheduler_client as sds
 
 GIB = 1024 ** 3
 SCHEMA_VERSION = 1
+# A run works on GUEST_DISK. With --desktop-checks-after-footprint it goes on from that disk on two more, and nothing
+# writes to GUEST_DISK again. UEFI guests keep their variables beside each disk.
+GUEST_DISK = "guest.qcow2"
+FOOTPRINT_DISK = "guest-footprint.qcow2"
+DESKTOP_CHECKS_DISK = "guest-desktop-checks.qcow2"
+FIRMWARE_SUFFIX = ".vars.fd"
+WORKING_DISK_FILES = tuple(disk + suffix for disk in (GUEST_DISK, FOOTPRINT_DISK, DESKTOP_CHECKS_DISK)
+                           for suffix in ("", FIRMWARE_SUFFIX))
 
 
 class HostUnavailable(RuntimeError):
@@ -110,6 +118,12 @@ def find_kept_working_directory(recorded: Path, *, sds_cache_root: Path | None =
         joined = ", ".join(str(path) for path in matches)
         raise ValueError(f"Multiple cache parts contain kept working directory {run_name}: {joined}")
     return recorded
+
+
+def last_guest_disk(working: Path) -> Path:
+    """The kept disk that holds a run's last state: its footprint branch where the run went on from a fork."""
+    branch = working / FOOTPRINT_DISK
+    return branch if branch.is_symlink() or branch.exists() else working / GUEST_DISK
 
 
 def require_admission() -> None:
@@ -223,7 +237,7 @@ def _cleanup_attempt(directory: Path, path: Path, *, keep: bool | None = None) -
             if boot.is_dir() and not boot.is_symlink():
                 shutil.rmtree(boot)
         if not (summary.get("keep", False) if keep is None else keep):
-            for name in ("guest.qcow2", "guest.qcow2.vars.fd"):
+            for name in WORKING_DISK_FILES:
                 disk = directory / name
                 if disk.is_file() and not disk.is_symlink():
                     disk.unlink()

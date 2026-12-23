@@ -50,6 +50,14 @@ pub const fn state(state: ButtonState) -> State {
     }
 }
 
+/// Whether an outline of this colour says its control has the keys. A shared style says so by
+/// recolouring its outline alone, so its state is told the same way; under a theme whose outlines
+/// wear the focus colour anyway they all count as focused, which is how they look.
+#[must_use]
+pub fn shows_focus(edge: u32) -> bool {
+    edge == crate::theme::field_edge_focused()
+}
+
 #[must_use]
 pub const fn bevel(bevel: Bevel) -> skin::Bevel {
     skin::Bevel {
@@ -64,8 +72,8 @@ pub const fn widget() -> Look {
     Look::new(Family::Widgets)
 }
 
-/// `look` drawn in the bevelled variant, on `with`, wherever the theme names
-/// no variant for its kind: the house look of a window built out of bevels.
+/// `look` drawn in the bevelled variant, on `with`, wherever the theme writes
+/// no recipe for its kind: the house look of a window built out of bevels.
 #[must_use]
 pub const fn bevelled(look: Look, with: Bevel) -> Look {
     look.house(BEVELLED).bevel(bevel(with))

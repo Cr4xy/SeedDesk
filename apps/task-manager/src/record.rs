@@ -21,20 +21,24 @@
 //! process table for its Processes page, because commands, accounts, states,
 //! and launch times are useful now but do not belong in history.
 //!
-//! Three files below [`state_directory`] are the whole of the interface:
+//! Three files are the whole of the interface. The first two say what is true
+//! now and stand in memory, in [`live_directory`], because one of them is
+//! replaced every second for as long as the session lasts; the past stands on
+//! the disk, in [`state_directory`]:
 //!
-//! - `recorder-v13.lock` is the exclusion. One machine has one measurement, and
+//! - `recorder-v15.lock` is the exclusion. One machine has one measurement, and
 //!   the kernel's own lock is what says so — a recorder that cannot take it
-//!   exits rather than becoming a second one. A window asks the same lock
-//!   whether a recorder is there at all.
-//! - `history-v13.log` is the past: one line per reading, appended as it is taken.
+//!   exits rather than becoming a second one, and so does one whose lock is no
+//!   longer the file a window would ask. A window asks the same lock whether a
+//!   recorder is there at all.
+//! - `measurement-v15.json` is the present: the newest reading of the machine,
+//!   replaced whole by writing a temporary file beside it and renaming it into
+//!   place, so a window never reads half a document.
+//! - `history-v15.log` is the past: one line per reading, appended as it is taken.
 //!   It is appended rather than rewritten because rewriting nearly three
 //!   hours of samples once a second is needless writing, and it is compacted
 //!   whenever it has grown to twice what is kept so it cannot grow without
 //!   bound.
-//! - `measurement-v13.json` is the present: the newest reading of the machine,
-//!   replaced whole by writing a temporary file beside it and renaming it into
-//!   place, so a window never reads half a document.
 //!
 //! Process history is deliberately narrow and short-lived. It keeps a process's
 //! display name and PID only when that process was among the ten largest CPU,
@@ -64,7 +68,7 @@ use std::time::{Instant, SystemTime};
 use serde::{Deserialize, Serialize};
 
 pub(crate) use crate::history::{include_in_gpu_breakdown, sample_of};
-use crate::history::{parse_sample, MAX_HISTORY_BYTES, MAX_SAMPLE_BYTES};
+use crate::history::{parse_sample, Names, MAX_HISTORY_BYTES, MAX_SAMPLE_BYTES};
 #[cfg(test)]
 use crate::history::{process_history, ProcessHistory};
 #[cfg(test)]
@@ -89,15 +93,15 @@ pub fn now_seconds() -> u64 {
 /// Contract flag passed by SeedDesk when the app manifest sets background = true; do not rename.
 pub const RECORD_ARGUMENT: &str = "--seeddesk-background";
 
-const SCHEMA: u32 = 13;
+const SCHEMA: u32 = 15;
 
 const DIRECTORY: &str = "seeddesk-task-manager";
 // Versioned names let this recorder start during an app-only preview while an
 // older background process still holds the previous lock. The two never write
 // the same files, and the old one disappears at the next session start.
-const MEASUREMENT: &str = "measurement-v13.json";
-const HISTORY: &str = "history-v13.log";
-const LOCK: &str = "recorder-v13.lock";
+const MEASUREMENT: &str = "measurement-v15.json";
+const HISTORY: &str = "history-v15.log";
+const LOCK: &str = "recorder-v15.lock";
 const RECORDING: LockPurpose = LockPurpose::named("task_manager_recorder");
 const RECORDER_PROBE: LockPurpose = LockPurpose::named("task_manager_recorder_probe");
 
@@ -115,6 +119,9 @@ struct Document {
     interval_ms: u64,
     /// When it was read, in seconds since the Unix epoch.
     taken: u64,
+    /// The same moment on the clock nobody sets, in milliseconds, which is what
+    /// its age is told by.
+    taken_monotonic_ms: u64,
     machine: Machine,
 }
 
@@ -130,21 +137,61 @@ pub struct Published {
     pub machine: Machine,
     /// When the reading above was taken, in seconds since the Unix epoch.
     pub taken: u64,
+    pub taken_monotonic_ms: u64,
     pub interval_ms: u64,
     /// The graph readings and their process attribution, oldest first.
     pub history: Vec<Sample>,
 }
 
 impl Published {
+    /// Whether so many readings have been missed by `now` that the recorder
+    /// has stopped. The monotonic clock says so, which no time server moves
+    /// and which stands still while the machine sleeps. A reading from later
+    /// on that clock than now was taken before the machine started, and only
+    /// the time of day says how old it is.
     #[must_use]
-    pub fn stale_at(&self, now: u64) -> bool {
-        let interval = self.interval_ms.max(1);
-        let allowed = interval
+    pub fn stale_at(&self, now: Moment) -> bool {
+        let age = now
+            .monotonic_ms
+            .checked_sub(self.taken_monotonic_ms)
+            .unwrap_or_else(|| now.wall.saturating_sub(self.taken).saturating_mul(1000));
+        // Either clock was read a moment after the machine was: allow for the
+        // part of a second between them.
+        let allowed = self
+            .interval_ms
+            .max(1)
             .saturating_mul(STALE_INTERVALS)
-            .div_ceil(1000)
-            .max(1);
-        now.saturating_sub(self.taken) > allowed
+            .max(1000)
+            .saturating_add(999);
+        age > allowed
     }
+}
+
+/// One moment on both of the clocks a reading is stamped with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Moment {
+    /// Seconds since the Unix epoch.
+    pub wall: u64,
+    pub monotonic_ms: u64,
+}
+
+impl Moment {
+    #[must_use]
+    pub fn now() -> Self {
+        Self {
+            wall: now_seconds(),
+            monotonic_ms: monotonic_ms(),
+        }
+    }
+}
+
+fn monotonic_ms() -> u64 {
+    let now = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
+    let seconds = u64::try_from(now.tv_sec).unwrap_or(0);
+    let nanoseconds = u64::try_from(now.tv_nsec).unwrap_or(0);
+    seconds
+        .saturating_mul(1000)
+        .saturating_add(nanoseconds / 1_000_000)
 }
 
 /// Session state directory; honors `XDG_STATE_HOME` because only this app reads it, unlike
@@ -153,8 +200,57 @@ pub(crate) fn state_directory() -> Option<PathBuf> {
     Home::State.app_directory(DIRECTORY)
 }
 
+/// Where what is true only now is kept: the account's runtime directory, which
+/// is in memory. It is named by the account and not by `XDG_RUNTIME_DIR`,
+/// because SeedDesk gives every launch a runtime directory of its own and the
+/// recorder and the windows are different launches. An account without one
+/// keeps it with the history.
+pub(crate) fn live_directory() -> Option<PathBuf> {
+    fs::metadata("/proc/self")
+        .ok()
+        .and_then(|process| live_directory_of(Path::new("/run/user"), process.uid()))
+        .or_else(state_directory)
+}
+
+fn live_directory_of(accounts: &Path, uid: u32) -> Option<PathBuf> {
+    let directory = accounts.join(uid.to_string());
+    let found = fs::symlink_metadata(&directory).ok()?;
+    let private = found.is_dir() && found.uid() == uid && found.mode() & 0o077 == 0;
+    private.then(|| directory.join(DIRECTORY))
+}
+
+/// The two directories the recorder and the windows meet in.
+#[derive(Clone, Debug)]
+struct Places {
+    /// The lock and the newest reading.
+    live: PathBuf,
+    history: PathBuf,
+}
+
+impl Places {
+    fn of_session() -> Option<Self> {
+        Some(Self {
+            live: live_directory()?,
+            history: state_directory()?,
+        })
+    }
+
+    #[cfg(test)]
+    fn together(directory: PathBuf) -> Self {
+        Self {
+            live: directory.clone(),
+            history: directory,
+        }
+    }
+
+    fn create(&self) -> std::io::Result<()> {
+        fs::create_dir_all(&self.history)?;
+        fs::create_dir_all(&self.live)
+    }
+}
+
 pub struct Record {
-    directory: Option<PathBuf>,
+    places: Option<Places>,
     /// Executable launched in background mode for the recorder; `None` if this process cannot
     /// resolve its own path.
     program: Option<PathBuf>,
@@ -168,7 +264,7 @@ impl Record {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            directory: state_directory(),
+            places: Places::of_session(),
             program: std::env::current_exe().ok(),
             started: None,
         }
@@ -178,7 +274,7 @@ impl Record {
     #[must_use]
     pub fn at(directory: PathBuf, program: Option<PathBuf>) -> Self {
         Self {
-            directory: Some(directory),
+            places: Some(Places::together(directory)),
             program,
             started: None,
         }
@@ -188,7 +284,7 @@ impl Record {
     #[must_use]
     pub fn unmeasured() -> Self {
         Self {
-            directory: None,
+            places: None,
             program: None,
             started: None,
         }
@@ -196,8 +292,8 @@ impl Record {
 
     #[must_use]
     pub fn read_current(&self) -> Option<Published> {
-        let directory = self.directory.as_ref()?;
-        let document = saved::Document::<Document>::in_directory(directory, MEASUREMENT)
+        let places = self.places.as_ref()?;
+        let document = saved::Document::<Document>::in_directory(&places.live, MEASUREMENT)
             .load()
             .ok()??;
         if document.interval_ms == 0 || !document.machine.plausible() {
@@ -207,6 +303,7 @@ impl Record {
         Some(Published {
             machine: document.machine,
             taken: document.taken,
+            taken_monotonic_ms: document.taken_monotonic_ms,
             interval_ms: document.interval_ms,
             history: samples,
         })
@@ -215,15 +312,15 @@ impl Record {
     #[cfg(test)]
     pub fn read(&self) -> Option<Published> {
         let mut published = self.read_current()?;
-        published.history = read_history(&self.directory.as_ref()?.join(HISTORY));
+        published.history = read_history(&self.places.as_ref()?.history.join(HISTORY));
         Some(published)
     }
 
     pub fn read_appended(&self, cursor: &mut HistoryReader) -> HistoryChange {
         cursor.read(
-            self.directory
+            self.places
                 .as_ref()
-                .map(|directory| directory.join(HISTORY))
+                .map(|places| places.history.join(HISTORY))
                 .as_deref(),
         )
     }
@@ -244,13 +341,14 @@ impl Record {
             }
             self.started = None;
         }
-        let directory = self
-            .directory
+        let places = self
+            .places
             .as_ref()
             .ok_or("this session has no home directory to keep the measurement in")?;
-        fs::create_dir_all(directory)
+        places
+            .create()
             .map_err(|error| format!("cannot keep the measurement in {DIRECTORY}: {error}"))?;
-        match Self::recorder_holds_the_lock(directory) {
+        match Self::recorder_holds_the_lock(&places.live) {
             Some(true) => return Ok(()),
             Some(false) => {}
             None => return Err("cannot tell whether the measurement is running".to_owned()),
@@ -302,15 +400,26 @@ fn open_lock_file(directory: &Path) -> std::io::Result<File> {
         .open(directory.join(LOCK))
 }
 
+/// Which file this is, whatever it is called.
+fn identity(metadata: &std::io::Result<fs::Metadata>) -> Option<(u64, u64)> {
+    metadata
+        .as_ref()
+        .ok()
+        .map(|metadata| (metadata.dev(), metadata.ino()))
+}
+
 fn measure() -> Result<(), String> {
-    let directory =
-        state_directory().ok_or("this session has no home directory to keep the measurement in")?;
-    fs::create_dir_all(&directory)
+    let places = Places::of_session()
+        .ok_or("this session has no home directory to keep the measurement in")?;
+    places
+        .create()
         .map_err(|error| format!("cannot keep the measurement in {DIRECTORY}: {error}"))?;
     // Held for exactly as long as this process measures: it is what makes this
     // recorder the one measurement of this machine.
-    let lock = open_lock_file(&directory)
+    let lock = open_lock_file(&places.live)
         .map_err(|error| format!("cannot open the measurement's lock: {error}"))?;
+    let taken_in = identity(&lock.metadata())
+        .ok_or_else(|| "cannot tell the measurement's lock from another".to_owned())?;
     let _lock = match HeldLock::try_exclusive_for(lock, RECORDING) {
         Ok(Ok(lock)) => lock,
         // One machine has one measurement. A second recorder is not a fault
@@ -322,23 +431,30 @@ fn measure() -> Result<(), String> {
     // A recorder from an earlier app-only preview may still own the previous
     // receiver. Versioned recorder locks and sockets let this process publish
     // the expanded measurement and receive the current frame-stall schema.
-    let mut stalls = match crate::stalls::Service::new(directory.clone()) {
+    let mut stalls = match crate::stalls::Service::new(places.history.clone()) {
         Ok(service) => Some(service),
         Err(error) => {
             eprintln!("task-manager: {error}");
             None
         }
     };
-    let mut log = Log::new(directory);
+    let lock_path = places.live.join(LOCK);
+    let mut log = Log::of(places);
     let mut machine_monitor =
         MachineMonitor::new(crate::storage::Monitor::new(crate::udisks::collect));
     let mut process_monitor = Monitor::new();
     let mut due = Instant::now();
     loop {
+        // The runtime directory goes when the account's last session does. A
+        // recorder that outlived it holds a lock nobody can ask, and the next
+        // session's recorder writes the same history.
+        if identity(&fs::metadata(&lock_path)) != Some(taken_in) {
+            return Ok(());
+        }
         let machine = machine_monitor.refresh();
         let processes = process_monitor
             .refresh_with_graphics(machine.processors(), machine_monitor.graphics_processes());
-        let taken = now_seconds();
+        let taken = Moment::now();
         if let Some(stalls) = &mut stalls {
             stalls.poll();
         }
@@ -382,16 +498,21 @@ fn measure() -> Result<(), String> {
 }
 
 pub struct Log {
-    directory: PathBuf,
+    live: PathBuf,
     history: HistoryLog,
 }
 
 impl Log {
-    pub fn new(directory: PathBuf) -> Self {
+    fn of(places: Places) -> Self {
         Self {
-            history: HistoryLog::new(directory.join(HISTORY)),
-            directory,
+            history: HistoryLog::new(places.history.join(HISTORY)),
+            live: places.live,
         }
+    }
+
+    #[cfg(test)]
+    pub fn new(directory: PathBuf) -> Self {
+        Self::of(Places::together(directory))
     }
 
     pub fn publish(
@@ -400,25 +521,22 @@ impl Log {
         processes: &[ProcessReading],
         recent_network: &[RecentNetworkProcess],
         network_recorded: bool,
-        taken: u64,
+        taken: Moment,
     ) {
         self.history.push(sample_of(
             &machine,
             processes,
             recent_network,
             network_recorded,
-            taken,
+            taken.wall,
         ));
-        self.write_measurement(&machine, taken);
-    }
-
-    fn write_measurement(&self, machine: &Machine, taken: u64) {
         let document = Document {
             interval_ms: u64::try_from(INTERVAL.as_millis()).unwrap_or(u64::MAX),
-            taken,
-            machine: machine.clone(),
+            taken: taken.wall,
+            taken_monotonic_ms: taken.monotonic_ms,
+            machine,
         };
-        let _ = saved::Document::in_directory(&self.directory, MEASUREMENT).save(&document);
+        let _ = saved::Document::in_directory(&self.live, MEASUREMENT).save(&document);
     }
 }
 
@@ -447,6 +565,7 @@ pub struct HistoryReader {
     partial: Vec<u8>,
     skipping: bool,
     pub samples: VecDeque<Arc<Sample>>,
+    names: Names,
     revision: u64,
     #[cfg(test)]
     parsed: usize,
@@ -457,16 +576,22 @@ impl HistoryReader {
         self.source = None;
     }
 
-    pub fn read(&mut self, path: Option<&Path>) -> HistoryChange {
+    /// The history as it was read last, with nothing new in it: for a recorder
+    /// that has gone quiet.
+    pub fn unchanged(&mut self) -> HistoryChange {
         let base = self.revision;
         self.revision = self.revision.wrapping_add(1);
-        let mut change = HistoryChange {
+        HistoryChange {
             base,
             revision: self.revision,
             reset: false,
             appended: Vec::new(),
             evicted: Vec::new(),
-        };
+        }
+    }
+
+    pub fn read(&mut self, path: Option<&Path>) -> HistoryChange {
+        let mut change = self.unchanged();
         let opened = path
             .and_then(|path| File::open(path).ok())
             .and_then(|file| {
@@ -532,7 +657,8 @@ impl HistoryReader {
                         {
                             self.parsed += 1;
                         }
-                        if let Some(sample) = parse_sample(&String::from_utf8_lossy(&self.partial))
+                        if let Some(sample) =
+                            parse_sample(&String::from_utf8_lossy(&self.partial), &mut self.names)
                         {
                             let sample = Arc::new(sample);
                             self.samples.push_back(sample.clone());
@@ -588,7 +714,11 @@ fn read_history_with_limit(path: &Path, limit: u64) -> Vec<Sample> {
         return Vec::new();
     };
     let text = String::from_utf8_lossy(&text);
-    let mut samples: Vec<Sample> = text.lines().filter_map(parse_sample).collect();
+    let mut names = Names::default();
+    let mut samples: Vec<Sample> = text
+        .lines()
+        .filter_map(|line| parse_sample(line, &mut names))
+        .collect();
     if samples.len() > RETAINED_SAMPLES {
         samples.drain(..samples.len() - RETAINED_SAMPLES);
     }
@@ -618,9 +748,9 @@ fn read_tail(path: &Path, limit: u64) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn republishing_a_machine_never_refreshes_the_storage_timestamp_and_v12_is_untouched() {
+    fn republishing_a_machine_never_refreshes_the_storage_timestamp_and_v13_is_untouched() {
         let scratch = Directory::new("storage-age-record");
-        let old = scratch.join("measurement-v12.json");
+        let old = scratch.join("measurement-v13.json");
         seeddesk_atomic_file::write(&old, b"old-format fixture").unwrap();
         let mut log = Log::new(scratch.path.as_path().to_owned());
         let machine = Machine {
@@ -634,7 +764,7 @@ mod tests {
             ..Machine::default()
         };
         assert!(machine.plausible());
-        log.publish(machine, &[], &[], false, 900);
+        log.publish(machine, &[], &[], false, at(900, 1));
         let published = Record::at(scratch.path.as_path().to_owned(), None)
             .read()
             .unwrap();
@@ -642,9 +772,9 @@ mod tests {
         assert_eq!(published.machine.storage_freshness.last_success, Some(100));
         assert_eq!(published.machine.storage_freshness.failed_since, Some(200));
         assert_eq!(std::fs::read_to_string(old).unwrap(), "old-format fixture");
-        assert_eq!(SCHEMA, 13);
-        assert_eq!(HISTORY, "history-v13.log");
-        assert_eq!(LOCK, "recorder-v13.lock");
+        assert_eq!(SCHEMA, 15);
+        assert_eq!(HISTORY, "history-v15.log");
+        assert_eq!(LOCK, "recorder-v15.lock");
     }
 
     /// An opt-in measurement, not an acceptance budget. Separate processes
@@ -681,9 +811,7 @@ mod tests {
                     .write_all(line.as_bytes())
                     .unwrap();
                 let next = cursor.read(Some(&path));
-                let graphs =
-                    crate::worker::Graphs::of(cursor.samples.iter().map(|sample| sample.as_ref()));
-                std::hint::black_box((&displayed, &next, &cursor, &graphs));
+                std::hint::black_box((&displayed, &next, &cursor));
                 assert!(next.appended.iter().all(|sample| cursor
                     .samples
                     .iter()
@@ -705,7 +833,7 @@ mod tests {
                 processes: (1..=MAX_RECORDED_PROCESSES)
                     .map(|pid| HistoricalProcess {
                         pid: pid as i32,
-                        name: "n".repeat(MAX_PROCESS_NAME_BYTES),
+                        name: "n".repeat(MAX_PROCESS_NAME_BYTES).into(),
                         memory: 1000,
                         ..HistoricalProcess::default()
                     })
@@ -848,9 +976,9 @@ mod tests {
     }
 
     use super::{
-        parse_sample, process_history, read_history, read_history_with_limit, write_sample,
-        Document, HistoricalProcess, Log, Machine, ProcessHistory, Published, Record, Sample,
-        COMPACT_AT_LINES, HISTORY, LOCK, MAX_HISTORY_BYTES, MAX_PROCESS_NAME_BYTES,
+        live_directory_of, process_history, read_history, read_history_with_limit, write_sample,
+        Document, HistoricalProcess, Log, Machine, Moment, Places, ProcessHistory, Published,
+        Record, Sample, COMPACT_AT_LINES, HISTORY, LOCK, MAX_HISTORY_BYTES, MAX_PROCESS_NAME_BYTES,
         MAX_RECORDED_PROCESSES, MAX_SAMPLE_BYTES, MEASUREMENT, PROCESS_SAMPLE_LIMIT, RECORDING,
         RECORD_ARGUMENT, RETAINED_SAMPLES, SCHEMA,
     };
@@ -864,9 +992,13 @@ mod tests {
     use seeddesk_app_storage::test_support::Directory;
     use seeddesk_wait::Changes;
     use std::fs::{self, File};
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
     use std::path::{Path, PathBuf};
     use std::time::{Duration, Instant};
+
+    fn parse_sample(line: &str) -> Option<Sample> {
+        super::parse_sample(line, &mut super::Names::default())
+    }
 
     fn machine(cpu: Option<f64>, used: u64) -> Machine {
         Machine {
@@ -972,7 +1104,7 @@ mod tests {
                 total: 383,
                 processes: vec![HistoricalProcess {
                     pid: 4242,
-                    name: "finished-render".to_owned(),
+                    name: "finished-render".into(),
                     cpu: Some(0.7),
                     memory: 900 << 20,
                     gpu: Some(0.4),
@@ -1024,7 +1156,7 @@ mod tests {
         }];
         let state = Directory::new("sparse-cpu-record");
         let mut log = Log::new(state.path.as_path().to_owned());
-        log.publish(machine.clone(), &rows, &[], false, 1000);
+        log.publish(machine.clone(), &rows, &[], false, at(1000, 1));
         let published = Record::at(state.path.as_path().to_owned(), None)
             .read()
             .unwrap();
@@ -1224,7 +1356,7 @@ mod tests {
         assert_eq!(history.network_unassigned_sent, Some(300));
         assert_eq!(history.processes.len(), 1);
         assert_eq!(history.processes[0].pid, 42);
-        assert_eq!(history.processes[0].name, "short-service");
+        assert_eq!(&*history.processes[0].name, "short-service");
         assert_eq!(history.processes[0].received, Some(300));
         assert_eq!(history.processes[0].sent, Some(700));
         assert!(history.plausible());
@@ -1302,7 +1434,7 @@ mod tests {
     fn a_window_is_shown_what_the_measurement_published() {
         let scratch = Directory::new("published");
         let mut log = Log::new(scratch.path.as_path().to_owned());
-        log.publish(machine(None, 400), &[], &[], false, 1_000);
+        log.publish(machine(None, 400), &[], &[], false, at(1_000, 1));
         let mut expected = machine(Some(0.25), 600);
         expected.io_pressure = Some(0.125);
         expected.disks = vec![
@@ -1341,9 +1473,10 @@ mod tests {
             power_on_seconds: Some(12_000 * 3600),
             available_spare_percent: Some(99),
             media_errors: Some(0),
+            temperature_celsius: Some(-3),
             health: Health::NoWarning,
         }]);
-        log.publish(expected.clone(), &[], &[], false, 1_001);
+        log.publish(expected.clone(), &[], &[], false, at(1_001, 1));
 
         let published = Record::at(scratch.path.as_path().to_owned(), None)
             .read()
@@ -1409,7 +1542,7 @@ mod tests {
         );
 
         let mut log = Log::new(scratch.path.as_path().to_owned());
-        log.publish(machine(None, 100), &[], &[], false, 1_000);
+        log.publish(machine(None, 100), &[], &[], false, at(1_000, 1));
 
         let samples = read_history(&scratch.join(HISTORY));
         assert_eq!(
@@ -1426,7 +1559,7 @@ mod tests {
         let scratch = Directory::new("compaction");
         let mut log = Log::new(scratch.path.as_path().to_owned());
         for taken in 0..=u64::try_from(COMPACT_AT_LINES).expect("a count fits in a u64") {
-            log.publish(machine(Some(0.5), 500), &[], &[], false, taken);
+            log.publish(machine(Some(0.5), 500), &[], &[], false, at(taken, 1));
         }
         let samples = read_history(&scratch.join(HISTORY));
         assert_eq!(
@@ -1483,6 +1616,7 @@ mod tests {
         let good = Document {
             interval_ms: 1_000,
             taken: 1_000,
+            taken_monotonic_ms: 1_000,
             machine: machine(Some(0.5), 500),
         };
         let write = |document: &str| scratch.write(MEASUREMENT, document);
@@ -1523,11 +1657,14 @@ mod tests {
             "and no machine is seven times fully busy"
         );
 
-        write(r#"{"schema":1,"interval_ms":1000,"taken":1,"machine":{},"extra":true}"#);
+        write(&encoded(&good).replace("\"taken\":", "\"extra\":true,\"taken\":"));
         assert!(
             record.read().is_none(),
             "a field this version does not know"
         );
+
+        write(r#"{"schema":1,"interval_ms":1000,"taken":1,"machine":{},"extra":true}"#);
+        assert!(record.read().is_none(), "an earlier version's document");
 
         write("{ this is not a document");
         assert!(record.read().is_none());
@@ -1633,22 +1770,153 @@ mod tests {
         assert!(fault.contains("cannot name its own program"), "{fault}");
     }
 
-    #[test]
-    fn a_reading_that_stopped_coming_is_not_the_present() {
-        let published = Published {
+    fn published(taken: u64, taken_monotonic_ms: u64) -> Published {
+        Published {
             machine: machine(Some(0.5), 500),
-            taken: 1_000,
+            taken,
+            taken_monotonic_ms,
             interval_ms: 1_000,
             history: Vec::new(),
-        };
-        assert!(!published.stale_at(1_000));
+        }
+    }
+
+    fn at(wall: u64, monotonic_ms: u64) -> Moment {
+        Moment { wall, monotonic_ms }
+    }
+
+    #[test]
+    fn a_reading_that_stopped_coming_is_not_the_present() {
+        let reading = published(1_000, 70_000);
+        assert!(!reading.stale_at(at(1_000, 70_000)));
         assert!(
-            !published.stale_at(1_005),
+            !reading.stale_at(at(1_005, 75_000)),
             "a loaded machine may miss a reading without having stopped"
         );
         assert!(
-            published.stale_at(1_006),
+            reading.stale_at(at(1_006, 76_000)),
             "one that missed five has stopped"
         );
+    }
+
+    #[test]
+    fn setting_the_clock_neither_ends_a_reading_nor_keeps_one_alive() {
+        let reading = published(1_000_000, 70_000);
+        for wall in [0, 990_000, 1_000_001, 2_000_000] {
+            assert!(!reading.stale_at(at(wall, 71_000)), "{wall}");
+            assert!(reading.stale_at(at(wall, 90_000)), "{wall}");
+        }
+        // One from before the machine started again says nothing on a clock
+        // that started again as well.
+        assert!(!reading.stale_at(at(1_000_003, 5_000)));
+        assert!(reading.stale_at(at(1_000_060, 5_000)));
+    }
+
+    #[test]
+    fn a_published_reading_is_stamped_on_the_clock_it_is_aged_by() {
+        let scratch = Directory::new("monotonic-stamp");
+        let mut log = Log::new(scratch.path.as_path().to_owned());
+        log.publish(machine(Some(0.5), 500), &[], &[], false, at(12, 34_000));
+        let reading = Record::at(scratch.path.as_path().to_owned(), None)
+            .read_current()
+            .expect("the reading");
+        assert_eq!((reading.taken, reading.taken_monotonic_ms), (12, 34_000));
+        let (earlier, later) = (Moment::now(), Moment::now());
+        assert!(earlier.monotonic_ms > 0 && earlier.monotonic_ms <= later.monotonic_ms);
+    }
+
+    #[test]
+    fn what_is_true_now_is_kept_in_memory_and_the_past_on_the_disk() {
+        let scratch = Directory::new("two-places");
+        let places = Places {
+            live: scratch.join("runtime/seeddesk-task-manager"),
+            history: scratch.join("state/seeddesk-task-manager"),
+        };
+        places.create().expect("both directories");
+        Log::of(places.clone()).publish(machine(Some(0.5), 500), &[], &[], false, at(12, 1));
+        let held = hold(&places.live.join(LOCK));
+        let listed = |directory: &Path| {
+            let mut names = fs::read_dir(directory)
+                .expect("the directory")
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .filter(|name| !name.ends_with(".write-lock"))
+                .collect::<Vec<_>>();
+            names.sort();
+            names
+        };
+        assert_eq!(listed(&places.live), [MEASUREMENT, LOCK]);
+        assert_eq!(listed(&places.history), [HISTORY]);
+
+        let mut record = Record {
+            places: Some(places),
+            program: None,
+            started: None,
+        };
+        assert_eq!(record.read().expect("the reading").history.len(), 1);
+        record.ensure_running().expect("it is running already");
+        drop(held);
+    }
+
+    #[test]
+    fn only_the_accounts_own_private_runtime_directory_is_used() {
+        let scratch = Directory::new("runtime-directory");
+        let uid = fs::metadata("/proc/self").unwrap().uid();
+        let accounts = scratch.path.as_path();
+        assert_eq!(live_directory_of(accounts, uid), None, "there is none");
+        let directory = scratch.join(uid.to_string());
+        fs::create_dir(&directory).unwrap();
+        let allow = |mode| {
+            fs::set_permissions(&directory, fs::Permissions::from_mode(mode)).unwrap();
+        };
+        allow(0o755);
+        assert_eq!(live_directory_of(accounts, uid), None, "others can read it");
+        allow(0o700);
+        assert_eq!(
+            live_directory_of(accounts, uid),
+            Some(directory.join("seeddesk-task-manager"))
+        );
+        assert_eq!(live_directory_of(accounts, uid + 1), None);
+    }
+
+    #[test]
+    fn a_lock_that_is_no_longer_where_a_window_asks_is_another_lock() {
+        let scratch = Directory::new("lost-lock");
+        let path = scratch.join(LOCK);
+        let lock = super::open_lock_file(scratch.path.as_path()).unwrap();
+        let taken_in = super::identity(&lock.metadata());
+        assert!(taken_in.is_some());
+        assert_eq!(super::identity(&fs::metadata(&path)), taken_in);
+        fs::remove_file(&path).unwrap();
+        assert_ne!(super::identity(&fs::metadata(&path)), taken_in);
+        let _next = super::open_lock_file(scratch.path.as_path()).unwrap();
+        assert_ne!(super::identity(&fs::metadata(&path)), taken_in);
+    }
+
+    #[test]
+    fn a_history_read_back_shares_each_name_among_its_samples() {
+        let scratch = Directory::new("shared-history-names");
+        let mut log = Log::new(scratch.path.as_path().to_owned());
+        let rows = [ProcessReading {
+            process: Process {
+                pid: 7,
+                name: "browser".into(),
+                ..Process::default()
+            },
+            load: Some(0.5),
+            ..ProcessReading::default()
+        }];
+        for taken in 1..=3 {
+            log.publish(machine(Some(0.5), 500), &rows, &[], false, at(taken, 1));
+        }
+        let mut cursor = super::HistoryReader::default();
+        Record::at(scratch.path.as_path().to_owned(), None).read_appended(&mut cursor);
+        let names = cursor
+            .samples
+            .iter()
+            .map(|sample| &sample.processes.as_ref().unwrap().processes[0].name)
+            .collect::<Vec<_>>();
+        assert_eq!(names.len(), 3);
+        assert!(names
+            .iter()
+            .all(|name| std::sync::Arc::ptr_eq(name, names[0])));
     }
 }

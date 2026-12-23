@@ -16,7 +16,7 @@ use seeddesk_app_window::shell::{
 };
 use seeddesk_ui::appearance::{self, Snapshot};
 
-use crate::app::{App, Effect, Floating, KeyPress};
+use crate::app::{App, Floating, KeyPress};
 use crate::formats;
 use crate::image::Image;
 use crate::recovery;
@@ -58,6 +58,7 @@ pub fn open_window_with(
         |desk, window| Paint {
             pending_paste: Default::default(),
             pending_drop: None,
+            copy_intent: None,
             follower: None,
             app: build_app(),
             text: Text::new().expect("compiled fonts"),
@@ -65,6 +66,18 @@ pub fn open_window_with(
             opened: desk.now(),
         },
     )
+}
+
+/// A picture whose neighbouring pixels differ, so that it takes more room the finer it is kept.
+pub fn shaded_picture(width: i32, height: i32) -> Image {
+    let pixels = (0..width * height)
+        .map(|index| {
+            let (x, y) = ((index % width) as u32, (index / width) as u32);
+            let mixed = (x * 7 + y * 13) ^ (x * y);
+            0xff00_0000 | (x & 0xff) << 16 | (y & 0xff) << 8 | (mixed & 0xff) // theme-ratchet: content
+        })
+        .collect();
+    Image::from_argb(width, height, pixels).expect("a picture")
 }
 
 pub fn at(app: &App, x: i32, y: i32) -> (f64, f64) {
@@ -89,11 +102,11 @@ pub fn hold_work<J: Clone + Send + 'static, R: Send + 'static>(
 ) -> HeldWork<J, R> {
     let held: HeldWork<J, R> = Default::default();
     let kept = Rc::clone(&held);
-    lane.executor = Box::new(move |job| {
+    lane.executor = Some(Box::new(move |job| {
         let (send, receive) = mpsc::channel();
         kept.borrow_mut().push((job, send));
         receive
-    });
+    }));
     held
 }
 
@@ -121,15 +134,7 @@ pub fn plain_recovery_copy(image: Image) -> recovery::Copy {
 
 #[track_caller]
 pub fn offered_clipboard_image(app: &App) -> Image {
-    let offered = app
-        .effects
-        .iter()
-        .rev()
-        .find_map(|effect| match effect {
-            Effect::OfferClipboard(_, picture) => Some(picture),
-            _ => None,
-        })
-        .expect("something was offered");
+    let offered = app.prepared_copy_for_test().expect("something was offered");
     formats::decode(offered).expect("it is a picture")
 }
 

@@ -288,7 +288,7 @@ fn displayed_time_actions_keep_their_intent_when_external_state_changes() {
     // Capture an old button, then change the real fixture service and refresh
     // the model before its new view reaches the event/render loop.
     fixture.client().ntp(true).unwrap();
-    model.refresh();
+    press(&mut model, "refresh");
     press(&mut model, &enable);
     assert!(fixture.client().status().unwrap().ntp);
     assert_eq!(
@@ -298,7 +298,7 @@ fn displayed_time_actions_keep_their_intent_when_external_state_changes() {
     );
     fixture.client().ntp(false).unwrap();
     fixture.client().timezone("UTC").unwrap();
-    model.refresh();
+    press(&mut model, "refresh");
     let before = fixture.client().status().unwrap().microseconds;
     press_with(&mut model, &manual, &[("manual", "2026-12-01 00:00:00")]);
     assert!(model.view().notice.unwrap().contains("changed"));
@@ -457,4 +457,77 @@ fn the_manual_time_is_picked_with_the_persons_week_and_words() {
     assert_eq!(words.today, "Heute");
     assert_eq!(words.hours, "Stunden");
     assert_eq!(words.months[9], "Oktober");
+}
+
+/// A page left open keeps one connection, reads the service once in a while, and takes back its
+/// own complaint when the service answers again.
+#[test]
+fn an_open_page_reads_rarely_over_one_connection_and_recovers_its_notice() {
+    let mut fixture = Fixture::new("paced");
+    let mut model = fixture.model();
+    model.refresh();
+    fixture.client().timezone("UTC").unwrap();
+    let zone = |model: &crate::pages::time::model::Settings| {
+        require_row(&model.view(), "current-zone").label.clone()
+    };
+    let mut moves = 0;
+    while zone(&model).contains("Berlin") {
+        model.refresh();
+        moves += 1;
+    }
+    assert_eq!(moves, 16, "the clock moved between two readings");
+    press(&mut model, "refresh");
+    assert_eq!(model.connected.get(), 1);
+    assert_eq!(model.refresh_within(), Some(Duration::from_secs(2)));
+
+    // The kept connection is gone, and so is the service.
+    fixture.stop_bus();
+    press(&mut model, "refresh");
+    assert!(model.view().notice.is_some());
+    assert_eq!(model.refresh_within(), Some(Duration::from_secs(10)));
+    let again = Fixture::new("paced-again");
+    model.service_path = Some(again.directory.join("bus"));
+    model.refresh();
+    assert_eq!(model.view().notice, None);
+    assert!(zone(&model).contains("Berlin"));
+}
+
+/// The clock, the zone and the time set by hand stand under headings of their own, whether or not
+/// the service answers.
+#[test]
+fn the_clock_the_zone_and_the_manual_time_are_sections() {
+    use crate::test_support::{keep_form_at_every_size, outline};
+    let fixture = Fixture::new("sections");
+    let mut model = fixture.model();
+    let sections = |model: &crate::pages::time::model::Settings| {
+        outline(&model.view())
+            .into_iter()
+            .map(|(label, _)| label)
+            .collect::<Vec<_>>()
+    };
+    let english = [
+        "Clock and synchronization",
+        "Time zone",
+        "Manual date and time",
+        "Look up a time zone",
+    ];
+    assert_eq!(sections(&model), english, "before the service answers");
+    model.refresh();
+    assert_eq!(sections(&model), english);
+    let view = model.view();
+    let at = |id: &str| view.rows.iter().position(|row| row.id == id).unwrap();
+    assert!(at("clock-heading") < at("current-time") && at("ntp") < at("zone-heading"));
+    assert!(at("zone-heading") < at("current-zone") && at("apply-zone") < at("manual-heading"));
+    assert!(at("manual-heading") < at("manual") && at("manual") < at("set-time"));
+    keep_form_at_every_size(&view);
+    model.preferences.language = seeddesk_locale::Language::German;
+    assert_eq!(
+        sections(&model),
+        [
+            "Uhr und Synchronisierung",
+            "Zeitzone",
+            "Datum und Uhrzeit manuell einstellen",
+            "Zeitzone nachschlagen"
+        ]
+    );
 }

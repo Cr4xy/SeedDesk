@@ -434,6 +434,7 @@ fn a_window_tends_a_running_check_with_the_page_closed() {
                 )
             })
             .collect(),
+        hardware: None,
     };
     assert_eq!(window.mutator.release_gate_deadline(), None);
     let before = seeddesk_core::clock::behaviour();
@@ -462,6 +463,166 @@ fn a_window_tends_a_running_check_with_the_page_closed() {
     assert!(!due_at_once(shared.path()));
     std::fs::create_dir_all(shared.path().join("release-checks/loops")).unwrap();
     assert!(due_at_once(shared.path()));
+}
+
+/// Every line of the hardware evidence fits its place in both languages, down to the narrowest
+/// window, and a screen reader hears it.
+#[test]
+fn release_gate_hardware_evidence_reads_whole_in_both_languages() {
+    use crate::hardware_evidence::{FallbackCause, Freshness, HardwareEvidence, Verdict};
+    seeddesk_test_seal::seal_test!();
+    let (mut window, head) = release_gate_window();
+    let older = "b".repeat(40);
+    let mut failing = crate::observed_hardware(
+        &older,
+        Freshness::Another {
+            changed: vec!["src/compositor/hardware/outputs.rs".to_owned()],
+        },
+    );
+    failing.generation = "c".repeat(40);
+    failing.left_out_problem = true;
+    failing.screens.verdict = Verdict::Problem;
+    failing.screens.fallbacks = [
+        FallbackCause::WindowPicture,
+        FallbackCause::Renderer,
+        FallbackCause::Display,
+        FallbackCause::DesktopPicture,
+        FallbackCause::Unknown,
+    ]
+    .into_iter()
+    .zip(1..)
+    .collect();
+    failing.screens.displays[1].missing_flips = true;
+    failing.xwayland.verdict = Verdict::Problem;
+    failing.xwayland.implicit = 12;
+    failing.crashes.verdict = Verdict::Problem;
+    failing.crashes.broker = 1;
+    failing.crashes.later_start = true;
+    failing.crashes.renderer_failures = 3;
+    failing.crashes.reports_read = false;
+    let working = crate::observed_hardware(&head, Freshness::Newest);
+    let behind = crate::observed_hardware(&older, Freshness::Unknown);
+    window.mutator.open_release_gate();
+    window.mutator.read_release_gate_now();
+    let mut view = window.mutator.release_gate.view.clone().unwrap();
+    for build in [working, behind, failing] {
+        view.hardware = Some(HardwareEvidence::Observed(Box::new(build)));
+        window.mutator.show_release_gate_fixture(view.clone());
+        for (language, title) in [
+            (Language::English, "Hardware evidence"),
+            (Language::German, "Nachweise auf echter Hardware"),
+        ] {
+            presentation::with_preferences(&preferences(language), || {
+                window.mutator.locale_changed();
+                for width in [crate::frontend::MINIMUM_WINDOW.0, 1200] {
+                    window.resize(width, 2400);
+                    window.draw();
+                    let layout = window.mutator.release_gate_layout().unwrap();
+                    let from = layout
+                        .texts
+                        .iter()
+                        .position(|text| text.text == title)
+                        .unwrap();
+                    assert_eq!(layout.evidence.len(), 3, "the whole section is in sight");
+                    let font = &window.mutator.font;
+                    let theme = crate::mutator_theme();
+                    let size = theme.text(theme.typography().flake_hunt.text);
+                    for text in &layout.texts[from..] {
+                        assert!(
+                            text_width(font, &text.text, size) <= text.area.width as f32,
+                            "{width}: {text:?}"
+                        );
+                    }
+                    let nodes = window.mutator.reader_description()["nodes"].clone();
+                    for text in &layout.texts[from..] {
+                        assert!(
+                            nodes
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .any(|node| node["label"] == text.text.as_str()),
+                            "no node reads {text:?}"
+                        );
+                    }
+                }
+            });
+        }
+    }
+}
+
+/// The open page follows the performance record, and reads it only.
+#[test]
+fn release_gate_page_follows_the_hardware_records_of_this_computer() {
+    use crate::hardware_evidence::{Reader, Sources};
+    seeddesk_test_seal::seal_test!();
+    let (mut window, head) = release_gate_window();
+    let records = tempfile::tempdir().unwrap();
+    let performance = records.path().join("performance");
+    let reports = records.path().join("reports");
+    std::fs::create_dir_all(&performance).unwrap();
+    std::fs::create_dir_all(&reports).unwrap();
+    window.mutator.release_gate.hardware =
+        std::sync::Arc::new(std::sync::Mutex::new(Reader::over(Sources {
+            performance: performance.clone(),
+            reports,
+        })));
+    let says = |window: &HeadlessMutator, wanted: &str| {
+        let layout = window.mutator.release_gate_layout().unwrap();
+        layout.texts.iter().any(|text| text.text.contains(wanted))
+    };
+    window.resize(1200, 2000);
+    window.mutator.open_release_gate();
+    window.mutator.read_release_gate_now();
+    assert!(says(&window, "Nothing is recorded yet."));
+
+    let snapshot = |sequence: u64, outputs: serde_json::Value| {
+        serde_json::json!({
+            "schema": seeddesk_core::performance::SNAPSHOT_SCHEMA,
+            "sequence": sequence,
+            "run_id": "11111111-1111-4111-8111-111111111111",
+            "broker_build_id": head,
+            "generation_build_id": head,
+            "generation_candidate_id": "candidate",
+            "captured_unix_seconds": 1_765_740_000 + sequence,
+            "interval_seconds": 10.0,
+            "graphics": {
+                "devices": [{"driver": "amdgpu", "renderer": {
+                    "transport": "dma_buf_sync_file", "build_id": head}}],
+                "displays": [{"output": "card0_dp_1", "width": 2560, "height": 1440,
+                    "refresh_mhz": 144_000, "device": 0}],
+            },
+            "interval": {"outputs": outputs},
+        })
+        .to_string()
+    };
+    let history = performance.join(seeddesk_core::performance::HISTORY_FILE);
+    let shown = snapshot(
+        1,
+        serde_json::json!({"card0_dp_1.daemon_frame": {"count": 3},
+            "card0_dp_1.daemon_page_flips": {"count": 3}}),
+    );
+    seeddesk_atomic_file::write(&history, format!("{shown}\n")).unwrap();
+    window.mutator.read_release_gate_now();
+    assert!(says(&window, "Screens: working"));
+    assert!(says(
+        &window,
+        "DP-1 · 2560 × 1440 · 144 Hz · 3 pictures of the renderer shown"
+    ));
+
+    let refused = snapshot(
+        2,
+        serde_json::json!({"card0_dp_1.broker_frames.buffer_layout": {"count": 1}}),
+    );
+    let written = format!("{shown}\n{refused}\n");
+    seeddesk_atomic_file::write(&history, &written).unwrap();
+    window.mutator.read_release_gate_now();
+    assert!(says(&window, "Screens: problem found"));
+    assert!(says(
+        &window,
+        "The hardware evidence below the checks shows a problem."
+    ));
+    assert_eq!(std::fs::read_to_string(&history).unwrap(), written);
+    assert_eq!(std::fs::read_dir(&performance).unwrap().count(), 1);
 }
 
 #[test]

@@ -280,6 +280,9 @@ pub enum PowerOperation {
     ClaimLid {
         enabled: bool,
     },
+    /// The desktop began showing its sleep actions: ask the host afresh which it offers. The
+    /// answer arrives as an ordinary power observation.
+    AskSleepModes,
 }
 
 impl PowerOperation {
@@ -294,7 +297,7 @@ impl PowerOperation {
             | Self::RefreshBrightness { request, .. }
             | Self::Profile { request, .. }
             | Self::ChargeThreshold { request, .. } => Some(*request),
-            Self::ClaimLid { .. } | Self::Sensors { .. } => None,
+            Self::ClaimLid { .. } | Self::Sensors { .. } | Self::AskSleepModes => None,
         }
     }
 
@@ -430,7 +433,7 @@ pub fn validate_power_operation(operation: &PowerOperation) -> Result<()> {
             );
             Ok(())
         }
-        PowerOperation::ClaimLid { .. } => Ok(()),
+        PowerOperation::ClaimLid { .. } | PowerOperation::AskSleepModes => Ok(()),
         PowerOperation::Suspend { request }
         | PowerOperation::Sleep { request, .. }
         | PowerOperation::Display { request, .. }

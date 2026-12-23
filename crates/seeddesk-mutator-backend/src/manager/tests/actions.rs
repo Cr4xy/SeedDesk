@@ -86,6 +86,8 @@ fn manager_repair_status_recovers_a_concluded_repair_chat() {
             exhausted_terminal_models: Vec::new(),
             unknown_usage_terminal_failures: Vec::new(),
             clean_validation_retry: false,
+            returned_results: 0,
+            failure: None,
             before_oid: base_oid.clone(),
             target_oid: base_oid.clone(),
             resulting_oid: None,

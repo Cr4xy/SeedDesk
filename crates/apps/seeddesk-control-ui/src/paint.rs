@@ -2,7 +2,7 @@
 //! primitives so it matches its window.
 //! Open dropdown lists paint over all other rows.
 
-use crate::form::{App, RowKind};
+use crate::form::{App, Row, RowKind};
 use crate::shared::choice::{self, RadioStyle};
 use crate::shared::combobox;
 use crate::shared::controls::{
@@ -91,15 +91,20 @@ fn option_style(palette: &Palette, focused: bool) -> ButtonStyle {
     .focused(focused)
 }
 
-fn label_layout(kind: &RowKind) -> WrappedLabel {
+fn label_layout(app: &App, row: &Row, rect: Rect) -> WrappedLabel {
+    let lead = if row.kind.marked() {
+        theme::choice_inset()
+    } else if app.label_height(row) == theme::line_height() {
+        // A button wider than its few words has them in its middle.
+        let words = app.text.measure(&row.label, theme::body_pixels());
+        ((rect.width - theme::row_padding() * 2 - words) / 2).max(0)
+    } else {
+        0
+    };
     WrappedLabel {
         top: theme::button_label_inset(),
         line_height: theme::line_height(),
-        lead: if kind.marked() {
-            theme::choice_inset()
-        } else {
-            0
-        },
+        lead,
     }
 }
 
@@ -184,7 +189,7 @@ pub fn frame(canvas: &mut Canvas, app: &App) {
                         &row.label,
                         &button_style(&palette, focused),
                         app.state(row),
-                        label_layout(&row.kind),
+                        label_layout(app, row, rect),
                     );
                     continue;
                 }
@@ -196,7 +201,7 @@ pub fn frame(canvas: &mut Canvas, app: &App) {
                         &row.label,
                         &option_style(&palette, focused),
                         app.state(row),
-                        label_layout(&row.kind),
+                        label_layout(app, row, rect),
                     );
                     let style = radio_style(&palette);
                     choice::radio_mark(
@@ -216,7 +221,7 @@ pub fn frame(canvas: &mut Canvas, app: &App) {
                         &row.label,
                         &option_style(&palette, focused),
                         app.state(row),
-                        label_layout(&row.kind),
+                        label_layout(app, row, rect),
                     );
                     // The shared check box, square and ticked, standing where
                     // an option's ring would: on or off is never drawn as one
@@ -259,7 +264,7 @@ pub fn frame(canvas: &mut Canvas, app: &App) {
                             Rect::new(left, y, width, line),
                             Align::Left,
                             value,
-                            theme::body_pixels(),
+                            App::words_pixels(row),
                             palette.notice_text,
                         );
                     }
@@ -268,18 +273,26 @@ pub fn frame(canvas: &mut Canvas, app: &App) {
                 RowKind::Heading => (
                     theme::heading_row_extra() / 2,
                     palette.heading,
-                    theme::heading_pixels(),
+                    App::words_pixels(row),
                 ),
                 RowKind::GroupHeading => (
                     group_heading_inset(),
                     palette.heading,
-                    theme::group_heading_pixels(),
+                    App::words_pixels(row),
                 ),
                 RowKind::Field(_)
                 | RowKind::Picker(_)
                 | RowKind::Number(_)
-                | RowKind::Dropdown(_) => (0, palette.text, theme::body_pixels()),
-                RowKind::Text => (0, palette.muted, theme::body_pixels()),
+                | RowKind::Dropdown(_) => {
+                    // The words over a box that takes nothing go grey with it.
+                    let ink = if app.enabled(row) {
+                        palette.text
+                    } else {
+                        palette.muted
+                    };
+                    (0, ink, App::words_pixels(row))
+                }
+                RowKind::Text => (0, palette.muted, App::words_pixels(row)),
             };
             let left = rect.x + padding;
             let width = rect.right() - padding - left;
@@ -295,7 +308,7 @@ pub fn frame(canvas: &mut Canvas, app: &App) {
                 }
                 app.text.draw_in(
                     canvas,
-                    Rect::new(left, rect.y + inset + index as i32 * line, width, line),
+                    Rect::new(left, y, width, line),
                     Align::Left,
                     value,
                     size,
@@ -306,7 +319,7 @@ pub fn frame(canvas: &mut Canvas, app: &App) {
                 (app.numbers.get(&row.id), app.number_layout(row, rect))
             {
                 let hovered = app
-                    .pointer
+                    .pointer_on_rows()
                     .and_then(|(x, y)| layout.hit(x, y))
                     .filter(|_| app.enabled(row));
                 number_field::paint(
@@ -348,17 +361,23 @@ pub fn frame(canvas: &mut Canvas, app: &App) {
                 );
             }
             if let Some(field) = app.fields.get(&row.id).filter(|_| row.kind.is_field()) {
-                let field_rect = app.field_box(row, rect);
-                controls::styled_field_box(
-                    canvas,
-                    &app.text,
-                    field_rect,
-                    app.field_text_box(row, rect),
-                    field,
-                    focused,
-                    "",
-                    &field_style(&palette),
-                );
+                let (area, content) = (app.field_box(row, rect), app.field_text_box(row, rect));
+                let style = field_style(&palette);
+                if app.enabled(row) {
+                    controls::styled_field_box(
+                        canvas, &app.text, area, content, field, focused, "", &style,
+                    );
+                } else if field.is_sensitive() {
+                    // Its trusted face is the shared box's to draw, disabled too.
+                    controls::disabled_field_box(canvas, &app.text, area, content, field, "");
+                } else {
+                    controls::disabled_field_frame(canvas, area, &style);
+                    FieldStyle {
+                        ink: style.hint,
+                        ..style
+                    }
+                    .paint_line(canvas, &app.text, content, field, false);
+                }
                 if let (Some(button), RowKind::Picker(picker)) =
                     (app.picker_button(index, rect), &row.kind)
                 {
@@ -415,7 +434,7 @@ pub fn frame(canvas: &mut Canvas, app: &App) {
                 crate::shared::tooltip::lay_out(
                     &app.text,
                     &crate::shared::tooltip::Tip::words(note),
-                    rect,
+                    app.visible_rect(rect),
                     Rect::new(0, 0, width, height),
                     crate::shared::tooltip::Style::standard(),
                 )
@@ -617,10 +636,15 @@ mod tests {
         let palette = (app.current_style().palette)();
         let rect = row_rect(&app, "network");
         let row = app.view.rows[0].clone();
+        assert_eq!(
+            rect.width,
+            app.content_width(),
+            "long words fill the column"
+        );
         let lines = app.label_height(&row) / theme::line_height();
         assert!(lines >= 2, "the label wraps in a form this narrow");
         assert_eq!(
-            label_layout(&row.kind).lines(
+            label_layout(&app, &app.view.rows[0], rect).lines(
                 &app.text,
                 SENTENCE,
                 rect.width,

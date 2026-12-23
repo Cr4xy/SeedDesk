@@ -1,0 +1,288 @@
+{
+  "abi.rs": {
+    "jobs": [
+      "fmt-seeddesk-theme-sdk",
+      "build-rust-theme-authoring",
+      "build-rust-theme-sdk-no-default-features",
+      "clippy-seeddesk-theme-sdk",
+      "tests-theme-sdk",
+      "tests-theme-sdk-no-default-features",
+      "clippy-seeddesk-theme-kit",
+      "tests-theme-kit",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render",
+      "clippy-seeddesk-theme-wasm",
+      "tests-theme-wasm"
+    ]
+  },
+  "audio.rs": {
+    "jobs": [
+      "fmt-seeddesk-theme-sdk",
+      "build-rust-theme-authoring",
+      "build-rust-theme-sdk-no-default-features",
+      "clippy-seeddesk-theme-sdk",
+      "tests-theme-sdk",
+      "tests-theme-sdk-no-default-features",
+      "clippy-seeddesk-theme-kit",
+      "tests-theme-kit",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render",
+      "clippy-seeddesk-theme-wasm",
+      "tests-theme-wasm"
+    ]
+  },
+  "cell.rs": {
+    "jobs": [
+      "fmt-seeddesk-theme-sdk",
+      "build-rust-theme-authoring",
+      "build-rust-theme-sdk-no-default-features",
+      "clippy-seeddesk-theme-sdk",
+      "tests-theme-sdk",
+      "tests-theme-sdk-no-default-features",
+      "clippy-seeddesk-theme-kit",
+      "tests-theme-kit",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render",
+      "clippy-seeddesk-theme-wasm",
+      "tests-theme-wasm"
+    ]
+  },
+  "data_texture.rs": {
+    "jobs": [
+      "fmt-seeddesk-theme-sdk",
+      "build-rust-theme-authoring",
+      "build-rust-theme-sdk-no-default-features",
+      "clippy-seeddesk-theme-sdk",
+      "tests-theme-sdk",
+      "tests-theme-sdk-no-default-features",
+      "clippy-seeddesk-theme-kit",
+      "tests-theme-kit",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render",
+      "clippy-seeddesk-theme-wasm",
+      "tests-theme-wasm"
+    ]
+  },
+  "draw.rs": {
+    "jobs": [
+      "fmt-seeddesk-theme-sdk",
+      "build-rust-theme-authoring",
+      "build-rust-theme-sdk-no-default-features",
+      "clippy-seeddesk-theme-sdk",
+      "tests-theme-sdk",
+      "tests-theme-sdk-no-default-features",
+      "clippy-seeddesk-theme-kit",
+      "tests-theme-kit",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render",
+      "clippy-seeddesk-theme-wasm",
+      "tests-theme-wasm"
+    ]
+  },
+  "events.rs": {
+    "jobs": [
+      "fmt-seeddesk-theme-sdk",
+      "build-rust-theme-authoring",
+      "build-rust-theme-sdk-no-default-features",
+      "clippy-seeddesk-theme-sdk",
+      "tests-theme-sdk",
+      "tests-theme-sdk-no-default-features",
+      "clippy-seeddesk-theme-kit",
+      "tests-theme-kit",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render",
+      "clippy-seeddesk-theme-wasm",
+      "tests-theme-wasm"
+    ]
+  },
+  "ffi.rs": {
+    "jobs": [
+      "fmt-seeddesk-theme-sdk",
+      "build-rust-theme-authoring",
+      "build-rust-theme-sdk-no-default-features",
+      "clippy-seeddesk-theme-sdk",
+      "tests-theme-sdk",
+      "tests-theme-sdk-no-default-features",
+      "clippy-seeddesk-theme-kit",
+      "tests-theme-kit",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render",
+      "clippy-seeddesk-theme-wasm",
+      "tests-theme-wasm"
+    ]
+  },
+  "frame.rs": {
+    "jobs": [
+      "fmt-seeddesk-theme-sdk",
+      "build-rust-theme-authoring",
+      "build-rust-theme-sdk-no-default-features",
+      "clippy-seeddesk-theme-sdk",
+      "tests-theme-sdk",
+      "tests-theme-sdk-no-default-features",
+      "clippy-seeddesk-theme-kit",
+      "tests-theme-kit",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render",
+      "clippy-seeddesk-theme-wasm",
+      "tests-theme-wasm"
+    ]
+  },
+  "lattice.rs": {
+    "jobs": [
+      "fmt-seeddesk-theme-sdk",
+      "build-rust-theme-authoring",
+      "build-rust-theme-sdk-no-default-features",
+      "clippy-seeddesk-theme-sdk",
+      "tests-theme-sdk",
+      "tests-theme-sdk-no-default-features",
+      "clippy-seeddesk-theme-kit",
+      "tests-theme-kit",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render",
+      "clippy-seeddesk-theme-wasm",
+      "tests-theme-wasm"
+    ]
+  },
+  "lib.rs": {
+    "jobs": [
+      "fmt-seeddesk-theme-sdk",
+      "build-rust-theme-authoring",
+      "build-rust-theme-sdk-no-default-features",
+      "clippy-seeddesk-theme-sdk",
+      "tests-theme-sdk",
+      "tests-theme-sdk-no-default-features",
+      "clippy-seeddesk-theme-kit",
+      "tests-theme-kit",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render",
+      "clippy-seeddesk-theme-wasm",
+      "tests-theme-wasm"
+    ]
+  },
+  "mock.rs": {
+    "jobs": [
+      "fmt-seeddesk-theme-sdk",
+      "build-rust-theme-authoring",
+      "build-rust-theme-sdk-no-default-features",
+      "clippy-seeddesk-theme-sdk",
+      "tests-theme-sdk",
+      "tests-theme-sdk-no-default-features",
+      "clippy-seeddesk-theme-kit",
+      "tests-theme-kit",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render",
+      "clippy-seeddesk-theme-wasm",
+      "tests-theme-wasm"
+    ]
+  },
+  "path.rs": {
+    "jobs": [
+      "fmt-seeddesk-theme-sdk",
+      "build-rust-theme-authoring",
+      "build-rust-theme-sdk-no-default-features",
+      "clippy-seeddesk-theme-sdk",
+      "tests-theme-sdk",
+      "tests-theme-sdk-no-default-features",
+      "clippy-seeddesk-theme-kit",
+      "tests-theme-kit",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render",
+      "clippy-seeddesk-theme-wasm",
+      "tests-theme-wasm"
+    ]
+  },
+  "tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-theme-sdk",
+      "build-rust-theme-authoring",
+      "build-rust-theme-sdk-no-default-features",
+      "clippy-seeddesk-theme-sdk",
+      "tests-theme-sdk",
+      "tests-theme-sdk-no-default-features"
+    ],
+    "flake": true
+  },
+  "world.rs": {
+    "jobs": [
+      "fmt-seeddesk-theme-sdk",
+      "build-rust-theme-authoring",
+      "build-rust-theme-sdk-no-default-features",
+      "clippy-seeddesk-theme-sdk",
+      "tests-theme-sdk",
+      "tests-theme-sdk-no-default-features",
+      "clippy-seeddesk-theme-kit",
+      "tests-theme-kit",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render",
+      "clippy-seeddesk-theme-wasm",
+      "tests-theme-wasm"
+    ]
+  },
+  "world_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-theme-sdk",
+      "build-rust-theme-authoring",
+      "clippy-seeddesk-theme-sdk",
+      "tests-theme-sdk"
+    ],
+    "flake": true
+  },
+  "chrome.rs": {
+    "jobs": [
+      "fmt-seeddesk-theme-sdk",
+      "build-rust-theme-authoring",
+      "build-rust-theme-sdk-no-default-features",
+      "clippy-seeddesk-theme-sdk",
+      "tests-theme-sdk",
+      "tests-theme-sdk-no-default-features",
+      "clippy-seeddesk-theme-kit",
+      "tests-theme-kit",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render",
+      "clippy-seeddesk-theme-wasm",
+      "tests-theme-wasm"
+    ]
+  }
+}

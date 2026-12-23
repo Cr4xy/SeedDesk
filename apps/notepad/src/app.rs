@@ -5,20 +5,35 @@
 #[path = "snapshot.rs"]
 pub(crate) mod snapshot;
 
+#[path = "caret_commands.rs"]
+mod caret_commands;
+#[path = "closed_tabs.rs"]
+mod closed_tabs;
 #[path = "composition.rs"]
 mod composition;
+#[path = "context_menu.rs"]
+pub(crate) mod context_menu;
 #[path = "existing_controls.rs"]
 mod existing_controls;
+#[path = "go_to_line.rs"]
+mod go_to_line;
 #[path = "local_deletion.rs"]
 mod local_deletion;
+#[path = "search.rs"]
+mod search;
 #[path = "semantic_text.rs"]
 mod semantic_text;
 #[path = "spelling_review.rs"]
 mod spelling_review;
+#[path = "tab_commands.rs"]
+mod tab_commands;
 #[path = "text_tools.rs"]
 mod text_tools;
+#[path = "zoom.rs"]
+mod zoom;
 
 use seeddesk_app_drawing::widget_source;
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -32,14 +47,14 @@ use seeddesk_app_documents::rich_text;
 use seeddesk_app_services::file_chooser::Purpose;
 use seeddesk_app_services::file_question::{self, Answer};
 use seeddesk_app_storage::watch::{AsyncWatcher, WatchStatus, Watched};
-use seeddesk_app_widgets::find_bar::{self, Asked, FindBar, Offers, Toggle, Toward};
+use seeddesk_app_widgets::find_bar::{self, Asked, FindBar, Offers, Toward};
 use seeddesk_app_widgets::scroll_view::{Extent, ScrollView};
 use seeddesk_app_widgets::split_pane::{self, Kept, Orientation, SplitPane};
 use seeddesk_app_widgets::status_line::{Status, Words};
 use seeddesk_app_widgets::tooltip::Hover;
 use seeddesk_app_window::shell::{PointerEventKind, BTN_LEFT};
 
-use crate::dialog::{ActionAnswer, Confirm, Modal, NamePrompt, PendingAction};
+use crate::dialog::{ActionAnswer, Ask, Confirm, Modal, NamePrompt, PendingAction};
 use crate::diff::DiffRow;
 use crate::document::{display_width, Cursor, Document, LineEnding, Motion};
 use crate::field::FieldRequest;
@@ -59,6 +74,13 @@ const AUTOSAVE_IDLE: Duration = Duration::from_millis(400);
 /// every remote one, which changes where the kernel sees nothing — are looked
 /// at again.
 const DISK_POLL: Duration = Duration::from_millis(1000);
+
+/// How often a file followed behind a link is checked for the link having been turned to another.
+const LINK_POLL: Duration = Duration::from_secs(10);
+
+/// How often a remote file is read whole although its size and times say nothing happened to it,
+/// which not every server keeps true.
+const REMOTE_FULL_READ: Duration = Duration::from_secs(30);
 
 const STATUS_LIFETIME: Duration = Duration::from_secs(8);
 
@@ -84,7 +106,8 @@ pub enum Effect {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PasteDestination {
     Document(String),
-    FindBar(u64),
+    /// One box of the search bar, as it was opened.
+    FindBar(u64, find_bar::Entry),
     NamePrompt(u64),
     Spelling((u64, u64)),
 }
@@ -122,6 +145,14 @@ enum Pointed {
     /// A link to somewhere other than a web page — a file beside the
     /// document, a mail address — which Notepad does not open.
     Elsewhere,
+}
+
+/// What a press on a rendered page went down on and letting go there carries out.
+#[derive(Clone, Debug)]
+enum PagePress {
+    Link(Pointed),
+    /// The box of the task written here.
+    Task(usize),
 }
 
 /// Only http/https URLs naming a host as a single word are opened; any other scheme names a local
@@ -201,6 +232,8 @@ pub enum Command {
     FindPrevious,
     ToggleWrap,
     RenderMarkdown,
+    /// Open the list of what the text in front can be coloured as.
+    ChooseSyntax,
     ReplaceInFile,
     ReplaceInSelection,
     IndentLines,
@@ -223,6 +256,10 @@ pub enum Command {
     FocusDraft,
     PreviousDiffPart,
     NextDiffPart,
+    /// Step to the change after the caret's in a comparison of texts.
+    NextDifference,
+    /// Step to the change before the caret's in a comparison of texts.
+    PreviousDifference,
     /// Show unchanged lines a captured comparison left out around the
     /// change the caret is in.
     ShowMoreLines,
@@ -239,6 +276,24 @@ pub enum Command {
     PictureBackground,
     FitPicture,
     ActualPixels,
+    GoToLine,
+    ReopenClosedTab,
+    CloseOtherTabs,
+    CloseTabsToRight,
+    /// Copy the whole path of the tab's file.
+    CopyPath,
+    /// Select the word at the caret, or one more place the selection stands.
+    SelectNextOccurrence,
+    AddCaretAbove,
+    AddCaretBelow,
+    DuplicateLines,
+    DeleteLines,
+    ToggleLineComment,
+    MoveLinesUp,
+    MoveLinesDown,
+    ZoomIn,
+    ZoomOut,
+    ResetZoom,
 }
 
 impl Command {
@@ -306,6 +361,22 @@ impl Command {
                 | Self::SortLines
                 | Self::CheckSpellingFile
                 | Self::CheckSpellingSelection
+                | Self::ReopenClosedTab
+                | Self::SelectNextOccurrence
+                | Self::AddCaretAbove
+                | Self::AddCaretBelow
+        ) && !self.edits_lines()
+    }
+
+    /// Whether this changes the lines the carets are on.
+    pub const fn edits_lines(self) -> bool {
+        matches!(
+            self,
+            Self::DuplicateLines
+                | Self::DeleteLines
+                | Self::ToggleLineComment
+                | Self::MoveLinesUp
+                | Self::MoveLinesDown
         )
     }
 
@@ -320,8 +391,8 @@ impl Command {
             Self::Wipe => "Wipe",
             Self::Blend => "Blend",
             Self::Difference => "Difference",
-            Self::PreviousRegion => "Previous change",
-            Self::NextRegion => "Next change",
+            Self::PreviousRegion | Self::PreviousDifference => "Previous change",
+            Self::NextRegion | Self::NextDifference => "Next change",
             Self::PictureBackground => "Change background",
             Self::FitPicture => "Fit image",
             Self::ActualPixels => "Actual pixels",
@@ -349,6 +420,7 @@ impl Command {
             Self::FindPrevious => "Find previous",
             Self::ToggleWrap => "Wrap lines",
             Self::RenderMarkdown => "Render Markdown",
+            Self::ChooseSyntax => "Choose syntax…",
             Self::ReplaceInFile => "Replace in this file…",
             Self::ReplaceInSelection => "Replace in selection…",
             Self::IndentLines => "Indent lines",
@@ -368,6 +440,22 @@ impl Command {
             Self::Cut => "Cut",
             Self::Paste => "Paste",
             Self::SelectAll => "Select all",
+            Self::GoToLine => "Go to line…",
+            Self::ReopenClosedTab => "Reopen closed tab",
+            Self::CloseOtherTabs => "Close other tabs",
+            Self::CloseTabsToRight => "Close tabs to the right",
+            Self::CopyPath => "Copy path",
+            Self::SelectNextOccurrence => "Select next occurrence",
+            Self::AddCaretAbove => "Add caret above",
+            Self::AddCaretBelow => "Add caret below",
+            Self::DuplicateLines => "Duplicate lines",
+            Self::DeleteLines => "Delete lines",
+            Self::ToggleLineComment => "Toggle line comment",
+            Self::MoveLinesUp => "Move lines up",
+            Self::MoveLinesDown => "Move lines down",
+            Self::ZoomIn => "Zoom in",
+            Self::ZoomOut => "Zoom out",
+            Self::ResetZoom => "Reset zoom",
         })
     }
 }
@@ -398,11 +486,25 @@ pub struct DiskChange {
 /// watcher's own worker classifies and arms each one.
 struct DiskWatch {
     watcher: AsyncWatcher,
-    /// Every tab's file asked to be followed, with the request's generation.
+    /// Every tab's file asked to be followed, by the path the tab has it under.
     /// A file the watcher does not follow yet, or cannot, is looked at on the
     /// timer instead.
-    followed: HashMap<PathBuf, (Watched, u64)>,
+    followed: HashMap<PathBuf, Followed>,
     generation: u64,
+}
+
+struct Followed {
+    watched: Watched,
+    /// The request's generation.
+    generation: u64,
+    link: Option<FollowedLink>,
+}
+
+/// A path through links whose own file is on this machine: that file is followed, and now and
+/// then the links are looked at, which may have been turned to another.
+struct FollowedLink {
+    target: PathBuf,
+    next_check: Instant,
 }
 
 impl DiskWatch {
@@ -417,16 +519,66 @@ impl DiskWatch {
     fn path_of(&self, watched: Watched) -> Option<PathBuf> {
         self.followed
             .iter()
-            .find(|(_, (followed, _))| *followed == watched)
+            .find(|(_, followed)| followed.watched == watched)
             .map(|(path, _)| path.clone())
+    }
+
+    /// Whether changes to the file a tab has at `path` are heard of by themselves.
+    fn follows(&self, path: &Path) -> bool {
+        self.followed
+            .get(path)
+            .is_some_and(|followed| self.watcher.follows(followed.watched))
+    }
+
+    fn follow(&mut self, path: PathBuf, link: Option<FollowedLink>) {
+        self.generation = self.generation.wrapping_add(1);
+        let followed = Followed {
+            watched: self.watcher.file(
+                self.generation,
+                link.as_ref().map_or(&path, |link| &link.target),
+            ),
+            generation: self.generation,
+            link,
+        };
+        if let Some(before) = self.followed.insert(path, followed) {
+            self.watcher.forget(before.watched);
+        }
+    }
+
+    /// Take in where a worker found `path` to lead: the file on this machine behind its links, or
+    /// nothing for a path that is its own file or leads to a server.
+    fn leads_to(&mut self, path: &Path, target: Option<PathBuf>, now: Instant) {
+        let Some(followed) = self.followed.get_mut(path) else {
+            return;
+        };
+        let next_check = now + LINK_POLL;
+        match (&mut followed.link, target) {
+            (None, None) => {}
+            (Some(link), Some(target)) if link.target == target => link.next_check = next_check,
+            (_, target) => self.follow(
+                path.to_owned(),
+                target.map(|target| FollowedLink { target, next_check }),
+            ),
+        }
     }
 }
 
 enum Probe {
-    /// A file on a server or through a link, read whole by the remote worker.
+    /// A file on a server, read whole by the remote worker.
     Remote,
     Local(crate::disk::Outcome),
+    /// A file on this machine that the path reaches through links.
+    Linked {
+        target: PathBuf,
+        outcome: crate::disk::Outcome,
+    },
 }
+
+/// The byte ranges of a row's left line that went out and of its right line that came in.
+type ChangedParts = (Vec<Range<usize>>, Vec<Range<usize>>);
+
+/// How many rows' differing words are kept at once: far more than any window shows.
+const KEPT_PARTS: usize = 1024;
 
 /// In a Comparison, tab.document becomes the editable right side (disk) while left holds the
 /// pre-comparison document with its undo history intact so declining restores it unchanged.
@@ -442,10 +594,30 @@ pub struct Comparison {
     /// The rows the two sides are drawn on, measured for the right side's
     /// revision and the left side's.
     rows: Vec<DiffRow>,
+    /// The runs of changed rows among them, which the change keys step through.
+    changes: Vec<Range<usize>>,
+    /// The change a step last showed, which the caret stands for while it stays there: a change
+    /// with no line on the caret's side leaves it on a line outside the change.
+    stepped: Option<SteppedChange>,
     measured: Option<(u64, u64)>,
+    /// The words that differ on the changed rows shown since the rows were measured, which both
+    /// sides of a row are marked from.
+    parts: std::cell::RefCell<HashMap<usize, std::rc::Rc<ChangedParts>>>,
+    #[cfg(test)]
+    pub(crate) parts_found: std::cell::Cell<usize>,
     /// The left side's widest line, which never changes while it stands.
     left_longest: usize,
     pub(crate) numbers: Option<snapshot::Numbers>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SteppedChange {
+    index: usize,
+    /// Where the step put the caret, and on which side.
+    caret: usize,
+    reference: bool,
+    /// The row the window was scrolled to.
+    scroll: usize,
 }
 
 impl Comparison {
@@ -458,7 +630,12 @@ impl Comparison {
             carries: Default::default(),
             right_disk,
             rows: Vec::new(),
+            changes: Vec::new(),
+            stepped: None,
             measured: None,
+            parts: Default::default(),
+            #[cfg(test)]
+            parts_found: Default::default(),
             left_longest,
             numbers: None,
         }
@@ -475,13 +652,46 @@ impl Comparison {
         let right_lines: Vec<&str> = (0..right.line_count())
             .map(|index| right.line(index))
             .collect();
-        self.rows = crate::diff::align(&left_lines, &right_lines);
-        self.measured = Some(key);
+        let rows = crate::diff::align(&left_lines, &right_lines);
+        self.take_rows(rows, key);
         true
+    }
+
+    fn take_rows(&mut self, rows: Vec<DiffRow>, key: (u64, u64)) {
+        self.changes = crate::diff::changes(&rows);
+        self.rows = rows;
+        self.stepped = None;
+        self.measured = Some(key);
+        self.parts.get_mut().clear();
     }
 
     pub fn rows(&self) -> &[DiffRow] {
         &self.rows
+    }
+
+    /// What differs between the two lines standing on one row, found once for as long as the rows
+    /// stay as they are. Nothing when only one side has a line there.
+    pub fn changed_parts(&self, row: usize, right: &Document) -> Option<std::rc::Rc<ChangedParts>> {
+        let diff = self.rows.get(row)?;
+        let (left, right_line) = (diff.left?, diff.right?);
+        let current = self.measured == Some((self.left.revision(), right.revision()));
+        if let Some(parts) = self.parts.borrow().get(&row).filter(|_| current) {
+            return Some(parts.clone());
+        }
+        #[cfg(test)]
+        self.parts_found.set(self.parts_found.get() + 1);
+        let parts = std::rc::Rc::new(crate::diff::changed_parts(
+            self.left.line(left),
+            right.line(right_line),
+        ));
+        if current {
+            let mut kept = self.parts.borrow_mut();
+            if kept.len() >= KEPT_PARTS {
+                kept.clear();
+            }
+            kept.insert(row, parts.clone());
+        }
+        Some(parts)
     }
 }
 
@@ -613,11 +823,15 @@ pub struct Tab {
     /// Its Retry tries the same destination again; Save saves the tab's own.
     failed_save: Option<FailedSave>,
     comparison_request: u64,
+    /// The versions the person agreed to lose to the Reload under way.
+    reload_consent: Option<ShownVersions>,
     authoring_request: u64,
     pub document: Document,
     pub(crate) editor_cache: std::cell::RefCell<crate::editor::Cache>,
     /// What each line of the document starts inside, for its colours.
     pub(crate) carries: std::cell::RefCell<crate::highlight::Carries>,
+    /// What the person chose to read the text as, in place of what its name and first lines say.
+    pub syntax_override: Option<Syntax>,
     pub disk_change: Option<DiskChange>,
     pub comparison: Option<Comparison>,
     pub render_markdown: bool,
@@ -651,7 +865,7 @@ pub struct Tab {
     /// A change of view waiting for the store to have its snapshot.
     transition: Option<u64>,
     pub(crate) longest: usize,
-    longest_revision: Option<u64>,
+    longest_version: Option<crate::document::Version>,
     rows: Rows,
     scroll_row: usize,
     scroll_column: usize,
@@ -682,7 +896,10 @@ fn fill_missing_tab(tab: &mut Tab, document: Document, signature: DiskSignature)
     tab.measure();
 }
 
-type MarkdownKey = (u64, i32, i32, i32);
+/// The versions of both texts a tab shows: its own and a comparison's left side.
+pub type ShownVersions = (crate::document::Version, Option<crate::document::Version>);
+
+type MarkdownKey = (u64, i32, i32, i32, crate::content_colours::PageColours);
 
 /// A view scrolled `pixels` down, which the window keeps within the page the
 /// next time it is laid out.
@@ -748,10 +965,12 @@ impl Tab {
             bound_before_save: None,
             failed_save: None,
             comparison_request: 0,
+            reload_consent: None,
             authoring_request: 0,
             document,
             editor_cache: Default::default(),
             carries: Default::default(),
+            syntax_override: None,
             disk_change: None,
             comparison: None,
             render_markdown: false,
@@ -769,7 +988,7 @@ impl Tab {
             close_waits_protection: false,
             transition: None,
             longest: 0,
-            longest_revision: None,
+            longest_version: None,
             rows: Rows::new(),
             scroll_row: 0,
             scroll_column: 0,
@@ -780,7 +999,13 @@ impl Tab {
         tab
     }
 
+    /// What the text is read as: what the person chose, or else what it seems to be.
     pub fn syntax(&self) -> Syntax {
+        self.syntax_override
+            .unwrap_or_else(|| self.detected_syntax())
+    }
+
+    pub fn detected_syntax(&self) -> Syntax {
         Syntax::of_document(&self.record.name(), &self.document)
     }
 
@@ -793,6 +1018,13 @@ impl Tab {
 
     pub fn page(&self) -> Option<&crate::markdown::Page> {
         self.markdown.as_ref().map(|(_, page)| page)
+    }
+
+    /// Whether the page was laid out from the text as it is now.
+    fn page_is_current(&self) -> bool {
+        self.markdown
+            .as_ref()
+            .is_some_and(|((revision, ..), _)| *revision == self.document.revision())
     }
 
     pub fn page_selected(&self) -> Option<Range<usize>> {
@@ -815,6 +1047,24 @@ impl Tab {
             .map_or((false, &self.document), |comparison| {
                 (true, &comparison.left)
             })
+    }
+
+    fn shown_versions(&self) -> ShownVersions {
+        (
+            self.document.version(),
+            self.comparison.as_ref().map(|view| view.left.version()),
+        )
+    }
+
+    /// The edited texts a Reload as `read` replaces: the left side of a
+    /// comparison, then the text beside it or the tab's only one.
+    fn reload_replaces<'a>(&'a self, read: &'a Document) -> impl Iterator<Item = &'a Document> {
+        self.comparison
+            .as_ref()
+            .map(|view| &view.left)
+            .into_iter()
+            .chain([&self.document])
+            .filter(|document| document.is_modified() && !document.same_file(read))
     }
 
     fn comparison_key(&self) -> Option<ComparisonKey> {
@@ -878,6 +1128,22 @@ impl Tab {
 
     pub fn close_needs_asking(&self) -> bool {
         self.needs_attention()
+    }
+
+    /// Whether the left side of a comparison has the keyboard.
+    fn reference_focus(&self) -> bool {
+        self.comparison
+            .as_ref()
+            .is_some_and(|view| view.reference_focus)
+    }
+
+    /// The characters a search looks through: the tab's own, or the left side's of a comparison
+    /// while that side has the keyboard.
+    fn searched(&self) -> &Document {
+        self.comparison
+            .as_ref()
+            .filter(|view| view.reference_focus)
+            .map_or(&self.document, |view| &view.left)
     }
 
     /// The widest line, in display columns, kept for the scrollbar. While a
@@ -1001,7 +1267,15 @@ impl Tab {
         size: i32,
         scale: i32,
     ) {
-        let key = (self.document.revision(), width, size, scale);
+        // The page keeps the colours it was laid out in, so a change of theme
+        // lays it out again.
+        let key = (
+            self.document.revision(),
+            width,
+            size,
+            scale,
+            crate::content_colours::page_colours(),
+        );
         if self
             .markdown
             .as_ref()
@@ -1013,14 +1287,15 @@ impl Tab {
                 .markdown
                 .as_ref()
                 .map(|(_, page)| page.line_at_y(self.markdown_scroll.pixels()));
+            let page = crate::markdown::lay_out(self.document.text(), fonts, width, size, scale);
+            // What is selected stands in the page's words, which a ticked box leaves as they were.
             if self
                 .markdown
                 .as_ref()
-                .is_some_and(|((revision, ..), _)| *revision != key.0)
+                .is_some_and(|((revision, ..), old)| *revision != key.0 && old.text != page.text)
             {
                 self.page_selection = None;
             }
-            let page = crate::markdown::lay_out(self.document.text(), fonts, width, size, scale);
             if let Some(line) = kept {
                 self.markdown_scroll = scrolled_to(page.y_of_line(line));
             }
@@ -1032,12 +1307,12 @@ impl Tab {
     }
 
     fn measure(&mut self) {
-        if self.longest_revision == Some(self.document.revision()) {
+        if self.longest_version == Some(self.document.version()) {
             return;
         }
-        self.editor_cache.get_mut().clear();
+        self.editor_cache.get_mut().carry(&self.document);
         self.longest = self.document.longest_width();
-        self.longest_revision = Some(self.document.revision());
+        self.longest_version = Some(self.document.version());
     }
 
     pub fn protection_notice(&self) -> Option<String> {
@@ -1105,7 +1380,7 @@ pub const CARET_ACTION: WidgetSource = widget_source!(Action);
 pub const EDIT_ACTION: WidgetSource = widget_source!(Action);
 pub const FIELD_ACTION: WidgetSource = widget_source!(Action);
 pub const PANEL_ACTION: WidgetSource = widget_source!(Action);
-pub const FIND_ACTION: WidgetSource = widget_source!(Action);
+pub use search::FIND_ACTION;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShownTab {
@@ -1121,7 +1396,7 @@ struct DiskProbe {
     path: PathBuf,
     known: Option<DiskSignature>,
     comparison: Option<ComparisonKey>,
-    task: seeddesk_app_storage::saved::ReadTask<Probe>,
+    task: seeddesk_app_storage::saved::OperationTask<Probe>,
     again: bool,
 }
 struct DiskFailure {
@@ -1135,7 +1410,7 @@ struct DiskFailure {
 
 struct LocalOpen {
     path: PathBuf,
-    task: seeddesk_app_storage::saved::ReadTask<
+    task: seeddesk_app_storage::saved::OperationTask<
         Result<(Document, DiskSignature), crate::messages::Notice>,
     >,
     focus: Option<u64>,
@@ -1167,17 +1442,23 @@ struct ComparisonRequest {
 type ComparisonResult = Result<(Document, DiskSignature), crate::messages::Notice>;
 
 /// Look at a tab's file, first finding out on this worker whether it is on
-/// a server or through a link, which the remote worker reads whole instead.
+/// a server, which the remote worker reads whole instead. A link is followed
+/// here alone: what it leads to may be a server that no longer answers.
 fn probe_file(
     path: &Path,
     known: Option<DiskSignature>,
     force: bool,
     refused: Option<(u64, u64)>,
 ) -> Probe {
-    if crate::remote::is_remote(path) {
-        Probe::Remote
-    } else {
-        Probe::Local(crate::disk::probe(path, known, force, refused))
+    if !crate::remote::is_remote(path) {
+        return Probe::Local(crate::disk::probe(path, known, force, refused));
+    }
+    match crate::disk::local_target(path) {
+        Some(target) => Probe::Linked {
+            outcome: crate::disk::probe(&target, known, force, refused),
+            target,
+        },
+        None => Probe::Remote,
     }
 }
 
@@ -1186,7 +1467,7 @@ fn read_document(path: &Path, shown: Shown) -> ComparisonResult {
 }
 struct ComparisonRead {
     request: ComparisonRequest,
-    task: seeddesk_app_storage::saved::ReadTask<LaneRead>,
+    task: seeddesk_app_storage::saved::OperationTask<LaneRead>,
     queued: Option<ComparisonRequest>,
 }
 
@@ -1218,6 +1499,34 @@ enum StoreWait {
     },
     View(Box<ViewWait>),
     Forgot,
+}
+
+/// How many characters are selected. Every frame asks, so only what a selection gained or lost
+/// since the last one is counted, however much is selected.
+#[derive(Default)]
+struct SelectedCount(Cell<Option<(crate::document::Version, Range<usize>, usize)>>);
+
+impl SelectedCount {
+    fn count(&self, document: &Document, range: Range<usize>) -> usize {
+        let version = document.version();
+        let passed = |from: usize, to: usize| {
+            let between = &document.text()[from.min(to)..from.max(to)];
+            let count = between.chars().count() as isize;
+            if from <= to {
+                count
+            } else {
+                -count
+            }
+        };
+        let (before, count) = match self.0.take() {
+            Some((of, before, count)) if of == version => (before, count),
+            _ => (range.start..range.start, 0),
+        };
+        let gained = passed(before.end, range.end) - passed(before.start, range.start);
+        let count = count.saturating_add_signed(gained);
+        self.0.set(Some((version, range, count)));
+        count
+    }
 }
 
 enum NewTab {
@@ -1290,13 +1599,14 @@ enum ViewChange {
     Reload {
         document: Document,
         signature: DiskSignature,
+        undoable: bool,
     },
 }
 
 struct TabLoad {
     record: Record,
     purpose: LoadPurpose,
-    task: seeddesk_app_storage::saved::ReadTask<RawLoad>,
+    task: seeddesk_app_storage::saved::OperationTask<RawLoad>,
 }
 
 enum LoadPurpose {
@@ -1479,11 +1789,19 @@ pub struct App {
     save_questions: VecDeque<(Box<crate::saves::Job>, crate::saves::Problem)>,
     save_order: seeddesk_app_documents::document::save_order::Service,
     closing_window: bool,
+    selected: SelectedCount,
     /// The last tab of a temporary window was closed, which closes the window
     /// unless something arrives to be read in it first.
     emptied: bool,
     close_print: Option<PrintAtClose>,
     closing_tabs: HashSet<String>,
+    closing: tab_commands::Closing,
+    closed_tabs: closed_tabs::ClosedTabs,
+    pub context_menu: Option<context_menu::ContextMenu>,
+    /// Whether the key held down put a menu or a panel away: what it repeats
+    /// was meant for that, not for the text behind it.
+    pub(crate) key_spent: bool,
+    zoom: zoom::Zoom,
     local_open: Option<LocalOpen>,
     local_queue: VecDeque<OpenRequest>,
     remote_opens: HashMap<PathBuf, Option<u64>>,
@@ -1504,7 +1822,8 @@ pub struct App {
     find_opening: u64,
     name_opening: u64,
     pub store: Persistence,
-    pub picture_wake: std::sync::Arc<dyn Fn() + Send + Sync>,
+    /// Wakes the window's loop, cloned into every worker whose answer the window waits for.
+    pub wake: crate::wake::Wake,
     store_waits: HashMap<u64, StoreWait>,
     tab_loads: Vec<TabLoad>,
     close_protection: bool,
@@ -1533,9 +1852,13 @@ pub struct App {
     pub wrap: bool,
     pub modal: Option<Modal>,
     pub find: FindBar,
+    search: search::Search,
     /// Whether what the search found stands in the rendered page's words
     /// rather than in the characters of the file.
     pub find_on_page: bool,
+    /// Whether what the search found stands in the left side of a comparison, which is searched
+    /// while that side has the keyboard.
+    pub find_in_reference: bool,
     /// The **Open** or **Save as** question File Explorer is answering for
     /// this window, and which of the two it is. While it stands the window
     /// waits for the answer, as a window behind any file dialog does.
@@ -1558,6 +1881,9 @@ pub struct App {
     tab_rest: Hover<usize>,
     pub focused: bool,
     pub redraw: bool,
+    /// The controls the pointer left or came to since the window was last drawn. Where it stands
+    /// changes how they look and nothing else, so only they are drawn again.
+    pub looks: Vec<Control>,
     pub effects: Vec<Effect>,
     buttons: ButtonInteraction<Control>,
     pointer: Option<(f64, f64)>,
@@ -1567,6 +1893,11 @@ pub struct App {
     presentation_language: seeddesk_app_services::regional::Language,
     viewport_rows: usize,
     viewport_columns: usize,
+    /// What the window last broke long lines with, which an edit breaks them with again.
+    text_fit: Option<crate::wrap::Fit>,
+    /// How many columns the left side of a comparison shows, which the divider makes fewer or more
+    /// than the right side's.
+    pub(crate) reference_columns: usize,
     /// How tall a rendered page's window is and one line of its text, in
     /// pixels, which is how far its keys scroll it.
     page_view: i32,
@@ -1585,6 +1916,8 @@ pub struct App {
     disk_watch: Option<DiskWatch>,
     disk_probes: HashMap<String, DiskProbe>,
     disk_failures: HashMap<PathBuf, DiskFailure>,
+    /// When each remote file was last read whole.
+    remote_reads: HashMap<PathBuf, Instant>,
     disk_zone: seeddesk_app_services::localtime::TimeZone,
     #[cfg(test)]
     manual_probes: bool,
@@ -1600,6 +1933,12 @@ pub struct App {
     /// The web address a **Ctrl**+press went down on, which letting go on
     /// the same address opens.
     pressed_link: Option<Link>,
+    page_press: Option<PagePress>,
+    /// The task of a rendered page whose box the pointer is on, by where it is written.
+    pub task: Option<usize>,
+    /// The text behind the rendered page in front was changed while it was shown, so the page
+    /// measured next stays where it is, whatever a search open over it finds.
+    page_edited: bool,
 }
 
 impl App {
@@ -1610,6 +1949,7 @@ impl App {
             return;
         }
         self.presentation_language = language;
+        self.close_context_menu();
         self.status
             .refresh_language()
             .unwrap_or_else(|_| panic!("notepad retained catalog status is invalid"));
@@ -1636,14 +1976,16 @@ impl App {
         {
             self.library.refresh();
         }
-        if let Some(modal) = &mut self.modal {
-            match modal {
+        if let Some(mut modal) = self.modal.take() {
+            match &mut modal {
                 Modal::Name(prompt) => {
-                    prompt.title = crate::messages::text("Name this Notepad file").to_owned();
+                    (prompt.title, prompt.detail) = match &prompt.ask {
+                        Ask::Name => name_words(),
+                        Ask::Line => self.go_to_line_words(&prompt.target),
+                    };
                     if let Some(error) = &prompt.complaint_notice {
                         prompt.complaint = Some(error.render());
                     }
-                    prompt.detail = crate::messages::text("Once it has a name, this Notepad file stays after you close its tab. Open it again from Notepad files.").to_owned();
                 }
                 Modal::Confirm(confirm) => {
                     confirm.question.refresh_language();
@@ -1652,6 +1994,7 @@ impl App {
                     reword_action(question, action);
                 }
             }
+            self.modal = Some(modal);
         }
         self.sync_tabs(true);
         self.redraw = true;
@@ -1682,6 +2025,8 @@ impl App {
         #[cfg(not(test))]
         let save_order = seeddesk_app_documents::document::save_order::Service::session();
         let store = Persistence::new(store, workers)?;
+        let wake = crate::wake::Wake::default();
+        let spelling = crate::spelling::Spelling::new(wake.clone());
         let mut app = Self {
             composition: Default::default(),
             editor_affinities: Vec::new(),
@@ -1690,19 +2035,25 @@ impl App {
             notice_scroll: ScrollView::new(),
             notice_extent: Extent::default(),
             notice_viewport: Rect::EMPTY,
-            print: if unkept {
+            print: if unkept || cfg!(test) {
                 Default::default()
             } else {
                 seeddesk_app_documents::printing::Flow::for_app("seeddesk-notepad")
             },
             remote: crate::remote::Worker::new(),
-            saves: crate::saves::Writes::default(),
+            saves: crate::saves::Writes::new(wake.clone(), workers),
             save_questions: VecDeque::new(),
             save_order,
             closing_window: false,
+            selected: SelectedCount::default(),
             emptied: false,
             close_print: None,
             closing_tabs: HashSet::new(),
+            closing: Default::default(),
+            closed_tabs: Default::default(),
+            context_menu: None,
+            key_spent: false,
+            zoom: Default::default(),
             local_open: None,
             local_queue: VecDeque::new(),
             remote_opens: HashMap::new(),
@@ -1720,7 +2071,8 @@ impl App {
             library: crate::chooser::Library::new(store.library_reader()),
             store,
             store_waits: HashMap::new(),
-            picture_wake: std::sync::Arc::new(|| {}),
+            authoring: crate::tools::Worker::new(wake.clone()),
+            wake,
             tab_loads: Vec::new(),
             close_protection: false,
             naming: None,
@@ -1740,20 +2092,21 @@ impl App {
             tab_scroll: 0,
             wrap,
             modal: None,
-            find: FindBar::new().offering(Offers::BOTH),
+            find: FindBar::new().offering(Offers::BOTH).offering_replace(),
+            search: Default::default(),
             find_on_page: false,
+            find_in_reference: false,
             asked: None,
             comparison_reads: HashMap::new(),
-            authoring: Default::default(),
             authoring_report: None,
             text_tool_asked: None,
             pending_text_drop: None,
             deletion: Default::default(),
             semantic_text: Default::default(),
             spelling_panel: Default::default(),
-            spelling: Default::default(),
+            spelling,
             spelling_origin: None,
-            recent: if unkept {
+            recent: if unkept || cfg!(test) {
                 Recent::unkept()
             } else {
                 Recent::of_app("seeddesk-notepad")
@@ -1762,6 +2115,7 @@ impl App {
             tab_rest: Hover::new(),
             focused: false,
             redraw: true,
+            looks: Vec::new(),
             effects: Vec::new(),
             buttons: ButtonInteraction::new(),
             pointer: None,
@@ -1771,6 +2125,8 @@ impl App {
             presentation_language: seeddesk_app_services::regional::preferences().language,
             viewport_rows: 20,
             viewport_columns: 80,
+            text_fit: None,
+            reference_columns: 80,
             page_view: 400,
             page_line: 20,
             last_editor_click: None,
@@ -1781,6 +2137,7 @@ impl App {
             disk_watch: AsyncWatcher::new().ok().map(DiskWatch::new),
             disk_probes: HashMap::new(),
             disk_failures: HashMap::new(),
+            remote_reads: HashMap::new(),
             disk_zone: seeddesk_app_services::localtime::TimeZone::local(),
             #[cfg(test)]
             manual_probes: false,
@@ -1794,6 +2151,9 @@ impl App {
             control_held: false,
             link: None,
             pressed_link: None,
+            page_press: None,
+            task: None,
+            page_edited: false,
         };
         let mut trouble = Vec::new();
         if recovered > 0 {
@@ -1905,6 +2265,8 @@ impl App {
                             shown: self.shown(None),
                             free: self.stated_free(),
                             path,
+                            seen: None,
+                            wake: self.wake.clone(),
                             intent: crate::remote::Read::Poll {
                                 id: record.id.clone(),
                             },
@@ -1930,11 +2292,18 @@ impl App {
                 }
                 match file.expect("an unchanged local file was read again") {
                     Ok((document, signature)) => {
-                        let mut record = record;
-                        record.sync_document(&document, Some(signature), false);
-                        // Bookkeeping only: the next protection writes it too.
-                        self.store.submit(StoreCommand::Update(record.clone()));
-                        (Tab::new(record, document), None)
+                        let mut synced = record.clone();
+                        synced.sync_document(&document, Some(signature), false);
+                        let kept = retained.text() == document.text();
+                        // Most files are as they were left, and their records already say so.
+                        if kept && synced != record {
+                            self.store.submit(StoreCommand::Update(synced.clone()));
+                        }
+                        let mut tab = Tab::new(synced, document);
+                        if !kept {
+                            self.protect_changed_text(&mut tab);
+                        }
+                        (tab, None)
                     }
                     Err(error) => {
                         retained.mark_unsaved();
@@ -1950,6 +2319,39 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Store the text of a file that changed while it was closed together with the record of it,
+    /// so neither is ever left beside the other's older half. The tab is about to take its place
+    /// in the window, where the store's answer finds it.
+    fn protect_changed_text(&mut self, tab: &mut Tab) {
+        let revision = (false, tab.document.revision());
+        let ticket = self.store.submit(StoreCommand::Protect(Protection {
+            id: tab.record.id.clone(),
+            recovery: None,
+            content: Some(std::sync::Arc::from(tab.document.text())),
+            record: Some(tab.record.clone()),
+            remove_recovery: false,
+        }));
+        self.store_waits.insert(
+            ticket,
+            StoreWait::Protect(Box::new(ProtectWait {
+                id: tab.record.id.clone(),
+                revision: Some(revision),
+                comparison_key: None,
+                snapshot_key: (revision, None),
+                modified: false,
+                snapshot_needed: false,
+                asked: Protected {
+                    content: true,
+                    record: true,
+                    ..Protected::default()
+                },
+                then: AfterProtect::Nothing,
+            })),
+        );
+        tab.stored_revision = None;
+        tab.protecting = Some(ticket);
     }
 
     #[cfg(test)]
@@ -1971,15 +2373,15 @@ impl App {
         #[cfg(not(test))]
         let task = {
             let record = record.clone();
-            seeddesk_app_storage::saved::ReadTask::start(move || {
-                Ok(stated(free, || read_raw(&reader, &record, shown)))
-            })
+            seeddesk_app_storage::saved::OperationTask::start(
+                move || Ok(stated(free, || read_raw(&reader, &record, shown))),
+                self.wake.ringer(),
+            )
         };
         #[cfg(test)]
-        let task: Result<_, String> = Ok(seeddesk_app_storage::saved::ReadTask::ready(Ok(stated(
-            free,
-            || read_raw(&reader, &record, shown),
-        ))));
+        let task: Result<_, String> = Ok(seeddesk_app_storage::saved::OperationTask::ready(Ok(
+            stated(free, || read_raw(&reader, &record, shown)),
+        )));
         match task {
             Ok(task) => {
                 self.tab_loads.push(TabLoad {
@@ -2021,6 +2423,7 @@ impl App {
                     self.tabs[at] = tab;
                 }
                 LoadPurpose::Library => {
+                    self.closed_tabs.forget_note(&id);
                     self.tabs.push(tab);
                     self.sync_tabs(true);
                     self.select_tab(self.tabs.len() - 1);
@@ -2142,6 +2545,20 @@ impl App {
         self.tab_scroll = layout.tabs.offset;
     }
 
+    /// What a layout is made from and may itself move: how far everything is scrolled, and the
+    /// widest line the sideways scrollbar answers for.
+    pub fn scrolled_to(&self) -> [usize; 6] {
+        let tab = self.active_tab();
+        [
+            self.scroll_row.offset(),
+            self.scroll_column.offset(),
+            self.notice_scroll.offset(),
+            self.tab_scroll.unsigned_abs() as usize,
+            tab.map_or(0, |tab| tab.longest),
+            tab.map_or(0, |tab| tab.markdown_scroll.offset()),
+        ]
+    }
+
     pub fn set_viewport(&mut self, rows: usize, columns: usize) {
         self.viewport_rows = rows.max(1);
         self.viewport_columns = columns.max(1);
@@ -2152,9 +2569,20 @@ impl App {
         self.page_line = line.max(1);
     }
 
-    /// Recomputes wrapped/aligned rows for the active tab at columns width (no-op if text and width
-    /// match), updating the layout row model.
+    /// Break the active tab's lines again at `columns` columns. Once the window has been laid out
+    /// at that width its own measure is used, so the rows are the ones the next layout finds
+    /// already there; before that, columns are all there is to go by.
     pub fn fit_rows(&mut self, columns: usize) -> usize {
+        if self.wrapping() {
+            if let Some(fit) = self
+                .text_fit
+                .take_if(|fit| fit.columns.max(1) == columns.max(1))
+            {
+                let count = self.fit_rows_shaped(&fit);
+                self.text_fit = Some(fit);
+                return count;
+            }
+        }
         let width = self.wrapping().then(|| columns.max(1));
         let Some(tab) = self.tabs.get_mut(self.active) else {
             return 0;
@@ -2163,30 +2591,50 @@ impl App {
         tab.row_count()
     }
 
-    pub fn fit_rows_shaped(
-        &mut self,
-        columns: usize,
-        font: &crate::editor::EditorFont,
-        size: i32,
-        pixels: i32,
-    ) -> usize {
-        if !self.wrapping() {
-            let count = self.fit_rows(columns);
-            return self.composition_row_count(count);
-        }
+    /// Lay the active tab's text out on the rows it is drawn on, and answer how many the window
+    /// shows with what is being composed in it.
+    pub fn lay_out_rows(&mut self, fit: crate::wrap::Fit) -> usize {
+        let count = if self.wrapping() {
+            let count = self.fit_rows_shaped(&fit);
+            self.text_fit = Some(fit);
+            count
+        } else {
+            self.fit_rows(fit.columns)
+        };
+        self.composition_row_count(count)
+    }
+
+    fn fit_rows_shaped(&mut self, fit: &crate::wrap::Fit) -> usize {
         let Some(tab) = self.active_tab_mut() else {
             return 0;
         };
-        tab.rows.measure_shaped(
-            &tab.document,
-            columns,
-            font,
-            size,
-            pixels,
-            &tab.editor_cache,
-        );
-        let count = tab.row_count();
-        self.composition_row_count(count)
+        tab.rows
+            .measure_shaped(&tab.document, fit, &tab.editor_cache);
+        tab.row_count()
+    }
+
+    /// Whether the wrapped text takes more than `fits` rows at `fit`, without giving up the rows
+    /// it is drawn on when those are narrower.
+    pub fn overflows(&mut self, fit: &crate::wrap::Fit, fits: usize) -> bool {
+        let Some(tab) = self.active_tab_mut() else {
+            return false;
+        };
+        if tab.document.line_count() > fits {
+            tab.rows.forget_counts();
+            return true;
+        }
+        // What is being composed stands in for rows of the text as it is broken at this width,
+        // so while there is any the text really is broken at it.
+        if self.composition_overlay().is_some() {
+            let count = self.fit_rows_shaped(fit);
+            return self.composition_row_count(count) > fits;
+        }
+        let Some(tab) = self.active_tab_mut() else {
+            return false;
+        };
+        tab.rows
+            .count_shaped(&tab.document, fit, fits, &tab.editor_cache)
+            > fits
     }
 
     /// What this window shows, for a read of a file into a document: a read
@@ -2325,8 +2773,85 @@ impl App {
     /// The rendered page in front was just measured, which is when a search
     /// open over it can look through its words.
     pub fn page_measured(&mut self) {
-        if self.find.is_open() && self.relook() {
-            self.show_current_match();
+        let edited = std::mem::take(&mut self.page_edited);
+        self.look(!edited);
+    }
+
+    /// Read the tab in front as `chosen`, or as what it seems to be. Its text stays as it is.
+    pub fn choose_syntax(&mut self, chosen: Option<Syntax>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let next = chosen.unwrap_or_else(|| tab.detected_syntax());
+        // The page goes first, while the text is still Markdown, so the reading place comes along.
+        if next != Syntax::Markdown && tab.rendering() {
+            self.toggle_markdown();
+        }
+        let Some(tab) = self.active_tab_mut() else {
+            return;
+        };
+        tab.render_markdown &= next == Syntax::Markdown;
+        tab.syntax_override = chosen;
+        tab.carries = Default::default();
+        if let Some(comparison) = &mut tab.comparison {
+            comparison.carries = Default::default();
+        }
+        self.redraw = true;
+    }
+
+    /// Whether the boxes of the rendered page's tasks can be ticked: where the text behind them
+    /// may be changed.
+    fn ticks_tasks(&self) -> bool {
+        !self.viewer()
+            && self.active_tab().is_some_and(|tab| {
+                tab.rendering()
+                    && tab.snapshot.is_none()
+                    && tab.content_state == ContentState::Ready
+                    && !self.local_note_deletion_blocks(&tab.record.id)
+                    && !self
+                        .authoring
+                        .pending_edits(&tab.record.id, tab.authoring_request)
+            })
+    }
+
+    /// The task whose box is under one point of the window, by where it is written.
+    fn task_at(&self, layout: &Layout, x: f64, y: f64) -> Option<usize> {
+        if self.choosing()
+            || !self.ticks_tasks()
+            || !matches!(view::control_at(layout, x, y), Some(Control::Editor))
+        {
+            return None;
+        }
+        let (across, down) = view::page_point(self, layout, x, y)?;
+        self.active_tab()?.page()?.task_at(across, down)
+    }
+
+    /// Tick the task written at `at`, or take its tick away, as one step **Undo** takes back.
+    fn toggle_task(&mut self, at: usize) {
+        use crate::authoring::{Edit, EditPlan};
+        let Some(tab) = self.tabs.get_mut(self.active) else {
+            return;
+        };
+        let mark = match tab.document.text().get(at..at + 3) {
+            Some("[ ]") => "x",
+            Some("[x]" | "[X]") => " ",
+            _ => return,
+        };
+        let plan = EditPlan {
+            edits: vec![Edit {
+                range: at + 1..at + 2,
+                replacement: mark.to_owned(),
+            }],
+            affected: 1,
+            scope: at + 1..at + 2,
+        };
+        if tab
+            .document
+            .apply_authoring(tab.document.version(), plan)
+            .is_ok()
+        {
+            tab.touched(Instant::now());
+            self.after_edit();
         }
     }
 
@@ -2447,13 +2972,13 @@ impl App {
             | Control::CompareWithLeft
             | Control::CompareWithRight
             | Control::ModalAccept
-            | Control::ModalReplaceOne
             | Control::ModalCancel
             | Control::ModalAnswer(_)
             | Control::ActionAnswer(_) => true,
             Control::Spelling(crate::spelling_panel::Part::Answer(answer)) => {
                 self.spelling_panel.answer_enabled(*answer)
             }
+            Control::Spelling(crate::spelling_panel::Part::Suggestion(_)) => true,
             Control::Spelling(_) => return None,
             Control::Command(command) => self.command_enabled(*command),
             Control::Expander(_) => self
@@ -2491,6 +3016,9 @@ impl App {
         }
         if matches!(command, Command::Help | Command::ClearRecentFiles) {
             return true;
+        }
+        if command == Command::ReopenClosedTab {
+            return !self.closed_tabs.is_empty();
         }
         if command == Command::CancelLocalNoteDeletion {
             return !self.local_note_deletion_is_deleting()
@@ -2557,6 +3085,10 @@ impl App {
                 .diff_pages
                 .as_ref()
                 .is_some_and(|pages| pages.can_move(command == Command::NextDiffPart)),
+            Command::NextDifference | Command::PreviousDifference => tab
+                .comparison
+                .as_ref()
+                .is_some_and(|comparison| !comparison.changes.is_empty()),
             Command::ShowMoreLines => self.can_show_more(false),
             Command::ShowWholeFile => self.can_show_more(true),
             Command::OpenVersion => self.can_open_version(),
@@ -2597,7 +3129,7 @@ impl App {
             Command::FocusDraft => tab.comparison.is_some() && self.reference_has_focus(),
             Command::Rename => tab.record.backing.is_local(),
             Command::Reload => !tab.record.backing.is_local(),
-            Command::RenderMarkdown => tab.comparison.is_none(),
+            Command::RenderMarkdown => tab.comparison.is_none() && tab.syntax() == Syntax::Markdown,
             Command::Undo => tab.document.can_undo(),
             Command::Redo => tab.document.can_redo(),
             Command::ReplaceInFile
@@ -2608,6 +3140,20 @@ impl App {
             | Command::CountWordsInFile
             | Command::CountWordsInSelection
             | Command::CancelTextOperation => self.text_tool_enabled(command),
+            Command::CloseOtherTabs | Command::CloseTabsToRight | Command::CopyPath => {
+                self.tab_command_enabled(command, &tab.record.id)
+            }
+            Command::ToggleLineComment => {
+                self.caret_command_enabled() && self.text_tool_enabled(command)
+            }
+            Command::SelectNextOccurrence
+            | Command::AddCaretAbove
+            | Command::AddCaretBelow
+            | Command::DuplicateLines
+            | Command::DeleteLines
+            | Command::MoveLinesUp
+            | Command::MoveLinesDown => self.caret_command_enabled(),
+            Command::ZoomIn | Command::ZoomOut | Command::ResetZoom => self.zoom_enabled(command),
             _ => true,
         }
     }
@@ -2625,7 +3171,9 @@ impl App {
         )
     }
 
-    /// "Ln 4, Col 12 · LF", which is what the toolbar's right side shows.
+    /// "Ln 4, Col 12 · LF", which is what the toolbar's right side shows of
+    /// the text that has the keyboard; "Ln 4, Col 12 · 7 selected · LF" while
+    /// some of it is selected, and how many carets there are when several.
     pub fn caret_readout(&self) -> String {
         if let Some(view) = self.picture() {
             return view.zoom_label();
@@ -2633,17 +3181,31 @@ impl App {
         let Some(tab) = self.active_tab() else {
             return String::new();
         };
-        let position = tab.document.position_of(tab.document.caret());
-        let ending = match tab.document.line_ending() {
+        let document = tab.searched();
+        let position = document.position_of(document.caret());
+        let ending = match document.line_ending() {
             LineEnding::Lf => "LF",
             LineEnding::CrLf => "CRLF",
         };
+        let count = |key, count: usize| {
+            let count = seeddesk_app_services::regional::integer(count);
+            Some(crate::messages::format(key, &[("count", &count)]))
+        };
+        let chosen = match (document.cursor_count(), document.selection()) {
+            (2.., _) => count("{count} carets", document.cursor_count()),
+            (_, Some(range)) => count("{count} selected", self.selected.count(document, range)),
+            _ => None,
+        };
+        let ending = chosen.map_or_else(
+            || ending.to_owned(),
+            |chosen| format!("{chosen} · {ending}"),
+        );
         crate::messages::format(
             "Ln {line}, Col {column} · {ending}",
             &[
                 ("line", &(position.line + 1).to_string()),
-                ("column", &(tab.document.caret_column() + 1).to_string()),
-                ("ending", ending),
+                ("column", &(document.caret_column() + 1).to_string()),
+                ("ending", &ending),
             ],
         )
     }
@@ -2968,6 +3530,9 @@ impl App {
         // otherwise only flushed on tab switch and restoring index would otherwise reset it.
         self.remember_scroll();
         let tab = self.tabs.remove(index);
+        if !disposed {
+            self.remember_closed(&tab, discard);
+        }
         // A Save as question belongs to the tab that asked it. Dropping it
         // withdraws File Explorer's question; settle_origin still refuses an
         // answer that was already on its way.
@@ -3011,11 +3576,17 @@ impl App {
     }
     /// The window table also contains the answers of its current modal panel.
     pub fn window_commands(&self) -> seeddesk_app_documents::commands::Table<u32> {
+        self.window_commands_from(self.command_table())
+    }
+    pub fn window_commands_from(
+        &self,
+        table: seeddesk_app_documents::commands::Table<Command>,
+    ) -> seeddesk_app_documents::commands::Table<u32> {
         use seeddesk_app_documents::commands::{
             Command as E, Shortcut, Table, DOCUMENT_COMMAND_START as START,
         };
         use seeddesk_app_drawing::icon::Common;
-        let mut table = self.command_table().map(|action| action as u32);
+        let mut table = table.map(|action| action as u32);
         table.commands.extend(
             seeddesk_app_documents::commands::find_commands(
                 &self.find,
@@ -3051,17 +3622,14 @@ impl App {
         // the question is answered there.
         let modal = if self.spelling_panel_open() {
             Some(Table::new(
-                crate::spelling_panel::SpellingPanel::answers(
-                    self.spelling_state(),
-                    self.spelling_suggestions(),
-                )
-                .into_iter()
-                .enumerate()
-                .map(|(index, answer)| {
-                    let mut entry = E::new(START + index as u32, answer.label(), Common::Grip);
-                    entry.enabled = self.spelling_panel.answer_enabled(answer);
-                    entry
-                }),
+                crate::spelling_panel::SpellingPanel::answers(self.spelling_state())
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, answer)| {
+                        let mut entry = E::new(START + index as u32, answer.label(), Common::Grip);
+                        entry.enabled = self.spelling_panel.answer_enabled(answer);
+                        entry
+                    }),
             ))
         } else if self.choosing() {
             Some(Table::new([]))
@@ -3076,26 +3644,12 @@ impl App {
                         .commands()
                         .map(|index| START + index as u32),
                 ),
-                Some(Modal::Name(prompt)) => {
-                    let mut panel = Table::new([
-                        E::new(START, prompt.accept_label(), Common::Save)
-                            .shortcut(Shortcut::named(Key::Enter).any_modifiers()),
-                        E::new(START + 1, crate::messages::text("Cancel"), Common::Close)
-                            .shortcut(Shortcut::named(Key::Escape).any_modifiers()),
-                    ]);
-                    if prompt
-                        .replace
-                        .as_ref()
-                        .is_some_and(|ask| ask.current.is_some())
-                    {
-                        panel.commands.push(E::new(
-                            START + 2,
-                            crate::messages::text("Replace this one"),
-                            Common::Search,
-                        ));
-                    }
-                    Some(panel)
-                }
+                Some(Modal::Name(prompt)) => Some(Table::new([
+                    E::new(START, prompt.accept_label(), Common::Save)
+                        .shortcut(Shortcut::named(Key::Enter).any_modifiers()),
+                    E::new(START + 1, crate::messages::text("Cancel"), Common::Close)
+                        .shortcut(Shortcut::named(Key::Escape).any_modifiers()),
+                ])),
                 None => None,
             }
         };
@@ -3129,12 +3683,10 @@ impl App {
             action.checked_sub(seeddesk_app_documents::commands::DOCUMENT_COMMAND_START)
         {
             if self.spelling_panel_open() {
-                if let Some(answer) = crate::spelling_panel::SpellingPanel::answers(
-                    self.spelling_state(),
-                    self.spelling_suggestions(),
-                )
-                .get(index as usize)
-                .copied()
+                if let Some(answer) =
+                    crate::spelling_panel::SpellingPanel::answers(self.spelling_state())
+                        .get(index as usize)
+                        .copied()
                 {
                     self.spelling_answer(answer);
                     return true;
@@ -3168,9 +3720,8 @@ impl App {
                     if index == 0 {
                         self.modal = Some(Modal::Name(prompt));
                         self.accept_name();
-                    } else if index == 2 {
-                        self.modal = Some(Modal::Name(prompt));
-                        self.accept_replace(true);
+                    } else {
+                        self.keep_waiting_tabs();
                     }
                 }
                 None => return false,
@@ -3230,16 +3781,20 @@ impl App {
                 }
                 self.move_diff_page(command == Command::NextDiffPart)
             }
-            Command::ShowMoreLines | Command::ShowWholeFile => {
+            Command::NextDifference | Command::PreviousDifference => {
+                self.step_difference(command == Command::NextDifference);
+            }
+            Command::ShowMoreLines => {
                 if let Some(line) = self.gap_at_caret() {
                     self.show_more_of_file(
                         line,
-                        if command == Command::ShowWholeFile {
-                            crate::app::snapshot::More::WholeFile
-                        } else {
-                            crate::app::snapshot::More::Lines(crate::context::STEP)
-                        },
+                        crate::app::snapshot::More::Lines(crate::context::STEP),
                     );
+                }
+            }
+            Command::ShowWholeFile => {
+                if let Some(line) = self.gap_at_caret().or_else(|| self.right_caret_line()) {
+                    self.show_more_of_file(line, crate::app::snapshot::More::WholeFile);
                 }
             }
             Command::OpenVersion => self.open_version_at_caret(),
@@ -3309,24 +3864,11 @@ impl App {
                 }
             }
             Command::NewWindow => self.effects.push(Effect::OpenWindow),
-            Command::Undo | Command::Redo | Command::Cut | Command::Paste
-                if self.editing_blocked() => {}
-            Command::Undo => {
-                if let Some(tab) = self.active_tab_mut() {
-                    if tab.document.undo() {
-                        tab.touched(Instant::now());
-                    }
-                }
-                self.after_edit();
-            }
-            Command::Redo => {
-                if let Some(tab) = self.active_tab_mut() {
-                    if tab.document.redo() {
-                        tab.touched(Instant::now());
-                    }
-                }
-                self.after_edit();
-            }
+            // A rendered page shows what either of these two brings back.
+            Command::Undo | Command::Redo if self.changes_blocked() => {}
+            Command::Cut | Command::Paste if self.editing_blocked() => {}
+            Command::Undo => self.step_history(Document::undo),
+            Command::Redo => self.step_history(Document::redo),
             Command::Copy | Command::Cut => {
                 // Every caret's selection is copied, one to a line, which is
                 // what pasting at as many carets shares out again. A rendered
@@ -3379,8 +3921,9 @@ impl App {
             Command::FindPrevious => self.find_step(Toward::Earlier),
             Command::ToggleWrap => self.toggle_wrap(),
             Command::RenderMarkdown => self.toggle_markdown(),
-            Command::ReplaceInFile => self.replace_panel(false),
-            Command::ReplaceInSelection => self.replace_panel(true),
+            Command::ChooseSyntax => self.open_syntax_menu(),
+            Command::ReplaceInFile => self.open_replace(false),
+            Command::ReplaceInSelection => self.open_replace(true),
             Command::IndentLines => self.run_text_tool(text_tools::Tool::Indent),
             Command::UnindentLines => self.run_text_tool(text_tools::Tool::Unindent),
             Command::SortLines => self.run_text_tool(text_tools::Tool::Sort),
@@ -3389,6 +3932,22 @@ impl App {
                 self.run_text_tool(text_tools::Tool::CountSelection);
             }
             Command::CancelTextOperation => self.cancel_text_command(),
+            Command::GoToLine => self.go_to_line_panel(),
+            Command::ReopenClosedTab => self.reopen_closed_tab(),
+            Command::CloseOtherTabs | Command::CloseTabsToRight | Command::CopyPath => {
+                if let Some(id) = self.active_tab().map(|tab| tab.record.id.clone()) {
+                    self.run_tab_command(command, &id);
+                }
+            }
+            Command::ToggleLineComment => self.run_text_tool(text_tools::Tool::Comment),
+            Command::SelectNextOccurrence
+            | Command::AddCaretAbove
+            | Command::AddCaretBelow
+            | Command::DuplicateLines
+            | Command::DeleteLines
+            | Command::MoveLinesUp
+            | Command::MoveLinesDown => self.run_caret_command(command),
+            Command::ZoomIn | Command::ZoomOut | Command::ResetZoom => self.zoom_text(command),
         }
     }
 
@@ -3445,8 +4004,8 @@ impl App {
         if self.modal.is_some() {
             return None;
         }
-        if self.typing_in_find() {
-            return Some(PasteDestination::FindBar(self.find_opening));
+        if let Some(entry) = self.find.typing() {
+            return Some(PasteDestination::FindBar(self.find_opening, entry));
         }
         if self.reference_has_focus() {
             return None;
@@ -3486,12 +4045,11 @@ impl App {
                         &tab.record.id == id && tab.snapshot.is_none() && !tab.rendering()
                     })
             }
-            PasteDestination::FindBar(opening) => {
+            PasteDestination::FindBar(opening, entry) => {
                 *opening == self.find_opening
                     && !self.spelling_panel_open()
                     && self.modal.is_none()
-                    && self.find.is_open()
-                    && self.typing_in_find()
+                    && self.find.typing() == Some(*entry)
             }
             PasteDestination::NamePrompt(opening) => {
                 !self.spelling_panel_open()
@@ -3587,7 +4145,7 @@ impl App {
     }
 
     #[cfg(test)]
-    fn paste_for_test(&mut self, text: &str) {
+    pub(crate) fn paste_for_test(&mut self, text: &str) {
         if let Some(destination) = self.paste_destination() {
             self.pasted(&destination, text);
         }
@@ -3615,25 +4173,27 @@ impl App {
             self.redraw = true;
             return;
         }
-        if self.typing_in_find() {
-            self.find.field_mut().insert(text);
-            self.refresh_find();
+        if let Some(field) = self.find.typed_field_mut() {
+            field.insert(text);
+            self.find_typed();
             return;
         }
         if self.editing_blocked() {
             return;
         }
         if let Some(tab) = self.active_tab_mut() {
-            // As many lines as there are carets are shared out, one to each.
+            // As many lines as there are carets are shared out, one to each. One line break at
+            // the end closes the last line; any more are empty lines of their own.
             let lines: Vec<String> = text
-                .trim_end_matches('\n')
+                .strip_suffix('\n')
+                .unwrap_or(text)
                 .split('\n')
                 .map(str::to_owned)
                 .collect();
             if tab.document.cursor_count() > 1 && lines.len() == tab.document.cursor_count() {
                 tab.document.insert_each(&lines);
             } else {
-                tab.document.insert(text);
+                tab.document.insert_grouped(text);
             }
             tab.touched(Instant::now());
         }
@@ -3714,18 +4274,19 @@ impl App {
             ));
             return;
         }
-        let title = tab.record.title();
+        let name = tab.record.title();
         let target = tab.record.id.clone();
+        let (title, detail) = name_words();
         self.name_opening = self.name_opening.wrapping_add(1);
         self.modal = Some(Modal::Name(Box::new(NamePrompt {
-            title: crate::messages::text("Name this Notepad file").to_owned(),
-            detail: crate::messages::text("Once it has a name, this Notepad file stays after you close its tab. Open it again from Notepad files.").to_owned(),
-            field: crate::field::TextField::new(title),
+            title,
+            detail,
+            field: crate::field::TextField::new(name),
             target,
             close_after: false,
             complaint: None,
             complaint_notice: None,
-            replace: None,
+            ask: Ask::Name,
         })));
         self.redraw = true;
     }
@@ -3792,14 +4353,12 @@ impl App {
 
     fn suggest_local_name(&self, index: usize) -> String {
         let first = self.tabs.get(index).and_then(|tab| {
-            (0..tab.document.line_count())
-                .map(|line| tab.document.line(line).trim())
-                .find(|line| !line.is_empty())
-                .map(|line| line.chars().take(48).collect::<String>())
+            let document = &tab.document;
+            crate::store::name_from((0..document.line_count()).map(|line| document.line(line)))
         });
         match first {
-            Some(line) if !line.is_empty() => line,
-            _ => {
+            Some(line) => line,
+            None => {
                 // The library as last read: naming never waits on storage.
                 let taken = self
                     .library
@@ -4083,13 +4642,17 @@ impl App {
         true
     }
 
-    fn remote_answers(&mut self) {
+    fn remote_answers(&mut self, now: Instant) {
         while let Some(answer) = self.remote.take() {
-            self.remote_answer(answer);
+            self.remote_answer_at(answer, now);
         }
     }
 
     fn remote_answer(&mut self, answer: crate::remote::Answer) {
+        self.remote_answer_at(answer, Instant::now());
+    }
+
+    fn remote_answer_at(&mut self, answer: crate::remote::Answer, now: Instant) {
         use crate::remote::{Answer, Read};
         let was_automatic = self.automatic_tabs;
         self.automatic_tabs = true;
@@ -4134,13 +4697,16 @@ impl App {
                                 path.display(),
                                 "An earlier save finished on its own. This tab keeps the newer destination.",
                             ),
-                            Err(error) => crate::messages::context(
-                                "An earlier save failed ({error}). This tab keeps the newer destination.",
-                                &[],
-                                "error",
-                                error,
-                                "An earlier save failed. This tab keeps the newer destination.",
-                            ),
+                            Err(error) => {
+                                self.withdraw_close();
+                                crate::messages::context(
+                                    "An earlier save failed ({error}). This tab keeps the newer destination.",
+                                    &[],
+                                    "error",
+                                    error,
+                                    "An earlier save failed. This tab keeps the newer destination.",
+                                )
+                            }
                         };
                         self.tabs[index].recovery_notice = Some(note);
                         if let Some(message) = earlier_save_summary(&self.tabs[index]) {
@@ -4151,6 +4717,7 @@ impl App {
                     }
                     match result {
                         Err(error) => {
+                            self.withdraw_close();
                             self.tabs[index].document.mark_unsaved();
                             self.tabs[index].save_failure = Some(error.clone());
                             let record = self.put_back_after_failed_save(index);
@@ -4202,6 +4769,11 @@ impl App {
                         }
                     }
                 }
+                Answer::Unchanged { path, id } => {
+                    if let Some(index) = self.tabs.iter().position(|tab| tab.record.id == id) {
+                        self.disk_answers_again(index, &path);
+                    }
+                }
                 Answer::Read {
                     path,
                     intent: Read::Open,
@@ -4228,13 +4800,35 @@ impl App {
                         Read::Open => unreachable!(),
                     };
                     let Some(index) = self.tabs.iter().position(|tab| tab.record.id == id && matches!(&tab.record.backing, Backing::File { path: open } if open == &path)) else { break 'reply; };
-                    let tab = &mut self.tabs[index];
+                    let tab = &self.tabs[index];
                     if fence.is_some_and(|(request, save_ticket)| {
                         request != tab.comparison_request || save_ticket != tab.save_ticket
                     }) {
                         break 'reply;
                     }
+                    if result.is_ok() {
+                        self.disk_answers_again(index, &path);
+                    }
+                    let tab = &mut self.tabs[index];
+                    // The window asked for a reload itself and shows how it went. A look of its
+                    // own is news only when something came of it.
+                    self.redraw |= fence.is_some();
                     match result {
+                        // Looked at again at the pace of any file that cannot be read, rather
+                        // than asking a server that does not answer every second.
+                        Err(error) if fence.is_none() => {
+                            if tab.content_state == ContentState::Loading {
+                                let notice = crate::messages::context("Loading this tab's text: {error}. Notepad will retry; you can also choose Retry.", &[], "error", error.clone(), "This tab's text could not be loaded. Notepad will retry; you can also choose Retry.");
+                                self.redraw |= tab.recovery_notice.as_ref() != Some(&notice);
+                                tab.recovery_notice = Some(notice);
+                            }
+                            self.disk_answer(
+                                index,
+                                &path,
+                                crate::disk::Outcome::failure(error, true),
+                                now,
+                            );
+                        }
                         Err(error) => {
                             if tab.content_state == ContentState::Loading {
                                 tab.recovery_notice = Some(crate::messages::context("Loading this tab's text: {error}. Notepad will retry; you can also choose Retry.", &[], "error", error.clone(), "This tab's text could not be loaded. Notepad will retry; you can also choose Retry."));
@@ -4265,28 +4859,14 @@ impl App {
                             }
                             if revision.is_some_and(|revision| revision == tab.document.revision())
                             {
-                                let ending = LineEnding::detect(&text);
-                                tab.document.replace_all(&text, ending);
-                                tab.document.set_encoding(text.encoding);
-                                tab.document.mark_saved();
-                                tab.record
-                                    .sync_document(&tab.document, Some(signature), false);
-                                tab.disk_change = None;
-                                tab.measure();
-                                let record = tab.record.clone();
-                                self.request_protection(
-                                    index,
-                                    true,
-                                    Some(record),
-                                    AfterProtect::Nothing,
-                                );
+                                self.finish_reload(index, text.document(), signature);
                             } else if revision.is_some() {
                                 self.report_trouble(crate::messages::notice("You edited this draft while the remote reload was waiting. Your edits were kept; choose Reload again if you still want the remote copy.", &[]));
                             } else if tab.document.encoding() == text.encoding
                                 && tab.document.file_text() == text
                             {
                                 tab.record.disk = Some(signature);
-                                tab.disk_change = None;
+                                self.redraw |= tab.disk_change.take().is_some();
                             } else if tab
                                 .record
                                 .disk
@@ -4294,10 +4874,10 @@ impl App {
                             {
                                 tab.record.disk = Some(signature);
                             } else {
-                                tab.disk_change = Some(DiskChange {
+                                let change = DiskChange {
                                     kind: DiskKind::Changed,
                                     message: if tab.document.is_modified() {
-                                        crate::messages::notice("The remote file changed. Reloading loses your newer edits.", &[])
+                                        crate::messages::notice("The remote file changed. Reloading replaces your newer edits; Undo brings them back.", &[])
                                     } else {
                                         crate::messages::notice(
                                             "The remote file changed. Reload to read it.",
@@ -4306,11 +4886,12 @@ impl App {
                                     },
                                     reloadable: true,
                                     signature: Some(signature),
-                                });
+                                };
+                                self.redraw |= tab.disk_change.as_ref() != Some(&change);
+                                tab.disk_change = Some(change);
                             }
                         }
                     }
-                    self.redraw = true;
                 }
             }
         }
@@ -4357,8 +4938,19 @@ impl App {
             .cloned()
             .collect();
         for id in ids {
+            let index = self.tab_index(&id);
+            // One question at a time: a tab that has to ask waits for the panel that is open.
+            if self.modal.is_some()
+                && index.is_some_and(|index| {
+                    let tab = &self.tabs[index];
+                    tab.close_needs_asking()
+                        || (tab.record.backing.survives_close() && !self.text_safe(index))
+                })
+            {
+                continue;
+            }
             self.closing_tabs.remove(&id);
-            if let Some(index) = self.tab_index(&id) {
+            if let Some(index) = index {
                 self.close_tab(index);
             }
         }
@@ -4386,6 +4978,7 @@ impl App {
         self.start_next_open();
     }
 
+    /// Forget what could not be opened earlier, unless files asked for with it are still opening.
     fn begin_open_requests(&mut self) {
         if self.local_open.is_none() && self.local_queue.is_empty() && self.remote_opens.is_empty()
         {
@@ -4473,6 +5066,8 @@ impl App {
                 shown: self.shown(None),
                 free: self.stated_free(),
                 path: path.into(),
+                seen: None,
+                wake: self.wake.clone(),
                 intent: crate::remote::Read::Open,
             }) {
                 self.remote_opens.insert(path.into(), focus);
@@ -4516,13 +5111,16 @@ impl App {
             }
             let shown = self.shown(None);
             let free = self.stated_free();
-            match seeddesk_app_storage::saved::ReadTask::start(move || {
-                let result = stated(free, || match selected {
-                    Some(file) => read_opened_text_file(&reading, file, shown),
-                    None => read_text_file(&reading, shown),
-                });
-                Ok(result.map(|(text, signature)| (text.document(), signature)))
-            }) {
+            match seeddesk_app_storage::saved::OperationTask::start(
+                move || {
+                    let result = stated(free, || match selected {
+                        Some(file) => read_opened_text_file(&reading, file, shown),
+                        None => read_text_file(&reading, shown),
+                    });
+                    Ok(result.map(|(text, signature)| (text.document(), signature)))
+                },
+                self.wake.ringer(),
+            ) {
                 Ok(task) => {
                     self.local_open = Some(LocalOpen { path, task, focus });
                     self.opening_status(crate::messages::notice("Opening the file…", &[]));
@@ -4577,6 +5175,7 @@ impl App {
     ) {
         match result {
             Ok((record, complaint)) => {
+                self.closed_tabs.forget_file(&path);
                 let mut tab = Tab::new(record, document);
                 tab.recorded = complaint.is_none();
                 if let Some(error) = &complaint {
@@ -4627,7 +5226,8 @@ impl App {
         if let Some(LocalOpen { path, task, focus }) = self.local_open.take() {
             self.finish_local_open(
                 path,
-                task.finish().unwrap_or_else(|error| Err(error.into())),
+                task.finish_for_test()
+                    .unwrap_or_else(|error| Err(error.into())),
                 focus,
             );
             self.start_next_open();
@@ -4695,9 +5295,7 @@ impl App {
         {
             return false;
         }
-        self.closing_window = false;
-        self.close_print = None;
-        self.close_protection = false;
+        self.withdraw_close();
         if safety.iter().all(|safety| *safety == Safety::Safe) {
             return true;
         }
@@ -4728,8 +5326,7 @@ impl App {
         if self.print.submission_ticket() != observed.latest {
             // A newer deliberate Print owns its result, even if it has already
             // settled by this poll. The older Close no longer has authority.
-            self.closing_window = false;
-            self.close_print = None;
+            self.withdraw_close();
             return false;
         }
         let Some(pending) = observed.pending else {
@@ -4747,15 +5344,26 @@ impl App {
             SubmissionOutcome::Failed { .. } | SubmissionOutcome::SupersededPdf { .. } => {
                 // Keep the exact final failure visible. A later explicit Close
                 // may proceed after the person has dealt with that result.
-                self.closing_window = false;
-                self.close_print = None;
+                self.withdraw_close();
                 false
             }
         }
     }
 
+    /// The window stays open after all: something came up that the person has to see or answer.
+    /// Closing it again is a new decision.
+    fn withdraw_close(&mut self) {
+        self.closing_window = false;
+        self.close_print = None;
+        self.close_protection = false;
+    }
+
+    /// Whether a window asked to close earlier closes now. It never closes over a question.
     pub fn close_ready(&mut self) -> bool {
-        self.closing_window && self.request_close()
+        self.closing_window
+            && self.modal.is_none()
+            && self.save_questions.is_empty()
+            && self.request_close()
     }
 
     /// Whether this temporary window lost its last tab and nothing is on its
@@ -5099,6 +5707,7 @@ impl App {
             AfterProtect::Nothing => {}
             AfterProtect::Save(mut job) => match failure {
                 Some((reason, false)) => {
+                    self.withdraw_close();
                     self.tabs[index].save_failure = Some(reason);
                     if self.tabs[index].save_ticket == job.ticket {
                         if let Some(record) = self.put_back_after_failed_save(index) {
@@ -5134,6 +5743,7 @@ impl App {
                 revision,
             } => {
                 if let Some((reason, _)) = &failure {
+                    self.withdraw_close();
                     self.tabs[index].save_failure = Some(reason.clone());
                     self.tabs[index].document.mark_unsaved();
                     return;
@@ -5313,18 +5923,20 @@ impl App {
             || self.saves.busy()
             || !self.comparison_reads.is_empty()
             || self.authoring.busy()
+            || self.search.busy()
             || self.spelling.busy()
             || self.local_note_deletion_pending()
             || !self.disk_probes.is_empty()
     }
 
-    /// The next save or retry deadline, or a completion check while finite
-    /// work runs. Followed local files wake the window themselves.
+    /// The next save or retry deadline, or a completion check while work runs that cannot wake
+    /// the window itself. Followed local files do, and so does every worker handed [`App::wake`]
+    /// and the store's own.
     pub fn maintenance_wait(&self, now: Instant) -> Option<Duration> {
-        let busy = self.recording_waits()
-            || self.local_open.is_some()
-            || self.split_recall.is_some()
-            || self.remote.busy()
+        let unheard = self
+            .tabs
+            .iter()
+            .any(|tab| tab.diff_pages.as_ref().is_some_and(snapshot::Pages::busy))
             || self.asked.is_some();
         let saves = self.tabs.iter().filter_map(|tab| {
             if tab.protecting.is_some() {
@@ -5340,24 +5952,41 @@ impl App {
                 (edit, retry) => edit.or(retry),
             }
         });
-        let retries = self.disk_failures.values().filter_map(|failure| {
-            (failure.temporary && !failure.dismissed).then_some(failure.next_retry)
+        // A file being looked at is waited for by the look's own ring: its deadline has passed,
+        // and asking for it again would only spin.
+        let looked_at = |path: &Path| {
+            self.disk_probes.values().any(|probe| probe.path == path)
+                || self.tabs.iter().any(|tab| {
+                    matches!(&tab.record.backing, Backing::File { path: open } if open == path)
+                        && self.remote.reading(&tab.record.id)
+                })
+        };
+        let waits = |failure: &DiskFailure| failure.temporary && !failure.dismissed;
+        let retries = self.disk_failures.iter().filter_map(|(path, failure)| {
+            (waits(failure) && !looked_at(path)).then_some(failure.next_retry)
         });
+        let links = self
+            .disk_watch
+            .iter()
+            .flat_map(|watch| &watch.followed)
+            .filter(|(path, _)| !looked_at(path))
+            .filter_map(|(_, followed)| Some(followed.link.as_ref()?.next_check));
         let unfollowed = self.tabs.iter().any(|tab| {
             let Backing::File { path } = &tab.record.backing else {
                 return false;
             };
-            self.disk_watch.as_ref().is_none_or(|watch| {
-                watch
-                    .followed
-                    .get(path)
-                    .is_none_or(|(watched, _)| !watch.watcher.follows(*watched))
-            })
+            !looked_at(path)
+                && !self.disk_failures.get(path).is_some_and(waits)
+                && self
+                    .disk_watch
+                    .as_ref()
+                    .is_none_or(|watch| !watch.follows(path))
         });
         saves
             .chain(retries)
+            .chain(links)
             .map(|deadline| deadline.saturating_duration_since(now))
-            .chain(busy.then_some(super::TICK))
+            .chain(unheard.then_some(super::TICK))
             .chain(self.recent.wait())
             .chain(unfollowed.then(|| {
                 self.last_poll.map_or(Duration::ZERO, |last| {
@@ -5367,7 +5996,30 @@ impl App {
             .min()
     }
 
+    /// What the window says, and which commands it offers, for work under way in the background.
+    /// Such work may end with nothing to show for itself, and that still shows here.
+    fn work_shown(&self) -> impl PartialEq {
+        (
+            self.recent_files_status(),
+            self.authoring_pending(),
+            self.comparison_pending(),
+            self.pending_read(),
+            self.local_note_deletion_words(),
+            self.local_note_deletion_confirmation_ticket(),
+            self.closed_tabs.is_empty(),
+            self.choosing(),
+            self.active_tab()
+                .is_some_and(|tab| self.saves.has_tab(&tab.record.id)),
+        )
+    }
+
     pub fn tick(&mut self, now: Instant) {
+        let work = self.work_shown();
+        self.tick_work(now);
+        self.redraw |= work != self.work_shown();
+    }
+
+    fn tick_work(&mut self, now: Instant) {
         self.poll_diff_pages();
         for tab in &mut self.tabs {
             if let Some(view) = tab.pictures.as_mut() {
@@ -5399,9 +6051,10 @@ impl App {
             );
             self.start_next_open();
         }
-        self.remote_answers();
+        self.remote_answers(now);
         self.poll_comparison_reads();
         self.poll_authoring();
+        self.poll_search();
         self.poll_spelling();
         self.sync_spelling_panel();
         self.poll_local_note_deletion();
@@ -5410,6 +6063,7 @@ impl App {
             self.remote_answer(answer);
         }
         self.finish_pending_tab_closes();
+        self.close_waiting_tabs();
         if self.modal.is_none() && !self.choosing() {
             if let Some((job, problem)) = self.save_questions.pop_front() {
                 self.ask_save_permission(job, problem);
@@ -5420,8 +6074,10 @@ impl App {
             match answer {
                 Err(answer) => self.settle_origin(purpose.names_a_file(), origin, answer),
                 Ok(selected) => {
-                    for (receipt, file) in selected.into_opened() {
-                        self.admit_opened(receipt.path(), true, Some(file));
+                    self.note_input();
+                    self.begin_open_requests();
+                    for (index, (receipt, file)) in selected.into_opened().into_iter().enumerate() {
+                        self.admit_opened(receipt.path(), index == 0, Some(file));
                     }
                     self.start_next_open();
                 }
@@ -5457,7 +6113,11 @@ impl App {
 
     /// Returns local tab paths to probe: watcher-reported changes, newly opened tabs, and (when
     /// due) unwatched paths; when disk_watch is None, every file falls back to timer polling.
-    fn files_to_look_at(&mut self, due: bool) -> Option<(HashSet<PathBuf>, HashSet<PathBuf>)> {
+    fn files_to_look_at(
+        &mut self,
+        due: bool,
+        now: Instant,
+    ) -> Option<(HashSet<PathBuf>, HashSet<PathBuf>)> {
         let watch = self.disk_watch.as_mut()?;
         let mut look = HashSet::new();
         let batch = watch.watcher.changes();
@@ -5465,15 +6125,11 @@ impl App {
             // Followed from now on, and looked at once: whatever happened to
             // it before it was followed is news nobody has heard yet. One the
             // watcher leaves alone is looked at on the timer instead.
-            let current = watch
-                .followed
-                .get(&armed.path)
-                .is_some_and(|(watched, generation)| {
-                    *watched == armed.watched && *generation == armed.generation
-                });
-            if current && armed.status != WatchStatus::Excluded {
-                look.insert(armed.path);
-            }
+            let current = watch.path_of(armed.watched).filter(|path| {
+                watch.followed[path].generation == armed.generation
+                    && armed.status != WatchStatus::Excluded
+            });
+            look.extend(current);
         }
         for change in batch.changes {
             if let Some(path) = watch.path_of(change.watched) {
@@ -5493,35 +6149,36 @@ impl App {
             })
             .collect();
         let DiskWatch {
-            watcher,
-            followed,
-            generation,
-        } = watch;
-        followed.retain(|path, (watched, _)| {
+            watcher, followed, ..
+        } = &mut *watch;
+        followed.retain(|path, followed| {
             let open = open.contains(path);
             if !open {
-                watcher.forget(*watched);
+                watcher.forget(followed.watched);
             }
             open
         });
         for path in open {
-            if let std::collections::hash_map::Entry::Vacant(entry) = followed.entry(path) {
-                *generation = generation.wrapping_add(1);
-                let watched = watcher.file(*generation, entry.key());
-                entry.insert((watched, *generation));
+            if !watch.followed.contains_key(&path) {
+                watch.follow(path, None);
             }
         }
         // Whatever is not followed, while it is being armed or because it
-        // cannot be, is still looked at on the timer.
-        let polling = if due {
-            followed
-                .iter()
-                .filter(|(_, (watched, _))| !watcher.follows(*watched))
-                .map(|(path, _)| path.clone())
-                .collect()
-        } else {
-            HashSet::new()
-        };
+        // cannot be, is still looked at on the timer, and a link now and then.
+        let DiskWatch {
+            watcher, followed, ..
+        } = &*watch;
+        let polling = followed
+            .iter()
+            .filter(|(_, followed)| {
+                (due && !watcher.follows(followed.watched))
+                    || followed
+                        .link
+                        .as_ref()
+                        .is_some_and(|link| now >= link.next_check)
+            })
+            .map(|(path, _)| path.clone())
+            .collect();
         Some((look, polling))
     }
 
@@ -5537,7 +6194,7 @@ impl App {
 
     fn poll_disk_at(&mut self, due: bool, now: Instant) {
         self.finish_disk_probes(now);
-        let look = self.files_to_look_at(due);
+        let look = self.files_to_look_at(due, now);
         let open: HashSet<_> = self
             .tabs
             .iter()
@@ -5547,6 +6204,7 @@ impl App {
             })
             .collect();
         self.disk_failures.retain(|path, _| open.contains(path));
+        self.remote_reads.retain(|path, _| open.contains(path));
         self.disk_probes.retain(|id, probe| {
             open.contains(&probe.path) && self.tabs.iter().any(|tab| &tab.record.id == id)
         });
@@ -5561,6 +6219,10 @@ impl App {
             let Backing::File { path } = tab.record.backing.clone() else {
                 continue;
             };
+            // The server has yet to answer for this one, and may never.
+            if self.remote.reading(&tab.record.id) {
+                continue;
+            }
             // Whether the file is on a server is found out by the probe's
             // worker: finding out can wait on the server itself.
             let event = look
@@ -5604,6 +6266,9 @@ impl App {
             probe.again = true;
             return;
         }
+        if force {
+            self.remote_reads.remove(&path);
+        }
         let known = tab
             .comparison
             .as_ref()
@@ -5617,7 +6282,7 @@ impl App {
             .and_then(|failure| failure.observed);
         #[cfg(test)]
         if self.manual_probes {
-            let task = seeddesk_app_storage::saved::ReadTask::ready(Ok(stated(
+            let task = seeddesk_app_storage::saved::OperationTask::ready(Ok(stated(
                 self.stated_free(),
                 || probe_file(&path, known, force, refused),
             )));
@@ -5636,11 +6301,12 @@ impl App {
         }
         let reading = path.clone();
         let free = self.stated_free();
-        let task = match seeddesk_app_storage::saved::ReadTask::start(move || {
-            Ok(stated(free, || probe_file(&reading, known, force, refused)))
-        }) {
+        let task = match seeddesk_app_storage::saved::OperationTask::start(
+            move || Ok(stated(free, || probe_file(&reading, known, force, refused))),
+            self.wake.ringer(),
+        ) {
             Ok(task) => task,
-            Err(reason) => seeddesk_app_storage::saved::ReadTask::ready(Ok(Probe::Local(
+            Err(reason) => seeddesk_app_storage::saved::OperationTask::ready(Ok(Probe::Local(
                 crate::disk::Outcome::Unreadable {
                     reason: reason.into(),
                     temporary: true,
@@ -5693,15 +6359,18 @@ impl App {
             }
             let result = match result {
                 Ok(Probe::Remote) => {
-                    self.remote.submit(crate::remote::Job::Read {
-                        shown: self.shown(None),
-                        free: self.stated_free(),
-                        path,
-                        intent: crate::remote::Read::Poll { id: probe.id },
-                    });
+                    self.leads_to(&path, None, now);
+                    self.poll_remote(index, path, now);
                     continue;
                 }
-                Ok(Probe::Local(outcome)) => outcome,
+                Ok(Probe::Local(outcome)) => {
+                    self.leads_to(&path, None, now);
+                    outcome
+                }
+                Ok(Probe::Linked { target, outcome }) => {
+                    self.leads_to(&path, Some(target), now);
+                    outcome
+                }
                 Err(reason) => crate::disk::Outcome::Unreadable {
                     reason: reason.into(),
                     temporary: true,
@@ -5716,6 +6385,63 @@ impl App {
             if probe.again {
                 self.start_disk_probe(index, true);
             }
+        }
+    }
+
+    fn leads_to(&mut self, path: &Path, target: Option<PathBuf>, now: Instant) {
+        if let Some(watch) = &mut self.disk_watch {
+            watch.leads_to(path, target, now);
+        }
+    }
+
+    /// Ask the server for a tab's file. While its size and times are the ones last seen, and it
+    /// was read whole a short while ago, that is all that is asked.
+    fn poll_remote(&mut self, index: usize, path: PathBuf, now: Instant) {
+        let tab = &self.tabs[index];
+        let known = tab
+            .comparison
+            .as_ref()
+            .map_or(tab.record.disk, |comparison| Some(comparison.right_disk));
+        // A change already told of is not news, though the tab still stands on the older text.
+        let seen = tab
+            .disk_change
+            .as_ref()
+            .and_then(|change| change.signature)
+            .or(known)
+            .filter(|_| tab.content_state == ContentState::Ready)
+            .filter(|_| {
+                self.remote_reads
+                    .get(&path)
+                    .is_some_and(|read| now.saturating_duration_since(*read) < REMOTE_FULL_READ)
+            });
+        let asked = self.remote.submit(crate::remote::Job::Read {
+            shown: self.shown(None),
+            free: self.stated_free(),
+            path: path.clone(),
+            seen,
+            wake: self.wake.clone(),
+            intent: crate::remote::Read::Poll {
+                id: tab.record.id.clone(),
+            },
+        });
+        if asked && seen.is_none() {
+            self.remote_reads.insert(path, now);
+        }
+    }
+
+    /// The file could be looked at again after it could not: take the notice of that away.
+    fn disk_answers_again(&mut self, index: usize, path: &Path) {
+        if self.disk_failures.remove(path).is_none() {
+            return;
+        }
+        let tab = &mut self.tabs[index];
+        if tab
+            .disk_change
+            .as_ref()
+            .is_some_and(|change| matches!(change.kind, DiskKind::Unreadable { .. }))
+        {
+            tab.disk_change = None;
+            self.redraw = true;
         }
     }
 
@@ -5787,27 +6513,20 @@ impl App {
                 } else {
                     crate::messages::with_detail(crate::messages::context("The file changed on disk into something Notepad cannot read: {reason}.", &[], "reason", reason.clone(), "The file changed on disk into something Notepad cannot read."), file_label(path))
                 };
-                self.tabs[index].disk_change = Some(DiskChange {
+                let change = DiskChange {
                     kind: DiskKind::Unreadable { since, temporary },
                     message,
                     reloadable: false,
                     signature: None,
-                });
-                self.redraw = true;
+                };
+                self.redraw |= self.tabs[index].disk_change.as_ref() != Some(&change);
+                self.tabs[index].disk_change = Some(change);
                 return;
             }
             Outcome::Read { text, signature } => (text, signature),
         };
-        self.disk_failures.remove(path);
-        let tab = &mut self.tabs[index];
-        if tab
-            .disk_change
-            .as_ref()
-            .is_some_and(|change| matches!(change.kind, DiskKind::Unreadable { .. }))
-        {
-            tab.disk_change = None;
-            self.redraw = true;
-        }
+        self.disk_answers_again(index, path);
+        let tab = &self.tabs[index];
         let comparing = tab.comparison.is_some();
         let known = tab
             .comparison
@@ -5859,8 +6578,8 @@ impl App {
             .is_some_and(|tab| tab.document.is_modified());
         let (key, heading) = if modified {
             (
-                "{file} changed on disk — reloading loses what you typed",
-                "The file changed on disk. Reloading loses what you typed.",
+                "{file} changed on disk — reloading replaces what you typed; Undo brings it back",
+                "The file changed on disk. Reloading replaces what you typed; Undo brings it back.",
             )
         } else {
             ("{file} changed on disk", "The file changed on disk.")
@@ -5906,6 +6625,9 @@ impl App {
         {
             return;
         }
+        if let Some(tab) = self.active_tab_mut() {
+            tab.reload_consent = None;
+        }
         // The file is read, or found to be the remote reader's, on a worker.
         // Its text replaces the tab only if the tab still holds what it held
         // when Reload was chosen.
@@ -5918,6 +6640,15 @@ impl App {
         else {
             return;
         };
+        let viewer = self.viewer();
+        let undoable = !viewer && self.admits_undoable_reload(index, &document);
+        let tab = &mut self.tabs[index];
+        let consented = tab.reload_consent.take() == Some(tab.shown_versions());
+        // Nothing can be edited in a viewer, so there is nothing to lose.
+        if !undoable && !viewer && !consented && tab.reload_replaces(&document).next().is_some() {
+            self.ask_reload(index, &path);
+            return;
+        }
         let tab = &self.tabs[index];
         if tab.comparison.is_some() || tab.recovery_authoritative {
             let mut record = tab.record.clone();
@@ -5933,11 +6664,72 @@ impl App {
                 ViewChange::Reload {
                     document,
                     signature,
+                    undoable,
                 },
             );
             return;
         }
-        self.reload_stored(index, path, document, signature);
+        self.reload_stored(index, path, document, signature, undoable);
+    }
+
+    /// Whether free memory holds what Undo keeps of a Reload as `read`.
+    fn admits_undoable_reload(&self, index: usize, read: &Document) -> bool {
+        let tab = &self.tabs[index];
+        let needed = tab
+            .reload_replaces(read)
+            .chain([&tab.document])
+            .fold(0_u64, |needed, replaced| {
+                needed.saturating_add(replaced.reload_bytes(read))
+            });
+        stated(self.stated_free(), || {
+            seeddesk_app_storage::memory::require_stated(needed);
+            seeddesk_app_storage::memory::admit(None, needed)
+        })
+        .is_ok()
+    }
+
+    /// Ask before a Reload that Undo could not take back.
+    fn ask_reload(&mut self, index: usize, path: &Path) {
+        use seeddesk_app_documents::document::question::Choice;
+        use seeddesk_app_widgets::controls::Look;
+        let file = file_label(path);
+        if self.modal.is_some() || self.choosing() {
+            self.report_trouble(crate::messages::notice_arg(
+                "{file} was not reloaded, so your edits are kept. Choose Reload again if you still want the file on disk.",
+                "file",
+                &file,
+                "The file was not reloaded, so your edits are kept. Choose Reload again if you still want the file on disk.",
+            ));
+            return;
+        }
+        let tab = &self.tabs[index];
+        let comparing = tab.comparison.is_some();
+        let action = PendingAction::Reload {
+            id: tab.record.id.clone(),
+            file,
+            versions: tab.shown_versions(),
+        };
+        let Some((title, message, proceed)) = action_words(&action) else {
+            return;
+        };
+        let mut choices = vec![Choice::new(
+            ActionAnswer::Cancel,
+            crate::messages::text("Cancel"),
+            Look::Plain,
+        )];
+        if !comparing {
+            choices.push(Choice::new(
+                ActionAnswer::Compare,
+                compare_label(&action),
+                Look::Plain,
+            ));
+        }
+        choices.push(Choice::new(ActionAnswer::Proceed, proceed, Look::Danger));
+        self.modal = Some(Modal::Action {
+            question: Box::new(Question::new(title, message, choices, 0).initially_focused(0)),
+            action,
+        });
+        self.redraw = true;
     }
 
     fn reload_stored(
@@ -5946,20 +6738,48 @@ impl App {
         path: PathBuf,
         read: Document,
         signature: DiskSignature,
+        undoable: bool,
     ) {
         let id = self.tabs[index].record.id.clone();
+        let mut kept_edits = false;
+        let mut record = None;
         if let Some(tab) = self.tabs.get_mut(index) {
             // The tab keeps its own document, and with it what reads it to
             // a screen reader; it adopts the text, lines and digest read and
             // built on a worker without building them again.
-            tab.comparison = None;
-            tab.document.replace_prepared(read);
+            let comparison = tab.comparison.take();
+            if undoable {
+                // The left side of a comparison is the tab's own text, with
+                // its history; what was edited beside it is a step after it.
+                if let Some(left) = comparison
+                    .map(|comparison| comparison.left)
+                    .filter(Document::is_modified)
+                {
+                    let right = std::mem::replace(&mut tab.document, left);
+                    // Revisions count per document, so what was measured or
+                    // stored of the other one says nothing about this one.
+                    tab.longest_version = None;
+                    tab.stored_revision = None;
+                    tab.rows.forget();
+                    if right.is_modified() {
+                        kept_edits = tab.document.reload_prepared(right);
+                    }
+                }
+                let edited = tab.document.is_modified();
+                kept_edits |= tab.document.reload_prepared(read) && edited;
+            } else if tab.document.same_file(&read) {
+                tab.document.reload_prepared(read);
+            } else {
+                tab.document.replace_prepared(read);
+            }
             tab.record
                 .sync_document(&tab.document, Some(signature), false);
             tab.disk_change = None;
             tab.measure();
+            record = Some(tab.record.clone());
         }
-        self.protect(index, true);
+        self.request_protection(index, true, record, AfterProtect::Nothing);
+        self.poll_store();
         if self
             .tab_index(&id)
             .is_none_or(|index| self.tab_safety(index) == Safety::Failed)
@@ -5967,11 +6787,19 @@ impl App {
             return;
         }
         self.after_edit();
+        let (key, heading) = if kept_edits {
+            (
+                "Reloaded {file}. Undo restores your previous edits.",
+                "The file was reloaded. Undo restores your previous edits.",
+            )
+        } else {
+            ("Reloaded {file}", "The file was reloaded.")
+        };
         self.report(crate::messages::notice_arg(
-            "Reloaded {file}",
+            key,
             "file",
             file_label(&path),
-            "The file was reloaded.",
+            heading,
         ));
     }
 
@@ -5983,15 +6811,18 @@ impl App {
         let Some(tab) = self.tabs.get_mut(index) else {
             return;
         };
-        if tab.disk_change.take().is_some() {
-            tab.document.mark_unsaved();
-            tab.record.modified = true;
-        }
-        let record = self.tabs.get(index).map(|tab| tab.record.clone());
-        if let Some(record) = record {
-            self.store_change(StoreCommand::Update(record));
-        }
         self.redraw = true;
+        let changed = tab.disk_change.take().is_some();
+        if tab.content_state != ContentState::Ready {
+            return;
+        }
+        if changed {
+            tab.document.mark_unsaved();
+        }
+        // The stored record calls the tab edited only once the store has the text it is about.
+        let record = self.current_record(index);
+        self.request_protection(index, false, Some(record), AfterProtect::Nothing);
+        self.poll_store();
     }
 
     fn request_comparison(&mut self, action: ComparisonAction) {
@@ -6051,15 +6882,15 @@ impl App {
         #[cfg(not(test))]
         let task = {
             let path = request.path.clone();
-            seeddesk_app_storage::saved::ReadTask::start(move || {
-                Ok(stated(free, || lane_read(&path, reload, shown)))
-            })
+            seeddesk_app_storage::saved::OperationTask::start(
+                move || Ok(stated(free, || lane_read(&path, reload, shown))),
+                self.wake.ringer(),
+            )
         };
         #[cfg(test)]
-        let task: Result<_, String> = Ok(seeddesk_app_storage::saved::ReadTask::ready(Ok(stated(
-            free,
-            || lane_read(&request.path, reload, shown),
-        ))));
+        let task: Result<_, String> = Ok(seeddesk_app_storage::saved::OperationTask::ready(Ok(
+            stated(free, || lane_read(&request.path, reload, shown)),
+        )));
         match task {
             Ok(task) => {
                 self.comparison_reads.insert(
@@ -6119,6 +6950,8 @@ impl App {
                     shown: self.shown(None),
                     free: self.stated_free(),
                     path: request.path,
+                    seen: None,
+                    wake: self.wake.clone(),
                     intent: crate::remote::Read::Reload {
                         id: request.id,
                         revision,
@@ -6192,6 +7025,7 @@ impl App {
     pub fn select_reference(&mut self, range: Range<usize>) -> bool {
         self.cancel_composition();
         self.find.give_keys(false);
+        self.forget_caret_geometry();
         let Some(view) = self
             .active_tab_mut()
             .and_then(|tab| tab.comparison.as_mut())
@@ -6207,6 +7041,7 @@ impl App {
         }
         view.left.select_range(range);
         view.reference_focus = true;
+        self.relook();
         self.redraw = true;
         true
     }
@@ -6217,22 +7052,26 @@ impl App {
         {
             view.left.move_caret(motion, extend);
             view.reference_focus = true;
+            self.relook();
             self.redraw = true;
         }
         self.ensure_reference_visible();
     }
     pub fn focus_draft(&mut self) {
+        if self.reference_has_focus() {
+            self.forget_caret_geometry();
+        }
         if let Some(view) = self
             .active_tab_mut()
             .and_then(|tab| tab.comparison.as_mut())
         {
             view.reference_focus = false;
         }
+        // A search is of the side that has the keyboard.
+        self.relook();
     }
     pub fn reference_has_focus(&self) -> bool {
-        self.active_tab()
-            .and_then(|tab| tab.comparison.as_ref())
-            .is_some_and(|view| view.reference_focus)
+        self.active_tab().is_some_and(Tab::reference_focus)
     }
     #[cfg(test)]
     pub fn reference_selected_text(&self) -> Option<&str> {
@@ -6314,19 +7153,117 @@ impl App {
     }
 
     fn show_first_difference(&mut self) {
-        self.scroll_column.reset();
         self.fit_rows(self.viewport_columns);
+        if !self.show_difference(0) {
+            self.scroll_column.reset();
+            self.scroll_to_row(0);
+        }
+    }
+
+    /// Show one of the comparison's changes just below the top of the window, with the caret of the
+    /// side that has the keyboard on its first line there or the line nearest to it.
+    fn show_difference(&mut self, index: usize) -> bool {
         let Some(tab) = self.tabs.get_mut(self.active) else {
+            return false;
+        };
+        let Some(comparison) = tab.comparison.as_mut() else {
+            return false;
+        };
+        let Some(row) = comparison.changes.get(index).map(|change| change.start) else {
+            return false;
+        };
+        let reference = comparison.reference_focus;
+        let line = crate::diff::nearest_line(&comparison.rows, row, |row| {
+            if reference {
+                row.left
+            } else {
+                row.right
+            }
+        });
+        let document = if reference {
+            &mut comparison.left
+        } else {
+            &mut tab.document
+        };
+        if let Some(line) = line {
+            document.place_caret(document.line_start(line), false);
+        }
+        let caret = document.caret();
+        self.forget_caret_geometry();
+        self.scroll_column.reset();
+        self.scroll_to_row(row);
+        let scroll = self.scroll_row.offset();
+        if let Some(comparison) = self
+            .active_tab_mut()
+            .and_then(|tab| tab.comparison.as_mut())
+        {
+            comparison.stepped = Some(SteppedChange {
+                index,
+                caret,
+                reference,
+                scroll,
+            });
+        }
+        true
+    }
+
+    /// The change a step last showed, while the caret has not moved since.
+    fn stepped_change(&self) -> Option<SteppedChange> {
+        let tab = self.active_tab()?;
+        let comparison = tab.comparison.as_ref()?;
+        let document = if comparison.reference_focus {
+            &comparison.left
+        } else {
+            &tab.document
+        };
+        comparison.stepped.filter(|stepped| {
+            stepped.reference == comparison.reference_focus
+                && document.cursors() == [Cursor::at(stepped.caret)]
+        })
+    }
+
+    /// Whether the window still stands as a step to a change left it. Its caret may be on a line
+    /// far from the top of a tall change, and revealing it would scroll the change away.
+    pub(crate) fn shows_stepped_change(&self) -> bool {
+        self.stepped_change()
+            .is_some_and(|stepped| stepped.scroll == self.scroll_row.offset())
+    }
+
+    /// Show the comparison's change after the one the caret is in, or the one before it, coming
+    /// round at either end.
+    fn step_difference(&mut self, later: bool) {
+        self.cancel_composition();
+        self.fit_rows(self.viewport_columns);
+        let stepped = self.stepped_change();
+        let Some(tab) = self.active_tab() else {
             return;
         };
-        let rows = tab.comparison.as_ref().map_or(&[][..], Comparison::rows);
-        let first = rows.iter().position(|row| row.changed);
-        let line = first.and_then(|first| rows[first..].iter().find_map(|row| row.right));
-        if let Some(line) = line {
-            let start = tab.document.line_start(line);
-            tab.document.place_caret(start, false);
-        }
-        self.scroll_to_row(first.unwrap_or(0));
+        let Some(comparison) = tab.comparison.as_ref() else {
+            return;
+        };
+        let changes = &comparison.changes;
+        let row = match stepped {
+            Some(stepped) => changes[stepped.index].start,
+            None if comparison.reference_focus => {
+                self.reference_caret_row().map_or(0, |(row, _)| row)
+            }
+            None => tab.row_of(tab.document.caret()),
+        };
+        let total = changes.len();
+        let Some(index) = crate::diff::step(changes, row, later) else {
+            return;
+        };
+        self.show_difference(index);
+        self.report(crate::messages::notice(
+            "Change {current} of {total}",
+            &[
+                (
+                    "current",
+                    &seeddesk_app_services::regional::integer(index + 1),
+                ),
+                ("total", &seeddesk_app_services::regional::integer(total)),
+            ],
+        ));
     }
 
     /// Store the snapshot a change of view leads to. The change is made once
@@ -6390,11 +7327,12 @@ impl App {
             ViewChange::Reload {
                 document,
                 signature,
+                undoable,
             } => {
                 if let Some(Backing::File { path }) =
                     self.tabs.get(index).map(|tab| tab.record.backing.clone())
                 {
-                    self.reload_stored(index, path, document, signature);
+                    self.reload_stored(index, path, document, signature, undoable);
                 }
             }
         }
@@ -6637,17 +7575,39 @@ impl App {
         self.poll_store();
     }
 
-    /// Ask for one deliberate current text scope. The GUI must pass an explicit
-    /// range: a document action uses 0..len, a selection action uses its selection.
-    pub fn request_authoring(&mut self, action: crate::tools::Action) {
+    /// Whether no text command can start now, saying why when so.
+    fn authoring_refused(&mut self) -> bool {
         if self.active_tab().is_some_and(|tab| {
             self.authoring
                 .pending_edits(&tab.record.id, tab.authoring_request)
         }) {
             self.report(crate::messages::notice("A text command is still running. Wait for its result or cancel it before starting another command.", &[]));
+            return true;
+        }
+        self.editing_blocked()
+    }
+
+    /// Carry out a text command before returning, for one small enough to answer a keystroke.
+    /// It takes the place of a word count still under way, as another request would.
+    fn author_now(&mut self, action: &crate::tools::Action) {
+        if self.authoring_refused() {
             return;
         }
-        if self.editing_blocked() {
+        self.cancel_authoring();
+        let Some(tab) = self.tabs.get(self.active) else {
+            return;
+        };
+        let before = tab.document.version();
+        match action.run(tab.document.text()) {
+            Ok(outcome) => self.finish_authoring(self.active, before, outcome),
+            Err(error) => self.report_trouble(error),
+        }
+    }
+
+    /// Ask for one deliberate current text scope. The GUI must pass an explicit
+    /// range: a document action uses 0..len, a selection action uses its selection.
+    pub fn request_authoring(&mut self, action: crate::tools::Action) {
+        if self.authoring_refused() {
             return;
         }
         let Some(tab) = self.tabs.get_mut(self.active) else {
@@ -6706,35 +7666,43 @@ impl App {
                     continue;
                 }
             };
-            let (scope, affected, words) = match outcome {
-                crate::tools::Outcome::Edits(plan) => {
-                    let scope = plan.scope.clone();
-                    let Ok(affected) = self.tabs[index]
-                        .document
-                        .apply_authoring(answer.origin.version, plan)
-                    else {
-                        continue;
-                    };
-                    if affected != 0 {
-                        self.tabs[index].touched(Instant::now());
-                        if index == self.active {
-                            self.after_edit();
-                        }
-                    }
-                    (scope, affected, None)
-                }
-                crate::tools::Outcome::Words { scope, words } => (scope, 0, Some(words)),
-            };
-            self.authoring_report = Some(crate::tools::Report {
-                id: answer.origin.id,
-                before: answer.origin.version,
-                after: self.tabs[index].document.version(),
-                scope,
-                affected,
-                words,
-            });
-            self.redraw = true;
+            self.finish_authoring(index, answer.origin.version, outcome);
         }
+    }
+
+    /// Apply a text command's outcome to the document version it was worked out from.
+    fn finish_authoring(
+        &mut self,
+        index: usize,
+        before: crate::document::Version,
+        outcome: crate::tools::Outcome,
+    ) {
+        let (scope, affected, words) = match outcome {
+            crate::tools::Outcome::Edits(plan) => {
+                let scope = plan.scope.clone();
+                let Ok(affected) = self.tabs[index].document.apply_authoring(before, plan) else {
+                    return;
+                };
+                if affected != 0 {
+                    self.tabs[index].touched(Instant::now());
+                    if index == self.active {
+                        self.after_edit();
+                    }
+                }
+                (scope, affected, None)
+            }
+            crate::tools::Outcome::Words { scope, words } => (scope, 0, Some(words)),
+        };
+        let tab = &self.tabs[index];
+        self.authoring_report = Some(crate::tools::Report {
+            id: tab.record.id.clone(),
+            before,
+            after: tab.document.version(),
+            scope,
+            affected,
+            words,
+        });
+        self.redraw = true;
     }
     /// Forget only app-owned path suggestions. The existing Recent service
     /// reports write failure through tick/take_notice and retains retry state.
@@ -6748,126 +7716,6 @@ impl App {
 
     pub fn typing_in_find(&self) -> bool {
         self.find.has_keys()
-    }
-
-    /// Where a search starts counting from: the caret, or — while something
-    /// is selected — its beginning, so the match already being shown is the
-    /// one **Next** leaves rather than the one it lands on.
-    fn find_origin(&self) -> usize {
-        let margin = view::PAGE_MARGIN * self.scale.max(1);
-        self.active_tab().map_or(0, |tab| {
-            // On a rendered page it is the match last shown there, or else
-            // the first words on the window.
-            if tab.rendering() {
-                return tab.page_selected().map_or_else(
-                    || {
-                        tab.page().map_or(0, |page| {
-                            page.text_at_y(tab.markdown_scroll.pixels() - margin)
-                        })
-                    },
-                    |selected| selected.start,
-                );
-            }
-            tab.document
-                .selection()
-                .map_or_else(|| tab.document.caret(), |range| range.start)
-        })
-    }
-
-    pub fn open_find(&mut self) {
-        // A rendered page shows no selection, so only the characters can
-        // offer one to look for.
-        let seed = self
-            .active_tab()
-            .filter(|tab| !tab.rendering())
-            .and_then(|tab| tab.document.selected_text())
-            .and_then(find_bar::seed)
-            .map(str::to_owned);
-        if !self.find.is_open() {
-            self.find_opening = self.find_opening.wrapping_add(1);
-        }
-        self.find.open(seed.as_deref());
-        self.refresh_find();
-    }
-
-    pub fn close_find(&mut self) {
-        if self.find.is_open() {
-            self.find.close();
-            self.redraw = true;
-        }
-    }
-
-    pub fn toggle_find(&mut self, toggle: Toggle) {
-        self.find.answer(Asked::Toggle(toggle));
-        self.refresh_find();
-    }
-
-    /// Show the next match, or the one before it. With no search open this
-    /// starts one, because that is what the key was asking for.
-    pub fn find_step(&mut self, toward: Toward) {
-        if !self.find.is_open() {
-            self.open_find();
-            return;
-        }
-        self.relook();
-        let origin = self.find_origin();
-        self.find.step_from(origin, toward);
-        self.show_current_match();
-    }
-
-    pub fn find_asked(&mut self, asked: Asked) {
-        match asked {
-            Asked::Open => self.open_find(),
-            Asked::Step(toward) => self.find_step(toward),
-            Asked::Toggle(toggle) => self.toggle_find(toggle),
-            Asked::Close => self.close_find(),
-            Asked::Leave => {
-                // Tab hands the typing back to the text rather than landing
-                // in either of them, which is the only way out that is not
-                // Escape.
-                self.find.give_keys(false);
-                self.redraw = true;
-            }
-        }
-    }
-
-    fn refresh_find(&mut self) {
-        if self.relook() {
-            self.show_current_match();
-        }
-        self.redraw = true;
-    }
-
-    /// Re-runs Find when tab, text, or query changed; never moves the caret while typing (only
-    /// stepping to a match jumps).
-    fn relook(&mut self) -> bool {
-        if !self.find.is_open() {
-            return false;
-        }
-        let origin = self.find_origin();
-        let find = &mut self.find;
-        let Some(tab) = self.tabs.get(self.active) else {
-            find.forget();
-            return false;
-        };
-        // A rendered page is searched for the words it reads as, once it has
-        // been measured.
-        let rendering = tab.rendering();
-        let text = if rendering {
-            let Some(page) = tab.page() else {
-                return false;
-            };
-            page.text.as_str()
-        } else {
-            tab.document.text()
-        };
-        let subject = (tab.record.id.as_str(), tab.document.revision(), rendering);
-        if !find.look(subject, text) {
-            return false;
-        }
-        self.find_on_page = rendering;
-        find.settle_from(origin);
-        true
     }
 
     fn show_current_match(&mut self) {
@@ -6890,16 +7738,66 @@ impl App {
             return;
         }
         if let Some(tab) = self.tabs.get_mut(self.active) {
-            tab.document.select_range(range);
+            match tab.comparison.as_mut().filter(|view| view.reference_focus) {
+                Some(comparison) => comparison.left.select_range(range),
+                None => tab.document.select_range(range),
+            }
         }
+        self.show_selection();
+    }
+
+    /// Scroll as little as it takes to show what is selected.
+    fn show_selection(&mut self) {
         self.fit_rows(self.viewport_columns);
+        // The caret stands after the match, and only showing it would leave a match before the
+        // window's left edge unseen.
+        if !self.wrapping() {
+            if let Some(tab) = self.active_tab() {
+                let document = tab.searched();
+                let start = document.selection_anchor();
+                let line = document.position_of(start).line;
+                let column = crate::document::display_column(
+                    document.line(line),
+                    start - document.line_start(line),
+                );
+                self.scroll_column.reveal(column, 1, self.caret_columns());
+            }
+        }
         self.ensure_caret_visible();
         self.redraw = true;
+    }
+
+    fn step_history(&mut self, step: impl FnOnce(&mut Document) -> bool) {
+        let index = self.active;
+        let mut rewritten = None;
+        if let Some(tab) = self.tabs.get_mut(index) {
+            if step(&mut tab.document) {
+                tab.touched(Instant::now());
+                // Stepping over a reload can change how the file is written,
+                // which the record has to say for the text to come back so.
+                let mut record = tab.record.clone();
+                record.sync_document(&tab.document, record.disk, tab.document.is_modified());
+                if tab.comparison.is_none()
+                    && (record.line_ending, record.encoding)
+                        != (tab.record.line_ending, tab.record.encoding)
+                {
+                    tab.record.line_ending = record.line_ending;
+                    tab.record.encoding = record.encoding;
+                    rewritten = Some(record);
+                }
+            }
+        }
+        if rewritten.is_some() {
+            self.request_protection(index, true, rewritten, AfterProtect::Nothing);
+            self.poll_store();
+        }
+        self.after_edit();
     }
 
     fn after_edit(&mut self) {
         if let Some(tab) = self.tabs.get_mut(self.active) {
             tab.measure();
+            self.page_edited = tab.rendering();
         }
         // Text that moved took the matches with it, so they are found again
         // before anything is drawn over them.
@@ -6950,6 +7848,16 @@ impl App {
         )
     }
 
+    /// [`App::columns_extent`] of the side of a comparison that has the keyboard.
+    pub(super) fn caret_columns(&self) -> Extent {
+        let columns = self.columns_extent();
+        if self.reference_has_focus() {
+            Extent::new(columns.content, self.reference_columns)
+        } else {
+            columns
+        }
+    }
+
     fn rows_bar(&self) -> Extent {
         text_bar(
             self.composition_row_count(self.active_tab().map_or(0, Tab::row_count)),
@@ -6996,10 +7904,16 @@ impl App {
         }
     }
 
-    fn key_with(&mut self, key: &KeyPress, keysym: Option<u32>) {
-        self.cancel_composition();
+    /// Forget which side of a byte each caret was drawn on and the column it was keeping. Both
+    /// belong to the side that has the keyboard: the draft, or a comparison's reference.
+    fn forget_caret_geometry(&mut self) {
         self.editor_affinities.clear();
         self.editor_goals.clear();
+    }
+
+    fn key_with(&mut self, key: &KeyPress, keysym: Option<u32>) {
+        self.cancel_composition();
+        self.forget_caret_geometry();
         if let Some(keysym) = keysym {
             self.note_key_input(keysym);
         } else {
@@ -7033,6 +7947,7 @@ impl App {
         if key.named == Some(Key::Escape) {
             self.tab_reorder.cancel();
         }
+        self.settle_replace();
         // Escape puts the search away, whichever of the two the typing was
         // going into; Enter, F3 and the arrows step while it has the keys.
         let keysym = keysym.or_else(|| find_keysym(key));
@@ -7041,7 +7956,7 @@ impl App {
             crate::messages::text("Find"),
         );
         if let Some(entry) = keysym.and_then(|symbol| find.matching(key, symbol)) {
-            if entry.enabled {
+            if entry.enabled || self.find_defers(entry.action) {
                 self.find_asked(entry.action);
             }
             return;
@@ -7060,9 +7975,19 @@ impl App {
         if self.typing_in_find() && self.find_key(key) {
             return;
         }
-        if let Some(entry) = self.command_table().matching_press(key) {
-            if entry.enabled {
-                self.run_command(entry.action);
+        if self.typing_in_find() && key.named == Some(Key::Enter) {
+            // Whatever is held with it, it breaks no line of the text behind the search box.
+            return;
+        }
+        // The function keys have no name of their own in a [`KeyPress`] either.
+        if let Some(entry) = self.command_table().matching(key, keysym.unwrap_or(0)) {
+            let command = entry.action;
+            if self.typing_in_find() && command.edits_lines() {
+                // The lines behind the search box are not what is being typed in.
+            } else if entry.enabled {
+                self.run_command(command);
+            } else if command.edits_lines() {
+                self.explain_line_command(command);
             }
             return;
         }
@@ -7174,7 +8099,23 @@ impl App {
         }
     }
 
+    /// Whether the text cannot be typed into, and say why.
     fn editing_blocked(&mut self) -> bool {
+        if self.changes_blocked() {
+            return true;
+        }
+        if self.active_tab().is_some_and(Tab::rendering) {
+            self.report(crate::messages::notice(
+                "Turn off Render Markdown to edit this file.",
+                &[],
+            ));
+            return true;
+        }
+        false
+    }
+
+    /// Whether nothing at all may change the text, and say why.
+    fn changes_blocked(&mut self) -> bool {
         if self.viewer() {
             self.report(crate::messages::notice("This temporary Notepad window is read only. Open an ordinary Notepad window to edit text.", &[]));
             return true;
@@ -7210,30 +8151,25 @@ impl App {
                 &[],
             ));
             true
-        } else if self.active_tab().is_some_and(Tab::rendering) {
-            self.report(crate::messages::notice(
-                "Turn off Render Markdown to edit this file.",
-                &[],
-            ));
-            true
         } else {
             false
         }
     }
 
     fn named_key(&mut self, named: Key, modifiers: TextFieldModifiers) {
-        if modifiers.alt && !modifiers.control && !modifiers.shift {
-            if let Some(down) = match named {
-                Key::Up => Some(false),
-                Key::Down => Some(true),
-                _ => None,
-            } {
-                if let Some(tab) = self.tabs.get_mut(self.active) {
-                    if tab.document.move_lines(down) {
-                        tab.touched(Instant::now());
-                    }
-                }
-                self.after_edit();
+        if named == Key::Tab {
+            if self.typing_in_find() {
+                // Find takes **Tab** itself; with **Shift** it leaves the box the same way,
+                // rather than changing the text behind it.
+                self.find_asked(Asked::Leave);
+                return;
+            }
+            if modifiers.shift {
+                self.run_text_tool(text_tools::Tool::Unindent);
+                return;
+            }
+            if self.selection_spans_lines() {
+                self.run_text_tool(text_tools::Tool::Indent);
                 return;
             }
         }
@@ -7291,8 +8227,7 @@ impl App {
                 tab.touched(Instant::now());
             }
             other => {
-                // Escape, and the keys the editor gives no meaning to: it has
-                // no menu for the Menu key to open.
+                // Escape, and the keys the editor gives no meaning to.
                 let Some(motion) = navigation_motion(other, word, rows.max(1)) else {
                     return;
                 };
@@ -7383,12 +8318,14 @@ impl App {
     /// the window while a search is open.
     fn find_key(&mut self, key: &KeyPress) -> bool {
         if let Some(field_key) = field_key(key) {
-            let request =
-                crate::field::request(self.find.field_mut().key(field_key, key.modifiers));
+            let request = self
+                .find
+                .typed_field_mut()
+                .and_then(|field| crate::field::request(field.key(field_key, key.modifiers)));
             if let Some(request) = request {
                 self.find_request(request);
             }
-            self.refresh_find();
+            self.find_typed();
             return true;
         }
         if key.modifiers.control || key.modifiers.alt || key.modifiers.logo {
@@ -7400,20 +8337,23 @@ impl App {
         if !text.chars().any(|character| !character.is_control()) {
             return false;
         }
-        let text = text.clone();
-        self.find.field_mut().insert(&text);
-        self.refresh_find();
+        if let Some(field) = self.find.typed_field_mut() {
+            field.insert(text);
+        }
+        self.find_typed();
         true
     }
 
     fn find_request(&mut self, request: FieldRequest) {
         let selected = self
             .find
-            .field()
-            .has_selection()
-            .then(|| self.find.field().selected().to_owned());
+            .typed_field()
+            .filter(|field| field.has_selection())
+            .map(|field| field.selected().to_owned());
         self.apply_field_clipboard(request, selected, |app| {
-            app.find.field_mut().take_selection();
+            if let Some(field) = app.find.typed_field_mut() {
+                field.take_selection();
+            }
         });
     }
 
@@ -7608,9 +8548,12 @@ impl App {
     }
 
     fn accept_name(&mut self) {
-        if matches!(&self.modal, Some(Modal::Name(prompt)) if prompt.replace.is_some()) {
-            self.accept_replace(false);
-            return;
+        match &self.modal {
+            Some(Modal::Name(prompt)) => match prompt.ask {
+                Ask::Line => return self.accept_line(),
+                Ask::Name => {}
+            },
+            _ => return,
         }
         if self.naming.is_some() {
             return;
@@ -7635,10 +8578,12 @@ impl App {
             return;
         };
         match answer {
-            Unsaved::Cancel => {}
+            Unsaved::Cancel => self.keep_waiting_tabs(),
             Unsaved::Discard => self.close_tab_view_with_discard(index, false, true),
             Unsaved::Save => {
-                self.active = index;
+                if index != self.active {
+                    self.select_tab(index);
+                }
                 self.save_active(true);
             }
         }
@@ -7673,8 +8618,15 @@ impl App {
             .enabled(&Control::ComparisonDivider, seeddesk_ui::clock::behaviour())
         {
             self.compare_split.release();
+            // A press anywhere the divider would have taken one goes to neither side. Motion and
+            // letting go still reach the window, which may be in the middle of a drag.
+            let (x, y) = {
+                let scale = f64::from(self.scale.max(1));
+                (position.0 * scale, position.1 * scale)
+            };
             return split_pane::Pointed {
-                taken: panes.split.divider.holds(position.0, position.1),
+                taken: matches!(kind, PointerEventKind::Press { .. })
+                    && panes.split.grip.holds(x, y),
                 redraw: false,
             };
         }
@@ -7730,8 +8682,8 @@ impl App {
         };
         self.redraw |= self.tab_rest.pointer_over(tab, now);
         if self.hovered != control {
-            self.hovered = control;
-            self.redraw = true;
+            let left = std::mem::replace(&mut self.hovered, control.clone());
+            self.looks.extend(left.into_iter().chain(control));
         }
         if self.modal.is_none()
             && self.drag.is_some()
@@ -7800,6 +8752,10 @@ impl App {
                             Some((anchor, offset))
                         };
                     }
+                    if offset != anchor {
+                        // Words are being selected, whatever the press went down on.
+                        self.page_press = None;
+                    }
                     self.redraw = true;
                 }
             }
@@ -7829,7 +8785,11 @@ impl App {
     }
 
     fn tab_tips_held(&self) -> bool {
-        self.drag.is_some() || self.modal.is_some() || self.spelling_panel_open() || self.choosing()
+        self.drag.is_some()
+            || self.modal.is_some()
+            || self.spelling_panel_open()
+            || self.choosing()
+            || self.context_menu.is_some()
     }
 
     pub fn tab_tip(&self) -> Option<usize> {
@@ -7838,14 +8798,11 @@ impl App {
 
     pub fn tab_tip_text(&self) -> Option<String> {
         let shown = self.shown_tabs.get(self.tab_tip()?)?;
-        let tab = self.tabs.get(self.tab_index(&shown.id)?)?;
-        Some(match &tab.record.backing {
-            Backing::File { path } => std::path::absolute(path)
-                .unwrap_or_else(|_| path.clone())
-                .display()
-                .to_string(),
-            Backing::Local { .. } => tab.subtitle(),
-        })
+        let index = self.tab_index(&shown.id)?;
+        Some(
+            self.tab_path(index)
+                .unwrap_or_else(|| self.tabs[index].subtitle()),
+        )
     }
 
     fn dismiss_tab_tip(&mut self) {
@@ -7858,7 +8815,9 @@ impl App {
         self.tab_reorder.cancel();
         self.pointer = None;
         self.link = None;
+        self.task = None;
         self.pressed_link = None;
+        self.page_press = None;
         self.hovered = None;
         self.dismiss_tab_tip();
         self.buttons.cancel();
@@ -7885,6 +8844,7 @@ impl App {
         if self.tabs[index].save_ticket != job.ticket {
             return;
         }
+        self.withdraw_close();
         self.tabs[index].document.mark_unsaved();
         let rollback = self.put_back_after_failed_save(index);
         self.request_protection(index, true, rollback, AfterProtect::Nothing);
@@ -7927,10 +8887,7 @@ impl App {
 
     fn follow_link(&mut self, link: Link) {
         let Some((_, asks)) = deceptive_link(&link) else {
-            self.report_trouble(crate::messages::notice(
-                "This link does not lead to a web page, and Notepad opens only web pages.",
-                &[],
-            ));
+            self.refuse_link();
             return;
         };
         if !asks {
@@ -7995,6 +8952,26 @@ impl App {
                     }
                 }
             }
+            PendingAction::Reload { id, versions, .. } => {
+                let Some(index) = self.tab_index(&id) else {
+                    return;
+                };
+                if answer == ActionAnswer::Cancel {
+                    self.redraw = true;
+                    return;
+                }
+                if index != self.active {
+                    self.select_tab(index);
+                }
+                if answer == ActionAnswer::Compare {
+                    self.request_comparison(ComparisonAction::Show);
+                } else {
+                    // The file is read again, so what is loaded is what it
+                    // holds now; only these versions may be lost to it.
+                    self.tabs[index].reload_consent = Some(versions);
+                    self.request_comparison(ComparisonAction::Reload);
+                }
+            }
             PendingAction::OpenLink(address) => {
                 if answer == ActionAnswer::Proceed {
                     self.effects.push(Effect::OpenLink(address));
@@ -8045,16 +9022,26 @@ impl App {
         }))
     }
 
+    /// Look again at what the pointer is on that a click follows: a web address while **Ctrl** is
+    /// held, and on a rendered page, which has nothing to type into, a link or a task's box as it
+    /// is. Answers whether the pointer is to look different.
     pub fn refresh_link(&mut self, layout: &Layout) -> bool {
-        let found = self
-            .pointer
-            .filter(|_| self.control_held && self.drag.is_none() && !self.print.active())
+        let rendering = self.active_tab().is_some_and(Tab::rendering);
+        let at = self.pointer.filter(|_| {
+            (self.drag.is_none() || self.page_press.is_some())
+                && !self.print.active()
+                && self.context_menu.is_none()
+        });
+        let found = at
+            .filter(|_| self.control_held || rendering)
             .and_then(|(x, y)| match self.link_at(layout, x, y)? {
                 Pointed::Web(link) => Some(link),
                 Pointed::Elsewhere => None,
             });
+        let task = at.and_then(|(x, y)| self.task_at(layout, x, y));
+        let ticks = std::mem::replace(&mut self.task, task).is_some() != task.is_some();
         if found == self.link {
-            return false;
+            return ticks;
         }
         self.link = found;
         self.redraw = true;
@@ -8077,13 +9064,35 @@ impl App {
                 true
             }
             Some(Pointed::Elsewhere) => {
-                self.report_trouble(crate::messages::notice(
-                    "This link does not lead to a web page, and Notepad opens only web pages.",
-                    &[],
-                ));
+                self.refuse_link();
                 true
             }
             None => false,
+        }
+    }
+
+    fn refuse_link(&mut self) {
+        self.report_trouble(crate::messages::notice(
+            "This link does not lead to a web page, and Notepad opens only web pages.",
+            &[],
+        ));
+    }
+
+    /// The button came up again after going down on a link or a task's box of a rendered page:
+    /// carry out what stands there, if it is still the same.
+    fn release_on_page(&mut self, layout: &Layout, pressed: PagePress) {
+        let Some((x, y)) = self.pointer else {
+            return;
+        };
+        match pressed {
+            PagePress::Task(at) if self.task_at(layout, x, y) == Some(at) => self.toggle_task(at),
+            PagePress::Link(link) if self.link_at(layout, x, y).as_ref() == Some(&link) => {
+                match link {
+                    Pointed::Web(link) => self.follow_link(link),
+                    Pointed::Elsewhere => self.refuse_link(),
+                }
+            }
+            _ => {}
         }
     }
 
@@ -8185,12 +9194,6 @@ impl App {
             self.buttons.cancel();
             return;
         }
-        if let Some(band) = &layout.notice {
-            if let Some(bar) = band.scrollbar.filter(|bar| bar.track.holds(x, y)) {
-                self.notice_scroll.press(bar, x, y, band.extent);
-                return;
-            }
-        }
         if !matches!(control.as_ref(), Some(Control::Editor | Control::Reference))
             || matches!(control.as_ref(), Some(Control::Reference)) != self.reference_has_focus()
         {
@@ -8258,13 +9261,19 @@ impl App {
             Some(
                 control @ (Control::VerticalScrollbar
                 | Control::HorizontalScrollbar
-                | Control::NoticeScrollbar
                 | Control::ComparisonDivider),
             ) => {
                 let vertical = control == Control::VerticalScrollbar;
                 if self.drive_scrollbar(layout, vertical, x, y, true) {
                     self.drag = Some(Drag::Scroll { vertical });
                     self.redraw = true;
+                }
+            }
+            Some(Control::NoticeScrollbar) => {
+                if let Some(band) = &layout.notice {
+                    if let Some(bar) = band.scrollbar {
+                        self.notice_scroll.press(bar, x, y, band.extent);
+                    }
                 }
             }
             Some(Control::EmptyTabStrip) => {
@@ -8282,6 +9291,10 @@ impl App {
                 } else {
                     self.last_empty_tab_strip_click = Some((time, x, y));
                 }
+            }
+            // A button of the search bar that could not be pressed then does nothing once it can.
+            Some(Control::Find(part)) if !self.find.enabled(part) => {
+                self.buttons.press(None);
             }
             Some(control) => {
                 self.expander_shows_all = extend;
@@ -8346,9 +9359,17 @@ impl App {
     }
 
     /// Primary press on a rendered Markdown page: single click starts selection (or extends with
-    /// Shift), double-click selects the word, and triple-click selects the whole block.
+    /// Shift), double-click selects the word, and triple-click selects the whole block. A single
+    /// click on a link or a task's box also does what that is for, once the button comes up.
     fn press_page(&mut self, layout: &Layout, x: f64, y: f64, time: u32, extend: bool) {
         self.drag = None;
+        self.page_press = None;
+        if let Some(at) = self.task_at(layout, x, y).filter(|_| !extend) {
+            self.last_editor_click = None;
+            self.page_press = Some(PagePress::Task(at));
+            return;
+        }
+        let link = self.link_at(layout, x, y).filter(|_| !extend);
         let Some(offset) = view::page_offset_at(self, layout, x, y) else {
             return;
         };
@@ -8370,6 +9391,7 @@ impl App {
                     anchor,
                     whole_words: false,
                 });
+                self.page_press = link.map(PagePress::Link);
             }
             2 => {
                 let word = page.word_at(offset);
@@ -8485,6 +9507,9 @@ impl App {
             self.redraw = true;
             return;
         }
+        if let Some(pressed) = self.page_press.take() {
+            self.release_on_page(layout, pressed);
+        }
         let was_reordering = self.tab_reorder.dragging();
         if let Some(movement) = self.tab_reorder.release(layout.tab_ids.len()) {
             self.reorder_shown_tab(layout, movement);
@@ -8524,6 +9549,9 @@ impl App {
             Control::Spelling(crate::spelling_panel::Part::Answer(answer)) => {
                 self.spelling_answer(answer)
             }
+            Control::Spelling(crate::spelling_panel::Part::Suggestion(index)) => {
+                self.spelling_panel.take_suggestion(index);
+            }
             Control::Spelling(_) => {}
             Control::Tab(id) => {
                 if let Some(index) = self.tab_index(&id) {
@@ -8561,7 +9589,12 @@ impl App {
             Control::KeepComparing => self.keep_comparing(),
             Control::CompareWithLeft => self.compare_with_left(),
             Control::CompareWithRight => self.compare_with_right(),
-            Control::Find(find_bar::Part::Query) => self.find.give_keys(true),
+            Control::Find(find_bar::Part::Query) => {
+                self.find.give_keys_to(find_bar::Entry::Query);
+            }
+            Control::Find(find_bar::Part::Replacement) => {
+                self.find.give_keys_to(find_bar::Entry::Replacement);
+            }
             Control::Find(part) => {
                 if let Some(asked) = self.find.pressed(part) {
                     self.find_asked(asked);
@@ -8576,10 +9609,9 @@ impl App {
                 Some(Modal::Action { action, .. }) => {
                     self.answer_action(ActionAnswer::Cancel, action)
                 }
-                _ => {}
+                _ => self.keep_waiting_tabs(),
             },
             Control::ModalAccept => self.accept_name(),
-            Control::ModalReplaceOne => self.accept_replace(true),
             Control::ModalAnswer(answer) => {
                 if let Some(Modal::Confirm(confirm)) = self.modal.take() {
                     self.answer_confirmation(answer, &confirm.target, confirm.deleting_local_note);
@@ -8723,6 +9755,13 @@ fn find_keysym(key: &KeyPress) -> Option<u32> {
         }
         _ => None,
     }
+}
+
+fn name_words() -> (String, String) {
+    (
+        crate::messages::text("Name this Notepad file").to_owned(),
+        crate::messages::text("Once it has a name, this Notepad file stays after you close its tab. Open it again from Notepad files.").to_owned(),
+    )
 }
 
 fn field_key(key: &KeyPress) -> Option<TextFieldKey> {
@@ -9064,7 +10103,7 @@ fn sanitized_file_name(title: &str) -> String {
 pub use crate::test_support::ScratchStore;
 
 pub(crate) struct FieldHost<'a> {
-    pub app: &'a mut App,
+    pub app: &'a mut crate::measured::Measured,
     pub fonts: &'a crate::font::Fonts,
     pub layout: &'a Layout,
 }
@@ -9088,15 +10127,12 @@ impl seeddesk_app_widgets::field_input::Host for FieldHost<'_> {
         } else {
             // The search box is laid out in logical pixels already, as the
             // shared bar lays out everything of its own.
-            if !self.app.find.has_keys() {
-                return None;
-            }
-            let band = self.layout.find?;
+            let area = self.layout.find?.bar.entry_text(self.app.find.typing()?)?;
             self.fonts.text.set_scale(self.app.scale.max(1));
             return Some(seeddesk_app_widgets::text_field_view!(
-                self.app.find.field(),
+                self.app.find.typed_field()?,
                 &self.fonts.text,
-                band.bar.query.text,
+                area,
                 seeddesk_app_widgets::theme::text_size()
             ));
         };
@@ -9123,17 +10159,20 @@ impl seeddesk_app_widgets::field_input::Host for FieldHost<'_> {
             )
             .then(|| &mut self.app.spelling_panel.replacement.inner);
         }
-        if let Some(modal) = &mut self.app.modal {
-            return match modal {
-                Modal::Name(prompt) => Some(&mut prompt.field.inner),
+        if self.app.modal.is_some() {
+            return match &mut self.app.modal {
+                Some(Modal::Name(prompt)) => Some(&mut prompt.field.inner),
                 _ => None,
             };
         }
-        self.app.find.has_keys().then(|| self.app.find.field_mut())
+        // Reaching for the app to change it has the window laid out again, which only a field that
+        // has the keys is worth.
+        self.app.find.typing()?;
+        self.app.find.typed_field_mut()
     }
     fn text_field_changed(&mut self) {
         if !self.app.choosing() && self.app.modal.is_none() && !self.app.spelling_panel_open() {
-            self.app.refresh_find()
+            self.app.find_typed();
         }
         self.app.redraw = true;
     }
@@ -9141,23 +10180,25 @@ impl seeddesk_app_widgets::field_input::Host for FieldHost<'_> {
         if self.app.choosing() {
             return false;
         }
-        // Like everything the field is asked, `x` and `y` are logical, and
-        // so is the search band's box.
-        if self.app.modal.is_none()
-            && self.app.find.is_open()
-            && self.app.moved_controls.enabled(
-                &Control::Find(find_bar::Part::Query),
-                seeddesk_ui::clock::behaviour(),
-            )
-            && self
-                .layout
-                .find
-                .is_some_and(|band| band.bar.query.area.holds(x, y))
-        {
-            self.app.find.give_keys(true);
-            return true;
+        if self.app.modal.is_some() || !self.app.find.is_open() {
+            return false;
         }
-        false
+        // Like everything the field is asked, `x` and `y` are logical, and
+        // so are the search band's boxes.
+        let pressed = self
+            .layout
+            .find
+            .and_then(|band| band.bar.entry_at(x, y))
+            .filter(|entry| {
+                self.app.moved_controls.enabled(
+                    &Control::Find(entry.part()),
+                    seeddesk_ui::clock::behaviour(),
+                )
+            });
+        if let Some(entry) = pressed {
+            self.app.find.give_keys_to(entry);
+        }
+        pressed.is_some()
     }
 }
 
@@ -9272,6 +10313,22 @@ fn action_words(action: &PendingAction) -> Option<(&'static str, String, &'stati
             ),
             crate::messages::text("Overwrite"),
         ),
+        PendingAction::Reload { file, .. } => (
+            crate::messages::text("Reload and lose your edits?"),
+            crate::messages::format(
+                "There is not enough free memory to keep your edits to {file} for Undo. Reloading replaces them with the file on disk, and they cannot be brought back.",
+                &[("file", file)],
+            ),
+            crate::messages::text("Reload"),
+        ),
+    })
+}
+
+fn compare_label(action: &PendingAction) -> &'static str {
+    crate::messages::text(if matches!(action, PendingAction::Reload { .. }) {
+        "Show differences"
+    } else {
+        "Compare"
     })
 }
 
@@ -9284,7 +10341,7 @@ fn reword_action(question: &mut Question<ActionAnswer>, action: &PendingAction) 
         .iter()
         .map(|choice| match choice.answer {
             ActionAnswer::Proceed => proceed,
-            ActionAnswer::Compare => crate::messages::text("Compare"),
+            ActionAnswer::Compare => compare_label(action),
             ActionAnswer::Cancel => crate::messages::text("Cancel"),
         })
         .collect();
@@ -9440,6 +10497,8 @@ mod tests {
                 shown: app.shown(None),
                 free: app.stated_free(),
                 path: scratch.path("missing-remote.txt"),
+                seen: None,
+                wake: Default::default(),
                 intent: crate::remote::Read::Poll {
                     id: format!("pending-{index}")
                 },
@@ -10762,6 +11821,8 @@ mod tests {
             shown: app.shown(None),
             free: app.stated_free(),
             path: path.clone(),
+            seen: None,
+            wake: Default::default(),
             intent: crate::remote::Read::Reload {
                 id: tab.record.id.clone(),
                 revision,
@@ -10776,7 +11837,7 @@ mod tests {
             .remote
             .wait(deadline.saturating_duration_since(Instant::now()))
         {
-            app.remote_answers();
+            app.remote_answers(Instant::now());
             if app.status.text().contains("edits were kept") {
                 break;
             }
@@ -10858,8 +11919,8 @@ mod tests {
     fn arm_file_watch(app: &mut App, path: &Path, now: Instant) {
         app.tick(now);
         while app.disk_watch.as_ref().is_some_and(|watch| {
-            watch.followed.get(path).is_some_and(|(watched, _)| {
-                watch.watcher.status(*watched) == Some(WatchStatus::Pending)
+            watch.followed.get(path).is_some_and(|followed| {
+                watch.watcher.status(followed.watched) == Some(WatchStatus::Pending)
             })
         }) {
             wait_for_watch(app);
@@ -10875,7 +11936,7 @@ mod tests {
                 watch
                     .followed
                     .get(path)
-                    .is_some_and(|(watched, _)| watch.watcher.follows(*watched))
+                    .is_some_and(|followed| watch.watcher.follows(followed.watched))
             });
             if !followed {
                 *now += DISK_POLL;
@@ -12255,10 +13316,8 @@ mod tests {
                 window.set_scale(scale);
                 let before = window.frame();
                 window.with(|notepad, desk| {
-                    notepad
-                        .app
-                        .tab_rest
-                        .pointer_over(Some(notepad.app.active), desk.now());
+                    let front = notepad.app.active;
+                    notepad.app.tab_rest.pointer_over(Some(front), desk.now());
                 });
                 window.advance(tooltip::DELAY);
                 let picture = window.frame();
@@ -13023,7 +14082,7 @@ mod regular_file_regressions {
                 path: path.into(),
                 known: tab.record.disk,
                 comparison: tab.comparison_key(),
-                task: seeddesk_app_storage::saved::ReadTask::ready(Ok(Probe::Local(outcome))),
+                task: seeddesk_app_storage::saved::OperationTask::ready(Ok(Probe::Local(outcome))),
                 again: false,
             },
         );
@@ -13032,7 +14091,7 @@ mod regular_file_regressions {
     #[test]
     fn unreadable_probes_preserve_drafts_retry_pace_and_drop_stale_results() {
         let (mut app, scratch, path) = opened_app("disk-probe-failure", "file.txt", "original");
-        app.files_to_look_at(false);
+        app.files_to_look_at(false, Instant::now());
         let now = Instant::now();
         let failure = || crate::disk::Outcome::Unreadable {
             reason: "permission denied".into(),
@@ -13174,7 +14233,7 @@ mod regular_file_regressions {
     #[test]
     fn invalid_utf8_is_refused_once_until_input_changes_or_retry() {
         let (mut app, _scratch, path) = opened_app("disk-format-refusal", "file.txt", "original");
-        app.files_to_look_at(false);
+        app.files_to_look_at(false, Instant::now());
         seeddesk_atomic_file::write(&path, [0x80]).unwrap();
         let outcome = crate::disk::probe(&path, None, true, None);
         let refused = match &outcome {
@@ -13642,7 +14701,8 @@ mod regular_file_regressions {
                         next.preferences.interface_font = font;
                         next.preferences.text_size = size;
                     });
-                    let (mut app, _scratch) = App::scratch("notice-move");
+                    let (app, _scratch) = App::scratch("notice-move");
+                    let mut app = crate::measured::Measured::new(app);
                     app.new_local_tab();
                     app.active_tab_mut().unwrap().document =
                         Document::new(&"hello world\n".repeat(100), LineEnding::Lf);
@@ -13817,6 +14877,16 @@ mod recovery_tests;
 #[cfg(test)]
 #[path = "print_close_tests.rs"]
 mod print_close_tests;
+
+#[cfg(test)]
+#[path = "comparison_tests.rs"]
+mod comparison_tests;
+#[cfg(test)]
+#[path = "everyday_tests.rs"]
+mod everyday_tests;
+#[cfg(test)]
+#[path = "find_tests.rs"]
+mod find_tests;
 
 #[cfg(test)]
 mod audit_viewer_link_tests {
@@ -14099,3 +15169,25 @@ mod audit_file_operation_tests {
         assert!(app.active_tab().unwrap().save_failure.is_some());
     }
 }
+#[cfg(test)]
+#[path = "band_tests.rs"]
+mod band_tests;
+
+#[cfg(test)]
+#[path = "spelling_tests.rs"]
+mod spelling_tests;
+
+#[cfg(test)]
+#[path = "cost_tests.rs"]
+mod cost_tests;
+#[cfg(test)]
+#[path = "reliability_tests.rs"]
+mod reliability_tests;
+
+#[cfg(test)]
+#[path = "syntax_tests.rs"]
+mod syntax_tests;
+
+#[cfg(test)]
+#[path = "page_tests.rs"]
+mod page_tests;

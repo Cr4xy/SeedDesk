@@ -225,6 +225,7 @@ pub struct Stage {
     samples: VecDeque<Arc<record::Sample>>,
     newest: Option<u64>,
     revision: u64,
+    busiest: Option<String>,
 }
 
 impl Stage {
@@ -277,8 +278,12 @@ impl Stage {
             Some(now),
             history,
             &self.samples,
+            self.busiest.as_deref(),
             table,
         );
+        self.busiest = snapshot
+            .busiest
+            .and_then(|index| Some(snapshot.machine.as_ref()?.disks.get(index)?.name.clone()));
         snapshot.table_available = true;
         snapshot.machines = machines;
         snapshot
@@ -307,12 +312,17 @@ impl Stage {
                     process: Process {
                         pid: entry.pid,
                         parent: entry.parent,
-                        name: system::process_name(entry.comm, &arguments(entry.command)),
+                        name: system::process_name(
+                            entry.comm,
+                            &arguments(entry.command),
+                            entry.command.is_empty(),
+                        ),
                         command: if entry.command.is_empty() {
                             format!("[{}]", entry.comm)
                         } else {
                             entry.command.to_owned()
                         },
+                        kernel_thread: entry.command.is_empty(),
                         state: if load > 0.02 {
                             system::State::Running
                         } else if entry.command.is_empty() {
@@ -332,10 +342,24 @@ impl Stage {
                     load: Some(load.clamp(0.0, 1.0)),
                     gpu: None,
                     vram: None,
-                    network: None,
+                    // Traffic is counted by control group, and stands in the
+                    // row of one process of it.
+                    network: SESSION
+                        .iter()
+                        .find(|each| each.group == entry.group)
+                        .filter(|first| first.pid == entry.pid)
+                        .map(|_| system::ProcessNetwork {
+                            received_per_second: (load * wobble(seed ^ 0xAE7, t) * 4.0e5) as u64,
+                            sent_per_second: (load * wobble(seed ^ 0x5E7, t) * 1.0e5) as u64,
+                        }),
                     network_cgroup: Some(entry.group),
                     dedicated_cores: false,
-                    disk: None,
+                    dedicated_core_count: None,
+                    disk: Some(system::ProcessDisk {
+                        read_per_second: (load * wobble(seed ^ 0x4EAD, t) * 4.0e6) as u64,
+                        written_per_second: (load * wobble(seed ^ 0xD15C, t) * 1.2e7) as u64,
+                        waited: Some(0.0),
+                    }),
                 }
             })
             .collect();
@@ -344,7 +368,7 @@ impl Stage {
             rows,
             recent_network: Vec::new(),
             threads,
-            network_recorded: false,
+            network_recorded: true,
             disk_stale: None,
         }
     }
@@ -447,6 +471,11 @@ pub fn refuse(job: Control) -> Answer {
             change,
             outcome: Err(refused()),
         },
+        Control::End { operation, change } => Answer::End {
+            operation,
+            change,
+            outcome: Err(refused()),
+        },
         Control::EndBranch { operation, change } => Answer::EndBranch {
             operation,
             change,
@@ -460,6 +489,7 @@ mod tests {
     use super::*;
     use crate::app::{App, Arrangement};
     use crate::test_support::empty_app;
+    use seeddesk_app_window::shell::{test::TestWindow, BTN_RIGHT};
     use std::collections::{BTreeMap, BTreeSet};
 
     /// A recording's first second: the session's start, `2026-01-01 12:00 UTC`, and
@@ -661,6 +691,78 @@ mod tests {
     }
 
     #[test]
+    fn the_apps_list_names_each_app_and_asks_before_ending_one() {
+        use crate::app::{MenuItem, RowId, Tab};
+        use crate::layout;
+        use crate::test_support::open_window;
+        let mut app = watched(1);
+        app.titles_learned(crate::titles::titles(&[
+            ("calculator", "Calculator"),
+            ("mutator", "SeedDesk Mutator"),
+            ("settings", "Settings"),
+            ("stopwatch", "Stopwatch"),
+            ("task-manager", "Task Manager"),
+        ]));
+        app.own_pid = 9424;
+        app.arrange(Arrangement::Apps);
+        assert_eq!(app.tab, Tab::Processes);
+        // Every app stands under a helper SeedDesk starts it with, and none is
+        // called by that one's name.
+        assert!(app
+            .view
+            .iter()
+            .all(|row| row.process.name != "session-bus-holder"));
+        let calculator = app.index_of(RowId::App(4012)).expect("Calculator's row");
+        assert_eq!(app.view[calculator].process.name, "Calculator");
+
+        let mut window = open_window(1000, 760, app);
+        let place = |window: &TestWindow<crate::TaskManager>, row| {
+            let app = &window.app().app;
+            let index = app.index_of(row).expect("a row");
+            (index, layout::processes(app).table)
+        };
+        let (index, table) = place(&window, RowId::App(4012));
+        let arrow = layout::disclosure(&window.app().app, &table, index).expect("its arrow");
+        window.click_in(arrow);
+        assert_eq!(
+            place(&window, RowId::App(4012)).0,
+            index,
+            "it opens where it stands"
+        );
+        let shown: Vec<String> = window
+            .shown_lines()
+            .into_iter()
+            .map(|(line, _)| line)
+            .collect();
+        for line in [
+            "Calculator",
+            "3 processes",
+            "app-calculator",
+            "session-bus-holder",
+        ] {
+            assert!(shown.iter().any(|shown| shown == line), "{line}: {shown:?}");
+        }
+
+        for (row, buttons) in [(4012, 5), (9417, 3)] {
+            let (index, table) = place(&window, RowId::App(row));
+            window
+                .hover(table.row(index))
+                .press(BTN_RIGHT)
+                .release(BTN_RIGHT);
+            let (_, end) = layout::process_menu(&window.app().app)
+                .expect("a menu")
+                .items()
+                .into_iter()
+                .find(|(item, _)| *item == MenuItem::EndTask)
+                .expect("End task…");
+            window.click_in(end);
+            let question = window.app().app.question.clone().expect("a question");
+            assert_eq!(question.view.choices().len(), buttons, "{row}");
+            window.press_key(crate::app::Key::Escape);
+        }
+    }
+
+    #[test]
     fn a_script_finds_the_arrangements_and_the_rows_by_name() {
         let mut app = watched(1);
         app.resized(crate::theme::INITIAL_WIDTH, crate::theme::INITIAL_HEIGHT);
@@ -690,6 +792,18 @@ mod tests {
             ticks: 0,
         }) else {
             panic!("a cores answer");
+        };
+        assert!(outcome.is_err());
+        let Answer::End { outcome, .. } = refuse(Control::End {
+            operation: 1,
+            change: crate::app::ProcessEnd {
+                pid: 1,
+                start_ticks: 0,
+                name: "systemd".into(),
+                ending: crate::ending::Ending::Forced,
+            },
+        }) else {
+            panic!("an answer for the end");
         };
         assert!(outcome.is_err());
     }

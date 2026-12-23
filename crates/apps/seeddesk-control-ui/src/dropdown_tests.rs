@@ -3,7 +3,7 @@ use crate::form::{Action, App, Key, Row, RowKind, View};
 use crate::shared::canvas::Canvas;
 use crate::shared::field_input::Host;
 use crate::shared::geom::Rect;
-use seeddesk_ui::TextFieldModifiers;
+use seeddesk_ui::{TextFieldKey, TextFieldModifiers};
 use std::sync::mpsc::Receiver;
 
 const PLAIN: TextFieldModifiers = TextFieldModifiers {
@@ -217,14 +217,17 @@ fn a_list_whose_answers_change_under_it_closes() {
 }
 
 #[test]
-fn a_dropdown_offering_too_many_answers_is_refused() {
+fn a_dropdown_offering_very_many_answers_is_still_shown() {
     let (mut app, _) = form(3, None);
-    let refused = View {
+    let long = View {
         rows: rows(super::MAX_OPTIONS + 1, None),
         ..app.view.clone()
     };
-    assert!(!app.rebuild_presentation(refused, None));
-    assert!(matches!(&app.view.rows[1].kind, RowKind::Dropdown(row) if row.options.len() == 3));
+    assert!(app.rebuild_presentation(long, None));
+    assert!(app.open_dropdown_at("browser"));
+    assert!(app.key(Key::End, PLAIN, None));
+    let (_, open, _) = app.open_dropdown().expect("the list stands open");
+    assert_eq!(open.highlighted(), super::MAX_OPTIONS);
 }
 
 #[test]
@@ -366,4 +369,17 @@ fn point_at_names_the_list_and_its_answers_and_the_inventory_says_what_is_chosen
     let geometry = crate::inspect::focus_geometry(&app).unwrap();
     assert_eq!(geometry.target, "dropdown-browser-1");
     assert!(geometry.rectangle.is_some());
+}
+
+#[test]
+fn home_and_end_reach_the_first_and_last_answer_of_an_open_list() {
+    let (mut app, actions) = form(40, Some(20));
+    assert!(app.open_dropdown_at("browser"));
+    let highlighted = |app: &App| app.open_dropdown().unwrap().1.highlighted();
+    assert!(app.key(Key::Field(TextFieldKey::End), PLAIN, None));
+    assert_eq!(highlighted(&app), 39);
+    assert!(app.key(Key::Field(TextFieldKey::Home), PLAIN, None));
+    assert_eq!(highlighted(&app), 0);
+    assert!(app.key(Key::Enter, PLAIN, None));
+    assert_eq!(sent(&actions), ["program:0"]);
 }

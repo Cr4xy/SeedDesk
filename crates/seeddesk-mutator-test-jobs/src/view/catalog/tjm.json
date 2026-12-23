@@ -11,9 +11,7 @@
       "clippy-seeddesk-mutator",
       "tests-mutator-ui",
       "tests-mutator-frontend",
-      "theme-ratchet",
-      "build-rust-mutator-backend",
-      "clippy-seeddesk-mutator-backend"
+      "theme-ratchet"
     ]
   },
   "tests.rs": {

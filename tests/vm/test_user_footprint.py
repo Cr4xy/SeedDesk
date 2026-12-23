@@ -249,6 +249,34 @@ class UserFootprintTests(unittest.TestCase):
         self.assert_purge_ok("--include-settings")
         self.assertFalse((self.home / "state/seeddesk-calculator").exists())
 
+    def test_task_manager_measurements_go_and_its_view_preferences_only_as_a_setting(self):
+        state = "state/seeddesk-task-manager"
+        measured = [self.write(f"{state}/{name}", b"") for name in (
+            "history-v13.log", "history-v15.log", "measurement-v14.json", "measurement-v14.json.write-lock",
+            "recorder-v14.lock", "frame-stalls-v3.json", "frame-stalls-clear.json",
+            "frame-stalls-v3.json.write-lock", "install/install.sh", "preferences.json.write-lock")]
+        preferences = [self.write(f"{state}/preferences.json", b'{"schema":1}'),
+                       self.write(f"{state}/preferences.json.unreadable", b"damaged")]
+        self.assertEqual(self.run_command("report"), 0, self.errors.getvalue())
+        lines = self.output.getvalue().splitlines()
+        for path, verdict in ((preferences[0], "KEEP"), (measured[1], "REMOVE on purge"),
+                              (self.home / f"{state}/install", "REMOVE on purge")):
+            index = next(i for i, line in enumerate(lines) if line.strip().startswith(f"{path}:"))
+            self.assertIn(verdict, lines[index + 1])
+        # The newest reading and the lock stand in memory, beside the frame-stall socket.
+        live = [self.write(f"runtime/seeddesk-task-manager/{name}", b"")
+                for name in ("measurement-v15.json", "measurement-v15.json.write-lock", "recorder-v15.lock")]
+        self.output.seek(0)
+        self.output.truncate()
+        self.assertEqual(self.run_command("report"), 0, self.errors.getvalue())
+        self.assertIn(f"{self.home / 'runtime/seeddesk-task-manager'}:", self.output.getvalue())
+        self.assert_purge_ok()
+        self.assert_all_absent(measured + live)
+        self.assertFalse((self.home / "runtime/seeddesk-task-manager").exists())
+        self.assertEqual(preferences[0].read_bytes(), b'{"schema":1}')
+        self.assert_purge_ok("--include-settings")
+        self.assertFalse((self.home / state).exists())
+
     def test_include_settings_help_promises_what_purge_keeps(self):
         with redirect_stdout(self.output), self.assertRaises(SystemExit):
             footprint.main(["--help"])
@@ -374,6 +402,7 @@ class UserFootprintTests(unittest.TestCase):
                     self.write("state/seeddesk-file-explorer/layout"), self.write("state/seeddesk-hardware-inspector/layout"),
                     self.write("state/seeddesk-settings/layout"), self.write("state/seeddesk-notepad/recent-files.json"),
                     self.write("state/seeddesk-stopwatch/panes.json"),
+                    self.write("state/seeddesk-task-manager/preferences.json"),
                     self.write(".local/state/seeddesk-lock-cards/pinned.json"),
                     self.write(".local/state/seeddesk/warnings/dismissed/example.json")]
         kept = [self.write("data/seeddesk-notepad/unsaved.txt"), self.write("state/seeddesk-paint/unsaved/work.png"),
@@ -597,7 +626,7 @@ class UserFootprintTests(unittest.TestCase):
         self.assertIn("projects/", self.output.getvalue())
 
     def test_confirmation_is_required_and_declining_keeps_the_plan(self):
-        kept = self.write("state/seeddesk-task-manager/file")
+        kept = self.write("state/seeddesk-task-manager/install/file")
         with patch.object(footprint.sys, "stdin", io.StringIO("yes\n")):
             self.assertEqual(self.run_command("purge"), 1)
         self.assertIn("--yes", self.errors.getvalue())
@@ -624,7 +653,7 @@ class UserFootprintTests(unittest.TestCase):
         return run
 
     def test_each_running_service_refuses_even_for_another_account(self):
-        kept = self.write("state/seeddesk-task-manager/file")
+        kept = self.write("state/seeddesk-task-manager/install/file")
         for unit in ("seeddesk.service", "seeddesk-login.service", "seeddesk-restart.service", "seeddesk-background-work.service"):
             for state in ("active", "activating", "deactivating", "reloading"):
                 with self.subTest(unit=unit, state=state), self.with_probe({unit: self.service_result(state, os.getuid() + 1)}):
@@ -633,7 +662,7 @@ class UserFootprintTests(unittest.TestCase):
         self.assertIn("Stop SeedDesk first", self.errors.getvalue())
 
     def test_unknown_service_state_or_failed_query_refuses(self):
-        kept = self.write("state/seeddesk-task-manager/file")
+        kept = self.write("state/seeddesk-task-manager/install/file")
         replies = [self.service_result("unknown"), SimpleNamespace(returncode=1, stdout="", stderr="failed"),
                    self.service_result("inactive", pid="45"), self.service_result("inactive", pid="")]
         for reply in replies:
@@ -642,7 +671,7 @@ class UserFootprintTests(unittest.TestCase):
                 self.assertTrue(kept.exists())
 
     def test_absent_units_after_uninstall_allow_purge(self):
-        removed = self.write("state/seeddesk-task-manager/file")
+        removed = self.write("state/seeddesk-task-manager/install/file")
         reply = SimpleNamespace(returncode=4, stdout="LoadState=not-found\nActiveState=inactive\nMainPID=0\n", stderr="not found")
         services = {unit: reply for unit in ("seeddesk.service", "seeddesk-login.service", "seeddesk-restart.service", "seeddesk-background-work.service")}
         with self.with_probe(services):
@@ -650,7 +679,7 @@ class UserFootprintTests(unittest.TestCase):
         self.assertFalse(removed.exists())
 
     def test_launchers_and_logind_sessions_are_checked(self):
-        kept = self.write("state/seeddesk-task-manager/file")
+        kept = self.write("state/seeddesk-task-manager/install/file")
         for launcher in ("seeddesk-launcher@1.service loaded active running text", "broken", "seeddesk-launcher@1.service loaded unknown running text",
                          "seeddesk-login@another-user.service loaded activating start text",
                          "seeddesk-login@person.service loaded unknown running text"):
@@ -669,7 +698,7 @@ class UserFootprintTests(unittest.TestCase):
         self.assertFalse(kept.exists())
 
     def test_launcher_and_login_probe_errors_fail_closed(self):
-        kept = self.write("state/seeddesk-task-manager/file")
+        kept = self.write("state/seeddesk-task-manager/install/file")
         for command in ("list-units", "list-sessions", "show-session"):
             normal = self.probe(sessions="c2 1000 person")
             def failed(arguments, **kwargs):
@@ -679,7 +708,7 @@ class UserFootprintTests(unittest.TestCase):
         self.assertTrue(kept.exists())
 
     def test_mutator_purge_refuses_even_when_systemd_is_hidden(self):
-        kept = self.write("state/seeddesk-task-manager/file")
+        kept = self.write("state/seeddesk-task-manager/install/file")
         with patch.dict(os.environ, {"SEEDDESK_MUTATOR_CHAT_ID": "example"}):
             self.assertEqual(self.run_command("purge", "--yes"), 1)
         self.assertTrue(kept.exists())
@@ -752,14 +781,14 @@ class UserFootprintTests(unittest.TestCase):
         )
         no_xdg_env = {k: v for k, v in self.environ.items() if k != "XDG_RUNTIME_DIR"}
         for no_bus_reply in (systemd_255_no_bus, systemd_256_no_bus):
-            removable = self.write("state/seeddesk-task-manager/file")
+            removable = self.write("state/seeddesk-task-manager/install/file")
             with patch.dict(os.environ, no_xdg_env, clear=True), \
                     self.with_probe({"seeddesk-load-saved-build.service": no_bus_reply}):
                 self.assert_purge_ok()
             self.assertFalse(removable.exists())
 
         # (b) Existing fixed /run/user/<uid>/bus forces explicit user bus env and fails closed even if XDG_RUNTIME_DIR is unset.
-        kept = self.write("state/seeddesk-task-manager/file")
+        kept = self.write("state/seeddesk-task-manager/install/file")
         fixed_dir = self.base / "run-user" / str(os.getuid())
         fixed_dir.mkdir(parents=True)
         fixed_bus = fixed_dir / "bus"
@@ -783,7 +812,7 @@ class UserFootprintTests(unittest.TestCase):
                 self.deny_os_lstat(bad_runtime / "bus", "declared bus denied"):
             self.assert_purge_ok()
         self.assertFalse(kept.exists())
-        kept = self.write("state/seeddesk-task-manager/file")
+        kept = self.write("state/seeddesk-task-manager/install/file")
 
         # (c) Dangling symlink at /run/user/<uid>/bus is treated as present (lstat) and fails closed.
         fixed_bus.unlink()
@@ -866,7 +895,7 @@ class UserFootprintTests(unittest.TestCase):
         (target_local / "share/seeddesk/runtime/artifact").mkdir(parents=True)
         atomic_file.write_bytes(target_local / "share/seeddesk/runtime/artifact/bin", b"kept")
         (self.home / ".local").symlink_to(target_local, target_is_directory=True)
-        unrelated = self.write("state/seeddesk-task-manager/history", b"removable")
+        unrelated = self.write("state/seeddesk-task-manager/install/history", b"removable")
         self.assertEqual(self.run_command("purge", "--yes"), 0, self.errors.getvalue())
         self.assertFalse(unrelated.exists())
         self.assertTrue((target_local / "share/seeddesk/runtime/artifact/bin").exists())
@@ -881,7 +910,7 @@ class UserFootprintTests(unittest.TestCase):
         artifact = self.write(".local/share/seeddesk/runtime/artifact/seeddeskctl", b"active")
         loaded_marker = self.write(".local/share/seeddesk/runtime/loaded-build.json", b"{}")
         notice = self.write(".local/share/seeddesk/runtime/login-build-notice-v1", b"removable-notice")
-        unrelated2 = self.write("state/seeddesk-task-manager/history2", b"removable")
+        unrelated2 = self.write("state/seeddesk-task-manager/install/history2", b"removable")
         inst_root = self.home / ".local/share/seeddesk/runtime/installations"
         mounted_inodes = {
             inst_root.stat().st_ino,
@@ -950,7 +979,7 @@ class UserFootprintTests(unittest.TestCase):
         self.assertEqual(sub_saved_build_json.read_bytes(), b"sub-mounted")
 
     def test_session_starting_during_confirmation_is_rechecked(self):
-        kept = self.write("state/seeddesk-task-manager/file")
+        kept = self.write("state/seeddesk-task-manager/install/file")
         normal = self.probe()
         checks = 0
         def starting(arguments, **kwargs):
@@ -974,7 +1003,8 @@ class UserFootprintTests(unittest.TestCase):
         self.assertTrue((cache / "seeddesk-task-manager").is_symlink())
         (cache / "seeddesk-task-manager").unlink()
         (cache / "seeddesk-task-manager").mkdir()
-        (cache / "seeddesk-task-manager/link").symlink_to(outside.parent, target_is_directory=True)
+        (cache / "seeddesk-task-manager/install").mkdir()
+        (cache / "seeddesk-task-manager/install/link").symlink_to(outside.parent, target_is_directory=True)
         self.assertEqual(self.run_command("purge", "--yes"), 0)
         self.assertTrue(outside.exists())
         self.assertFalse((cache / "seeddesk-task-manager").exists())
@@ -1235,25 +1265,27 @@ class UserFootprintTests(unittest.TestCase):
         shared_cache = self.home / "shared-cache"
         unknown = self.write("shared-cache/seeddesk/unknown-user-file", b"keep unknown")
         update_cache = self.write("shared-cache/seeddesk/package-updates/scan", b"expendable")
+        synced_servers = self.write("shared-cache/seeddesk/rust-toolchain-hosts-synced.json", b"{}")
         with patch.dict(os.environ, {"XDG_CACHE_HOME": str(shared_cache), "XDG_RUNTIME_DIR": str(shared_cache)}):
             self.assertEqual(self.run_command("purge", "--yes"), 0, self.errors.getvalue())
         self.assertFalse(update_cache.exists())
+        self.assertFalse(synced_servers.exists())
         self.assertEqual(unknown.read_bytes(), b"keep unknown")
 
     def test_same_dev_mount_id_mismatch_is_refused_in_plan_inspect_and_remove(self):
         # Nested bind mount (same st_dev, different mnt_id) inside a removable tree.
-        nested = self.write("state/seeddesk-task-manager/sub/precious", b"mounted data")
+        nested = self.write("state/seeddesk-task-manager/install/sub/precious", b"mounted data")
         sub_ino = nested.parent.stat().st_ino
 
         with self.fake_mount_ids({sub_ino}, 1):
             self.assert_purge_ok()
             self.assertEqual(nested.read_bytes(), b"mounted data")
             self.assertIn("crosses into another mount", self.output.getvalue())
-            with footprint.parent_directory(self.home / "state/seeddesk-task-manager") as parent:
+            with footprint.parent_directory(self.home / "state/seeddesk-task-manager/install") as parent:
                 with self.assertRaisesRegex(footprint.Refusal, "crosses into another mount"):
-                    footprint.inspect_tree(parent, "seeddesk-task-manager")
+                    footprint.inspect_tree(parent, "install")
                 with self.assertRaisesRegex(footprint.Refusal, "crosses into another mount"):
-                    footprint.remove_at(parent, "seeddesk-task-manager", os.fstat(parent).st_dev)
+                    footprint.remove_at(parent, "install", os.fstat(parent).st_dev)
             self.assertEqual(nested.read_bytes(), b"mounted data")
 
         top_dir = self.write("runtime/seeddesk/mounted-file", b"top mount").parent
@@ -1269,7 +1301,7 @@ class UserFootprintTests(unittest.TestCase):
     def test_missing_or_malformed_fdinfo_mnt_id_fails_closed_without_st_dev_fallback(self):
         fake_fdinfo = self.base / "fdinfo"
         fake_fdinfo.mkdir()
-        kept = self.write("state/seeddesk-task-manager/file", b"keep me")
+        kept = self.write("state/seeddesk-task-manager/install/file", b"keep me")
         with patch.object(footprint, "FDINFO", fake_fdinfo):
             with self.assertRaises(footprint.Refusal):
                 footprint.mount_id(999)

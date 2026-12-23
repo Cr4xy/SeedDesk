@@ -9,13 +9,15 @@
 use super::*;
 use crate::desktop_protocol::{BackdropBlur, SceneBackdrop, WindowEffect};
 use smithay::backend::renderer::gles::{GlesPixelProgram, Uniform, UniformName, UniformType};
+use smithay::backend::renderer::Texture;
 
 #[path = "particles.rs"]
 mod particles;
-pub(in crate::compositor) use particles::particle_elements;
+pub(in crate::compositor) use particles::{particle_elements, PreparedCustomParticleSprite};
 #[path = "gpu/background.rs"]
 mod background;
 pub(in crate::compositor) use background::BackgroundLayer;
+
 #[path = "gpu/timing.rs"]
 mod timing;
 use crate::performance::{GpuPass, GpuProgramKind};
@@ -144,99 +146,18 @@ fn uniforms(names: &[(&'static str, UniformType)]) -> Vec<UniformName<'static>> 
         .collect()
 }
 
-/// Window-effect uniforms and `seeddesk_window_sample`: returns premultiplied colour within the
-/// effect's frame and nothing outside the surface, isolating screen contents.
-const WINDOW_EFFECT_UNIFORMS: &str = r#"uniform vec4 window_map;
-uniform vec2 window_size;
-uniform float window_progress;
-uniform float window_time;
-uniform vec4 window_parameters[4];
-"#;
-const WINDOW_EFFECT_SAMPLE: &str = r#"
-vec4 seeddesk_window_sample(vec2 point) {
-    vec2 at = (point - window_map.xy) / window_map.zw;
-    if (at.x < 0.0 || at.y < 0.0 || at.x > 1.0 || at.y > 1.0) {
-        return vec4(0.0);
-    }
-    vec4 colour = texture2D(tex, at);
-#if defined(NO_ALPHA)
-    colour = vec4(colour.rgb, 1.0);
-#endif
-    return colour;
-}
-"#;
-
-/// Window-effect `main`: maps surface texture coordinates to the effect frame via `window_map` and
-/// passes each pixel to `seeddesk_window_effect`.
-const WINDOW_EFFECT_MAIN: &str = r#"
-void main() {
-    vec4 colour = texture2D(tex, v_coords);
-#if defined(NO_ALPHA)
-    colour = vec4(colour.rgb, 1.0);
-#endif
-    vec2 point = window_map.xy + v_coords * window_map.zw;
-    vec4 shown = clamp(seeddesk_window_effect(point, colour), 0.0, 1.0) * alpha;
-    if (v_shade != 0.0)
-        shown.rgb = mix(shown.rgb, vec3(v_shade < 0.0 ? shown.a : 0.0), abs(v_shade));
-    gl_FragColor = shown;
-}
-"#;
-
-/// Window-overlay header: widens the frame by overlay margins; `seeddesk_window_overlay` returns
-/// premultiplied encoded sRGB (linearized if colour-managed) and `seeddesk_window_sample` returns
-/// nothing.
-const WINDOW_OVERLAY_HEADER: &str = r#"precision highp float;
-uniform vec2 size;
-uniform float alpha;
-varying vec2 v_coords;
-uniform float linear_scene;
-"#;
-const WINDOW_OVERLAY_SAMPLE: &str = r#"
-vec4 seeddesk_window_sample(vec2 point) {
-    return vec4(0.0);
-}
-"#;
-const WINDOW_OVERLAY_MAIN: &str = r#"
-float seeddesk_overlay_decode(float c) {
-    return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);
-}
-void main() {
-    vec2 point = window_map.xy + v_coords * window_map.zw;
-    vec4 shown = clamp(seeddesk_window_overlay(point), 0.0, 1.0);
-    shown.rgb = min(shown.rgb, vec3(shown.a));
-    if (linear_scene > 0.5 && shown.a > 0.0) {
-        vec3 straight = shown.rgb / shown.a;
-        shown.rgb = vec3(
-            seeddesk_overlay_decode(straight.r),
-            seeddesk_overlay_decode(straight.g),
-            seeddesk_overlay_decode(straight.b)) * shown.a;
-    }
-    gl_FragColor = shown * alpha;
-}
-"#;
-
-/// The most window-effect programs kept compiled at once: the library's
-/// effects, with room for a theme changing its own.
-const KEPT_WINDOW_EFFECTS: usize = 8;
-
 #[derive(Debug, Default)]
 pub(in crate::compositor) struct GpuPrograms {
     shaped: Option<GlesPixelProgram>,
     particle: Option<GlesPixelProgram>,
+    particle_sprite: Option<GlesTexProgram>,
+    custom_particle_sprites: HashMap<u64, PreparedCustomParticleSprite>,
     blur: Option<GlesTexProgram>,
     effects: HashMap<String, GlesTexProgram>,
-    window_effects: HashMap<String, WindowEffectPrograms>,
     backgrounds: HashMap<String, GlesPixelProgram>,
-    /// Ordered programs declared by the last prepared scene (effect, background, window effects);
+    /// Ordered programs declared by the last prepared scene (effect, background);
     /// cache hits are counted only when this list changes so unchanged re-prepares count nothing.
     declared: Vec<String>,
-}
-
-#[derive(Clone, Debug)]
-pub(in crate::compositor) struct WindowEffectPrograms {
-    pub(in crate::compositor) encoded: GlesTexProgram,
-    pub(in crate::compositor) linear: GlesTexProgram,
-    overlay: Option<GlesPixelProgram>,
 }
 impl GpuPrograms {
     pub(super) fn box_program(&self) -> Option<GlesPixelProgram> {
@@ -247,19 +168,25 @@ impl GpuPrograms {
         self.particle.as_ref()
     }
 
-    pub(in crate::compositor) fn window_effect(
+    pub(in crate::compositor) fn particle_sprite_program(&self) -> Option<&GlesTexProgram> {
+        self.particle_sprite.as_ref()
+    }
+
+    pub(in crate::compositor) fn custom_particle_sprites(
         &self,
-        source: &str,
-    ) -> Option<WindowEffectPrograms> {
-        self.window_effects.get(source).cloned()
+    ) -> &HashMap<u64, PreparedCustomParticleSprite> {
+        &self.custom_particle_sprites
     }
 
     pub(in crate::compositor) fn prepare(
         &mut self,
         renderer: &mut GlesRenderer,
         scene: &GpuScene,
-        active: Option<&str>,
+        active_scene: Option<&GpuScene>,
     ) -> Result<()> {
+        let active = active_scene
+            .and_then(|s| s.effect.as_ref())
+            .map(|effect| effect.source.as_str());
         let declared = scene
             .effect
             .iter()
@@ -269,8 +196,7 @@ impl GpuPrograms {
                     .background_program
                     .iter()
                     .map(|background| background.source.as_str()),
-            )
-            .chain(scene.window_effects.iter().map(String::as_str));
+            );
         let newly_declared = !declared
             .clone()
             .eq(self.declared.iter().map(String::as_str));
@@ -317,6 +243,67 @@ impl GpuPrograms {
                     )
                 })
                 .context("prepare the particle shader")?,
+            );
+        }
+        if self.particle_sprite.is_none() {
+            self.particle_sprite = Some(
+                compiled(GpuProgramKind::Particle, || {
+                    renderer.compile_custom_texture_shader(
+                        format!("{TEXTURE_HEADER}{}", particles::PARTICLE_SPRITE_MAIN),
+                        &uniforms(&particles::PARTICLE_SPRITE_UNIFORMS),
+                    )
+                })
+                .context("prepare the custom particle sprite shader")?,
+            );
+        }
+        // Keep active scene's custom sprite textures alive alongside the candidate's so a failed
+        // migration never drops the standing scene's textures.
+        self.custom_particle_sprites.retain(|id, _| {
+            scene
+                .custom_particle_sprites
+                .iter()
+                .any(|sprite| sprite.id == *id)
+                || active_scene.is_some_and(|standing| {
+                    standing
+                        .custom_particle_sprites
+                        .iter()
+                        .any(|sprite| sprite.id == *id)
+                })
+        });
+        for sprite in &scene.custom_particle_sprites {
+            let mut digest: u64 = 0xcbf2_9ce4_8422_2325;
+            for &b in sprite.rgba.iter() {
+                digest = (digest ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
+            }
+            if self
+                .custom_particle_sprites
+                .get(&sprite.id)
+                .is_some_and(|kept| {
+                    kept.width == sprite.width
+                        && kept.height == sprite.height
+                        && kept.tumble_shade == sprite.tumble_shade
+                        && kept.digest == digest
+                })
+            {
+                continue;
+            }
+            let texture = renderer
+                .import_memory(
+                    &sprite.rgba,
+                    SUPPORTED_CAPTURE_FORMAT,
+                    (sprite.width as i32, sprite.height as i32).into(),
+                    false,
+                )
+                .context("prepare custom particle sprite texture")?;
+            self.custom_particle_sprites.insert(
+                sprite.id,
+                PreparedCustomParticleSprite {
+                    texture,
+                    width: sprite.width,
+                    height: sprite.height,
+                    tumble_shade: sprite.tumble_shade,
+                    digest,
+                },
             );
         }
         if self.blur.is_none() {
@@ -369,79 +356,6 @@ impl GpuPrograms {
                 .retain(|source, _| Some(source.as_str()) == active);
         }
         self.prepare_background(renderer, scene, newly_declared)?;
-        for source in &scene.window_effects {
-            if self.window_effects.contains_key(source) {
-                if newly_declared {
-                    program_kept();
-                }
-                continue;
-            }
-            let effect_uniforms = [
-                ("window_map", UniformType::_4f),
-                ("window_size", UniformType::_2f),
-                ("window_progress", UniformType::_1f),
-                ("window_time", UniformType::_1f),
-                ("window_parameters[0]", UniformType::_4f),
-                ("window_parameters[1]", UniformType::_4f),
-                ("window_parameters[2]", UniformType::_4f),
-                ("window_parameters[3]", UniformType::_4f),
-            ];
-            let encoded = compiled(GpuProgramKind::WindowEffectEncoded, || {
-                renderer.compile_custom_texture_shader(
-                    format!(
-                        "{TEXTURE_HEADER}{WINDOW_EFFECT_UNIFORMS}{WINDOW_EFFECT_SAMPLE}\
-                         {source}\n{WINDOW_EFFECT_MAIN}"
-                    ),
-                    &uniforms(&effect_uniforms),
-                )
-            })
-            .context("prepare a window effect shader")?;
-            let mut linear_uniforms = effect_uniforms.to_vec();
-            linear_uniforms.extend([
-                ("working_size", UniformType::_2f),
-                ("nearest_sample", UniformType::_1f),
-            ]);
-            let linear = compiled(GpuProgramKind::WindowEffectLinear, || {
-                renderer.compile_custom_texture_shader(
-                    format!(
-                        "{}{WINDOW_EFFECT_UNIFORMS}{}{source}\n{}",
-                        super::linear::SAMPLE_EFFECT_HEADER,
-                        super::linear::SAMPLE_EFFECT_SAMPLE,
-                        super::linear::SAMPLE_EFFECT_MAIN
-                    ),
-                    &uniforms(&linear_uniforms),
-                )
-            })
-            .context("prepare a linear window effect shader")?;
-            let overlay = if source.contains(crate::desktop_protocol::WINDOW_OVERLAY_FUNCTION) {
-                let mut overlay_uniforms = effect_uniforms.to_vec();
-                overlay_uniforms.push(("linear_scene", UniformType::_1f));
-                Some(
-                    compiled(GpuProgramKind::WindowEffectOverlay, || {
-                        renderer.compile_custom_pixel_shader(
-                            format!(
-                                "{WINDOW_OVERLAY_HEADER}{WINDOW_EFFECT_UNIFORMS}\
-                                 {WINDOW_OVERLAY_SAMPLE}{source}\n{WINDOW_OVERLAY_MAIN}"
-                            ),
-                            &uniforms(&overlay_uniforms),
-                        )
-                    })
-                    .context("prepare a window effect's overlay shader")?,
-                )
-            } else {
-                None
-            };
-            let program = WindowEffectPrograms {
-                encoded,
-                linear,
-                overlay,
-            };
-            if self.window_effects.len() >= KEPT_WINDOW_EFFECTS {
-                self.window_effects
-                    .retain(|kept, _| scene.window_effects.contains(kept));
-            }
-            self.window_effects.insert(source.clone(), program);
-        }
         Ok(())
     }
 }
@@ -466,9 +380,8 @@ enum GpuProgram {
     Destination(linear::WorkingTexture, managed::PreparedColorOutput),
     Scene(SceneTexture),
     Box(GlesPixelProgram),
-    /// A window effect's overlay, at its opacity.
-    Overlay(GlesPixelProgram, f32),
     Texture(SceneTexture, GlesTexProgram),
+    CustomParticle(GlesTexture, GlesTexProgram),
     Color(GlesTexture, std::rc::Rc<super::color::ColorResources>),
 }
 impl Element for GpuRenderElement {
@@ -545,15 +458,6 @@ impl RenderElement<GlesRenderer> for GpuRenderElement {
                 1.0,
                 &self.uniforms,
             ),
-            GpuProgram::Overlay(program, alpha) => frame.render_pixel_shader_to(
-                program,
-                src,
-                dst,
-                SmithaySize::from((self.rectangle.size.w, self.rectangle.size.h)),
-                Some(damage),
-                *alpha,
-                &self.uniforms,
-            ),
             GpuProgram::Texture(texture, program) => frame.render_texture_from_to(
                 texture.native(),
                 src,
@@ -565,6 +469,26 @@ impl RenderElement<GlesRenderer> for GpuRenderElement {
                 Some(program),
                 &self.uniforms,
             ),
+            GpuProgram::CustomParticle(texture, program) => {
+                let tex_size = texture.size();
+                let scale_x = tex_size.w as f64 / f64::from(self.rectangle.size.w.max(1));
+                let scale_y = tex_size.h as f64 / f64::from(self.rectangle.size.h.max(1));
+                let tex_src = SmithayRectangle::new(
+                    (src.loc.x * scale_x, src.loc.y * scale_y).into(),
+                    (src.size.w * scale_x, src.size.h * scale_y).into(),
+                );
+                frame.render_texture_from_to(
+                    texture,
+                    tex_src,
+                    dst,
+                    damage,
+                    &[],
+                    Transform::Normal,
+                    1.0,
+                    Some(program),
+                    &self.uniforms,
+                )
+            }
         })
     }
 }
@@ -1301,8 +1225,20 @@ pub(in crate::compositor) struct PresentedWindowElement {
     pivot: [f64; 2],
     factor: [f64; 2],
     translation: [f64; 2],
-    effect: Option<PresentedEffect>,
+    /// Pure physical-pixel geometric morph crop (`None` when uncropped).
+    crop: Option<CroppedPresentation>,
     bent: Option<BentSurface>,
+}
+
+/// Pre-resolved geometric morph crop on a broker-rendered element.
+#[derive(Debug)]
+struct CroppedPresentation {
+    /// Fresh Id per frame so the damage tracker redraws across morph steps cleanly.
+    id: Id,
+    /// Clipped physical destination geometry (non-empty).
+    geometry: SmithayRectangle<i32, Physical>,
+    /// Proportionally cropped buffer-space source rectangle (accounting for `Transform`).
+    src: SmithayRectangle<f64, BufferCoord>,
 }
 
 /// Surface drawn through `bend`'s mesh from `unbent` into `bounds`; uses a fresh `Id` each frame
@@ -1326,178 +1262,85 @@ impl BentSurface {
     }
 }
 
-#[derive(Debug)]
-pub(in crate::compositor) struct PresentedEffect {
-    pub(in crate::compositor) programs: WindowEffectPrograms,
-    /// Fresh Id per frame so the damage tracker redraws the whole effected surface each frame.
-    id: Id,
-    /// The effect's frame where the presentation puts it, in the output's
-    /// physical pixels.
-    frame: [f64; 4],
-    /// The frame in logical pixels, as the source measures it.
-    size: [f32; 2],
-    progress: f32,
-    /// The effect's clock, in seconds.
-    time: f32,
-    parameters: [f32; WINDOW_EFFECT_SLOTS],
-    /// Where the effect's overlay draws, in the output's physical pixels,
-    /// when it declares one its program can draw.
-    overlay: Option<SmithayRectangle<i32, Physical>>,
+/// Maps `effect.morph` onto an output at `origin` with `scale` via `place`, yielding a
+/// physical-pixel geometric crop rectangle (possibly empty if clipped away).
+pub(in crate::compositor) fn morph_crop_physical(
+    effect: &WindowEffect,
+    origin: Rect,
+    scale: f64,
+    place: impl Fn(usize, f64) -> f64,
+) -> Option<SmithayRectangle<i32, Physical>> {
+    let morph = effect.morph?;
+    let (_, _, [fx, fy, fw, fh]) = morph.crop_rect(effect.progress, effect.frame);
+    let x = (f64::from(fx) - origin.x as f64) * scale;
+    let y = (f64::from(fy) - origin.y as f64) * scale;
+    let x0 = place(0, x).round() as i32;
+    let y0 = place(1, y).round() as i32;
+    let x1 = place(0, x + f64::from(fw) * scale).round() as i32;
+    let y1 = place(1, y + f64::from(fh) * scale).round() as i32;
+    Some(SmithayRectangle::new(
+        (x0, y0).into(),
+        ((x1 - x0).max(0), (y1 - y0).max(0)).into(),
+    ))
 }
 
-const WINDOW_EFFECT_SLOTS: usize = crate::desktop_protocol::WINDOW_EFFECT_PARAMETER_COUNT
-    + crate::desktop_protocol::WINDOW_EFFECT_MORE_PARAMETER_COUNT;
-
-impl PresentedEffect {
-    /// Resolves `effect` in `window_effects` and maps its frame from the scene grid (`origin`,
-    /// `scale`) to physical pixels via `place`; returns `None` if uncompiled.
-    pub(in crate::compositor) fn of(
-        programs: &GpuPrograms,
-        window_effects: &[String],
-        effect: &WindowEffect,
-        origin: Rect,
-        scale: f64,
-        place: impl Fn(usize, f64) -> f64,
-    ) -> Option<Self> {
-        let source = window_effects.get(usize::try_from(effect.program).ok()?)?;
-        let programs = programs.window_effect(source)?;
-        let [left, top, width, height] = effect.frame.map(|v| f64::from(v) / 1024.0);
-        let corners = |left: f64, top: f64, right: f64, bottom: f64| {
-            let x = (left - origin.x as f64) * scale;
-            let y = (top - origin.y as f64) * scale;
-            let (x0, y0) = (place(0, x), place(1, y));
-            let (x1, y1) = (
-                place(0, x + (right - left) * scale),
-                place(1, y + (bottom - top) * scale),
-            );
-            [x0, y0, x1 - x0, y1 - y0]
-        };
-        let frame = corners(left, top, left + width, top + height);
-        let overlay = effect
-            .overlay
-            .filter(|_| programs.overlay.is_some())
-            .and_then(|margins| {
-                let [ml, mt, mr, mb] = margins.map(|v| f64::from(v) / 1024.0);
-                let [x, y, w, h] =
-                    corners(left - ml, top - mt, left + width + mr, top + height + mb);
-                let (x0, y0) = (x.floor(), y.floor());
-                let (x1, y1) = ((x + w).ceil(), (y + h).ceil());
-                (x1 > x0 && y1 > y0).then(|| {
-                    SmithayRectangle::new(
-                        (x0 as i32, y0 as i32).into(),
-                        ((x1 - x0) as i32, (y1 - y0) as i32).into(),
-                    )
-                })
-            });
-        let mut parameters = [0.0; WINDOW_EFFECT_SLOTS];
-        for (slot, value) in parameters
-            .iter_mut()
-            .zip(effect.parameters.iter().chain(&effect.more_parameters))
-        {
-            *slot = *value as f32 / 1024.0;
-        }
-        Some(Self {
-            programs,
-            id: Id::new(),
-            frame,
-            size: [width as f32, height as f32],
-            progress: f32::from(effect.progress) / 1000.0,
-            time: effect.seconds(),
-            parameters,
-            overlay,
-        })
+/// Intersects `uncropped` with `crop` and computes the matching buffer-space source rectangle,
+/// accounting for `transform`. Returns `None` if the intersection is empty.
+pub(in crate::compositor) fn crop_geometry_and_src(
+    uncropped: SmithayRectangle<i32, Physical>,
+    crop: SmithayRectangle<i32, Physical>,
+    src: SmithayRectangle<f64, BufferCoord>,
+    transform: Transform,
+) -> Option<(
+    SmithayRectangle<i32, Physical>,
+    SmithayRectangle<f64, BufferCoord>,
+)> {
+    if uncropped.size.w <= 0 || uncropped.size.h <= 0 {
+        return None;
     }
-
-    pub(in crate::compositor) fn id(&self) -> &Id {
-        &self.id
+    let cropped = uncropped.intersection(crop)?;
+    if cropped.size.w <= 0 || cropped.size.h <= 0 {
+        return None;
     }
-
-    /// The uniforms every program of the effect shares, with `map` taking
-    /// what the program is drawn over to the effect's frame.
-    fn shared_uniforms(&self, map: [f32; 4]) -> Vec<Uniform<'static>> {
-        let p = &self.parameters;
-        vec![
-            Uniform::new("window_map", map),
-            Uniform::new("window_size", self.size),
-            Uniform::new("window_progress", self.progress),
-            Uniform::new("window_time", self.time),
-            Uniform::new("window_parameters[0]", [p[0], p[1], p[2], p[3]]),
-            Uniform::new("window_parameters[1]", [p[4], p[5], p[6], p[7]]),
-            Uniform::new("window_parameters[2]", [p[8], p[9], p[10], p[11]]),
-            Uniform::new("window_parameters[3]", [p[12], p[13], p[14], p[15]]),
-        ]
+    if cropped == uncropped {
+        return Some((cropped, src));
     }
-
-    pub(in crate::compositor) fn uniforms(
-        &self,
-        texture: SmithaySize<i32, BufferCoord>,
-        src: SmithayRectangle<f64, BufferCoord>,
-        dst: SmithayRectangle<i32, Physical>,
-    ) -> Option<Vec<Uniform<'static>>> {
-        let [left, top, width, height] = self.frame;
-        if src.size.w <= 0.0 || src.size.h <= 0.0 || width <= 0.0 || height <= 0.0 {
-            return None;
-        }
-        let axis =
-            |dst_at: i32, dst_len: i32, src_at: f64, src_len: f64, tex: i32, at: f64, len: f64| {
-                let per_texel = f64::from(dst_len) / src_len;
-                let origin = f64::from(dst_at) - src_at * per_texel;
-                [
-                    ((origin - at) / len) as f32,
-                    (f64::from(tex) * per_texel / len) as f32,
-                ]
-            };
-        let [x0, xs] = axis(
-            dst.loc.x, dst.size.w, src.loc.x, src.size.w, texture.w, left, width,
-        );
-        let [y0, ys] = axis(
-            dst.loc.y, dst.size.h, src.loc.y, src.size.h, texture.h, top, height,
-        );
-        Some(self.shared_uniforms([x0, y0, xs, ys]))
-    }
-
-    pub(in crate::compositor) fn overlay_element(&self, alpha: f32) -> Option<GpuRenderElement> {
-        let rectangle = self.overlay?;
-        let program = self.programs.overlay.clone()?;
-        let [left, top, width, height] = self.frame;
-        if width <= 0.0 || height <= 0.0 || alpha <= 0.0 {
-            return None;
-        }
-        let map = [
-            ((f64::from(rectangle.loc.x) - left) / width) as f32,
-            ((f64::from(rectangle.loc.y) - top) / height) as f32,
-            (f64::from(rectangle.size.w) / width) as f32,
-            (f64::from(rectangle.size.h) / height) as f32,
-        ];
-        let mut uniforms = self.shared_uniforms(map);
-        uniforms.push(Uniform::new(
-            "linear_scene",
-            if managed::active() { 1.0 } else { 0.0 },
-        ));
-        Some(GpuRenderElement {
-            id: Id::new(),
-            rectangle,
-            program: GpuProgram::Overlay(program, alpha),
-            pass: GpuPass::WindowEffect,
-            uniforms,
-            clip: Vec::new(),
-            damage: None,
-        })
-    }
+    let u0 = f64::from(cropped.loc.x - uncropped.loc.x) / f64::from(uncropped.size.w);
+    let v0 = f64::from(cropped.loc.y - uncropped.loc.y) / f64::from(uncropped.size.h);
+    let du = f64::from(cropped.size.w) / f64::from(uncropped.size.w);
+    let dv = f64::from(cropped.size.h) / f64::from(uncropped.size.h);
+    let rel_dst = SmithayRectangle::<f64, BufferCoord>::new((u0, v0).into(), (du, dv).into());
+    let rel_buf = transform.transform_rect_in(rel_dst, &SmithaySize::from((1.0, 1.0)));
+    let cropped_src = SmithayRectangle::new(
+        (
+            src.loc.x + rel_buf.loc.x * src.size.w,
+            src.loc.y + rel_buf.loc.y * src.size.h,
+        )
+            .into(),
+        (rel_buf.size.w * src.size.w, rel_buf.size.h * src.size.h).into(),
+    );
+    Some((cropped, cropped_src))
 }
 
-impl PresentedWindowElement {
-    fn effect_uniforms(
-        &self,
-        effect: &PresentedEffect,
-        src: SmithayRectangle<f64, BufferCoord>,
-        dst: SmithayRectangle<i32, Physical>,
-    ) -> Option<Vec<Uniform<'static>>> {
-        let SeedDeskRenderElement::Window(window) = self.inner.as_ref() else {
-            return None;
-        };
-        effect.uniforms(window.texture_size()?, src, dst)
-    }
+fn transformed_geometry(
+    before: SmithayRectangle<i32, Physical>,
+    pivot: [f64; 2],
+    factor: [f64; 2],
+    translation: [f64; 2],
+) -> SmithayRectangle<i32, Physical> {
+    let map = |axis: usize, v: i32| {
+        (pivot[axis] + (v as f64 - pivot[axis]) * factor[axis] + translation[axis]).round() as i32
+    };
+    let left = map(0, before.loc.x);
+    let top = map(1, before.loc.y);
+    SmithayRectangle::new(
+        (left, top).into(),
+        (
+            map(0, before.loc.x.saturating_add(before.size.w)) - left,
+            map(1, before.loc.y.saturating_add(before.size.h)) - top,
+        )
+            .into(),
+    )
 }
 
 impl Element for PresentedWindowElement {
@@ -1505,15 +1348,17 @@ impl Element for PresentedWindowElement {
         if let Some(bent) = &self.bent {
             return &bent.id;
         }
-        self.effect
+        self.crop
             .as_ref()
-            .map_or_else(|| self.inner.id(), |effect| &effect.id)
+            .map_or_else(|| self.inner.id(), |crop| &crop.id)
     }
     fn current_commit(&self) -> CommitCounter {
         self.inner.current_commit()
     }
     fn src(&self) -> SmithayRectangle<f64, BufferCoord> {
-        self.inner.src()
+        self.crop
+            .as_ref()
+            .map_or_else(|| self.inner.src(), |crop| crop.src)
     }
     fn transform(&self) -> Transform {
         self.inner.transform()
@@ -1522,22 +1367,14 @@ impl Element for PresentedWindowElement {
         if let Some(bent) = &self.bent {
             return bent.bounds;
         }
-        let before = self.inner.geometry(scale);
-        let map = |axis: usize, v: i32| {
-            (self.pivot[axis]
-                + (v as f64 - self.pivot[axis]) * self.factor[axis]
-                + self.translation[axis])
-                .round() as i32
-        };
-        let left = map(0, before.loc.x);
-        let top = map(1, before.loc.y);
-        SmithayRectangle::new(
-            (left, top).into(),
-            (
-                map(0, before.loc.x.saturating_add(before.size.w)) - left,
-                map(1, before.loc.y.saturating_add(before.size.h)) - top,
-            )
-                .into(),
+        if let Some(crop) = &self.crop {
+            return crop.geometry;
+        }
+        transformed_geometry(
+            self.inner.geometry(scale),
+            self.pivot,
+            self.factor,
+            self.translation,
         )
     }
     fn alpha(&self) -> f32 {
@@ -1553,60 +1390,27 @@ impl RenderElement<GlesRenderer> for PresentedWindowElement {
         damage: &[SmithayRectangle<i32, Physical>],
         opaque: &[SmithayRectangle<i32, Physical>],
     ) -> std::result::Result<(), <GlesRenderer as RendererSuper>::Error> {
-        let pass = if self.effect.is_some() {
-            GpuPass::WindowEffect
-        } else {
-            GpuPass::Windows
-        };
-        timed(pass, || {
+        timed(GpuPass::Windows, || {
             if let Some(bent) = &self.bent {
                 // Drawn whole from where it stands unbent, and bent on its way
                 // to the screen within what this frame redraws.
                 let whole = [SmithayRectangle::from_size(bent.unbent.size)];
                 return frame.with_texture_mesh(bent.bend.mesh(bend_clip(dst, damage)), |frame| {
-                    self.draw_flat(frame, src, bent.unbent, &whole, &[])
+                    self.inner.draw(frame, src, bent.unbent, &whole, &[])
                 });
             }
-            self.draw_flat(frame, src, dst, damage, opaque)
+            self.inner.draw(frame, src, dst, damage, opaque)
         })
     }
 }
 
-impl PresentedWindowElement {
-    fn draw_flat(
-        &self,
-        frame: &mut <GlesRenderer as RendererSuper>::Frame<'_, '_>,
-        src: SmithayRectangle<f64, BufferCoord>,
-        dst: SmithayRectangle<i32, Physical>,
-        damage: &[SmithayRectangle<i32, Physical>],
-        opaque: &[SmithayRectangle<i32, Physical>],
-    ) -> std::result::Result<(), <GlesRenderer as RendererSuper>::Error> {
-        let Some(uniforms) = self
-            .effect
-            .as_ref()
-            .and_then(|effect| Some((effect, self.effect_uniforms(effect, src, dst)?)))
-        else {
-            return self.inner.draw(frame, src, dst, damage, opaque);
-        };
-        let (effect, uniforms) = uniforms;
-        let SeedDeskRenderElement::Window(window) = self.inner.as_ref() else {
-            return self.inner.draw(frame, src, dst, damage, opaque);
-        };
-        // The effect makes holes in what it covers, so nothing it draws is
-        // opaque.
-        window.draw_through_effect(frame, src, dst, damage, &effect.programs, uniforms)
-    }
-}
-/// Wraps a window's `elements` with `visual`'s presentation and window effect, placing the effect's
-/// overlay in front of all surfaces when `overlay` is true.
+/// Wraps a window's `elements` with `visual`'s presentation and optional pure geometric morph
+/// crop (zero GLSL shaders).
 pub(in crate::compositor) fn present_window_elements(
-    programs: &GpuPrograms,
-    window_effects: &[String],
     elements: Vec<SeedDeskRenderElement>,
     visual: Option<&WindowVisualTransform>,
     origin: Rect,
     scale: f64,
-    overlay: bool,
 ) -> Vec<SeedDeskRenderElement> {
     let Some(value) = visual.filter(|v| !v.is_identity()) else {
         return elements;
@@ -1623,39 +1427,122 @@ pub(in crate::compositor) fn present_window_elements(
         .and_then(|deform| Bend::new(deform, origin, scale, pivot, factor, translation));
     let flat =
         |axis: usize, v: f64| pivot[axis] + (v - pivot[axis]) * factor[axis] + translation[axis];
-    // Bent surfaces draw unbent then warp via mesh, so the effect frame stays un-transformed.
+    // Bent surfaces draw unbent then warp via mesh, so any morph crop stays in unbent space.
     let place = |axis: usize, v: f64| if bend.is_some() { v } else { flat(axis, v) };
-    let effect = || {
-        value.effect.as_ref().and_then(|effect| {
-            PresentedEffect::of(programs, window_effects, effect, origin, scale, place)
-        })
-    };
-    // The overlay is one quad the bend does not reach, so it stands where the
-    // window's scale and move alone carry its frame.
-    let front = overlay
-        .then(|| {
-            value.effect.as_ref().and_then(|effect| {
-                PresentedEffect::of(programs, window_effects, effect, origin, scale, flat)
-            })
-        })
-        .flatten()
-        .filter(|_| !elements.is_empty())
-        .and_then(|effect| effect.overlay_element(f32::from(value.opacity) / 1000.0))
-        .map(SeedDeskRenderElement::Gpu);
-    front
+    let crop_rect = value
+        .effect
+        .as_ref()
+        .and_then(|effect| morph_crop_physical(effect, origin, scale, place));
+    let smithay_scale = SmithayScale::from(scale);
+    elements
         .into_iter()
-        .chain(elements.into_iter().map(|inner| {
-            let bent = bend
-                .clone()
-                .map(|bend| BentSurface::new(bend, inner.geometry(SmithayScale::from(scale))));
-            SeedDeskRenderElement::Presented(PresentedWindowElement {
+        .filter_map(|inner| {
+            let raw_geom = inner.geometry(smithay_scale);
+            let inner_src = inner.src();
+            let inner_transform = inner.transform();
+            if let Some(bend) = bend.clone() {
+                let (unbent, crop) = if let Some(crop_rect) = crop_rect {
+                    let (cropped_unbent, cropped_src) =
+                        crop_geometry_and_src(raw_geom, crop_rect, inner_src, inner_transform)?;
+                    (
+                        cropped_unbent,
+                        Some(CroppedPresentation {
+                            id: Id::new(),
+                            geometry: cropped_unbent,
+                            src: cropped_src,
+                        }),
+                    )
+                } else {
+                    (raw_geom, None)
+                };
+                let bent = BentSurface::new(bend, unbent);
+                return Some(SeedDeskRenderElement::Presented(PresentedWindowElement {
+                    inner: Box::new(inner),
+                    factor,
+                    pivot,
+                    translation,
+                    crop,
+                    bent: Some(bent),
+                }));
+            }
+            let crop = if let Some(crop_rect) = crop_rect {
+                let uncropped = transformed_geometry(raw_geom, pivot, factor, translation);
+                let (geometry, src) =
+                    crop_geometry_and_src(uncropped, crop_rect, inner_src, inner_transform)?;
+                Some(CroppedPresentation {
+                    id: Id::new(),
+                    geometry,
+                    src,
+                })
+            } else {
+                None
+            };
+            Some(SeedDeskRenderElement::Presented(PresentedWindowElement {
                 inner: Box::new(inner),
                 factor,
                 pivot,
                 translation,
-                effect: effect(),
-                bent,
-            })
-        }))
+                crop,
+                bent: None,
+            }))
+        })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn crop_geometry_and_src_matches_smithay_to_buffer_for_all_transforms() {
+        let uncropped = SmithayRectangle::<i32, Physical>::new((100, 50).into(), (200, 300).into());
+        let crop = SmithayRectangle::<i32, Physical>::new((125, 95).into(), (90, 140).into());
+        let src =
+            SmithayRectangle::<f64, BufferCoord>::new((12.0, 30.0).into(), (600.0, 400.0).into());
+        let transforms = [
+            Transform::Normal,
+            Transform::_90,
+            Transform::_180,
+            Transform::_270,
+            Transform::Flipped,
+            Transform::Flipped90,
+            Transform::Flipped180,
+            Transform::Flipped270,
+        ];
+        for transform in transforms {
+            let (got_geom, got_src) =
+                crop_geometry_and_src(uncropped, crop, src, transform).expect("non-empty overlap");
+            let expected_geom = uncropped.intersection(crop).expect("overlap");
+            assert_eq!(got_geom, expected_geom, "{transform:?}");
+
+            // Mirror vendored Smithay's `CropRenderElement::from_element` verbatim.
+            let mut rel = expected_geom;
+            rel.loc -= uncropped.loc;
+            let physical_to_buffer_scale =
+                src.size / transform.invert().transform_size(uncropped.size).to_f64();
+            let mut expected_src = rel.to_f64().to_logical(1.0).to_buffer(
+                physical_to_buffer_scale,
+                transform,
+                &uncropped.size.to_f64().to_logical(1.0),
+            );
+            expected_src.loc += src.loc;
+
+            assert!(
+                (got_src.loc.x - expected_src.loc.x).abs() < 1e-9
+                    && (got_src.loc.y - expected_src.loc.y).abs() < 1e-9
+                    && (got_src.size.w - expected_src.size.w).abs() < 1e-9
+                    && (got_src.size.h - expected_src.size.h).abs() < 1e-9,
+                "{transform:?}: got {got_src:?}, expected {expected_src:?}"
+            );
+        }
+
+        // Disjoint crop returns None; containing crop preserves `src` verbatim.
+        let disjoint = SmithayRectangle::<i32, Physical>::new((500, 500).into(), (50, 50).into());
+        assert!(crop_geometry_and_src(uncropped, disjoint, src, Transform::_90).is_none());
+        let containing = SmithayRectangle::<i32, Physical>::new((0, 0).into(), (500, 500).into());
+        assert_eq!(
+            crop_geometry_and_src(uncropped, containing, src, Transform::_270),
+            Some((uncropped, src))
+        );
+    }
 }

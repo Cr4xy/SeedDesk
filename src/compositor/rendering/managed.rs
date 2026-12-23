@@ -735,6 +735,20 @@ pub(in crate::compositor) fn upload_srgb(
         .resource()?;
     Ok(SceneTexture::Linear { working, context })
 }
+/// An encoded premultiplied sRGB `source` in the frame's blend domain, or
+/// `None` where the frame blends encoded colours and draws it as it is.
+pub(super) fn decode_srgb_texture(
+    renderer: &mut GlesRenderer,
+    source: &GlesTexture,
+) -> Result<Option<SceneTexture>> {
+    let Some(context) = current() else {
+        return Ok(None);
+    };
+    let working = context
+        .decode(renderer, source, &srgb_description())
+        .resource()?;
+    Ok(Some(SceneTexture::Linear { working, context }))
+}
 pub(in crate::compositor) fn srgb_description() -> SdrImageDescription {
     SdrImageDescription::named(SdrPrimaries::Srgb, SdrTransfer::CompoundPower24)
 }

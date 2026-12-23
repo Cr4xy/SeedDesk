@@ -2,9 +2,7 @@
 //! the desktop are the only time that passes.
 use super::*;
 use seeddesk_core::desktop_protocol::{ScenePresentation, WindowVisualTransform};
-use seeddesk_ui::appearance::theme::motion::{
-    Curve, Easing, Flourish, Minimise, Motion, Reveal, Steps,
-};
+use seeddesk_ui::appearance::theme::motion::{Curve, Easing, Minimise, Motion, Reveal, Steps};
 use seeddesk_ui::appearance::theme::named;
 
 /// `theme` chosen, with reduced motion on or off, for as long as the answer
@@ -46,9 +44,7 @@ fn calm() -> Motion {
         scale: 0.5,
         toward_button: 1.0,
         steps: Steps::NONE,
-        effect: None,
-        flourish: Flourish::None,
-        deform: None,
+        effect_material: None,
     });
     motion.window_unminimise = None;
     motion.window_maximise = None;
@@ -433,10 +429,15 @@ fn a_close_the_desktop_asks_for_runs_its_transition_before_the_program_is_asked(
     let track = leaving.track.expect("on a track the broker follows");
     assert!(lasts(&track, closing.transition().duration_micros()));
     assert_eq!(track.samples.last().expect("samples").opacity, 0);
+    // Its track needs nobody; only its button on the bar eases meanwhile, as
+    // the keyboard has moved on.
+    let (state, _) = woken(state, seeddesk_ui::appearance::motion::frame_micros());
     assert_eq!(
-        state.wake_after_micros,
-        Some(closing.transition().duration_micros()),
-        "and asks only for the moment it has left"
+        transform_of(&state, 1)
+            .and_then(|leaving| leaving.track)
+            .map(|still| still.id),
+        Some(track.id),
+        "and the broker follows the same track to its end"
     );
     let (state, action) = woken(state, seeddesk_ui::appearance::motion::frame_micros());
     assert_eq!(action, DesktopAction::None);
@@ -459,7 +460,80 @@ fn a_close_the_desktop_asks_for_runs_its_transition_before_the_program_is_asked(
     let (state, action) = woken(state, CLOSE_HOLD_MICROS);
     assert_eq!(action, DesktopAction::None);
     assert_eq!(transform_of(&state, 1), None);
-    assert_eq!(state.wake_after_micros, None);
+    settled(state);
+}
+
+/// A window on its way out hears no key, so the one behind it has the keyboard from the moment the
+/// person closes it, however long the theme takes to show it go.
+#[test]
+fn a_closing_window_hands_the_keyboard_on_at_once() {
+    let _theme = choosing("paper", false);
+    let (state, action, _) = press_key(desktop(), alt(), CLOSE_WINDOW_EVDEV_CODE);
+    assert_eq!(action, DesktopAction::None);
+    assert!(transform_of(&state, 1).is_some(), "it is on its way");
+    assert_eq!(state.focused_window, Some(2));
+    assert!(
+        wears_the_focus(&state, 1),
+        "and leaves looking as it did when it was closed"
+    );
+    // Closing the next while the first still goes leaves nobody to have it.
+    let (state, _, _) = key_event(
+        state,
+        key_press(CLOSE_WINDOW_EVDEV_CODE).mods(alt()).released(),
+    );
+    let (state, _, _) = press_key(state, alt(), CLOSE_WINDOW_EVDEV_CODE);
+    assert!(transform_of(&state, 2).is_some(), "it is on its way too");
+    assert_eq!(state.focused_window, None);
+}
+
+#[test]
+fn a_window_its_program_keeps_takes_the_keyboard_back_unless_the_person_moved_on() {
+    let _theme = choosing("paper", false);
+    let closing = named("paper")
+        .expect("Paper ships")
+        .motion
+        .window_close
+        .expect("Paper closes windows with a transition")
+        .transition()
+        .duration_micros();
+    for (moves_on, holds) in [(false, Some(1)), (true, None)] {
+        let (state, _, _) = press_key(desktop(), alt(), CLOSE_WINDOW_EVDEV_CODE);
+        let (mut state, _) = woken(state, closing);
+        assert_eq!(state.focused_window, Some(2), "its program is only asked");
+        if moves_on {
+            state.focused_window = None;
+        }
+        let (state, _) = woken(state, CLOSE_HOLD_MICROS);
+        assert_eq!(transform_of(&state, 1), None, "it stands again");
+        assert_eq!(state.focused_window, holds);
+    }
+}
+
+/// A program that answers a close with a question about unsaved work is heard, though the keyboard
+/// has gone on; a window that has nothing to do with the close still only asks for attention.
+#[test]
+fn a_question_a_closing_window_asks_takes_the_keyboard() {
+    let _theme = choosing("paper", false);
+    let closing = named("paper")
+        .expect("Paper ships")
+        .motion
+        .window_close
+        .expect("Paper closes windows with a transition")
+        .transition()
+        .duration_micros();
+    for (parent, holds) in [(Some(1), 9), (None, 2)] {
+        let (state, _, _) = press_key(desktop(), alt(), CLOSE_WINDOW_EVDEV_CODE);
+        let (mut state, _) = woken(state, closing);
+        let mut arriving = state.windows[0].clone();
+        arriving.id = 9;
+        arriving.parent = parent;
+        arriving.client_connection = 77;
+        state.windows.push(arriving);
+        let state = window_arrived(state, 9, false);
+        assert_eq!(state.focused_window, Some(holds), "its parent: {parent:?}");
+        // This close runs out before the next begins.
+        woken(state, CLOSE_HOLD_MICROS);
+    }
 }
 
 #[test]
@@ -514,6 +588,14 @@ fn a_minimised_window_stays_drawn_on_its_way_to_its_button_and_is_then_put_away(
         (starting.opacity, starting.scale, starting.translation),
         (1_000, [1_000, 1_000], [0, 0]),
         "it starts exactly where it stood"
+    );
+    let toward = starting
+        .toward
+        .expect("a theme's bend may lean to its button");
+    let bar = state.outputs[0].bottom() - state.windows[0].rectangle.bottom();
+    assert!(
+        toward[1] > bar * SCENE_UNITS_PER_PIXEL / 2,
+        "the bar is below: {toward:?}"
     );
     let (state, _) = woken(state, seeddesk_ui::appearance::motion::frame_micros());
     let first = transform_of(&state, 1).expect("it leaves");
@@ -903,13 +985,16 @@ fn sci_fi_closes_a_window_to_a_line_of_light_and_then_to_a_point() {
     let narrowing = transform_of(&state, 1).expect("still leaving");
     assert!(narrowing.scale[0] < 1_000, "then its width goes");
     assert!(narrowing.scale[1] <= 20, "as a line");
-    let unit = SCENE_UNITS_PER_PIXEL;
-    assert!(
-        state.appearance.gpu_scene.scene_boxes.iter().any(|placed| {
-            let rectangle = placed.value.shape.rectangle;
-            rectangle.height <= 8 * unit && rectangle.width >= 10 * unit
-        }),
-        "the line of light is drawn over where the window was"
+    let declared = closing
+        .effect_material
+        .expect("Sci-Fi's CRT close material");
+    assert_eq!(
+        narrowing
+            .effect
+            .and_then(|effect| effect.material)
+            .map(|material| material.shader),
+        Some(super::super::retained_scene::bundle_shader_id("sci-fi", declared.id.as_str()).0),
+        "the line of light is drawn by its CRT material over where the window was"
     );
     let (_, action) = woken(state, duration);
     assert_eq!(
@@ -922,85 +1007,63 @@ fn sci_fi_closes_a_window_to_a_line_of_light_and_then_to_a_point() {
 }
 
 #[test]
-fn paper_unrolls_a_new_window_through_the_wipe_effect_with_a_roll_at_its_front() {
-    use seeddesk_ui::appearance::window_effect::Kind;
+fn paper_unrolls_a_new_window_through_its_wipe_effect_which_draws_the_roll_itself() {
     let _theme = choosing("paper", false);
     let opening = named("paper")
         .expect("Paper ships")
         .motion
         .window_open
         .expect("Paper opens windows with a transition");
+    let declared = opening.effect_material.expect("Paper wipe material");
     let state = desktop();
     let standing = boxes(&state);
     let state = arriving_window(state);
     let (state, _) = woken(state, opening.transition().duration_micros() / 3);
     let transform = transform_of(&state, 7).expect("opening");
     let effect = transform.effect.expect("drawn through the wipe");
+    let material = effect.material.as_ref().expect("Paper's wipe material");
     assert_eq!(
-        state.appearance.gpu_scene.window_effects,
-        [Kind::Wipe.source()]
+        material.shader,
+        super::super::retained_scene::bundle_shader_id("paper", declared.id.as_str()).0
     );
-    assert_eq!(effect.program, 0);
+    assert_eq!(effect.morph, None);
     assert!(effect.progress > 0 && effect.progress < 1_000);
     assert_eq!(transform.scale, [1_000, 1_000], "unrolled, not squeezed");
-    assert!(boxes(&state) > standing, "the roll rides the front");
+    assert_eq!(
+        boxes(&state),
+        standing,
+        "the roll is drawn by the wipe material, not as shell boxes"
+    );
     let (state, _) = woken(state, opening.transition().duration_micros() / 3);
     let later = transform_of(&state, 7).expect("still opening");
     assert!(later.effect.expect("still wiping").progress > effect.progress);
     let (state, _) = woken(state, opening.transition().duration_micros());
     assert_eq!(transform_of(&state, 7), None);
-    assert!(state.appearance.gpu_scene.window_effects.is_empty());
     assert_eq!(boxes(&state), standing);
 }
 
-/// Pre-declaring theme window effects lets the broker compile programs upfront instead of
-/// stuttering on the first close frame; afterwards, responses reference them by handle.
+/// Paper burns a window it closes through its burn WGSL material and finishes by requesting close.
 #[test]
-fn the_themes_window_effects_are_handed_over_before_their_first_transition() {
-    use seeddesk_ui::appearance::window_effect::Kind;
-    let _theme = choosing("paper", false);
-    let paper = named("paper").expect("Paper ships").motion;
-    let state = desktop();
-    assert!(
-        state.appearance.gpu_scene.windows.is_empty(),
-        "nothing moves"
-    );
-    assert_eq!(
-        state.appearance.gpu_scene.window_effects,
-        paper.window_effect_sources(),
-        "every program a Paper transition draws through, in one answer"
-    );
-    assert!(state
-        .appearance
-        .gpu_scene
-        .window_effects
-        .contains(&Kind::Burn.source()));
-    let (state, _) = woken(state, 16_000);
-    assert!(state.appearance.gpu_scene.window_effects.is_empty());
-}
-
-/// Paper burns a window it closes: its surfaces through the burn effect, and
-/// the title bar the desktop draws for it cut into pieces the same burn
-/// recolours and takes away, as the broker takes the window's own.
-#[test]
-fn paper_burns_a_window_it_closes_title_bar_and_all() {
-    use seeddesk_ui::appearance::window_effect::Kind;
+fn paper_burns_a_window_it_closes_through_its_material() {
     let _theme = choosing("paper", false);
     let closing = named("paper")
         .expect("Paper ships")
         .motion
         .window_close
         .expect("Paper closes windows with a transition");
+    let declared = closing.effect_material.expect("Paper burn material");
     let state = desktop();
     let (state, _, _) = press_key(state, alt(), CLOSE_WINDOW_EVDEV_CODE);
     let (state, _) = woken(state, closing.transition().duration_micros() / 2);
     let effect = transform_of(&state, 1)
         .and_then(|transform| transform.effect)
         .expect("burning");
+    let material = effect.material.as_ref().expect("Paper's burn material");
     assert_eq!(
-        state.appearance.gpu_scene.window_effects,
-        [Kind::Burn.source()]
+        material.shader,
+        super::super::retained_scene::bundle_shader_id("paper", declared.id.as_str()).0
     );
+    assert_eq!(effect.morph, None);
     assert!(effect.progress < 1_000);
     let (_, action) = woken(state, closing.transition().duration_micros());
     assert_eq!(
@@ -1012,8 +1075,10 @@ fn paper_burns_a_window_it_closes_title_bar_and_all() {
     );
 }
 
-/// Flames start at the close button synced to the track clock and are drawn once—by the chrome run
-/// in front of title bar and window when present, otherwise by the window's transform.
+/// Flames start at the close button synced to the track clock and are carried once by the window's
+/// WGSL burn material (with overflow margins past the top edge) and never duplicated on chrome runs.
+/// The material's frame is the whole window, title bar included, which the render daemon burns
+/// together with the surface (`SurfaceWindowEffect::frame`).
 #[test]
 fn paper_sets_its_fire_off_at_the_close_button_and_draws_its_flames_once() {
     let _theme = choosing("paper", false);
@@ -1034,6 +1099,7 @@ fn paper_sets_its_fire_off_at_the_close_button_and_draws_its_flames_once() {
     let (state, _) = woken(state, closing.transition().duration_micros() / 3);
     let transform = transform_of(&state, 1).expect("burning");
     let effect = transform.effect.clone().expect("burning");
+    let material = effect.material.as_ref().expect("burning through material");
     let window = state
         .windows
         .iter()
@@ -1046,8 +1112,8 @@ fn paper_sets_its_fire_off_at_the_close_button_and_draws_its_flames_once() {
         .expect("a close button");
     let [left, top, width, height] = effect.frame.map(|value| value as f32 / 1024.0);
     let origin = [
-        effect.more_parameters[6] as f32 / 1024.0,
-        effect.more_parameters[7] as f32 / 1024.0,
+        material.uniforms[14] as f32 / 1024.0,
+        material.uniforms[15] as f32 / 1024.0,
     ];
     let at = [left + origin[0] * width, top + origin[1] * height];
     assert!(
@@ -1055,73 +1121,188 @@ fn paper_sets_its_fire_off_at_the_close_button_and_draws_its_flames_once() {
             && (at[1] - (close.y as f32 + close.height as f32 / 2.0)).abs() <= 1.0,
         "the fire starts at {at:?}, not at the close button {close:?}"
     );
-    assert!(effect.more_parameters[1] > 0, "it burns with flames");
+    assert!(material.uniforms[9] > 0, "it burns with flames");
     let track = transform.track.as_ref().expect("on a track");
     assert!(track.samples.len() > 1);
     assert!(effect.time_ms <= 1, "its clock starts with its track");
     let scene = &state.appearance.gpu_scene;
-    let carried_by_runs = scene
-        .scene_presentations
-        .iter()
-        .filter(|run| {
-            run.effect
-                .as_ref()
-                .is_some_and(|effect| effect.overlay.is_some())
-        })
-        .count();
-    let carried_by_window = usize::from(effect.overlay.is_some());
-    assert_eq!(
-        carried_by_runs + carried_by_window,
-        1,
-        "the flames are drawn exactly once"
+    assert!(
+        scene
+            .scene_presentations
+            .iter()
+            .all(|run| run.effect.is_none()),
+        "non-morph chrome runs carry no window shader: the daemon draws the title bar inside it"
     );
-    let margins = scene
-        .scene_presentations
-        .iter()
-        .filter_map(|run| run.effect.as_ref()?.overlay)
-        .chain(effect.overlay)
-        .next()
-        .expect("an overlay");
+    let extent = window_extent_of(window);
+    assert_eq!(
+        effect.frame.map(|value| value / 1024),
+        [extent.x, extent.y, extent.width, extent.height],
+        "the burn is measured over the whole window, its title bar included"
+    );
+    let margins = material.margin.expect("flames declare an overflow margin");
     assert!(
         margins[1] > 100 * 1024,
         "the flames reach past the top: {margins:?}"
     );
 }
 
+/// A closing window carries its theme's own WGSL shader for the render daemon, tuned as the theme
+/// tunes it and set off where the person pressed, while chrome runs carry no window material.
 #[test]
-fn a_burn_takes_pieces_of_the_chrome_away_and_lights_its_front() {
-    use seeddesk_ui::appearance::window_effect::Effect;
-    let burn: Effect = serde_json::from_value(serde_json::json!({
-        "name": "burn",
-        "parameters": { "ember": "#ffb347", "scorch": "#3a2414", "edge": 0.12, "grain": 24 }
-    }))
-    .expect("a burn");
-    let unit = SCENE_UNITS_PER_PIXEL;
-    let mut solids = vec![SolidSceneElement {
-        rectangle: SceneRect {
-            x: 0,
-            y: 0,
-            width: 300 * unit,
-            height: 200 * unit,
-        },
-        rgba: [230, 220, 200, 255],
-        pointer_opaque: true,
-    }];
-    let frame = [0.0, 0.0, f64::from(300 * unit), f64::from(200 * unit)];
-    affect_solids_for_tests(&mut solids, 0, burn, 0.5, frame, [300.0, 200.0]);
-    let covered: i64 = solids
-        .iter()
-        .map(|solid| i64::from(solid.rectangle.width) * i64::from(solid.rectangle.height))
-        .sum();
-    let whole = i64::from(300 * unit) * i64::from(200 * unit);
-    assert!(covered < whole, "pieces are gone");
-    assert!(covered > 0, "pieces still stand");
-    assert!(
-        solids
-            .iter()
-            .any(|solid| solid.rgba[0] > 240 && solid.rgba[2] < 150),
-        "the front glows"
+fn a_closing_window_carries_its_theme_s_own_shader_for_the_render_daemon() {
+    let _theme = choosing("paper", false);
+    let paper = named("paper").expect("Paper ships");
+    let reveal = paper.motion.window_close.expect("Paper burns its windows");
+    let declared = reveal.effect_material.expect("through a shader of its own");
+    let mut state = desktop();
+    for window in &mut state.windows {
+        window.decoration = WindowDecoration::Server;
+    }
+    let mut state = migrate_state(state);
+    refresh_scene(&mut state);
+    let (state, _, _) = press_key(state, alt(), CLOSE_WINDOW_EVDEV_CODE);
+    let (state, _) = woken(state, reveal.transition().duration_micros() / 3);
+    let effect = transform_of(&state, 1)
+        .and_then(|transform| transform.effect)
+        .expect("burning");
+    let material = effect.material.as_ref().expect("for the daemon");
+    assert_eq!(effect.morph, None);
+    assert_eq!(
+        material.shader,
+        super::super::retained_scene::bundle_shader_id("paper", declared.id.as_str()).0
     );
+    assert_eq!(
+        material.margin,
+        Some(
+            declared
+                .margin
+                .map(|side| side as i32 * SCENE_UNITS_PER_PIXEL)
+        )
+    );
+    assert!(!material.reads_backdrop);
+    assert!(material.uniforms[14] > 0, "lit at the close button");
+    let runs = &state.appearance.gpu_scene.scene_presentations;
+    assert!(runs.iter().all(|run| run.effect.is_none()));
+}
+
+/// A theme installed from an asset repository reaches the desktop published without its bundle,
+/// which the catalogue holds: all six window transitions draw as they do built in, through the
+/// shaders of that bundle, and morph transitions also carry their native `WindowMorphCrop`.
+#[test]
+fn a_repository_theme_s_windows_move_through_its_own_shaders_as_a_built_in_s_do() {
+    use seeddesk_core::desktop_protocol::WindowEffect;
+    use seeddesk_ui::appearance::theme::effect_material::EffectMaterial;
+    const NAMES: [&str; 6] = [
+        "open",
+        "close",
+        "minimise",
+        "unminimise",
+        "maximise",
+        "restore",
+    ];
+    let mut theme = named("paper").expect("Paper ships");
+    theme.particles = Default::default();
+    // Told apart by their first number, so that no transition passes for another.
+    let burn = theme.motion.window_close.expect("Paper burns its windows");
+    let burn = burn.effect_material.expect("through its own shader");
+    let numbered = |number: f32| {
+        let mut uniforms = burn.uniforms.unwrap_or_default();
+        uniforms[0] = number;
+        Some(EffectMaterial {
+            uniforms: Some(uniforms),
+            ..burn
+        })
+    };
+    let motion = &mut theme.motion;
+    let paper = "Paper moves its windows";
+    motion.window_unminimise = motion.window_minimise;
+    motion.window_open.as_mut().expect(paper).effect_material = numbered(1.0);
+    motion.window_close.as_mut().expect(paper).effect_material = numbered(2.0);
+    motion
+        .window_minimise
+        .as_mut()
+        .expect(paper)
+        .effect_material = numbered(3.0);
+    motion
+        .window_unminimise
+        .as_mut()
+        .expect(paper)
+        .effect_material = numbered(4.0);
+    motion
+        .window_maximise
+        .as_mut()
+        .expect(paper)
+        .effect_material = numbered(5.0);
+    motion.window_restore.as_mut().expect(paper).effect_material = numbered(6.0);
+    theme.validate().expect("a theme an author could write");
+
+    let effects = |theme: seeddesk_ui::appearance::theme::Theme, installed: bool| {
+        let _theme = if installed {
+            AppearanceGuard::installed(theme, |_| {})
+        } else {
+            AppearanceGuard::published(theme, |_| {})
+        };
+        let on_its_way = |state: DesktopState, window: u64| -> (DesktopState, WindowEffect) {
+            let (state, _) = woken(state, 40_000);
+            let effect = transform_of(&state, window)
+                .and_then(|transform| transform.effect)
+                .expect("a window on its way through an effect");
+            (state, effect)
+        };
+        let (_, opening) = on_its_way(arriving_window(settled(desktop())), 7);
+        let (state, maximising) = on_its_way(
+            caught_up(
+                changed(settled(desktop()), |state| maximize_window(state, 1)),
+                1,
+            ),
+            1,
+        );
+        let (state, restoring) = on_its_way(
+            caught_up(
+                changed(settled(state), |state| unmaximize_window(state, 1)),
+                1,
+            ),
+            1,
+        );
+        let (state, minimising) = on_its_way(
+            changed(settled(state), |state| minimize_window(state, 1)),
+            1,
+        );
+        let (state, returning) =
+            on_its_way(changed(settled(state), |state| restore_window(state, 1)), 1);
+        let (state, _, _) = press_key(settled(state), alt(), CLOSE_WINDOW_EVDEV_CODE);
+        let (_, closing) = on_its_way(state, 1);
+        [
+            opening, closing, minimising, returning, maximising, restoring,
+        ]
+    };
+    // Each on a thread of its own, since a thread keeps one desktop's motion.
+    let apart = |installed| {
+        let theme = theme.clone();
+        std::thread::spawn(move || effects(theme, installed))
+            .join()
+            .expect("the windows move")
+    };
+    let shader_of =
+        |name: &str| super::super::retained_scene::bundle_shader_id(name, burn.id.as_str()).0;
+    let (built_in, repository) = (apart(false), apart(true));
+    for (index, (mut built_in, repository)) in built_in.into_iter().zip(repository).enumerate() {
+        let name = NAMES[index];
+        let own = repository.material.as_ref();
+        let own = own.unwrap_or_else(|| panic!("{name} draws through its own shader"));
+        assert_eq!(own.shader, shader_of("repository:demo:paper"), "{name}");
+        let number = i32::try_from(index + 1).expect("a small number");
+        assert_eq!(own.uniforms[0], number * 1_024, "{name}");
+        assert_eq!(
+            repository.morph.is_some(),
+            index >= 4,
+            "{name}: morph crop is carried on maximise and restore"
+        );
+        let built_in_material = built_in.material.as_mut().expect("Paper's own shader");
+        assert_eq!(built_in_material.shader, shader_of("paper"), "{name}");
+        built_in_material.shader = own.shader;
+        assert_eq!(repository, built_in, "{name}");
+    }
 }
 
 #[test]
@@ -1222,11 +1403,17 @@ fn every_theme_opens_a_launch_s_frame_as_its_window_and_the_window_goes_on_from_
             );
             assert_eq!(window.pivot, frame.pivot, "{name}: about the same point");
             assert_eq!(
+                frame.effect, None,
+                "{name}: launch frames carry no window shader"
+            );
+            assert_eq!(
                 window
                     .effect
-                    .map(|effect| (effect.parameters, effect.frame)),
-                frame.effect.map(|effect| (effect.parameters, effect.frame)),
-                "{name}: through the same effect over the same frame"
+                    .as_ref()
+                    .and_then(|effect| effect.material.as_ref())
+                    .is_some(),
+                reveal.effect_material.is_some(),
+                "{name}: window carries its reveal material"
             );
             assert_eq!(
                 crate::sound::played().len(),
@@ -1263,63 +1450,37 @@ fn every_theme_opens_a_launch_s_frame_as_its_window_and_the_window_goes_on_from_
     }
 }
 
-/// Broker-tracked transitions ask for a single wake-up at completion; shell-drawn overlays
-/// (Sci-Fi's line of light, Conversation Pit's cushion after landing) request per-frame wakes only
-/// while drawn.
+/// Broker-tracked transitions ask for a single wake-up at completion: whatever a theme draws
+/// with a moving window is drawn by its window effect on the broker, so no theme asks for a
+/// frame afresh while one opens or closes.
 #[test]
 fn a_transition_on_a_track_asks_to_be_woken_only_when_it_has_run() {
-    let paper = {
-        let _theme = choosing("paper", false);
-        let opening = named("paper")
-            .expect("Paper ships")
-            .motion
-            .window_open
-            .expect("it opens windows with a transition");
-        let state = arriving_window(settled(desktop()));
-        (
-            state.wake_after_micros,
-            opening.transition().duration_micros(),
-        )
-    };
-    assert_eq!(paper.0, Some(paper.1));
-    let pit = {
-        let _theme = choosing("conversation-pit", false);
-        let opening = named("conversation-pit")
-            .expect("Conversation Pit ships")
-            .motion
-            .window_open
-            .expect("it opens windows with a transition");
-        let state = arriving_window(settled(desktop()));
-        (
-            state.wake_after_micros,
-            opening.transition().duration_micros(),
-        )
-    };
-    assert_eq!(
-        pit.0,
-        Some((pit.1 as f32 * 0.45) as u64),
-        "the cushion asks for the moment its window lands"
-    );
-    std::thread::spawn(|| {
-        let _theme = choosing("sci-fi", false);
-        let closing = named("sci-fi")
-            .expect("Sci-Fi ships")
-            .motion
-            .window_close
-            .expect("Sci-Fi closes windows with a transition");
-        let (state, _, _) = press_key(settled(desktop()), alt(), CLOSE_WINDOW_EVDEV_CODE);
-        let duration = closing.transition().duration_micros();
-        let (state, _) = woken(state, duration / 2);
-        assert_eq!(
-            state.wake_after_micros,
-            Some(FLOURISH_FRAME_MICROS),
-            "the line of light is drawn afresh"
-        );
-        let (state, _) = woken(state, duration / 2 + 1);
-        assert_ne!(state.wake_after_micros, Some(FLOURISH_FRAME_MICROS));
-    })
-    .join()
-    .expect("Sci-Fi's close");
+    for name in ["paper", "conversation-pit", "sci-fi", "kintsugi", "vitrail"] {
+        std::thread::spawn(move || {
+            let _theme = choosing(name, false);
+            let motion = named(name).expect("it ships").motion;
+            if let Some(opening) = motion.window_open {
+                let state = arriving_window(settled(desktop()));
+                assert_eq!(
+                    state.wake_after_micros,
+                    Some(opening.transition().duration_micros()),
+                    "{name}: an opening asks only for its end"
+                );
+            }
+            if let Some(closing) = motion.window_close {
+                let (state, _, _) = press_key(settled(desktop()), alt(), CLOSE_WINDOW_EVDEV_CODE);
+                let duration = closing.transition().duration_micros();
+                let (state, _) = woken(state, duration / 2);
+                assert_eq!(
+                    state.wake_after_micros,
+                    Some(duration - duration / 2),
+                    "{name}: a closing asks only for its end"
+                );
+            }
+        })
+        .join()
+        .unwrap_or_else(|_| panic!("{name} failed"));
+    }
 }
 
 fn window_of(state: &DesktopState, id: u64) -> DesktopWindow {
@@ -1378,7 +1539,7 @@ fn under_original_and_under_reduced_motion_windows_change_places_at_once() {
 /// the client redraws, fades out the projection, then widens a crop to full screen.
 #[test]
 fn sci_fi_holds_a_maximised_window_where_it_stood_then_projects_it_into_its_new_place() {
-    use seeddesk_ui::appearance::window_effect;
+    use seeddesk_core::desktop_protocol::morph_decoded;
     let _theme = choosing("sci-fi", false);
     let maximise = named("sci-fi")
         .expect("Sci-Fi ships")
@@ -1405,13 +1566,21 @@ fn sci_fi_holds_a_maximised_window_where_it_stood_then_projects_it_into_its_new_
         start.translation,
         [(from.x - to.x) * unit, (from.y - to.y) * unit]
     );
-    let effect = start.effect.expect("drawn through the morph's program");
+    let effect = start.effect.expect("drawn through the native morph crop");
+    let morph = effect.morph.expect("native morph crop");
     assert_eq!(
-        state.appearance.gpu_scene.window_effects[effect.program as usize],
-        window_effect::morph_source(maximise.effect, maximise.stagger)
+        morph.stagger,
+        [
+            (maximise.stagger[0] * 1_000.0).round() as u16,
+            (maximise.stagger[1] * 1_000.0).round() as u16,
+        ]
     );
-    assert!(window_effect::morph_decoded(f32::from(effect.progress) / 1_000.0).0);
-    assert!(effect.parameters[6] < 1_024 && effect.parameters[7] < 1_024);
+    assert_eq!(
+        effect.material.is_some(),
+        maximise.effect_material.is_some()
+    );
+    assert!(morph_decoded(f32::from(effect.progress) / 1_000.0).0);
+    assert!(morph.reach[0] < 1_024 && morph.reach[1] < 1_024);
     assert!(
         held_window(&state, 1).is_some_and(|held| held.rectangle == before.rectangle),
         "its old title bar stands where it stood"
@@ -1421,12 +1590,11 @@ fn sci_fi_holds_a_maximised_window_where_it_stood_then_projects_it_into_its_new_
     let (state, _) = woken(state, maximise.hold_micros() + 40_000);
     let travelling = transform_of(&state, 1).expect("travelling");
     let progress = travelling.effect.expect("still drawn through it").progress;
-    assert!(!window_effect::morph_decoded(f32::from(progress) / 1_000.0).0);
+    assert!(!morph_decoded(f32::from(progress) / 1_000.0).0);
     assert!(held_window(&state, 1).is_none());
     let (state, _) = woken(state, maximise.duration_micros());
     assert_eq!(transform_of(&state, 1), None);
     assert!(state.appearance.gpu_scene.accepts_window_input(1));
-    assert!(state.appearance.gpu_scene.window_effects.is_empty());
     assert_eq!(state.wake_after_micros, None);
 }
 
@@ -1434,7 +1602,7 @@ fn sci_fi_holds_a_maximised_window_where_it_stood_then_projects_it_into_its_new_
 /// until caught up—or gives up and proceeds after a bounded wait.
 #[test]
 fn a_maximised_window_waits_for_a_slow_program_before_it_travels() {
-    use seeddesk_ui::appearance::window_effect;
+    use seeddesk_core::desktop_protocol::morph_decoded;
     let _theme = choosing("sci-fi", false);
     let maximise = named("sci-fi")
         .expect("Sci-Fi ships")
@@ -1444,8 +1612,8 @@ fn a_maximised_window_waits_for_a_slow_program_before_it_travels() {
     let holding = |state: &DesktopState| {
         let effect = transform_of(state, 1)
             .and_then(|transform| transform.effect)
-            .expect("on its way, through the morph's program");
-        window_effect::morph_decoded(f32::from(effect.progress) / 1_000.0).0
+            .expect("on its way, through the native morph crop");
+        morph_decoded(f32::from(effect.progress) / 1_000.0).0
     };
     let state = changed(settled(desktop()), |state| maximize_window(state, 1));
     // Its theme's own hold has run and its travel would be half done, but
@@ -1466,6 +1634,75 @@ fn a_maximised_window_waits_for_a_slow_program_before_it_travels() {
     assert_eq!(state.wake_after_micros, None);
 }
 
+/// A morph's `hold_uniform` carries how long it holds in seconds, live: the theme's own hold and
+/// the longest redraw wait while its program has drawn nothing new, then the hold it actually
+/// had once its program caught up, so a shader timing its travel on the effect clock lands with
+/// the window rather than ahead of it.
+#[test]
+fn a_morph_hands_its_material_its_live_hold_including_the_redraw_wait() {
+    let _theme = choosing("conversation-pit", false);
+    let maximise = named("conversation-pit")
+        .expect("Conversation Pit ships")
+        .motion
+        .window_maximise
+        .expect("Conversation Pit moves a window growing to fill its screen");
+    let slot = usize::from(
+        maximise
+            .effect_material
+            .and_then(|material| material.hold_uniform)
+            .expect("its cushion reads the hold"),
+    );
+    let held = |state: &DesktopState| {
+        transform_of(state, 1)
+            .and_then(|transform| transform.effect)
+            .and_then(|effect| effect.material)
+            .expect("drawn through its cushion")
+            .uniforms[slot]
+    };
+    let seconds =
+        |micros: u64| (micros as f32 / 1_000_000.0 * SCENE_UNITS_PER_PIXEL as f32).round() as i32;
+    let state = changed(settled(desktop()), |state| maximize_window(state, 1));
+    assert_eq!(
+        held(&state),
+        seconds(maximise.hold_micros() + 300_000),
+        "while its program has drawn nothing new it may hold for the longest wait"
+    );
+    let waited = 120_000;
+    let (state, _) = woken(state, maximise.hold_micros() + waited);
+    let state = caught_up(state, 1);
+    assert_eq!(
+        held(&state),
+        seconds(maximise.hold_micros() + waited),
+        "once its program caught up it holds exactly as long as it waited"
+    );
+}
+
+/// Every transition other than a morph hands its `hold_uniform` zero.
+#[test]
+fn a_transition_that_does_not_morph_hands_its_hold_uniform_zero() {
+    let mut theme = named("conversation-pit").expect("Conversation Pit ships");
+    let opening = theme
+        .motion
+        .window_open
+        .as_mut()
+        .expect("Conversation Pit opens windows with a transition");
+    let material = opening
+        .effect_material
+        .as_mut()
+        .expect("its opening lands on its cushion");
+    material.hold_uniform = Some(5);
+    material.uniforms = Some([7.0; 16]);
+    let _theme = AppearanceGuard::published(theme, |_| {});
+    let state = arriving_window(settled(desktop()));
+    let uniforms = transform_of(&state, 7)
+        .and_then(|transform| transform.effect)
+        .and_then(|effect| effect.material)
+        .expect("drawn through its cushion")
+        .uniforms;
+    assert_eq!(uniforms[5], 0);
+    assert_eq!(uniforms[4], 7 * SCENE_UNITS_PER_PIXEL);
+}
+
 #[test]
 fn a_window_going_back_is_stretched_from_the_screen_it_filled_onto_its_place() {
     let _theme = choosing("paper", false);
@@ -1481,8 +1718,9 @@ fn a_window_going_back_is_stretched_from_the_screen_it_filled_onto_its_place() {
     assert!(!state.windows[0].presentation.maximized);
     let start = transform_of(&state, 1).expect("on its way back");
     assert!(start.scale.iter().all(|share| *share > 1_000), "{start:?}");
-    let effect = start.effect.expect("drawn through the morph's program");
-    assert_eq!(effect.parameters[6..], [1_024, 1_024]);
+    let effect = start.effect.expect("drawn through the native morph crop");
+    let morph = effect.morph.expect("native morph crop");
+    assert_eq!(morph.reach, [1_024, 1_024]);
     let (state, _) = woken(state, restore.duration_micros());
     assert_eq!(transform_of(&state, 1), None);
     assert_eq!(state.wake_after_micros, None);

@@ -1,7 +1,7 @@
 //! Cached output-sized background pixels, prepared outside the generation's
 //! input/render request loop. The same placement math drives the Control app.
 use super::*;
-use seeddesk_ui::appearance::theme::DesktopPrint;
+use seeddesk_ui::appearance::theme::ThemeBackgroundImage;
 use seeddesk_ui::appearance::{self as visual, Background, Image, Store};
 use std::sync::mpsc;
 
@@ -11,7 +11,7 @@ struct Target {
     output: Rect,
     scale: u32,
     background: Background,
-    print: Option<DesktopPrint>,
+    background_image: Option<ThemeBackgroundImage>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Key {
@@ -45,272 +45,99 @@ type PreparedBackgrounds = std::result::Result<(Key, Vec<Art>), String>;
 thread_local! { static BACKGROUNDS: RefCell<[Cache; 2]> = RefCell::new([Cache::default(), Cache::default()]); }
 
 thread_local! {
-    static REACTIVE_GROUND: Cell<bool> = const { Cell::new(false) };
+    static MODULE_GROUND: Cell<bool> = const { Cell::new(false) };
 }
 
-// Identity is private to the composing generation. Neither the window
-// extents nor a snapshot of the desktop ever crosses the thread boundary.
-pub(super) struct ArtRequest {
-    pub(super) theme: Arc<visual::theme::Theme>,
-    pub(super) access: theme_access::Access,
-    pub(super) outputs: Vec<(String, OutputGrid)>,
-}
-impl ArtRequest {
-    pub(super) fn matches(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.theme, &other.theme)
-            && self.access == other.access
-            && self.outputs == other.outputs
-    }
-}
+/// How finely the time of day reaches a background: five minutes, so a
+/// background following the hour is declared anew a dozen times an hour.
+const DAY_STEPS: u16 = 24 * 12;
 
-struct Pending<T> {
-    request: ArtRequest,
-    result: mpsc::Receiver<Vec<T>>,
+/// The time of day `time` stands at, zero at midnight to one, to the
+/// nearest five minutes before it.
+pub(super) fn day_of(time: Option<WallClockTime>) -> f32 {
+    let Some(time) = time else {
+        return 0.5;
+    };
+    let minutes = u16::from(time.hour.min(23)) * 60 + u16::from(time.minute.min(59));
+    f32::from(minutes / 5) / f32::from(DAY_STEPS)
 }
 
-pub(super) struct ArtWorker<T> {
-    pending: Option<Pending<T>>,
-    // The receiver goes away immediately on discard. Only this weak
-    // reference remains until the old worker has finished painting.
-    busy: std::sync::Weak<()>,
-    pub(super) needed: bool,
+/// True while any display shows the theme's own background; user-chosen pictures or colours draw
+/// above the theme layer and hide living backgrounds, materials, and corner accents.
+pub(super) fn shows_built_in(state: &DesktopState) -> bool {
+    let preferences = visual::current().preferences;
+    state
+        .displays
+        .iter()
+        .filter(|display| display.mirror_of.is_none())
+        .any(|display| *preferences.background_for(&display.name, false) == Background::BuiltIn)
 }
 
-pub(super) struct ArtDelivery<T> {
-    send: mpsc::SyncSender<Vec<T>>,
-    _busy: Arc<()>,
-}
-
-impl<T> ArtDelivery<T> {
-    #[cfg(test)]
-    pub(super) fn test_channel() -> (Self, mpsc::Receiver<Vec<T>>) {
-        let (send, receive) = mpsc::sync_channel(1);
-        (
-            Self {
-                send,
-                _busy: Arc::new(()),
-            },
-            receive,
-        )
-    }
-
-    pub(super) fn supply(self, art: Vec<T>) -> bool {
-        self.send.send(art).is_ok()
-    }
-}
-
-impl<T> Default for ArtWorker<T> {
-    fn default() -> Self {
-        Self {
-            pending: None,
-            busy: std::sync::Weak::new(),
-            needed: false,
+/// True if `output_index` (shared by `state.outputs` and `state.displays`) shows the theme's
+/// background; mirrors follow their source display and missing entries use the global choice.
+pub(super) fn output_shows_built_in(state: &DesktopState, output_index: usize) -> bool {
+    let preferences = visual::current().preferences;
+    let background = match state.displays.get(output_index) {
+        Some(display) => {
+            preferences.background_for(display.mirror_of.as_deref().unwrap_or(&display.name), false)
         }
-    }
+        None => &preferences.background,
+    };
+    *background == Background::BuiltIn
 }
 
-impl<T: Send + 'static> ArtDelivery<T> {
-    pub(super) fn launch<I: Send + 'static, S: Send + 'static>(
-        self,
-        name: &'static str,
-        inputs: Vec<I>,
-        spec: S,
-        paint: fn(Vec<I>, &S) -> Vec<T>,
-    ) -> bool {
-        std::thread::Builder::new()
-            .name(name.into())
-            .spawn(move || {
-                #[cfg(test)]
-                let cpu = || {
-                    seeddesk_core::clock::measurement_cpu(seeddesk_core::clock::CpuClock::Thread)
-                        .unwrap_or_default()
-                };
-                #[cfg(test)]
-                let start = cpu();
-                let art = paint(inputs, &spec);
-                #[cfg(test)]
-                eprintln!(
-                    "{name} cold art worker, {} displays, thread CPU {:?}",
-                    art.len(),
-                    cpu().saturating_sub(start)
-                );
-                if self.supply(art) {
-                    ring_doorbell();
-                }
-            })
-            .is_ok()
-    }
-}
-
-impl<T> ArtWorker<T> {
-    pub(super) fn discard(&mut self) {
-        self.pending = None;
-        self.needed = false;
-    }
-    pub(super) fn adopt<S: Clone>(
-        &mut self,
-        request: ArtRequest,
-        spec: &S,
-        start: impl FnOnce(Vec<OutputGrid>, S, ArtDelivery<T>) -> bool,
-    ) -> Option<(ArtRequest, Vec<T>)> {
-        if self
-            .pending
-            .as_ref()
-            .is_some_and(|p| !p.request.matches(&request))
-        {
-            self.discard();
-        }
-        self.needed = true;
-        if self.pending.is_none() {
-            if self.busy.strong_count() > 0 {
-                return None;
-            }
-            let grids = request.outputs.iter().map(|(_, g)| *g).collect();
-            let (send, result) = mpsc::sync_channel(1);
-            let busy = Arc::new(());
-            self.busy = Arc::downgrade(&busy);
-            if !start(grids, spec.clone(), ArtDelivery { send, _busy: busy }) {
-                self.discard();
-                return None;
-            }
-            self.pending = Some(Pending { request, result });
-        }
-        let pending = self.pending.as_ref()?;
-        match pending.result.try_recv() {
-            Err(mpsc::TryRecvError::Empty) => None,
-            Err(mpsc::TryRecvError::Disconnected) => {
-                self.discard();
-                None
-            }
-            Ok(art) => {
-                let request = self.pending.take()?.request;
-                self.needed = false;
-                Some((request, art))
-            }
-        }
-    }
-}
-
-/// A new session and a rejected proposal both invalidate physical
-/// history. A complete picture of the same session does not.
-pub(super) fn discard_history() {
-    granular::discard();
-    puppet::discard();
-    discard_on_hold();
-}
-
-/// Retire only art that cannot be kept through a held text selection.
-/// The sand bed can stay frozen while its supporting picture is held.
-pub(super) fn discard_on_hold() {
-    contours::discard();
-    braid::discard();
-    growth::discard();
-    flock::discard();
-    inlay::discard();
-    photogram::discard();
-    magnetism::discard();
+/// Whether the machine runs on battery, as far as the broker knows: an
+/// unknown power source is not one.
+pub(super) fn on_battery(state: &DesktopState) -> bool {
+    state.power.on_battery == Some(true)
 }
 
 /// The cache key and the grid painter ask for the very same ground in
 /// this scope. Keep that ground off personal pictures and colours.
 pub(super) struct GridGround(bool);
 
-pub(super) fn ground_operation() -> Option<theme_access::Operation> {
-    visual::theme::with(|theme| {
-        if theme.puppet.is_some() {
-            Some(theme_access::Operation::ReadPointer)
-        } else if theme.wave_field.is_some()
-            || theme.route.is_some()
-            || theme.optics.is_some()
-            || theme.braid.is_some()
-            || theme.photogram.is_some()
-            || theme.contours.is_some()
-            || theme.growth.is_some()
-            || theme.magnetism.is_some()
-            || theme.strings.is_some()
-            || theme.granular.is_some()
-            || theme.flock.is_some()
-            || theme.inlay.is_some()
-        {
-            Some(theme_access::Operation::ReactToWindows)
-        } else {
-            None
-        }
-    })
+/// Whether the theme's own module may draw behind the desktop's icons. The
+/// renderer runs it and nothing measures its drawing against the labels. Only
+/// High contrast stops every module: one may keep drawing with Reduce motion
+/// on or screen effects off.
+fn module_draws_background() -> bool {
+    !visual::high_contrast()
+        && visual::theme::with(|theme| {
+            let module = theme.bundle.as_ref().and_then(|b| b.wasm.as_ref());
+            module.is_some_and(|module| {
+                module
+                    .allowed_layers
+                    .contains(&visual::theme::WasmDecorationLayer::Background)
+            })
+        })
 }
 
 impl GridGround {
     pub(super) fn enter(state: &DesktopState, index: Option<usize>) -> Self {
-        let operation = ground_operation();
-        let reactive = operation.is_some_and(|op| {
-            index.is_some_and(|i| living_background::output_shows_built_in(state, i))
-                && theme_access::allows(state, op)
-        });
-        Self(REACTIVE_GROUND.replace(reactive))
+        // While a module draws nothing its ground is the desktop's own colour.
+        let module_ground =
+            index.is_some_and(|i| output_shows_built_in(state, i)) && module_draws_background();
+        Self(MODULE_GROUND.replace(module_ground))
     }
 }
 
 impl Drop for GridGround {
     fn drop(&mut self) {
-        REACTIVE_GROUND.set(self.0);
+        MODULE_GROUND.set(self.0);
     }
 }
 
 /// The grid is composed separately from the pictures. Its labels always
-/// keep the checked ground when a print is enabled, even while it loads.
+/// keep the checked ground when a theme background image is enabled, even while it loads.
 pub(super) fn print_ground() -> Option<[u8; 4]> {
-    (DesktopPrint::current().is_some() || REACTIVE_GROUND.get()).then(desktop_background_rgba)
-}
-
-/// Admit decorative artwork as a unit after composing the real controls.
-/// Count placements even when outputs share immutable pixels. The retained
-/// background has fewer raster slots than a full protocol scene.
-pub(super) fn art_fits(state: &DesktopState, solids: usize, layers: usize, bytes: usize) -> bool {
-    let images = state.background_rasters.len() + layers;
-    let ground = state.background.len() + solids + images;
-    let visible = state.scene.len() + state.scene_rasters.len();
-    let capture = state.capture_scene.len() + state.capture_scene_rasters.len();
-    images <= retained_scene::MAX_BACKGROUND_RASTERS
-        && ground + visible.max(capture) <= SCENE_ELEMENT_BUDGET
-        && ground + visible + capture <= DESKTOP_SCENE_ELEMENT_BUDGET
-        && bytes
-            + state
-                .background_rasters
-                .iter()
-                .chain(&state.scene_rasters)
-                .chain(&state.capture_scene_rasters)
-                .map(|r| r.image.pixels.len())
-                .sum::<usize>()
-            <= MAX_DESKTOP_RASTER_BYTES
-}
-
-/// Place the complete set behind the desktop grid. A caller with sound or
-/// animation can suppress it when the corresponding art did not fit.
-pub(super) fn append_layers<'a>(
-    state: &mut DesktopState,
-    layers: impl Iterator<Item = &'a RasterSceneElement> + Clone,
-) -> bool {
-    let (count, bytes) = layers
-        .clone()
-        .fold((0, 0), |(n, b), r| (n + 1, b + r.image.pixels.len()));
-    if !art_fits(state, 0, count, bytes) {
-        return false;
-    }
-    let before = state.background.len() as u32;
-    state
-        .background_rasters
-        .extend(layers.cloned().map(|mut layer| {
-            layer.solid_elements_before = before;
-            layer
-        }));
-    true
+    (ThemeBackgroundImage::current().is_some() || MODULE_GROUND.get()).then(desktop_background_rgba)
 }
 
 fn targets(state: &ProtocolDesktopState, preferences: &visual::Preferences, locked: bool) -> Key {
-    let print = if locked {
+    let background_image = if locked {
         None
     } else {
-        DesktopPrint::current()
+        ThemeBackgroundImage::current()
     };
     let mut key = Key {
         locked,
@@ -326,8 +153,8 @@ fn targets(state: &ProtocolDesktopState, preferences: &visual::Preferences, lock
                     name: display.name.clone(),
                     output: *state.outputs.get(index)?,
                     scale: display.scale_percent,
-                    print: if background == Background::BuiltIn {
-                        print
+                    background_image: if background == Background::BuiltIn {
+                        background_image.clone()
                     } else {
                         None
                     },
@@ -336,11 +163,11 @@ fn targets(state: &ProtocolDesktopState, preferences: &visual::Preferences, lock
             })
             .collect(),
     };
-    // A print is optional. On a wall of large displays prioritise personal
-    // pictures, and fall back to the theme's colour for the rest.
-    if print.is_some() && validate_budget(&key).is_err() {
+    // A theme background image is optional. On a wall of large displays
+    // prioritise personal pictures, and fall back to the theme's colour for the rest.
+    if background_image.is_some() && validate_budget(&key).is_err() {
         for target in &mut key.targets {
-            target.print = None;
+            target.background_image = None;
         }
     }
     key
@@ -378,7 +205,9 @@ pub(super) fn prepare_background_change(
 fn validate_budget(key: &Key) -> std::result::Result<(), String> {
     let mut bytes = 0_u64;
     for target in &key.targets {
-        if target.print.is_none() && !matches!(target.background, Background::Image { .. }) {
+        if target.background_image.is_none()
+            && !matches!(target.background, Background::Image { .. })
+        {
             continue;
         }
         let (width, height) = device_size(target)?;
@@ -415,12 +244,12 @@ fn device_size(target: &Target) -> std::result::Result<(u32, u32), String> {
     Ok((width, height))
 }
 
-/// Decode a built-in illustration once per preparation, on the same worker
-/// as personal pictures.
-fn illustration(print: DesktopPrint) -> Result<Image, String> {
-    let bitmap =
-        seeddesk_core::icon::decode_png_with_max_pixels(print.png(), visual::MAX_IMAGE_PIXELS)
-            .map_err(|error| format!("The desktop illustration could not be read: {error}"))?;
+/// Decode a theme's bundle background image once per preparation, on the same
+/// worker as personal pictures.
+fn illustration(image: &ThemeBackgroundImage, home: Option<&Path>) -> Result<Image, String> {
+    let bytes = image.read_bytes(home)?;
+    let bitmap = seeddesk_core::icon::decode_png_with_max_pixels(&bytes, visual::MAX_IMAGE_PIXELS)
+        .map_err(|error| format!("The desktop illustration could not be read: {error}"))?;
     Ok(Image {
         width: bitmap.width,
         height: bitmap.height,
@@ -436,8 +265,8 @@ fn raster(target: &Target, source: &Image) -> Result<Arc<RasterImage>, String> {
         .map_err(|_| "There is not enough memory to prepare this background.")?;
     for y in 0..height {
         for x in 0..width {
-            let pixel = match target.print {
-                Some(print) => print.sample(source, [width, height], [x, y]),
+            let pixel = match target.background_image.as_ref() {
+                Some(image) => image.sample(source, [width, height], [x, y]),
                 None => source.sample(&target.background, [width, height], [x, y]),
             };
             pixels.extend_from_slice(&pixel);
@@ -452,21 +281,40 @@ fn raster(target: &Target, source: &Image) -> Result<Arc<RasterImage>, String> {
     }))
 }
 
-fn prepare(key: Key, store: Store) -> std::result::Result<(Key, Vec<Art>), String> {
+fn prepare(
+    key: Key,
+    store: Store,
+    home: Option<PathBuf>,
+) -> std::result::Result<(Key, Vec<Art>), String> {
     validate_budget(&key)?;
     let mut images = BTreeMap::new();
-    let print = key
+    let theme_image = match key
         .targets
         .iter()
-        .find_map(|target| target.print)
-        .map(illustration)
-        .transpose()?;
+        .find_map(|target| target.background_image.as_ref())
+        .map(|image| illustration(image, home.as_deref()))
+        .transpose()
+    {
+        Ok(image) => image,
+        Err(reason) => {
+            eprintln!("theme_background_image_unavailable reason={reason}");
+            None
+        }
+    };
     let mut art = Vec::new();
     for target in &key.targets {
         let (rgba, image) = match &target.background {
             Background::BuiltIn => {
-                let image = if let (Some(_), Some(source)) = (target.print, print.as_ref()) {
-                    Some(raster(target, source)?)
+                let image = if let (Some(_), Some(source)) =
+                    (target.background_image.as_ref(), theme_image.as_ref())
+                {
+                    match raster(target, source) {
+                        Ok(image) => Some(image),
+                        Err(reason) => {
+                            eprintln!("theme_background_image_unavailable reason={reason}");
+                            None
+                        }
+                    }
                 } else {
                     None
                 };
@@ -534,13 +382,14 @@ fn art(state: &DesktopState, locked: bool) -> Vec<Art> {
         if cache.receiver.is_none() && cache.requested.as_ref() != Some(&key) {
             if let Some(home) = session_home() {
                 let store = Store::new(visual::directory_for_home(home));
+                let home = home.to_owned();
                 let (sender, receiver) = mpsc::sync_channel(1);
                 let requested = key.clone();
                 cache.requested = Some(key.clone());
                 match std::thread::Builder::new()
                     .name("background-pixels".into())
                     .spawn(move || {
-                        let _ = sender.send(prepare(requested, store));
+                        let _ = sender.send(prepare(requested, store, Some(home)));
                         // The next request takes the art in: ask for one now
                         // rather than leave it to whatever wakes the desktop.
                         crate::desktop::ring_doorbell();
@@ -563,7 +412,7 @@ fn art(state: &DesktopState, locked: bool) -> Vec<Art> {
                     target.name == held.target.name
                         && target.output == held.target.output
                         && target.scale == held.target.scale
-                        && target.print == held.target.print
+                        && target.background_image == held.target.background_image
                 })
             })
             .cloned()
@@ -582,14 +431,15 @@ pub(super) fn desktop_background_art(
 /// worker result before that frame, independent of thread scheduling.
 #[cfg(test)]
 pub(super) fn prepare_gallery_print(state: &DesktopState, home: &Path) {
-    if DesktopPrint::current().is_some() && !generation_state(state).locked() {
+    if ThemeBackgroundImage::current().is_some() && !generation_state(state).locked() {
         let key = targets(state, &visual::current().preferences, false);
         BACKGROUNDS.with(|held| {
             let mut caches = held.borrow_mut();
             let cache = &mut caches[0];
             if cache.requested.as_ref() != Some(&key) || cache.receiver.is_some() {
                 let store = Store::new(visual::directory_for_home(home));
-                let (key, art) = prepare(key, store).expect("the gallery's desktop print");
+                let (key, art) = prepare(key, store, Some(home.to_owned()))
+                    .expect("the gallery's desktop print");
                 *cache = Cache {
                     requested: Some(key),
                     held: art,
@@ -636,7 +486,7 @@ pub(super) fn rasterized_background(
     locked: bool,
     solids: &mut Vec<SolidSceneElement>,
 ) -> std::result::Result<Vec<RasterSceneElement>, String> {
-    let (_, art) = prepare(targets(state, preferences, locked), store.clone())?;
+    let (_, art) = prepare(targets(state, preferences, locked), store.clone(), None)?;
     Ok(placements(art, solids))
 }
 
@@ -677,18 +527,9 @@ pub(super) fn push_lock_background(
 
 /// Whether the art of the desktop's background, or with `locked` the lock
 /// screen's, is still being prepared off the request loop or not yet taken
-/// in. Only the desktop can be waiting for an authorised theme's artwork.
+/// in.
 pub(super) fn backgrounds_preparing(locked: bool) -> bool {
     BACKGROUNDS.with(|held| held.borrow()[usize::from(locked)].receiver.is_some())
-        || (!locked
-            && (contours::preparing()
-                || optics::preparing()
-                || growth::preparing()
-                || strings::preparing()
-                || flock::preparing()
-                || photogram::preparing()
-                || magnetism::preparing()
-                || puppet::preparing()))
 }
 
 pub(super) fn background_warnings() -> Vec<String> {
@@ -783,7 +624,7 @@ mod tests {
         let previous = visual::current();
         visual::adopt(visual::Snapshot::default());
         let key = targets(&state, &Preferences::default(), false);
-        let (_, held) = prepare(key.clone(), Store::new(fixture.path().to_owned())).unwrap();
+        let (_, held) = prepare(key.clone(), Store::new(fixture.path().to_owned()), None).unwrap();
         // Model the worker's completed result, so the assertion does not
         // depend on whether a background thread ran between two key events.
         let old_cache = BACKGROUNDS.with(|caches| {
@@ -815,10 +656,16 @@ mod tests {
         state.outputs[0].height = 180;
         let mut preferences = Preferences::default();
         let key = targets(&state, &preferences, false);
-        assert_eq!(key.targets[0].print, Some(DesktopPrint::Koi));
+        let bg = key.targets[0]
+            .background_image
+            .as_ref()
+            .expect("kohaku carries a bundle background image");
+        assert_eq!(bg.theme_name, "kohaku");
+        assert_eq!(bg.asset_id, "koi");
+        assert!(bg.rotate_portrait);
         let fixture = tempfile::tempdir().unwrap();
         let store = Store::new(fixture.path().to_owned());
-        let (_, art) = prepare(key, store.clone()).unwrap();
+        let (_, art) = prepare(key, store.clone(), None).unwrap();
         let placed = placements(art, &mut Vec::new());
         let landscape = &placed[0].image;
         let (pixels, remainder) = landscape.pixels.as_chunks::<4>();
@@ -826,7 +673,7 @@ mod tests {
         assert!(pixels.iter().any(|pixel| *pixel != pixels[0]));
         state.outputs[0].width = 180;
         state.outputs[0].height = 320;
-        let (_, art) = prepare(targets(&state, &preferences, false), store).unwrap();
+        let (_, art) = prepare(targets(&state, &preferences, false), store, None).unwrap();
         let placed = placements(art, &mut Vec::new());
         let portrait = &placed[0].image;
         assert_eq!(
@@ -838,8 +685,11 @@ mod tests {
             portrait.pixels[top_right..top_right + 4],
             landscape.pixels[..4]
         );
-        let plain =
-            |locked, prefs: &Preferences| targets(&state, prefs, locked).targets[0].print.is_none();
+        let plain = |locked, prefs: &Preferences| {
+            targets(&state, prefs, locked).targets[0]
+                .background_image
+                .is_none()
+        };
         assert!(plain(true, &preferences));
         preferences.background = Background::Solid { rgb: [3, 5, 7] };
         assert!(plain(false, &preferences));
@@ -852,6 +702,48 @@ mod tests {
         visual::adopt(snapshot);
         assert!(plain(false, &preferences));
         visual::adopt(previous);
+    }
+
+    #[test]
+    fn labels_keep_their_ground_over_what_a_themes_own_module_draws() {
+        use crate::desktop::tests::{click_focus_state, AppearanceGuard};
+        use visual::theme::{named, WasmDecorationLayer};
+        let mut state = click_focus_state();
+        // Running a module is the renderer's permission, not the desktop's.
+        theme_access::grant_for_test(&mut state, &[]);
+        let ground = || {
+            let _ground = GridGround::enter(&state, Some(0));
+            print_ground()
+        };
+        for repository in [false, true] {
+            for still in [false, true] {
+                let adjust = |snapshot: &mut visual::Snapshot| {
+                    snapshot.preferences.reduced_motion = still;
+                    snapshot.preferences.screen_effects = !still;
+                };
+                let _theme = if repository {
+                    AppearanceGuard::repository_theme("marquetry", adjust)
+                } else {
+                    AppearanceGuard::theme("marquetry", adjust)
+                };
+                assert_eq!(ground(), Some(desktop_background_rgba()));
+            }
+        }
+        for personal in [false, true] {
+            let _uncovered = AppearanceGuard::theme("marquetry", |snapshot| {
+                if personal {
+                    snapshot.preferences.background = Background::Solid { rgb: [1, 2, 3] };
+                } else {
+                    snapshot.preferences.high_contrast = true;
+                }
+            });
+            assert_eq!(ground(), None, "personal background {personal}");
+        }
+        let mut foreground = named("marquetry").unwrap();
+        let module = foreground.bundle.as_mut().unwrap().wasm.as_mut().unwrap();
+        module.allowed_layers = vec![WasmDecorationLayer::AmbientForeground];
+        let _foreground = AppearanceGuard::installed(foreground, |_| {});
+        assert_eq!(ground(), None);
     }
 
     #[test]
@@ -915,30 +807,47 @@ mod tests {
         // the committed authority, not the app or a retained source path.
         let loaded = Store::new(store.directory.clone()).load().unwrap();
         assert_eq!(loaded, saved);
-        let (_, art) = prepare(targets(&state, &loaded.preferences, false), store.clone()).unwrap();
+        let (_, art) = prepare(
+            targets(&state, &loaded.preferences, false),
+            store.clone(),
+            None,
+        )
+        .unwrap();
         assert_eq!(art[0].image.as_ref().unwrap().pixels[0], 40);
         assert_eq!(art[1].rgba, [9, 10, 11, 255]);
-        let (_, locked) =
-            prepare(targets(&state, &loaded.preferences, true), store.clone()).unwrap();
+        let (_, locked) = prepare(
+            targets(&state, &loaded.preferences, true),
+            store.clone(),
+            None,
+        )
+        .unwrap();
         assert!(locked
             .iter()
             .all(|art| art.rgba == [12, 13, 14, 255] && art.image.is_none()));
         state.outputs.swap(0, 1);
         state.displays.swap(0, 1);
         state.displays[1].scale_percent = 200;
-        let (_, reordered) =
-            prepare(targets(&state, &loaded.preferences, false), store.clone()).unwrap();
+        let (_, reordered) = prepare(
+            targets(&state, &loaded.preferences, false),
+            store.clone(),
+            None,
+        )
+        .unwrap();
         assert_eq!(reordered[0].rgba, [9, 10, 11, 255]);
         let pixels = reordered[1].image.as_ref().unwrap();
         assert_eq!((pixels.width, pixels.height), (4, 4));
         assert_eq!(pixels.pixels[0], 40);
         state.displays[0].name = "card0-DP-3".into();
-        let (_, hotplugged) =
-            prepare(targets(&state, &loaded.preferences, false), store.clone()).unwrap();
+        let (_, hotplugged) = prepare(
+            targets(&state, &loaded.preferences, false),
+            store.clone(),
+            None,
+        )
+        .unwrap();
         assert_eq!(hotplugged[0].rgba, [5, 6, 7, 255]);
         let mut all = loaded.preferences.clone();
         all.apply_to_all(background);
-        let (_, unified) = prepare(targets(&state, &all, false), store.clone()).unwrap();
+        let (_, unified) = prepare(targets(&state, &all, false), store.clone(), None).unwrap();
         assert_eq!(
             (
                 unified[0].image.as_ref().unwrap().width,
@@ -996,5 +905,141 @@ mod tests {
             .unwrap_err()
             .contains("could not be opened"));
         assert_eq!(store.load().unwrap(), saved);
+    }
+
+    #[test]
+    fn unreadable_theme_background_image_falls_back_without_breaking_other_displays() {
+        use visual::theme::{repository, BackgroundImageSource};
+
+        let fixture = tempfile::tempdir().unwrap();
+        let store_dir = fixture.path().join("backgrounds");
+        std::fs::create_dir_all(&store_dir).unwrap();
+        let store = Store::new(store_dir.clone());
+        let personal_asset = "1234567890abcdef1234567890abcdef".to_owned();
+        let personal_image = Image {
+            width: 2,
+            height: 2,
+            pixels: [40, 80, 120, 255].repeat(4),
+        };
+        #[allow(clippy::disallowed_methods)]
+        // atomic-write: exempt builds the fixture before anything reads it
+        personal_image
+            .write(
+                &mut std::fs::File::create(store_dir.join(format!("{personal_asset}.rgba")))
+                    .unwrap(),
+            )
+            .unwrap();
+        let built_in_rgba = [22, 33, 44, 255];
+        let commit = "0123456789abcdef0123456789abcdef01234567";
+
+        let make_key = |bg_image: ThemeBackgroundImage| Key {
+            locked: false,
+            built_in: built_in_rgba,
+            targets: vec![
+                Target {
+                    name: "card0-DP-1".into(),
+                    output: Rect {
+                        x: 0,
+                        y: 0,
+                        width: 4,
+                        height: 4,
+                    },
+                    scale: 100,
+                    background: Background::BuiltIn,
+                    background_image: Some(bg_image),
+                },
+                Target {
+                    name: "card0-HDMI-A-1".into(),
+                    output: Rect {
+                        x: 4,
+                        y: 0,
+                        width: 4,
+                        height: 4,
+                    },
+                    scale: 100,
+                    background: Background::Image {
+                        asset: personal_asset.clone(),
+                        placement: Placement::Fill,
+                        position: [500, 500],
+                        backing: [0; 3],
+                    },
+                    background_image: None,
+                },
+                Target {
+                    name: "card0-DP-2".into(),
+                    output: Rect {
+                        x: 8,
+                        y: 0,
+                        width: 4,
+                        height: 4,
+                    },
+                    scale: 100,
+                    background: Background::Solid { rgb: [9, 10, 11] },
+                    background_image: None,
+                },
+            ],
+        };
+
+        // Case 1: Missing/unreadable repository background image file.
+        let missing = ThemeBackgroundImage {
+            theme_name: "repository:demo:broken".into(),
+            asset_id: "bg".into(),
+            path: "assets/missing.png".into(),
+            sha256: "0".repeat(64),
+            max_bytes: 1024,
+            rotate_portrait: false,
+            source: BackgroundImageSource::Repository {
+                repository: "demo".into(),
+                id: "broken".into(),
+                commit: commit.into(),
+                preview: false,
+            },
+        };
+        let (_, art) = prepare(
+            make_key(missing),
+            store.clone(),
+            Some(fixture.path().to_owned()),
+        )
+        .expect("missing theme background image must not fail other displays");
+        assert_eq!(art[0].rgba, built_in_rgba);
+        assert!(art[0].image.is_none());
+        assert_eq!(art[1].image.as_ref().unwrap().pixels[0], 40);
+        assert_eq!(art[2].rgba, [9, 10, 11, 255]);
+        assert!(art[2].image.is_none());
+
+        // Case 2: Valid SHA-256 and PNG IHDR, but corrupt/undecodable PNG stream.
+        let mut corrupt_png = b"\x89PNG\r\n\x1a\n".to_vec();
+        corrupt_png.extend_from_slice(&13_u32.to_be_bytes());
+        corrupt_png.extend_from_slice(b"IHDR");
+        corrupt_png.extend_from_slice(&4_u32.to_be_bytes());
+        corrupt_png.extend_from_slice(&4_u32.to_be_bytes());
+        corrupt_png.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
+        let bundle_root = repository::bundle_dir(fixture.path(), "demo", "corrupt", commit);
+        std::fs::create_dir_all(bundle_root.join("assets")).unwrap();
+        seeddesk_atomic_file::write(bundle_root.join("assets/corrupt.png"), &corrupt_png).unwrap();
+        // SHA-256 of the exact 33-byte corrupt PNG header above, so read_bytes passes
+        // integrity and header framing and fails inside the PNG stream decoder.
+        let corrupt = ThemeBackgroundImage {
+            theme_name: "repository:demo:corrupt".into(),
+            asset_id: "bg".into(),
+            path: "assets/corrupt.png".into(),
+            sha256: "e505e24af5ea25681d4369339103d3b0864f1b41c1b574dd41d46a93e3003d62".into(),
+            max_bytes: corrupt_png.len() as u64,
+            rotate_portrait: false,
+            source: BackgroundImageSource::Repository {
+                repository: "demo".into(),
+                id: "corrupt".into(),
+                commit: commit.into(),
+                preview: false,
+            },
+        };
+        let (_, art) = prepare(make_key(corrupt), store, Some(fixture.path().to_owned())).expect(
+            "corrupt theme background image must fall back without breaking other displays",
+        );
+        assert_eq!(art[0].rgba, built_in_rgba);
+        assert!(art[0].image.is_none());
+        assert_eq!(art[1].image.as_ref().unwrap().pixels[0], 40);
+        assert_eq!(art[2].rgba, [9, 10, 11, 255]);
+        assert!(art[2].image.is_none());
     }
 }

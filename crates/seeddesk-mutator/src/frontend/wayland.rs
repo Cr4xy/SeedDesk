@@ -18,7 +18,6 @@ use crate::ClipboardSource;
 use crate::DragTarget;
 use crate::Mutator;
 use crate::PointerPress;
-use crate::PressKey;
 use crate::PressOutcome;
 use crate::PressPlace;
 use crate::RepeatSchedule;
@@ -64,6 +63,7 @@ use smithay_client_toolkit::{
     },
     delegate_registry,
     output::{OutputHandler, OutputState},
+    reexports::csd_frame::WindowState,
     reexports::protocols::wp::{
         fractional_scale::v1::client::{
             wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
@@ -666,6 +666,7 @@ impl WindowHandler for Mutator {
         // The middle control draws the way out of the state the window is in,
         // so a state change repaints even when the size did not move.
         self.maximized = configure.is_maximized();
+        self.readiness.suspended = configure.state.contains(WindowState::SUSPENDED);
         self.first_configure = false;
         self.refresh_picture_viewer_area();
         self.frames.invalidate();
@@ -1123,7 +1124,7 @@ impl Mutator {
                     let target = self.click_target(event.position);
                     let released_over = self
                         .button_at(event.position)
-                        .map(|target| PressKey::of(target, &self.chats));
+                        .map(|target| self.named_press(target));
                     let link_drop = matches!(
                         self.pointer_drag,
                         Some(DragTarget::ChatRow(ChatDrag {
@@ -1148,7 +1149,7 @@ impl Mutator {
                     let activated = self
                         .buttons
                         .release(released_over.as_ref())
-                        .and_then(|pressed| pressed.target(&self.chats));
+                        .and_then(|pressed| self.pressed_target(&pressed));
                     self.end_pointer_drag(accepted);
                     if !self.release_flake_hunt_press(activated, event.position) {
                         if let Some(target) = activated {
@@ -1157,6 +1158,7 @@ impl Mutator {
                     }
                     self.release_wishlist_press(false);
                     self.workers.manager_operations.pressed = None;
+                    self.settle_held_lists();
                     // Emit mutator_pointer_release after all release work so the VM click primitive
                     // can fence gesture completion (kernel BTN_LEFT up does not prove client
                     // processing finished under host load).
@@ -1211,9 +1213,9 @@ impl Mutator {
                     let outcome = press_outcome(target, draggable);
                     let place = match outcome {
                         PressOutcome::TitleBar { .. } => PressPlace::TitleBar,
-                        PressOutcome::Click => PressPlace::Target(
-                            target.map(|target| PressKey::of(target, &self.chats)),
-                        ),
+                        PressOutcome::Click => {
+                            PressPlace::Target(target.map(|target| self.named_press(target)))
+                        }
                     };
                     let double = completes_double_click(
                         self.last_press.as_ref(),
@@ -1221,6 +1223,22 @@ impl Mutator {
                         event.position,
                         &place,
                     );
+                    // The first press of a double click here may have moved one of these
+                    // under the pointer, so the second one presses none of them.
+                    if matches!(
+                        target,
+                        Some(
+                            ClickTarget::PreparedFleet(crate::PreparedControl::Start)
+                                | ClickTarget::EditPrepared(_)
+                                | ClickTarget::DeletePrepared(_)
+                        )
+                    ) && self.last_press.as_ref().is_some_and(|last| {
+                        completes_double_click(Some(last), *time, event.position, &last.place)
+                    }) {
+                        self.last_press = None;
+                        self.buttons.cancel();
+                        continue;
+                    }
                     // Reset last_press after a double-click so a third press starts a new gesture
                     // instead of re-completing or undoing the double-click.
                     self.last_press = (!double).then_some(PointerPress {
@@ -1233,8 +1251,8 @@ impl Mutator {
                     self.workers.manager_operations.pressed =
                         button_target.map(|target| (target, self.drawn_manager_action(target)));
                     self.hold_wishlist_press(event.position);
-                    self.buttons
-                        .press(button_target.map(|target| PressKey::of(target, &self.chats)));
+                    let pressed = button_target.map(|target| self.named_press(target));
+                    self.buttons.press(pressed);
                     if button_target.is_none() {
                         match outcome {
                             PressOutcome::TitleBar { cancels_picker } => {
@@ -1386,7 +1404,7 @@ impl Mutator {
                             } else if self.wishlist.is_some() {
                                 self.scroll_wishlist(rows);
                             } else if self.manager_open {
-                                self.scroll_merge_manager(rows);
+                                self.wheel_merge_manager(event.position, rows);
                             }
                         }
                     } else if self.chat_search.is_some()
@@ -1483,7 +1501,7 @@ impl Mutator {
                                     rows.saturating_mul(MANAGER_DETAIL_WHEEL_LINES),
                                 );
                             } else {
-                                self.scroll_merge_manager(rows);
+                                self.wheel_merge_manager(event.position, rows);
                             }
                         } else if self.settings_open {
                             self.scroll_settings(rows);
@@ -2068,6 +2086,7 @@ mod tests {
                 .map(|(item, _)| *item)
                 .collect::<Vec<_>>(),
             [
+                ChatMenuItem::Rename,
                 ChatMenuItem::Duplicate,
                 ChatMenuItem::BrowseAsAgent,
                 ChatMenuItem::ToMixed,
@@ -2086,6 +2105,7 @@ mod tests {
         assert_eq!(
             chat_menu_items(ChatAgent::Mixed, false, false, false, false, false, false),
             [
+                ChatMenuItem::Rename,
                 ChatMenuItem::Duplicate,
                 ChatMenuItem::BrowseAsAgent,
                 ChatMenuItem::Merge(MergeSource::Canonical),
@@ -2342,7 +2362,7 @@ mod tests {
         let mut pixels = vec![0u8; (width * height * 4) as usize];
         let mut canvas = Canvas::over(&mut pixels, width, height, 1.0);
         fill(&mut canvas, attention_badge_mark_color());
-        render_attention_badge(&mut canvas, width, false, sign);
+        render_attention_badge(&mut canvas, &test_font(), width, false, sign, 0);
 
         (0..height)
             .map(|y| {

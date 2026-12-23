@@ -1,6 +1,6 @@
 # Settings page icons
 
-All thirty `.argb` files in this directory are SeedDesk-owned artwork, covered
+All thirty-two `.argb` files in this directory are SeedDesk-owned artwork, covered
 by the project's [MIT License](../../../LICENSE), copyright 2026 Brotcrunsher
 and SeedDesk contributors.
 Preserve that copyright and permission notice when redistributing them.
@@ -25,11 +25,11 @@ files byte for byte.
 | `startup.argb` | `autostart-control` |
 | `keyrings.argb` | `keyring-control` |
 
-The other nineteen files, `asset-repositories`, `accessibility`,
+The other twenty-one files, `asset-repositories`, `accessibility`,
 `fingerprints`, `account`, `notifications`, `camera`, `clipboard`,
 `fun`, `touchpad-gestures`, `tablet`, `graphics`, `screen-sharing`,
 `window-rules`, `default-applications`, `dictation`, `security-keys`,
-`firmware`, `installations` and `own-files`, are original drawings for their Settings pages in the same
+`firmware`, `installations`, `own-files`, `displays` and `power`, are original drawings for their Settings pages in the same
 pixel format, not conversions of an app PNG. Every page has artwork of its
 own; no two pages share a file.
 

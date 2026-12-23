@@ -5,7 +5,7 @@
 //! configuration, one document for every window. Nothing else about a machine
 //! is kept: its readings live only as long as a window shows it.
 //!
-//! **Add machine...** suggests names the person has already given this
+//! **Add machine…** suggests names the person has already given this
 //! computer elsewhere: the `Host` entries of their own `~/.ssh/config`, and
 //! the servers they added to the Mutator's **Servers** page. Both are only
 //! read, never changed, and a suggestion becomes a machine only when the person

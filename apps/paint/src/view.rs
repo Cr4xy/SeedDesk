@@ -3,8 +3,9 @@
 //! works headlessly without a font (except `tooltip`, which is font-measured, placed beside the
 //! button, and dismissed on move).
 
+use crate::app::export_dialog::{Estimate, Matte, QUALITIES};
 use crate::app::{
-    colour_name, App, Command, Dialog, Drag, Handle, Panel, Target, Tip, PALETTE, RECENT_COLOURS,
+    colour_name, App, Command, Dialog, Drag, Handle, Target, Tip, PALETTE, RECENT_COLOURS,
 };
 use crate::art::Icon;
 use crate::canvas::Canvas;
@@ -15,8 +16,8 @@ use crate::messages;
 use crate::pictures::Pictures;
 use crate::text::{Align, Text};
 use crate::tool::{
-    spray_amount_name, tilt_name, tolerance_percent, Dashes, Edge, Selecting, Tool, OPACITIES,
-    SIZES, SPRAY_AMOUNTS, STAR_POINTS, TEXT_SIZES, TILTS, TOLERANCES,
+    spray_amount_name, tilt_name, tolerance_percent, Dashes, Edge, Selecting, Tool, CALLOUT_SIZES,
+    OPACITIES, SIZES, SPRAY_AMOUNTS, STAR_POINTS, TEXT_SIZES, TILTS, TOLERANCES,
 };
 use seeddesk_app_drawing::{icon, looks, widget_source};
 use seeddesk_app_services::regional;
@@ -25,14 +26,12 @@ use seeddesk_app_widgets::colour_picker;
 use seeddesk_app_widgets::colour_picker::swatch::{self, SwatchStyle};
 use seeddesk_app_widgets::controls::{self, ButtonEdge, ButtonStyle, CheckBoxStyle, Look};
 use seeddesk_app_widgets::dialog;
-use seeddesk_app_widgets::field_input;
 use seeddesk_app_widgets::number_field::{self, NumberField, NumberStyle};
 use seeddesk_app_widgets::scroll_view::{self, ScrollView};
 use seeddesk_app_widgets::status_line::{self, Line, StatusLine, Words};
 use seeddesk_app_widgets::zoom_pan::{Axes, Fit, Keep, Placed, Setup};
 use seeddesk_app_widgets::{theme, tooltip as help};
-use seeddesk_ui::appearance::{metric, skin, theme as appearance_theme};
-use std::time::Instant;
+use seeddesk_ui::appearance::{metric, skin, theme as appearance_theme, Ink};
 
 #[cfg(test)]
 const WELL: u32 = seeddesk_ui::appearance::theme::widgets::WidgetPalette::ORIGINAL
@@ -56,18 +55,24 @@ fn bar_button(chosen: bool) -> ButtonStyle {
 fn palette_height() -> i32 {
     metric(46)
 }
+/// Two buttons abreast with the same gap on either side of them, the line down the right edge
+/// standing in the last one.
 fn column_width() -> i32 {
-    metric(96)
+    tool_width() * 2 + GAP * 3
 }
 
 /// Icon-only tool buttons replace the old 84px text labels so 4 more fit in a narrow window
 /// (`tool_width` = 44 logical px).
 const GROUP_GAP: i32 = 10;
+/// Between the groups of settings in the column, and between the rows of one group: tight enough
+/// that all of them fit beside the picture in the window as it first opens.
+const SETTINGS_GAP: i32 = 8;
+const ROW_GAP: i32 = 2;
 fn tool_width() -> i32 {
     metric(44)
 }
-/// 30px tool button height lets 8 rows of tools, 4 rows of sizes, and all active tool settings fit
-/// inside Paint's initial window height.
+/// 30px tool button height lets 8 rows of tools and all active tool settings fit inside Paint's
+/// initial window height.
 fn tool_height() -> i32 {
     metric(30)
 }
@@ -83,33 +88,106 @@ fn zoom_actual_width() -> i32 {
     metric(52)
 }
 
-fn options<T: Copy>(values: &[T], shown: bool, top: i32, column: Rect) -> Vec<(T, Rect)> {
-    let columns: usize = if GAP * 2 + tool_width() * 2 <= column.right() {
+/// How many buttons stand abreast in `column`.
+fn abreast(column: Rect) -> usize {
+    if GAP * 2 + tool_width() * 2 <= column.right() {
         2
-    } else if GAP + tool_width() <= column.right() {
-        1
     } else {
-        0
+        usize::from(GAP + tool_width() <= column.right())
+    }
+}
+
+/// How many ways of laying a line stand abreast: the three an outline has share one row.
+const fn dashes_abreast(tool: Tool, columns: usize) -> usize {
+    if columns == 2 && tool.dash_styles().len() == Dashes::ENDLESS.len() {
+        Dashes::ENDLESS.len()
+    } else {
+        columns
+    }
+}
+
+/// The controls `tool` has that are pressed on and off or on to the next, in the rows they share.
+const fn switches_of(tool: Tool) -> &'static [Target] {
+    match tool {
+        Tool::Rectangle => &[Target::Filled, Target::Corners],
+        Tool::Text => &[Target::Bold, Target::Backed],
+        Tool::Callout => &[Target::RestartCallouts],
+        _ if tool.reads_filled() => &[Target::Filled],
+        _ => &[],
+    }
+}
+
+/// How tall the settings `tool` reads are under the tools, the gaps between their groups and not
+/// the one above them included: what [`Layout::scrolled`] stacks there.
+fn settings_height(tool: Tool, columns: usize) -> i32 {
+    if columns == 0 {
+        return 0;
+    }
+    let group_of = |shown: bool, count: usize, columns: usize| {
+        let rows = i32::try_from(count.div_ceil(columns)).unwrap_or(0);
+        if shown && rows > 0 {
+            rows * (size_height() + ROW_GAP) - ROW_GAP + SETTINGS_GAP
+        } else {
+            0
+        }
     };
-    if !shown || columns == 0 {
-        return Vec::new();
-    }
+    let group = |shown: bool, count: usize| group_of(shown, count, columns);
+    let switches = if switches_of(tool).is_empty() {
+        0
+    } else {
+        theme::small_button_height() + SETTINGS_GAP
+    };
+    let select = tool == Tool::Select;
+    let dashes = tool.dash_styles().len();
+    (group(tool.reads_size(), SIZES.len())
+        + switches
+        + group(tool.reads_opacity(), OPACITIES.len())
+        + group(select, Selecting::ALL.len())
+        + group(tool.reads_tolerance(), TOLERANCES.len())
+        + group(tool == Tool::Star, STAR_POINTS.len())
+        + group(tool.scatters(), SPRAY_AMOUNTS.len())
+        + group(tool.reads_tilt(), TILTS.len())
+        + group_of(tool.reads_dashes(), dashes, dashes_abreast(tool, columns))
+        + group(tool.reads_text_size(), TEXT_SIZES.len())
+        + group(tool.reads_callout_size(), CALLOUT_SIZES.len())
+        + group(tool.reads_edge(), tool.edges().len())
+        - SETTINGS_GAP)
+        .max(0)
+}
+
+fn options<T: Copy>(values: &[T], shown: bool, top: i32, column: Rect) -> Vec<(T, Rect)> {
+    options_abreast(values, shown, top, column, abreast(column))
+}
+
+fn options_abreast<T: Copy>(
+    values: &[T],
+    shown: bool,
+    top: i32,
+    column: Rect,
+    columns: usize,
+) -> Vec<(T, Rect)> {
     let count = values.len();
-    if count == 0 {
+    if !shown || columns == 0 || count == 0 {
         return Vec::new();
     }
-    let (across, down) = (columns as i32, count.div_ceil(columns) as i32);
+    let down = count.div_ceil(columns) as i32;
     let area = Rect::new(
         GAP,
         top,
-        tool_width() * across + GAP * (across - 1),
-        size_height() * down + GAP * (down - 1),
+        settings_width(column),
+        size_height() * down + ROW_GAP * (down - 1),
     );
     values
         .iter()
         .copied()
         .zip(choice::segment_grid(area, count, columns))
         .collect()
+}
+
+/// How wide the settings in `column` are: as wide as the tools above them.
+fn settings_width(column: Rect) -> i32 {
+    let across = abreast(column) as i32;
+    (tool_width() * across + GAP * (across - 1)).max(0)
 }
 
 fn group_box<T>(placed: &[(T, Rect)]) -> Rect {
@@ -177,12 +255,18 @@ pub const FIT: Fit = Fit::new()
     .following();
 
 const TOOL_ICON: i32 = 26;
-#[cfg(test)]
-const COMMAND_ICON: i32 = 18;
 const ZOOM_ICON: i32 = 14;
 const TOGGLE_ICON: i32 = 16;
 const OPACITY_SAMPLE: i32 = 12;
 const STAR_SAMPLE: i32 = 16;
+/// The room a callout size's sample stands in, and what is every sample's and what grows with the
+/// size of how wide it is.
+const CALLOUT_ROOM: i32 = 16;
+const CALLOUT_SAMPLE: (i32, i32) = (4, 12);
+/// Between an option's sample and the number beside it.
+const SAMPLE_GAP: i32 = 3;
+/// The patch of colour before a background's name.
+const MATTE_SAMPLE: i32 = 14;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Layout {
@@ -206,8 +290,13 @@ pub struct Layout {
     pub tilts: Vec<(i32, Rect)>,
     pub dashes: Vec<(Dashes, Rect)>,
     pub text_sizes: Vec<(u32, Rect)>,
+    pub callout_sizes: Vec<(i32, Rect)>,
     pub edges: Vec<(Edge, Rect)>,
     pub filled: Rect,
+    pub corners: Rect,
+    pub bold: Rect,
+    pub backed: Rect,
+    pub restart: Rect,
     pub canvas: Rect,
     pub palette: Rect,
     pub primary: Rect,
@@ -290,7 +379,7 @@ impl Layout {
         let column = Rect::new(
             0,
             toolbar.bottom(),
-            column_width().max(tool_width() * 2 + GAP * 2).min(width),
+            column_width().min(width),
             (palette.y - toolbar.bottom()).max(0),
         );
         let mut tools = Vec::with_capacity(Tool::ALL.len());
@@ -306,58 +395,57 @@ impl Layout {
             }
             tools.push((*tool, area));
         }
-        let below_tools = max_bottom(&tools).unwrap_or(column.y) + GROUP_GAP;
-        let sizes = options(&SIZES, true, below_tools, column);
-        let below_sizes = max_bottom(&sizes).unwrap_or(below_tools) + GROUP_GAP;
-        let filled = Rect::new(
-            GAP,
-            below_sizes,
-            column.width - GAP * 2,
-            theme::small_button_height(),
-        );
-        let below_filled = if filled.is_empty() {
-            below_sizes
-        } else {
-            filled.bottom() + GROUP_GAP
-        };
-        let opacities = options(&OPACITIES, !filled.is_empty(), below_filled, column);
-        let below_opacities = max_bottom(&opacities).map_or(below_filled, |y| y + GROUP_GAP);
-        // Per-tool settings share the same Y slot so switching tools never shifts controls above;
-        // only Line (`edges` under `dashes`) and Select (`tolerances` under `selecting`) stack a
-        // second group.
-        let selecting = options(
-            &Selecting::ALL,
-            tool == Tool::Select,
-            below_opacities,
+        // Below the tools, which never move, stand the settings the chosen one reads and no others.
+        let below_tools = max_bottom(&tools).unwrap_or(column.y) + SETTINGS_GAP;
+        let mut top = below_tools;
+        macro_rules! stacked {
+            ($values:expr, $shown:expr) => {{
+                let placed = options($values, $shown, top, column);
+                top = max_bottom(&placed).map_or(top, |bottom| bottom + SETTINGS_GAP);
+                placed
+            }};
+        }
+        let sizes = stacked!(&SIZES, tool.reads_size());
+        let mut switches = Vec::new();
+        if !switches_of(tool).is_empty() && abreast(column) > 0 {
+            let wide = column.width - GAP * 2;
+            let count = switches_of(tool).len() as i32;
+            let each = (wide - GAP * (count - 1)) / count;
+            for (index, target) in (0..).zip(switches_of(tool)) {
+                let left = GAP + index * (each + GAP);
+                let area = Rect::new(left, top, each, theme::small_button_height());
+                switches.push((*target, area));
+            }
+            top += theme::small_button_height() + SETTINGS_GAP;
+        }
+        let switch = |target| find_rect(&switches, target).unwrap_or(Rect::EMPTY);
+        let opacities = stacked!(&OPACITIES, tool.reads_opacity());
+        let selecting = stacked!(&Selecting::ALL, tool == Tool::Select);
+        let tolerances = stacked!(&TOLERANCES, tool.reads_tolerance());
+        let star_points = stacked!(&STAR_POINTS, tool == Tool::Star);
+        let spray_amounts = stacked!(&SPRAY_AMOUNTS, tool.scatters());
+        let tilts = stacked!(&TILTS, tool.reads_tilt());
+        let dashes = options_abreast(
+            tool.dash_styles(),
+            tool.reads_dashes(),
+            top,
             column,
+            dashes_abreast(tool, abreast(column)),
         );
-        let below_selecting = max_bottom(&selecting).map_or(below_opacities, |y| y + GAP);
-        let tolerances = options(&TOLERANCES, tool.reads_tolerance(), below_selecting, column);
-        let star_points = options(&STAR_POINTS, tool == Tool::Star, below_opacities, column);
-        let spray_amounts = options(&SPRAY_AMOUNTS, tool.scatters(), below_opacities, column);
-        let tilts = options(&TILTS, tool.reads_tilt(), below_opacities, column);
-        let dashes = options(&Dashes::ALL, tool.reads_dashes(), below_opacities, column);
-        let text_sizes = options(&TEXT_SIZES, tool.reads_text_size(), below_opacities, column);
-        let below_dashes = max_bottom(&dashes).map_or(below_opacities, |y| y + GAP);
-        let edges = options(&Edge::ALL, tool.reads_edge(), below_dashes, column);
+        top = max_bottom(&dashes).map_or(top, |bottom| bottom + SETTINGS_GAP);
+        let text_sizes = stacked!(&TEXT_SIZES, tool.reads_text_size());
+        let callout_sizes = stacked!(&CALLOUT_SIZES, tool.reads_callout_size());
+        let edges = stacked!(tool.edges(), tool.reads_edge());
+        let content_bottom = top - SETTINGS_GAP;
 
-        // The most demanding tool reserves the gutter across every tool.
-        let group_height = |count: usize| {
-            let rows = i32::try_from(count.div_ceil(2)).unwrap_or(0);
-            rows * (size_height() + GAP) - GAP
-        };
-        let most = [
-            group_height(Selecting::ALL.len()) + GAP + group_height(TOLERANCES.len()),
-            group_height(Dashes::ALL.len()) + GAP + group_height(Edge::ALL.len()),
-            group_height(STAR_POINTS.len()),
-            group_height(SPRAY_AMOUNTS.len()),
-            group_height(TILTS.len()),
-            group_height(TEXT_SIZES.len()),
-        ]
-        .into_iter()
-        .max()
-        .unwrap_or(0);
-        let gutter = if below_opacities + most + MARGIN - column.y > column.height {
+        // The tool with the most settings decides for every tool whether there is room for a
+        // scrollbar, so choosing another never moves the picture.
+        let most = Tool::ALL
+            .iter()
+            .map(|tool| settings_height(*tool, abreast(column)))
+            .max()
+            .unwrap_or(0);
+        let gutter = if below_tools + most + MARGIN - column.y > column.height {
             theme::role_scrollbar_width()
         } else {
             0
@@ -369,20 +457,6 @@ impl Layout {
             (column.width + gutter).min(width),
             column.height,
         );
-        let content_bottom = [
-            group_box(&selecting).bottom(),
-            group_box(&tolerances).bottom(),
-            group_box(&star_points).bottom(),
-            group_box(&spray_amounts).bottom(),
-            group_box(&tilts).bottom(),
-            group_box(&dashes).bottom(),
-            group_box(&text_sizes).bottom(),
-            group_box(&edges).bottom(),
-            group_box(&opacities).bottom(),
-        ]
-        .into_iter()
-        .max()
-        .unwrap_or(below_opacities);
         let column_extent =
             scroll_view::Extent::pixels(content_bottom + MARGIN - column.y, column.height);
         let column_bar = scroll.bar(
@@ -415,8 +489,13 @@ impl Layout {
             tilts,
             dashes,
             text_sizes,
+            callout_sizes,
             edges,
-            filled,
+            filled: switch(Target::Filled),
+            corners: switch(Target::Corners),
+            bold: switch(Target::Bold),
+            backed: switch(Target::Backed),
+            restart: switch(Target::RestartCallouts),
             canvas,
             palette,
             primary,
@@ -428,6 +507,26 @@ impl Layout {
         };
         layout.map_column_rects(|area| area.y -= offset);
         layout
+    }
+
+    /// Whether the five bands cover the whole window between them, as they do unless it is too low
+    /// to hold them above each other.
+    fn bands_fill_the_window(&self) -> bool {
+        let beside = |one: Rect, other: Rect| {
+            one.right() == other.x && (one.y, one.height) == (other.y, other.height)
+        };
+        let wide = |band: Rect| (band.x, band.width) == (self.window.x, self.window.width);
+        self.toolbar.y == self.window.y
+            && self.column.x == self.window.x
+            && self.canvas.right() == self.window.right()
+            && beside(self.column, self.canvas)
+            && [self.toolbar, self.palette, self.status]
+                .into_iter()
+                .all(wide)
+            && self.toolbar.bottom() == self.column.y
+            && self.column.bottom() == self.palette.y
+            && self.palette.bottom() == self.status.y
+            && self.status.bottom() == self.window.bottom()
     }
 
     fn map_column_rects(&mut self, mut apply: impl FnMut(&mut Rect)) {
@@ -443,15 +542,37 @@ impl Layout {
             tilts,
             dashes,
             text_sizes,
+            callout_sizes,
             edges
         );
-        apply(&mut self.filled);
+        for area in [
+            &mut self.filled,
+            &mut self.corners,
+            &mut self.bold,
+            &mut self.backed,
+            &mut self.restart,
+        ] {
+            apply(area);
+        }
     }
 
-    pub fn for_interaction(mut self) -> Self {
-        let clip = self.column_view;
-        self.map_column_rects(|area| *area = area.intersect(clip));
-        self
+    /// The controls pressed on and off or on to the next, where the tool in hand has them.
+    pub fn switches(&self) -> impl Iterator<Item = (Target, Rect)> {
+        [
+            (Target::Filled, self.filled),
+            (Target::Corners, self.corners),
+            (Target::Bold, self.bold),
+            (Target::Backed, self.backed),
+            (Target::RestartCallouts, self.restart),
+        ]
+        .into_iter()
+        .filter(|(_, area)| !area.is_empty())
+    }
+
+    pub fn for_interaction(&self) -> Self {
+        let mut pressed = self.clone();
+        pressed.map_column_rects(|area| *area = area.intersect(self.column_view));
+        pressed
     }
 
     pub fn dialog(&self, dialog: &Dialog, text: &Text) -> DialogLayout {
@@ -480,10 +601,10 @@ impl Layout {
     pub fn area_of(&self, target: Target) -> Option<Rect> {
         self.unclipped_area_of(target)
             .map(|area| {
-                if matches!(target, Target::Command(_) | Target::ColumnScroll) {
-                    area
-                } else {
+                if target.is_column_control() {
                     area.intersect(self.column_view)
+                } else {
+                    area
                 }
             })
             .filter(|area| !area.is_empty())
@@ -504,9 +625,18 @@ impl Layout {
             Target::Tilt(tilt) => find_rect(&self.tilts, tilt),
             Target::Dashes(dashes) => find_rect(&self.dashes, dashes),
             Target::TextSize(size) => find_rect(&self.text_sizes, size),
+            Target::CalloutSize(size) => find_rect(&self.callout_sizes, size),
             Target::Edge(edge) => find_rect(&self.edges, edge),
             Target::Filled => Some(self.filled),
+            Target::Corners => Some(self.corners),
+            Target::Bold => Some(self.bold),
+            Target::Backed => Some(self.backed),
+            Target::RestartCallouts => Some(self.restart),
             Target::ColumnScroll => Some(self.column_bar.track),
+            Target::Primary => Some(self.primary),
+            Target::Secondary => Some(self.secondary),
+            Target::Swatch(index) => find_rect(&self.swatches, index),
+            Target::Recent(index) => find_rect(&self.recent, index),
             _ => None,
         };
         found.filter(|area| !area.is_empty())
@@ -528,7 +658,13 @@ pub struct DialogLayout {
     pub frame: dialog::Placed,
     pub fields: Vec<(usize, Rect, Rect)>,
     pub keep: Rect,
-    pub scales: Vec<(i32, Rect)>,
+    /// The ready-made numbers: percentages of the size, or qualities of an export.
+    pub presets: Vec<(Target, Rect)>,
+    /// The word before the two backgrounds an export may have.
+    pub matte: Rect,
+    pub mattes: Vec<(Matte, Rect)>,
+    /// What an export's file comes to.
+    pub size: Rect,
 }
 
 pub const SCALES: [i32; 3] = [25, 50, 200];
@@ -542,11 +678,42 @@ pub fn dialog_answers(dialog: &Dialog) -> [dialog::Button<'static>; 2] {
 
 pub fn dialog_spec<'a>(dialog: &'a Dialog, answers: &'a [dialog::Button<'a>]) -> dialog::Spec<'a> {
     let rows = i32::try_from(dialog.fields.len()).unwrap_or(0);
-    // The fields, the box keeping the proportions, and the percentages.
-    let content = dialog::Content::exactly((rows + 2) * DialogLayout::ROW);
+    // Below the fields, the box keeping the proportions and the percentages; or for an export the
+    // qualities, the file's size and, where it shows, the background.
+    let below = match &dialog.export {
+        Some(export) if export.see_through => 3,
+        _ => 2,
+    };
+    let content = dialog::Content::exactly((rows + below) * DialogLayout::ROW);
+    // Which answer the keyboard is on, when it is on one.
+    let answer = match dialog.focused() {
+        Some(Target::Cancel) => Some(0),
+        Some(Target::Confirm) => Some(1),
+        _ => None,
+    };
     dialog::Spec::new(dialog.panel.title(), "", answers)
+        .focused(answer)
         .content(content)
         .width(DialogLayout::width())
+}
+
+/// `area` shared out among `count` equal buttons with a gap between them.
+fn side_by_side(area: Rect, count: usize) -> Vec<Rect> {
+    let count = i32::try_from(count).unwrap_or(1).max(1);
+    let width = (area.width - (count - 1) * GAP) / count;
+    (0..count)
+        .map(|index| Rect::new(area.x + index * (width + GAP), area.y, width, area.height))
+        .collect()
+}
+
+/// The words on one of a panel's ready-made numbers.
+pub fn preset_label(target: Target) -> String {
+    let percent = match target {
+        Target::Scale(percent) => percent,
+        Target::Quality(quality) => i32::from(quality),
+        _ => return String::new(),
+    };
+    format!("{}%", regional::integer(percent))
 }
 
 impl DialogLayout {
@@ -556,8 +723,20 @@ impl DialogLayout {
         metric(420)
     }
     const ROW: i32 = 34;
-    fn label_width() -> i32 {
-        metric(76)
+    /// Room for the words before each of the panel's controls: as much as the longest of them
+    /// takes, and no more than leaves the controls half of it.
+    fn label_width(dialog: &Dialog, text: &Text, content: Rect) -> i32 {
+        let fields = (0..dialog.fields.len()).map(|index| dialog.panel.field(index));
+        let see_through = dialog
+            .export
+            .as_ref()
+            .is_some_and(|export| export.see_through);
+        let background = see_through.then(|| messages::text("Background"));
+        fields
+            .chain(background)
+            .map(|label| text.measure(label, theme::text_size()) + GAP)
+            .fold(metric(76), i32::max)
+            .min(content.width / 2)
     }
 
     pub fn field_entry(&self, index: usize) -> Option<Rect> {
@@ -576,10 +755,11 @@ impl DialogLayout {
             &dialog::DialogStyle::standard(),
         );
         let content = frame.content;
+        let label_width = Self::label_width(dialog, text, content);
         let mut fields = Vec::with_capacity(dialog.fields.len());
         for index in 0..dialog.fields.len() {
             let top = content.y + index as i32 * Self::ROW;
-            let label = Rect::new(content.x, top, Self::label_width(), Self::ROW - GAP);
+            let label = Rect::new(content.x, top, label_width, Self::ROW - GAP);
             let box_left = label.right() + GAP;
             let entry = Rect::new(
                 box_left,
@@ -589,33 +769,58 @@ impl DialogLayout {
             );
             fields.push((index, label, entry));
         }
-        let below = fields
+        let mut top = fields
             .last()
             .map_or(content.y, |(_, _, entry)| entry.bottom())
             + GAP;
-        let keep = Rect::new(content.x, below, content.width, Self::ROW - GAP);
-        let scales = SCALES
-            .iter()
-            .enumerate()
-            .map(|(index, percent)| {
-                (
-                    *percent,
-                    Rect::new(
-                        content.x + index as i32 * (70 + GAP),
-                        keep.bottom() + GAP,
-                        70,
-                        Self::ROW - GAP,
-                    ),
-                )
-            })
-            .collect();
-        let Panel::Resize = dialog.panel;
-        Self {
+        let mut row = || {
+            let placed = Rect::new(content.x, top, content.width, Self::ROW - GAP);
+            top += Self::ROW;
+            placed
+        };
+        let beside_labels = |row: Rect| {
+            let left = row.x + label_width + GAP;
+            Rect::new(left, row.y, (row.right() - left).max(40), row.height)
+        };
+        let mut placed = Self {
             frame,
             fields,
-            keep,
-            scales,
+            keep: Rect::EMPTY,
+            presets: Vec::new(),
+            matte: Rect::EMPTY,
+            mattes: Vec::new(),
+            size: Rect::EMPTY,
+        };
+        let Some(export) = &dialog.export else {
+            placed.keep = row();
+            let scales = row();
+            placed.presets = SCALES
+                .iter()
+                .zip(0..)
+                .map(|(percent, index)| {
+                    let left = scales.x + index * (70 + GAP);
+                    let area = Rect::new(left, scales.y, 70, scales.height);
+                    (Target::Scale(*percent), area)
+                })
+                .collect();
+            return placed;
+        };
+        let qualities = beside_labels(row());
+        placed.presets = QUALITIES
+            .iter()
+            .zip(side_by_side(qualities, QUALITIES.len()))
+            .map(|(quality, area)| (Target::Quality(*quality), area))
+            .collect();
+        if export.see_through {
+            let area = row();
+            placed.matte = Rect::new(area.x, area.y, label_width, area.height);
+            placed.mattes = Matte::ALL
+                .into_iter()
+                .zip(side_by_side(beside_labels(area), Matte::ALL.len()))
+                .collect();
         }
+        placed.size = row();
+        placed
     }
 
     pub fn panel(&self) -> Rect {
@@ -635,9 +840,14 @@ impl DialogLayout {
                 return Some(Target::Field(*index));
             }
         }
-        for (percent, area) in &self.scales {
+        for (target, area) in &self.presets {
             if area.holds(x, y) {
-                return Some(Target::Scale(*percent));
+                return Some(*target);
+            }
+        }
+        for (matte, area) in &self.mattes {
+            if area.holds(x, y) {
+                return Some(Target::Matte(*matte));
             }
         }
         if !self.keep.is_empty() && self.keep.holds(x, y) {
@@ -720,6 +930,22 @@ impl Placement {
         )
     }
 
+    /// The part of the window that shows the picture pixels of `area`, or anything mixed from
+    /// them: what has to be painted again once they change.
+    pub fn window_damage(&self, area: Rect) -> Rect {
+        if area.is_empty() {
+            return Rect::EMPTY;
+        }
+        let (left, top) = self.window_point(f64::from(area.x), f64::from(area.y));
+        let (right, bottom) = self.window_point(f64::from(area.right()), f64::from(area.bottom()));
+        let whole = |at: f64| at.clamp(-1.0e8, 1.0e8) as i32;
+        Rect::between(
+            (whole(left.floor()) - 1, whole(top.floor()) - 1),
+            (whole(right.ceil()) + 1, whole(bottom.ceil()) + 1),
+        )
+        .intersect(self.area())
+    }
+
     pub fn picture(&self) -> Rect {
         self.window_rect(Rect::new(0, 0, self.size.0, self.size.1))
     }
@@ -765,7 +991,6 @@ impl Placement {
 }
 
 pub const WINDOW_DRAW_SOURCE: WidgetSource = widget_source!(Draw);
-pub const COMMANDS_DRAW_SOURCE: WidgetSource = widget_source!(Draw);
 pub const TOOLS_DRAW_SOURCE: WidgetSource = widget_source!(Draw);
 pub const PALETTE_DRAW_SOURCE: WidgetSource = widget_source!(Draw);
 pub const PICTURE_DRAW_SOURCE: WidgetSource = widget_source!(Draw);
@@ -773,17 +998,32 @@ pub const STATUS_DRAW_SOURCE: WidgetSource = widget_source!(Draw);
 pub const DIALOG_DRAW_SOURCE: WidgetSource = widget_source!(Draw);
 pub const PICKER_DRAW_SOURCE: WidgetSource = widget_source!(Draw);
 
+/// What fills one band of the window.
+type PaintBand = fn(&App, &Layout, &Text, &mut Canvas);
+
 pub fn paint(app: &App, text: &Text, canvas: &mut Canvas) {
     // Words are measured as well as drawn, and a measurement taken before the
     // first glyph of a frame is drawn has to be at this screen's scale too.
     text.set_scale(canvas.scale());
     let layout = app.layout();
-    canvas.clear(theme::role_background());
-    paint_picture(app, &layout, text, canvas);
-    paint_toolbar(app, &layout, text, canvas);
-    paint_column(app, &layout, text, canvas);
-    paint_palette(app, &layout, text, canvas);
-    paint_status(app, &layout, text, canvas);
+    if !layout.bands_fill_the_window() {
+        canvas.clear(theme::role_background());
+    }
+    let bands: [(Rect, PaintBand); 5] = [
+        (layout.canvas, paint_picture),
+        (layout.toolbar, paint_toolbar),
+        (layout.column, paint_column),
+        (layout.palette, paint_palette),
+        (layout.status, paint_status),
+    ];
+    for (band, paint_band) in bands {
+        // A frame that only paints part of the window leaves out every band beside that part.
+        // Each is held to its own box, so one left out would have drawn nothing in another.
+        let seen = canvas.reach().intersect(canvas.device(band));
+        if !seen.is_empty() {
+            canvas.clipped(band, |canvas| paint_band(app, &layout, text, canvas));
+        }
+    }
     if let Some(dialog) = &app.dialog {
         paint_dialog(app, &layout, dialog, text, canvas);
     }
@@ -792,14 +1032,30 @@ pub fn paint(app: &App, text: &Text, canvas: &mut Canvas) {
     paint_tip(app, &layout, text, canvas);
 }
 
+/// The boxes that cover `room` without `taken`, which lies inside it.
+fn around(room: Rect, taken: Rect) -> [Rect; 4] {
+    if taken.is_empty() {
+        return [room, Rect::EMPTY, Rect::EMPTY, Rect::EMPTY];
+    }
+    let (above, rest) = room.split_top(taken.y - room.y);
+    let (row, below) = rest.split_top(taken.height);
+    let (left, rest) = row.split_left(taken.x - row.x);
+    let (_, right) = rest.split_left(taken.width);
+    [above, below, left, right]
+}
+
 fn paint_picture(app: &App, layout: &Layout, text: &Text, canvas: &mut Canvas) {
     let area = layout.canvas;
-    canvas.fill(
-        area,
-        appearance_theme::with(|t| t.palette.widgets.app_paint_view_well.argb()),
-    );
     let placement = app.placement();
-    canvas.draw_image(&app.image, placement.origin(), placement.zoom(), area);
+    // The picture paints every pixel it stands on, so the well is filled round it alone.
+    let shown = canvas.draw_image(&app.image, placement.origin(), placement.zoom(), area);
+    let well = appearance_theme::with(|t| t.palette.widgets.app_paint_view_well.argb());
+    let room = canvas.device(area);
+    canvas.inked(Ink::Fill, |canvas| {
+        for margin in around(room, shown) {
+            canvas.fill_device(margin, well);
+        }
+    });
 
     if let Some(floating) = &app.floating {
         let corner = placement.window_point(f64::from(floating.x), f64::from(floating.y));
@@ -809,6 +1065,7 @@ fn paint_picture(app: &App, layout: &Layout, text: &Text, canvas: &mut Canvas) {
             canvas.dashed_outline(bounds, ANTS_DASH, role_ants_light(), Some(chosen_color()));
         }
     }
+    paint_pixel_grid(canvas, &placement, area);
 
     if let Some(selection) = app.selection {
         let bounds = placement.window_rect(selection).intersect(area);
@@ -870,35 +1127,6 @@ fn paint_picture(app: &App, layout: &Layout, text: &Text, canvas: &mut Canvas) {
     if let Some(Drag::Resize { area: wanted, .. }) = &app.drag {
         let target = placement.window_rect(*wanted);
         canvas.stroke(target.intersect(area), 1, chosen_color());
-        let label = format!(
-            "{} × {}",
-            regional::integer(wanted.width),
-            regional::integer(wanted.height)
-        );
-        let width = text.measure(&label, theme::text_size()) + MARGIN * 2;
-        let box_area = Rect::new(
-            target.x.max(area.x),
-            (target.bottom() + GAP).min(area.bottom() - 24),
-            width,
-            22,
-        )
-        .intersect(area);
-        if !box_area.is_empty() {
-            let plate = looks::widget()
-                .rest(looks::colour(theme::role_chrome()))
-                .corners(looks::rounded(theme::role_radius()));
-            looks::paint(canvas, 1.0, |canvas, theme| {
-                skin::tooltip(canvas, theme, looks::area(box_area), &plate);
-            });
-            text.draw_in(
-                canvas,
-                box_area,
-                Align::Centre,
-                &label,
-                theme::text_size(),
-                theme::role_text(),
-            );
-        }
     } else {
         for (_, handle) in placement.handles() {
             canvas.fill_rounded(
@@ -910,21 +1138,256 @@ fn paint_picture(app: &App, layout: &Layout, text: &Text, canvas: &mut Canvas) {
         }
     }
 
-    // Live typed text is already composited into `app.image`; only the caret and selection overlay
-    // are drawn here.
-    if let Some(view) = app.lettering_view() {
-        let drawing = field_input::Drawing::new(&view, true, Instant::now());
+    // Live typed text is already composited into `app.image`; only the frame it is dragged about by,
+    // the caret and what is selected are drawn here.
+    if let Some(marks) = app.lettering_marks(canvas.now()) {
         canvas.clipped(area, |canvas| {
-            if let Some(selection) = drawing.selection {
+            let (light, dark) = (role_ants_light(), role_ants_dark());
+            canvas.dashed_outline(marks.frame, ANTS_DASH, light, Some(dark));
+            for selection in marks.selection {
                 canvas.fill_blended(selection, chosen_color(), 0.3);
             }
-            if let Some(caret) = drawing.caret {
+            if let Some(caret) = marks.caret {
                 canvas.fill(caret.offset(-1, 0), role_ants_light());
                 canvas.fill(caret, role_ants_dark());
                 canvas.fill(caret.offset(1, 0), role_ants_light());
             }
         });
     }
+
+    canvas.clipped(area, |canvas| paint_mark(app, canvas));
+    if let Some((label, beside)) = drag_badge(app) {
+        paint_badge(text, canvas, area, placement.window_rect(beside), &label);
+    }
+}
+
+/// From this zoom on the picture's pixels are large enough to be outlined one by one.
+pub const GRID_ZOOM: f64 = 8.0;
+const GRID_STRENGTH: f64 = 0.35;
+
+/// Faint lines one screen pixel wide between the picture's pixels, in the grey half way between
+/// the two colours a selection is outlined in, so that they show on light and on dark alike.
+fn paint_pixel_grid(canvas: &mut Canvas, placement: &Placement, area: Rect) {
+    if placement.zoom() < GRID_ZOOM {
+        return;
+    }
+    let scale = f64::from(canvas.scale());
+    let clip = canvas.device(area);
+    let colour = between(role_ants_light(), role_ants_dark());
+    // Where the edge `pixel` pixels into the picture falls, which is where the picture itself
+    // goes from one pixel to the next.
+    let across = |pixel: i32| (placement.window_point(f64::from(pixel), 0.0).0 * scale).round();
+    let down = |pixel: i32| (placement.window_point(0.0, f64::from(pixel)).1 * scale).round();
+    let shown = |line: f64, low: i32, high: i32| {
+        (f64::from(low)..f64::from(high))
+            .contains(&line)
+            .then_some(line as i32)
+    };
+    let first = placement.pixel(f64::from(area.x), f64::from(area.y));
+    let last = placement.pixel(f64::from(area.right()), f64::from(area.bottom()));
+    let (width, height) = placement.size;
+    let corner = |pixel: (i32, i32)| {
+        (
+            (across(pixel.0.clamp(0, width)) as i32).clamp(clip.x, clip.right()),
+            (down(pixel.1.clamp(0, height)) as i32).clamp(clip.y, clip.bottom()),
+        )
+    };
+    let picture = Rect::between(corner((0, 0)), corner((width, height)));
+    for pixel in first.0.max(1)..=last.0.min(width - 1) {
+        if let Some(x) = shown(across(pixel), clip.x, clip.right()) {
+            let line = Rect::new(x, picture.y, 1, picture.height);
+            canvas.fill_device_blended(line, colour, GRID_STRENGTH);
+        }
+    }
+    for pixel in first.1.max(1)..=last.1.min(height - 1) {
+        if let Some(y) = shown(down(pixel), clip.y, clip.bottom()) {
+            let line = Rect::new(picture.x, y, picture.width, 1);
+            canvas.fill_device_blended(line, colour, GRID_STRENGTH);
+        }
+    }
+}
+
+/// The colour half way between two others.
+fn between(one: u32, other: u32) -> u32 {
+    let channel = |shift: u32| (((one >> shift) & 0xff) + ((other >> shift) & 0xff)) / 2;
+    channel(24) << 24 | channel(16) << 16 | channel(8) << 8 | channel(0)
+}
+
+/// Across less than this many logical pixels a ring is a smudge, and a crosshair stands instead.
+const LEAST_RING: f64 = 6.0;
+const CROSSHAIR: i32 = 5;
+
+/// How far round the pointer the tool in hand reaches, in logical pixels on the screen.
+fn mark_radius(app: &App) -> f64 {
+    app.tool.reach(app.settings) * app.placement().zoom()
+}
+
+/// The box [`paint_mark`] draws in, and nothing where it draws nothing.
+pub fn mark_bounds(app: &App) -> Rect {
+    let Some((x, y)) = app.mark_at() else {
+        return Rect::EMPTY;
+    };
+    let reach = mark_radius(app).max(f64::from(CROSSHAIR)) + 3.0;
+    let whole = |at: f64| at.clamp(-1.0e8, 1.0e8) as i32;
+    Rect::between(
+        (whole((x - reach).floor()), whole((y - reach).floor())),
+        (whole((x + reach).ceil()), whole((y + reach).ceil())),
+    )
+}
+
+/// Outlines what the brush, the eraser or the spray would mark: a light line inside a dark one,
+/// one of which shows against any picture.
+fn paint_mark(app: &App, canvas: &mut Canvas) {
+    let Some(at) = app.mark_at() else {
+        return;
+    };
+    let radius = mark_radius(app);
+    if radius * 2.0 >= LEAST_RING {
+        paint_ring(canvas, at, radius);
+        return;
+    }
+    let (x, y) = (at.0.floor() as i32, at.1.floor() as i32);
+    let arms = [
+        Rect::new(x - CROSSHAIR, y, CROSSHAIR * 2 + 1, 1),
+        Rect::new(x, y - CROSSHAIR, 1, CROSSHAIR * 2 + 1),
+    ];
+    for arm in arms {
+        canvas.fill(arm.inset(-1), role_ants_dark());
+    }
+    for arm in arms {
+        canvas.fill(arm, role_ants_light());
+    }
+}
+
+/// How wide each of a ring's two lines is, in logical pixels: enough that wherever the pointer
+/// stands between two pixels, one of them is nearly filled.
+const RING_LINE: f64 = 1.5;
+
+/// Walks only the two short stretches of each row the ring crosses: a wide brush on a magnified
+/// picture has a ring far larger than the window.
+fn paint_ring(canvas: &mut Canvas, centre: (f64, f64), radius: f64) {
+    let scale = f64::from(canvas.scale());
+    let (cx, cy, radius) = (centre.0 * scale, centre.1 * scale, radius * scale);
+    let (dark, light) = (role_ants_dark(), role_ants_light());
+    let clip = canvas.reach();
+    let wide = RING_LINE * scale;
+    let (outer, inner) = (radius + wide + 1.0, (radius - wide - 1.0).max(0.0));
+    let top = ((cy - outer).floor().max(f64::from(clip.y))) as i32;
+    let bottom = ((cy + outer).ceil().min(f64::from(clip.bottom()))) as i32;
+    for y in top..bottom {
+        let from_middle = f64::from(y) + 0.5 - cy;
+        let half = |reach: f64| {
+            reach
+                .mul_add(reach, -(from_middle * from_middle))
+                .max(0.0)
+                .sqrt()
+        };
+        let (far, near) = (half(outer), half(inner));
+        let left = (cx - far, cx - near);
+        let right = (cx + near, cx + far);
+        let mut next = clip.x;
+        for (from, to) in [left, right] {
+            let from = (from.floor().max(f64::from(next))) as i32;
+            let to = (to.ceil().min(f64::from(clip.right()))) as i32;
+            for x in from..to {
+                let distance = (f64::from(x) + 0.5 - cx).hypot(from_middle);
+                // How much of this pixel a line `wide` across outside `edge` covers.
+                let line = |edge: f64| {
+                    ((distance - edge + 0.5).min(edge + wide + 0.5 - distance)).clamp(0.0, 1.0)
+                };
+                canvas.blend(x, y, dark, line(radius));
+                canvas.blend(x, y, light, line(radius - wide));
+            }
+            next = next.max(to);
+        }
+    }
+}
+
+/// What is being pulled out measures, and the box of the picture it is said beside.
+fn drag_badge(app: &App) -> Option<(String, Rect)> {
+    let sized = |area: Rect| {
+        (
+            format!(
+                "{} × {}",
+                regional::integer(area.width),
+                regional::integer(area.height)
+            ),
+            area,
+        )
+    };
+    match app.drag.as_ref()? {
+        Drag::Resize { area, .. } => Some(sized(*area)),
+        Drag::Select { .. } => app.selection.map(sized),
+        Drag::Shape { start, end, .. } if start == end => None,
+        Drag::Shape { start, end, .. } if app.tool == Tool::Line => {
+            let (across, down) = (f64::from(end.0 - start.0), f64::from(end.1 - start.1));
+            // Turned the way a protractor is read: nought to the right, ninety straight up.
+            let angle = ((-down).atan2(across).to_degrees().round() as i32).rem_euclid(360);
+            let length = across.hypot(down).round() as i32;
+            let label = format!(
+                "{} px, {}°",
+                regional::integer(length),
+                regional::integer(angle)
+            );
+            Some((label, Rect::covering(*start, *end)))
+        }
+        Drag::Shape { start, end, .. } => Some(sized(Rect::covering(*start, *end))),
+        _ => None,
+    }
+}
+
+fn badge_plate(text: &Text, area: Rect, target: Rect, label: &str) -> Rect {
+    let width = text.measure(label, theme::text_size()) + MARGIN * 2;
+    let height = metric(22);
+    Rect::new(
+        target.x.min(area.right() - width).max(area.x),
+        (target.bottom() + GAP)
+            .min(area.bottom() - height - 2)
+            .max(area.y),
+        width,
+        height,
+    )
+    .intersect(area)
+}
+
+/// More than any theme's glow reaches past a plate, and more than its words come out wider on a
+/// denser screen.
+const BADGE_ROOM: i32 = 48;
+
+/// The box what is being pulled out is measured in, and nothing while nothing is.
+pub fn badge_bounds(app: &App) -> Rect {
+    let Some((label, beside)) = drag_badge(app) else {
+        return Rect::EMPTY;
+    };
+    let placement = app.placement();
+    let area = placement.area();
+    let plate = badge_plate(&app.text, area, placement.window_rect(beside), &label);
+    if plate.is_empty() {
+        return plate;
+    }
+    plate.inset(-BADGE_ROOM).intersect(area)
+}
+
+/// A small plate under `target`, kept inside `area`, saying what is being pulled out measures.
+fn paint_badge(text: &Text, canvas: &mut Canvas, area: Rect, target: Rect, label: &str) {
+    let plate = badge_plate(text, area, target, label);
+    if plate.is_empty() {
+        return;
+    }
+    let look = looks::widget()
+        .rest(looks::colour(theme::role_chrome()))
+        .corners(looks::rounded(theme::role_radius()));
+    looks::paint(canvas, 1.0, |canvas, theme| {
+        skin::tooltip(canvas, theme, looks::area(plate), &look);
+    });
+    text.draw_in(
+        canvas,
+        plate,
+        Align::Centre,
+        label,
+        theme::text_size(),
+        theme::role_text(),
+    );
 }
 
 fn draw_mark(canvas: &mut Canvas, mark: impl icon::Picture, area: Rect, size: i32, colour: u32) {
@@ -934,8 +1397,31 @@ fn draw_mark(canvas: &mut Canvas, mark: impl icon::Picture, area: Rect, size: i3
     }
 }
 
+const fn busy_badge(area: Rect) -> Rect {
+    Rect::new(area.right() - 13, area.bottom() - 13, 10, 10)
+}
+
+/// The boxes of every turning sign of work under way, as one box round them all.
+pub fn busy_signs(app: &App) -> Rect {
+    let layout = app.layout();
+    let mut signs = status_line(app, &layout, &app.text).mark;
+    if !signs.is_empty() {
+        // It stands against the far end, however wide the words before it come out.
+        signs = signs.inset(-BADGE_ROOM).intersect(layout.status);
+    }
+    for area in busy_commands(app, &layout) {
+        signs = signs.union(busy_badge(area).inset(-1));
+    }
+    for (tool, area) in &layout.tools {
+        if app.region_busy(*tool) {
+            signs = signs.union(busy_badge(*area).inset(-1));
+        }
+    }
+    signs
+}
+
 fn paint_busy_badge(canvas: &mut Canvas, area: Rect, phase: f64) {
-    let indicator = Rect::new(area.right() - 13, area.bottom() - 13, 10, 10);
+    let indicator = busy_badge(area);
     canvas.fill_rounded(indicator, 5, theme::role_chrome());
     canvas.spinner(indicator, 2, phase, theme::role_text());
 }
@@ -946,19 +1432,37 @@ fn paint_toolbar(app: &App, layout: &Layout, text: &Text, canvas: &mut Canvas) {
         Rect::new(0, layout.toolbar.bottom() - 1, layout.window.width, 1),
         theme::role_divider(),
     );
-    let table = app.command_table();
-    table
-        .toolbar_icons(layout.toolbar.inset(4))
-        .paint(canvas, text, &table, app.pointer);
+    // The shell paints the command toolbar over this band, and withholds it
+    // while a modal stands: only then is it drawn here, behind that modal.
+    if app.shell_toolbar().is_none() {
+        let table = app.command_table();
+        table
+            .toolbar_icons(layout.toolbar.inset(4))
+            .paint(canvas, text, &table, app.pointer);
+        paint_toolbar_badges(app, layout, canvas);
+    }
+}
+
+/// The signs that an Open or a Save is under way, over the toolbar's buttons.
+pub fn paint_toolbar_badges(app: &App, layout: &Layout, canvas: &mut Canvas) {
+    for area in busy_commands(app, layout) {
+        paint_busy_badge(canvas, area, app.work_phase);
+    }
+}
+
+/// The toolbar's buttons whose work is under way.
+fn busy_commands<'a>(app: &'a App, layout: &'a Layout) -> impl Iterator<Item = Rect> + 'a {
     // Work on the whole picture — a new size or a quarter turn — is said on
     // the status line, which can name it; a button can only spin.
-    for (command, area) in &layout.commands {
-        if (*command == Command::Open && app.opening())
-            || (matches!(command, Command::Save | Command::SaveAs) && app.save_waiting())
-        {
-            paint_busy_badge(canvas, *area, app.work_phase);
-        }
-    }
+    layout
+        .commands
+        .iter()
+        .filter(|(command, _)| match command {
+            Command::Open => app.opening(),
+            Command::Save | Command::SaveAs => app.save_waiting(),
+            _ => false,
+        })
+        .map(|(_, area)| *area)
 }
 
 fn paint_column(app: &App, layout: &Layout, text: &Text, canvas: &mut Canvas) {
@@ -976,8 +1480,9 @@ fn paint_column(app: &App, layout: &Layout, text: &Text, canvas: &mut Canvas) {
         for (tool, area) in &layout.tools {
             let style = bar_button(*tool == app.tool);
             let state = app.state(&Target::Tool(*tool), true);
-            controls::button(canvas, text, *area, "", &style, state);
-            draw_mark(canvas, tool.icon(), *area, TOOL_ICON, style.ink(state));
+            controls::marked_button(canvas, *area, &style, state, |canvas, inside, ink| {
+                draw_mark(canvas, tool.icon(), inside, TOOL_ICON, ink);
+            });
             if app.region_busy(*tool) {
                 paint_busy_badge(canvas, *area, app.work_phase);
             }
@@ -991,23 +1496,27 @@ fn paint_column(app: &App, layout: &Layout, text: &Text, canvas: &mut Canvas) {
             Target::Size,
             |canvas, index, inside, ink| {
                 let size = layout.sizes[index].0;
-                let label = regional::integer(size);
-                let width = text.measure(&label, theme::text_size());
-                text.draw(
-                    canvas,
+                let room = Rect::new(
                     inside.x + GAP,
-                    text.centred_baseline(inside, theme::text_size()),
-                    &label,
+                    inside.y,
+                    (inside.width - GAP * 2 - GAP / 2).max(0),
+                    inside.height,
+                );
+                let label = text.draw_in(
+                    canvas,
+                    room,
+                    Align::Left,
+                    &regional::integer(size),
                     theme::text_size(),
                     ink,
                 );
-                let bar_left = inside.x + GAP * 2 + width;
+                let bar_left = label.right() + GAP;
                 let thickness = size.clamp(1, (inside.height - 8).max(1));
                 canvas.fill(
                     Rect::new(
                         bar_left,
                         inside.y + (inside.height - thickness) / 2,
-                        (inside.right() - GAP / 2 - bar_left).max(2),
+                        (inside.right() - GAP / 2 - bar_left).max(0),
                         thickness,
                     ),
                     ink,
@@ -1022,13 +1531,11 @@ fn paint_column(app: &App, layout: &Layout, text: &Text, canvas: &mut Canvas) {
             Target::Opacity,
             |canvas, index, inside, ink| {
                 let opacity = layout.opacities[index].0;
-                let sample = Rect::new(
-                    inside.x + GAP / 2 + 1,
-                    inside.y + (inside.height - OPACITY_SAMPLE) / 2,
-                    OPACITY_SAMPLE,
-                    OPACITY_SAMPLE,
-                );
-                let half = OPACITY_SAMPLE / 2;
+                // The longest number keeps its room, and every sample is as large as it leaves.
+                let longest = text.measure(&regional::integer(OPACITIES[0]), theme::text_size());
+                let side = (inside.width - longest - SAMPLE_GAP).clamp(0, OPACITY_SAMPLE);
+                let sample = Rect::new(inside.x, inside.y + (inside.height - side) / 2, side, side);
+                let half = side / 2;
                 let (light, dark) = appearance_theme::with(|t| {
                     (
                         t.palette.widgets.colour_picker_swatch_check_light.argb(),
@@ -1047,12 +1554,12 @@ fn paint_column(app: &App, layout: &Layout, text: &Text, canvas: &mut Canvas) {
                     f64::from(opacity) / 100.0,
                 );
                 canvas.stroke(sample, 1, role_ants_dark());
-                text.draw(
+                beside_sample(
+                    text,
                     canvas,
-                    sample.right() + GAP,
-                    text.centred_baseline(inside, theme::text_size()),
+                    inside,
+                    sample,
                     &regional::integer(opacity),
-                    theme::text_size(),
                     ink,
                 );
             },
@@ -1072,12 +1579,12 @@ fn paint_column(app: &App, layout: &Layout, text: &Text, canvas: &mut Canvas) {
                     STAR_SAMPLE,
                 );
                 draw_mark(canvas, Icon::Star(points), sample, STAR_SAMPLE, ink);
-                text.draw(
+                beside_sample(
+                    text,
                     canvas,
-                    sample.right() + GAP,
-                    text.centred_baseline(inside, theme::text_size()),
+                    inside,
+                    sample,
                     &regional::integer(points),
-                    theme::text_size(),
                     ink,
                 );
             },
@@ -1113,7 +1620,7 @@ fn paint_column(app: &App, layout: &Layout, text: &Text, canvas: &mut Canvas) {
             app,
             canvas,
             &layout.dashes,
-            settings.dashes,
+            app.tool.dashes(*settings),
             Target::Dashes,
             |canvas, index, inside, ink| dash_sample(canvas, inside, layout.dashes[index].0, ink),
         );
@@ -1121,7 +1628,7 @@ fn paint_column(app: &App, layout: &Layout, text: &Text, canvas: &mut Canvas) {
             app,
             canvas,
             &layout.edges,
-            settings.edge,
+            app.tool.edge(app.settings),
             Target::Edge,
             |canvas, index, inside, ink| edge_sample(canvas, inside, layout.edges[index].0, ink),
         );
@@ -1134,6 +1641,26 @@ fn paint_column(app: &App, layout: &Layout, text: &Text, canvas: &mut Canvas) {
             Target::TextSize,
             regional::integer,
         );
+        option_group(
+            app,
+            canvas,
+            &layout.callout_sizes,
+            settings.callout_size,
+            Target::CalloutSize,
+            |canvas, index, inside, ink| {
+                let size = layout.callout_sizes[index].0;
+                let side = CALLOUT_SAMPLE.0 + size * CALLOUT_SAMPLE.1 / CALLOUT_SIZES[3];
+                let room = Rect::new(
+                    inside.x + GAP / 2,
+                    inside.y + (inside.height - CALLOUT_ROOM) / 2,
+                    CALLOUT_ROOM,
+                    CALLOUT_ROOM,
+                );
+                let sample = Rect::centred_in(room, side, side);
+                canvas.fill_rounded(sample, side / 2, ink);
+                beside_sample(text, canvas, inside, room, &regional::integer(size), ink);
+            },
+        );
         worded_group(
             app,
             canvas,
@@ -1143,16 +1670,26 @@ fn paint_column(app: &App, layout: &Layout, text: &Text, canvas: &mut Canvas) {
             Target::Tolerance,
             |tolerance| format!("{}%", regional::integer(tolerance_percent(tolerance))),
         );
-        if !layout.filled.is_empty() {
-            let style = bar_button(app.settings.filled);
-            let state = app.state(&Target::Filled, true);
-            controls::button(canvas, text, layout.filled, "", &style, state);
-            let icon = if app.settings.filled {
-                Icon::Filled
-            } else {
-                Icon::Outline
+        for (target, area) in layout.switches() {
+            let (icon, on) = match target {
+                Target::Filled if settings.filled => (Icon::Filled, true),
+                Target::Filled => (Icon::Outline, false),
+                Target::Corners => (Icon::Corners(settings.corners), false),
+                Target::Bold => (Icon::Bold, settings.bold),
+                Target::Backed => (Icon::Backed, settings.backed),
+                _ => {
+                    paint_restart(app, text, canvas, area);
+                    continue;
+                }
             };
-            draw_mark(canvas, icon, layout.filled, TOGGLE_ICON, style.ink(state));
+            let state = app.state(&target, true);
+            controls::marked_button(
+                canvas,
+                area,
+                &bar_button(on),
+                state,
+                |canvas, inside, ink| draw_mark(canvas, icon, inside, TOGGLE_ICON, ink),
+            );
         }
     });
     let look = seeddesk_app_widgets::scrollbar::Look::standard();
@@ -1164,6 +1701,43 @@ fn paint_column(app: &App, layout: &Layout, text: &Text, canvas: &mut Canvas) {
             look
         },
     );
+}
+
+/// The button that says which number comes next, beside the sign for starting over.
+fn paint_restart(app: &App, text: &Text, canvas: &mut Canvas, area: Rect) {
+    let state = app.state(&Target::RestartCallouts, true);
+    let next = format!("#{}", regional::integer(app.next_callout));
+    controls::marked_button(
+        canvas,
+        area,
+        &bar_button(false),
+        state,
+        |canvas, inside, ink| {
+            let (sign, words) = inside.split_left(inside.height);
+            let refresh = icon::Common::Command(icon::CommandIcon::Refresh);
+            draw_mark(canvas, refresh, sign, TOGGLE_ICON, ink);
+            text.draw_in(canvas, words, Align::Centre, &next, theme::text_size(), ink);
+        },
+    );
+}
+
+/// The number beside an option's sample, in what room its segment leaves it.
+fn beside_sample(
+    text: &Text,
+    canvas: &mut Canvas,
+    inside: Rect,
+    sample: Rect,
+    label: &str,
+    ink: u32,
+) {
+    let left = sample.right() + SAMPLE_GAP;
+    let room = Rect::new(
+        left,
+        inside.y,
+        (inside.right() - left).max(0),
+        inside.height,
+    );
+    text.draw_in(canvas, room, Align::Left, label, theme::text_size(), ink);
 }
 
 fn option_group<T: Copy + PartialEq>(
@@ -1213,7 +1787,23 @@ fn worded_group<T: Copy + PartialEq>(
 /// Coalesce contiguous pixel runs per row into single rect fills rather than filling pixel by
 /// pixel.
 fn tint_shape(canvas: &mut Canvas, placement: &Placement, shape: &FloodArea, area: Rect) {
-    let bounds = shape.bounds();
+    // Only the pixels of it that this frame paints are looked at: magnified, a shape reaches far
+    // past the window. A pixel more on every side makes up for the rounding of what each covers.
+    let scale = canvas.scale();
+    let reach = canvas.reach().intersect(canvas.device(area));
+    if reach.is_empty() {
+        return;
+    }
+    let seen = |x: i32, y: i32| {
+        let logical = |at: i32| f64::from(at) / f64::from(scale);
+        placement.pixel(logical(x), logical(y))
+    };
+    let seen = Rect::covering(
+        seen(reach.x - scale, reach.y - scale),
+        seen(reach.right() + scale, reach.bottom() + scale),
+    );
+    let bounds = shape.bounds().intersect(seen.inset(-1));
+    let tint = chosen_color();
     for y in bounds.y..bounds.bottom() {
         let mut x = bounds.x;
         while x < bounds.right() {
@@ -1230,28 +1820,35 @@ fn tint_shape(canvas: &mut Canvas, placement: &Placement, shape: &FloodArea, are
                 .window_rect(Rect::new(x, y, end - x, 1))
                 .intersect(area);
             if !run.is_empty() {
-                canvas.fill_blended(run, chosen_color(), 0.16 * f64::from(share) / 255.0);
+                canvas.fill_covered(run, tint, (0.16 * f64::from(share)).round() as u8);
             }
             x = end;
         }
     }
 }
 
+/// How thick a dash sample is, and how thick where that leaves no room for two dashes.
 const DASH_SAMPLE: i32 = 3;
+const THIN_DASH_SAMPLE: i32 = 2;
 
 /// Draws a dash sample in the same proportions as canvas strokes (3x dash, 2x gap, 1x dot, 3x
 /// arrowhead), fading left to right.
 fn dash_sample(canvas: &mut Canvas, area: Rect, dashes: Dashes, ink: u32) {
     let left = area.x + GAP + 2;
     let right = area.right() - GAP - 2;
-    let top = area.y + (area.height - DASH_SAMPLE) / 2;
+    let thick = if right - left < 8 * DASH_SAMPLE {
+        THIN_DASH_SAMPLE
+    } else {
+        DASH_SAMPLE
+    };
+    let top = area.y + (area.height - thick) / 2;
     let (on, off) = match dashes {
         Dashes::Solid => (right - left, 0),
         Dashes::Arrow => {
-            let head = 3 * DASH_SAMPLE;
-            let middle = top + DASH_SAMPLE / 2;
+            let head = 3 * thick;
+            let middle = top + thick / 2;
             canvas.fill(
-                Rect::new(left, top, (right - left - head / 2).max(0), DASH_SAMPLE),
+                Rect::new(left, top, (right - left - head / 2).max(0), thick),
                 ink,
             );
             for back in 0..head.min(right - left) {
@@ -1263,20 +1860,20 @@ fn dash_sample(canvas: &mut Canvas, area: Rect, dashes: Dashes, ink: u32) {
             }
             return;
         }
-        Dashes::Dashed => (3 * DASH_SAMPLE, 2 * DASH_SAMPLE),
-        Dashes::Dotted => (DASH_SAMPLE, DASH_SAMPLE),
+        Dashes::Dashed => (3 * thick, 2 * thick),
+        Dashes::Dotted => (thick, thick),
         Dashes::Fading => {
             let width = f64::from((right - left).max(1));
             for x in left..right {
                 let strength = 1.0 - f64::from(x - left) / width;
-                canvas.fill_blended(Rect::new(x, top, 1, DASH_SAMPLE), ink, strength);
+                canvas.fill_blended(Rect::new(x, top, 1, thick), ink, strength);
             }
             return;
         }
     };
     let mut x = left;
     while x < right {
-        canvas.fill(Rect::new(x, top, on.min(right - x), DASH_SAMPLE), ink);
+        canvas.fill(Rect::new(x, top, on.min(right - x), thick), ink);
         x += on + off;
     }
 }
@@ -1328,14 +1925,14 @@ fn paint_palette(app: &App, layout: &Layout, text: &Text, canvas: &mut Canvas) {
         canvas,
         layout.secondary,
         app.secondary,
-        look(Target::Secondary, false),
+        look(Target::Secondary, false).opening_picker(),
         &style,
     );
     swatch::swatch(
         canvas,
         layout.primary,
         app.settings.colour,
-        look(Target::Primary, true),
+        look(Target::Primary, true).opening_picker(),
         &style,
     );
     for (index, area) in &layout.swatches {
@@ -1369,16 +1966,12 @@ fn paint_palette(app: &App, layout: &Layout, text: &Text, canvas: &mut Canvas) {
             layout.palette.height,
         );
         if room.width > 80 {
-            let label = text.ellipsize(
-                messages::text("Click a colour to draw with it, right-click to set the second, or click either colour on the left to mix any other"),
-                theme::text_size(),
-                room.width,
-            );
+            let label = messages::text("Click a colour to draw with it, right-click to set the second, or click either colour on the left to mix any other");
             text.draw_in(
                 canvas,
                 room,
                 Align::Centre,
-                &label,
+                label,
                 theme::text_size(),
                 theme::role_text_muted(),
             );
@@ -1393,6 +1986,22 @@ fn status_style() -> status_line::Style {
 pub const STATUS_DEFINITION_SOURCE: WidgetSource = widget_source!(Definition);
 
 pub fn status_line(app: &App, layout: &Layout, text: &Text) -> StatusLine {
+    lay_out_status(app, layout, text, pointer_readout(app))
+}
+
+/// The status line as a screen reader is told of it: without the pixel under the pointer, which is
+/// the pointer's and would have every motion of it read out, so that the words after it are said
+/// to stand in all the room they have while the pointer is elsewhere.
+pub fn described_status_line(app: &App, layout: &Layout, text: &Text) -> StatusLine {
+    lay_out_status(app, layout, text, None)
+}
+
+fn lay_out_status(
+    app: &App,
+    layout: &Layout,
+    text: &Text,
+    under_pointer: Option<String>,
+) -> StatusLine {
     let message = app.status.or_else(|| Words::quiet(app.tool.hint()));
     let mut line = Line::new(message);
     // A failed export stays first in the status line until that file is written or dismissed, even
@@ -1416,10 +2025,10 @@ pub fn status_line(app: &App, layout: &Layout, text: &Text) -> StatusLine {
         app.image.width(),
         app.image.height()
     )));
-    if let Some(under) = pointer_readout(app) {
+    if let Some(under) = under_pointer {
         line = line.lead(Words::quiet(under));
     }
-    let busy = if let crate::exports::State::Pending(path) = &app.jpeg_export.state {
+    let busy = if let Some(path) = app.jpeg_export.writing() {
         Some(messages::format(
             "Exporting {name}…",
             &[("name", &file_name(path))],
@@ -1494,8 +2103,9 @@ fn paint_status(app: &App, layout: &Layout, text: &Text, canvas: &mut Canvas) {
     for (command, area) in &layout.zoom {
         let state = app.state(&Target::Command(*command), app.enabled(*command));
         if let Some(icon) = command.icon() {
-            controls::button(canvas, text, *area, "", &style, state);
-            draw_mark(canvas, icon, *area, ZOOM_ICON, style.ink(state));
+            controls::marked_button(canvas, *area, &style, state, |canvas, inside, ink| {
+                draw_mark(canvas, icon, inside, ZOOM_ICON, ink);
+            });
         } else {
             let reading = format!("{}%", regional::integer(app.placement().percent()));
             controls::button(canvas, text, *area, &reading, &style, state);
@@ -1503,12 +2113,13 @@ fn paint_status(app: &App, layout: &Layout, text: &Text, canvas: &mut Canvas) {
     }
     for (target, area) in export_buttons(app, layout) {
         let state = app.state(&target, app.export_button_enabled(target));
-        controls::button(canvas, text, area, "", &style, state);
         let mark = match target {
             Target::RetryExport(_) => icon::Common::Command(icon::CommandIcon::Refresh),
             _ => icon::Common::Close,
         };
-        draw_mark(canvas, mark, area, ZOOM_ICON, style.ink(state));
+        controls::marked_button(canvas, area, &style, state, |canvas, inside, ink| {
+            draw_mark(canvas, mark, inside, ZOOM_ICON, ink);
+        });
     }
 }
 
@@ -1545,22 +2156,22 @@ fn paint_tip(app: &App, layout: &Layout, text: &Text, canvas: &mut Canvas) {
     }
 }
 
-pub fn pointer_readout(app: &App) -> Option<String> {
+/// The picture pixel under the pointer, and its colour.
+pub fn read_out(app: &App) -> Option<((i32, i32), u32)> {
     let (x, y) = app.pointer?;
-    let layout = app.layout();
-    if !layout.canvas.holds(x, y) {
+    if !app.layout().canvas.holds(x, y) {
         return None;
     }
     let pixel = app.placement().pixel(x, y);
-    if !app.image.bounds().holds_pixel(pixel.0, pixel.1) {
-        return None;
-    }
-    Some(format!(
-        "x {}, y {}  {}",
-        pixel.0,
-        pixel.1,
-        colour_name(app.image.pixel(pixel.0, pixel.1))
-    ))
+    app.image
+        .bounds()
+        .holds_pixel(pixel.0, pixel.1)
+        .then(|| (pixel, app.image.pixel(pixel.0, pixel.1)))
+}
+
+pub fn pointer_readout(app: &App) -> Option<String> {
+    let ((x, y), colour) = read_out(app)?;
+    Some(format!("x {x}, y {y}  {}", colour_name(colour)))
 }
 
 fn paint_picker(app: &App, layout: &Layout, text: &Text, canvas: &mut Canvas) {
@@ -1588,6 +2199,7 @@ fn paint_picker(app: &App, layout: &Layout, text: &Text, canvas: &mut Canvas) {
 fn paint_dialog(app: &App, layout: &Layout, dialog: &Dialog, text: &Text, canvas: &mut Canvas) {
     let places = layout.dialog(dialog, text);
     let answers = dialog_answers(dialog);
+    let focused = dialog.focused();
     dialog::paint(
         canvas,
         text,
@@ -1606,7 +2218,7 @@ fn paint_dialog(app: &App, layout: &Layout, dialog: &Dialog, text: &Text, canvas
         },
     );
     for (index, label_area, entry) in &places.fields {
-        let name = dialog.panel.fields().get(*index).copied().unwrap_or("");
+        let name = dialog.panel.field(*index);
         text.draw(
             canvas,
             label_area.x,
@@ -1642,19 +2254,104 @@ fn paint_dialog(app: &App, layout: &Layout, dialog: &Dialog, text: &Text, canvas
             messages::text("Keep the proportions"),
             dialog.keep,
             app.state(&Target::Keep, true),
-            &CheckBoxStyle::standard(),
+            &CheckBoxStyle::standard().focused(focused == Some(Target::Keep)),
         );
     }
-    for (percent, area) in &places.scales {
+    for (target, area) in &places.presets {
+        // A quality in use is lit; a percentage is of the size the picture has, and only fills in.
+        let style = match target {
+            Target::Quality(quality) => ButtonStyle::choice(dialog.quality() == Some(*quality)),
+            _ => ButtonStyle::standard(Look::Plain),
+        };
         controls::button(
             canvas,
             text,
             *area,
-            &format!("{percent}%", percent = regional::integer(percent)),
-            &ButtonStyle::standard(Look::Plain),
-            app.state(&Target::Scale(*percent), true),
+            &preset_label(*target),
+            &style.focused(focused == Some(*target)),
+            app.state(target, true),
         );
     }
+    let Some(export) = &dialog.export else {
+        return;
+    };
+    let mut words = |area: Rect, words: &str, ink: u32| {
+        text.draw(
+            canvas,
+            area.x,
+            text.centred_baseline(area, theme::text_size()),
+            &text.ellipsize(words, theme::text_size(), area.width),
+            theme::text_size(),
+            ink,
+        );
+    };
+    if !places.matte.is_empty() {
+        words(
+            places.matte,
+            messages::text("Background"),
+            theme::role_text_muted(),
+        );
+    }
+    let known = matches!(export.estimate, Estimate::Known(_));
+    words(
+        places.size,
+        &export.size_words(),
+        if known {
+            theme::role_text()
+        } else {
+            theme::role_text_muted()
+        },
+    );
+    for (matte, area) in &places.mattes {
+        let target = Target::Matte(*matte);
+        let style = ButtonStyle::choice(export.matte == *matte).focused(focused == Some(target));
+        controls::marked_button(
+            canvas,
+            *area,
+            &style,
+            app.state(&target, true),
+            |canvas, inside, ink| {
+                paint_matte(
+                    canvas,
+                    text,
+                    inside,
+                    export.colour(*matte),
+                    matte.label(),
+                    ink,
+                )
+            },
+        );
+    }
+}
+
+/// A background's name behind a patch of it.
+fn paint_matte(canvas: &mut Canvas, text: &Text, area: Rect, colour: u32, name: &str, ink: u32) {
+    let size = theme::text_size();
+    let room = (area.width - MATTE_SAMPLE - GAP).max(0);
+    let name = text.ellipsize(name, size, room);
+    let wide = MATTE_SAMPLE + GAP + text.measure(&name, size);
+    let left = area.x + (area.width - wide).max(0) / 2;
+    let patch = Rect::new(
+        left,
+        area.y + (area.height - MATTE_SAMPLE) / 2,
+        MATTE_SAMPLE,
+        MATTE_SAMPLE,
+    );
+    swatch::swatch(
+        canvas,
+        patch,
+        colour,
+        swatch::Look::IDLE,
+        &SwatchStyle::standard(),
+    );
+    text.draw(
+        canvas,
+        patch.right() + GAP,
+        text.centred_baseline(area, size),
+        &name,
+        size,
+        ink,
+    );
 }
 
 fn role_ants_light() -> u32 {
@@ -1726,14 +2423,13 @@ mod tests {
                 boxes.extend(layout.tilts.iter().map(|(_, area)| *area));
                 boxes.extend(layout.dashes.iter().map(|(_, area)| *area));
                 boxes.extend(layout.text_sizes.iter().map(|(_, area)| *area));
+                boxes.extend(layout.callout_sizes.iter().map(|(_, area)| *area));
                 boxes.extend(layout.edges.iter().map(|(_, area)| *area));
                 boxes.extend(layout.swatches.iter().map(|(_, area)| *area));
                 boxes.extend(layout.recent.iter().map(|(_, area)| *area));
                 boxes.push(layout.primary);
                 boxes.push(layout.secondary);
-                if !layout.filled.is_empty() {
-                    boxes.push(layout.filled);
-                }
+                boxes.extend(layout.switches().map(|(_, area)| area));
                 boxes.retain(|area| !area.is_empty());
                 for (index, one) in boxes.iter().enumerate() {
                     assert!(!one.is_empty(), "a control of {width}x{height} has no box");
@@ -1760,11 +2456,21 @@ mod tests {
                 assert_eq!(layout.commands.len(), Command::BAR.len());
                 assert_eq!(layout.zoom.len(), Command::ZOOM.len());
                 assert_eq!(layout.tools.len(), Tool::ALL.len());
-                assert_eq!(layout.sizes.len(), SIZES.len());
-                assert_eq!(layout.opacities.len(), OPACITIES.len());
+                assert!(!layout.column_extent.scrolls(), "{tool:?} at {height}");
+                let when = |read: bool, count: usize| if read { count } else { 0 };
+                assert_eq!(
+                    layout.sizes.len(),
+                    when(tool.reads_size(), SIZES.len()),
+                    "{tool:?}"
+                );
+                assert_eq!(
+                    layout.opacities.len(),
+                    when(tool.reads_opacity(), OPACITIES.len()),
+                    "{tool:?}"
+                );
                 assert_eq!(layout.swatches.len(), PALETTE.len());
                 assert_eq!(layout.recent.len(), RECENT_COLOURS);
-                assert!(!layout.filled.is_empty());
+                assert_eq!(layout.filled.is_empty(), !tool.reads_filled(), "{tool:?}");
                 let selecting = if tool == Tool::Select {
                     Selecting::ALL.len()
                 } else {
@@ -1791,36 +2497,71 @@ mod tests {
                 assert_eq!(layout.spray_amounts.len(), amounts, "{tool:?}");
                 let tilts = if tool.reads_tilt() { TILTS.len() } else { 0 };
                 assert_eq!(layout.tilts.len(), tilts, "{tool:?}");
-                let dashes = if tool.reads_dashes() {
-                    Dashes::ALL.len()
-                } else {
-                    0
-                };
-                assert_eq!(layout.dashes.len(), dashes, "{tool:?}");
+                assert_eq!(layout.dashes.len(), tool.dash_styles().len(), "{tool:?}");
+                assert_eq!(
+                    layout.switches().count(),
+                    switches_of(tool).len(),
+                    "{tool:?}"
+                );
+                let callouts = when(tool == Tool::Callout, CALLOUT_SIZES.len());
+                assert_eq!(layout.callout_sizes.len(), callouts, "{tool:?}");
                 let text_sizes = if tool.reads_text_size() {
                     TEXT_SIZES.len()
                 } else {
                     0
                 };
                 assert_eq!(layout.text_sizes.len(), text_sizes, "{tool:?}");
-                let edges = if tool.reads_edge() {
-                    Edge::ALL.len()
-                } else {
-                    0
-                };
-                assert_eq!(layout.edges.len(), edges, "{tool:?}");
+                assert_eq!(layout.edges.len(), tool.edges().len(), "{tool:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_room_kept_for_a_scrollbar_is_measured_as_the_settings_are_stacked() {
+        for width in [1_100, 70] {
+            for tool in Tool::ALL {
+                let layout = Layout::of(width, 2_000, tool);
+                let top = max_bottom(&layout.tools).unwrap() + SETTINGS_GAP;
+                let switches: Vec<_> = layout.switches().collect();
+                let mut bottom = max_bottom(&switches).unwrap_or_default();
+                for found in [
+                    max_bottom(&layout.sizes),
+                    max_bottom(&layout.opacities),
+                    max_bottom(&layout.selecting),
+                    max_bottom(&layout.tolerances),
+                    max_bottom(&layout.star_points),
+                    max_bottom(&layout.spray_amounts),
+                    max_bottom(&layout.tilts),
+                    max_bottom(&layout.dashes),
+                    max_bottom(&layout.text_sizes),
+                    max_bottom(&layout.callout_sizes),
+                    max_bottom(&layout.edges),
+                ] {
+                    bottom = bottom.max(found.unwrap_or_default());
+                }
+                let stacked = (bottom - top).max(0);
+                let columns = abreast(layout.column_view);
+                assert_eq!(settings_height(tool, columns), stacked, "{tool:?} {width}");
             }
         }
     }
 
     #[test]
     fn a_narrow_window_drops_what_does_not_fit_rather_than_drawing_half_of_it() {
-        // Icon buttons (~1/3 the width of word labels) keep all bar commands fitting down to 560px
-        // instead of dropping at >2x that width.
+        // Icon buttons (~1/3 the width of word labels) keep all bar commands fitting in windows far
+        // narrower than the one Paint opens.
         assert_eq!(
-            Layout::of(560, 420, Tool::Brush).commands.len(),
+            Layout::of(600, 420, Tool::Brush).commands.len(),
             Command::BAR.len()
         );
+        // A little narrower, only file commands at the end go into the shell's More menu.
+        let kept: Vec<Command> = Layout::of(560, 420, Tool::Brush)
+            .commands
+            .iter()
+            .map(|(command, _)| *command)
+            .collect();
+        assert_eq!(kept, Command::BAR[..12]);
+        assert!(kept.contains(&Command::Pixelate));
         const NARROW: i32 = 320;
         let layout = Layout::of(NARROW, 420, Tool::Brush);
         assert!(layout.commands.len() < Command::BAR.len());
@@ -1858,7 +2599,7 @@ mod tests {
             Layout::of(1_100, 520, Tool::Brush).edges.len(),
             Edge::ALL.len()
         );
-        assert_eq!(short.sizes.len(), SIZES.len());
+        assert_eq!(short.opacities.len(), OPACITIES.len());
         assert_eq!(short.tools.len(), Tool::ALL.len());
         assert!(layout.canvas.width > 0 && layout.canvas.height > 0);
         let tiny = Layout::of(1, 1, Tool::Star);
@@ -2152,7 +2893,7 @@ mod tests {
         app.run(Command::Resize);
         let dialog = app.dialog.as_ref().expect("a panel");
         let places = app.layout().dialog(dialog, &app.text);
-        assert!(!places.fields.is_empty() && !places.scales.is_empty());
+        assert!(!places.fields.is_empty() && !places.presets.is_empty());
         assert_eq!(places.fields.len(), 2);
         assert!(!places.keep.is_empty());
         for (index, _, entry) in &places.fields {
@@ -2206,12 +2947,7 @@ mod tests {
                 .map(|(index, _, rect)| (*rect, Target::Field(*index)))
                 .collect();
             targets.push((places.keep, Target::Keep));
-            targets.extend(
-                places
-                    .scales
-                    .iter()
-                    .map(|(percent, rect)| (*rect, Target::Scale(*percent))),
-            );
+            targets.extend(places.presets.iter().map(|(preset, rect)| (*rect, *preset)));
             for (rect, _) in &targets {
                 assert_eq!(rect.intersect(places.frame.content), *rect);
             }
@@ -2333,17 +3069,11 @@ mod tests {
 
     fn marked_buttons(layout: &Layout) -> Vec<(Rect, i32)> {
         let mut buttons: Vec<(Rect, i32)> = layout
-            .commands
+            .zoom
             .iter()
-            .map(|(_, area)| (*area, COMMAND_ICON))
+            .filter(|(command, _)| command.icon().is_some())
+            .map(|(_, area)| (*area, ZOOM_ICON))
             .collect();
-        buttons.extend(
-            layout
-                .zoom
-                .iter()
-                .filter(|(command, _)| command.icon().is_some())
-                .map(|(_, area)| (*area, ZOOM_ICON)),
-        );
         buttons.extend(layout.tools.iter().map(|(_, area)| (*area, TOOL_ICON)));
         buttons.push((layout.filled, TOGGLE_ICON));
         buttons
@@ -2351,7 +3081,8 @@ mod tests {
 
     #[test]
     fn a_button_wears_a_mark_of_its_own_that_its_edges_never_cut() {
-        let app = app();
+        let mut app = app();
+        app.choose_tool(Tool::Rectangle);
         let scale = 1;
         let (bytes, size) = painted(&app, scale);
         let layout = app.layout();

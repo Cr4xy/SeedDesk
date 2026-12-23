@@ -41,6 +41,8 @@ pub(super) struct GridPainter<'a> {
     solids: &'a mut Vec<SolidSceneElement>,
     grid: OutputGrid,
     clip: Option<&'a [Rect]>,
+    /// In the units of the scene grid.
+    spared: Option<Area>,
 }
 
 impl<'a> GridPainter<'a> {
@@ -49,6 +51,7 @@ impl<'a> GridPainter<'a> {
             solids,
             grid,
             clip: None,
+            spared: None,
         }
     }
 
@@ -62,17 +65,28 @@ impl<'a> GridPainter<'a> {
     /// The ordinary painter, for what cannot be laid down on the scene grid,
     /// cut as this one is.
     fn logical(&mut self) -> ScenePainter<'_> {
+        let spared = self.spared.map(logical);
         let painter = ScenePainter::solids(self.solids, self.grid);
-        match self.clip {
+        let mut painter = match self.clip {
             Some(clip) => painter.clipped_to(clip),
             None => painter,
-        }
+        };
+        painter.cast_outside(spared);
+        painter
     }
 }
 
 impl Painter for GridPainter<'_> {
     fn unit(&self) -> i32 {
         SCENE_UNITS_PER_PIXEL
+    }
+
+    fn cast_outside(&mut self, inner: Option<Area>) {
+        self.spared = inner;
+    }
+
+    fn density(&self) -> f32 {
+        self.grid.scale()
     }
 
     fn dialog_plate(&mut self, area: Area) {
@@ -135,6 +149,15 @@ impl Painter for GridPainter<'_> {
         let logical = |point: Point| Point::new(point.x / unit, point.y / unit);
         self.logical()
             .stroke(logical(from), logical(to), width, color);
+    }
+
+    fn polygon(&mut self, points: &[Point], color: Color) {
+        let unit = SCENE_UNITS_PER_PIXEL as f32;
+        let points: Vec<Point> = points
+            .iter()
+            .map(|point| Point::new(point.x / unit, point.y / unit))
+            .collect();
+        self.logical().polygon(&points, color);
     }
 
     fn text(&mut self, area: Area, text: &Text<'_>) {

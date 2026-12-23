@@ -37,16 +37,13 @@ The optional `permissions` array in `seeddesk-asset.toml` declares individual pa
 | `draw_overlay` | Draw theme decorations above windows |
 | `read_screen` | Sample permitted screen pixels |
 | `read_pointer` | Use pointer position and velocity |
-| `react_to_windows` | Let a desktop simulation respond to ordinary window outlines and motion |
-| `deform_windows` | Bend a dragged window like woven fabric (`motion.window_fabric`) |
-| `link_controls` | Mechanically couple ordinary controls in the desktop |
+| `react_to_windows` | Let the theme's module decorate ordinary windows' title-bar room (`window_title_spare`) |
+| `deform_windows` | Let the theme's world module bend windows (`bundle.wasm.deforms_windows`) |
+| `link_controls` | Let the theme's module decorate the panel bar's spare room and hear its window buttons (`panel_bar_spare`, `links_controls`) |
 
-- The last three (`react_to_windows`, `deform_windows`, `link_controls`) belong to SeedDesk's own desktop effects and give a theme program no inputs or drawing permissions:
-  - `motion.window_fabric` needs both `deform_windows` and `read_pointer` (granting either alone leaves fabric flat).
-  - `puppet` needs `read_pointer`.
-  - `wave_field`, `flow_print`, `contours`, `dimensions`, `optics`, `route`, and `strings` need `react_to_windows`.
-  - `reactions.mechanism` needs `link_controls`.
-- Outside the bundle, nothing else in `theme.json` needs a request: `motion.window_drag` wobble, transitions, desktop switches, screen effects, particles, and pointer decorations come from SeedDesk's library and stay within its limits even when bending a window, drawing above windows, or following the pointer.
+- `deform_windows` lets the theme's world module bend windows, which the module declares with `deforms_windows`. Without the grant the broker asks it to bend nothing and the render daemon never asks its `eval_window_lattice`, whatever the manifest declares. A module that bends windows as they are dragged also declares `uses_pointer` and asks for `read_pointer`, without which it hears no button.
+- The other two desktop permissions (`react_to_windows`, `link_controls`) serve only a theme program's chrome slots; neither gives a program the pointer, the screen or a layer above windows. A module's `bundle.wasm.chrome_slots` asks for them: `window_title_spare` (title-bar room beside ordinary windows' names) needs `react_to_windows`, and `panel_bar_spare` (the panel bar's spare room) or `links_controls` (being told the bar's buttons switching their windows) needs `link_controls`. Without the grant the module is handed no such slot and told no control, whatever its manifest declares.
+- Outside the bundle, nothing else in `theme.json` needs a request: transitions, desktop switches, particles, and pointer decorations come from SeedDesk's library and stay within its limits even when bending a window, drawing above windows, or following the pointer.
 - Each name may occur once; unknown names and non-string entries invalidate the package. Omitting `permissions` and writing `permissions = []` both request nothing.
 - Inspection, installation, and preview share one manifest reader. Inspection records requests separately from module digest and material inventory even when no module is read. Installed catalogue and retained preview carry requests alongside the exact theme file digest; neither installation nor preview writes a permission decision.
 
@@ -170,7 +167,7 @@ Each file is read bounded, hashed, and header-checked before any decoder runs or
 
 - `validate_image_header`: PNG, JPEG, WebP, QOI, BMP dimensions.
 - `validate_svg_document`: size, nesting depth, and path commands (`seeddesk-scene`'s `count_svg_path_commands` refuses any number beyond ±1,000,000,000, arc radii and rotation included, before arc-to-curve conversion); refuses entities, doctypes, scripts, `javascript:`, and `file://` references. `plan_svg_document` also plans the SVG picture's raster.
-- `validate_font_header` and `validate_audio_header`: pre-decode screening of magic bytes, compressed size, and header-declared duration trusting container fields (FLAC `STREAMINFO.total_samples`, Ogg last-page granule, WAV byte-rate without format-tag decoding, compressed WOFF/WOFF2 sizes); consuming decoders must still enforce streaming PCM and decompressed-font limits.
+- `validate_font_header`, `validate_bundle_font`, `validate_audio_header`, and `validate_sample_audio_wav`: `validate_font_header` / `validate_audio_header` screen magic bytes, file size, and container-declared durations; install, preview, renderer prepare, and runtime additionally run `validate_bundle_font` on `BundleAssetKind::Font` (refusing WOFF/WOFF2 and requiring a parseable SFNT font face) and `validate_sample_audio_wav` on `Sound::Sample`-referenced `BundleAssetKind::Audio` assets (requiring 16-bit PCM or 32-bit float WAV, finite samples, mono or stereo, and duration ≤ 3,000 ms) under `budgets_for_trust`.
 - `validate_wasm_header`: size and version 1 binary header.
 - `validate_mesh_indices`: vertex and index budgets; renderer's `validate_mesh_buffers` also requires every coordinate finite.
 - `BundleBudgetTracker::add_bundle_asset`: checks one file of any kind and totals file bytes, file count, and decoded texture memory across the bundle.
@@ -187,6 +184,7 @@ Each file is read bounded, hashed, and header-checked before any decoder runs or
 | Mesh file / vertices / indices | 8 MiB / 65,536 / 196,608 | 4 MiB / 32,768 / 98,304 |
 | Font | 8 MiB | 4 MiB |
 | Audio / duration | 4 MiB / 15 s | 2 MiB / 10 s |
+| Text document (UTF-8, no NUL) | 1 MiB | 512 KiB |
 | WebAssembly module | 2 MiB | 1 MiB |
 | Bundle total / files | 128 MiB / 256 | 64 MiB / 128 |
 
@@ -215,7 +213,7 @@ Each file is read bounded, hashed, and header-checked before any decoder runs or
 ### What a repository theme can never do
 
 - **Sandbox & decoration limits**: Held to the same sandbox as every module — fuel and memory bounds, `seeddesk_theme_v1` interface alone, quarantine on trap or fuel exhaustion. Decoration output only: cannot emit text/glyph nodes, `shown_text`, control anchors, or client surfaces. Foreground/chrome decorations touching protected host text, controls, app windows (including Mutator, approval cards, and every dialog), panels, or overlays are stripped (`background` nodes stay behind host surfaces, though bundle images or shaders on background or unprotected areas can still depict text-like pixels). Draws only own bundle's pictures/materials within per-frame pass and pixel budgets, runs off the drawing thread, and bounds-checks WGSL on every tier.
-- **Renderer permission gates**: `draw_overlay` is required for screen-post materials and module layers above background. `read_screen` and `read_pointer` are independent: denied screen inputs read transparent; denied pointer inputs supply zero position and velocity to shaders, animated bindings, and programs. The legacy repository sight record confers neither.
+- **Renderer permission gates**: `draw_overlay` is required for screen-post materials and module layers above background. `read_screen` and `read_pointer` are independent: denied screen inputs read transparent; denied pointer inputs supply zero position and velocity to shaders, shader-facing animated bindings, and programs (SeedDesk's own built-in pointer decorations stay live unless private-surface withholding is active). The legacy repository sight record confers neither.
 - **Protected-surface suppression**: From the first frame showing a marked SeedDesk dialog, password prompt, Mutator card, [protected Settings page or confirmation](APP_SETTINGS.md), or On-screen Keyboard, the render daemon suppresses external Asset Repository theme effects and module decorations on that output regardless of grants ([RENDER_ENGINE.md](RENDER_ENGINE.md#8-what-the-render-engine-does-today)). Built-in themes, Original, and SeedDesk's user-enabled pointer effects keep running across those non-exclusive surfaces, pausing only on `ScenePlane::Exclusive` and administrator/credential prompts.
 - **Mutator protection**:
   - Open decision card: Mutator measures, paints, and hit-tests the whole window in built-in Original (keyboard ring and screen reader share that layout) and commits the protection mark with its buffer (pending GPU readback cannot remove it). External repo approval binds to reviewed commits and permission boxes shown in that frame; changing selection cancels a pending press; screen reader can describe the approval button; keyboard grant requires holding Enter on it for 1 second.
@@ -230,4 +228,4 @@ Each file is read bounded, hashed, and header-checked before any decoder runs or
 
 ## Capabilities
 
-Repository themes support all current theme data (faces, skins, shapes, elevation, icons, pointers, event sounds, motion, library screen effects) and Theme Bundle 2.0 (validated with the theme). The installer writes verified bundle files of the approved commit beside the catalogue, and the compositor stages them to the render daemon, which draws bundle materials and screen-post materials over windows. External repository `.wasm` modules run only when approved with their commit; asset kinds beyond supported `BundleAssetKind` handlers still need their own typed decoders, handlers, and budgets.
+Repository themes support all current theme data (faces, skin recipes, shapes, elevation, icons, pointers, event sounds, motion, library window effects) and Theme Bundle 2.0 (validated with the theme), including custom fonts (`bundle.fonts`, `BundleAssetKind::Font`), still PNG background images (`bundle.background_image`), and WAV audio samples (`Sound::Sample`, `BundleAssetKind::Audio`) with identical technical capabilities to built-in themes under `budgets_for_trust`. The installer writes verified bundle files of the approved commit beside the catalogue, and the compositor stages them to the render daemon, which draws bundle materials and screen-post materials over windows. External repository `.wasm` modules run only when approved with their commit; remaining asset kinds still need their own typed decoders, handlers, and budgets.

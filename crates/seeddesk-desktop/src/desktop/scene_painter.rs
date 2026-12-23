@@ -9,8 +9,11 @@ use seeddesk_core::desktop_protocol::{
     BackdropBlur, BoxCorner, BoxFill, BoxShadow, BoxShape, ScenePresentation, ScenePrimitive,
     ShapedBox, MAX_BLUR_RADIUS, MAX_PLACEMENT_CLIPS, MAX_SCENE_PRESENTATIONS,
 };
+pub(super) use seeddesk_core::renderer_protocol::WindowChromePart;
 use seeddesk_shell_paint::primitives::scene_within;
+use seeddesk_ui::appearance::icon_set::ink::polygon_covers;
 use seeddesk_ui::appearance::icon_set::{Design as IconDesign, Style as IconStyle};
+use seeddesk_ui::appearance::skin::geometry::polygon_bounds;
 use seeddesk_ui::appearance::skin::{
     Align, Area, Corner, Corners, Fill, Icon, Image, Painter, Part, Point, Shaped, Text,
 };
@@ -107,8 +110,40 @@ pub(super) struct PresentedRun {
     pub(super) value: ScenePresentation,
 }
 
+/// How much of a composition was drawn at some moment: its solids, and the
+/// boxes and backdrops placed among them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Drawn {
+    pub(super) solids: usize,
+    pub(super) boxes: usize,
+    pub(super) backdrops: usize,
+}
+
+/// What was drawn between two moments as `part` of `window`'s chrome.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct WindowChromeRun {
+    pub(super) window: u64,
+    pub(super) part: WindowChromePart,
+    pub(super) from: Drawn,
+    pub(super) to: Drawn,
+}
+
+/// What was drawn between two moments as the panel bar of the output at `output`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PanelBarRun {
+    pub(super) output: u32,
+    pub(super) from: Drawn,
+    pub(super) to: Drawn,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Placements {
+    /// Which of the art is a window's chrome, in painter order and none
+    /// overlapping, so whoever moves or bends the window finds it again.
+    pub(super) chrome: Vec<WindowChromeRun>,
+    /// Which of the art is an output's panel bar, likewise, so a theme's
+    /// decoration of its spare room is drawn at the bar's own depth.
+    pub(super) bars: Vec<PanelBarRun>,
     pub(super) boxes: Vec<Placed<ShapedBox>>,
     pub(super) backdrops: Vec<Placed<BackdropBlur>>,
     pub(super) presentations: Vec<PresentedRun>,
@@ -171,6 +206,64 @@ pub(super) fn presents_runs(solids: &Vec<SolidSceneElement>) -> bool {
                     && state.placed.presentations.len() < MAX_SCENE_PRESENTATIONS
             })
         })
+}
+
+/// What `solids` holds now, if boxes are placed among these very solids.
+#[allow(clippy::ptr_arg)] // The Vec object's identity anchors insertion indices.
+pub(super) fn drawn_so_far(solids: &Vec<SolidSceneElement>) -> Option<Drawn> {
+    let anchor = std::ptr::from_ref(solids) as usize;
+    PLACEMENTS.with(|held| {
+        held.borrow()
+            .as_ref()
+            .filter(|state| state.owner == anchor)
+            .map(|state| Drawn {
+                solids: solids.len(),
+                boxes: state.placed.boxes.len(),
+                backdrops: state.placed.backdrops.len(),
+            })
+    })
+}
+
+/// Names all `solids` took in since `from` as `part` of `window`'s chrome.
+#[allow(clippy::ptr_arg)] // The Vec object's identity anchors insertion indices.
+pub(super) fn claim_window_chrome(
+    solids: &Vec<SolidSceneElement>,
+    from: Option<Drawn>,
+    window: u64,
+    part: WindowChromePart,
+) {
+    let Some((from, to)) = from
+        .zip(drawn_so_far(solids))
+        .filter(|(from, to)| from != to)
+    else {
+        return;
+    };
+    PLACEMENTS.with(|held| {
+        if let Some(state) = held.borrow_mut().as_mut() {
+            state.placed.chrome.push(WindowChromeRun {
+                window,
+                part,
+                from,
+                to,
+            });
+        }
+    });
+}
+
+/// Names all `solids` took in since `from` as the panel bar of the output at `output`.
+#[allow(clippy::ptr_arg)] // The Vec object's identity anchors insertion indices.
+pub(super) fn claim_panel_bar(solids: &Vec<SolidSceneElement>, from: Option<Drawn>, output: u32) {
+    let Some((from, to)) = from
+        .zip(drawn_so_far(solids))
+        .filter(|(from, to)| from != to)
+    else {
+        return;
+    };
+    PLACEMENTS.with(|held| {
+        if let Some(state) = held.borrow_mut().as_mut() {
+            state.placed.bars.push(PanelBarRun { output, from, to });
+        }
+    });
 }
 
 /// Starts a run to present apart at `from` in `solids`: until it ends
@@ -319,10 +412,6 @@ pub(super) fn moving_chrome_gave_up_its_glow() -> bool {
     IN_MOVING_CHROME.with(std::cell::Cell::get) && !MOVING_CHROME.with(std::cell::Cell::get).glows()
 }
 
-pub(super) fn moving_chrome_takes_its_effect() -> bool {
-    MOVING_CHROME.with(std::cell::Cell::get).takes_effect()
-}
-
 pub(super) fn forget_moving_chrome() {
     MOVING_CHROME_DRAWN.with(|drawn| drawn.set(false));
 }
@@ -382,6 +471,37 @@ impl Drop for PlacementSink {
     fn drop(&mut self) {
         PLACEMENTS.with(|held| *held.borrow_mut() = self.outer.take());
     }
+}
+
+/// Paints among `solids` and keeps it only if `kept` accepts how many solids it came to. What is
+/// refused is taken back whole: the solids, and everything a sink over these very solids placed
+/// among them, which would otherwise stand behind solids no longer there.
+pub(super) fn paint_if_kept(
+    solids: &mut Vec<SolidSceneElement>,
+    paint: impl FnOnce(&mut Vec<SolidSceneElement>),
+    kept: impl FnOnce(usize) -> bool,
+) -> bool {
+    let anchor = std::ptr::from_ref(solids) as usize;
+    let before = solids.len();
+    let placed = PLACEMENTS.with(|held| {
+        held.borrow()
+            .as_ref()
+            .filter(|state| state.owner == anchor)
+            .map(|state| state.placed.clone())
+    });
+    paint(solids);
+    if kept(solids.len() - before) {
+        return true;
+    }
+    solids.truncate(before);
+    if let Some(placed) = placed {
+        PLACEMENTS.with(|held| {
+            if let Some(state) = held.borrow_mut().as_mut() {
+                state.placed = placed;
+            }
+        });
+    }
+    false
 }
 
 pub(super) struct PrimitiveSink {
@@ -448,6 +568,11 @@ pub(super) struct ScenePainter<'a> {
     /// Whether a plain box's outline is laid as a plate of the edge's colour
     /// with the face laid inside it, rather than as four bands over the face.
     edge_under_face: bool,
+    /// What no shadow or glow may fall on ([`Painter::cast_outside`]).
+    spared: Option<Area>,
+    /// Whether what is worked out here is cut to the clip as well, down to
+    /// the scene's own units.
+    exact: bool,
 }
 
 impl<'a> ScenePainter<'a> {
@@ -465,6 +590,8 @@ impl<'a> ScenePainter<'a> {
             part: Part::Ground,
             clip: None,
             edge_under_face: false,
+            spared: None,
+            exact: false,
         }
     }
 
@@ -479,6 +606,8 @@ impl<'a> ScenePainter<'a> {
             part: Part::Ground,
             clip: None,
             edge_under_face: false,
+            spared: None,
+            exact: false,
         }
     }
 
@@ -512,6 +641,31 @@ impl<'a> ScenePainter<'a> {
                     .is_none()
             })
         })
+    }
+
+    /// Draws a box that casts something with `spared` cut out of everything
+    /// it may be drawn on.
+    fn shaped_around(&mut self, shaped: &Shaped, spared: Area) {
+        let output = self.grid.output;
+        let clip = self.clip.unwrap_or(std::slice::from_ref(&output));
+        let mut around: Vec<Rect> = Vec::new();
+        for (index, shown) in clip.iter().enumerate() {
+            // The displays a ring is cut to name a mirrored one twice.
+            if !clip[..index].contains(shown) {
+                around.extend(rest_of(*shown, rect_of(spared)));
+            }
+        }
+        ScenePainter {
+            solids: &mut *self.solids,
+            rasters: None,
+            lifts: false,
+            images: false,
+            clip: Some(&around),
+            spared: None,
+            exact: true,
+            ..*self
+        }
+        .shaped(shaped);
     }
 
     fn claims(&self) -> bool {
@@ -755,9 +909,14 @@ impl<'a> ScenePainter<'a> {
         }
         let images = self.images && self.rasters.is_some();
         let art = processor_art(shaped, self.grid, images);
+        let mut whole = Vec::new();
         for run in &art.runs {
             push_device_run(
-                self.solids,
+                if self.exact {
+                    &mut whole
+                } else {
+                    &mut *self.solids
+                },
                 self.grid,
                 run.x,
                 run.y,
@@ -765,6 +924,16 @@ impl<'a> ScenePainter<'a> {
                 run.height,
                 run.sample,
             );
+        }
+        for solid in whole {
+            for shown in self.clip.unwrap_or_default() {
+                if let Some(rectangle) = scene_within(solid.rectangle, *shown) {
+                    self.solids.push(SolidSceneElement {
+                        rectangle,
+                        ..solid.clone()
+                    });
+                }
+            }
         }
         #[cfg(test)]
         if traced {
@@ -791,26 +960,73 @@ impl<'a> ScenePainter<'a> {
         }
     }
 
+    /// Lays down the pixels `covers` covers inside a box of device pixels, smoothed along its
+    /// sides, on this display and inside the clip alone.
     fn covered(
         &mut self,
         (left, top, right, bottom): (i32, i32, i32, i32),
         color: Color,
         covers: impl Fn(f32, f32) -> bool,
     ) {
-        for run in coverage_runs(left, top, right, bottom, covers) {
+        let output = self.grid.output;
+        let clip = self.clip.unwrap_or(std::slice::from_ref(&output));
+        let side =
+            |of: fn(&Rect) -> i32, pick: fn(i32, i32) -> i32| clip.iter().map(of).reduce(pick);
+        let (Some(x), Some(y), Some(end), Some(foot)) = (
+            side(|rect| rect.x, i32::min),
+            side(|rect| rect.y, i32::min),
+            side(|rect| rect.right(), i32::max),
+            side(|rect| rect.bottom(), i32::max),
+        ) else {
+            return;
+        };
+        // A clip's side may fall inside a device pixel, so one more is measured around it.
+        let bounds = (
+            left.max(0)
+                .max(self.grid.device_x(x.max(output.x)).saturating_sub(1)),
+            top.max(0)
+                .max(self.grid.device_y(y.max(output.y)).saturating_sub(1)),
+            right.min(
+                self.grid
+                    .device_x(end.min(output.right()))
+                    .saturating_add(1),
+            ),
+            bottom.min(
+                self.grid
+                    .device_y(foot.min(output.bottom()))
+                    .saturating_add(1),
+            ),
+        );
+        if color.alpha() == 0 || bounds.0 >= bounds.2 || bounds.1 >= bounds.3 {
+            return;
+        }
+        let mut whole = Vec::new();
+        for run in coverage_runs(bounds.0, bounds.1, bounds.2, bounds.3, covers) {
             let alpha = (u16::from(color.alpha()) * u16::from(run.sample) + 127) / 255;
             let Ok(alpha @ 1..) = u8::try_from(alpha) else {
                 continue;
             };
-            push_device_run(
-                self.solids,
-                self.grid,
-                run.x,
-                run.y,
-                run.width,
-                run.height,
-                color.with_alpha(alpha).premultiplied(),
-            );
+            let rgba = color.with_alpha(alpha).premultiplied();
+            let solids = if self.clip.is_some() {
+                &mut whole
+            } else {
+                &mut *self.solids
+            };
+            push_device_run(solids, self.grid, run.x, run.y, run.width, run.height, rgba);
+        }
+        for solid in whole {
+            for (index, shown) in clip.iter().enumerate() {
+                // The displays a ring is cut to name a mirrored one twice.
+                if clip[..index].contains(shown) {
+                    continue;
+                }
+                if let Some(rectangle) = scene_within(solid.rectangle, *shown) {
+                    self.solids.push(SolidSceneElement {
+                        rectangle,
+                        ..solid.clone()
+                    });
+                }
+            }
         }
     }
 
@@ -827,6 +1043,10 @@ impl<'a> ScenePainter<'a> {
 impl Painter for ScenePainter<'_> {
     fn part(&mut self, part: Part) {
         self.part = part;
+    }
+
+    fn cast_outside(&mut self, inner: Option<Area>) {
+        self.spared = inner;
     }
 
     fn settle(
@@ -850,6 +1070,10 @@ impl Painter for ScenePainter<'_> {
         } else {
             *shaped
         };
+        if let (Some(spared), true) = (self.spared, shaped.glow.is_some()) {
+            self.shaped_around(&shaped, spared);
+            return;
+        }
         // A plain box is laid down exactly as the shell always laid one down,
         // empty or not; only a shaped one needs room to be shaped in.
         if shaped.is_plain() {
@@ -863,6 +1087,12 @@ impl Painter for ScenePainter<'_> {
     }
 
     fn stroke(&mut self, from: Point, to: Point, width: f32, color: Color) {
+        if ![from.x, from.y, to.x, to.y, width]
+            .iter()
+            .all(|value| value.is_finite())
+        {
+            return;
+        }
         if from.x == to.x || from.y == to.y {
             let thickness = width.round().max(1.0);
             let half = thickness / 2.0;
@@ -897,15 +1127,46 @@ impl Painter for ScenePainter<'_> {
         };
         let (start, end) = (device(from), device(to));
         let half = width * scale / 2.0;
-        let reach = half.ceil() as i32 + 1;
+        let reach = (half.ceil() as i32).saturating_add(1);
         let bounds = (
-            start.0.min(end.0).floor() as i32 - reach,
-            start.1.min(end.1).floor() as i32 - reach,
-            start.0.max(end.0).ceil() as i32 + reach,
-            start.1.max(end.1).ceil() as i32 + reach,
+            (start.0.min(end.0).floor() as i32).saturating_sub(reach),
+            (start.1.min(end.1).floor() as i32).saturating_sub(reach),
+            (start.0.max(end.0).ceil() as i32).saturating_add(reach),
+            (start.1.max(end.1).ceil() as i32).saturating_add(reach),
         );
         self.covered(bounds, color, |x, y| {
             segment_distance(x, y, start, end) <= half
+        });
+    }
+
+    fn density(&self) -> f32 {
+        self.grid.scale()
+    }
+
+    fn polygon(&mut self, points: &[Point], color: Color) {
+        // Device pixels count from the display's own corner.
+        let scale = self.grid.scale();
+        let origin = self.grid.output;
+        let points: Vec<Point> = points
+            .iter()
+            .map(|point| {
+                Point::new(
+                    (point.x - origin.x as f32) * scale,
+                    (point.y - origin.y as f32) * scale,
+                )
+            })
+            .collect();
+        let (right, bottom) = (
+            self.grid.device_x(origin.right()) as f32,
+            self.grid.device_y(origin.bottom()) as f32,
+        );
+        let Some([left, top, right, bottom]) = polygon_bounds(&points, [0.0, 0.0, right, bottom])
+        else {
+            return;
+        };
+        let corners: Vec<(f32, f32)> = points.iter().map(|point| (point.x, point.y)).collect();
+        self.covered((left, top, right, bottom), color, |x, y| {
+            polygon_covers(&corners, x, y)
         });
     }
 
@@ -1440,6 +1701,43 @@ pub(super) fn cut_solids_from(
     // The text laid down with the cut solids is seen only where they are,
     // and stands among them where it stood.
     shown_text::cut(from, &below, visible);
+}
+
+/// What `hole` leaves of `whole`, in at most four pieces that meet nowhere.
+fn rest_of(whole: Rect, hole: Rect) -> Vec<Rect> {
+    let left = hole.x.clamp(whole.x, whole.right());
+    let right = hole.right().clamp(left, whole.right());
+    let top = hole.y.clamp(whole.y, whole.bottom());
+    let bottom = hole.bottom().clamp(top, whole.bottom());
+    if left == right || top == bottom {
+        return vec![whole];
+    }
+    [
+        Rect {
+            height: top - whole.y,
+            ..whole
+        },
+        Rect {
+            y: bottom,
+            height: whole.bottom() - bottom,
+            ..whole
+        },
+        Rect {
+            x: whole.x,
+            y: top,
+            width: left - whole.x,
+            height: bottom - top,
+        },
+        Rect {
+            x: right,
+            y: top,
+            width: whole.right() - right,
+            height: bottom - top,
+        },
+    ]
+    .into_iter()
+    .filter(|piece| piece.width > 0 && piece.height > 0)
+    .collect()
 }
 
 fn rect_of(area: Area) -> Rect {

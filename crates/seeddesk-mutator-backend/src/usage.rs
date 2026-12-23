@@ -65,12 +65,19 @@ pub const USAGE_HOVER_UNKNOWN: &str = "—";
 /// reading and 600s after a failure, because the commonest failure is provider refusal.
 pub const USAGE_REFRESH_INTERVAL: Duration = Duration::from_secs(180);
 pub const USAGE_FAILURE_INTERVAL: Duration = Duration::from_secs(600);
+/// How soon a failed reading is tried again once its sign-in changed. A CLI writes its login in
+/// several steps, so the reading waits for the last of them.
+const USAGE_SIGN_IN_SETTLE: Duration = Duration::from_secs(3);
 /// How often a window that is not the polling one offers to take that duty
 /// over, which it succeeds at exactly when the window holding it is gone.
 pub const USAGE_POLLER_CLAIM_INTERVAL: Duration = Duration::from_secs(5);
 /// UI re-read interval (2s) so clock-driven countdowns update between 180s
 /// [`USAGE_REFRESH_INTERVAL`] polls; windows repaint only when the derived panel changes.
 pub const USAGE_VIEW_REFRESH_INTERVAL: Duration = Duration::from_secs(2);
+
+pub const MODEL_ACCESS_CONTINUATION: &str =
+    "Continue the conversation where the previous account was refused access to this model. \
+     Check earlier results before repeating any work.";
 
 pub const USAGE_LIMIT_CONTINUATION: &str =
     "Continue the work from where the provider's usage limit stopped this chat.";
@@ -900,6 +907,59 @@ impl UsageWakes {
     }
 }
 
+/// The readings that failed, each with its account's stored sign-in as the failed reading left it.
+/// Only a later change of that sign-in brings the next try forward: the failure itself is recorded
+/// in the watched account list, and a CLI may rewrite its login while it is refused, so trying
+/// again on any watched change would ask a refusing provider every few seconds.
+#[derive(Default)]
+struct FailedReadings(
+    BTreeMap<(crate::AccountProvider, String), Option<crate::accounts::SignInStamp>>,
+);
+
+impl FailedReadings {
+    fn settle(&mut self, accounts: &crate::AccountsStore, id: &str, succeeded: bool) {
+        let key = (accounts.provider, id.to_owned());
+        if succeeded {
+            self.0.remove(&key);
+        } else {
+            self.0.insert(key, accounts.sign_in_stamp(id));
+        }
+    }
+
+    /// Bring forward every failed reading whose sign-in changed since. A further change while the
+    /// try is pending moves it again, so it follows the last write.
+    fn retry_changed_sign_ins(
+        &mut self,
+        now: Instant,
+        due: &mut [Option<Instant>; Backend::ALL.len()],
+        account_due: &mut BTreeMap<(crate::AccountProvider, String), Instant>,
+        discover: impl Fn(crate::AccountProvider) -> Result<crate::AccountsStore>,
+    ) {
+        for (key, failed_with) in &mut self.0 {
+            let (provider, id) = key;
+            let Ok(accounts) = discover(*provider) else {
+                continue;
+            };
+            let current = accounts.sign_in_stamp(id);
+            if current == *failed_with {
+                continue;
+            }
+            *failed_with = current;
+            let next = now + USAGE_SIGN_IN_SETTLE;
+            if id == crate::DEFAULT_ACCOUNT {
+                for (backend, slot) in Backend::ALL.into_iter().zip(due.iter_mut()) {
+                    // An empty slot belongs to a provider nobody polls.
+                    if backend == provider.backend() && slot.is_some() {
+                        *slot = Some(next);
+                    }
+                }
+            } else if let Some(slot) = account_due.get_mut(key) {
+                *slot = next;
+            }
+        }
+    }
+}
+
 /// Spawns the usage poller thread holding `claim` until process exit; nothing inside may panic,
 /// because unwinding silently stops all future usage readings while the UI stays alive.
 pub fn spawn_usage_poller(
@@ -925,6 +985,7 @@ pub fn spawn_usage_poller(
             let mut due = [Some(seeddesk_core::clock::behaviour()); Backend::ALL.len()];
             let mut compatibility = crate::agents::Compatibility::default();
             let mut account_due = BTreeMap::<(crate::AccountProvider, String), Instant>::new();
+            let mut failed = FailedReadings::default();
             loop {
                 let files_changed = wakes.files_changed();
                 let now = seeddesk_core::clock::behaviour();
@@ -935,6 +996,14 @@ pub fn spawn_usage_poller(
                             *slot = Some(now);
                         }
                     }
+                }
+                if files_changed || !wakes.watching() {
+                    failed.retry_changed_sign_ins(
+                        now,
+                        &mut due,
+                        &mut account_due,
+                        crate::AccountsStore::discover,
+                    );
                 }
                 for (index, backend) in Backend::ALL.into_iter().enumerate() {
                     let usage_provider = backend.usage_provider();
@@ -1002,6 +1071,11 @@ pub fn spawn_usage_poller(
                             },
                         );
                     let observed = now_unix_ms();
+                    if let Some(Ok(accounts)) =
+                        crate::AccountProvider::of(backend).map(crate::AccountsStore::discover)
+                    {
+                        failed.settle(&accounts, crate::DEFAULT_ACCOUNT, reading.is_ok());
+                    }
                     let interval = match reading {
                         Ok(None) => {
                             due[index] =
@@ -1099,6 +1173,7 @@ pub fn spawn_usage_poller(
                                     }
                                 },
                             );
+                            failed.settle(&accounts, &account.id, reading.is_ok());
                             let interval = if reading.is_ok() {
                                 USAGE_REFRESH_INTERVAL
                             } else {
@@ -2808,6 +2883,98 @@ mod tests {
         assert!(wakes.accounts_wanted(false, next));
     }
 
+    /// Signing in again in a terminal touches only the CLI's login file. The failed reading is then
+    /// tried again within seconds, while what a failure itself writes never hastens the next try.
+    #[test]
+    fn a_changed_sign_in_brings_only_its_failed_usage_reading_forward() {
+        seeddesk_test_seal::seal_test!();
+        let temporary = tempfile::tempdir().unwrap();
+        let clock = seeddesk_core::clock::harness::HarnessClock::install(temporary.path());
+        let added = "77777777777777777777777777777777";
+        for (provider, login) in [
+            (crate::AccountProvider::Codex, "auth.json"),
+            (crate::AccountProvider::Claude, ".credentials.json"),
+        ] {
+            let home = temporary.path().join(provider.diagnostic_name());
+            let profile = home.join("seeddesk-accounts").join(added);
+            fs::create_dir_all(&profile).unwrap();
+            fs::set_permissions(
+                home.join("seeddesk-accounts"),
+                fs::Permissions::from_mode(0o700),
+            )
+            .unwrap();
+            let accounts = crate::AccountsStore::at(provider, home.clone());
+            assert!(accounts.observed_paths().contains(&home.join(login)));
+            let mut wakes = UsageWakes::new(Some(
+                seeddesk_wait::Paths::new(accounts.observed_paths()).unwrap(),
+            ));
+            let index = Backend::ALL
+                .into_iter()
+                .position(|backend| backend == provider.backend())
+                .unwrap();
+            let failed_at = seeddesk_core::clock::behaviour();
+            let backoff = failed_at + USAGE_FAILURE_INTERVAL;
+            let mut due = [Some(backoff); Backend::ALL.len()];
+            let key = (provider, added.to_owned());
+            let mut account_due = BTreeMap::from([(key.clone(), backoff)]);
+            let mut failed = FailedReadings::default();
+            failed.settle(&accounts, crate::DEFAULT_ACCOUNT, false);
+            failed.settle(&accounts, added, false);
+            let look = |now,
+                        due: &mut [Option<Instant>; Backend::ALL.len()],
+                        account_due: &mut BTreeMap<_, _>,
+                        failed: &mut FailedReadings| {
+                failed.retry_changed_sign_ins(now, due, account_due, |_| Ok(accounts.clone()));
+            };
+
+            // Recording the failure wakes the poller through the account list.
+            seeddesk_atomic_file::write(home.join("seeddesk-accounts/accounts.json"), "{}")
+                .unwrap();
+            wakes.wait(None);
+            assert!(wakes.files_changed());
+            look(failed_at, &mut due, &mut account_due, &mut failed);
+            assert_eq!(due, [Some(backoff); Backend::ALL.len()]);
+            assert_eq!(account_due[&key], backoff);
+
+            clock.advance(Duration::from_secs(30));
+            let signed_in = seeddesk_core::clock::behaviour();
+            seeddesk_atomic_file::write(home.join(login), "signed in").unwrap();
+            wakes.wait(None);
+            assert!(wakes.files_changed(), "{login} is watched");
+            look(signed_in, &mut due, &mut account_due, &mut failed);
+            let retry = signed_in + USAGE_SIGN_IN_SETTLE;
+            for (slot, at) in due.iter().enumerate() {
+                let expected = if slot == index { retry } else { backoff };
+                assert_eq!(*at, Some(expected), "{login}: slot {slot}");
+            }
+            assert_eq!(account_due[&key], backoff, "{login}: the other sign-in");
+
+            // An added account signs in inside its own profile.
+            seeddesk_atomic_file::write(profile.join(login), "signed in").unwrap();
+            look(signed_in, &mut due, &mut account_due, &mut failed);
+            assert_eq!(account_due[&key], retry);
+
+            // The retry failed as well, and its CLI rewrote the login meanwhile.
+            seeddesk_atomic_file::write(home.join(login), "refreshed").unwrap();
+            failed.settle(&accounts, crate::DEFAULT_ACCOUNT, false);
+            due[index] = Some(backoff);
+            look(signed_in, &mut due, &mut account_due, &mut failed);
+            assert_eq!(due[index], Some(backoff), "{login}: no retry of its own");
+
+            // A provider nobody polls stays that way, and a reading that
+            // worked leaves its ordinary schedule alone.
+            due[index] = None;
+            seeddesk_atomic_file::write(home.join(login), "again").unwrap();
+            look(signed_in, &mut due, &mut account_due, &mut failed);
+            assert_eq!(due[index], None);
+            failed.settle(&accounts, crate::DEFAULT_ACCOUNT, true);
+            due[index] = Some(backoff);
+            seeddesk_atomic_file::write(home.join(login), "and again").unwrap();
+            look(signed_in, &mut due, &mut account_due, &mut failed);
+            assert_eq!(due[index], Some(backoff));
+        }
+    }
+
     #[test]
     fn usage_polling_reads_the_current_cli_for_default_and_connected_accounts() {
         let (temporary, repository) = test_repository();
@@ -3337,6 +3504,7 @@ mod tests {
             UsageLimitWindowKind::Account,
             UsageLimitWindowKind::Weekly,
             UsageLimitWindowKind::Credential,
+            UsageLimitWindowKind::ModelAccess,
             UsageLimitWindowKind::ModelCapacity { attempts: 1 },
             UsageLimitWindowKind::TransientError { attempts: 1 },
         ] {

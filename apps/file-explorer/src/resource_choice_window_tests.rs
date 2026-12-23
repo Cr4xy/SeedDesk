@@ -1,5 +1,6 @@
 use super::*;
 use seeddesk_app_file_browser::keys::Key;
+use seeddesk_app_file_browser::regional;
 use seeddesk_app_file_browser::resource_choice::ProgramKind;
 use seeddesk_app_file_browser::shell::test::TestWindow;
 
@@ -56,8 +57,7 @@ fn open(question: Question) -> TestWindow<ChoiceWindow> {
                 focus: Focus::Programs,
                 hovered: None,
                 pressed: None,
-                first: 0,
-                wheel: WheelAccumulator::new(),
+                programs: ScrollView::new(),
                 message: ScrollView::new(),
                 handed_off: false,
                 last_release: None,
@@ -197,11 +197,8 @@ fn a_sandboxed_programs_file_says_whose_choice_it_keeps_or_offers_none() {
         described.contains("opens this same file next time"),
         "{described}"
     );
-    window
-        .press_key(Key::Down)
-        .press_key(Key::Tab)
-        .press_key(Key::Space);
-    assert_ne!(window.app().focus, Focus::Remember);
+    window.press_key(Key::Down).press_key(Key::Tab);
+    assert_eq!(window.app().focus, Focus::Answer(0));
     assert!(!window.app().remember);
     assert!(matches!(
         &window.app().backend.state,
@@ -406,7 +403,7 @@ fn a_long_message_scrolls_under_the_wheel_and_leaves_the_program_list_alone() {
         )
     });
     assert!(first > 0);
-    assert_eq!(window.app().first, 0);
+    assert_eq!(window.app().programs.offset(), 0);
 
     // The scrollbar reaches the rest, and lights no program on the way.
     let (x, y) = bar.thumb.middle();
@@ -419,4 +416,162 @@ fn a_long_message_scrolls_under_the_wheel_and_leaves_the_program_list_alone() {
     );
     assert!(!window.app().message.held());
     assert_eq!(window.app().selected(), Some(0));
+}
+
+fn many(count: usize, remember: Remember) -> Question {
+    let mut asked = question();
+    asked.remember = remember;
+    asked.handlers = (0..count)
+        .map(|index| Handler {
+            kind: ProgramKind::Entry,
+            program: format!("org.example.Program{index:02}"),
+            name: format!("Program {index:02}"),
+            detail: String::new(),
+            claims: true,
+            default: index == 0,
+            sandbox: None,
+        })
+        .collect();
+    asked
+}
+
+#[test]
+fn a_long_program_list_has_a_scrollbar_that_moves_it_and_chooses_nothing() {
+    let mut window = open(many(40, Remember::Default));
+    let bar = |window: &TestWindow<ChoiceWindow>| {
+        window
+            .app()
+            .with_layout(|_, _, placed| window.app().program_bar(placed.content))
+    };
+    let first = |window: &TestWindow<ChoiceWindow>| {
+        window
+            .app()
+            .with_layout(|_, _, placed| window.app().program_rows(placed.content)[0].0)
+    };
+    assert!(bar(&window).is_shown());
+    assert_eq!(first(&window), 0);
+    let (x, y) = bar(&window).thumb.middle();
+    window.drag((x, y), (x, y + f64::from(HEIGHT)), 3);
+    let extent = window
+        .app()
+        .with_layout(|_, _, placed| window.app().extent(placed.content));
+    assert_eq!(first(&window), extent.furthest());
+    assert_eq!(
+        window.app().selected(),
+        Some(0),
+        "scrolling chooses nothing"
+    );
+    assert!(!window.app().programs.held());
+
+    // The keys bring the chosen program back into sight.
+    window.press_key(Key::Down);
+    assert_eq!(window.app().selected(), Some(1));
+    assert_eq!(first(&window), 1);
+
+    // A short list shows no bar, and its rows are as wide as a long one's.
+    let wide = |window: &TestWindow<ChoiceWindow>| {
+        window
+            .app()
+            .with_layout(|_, _, placed| window.app().program_rows(placed.content)[0].1.width)
+    };
+    let short = open(many(2, Remember::Default));
+    assert!(!bar(&short).is_shown());
+    assert_eq!(wide(&short), wide(&window));
+}
+
+#[test]
+fn no_room_is_kept_for_a_box_that_is_not_offered() {
+    let height = |remember| {
+        let window = open(many(2, remember));
+        let height = window
+            .app()
+            .with_layout(|_, _, placed| placed.content.height);
+        height
+    };
+    let rows = 2 * theme::row_height();
+    assert_eq!(height(Remember::Never), rows);
+    assert_eq!(
+        height(Remember::Default),
+        rows + theme::row_height() + theme::role_gap()
+    );
+}
+
+#[test]
+fn space_presses_the_focused_button_once() {
+    let mut window = open(question());
+    let id = window.window();
+    window.app_mut().backend.state = State::Failed {
+        reason: "The program refused the handoff.".into(),
+    };
+    // Nothing is sent to a desktop from here.
+    window.app_mut().acknowledged = true;
+    window.app_mut().focus = Focus::Answer(0);
+    window.press_key(Key::Space);
+    window.turn();
+    assert!(!window.is_open(id));
+}
+
+#[test]
+fn the_window_speaks_the_chosen_language_and_follows_it_while_open() {
+    use seeddesk_ui::appearance::{self, Snapshot, TextSize};
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            appearance::adopt(Snapshot::default());
+        }
+    }
+    let _restore = Restore;
+    let mut asked = many(40, Remember::Default);
+    asked.resource = Resource::File {
+        path: b"/home/person/Dokumente/Bericht.pdf".to_vec(),
+        directory: false,
+    };
+    asked.mime_type = "application/pdf".into();
+    asked.writable = true;
+    asked.omitted = 3;
+    let mut window = open(asked);
+    window.press_key(Key::End);
+    let mut larger = Snapshot::default();
+    larger.preferences.text_size = TextSize::LARGEST;
+    window.change_appearance(larger);
+    let german = regional::Preferences {
+        language: regional::Language::German,
+        ..Default::default()
+    };
+    regional::with_preferences(&german, || speaks_german(&mut window));
+}
+
+#[track_caller]
+fn speaks_german(window: &mut TestWindow<ChoiceWindow>) {
+    window.regional_changed(true).repaint();
+    assert_eq!(window.title(), "Öffnen mit");
+    let words = window.app().words();
+    assert_eq!(
+        words.message,
+        "Ein Programm möchte diese Datei öffnen.\nTyp: application/pdf\n\
+         Das gewählte Programm darf diese Datei ändern.\n\
+         Datei: /home/person/Dokumente/Bericht.pdf"
+    );
+    assert_eq!(
+        words.note.as_deref(),
+        Some("3 weitere Programme fehlen in dieser Liste.")
+    );
+    assert_eq!(
+        words
+            .answers
+            .iter()
+            .map(|(_, button)| button.label)
+            .collect::<Vec<_>>(),
+        ["Abbrechen", "Öffnen"]
+    );
+    assert_eq!(
+        remember_label(window.app().question().unwrap()),
+        "Dateien vom Typ application/pdf immer mit diesem Programm öffnen"
+    );
+    // The chosen program is still in sight although fewer rows fit.
+    assert!(window.app().with_layout(|_, _, placed| window
+        .app()
+        .program_rows(placed.content)
+        .iter()
+        .any(|(index, _)| *index == 39)));
 }

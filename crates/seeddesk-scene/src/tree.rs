@@ -398,7 +398,13 @@ impl SceneTree {
         let mut pointer_in_frame = None;
         let mut anim_state = AnimAccumulator::default();
         let mut evaluated_kind = node.kind.clone();
+        let shader_node = matches!(
+            node.kind,
+            NodeKind::MaterialPass { .. } | NodeKind::Mesh3D { .. }
+        );
         for binding in &node.animations {
+            let blind_pointer =
+                ctx.blind_shader_pointer && (binding.property.is_shader_property() || shader_node);
             let follows_pointer = matches!(
                 binding.property,
                 AnimatableProperty::TranslationX | AnimatableProperty::TranslationY
@@ -409,13 +415,15 @@ impl SceneTree {
                     ..
                 }
             );
-            let eval = if follows_pointer {
+            let eval = if blind_pointer {
+                evaluate_track_at(&binding.track, ctx, base_center, [0.0; 2], true)
+            } else if follows_pointer {
                 let pointer = *pointer_in_frame.get_or_insert_with(|| {
                     frame
                         .unproject_xy_to_local_plane(ctx.pointer_pos[0], ctx.pointer_pos[1])
                         .unwrap_or(ctx.pointer_pos)
                 });
-                evaluate_track_at(&binding.track, ctx, base_center, pointer)
+                evaluate_track_at(&binding.track, ctx, base_center, pointer, false)
             } else {
                 evaluate_track(&binding.track, ctx, base_center)
             };
@@ -428,6 +436,11 @@ impl SceneTree {
         }
         let anim_transform = anim_state.build_transform();
 
+        let light_pointer = if ctx.blind_shader_pointer {
+            [0.0; 2]
+        } else {
+            ctx.pointer_pos
+        };
         if let NodeKind::Mesh3D { lights, .. } = &mut evaluated_kind {
             for light in lights.iter_mut() {
                 if let LightSource::PointerBound {
@@ -438,7 +451,7 @@ impl SceneTree {
                 } = *light
                 {
                     *light = LightSource::Point {
-                        position: [ctx.pointer_pos[0], ctx.pointer_pos[1], z_height],
+                        position: [light_pointer[0], light_pointer[1], z_height],
                         color,
                         intensity,
                         radius,
@@ -528,6 +541,7 @@ impl SceneTree {
                     parent_clip,
                     effective_opacity,
                     &leaf_kind,
+                    node.surface_effect.as_deref(),
                 );
                 out.push(EvaluatedNode {
                     id: node.id,
@@ -541,6 +555,7 @@ impl SceneTree {
                     content_fingerprint,
                     shown_text: node.shown_text.clone(),
                     control_anchor: node.control_anchor.clone(),
+                    surface_effect: node.surface_effect.clone(),
                 });
             }
         }
@@ -1332,6 +1347,7 @@ fn compute_node_fingerprint(
     clip: Option<RectF>,
     effective_opacity: f32,
     kind: &NodeKind,
+    surface_effect: Option<&crate::SurfaceEffectPass>,
 ) -> u64 {
     let mut h = FingerprintHasher::new();
     h.write_u64(id.0);
@@ -1345,6 +1361,24 @@ fn compute_node_fingerprint(
     }
     h.write_f32(effective_opacity);
     h.write_node_kind(kind);
+    match surface_effect {
+        None => h.write_u8(0),
+        Some(effect) => {
+            h.write_u8(1);
+            h.write_u64(effect.shader_id.0);
+            for u in effect.uniforms {
+                h.write_f32(u);
+            }
+            for m in effect.margin {
+                h.write_f32(m);
+            }
+            h.write_rect(effect.window_bounds);
+            h.write_f32(effect.unscaled_size[0]);
+            h.write_f32(effect.unscaled_size[1]);
+            h.write_u8(u8::from(effect.reads_backdrop));
+            h.write_u64(u64::from(effect.quality_cost));
+        }
+    }
     h.finish()
 }
 
@@ -2176,5 +2210,182 @@ mod tests {
         );
         assert!((scene.nodes[1].effective_opacity - 0.2).abs() < 1e-6);
         assert!((scene.nodes[6].effective_opacity - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn blind_shader_pointer_zeroes_shader_and_3d_pointer_inputs_without_stopping_scene_flair() {
+        let mut tree = SceneTree::new(SceneId(1));
+
+        // 1. Built-in pointer-flair box following live pointer position & velocity.
+        let mut flair = SceneNode::new(
+            NodeId(2),
+            NodeKind::SdfBox {
+                bounds: RectF::new(-2.0, -2.0, 4.0, 4.0),
+                corners: [CornerSpec::Square; 4],
+                fill: BoxFill::Solid(ColorRgba::WHITE),
+                border_width: 0.0,
+                border_color: ColorRgba::TRANSPARENT,
+                shadow: None,
+            },
+        );
+        flair.animations.push(AnimationBinding {
+            property: AnimatableProperty::TranslationX,
+            track: AnimationTrack::Live {
+                source: LiveSource::PointerX,
+                scale: 1.0,
+                bias: 0.0,
+                min: None,
+                max: None,
+            },
+        });
+        flair.animations.push(AnimationBinding {
+            property: AnimatableProperty::TranslationY,
+            track: AnimationTrack::Live {
+                source: LiveSource::PointerY,
+                scale: 1.0,
+                bias: 0.0,
+                min: None,
+                max: None,
+            },
+        });
+        flair.animations.push(AnimationBinding {
+            property: AnimatableProperty::ScaleX,
+            track: AnimationTrack::Live {
+                source: LiveSource::PointerVelocityX,
+                scale: 0.01,
+                bias: 1.0,
+                min: None,
+                max: None,
+            },
+        });
+
+        // 2. MaterialPass binding LiveSource::Pointer* into shader uniforms.
+        let mut shader = SceneNode::new(
+            NodeId(3),
+            NodeKind::MaterialPass {
+                bounds: RectF::new(0.0, 0.0, 100.0, 100.0),
+                shader_id: crate::ShaderId(77),
+                uniforms: [0.0; 16],
+                inputs: Vec::new(),
+                ping_pong_id: None,
+                quality_cost: 1,
+            },
+        );
+        shader.animations.push(AnimationBinding {
+            property: AnimatableProperty::Uniform(13),
+            track: AnimationTrack::Live {
+                source: LiveSource::PointerX,
+                scale: 1.0,
+                bias: 0.0,
+                min: None,
+                max: None,
+            },
+        });
+        shader.animations.push(AnimationBinding {
+            property: AnimatableProperty::Uniform(14),
+            track: AnimationTrack::Live {
+                source: LiveSource::PointerVelocityY,
+                scale: 1.0,
+                bias: 0.0,
+                min: None,
+                max: None,
+            },
+        });
+
+        // 3. Mesh3D with a PointerBound light.
+        let mesh = SceneNode::new(
+            NodeId(4),
+            NodeKind::Mesh3D {
+                bounds: RectF::new(0.0, 0.0, 100.0, 100.0),
+                vertices: Vec::new(),
+                indices: Vec::new(),
+                material: crate::MaterialRef::default(),
+                lights: vec![LightSource::PointerBound {
+                    z_height: 40.0,
+                    color: ColorRgba::WHITE,
+                    intensity: 1.0,
+                    radius: 120.0,
+                }],
+            },
+        );
+
+        let root = SceneNode::new(
+            NodeId(1),
+            NodeKind::Group {
+                transform: Transform3D::IDENTITY,
+                clip: None,
+                opacity: 1.0,
+                tile_cache: TileCacheHint::Auto,
+                children: vec![NodeId(2), NodeId(3), NodeId(4)],
+            },
+        );
+        tree.upsert_node(flair).unwrap();
+        tree.upsert_node(shader).unwrap();
+        tree.upsert_node(mesh).unwrap();
+        tree.upsert_node(root).unwrap();
+        tree.set_root(Some(NodeId(1))).unwrap();
+
+        let blinded = tree.evaluate(&FrameEvalContext {
+            pointer_pos: [60.0, 80.0],
+            pointer_vel: [50.0, 25.0],
+            blind_shader_pointer: true,
+            ..FrameEvalContext::default()
+        });
+        // Built-in flair still tracks the live pointer.
+        let flair_node = blinded.nodes.iter().find(|n| n.id == NodeId(2)).unwrap();
+        assert!((flair_node.world_bounds.center()[0] - 60.0).abs() < 1e-4);
+        assert!((flair_node.world_bounds.center()[1] - 80.0).abs() < 1e-4);
+        assert!((flair_node.world_bounds.width - 6.0).abs() < 1e-4);
+
+        // Shader uniforms and 3D PointerBound light stay blinded at (0, 0).
+        let shader_node = blinded.nodes.iter().find(|n| n.id == NodeId(3)).unwrap();
+        let NodeKind::MaterialPass { uniforms, .. } = &shader_node.kind else {
+            panic!("expected MaterialPass");
+        };
+        assert_eq!(uniforms[13], 0.0);
+        assert_eq!(uniforms[14], 0.0);
+
+        let mesh_node = blinded.nodes.iter().find(|n| n.id == NodeId(4)).unwrap();
+        let NodeKind::Mesh3D { lights, .. } = &mesh_node.kind else {
+            panic!("expected Mesh3D");
+        };
+        assert_eq!(
+            lights[0],
+            LightSource::Point {
+                position: [0.0, 0.0, 40.0],
+                color: ColorRgba::WHITE,
+                intensity: 1.0,
+                radius: 120.0,
+            }
+        );
+
+        // When unblinded, shader uniforms and 3D light see the live pointer.
+        let live = tree.evaluate(&FrameEvalContext {
+            pointer_pos: [60.0, 80.0],
+            pointer_vel: [50.0, 25.0],
+            blind_shader_pointer: false,
+            ..FrameEvalContext::default()
+        });
+        let NodeKind::MaterialPass { uniforms, .. } =
+            &live.nodes.iter().find(|n| n.id == NodeId(3)).unwrap().kind
+        else {
+            panic!("expected MaterialPass");
+        };
+        assert_eq!(uniforms[13], 60.0);
+        assert_eq!(uniforms[14], 25.0);
+        let NodeKind::Mesh3D { lights, .. } =
+            &live.nodes.iter().find(|n| n.id == NodeId(4)).unwrap().kind
+        else {
+            panic!("expected Mesh3D");
+        };
+        assert_eq!(
+            lights[0],
+            LightSource::Point {
+                position: [60.0, 80.0, 40.0],
+                color: ColorRgba::WHITE,
+                intensity: 1.0,
+                radius: 120.0,
+            }
+        );
     }
 }

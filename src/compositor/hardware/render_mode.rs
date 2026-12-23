@@ -151,6 +151,9 @@ impl Runtime {
         if changed {
             // The next frame serves the restart, or starts a first daemon.
             self.wayland.redraw_requested.everything();
+            for node in self.devices.keys().copied().collect::<Vec<_>>() {
+                self.settle_world_wakes(node);
+            }
         }
     }
 }

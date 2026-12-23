@@ -30,6 +30,17 @@ fn nothing_excluded(_: &Path) -> bool {
     false
 }
 
+/// A folder is its own only place.
+fn itself(path: &Path) -> impl FnOnce() -> Vec<PathBuf> + use<> {
+    let path = path.to_owned();
+    move || vec![path]
+}
+
+const FOLLOWED: Heard = Heard {
+    changed: false,
+    followed: true,
+};
+
 /// Turn the loop until `until` holds; the deadline only catches an owner
 /// that stopped answering.
 fn dispatch_until(
@@ -65,7 +76,7 @@ fn a_new_directory_is_followed_while_the_old_arm_is_still_withheld() {
     let mut data = Seen::default();
     let mut follower = Follower::new(event_loop.handle(), withholding, seen);
 
-    follower.follow(&old, true, false);
+    assert!(follower.follow(&old, itself(&old), false));
     {
         let deadline = Instant::now() + Duration::from_secs(60);
         let _guard = GATE
@@ -79,22 +90,19 @@ fn a_new_directory_is_followed_while_the_old_arm_is_still_withheld() {
             .expect("the old owner never began arming");
     }
     let withheld = follower.generation;
-    assert!(!follower.active(&old));
+    assert!(!follower.active(&old) && follower.arming());
 
     // Navigating on while that arm has not returned: the next directory has
     // an owner of its own, which arms and reports without waiting behind it.
-    follower.follow(&new, true, false);
+    assert!(follower.follow(&new, itself(&new), false));
     let generation = follower.generation;
     assert_ne!(generation, withheld);
     dispatch_until(&mut event_loop, &mut data, |data| {
         data.0.iter().any(|(from, _)| *from == generation)
     });
     let armed = take_from(&mut data, generation).unwrap();
-    assert!(
-        follower.changed(generation, &armed, &new),
-        "arming reads the directory once more"
-    );
-    assert!(follower.active(&new));
+    assert_eq!(follower.heard(generation, &armed, &new), FOLLOWED);
+    assert!(follower.active(&new) && !follower.arming());
 
     seeddesk_atomic_file::write(new.join("made-elsewhere.txt"), "0").unwrap();
     dispatch_until(&mut event_loop, &mut data, |data| {
@@ -103,9 +111,13 @@ fn a_new_directory_is_followed_while_the_old_arm_is_still_withheld() {
             .any(|(from, batch)| *from == generation && !batch.changes.is_empty())
     });
     let changed = take_from(&mut data, generation).unwrap();
-    assert!(follower.changed(generation, &changed, &new));
+    assert!(follower.heard(generation, &changed, &new).changed);
 
-    assert!(!follower.changed(withheld, &armed, &new));
+    assert_eq!(
+        follower.heard(withheld, &armed, &new),
+        Heard::default(),
+        "an owner left behind says nothing"
+    );
     GATE.update(|gate| gate.1 = true);
     event_loop
         .dispatch(Some(Duration::from_millis(200)), &mut data)
@@ -123,14 +135,24 @@ fn retrying_the_same_directory_keeps_its_owner_and_its_request() {
     let mut event_loop = EventLoop::<'static, Seen>::try_new().unwrap();
     let mut data = Seen::default();
     let mut follower = Follower::new(event_loop.handle(), nothing_excluded, seen);
+    let asked = |follower: &Follower<Seen>| {
+        follower
+            .owner
+            .as_ref()
+            .map(|owner| owner.watched.clone())
+            .unwrap_or_default()
+    };
 
-    follower.follow(&scratch.path, true, false);
-    let asked = follower.owner.as_ref().and_then(|owner| owner.watched);
-    assert!(asked.is_some());
-    follower.follow(&scratch.path, true, true);
+    assert!(follower.follow(&scratch.path, itself(&scratch.path), false));
+    let first = asked(&follower);
+    assert_eq!(first.len(), 1);
+    assert!(
+        !follower.follow(&scratch.path, itself(&scratch.path), true),
+        "a retry is no new view"
+    );
     assert_eq!(
-        follower.owner.as_ref().and_then(|owner| owner.watched),
-        asked,
+        asked(&follower),
+        first,
         "a pending arm is not asked for again"
     );
     let generation = follower.generation;
@@ -138,27 +160,48 @@ fn retrying_the_same_directory_keeps_its_owner_and_its_request() {
         data.0.iter().any(|(from, _)| *from == generation)
     });
     let armed = take_from(&mut data, generation).unwrap();
-    follower.changed(generation, &armed, &scratch.path);
+    assert_eq!(follower.heard(generation, &armed, &scratch.path), FOLLOWED);
     assert!(follower.active(&scratch.path));
-    follower.follow(&scratch.path, true, true);
-    assert_eq!(
-        follower.owner.as_ref().and_then(|owner| owner.watched),
-        asked
-    );
+    follower.follow(&scratch.path, itself(&scratch.path), true);
+    assert_eq!(asked(&follower), first);
     assert_eq!(follower.generation, generation);
 }
 
 #[test]
-fn a_view_that_is_no_directory_follows_nothing() {
+fn a_view_of_several_folders_hears_each_of_them_once_all_are_followed() {
     let scratch = Directory::new("explorer-follow-view");
-    let trash = scratch.path.join("trash-view");
-    let event_loop = EventLoop::<'static, Seen>::try_new().unwrap();
+    let view = PathBuf::from("trash:");
+    // The second is made only later: a Trash nothing was ever put into.
+    let places = [scratch.join("files"), scratch.join("later/info")];
+    std::fs::create_dir(&places[0]).unwrap();
+    let mut event_loop = EventLoop::<'static, Seen>::try_new().unwrap();
+    let mut data = Seen::default();
     let mut follower = Follower::new(event_loop.handle(), nothing_excluded, seen);
-    follower.follow(&scratch.path, true, false);
-    assert!(follower.owner.is_some());
-    follower.follow(&trash, false, false);
-    assert!(follower.owner.is_none(), "leaving drops the owner");
-    follower.follow(&trash, false, true);
-    assert!(follower.owner.is_none(), "a retry starts none for a view");
-    assert!(!follower.active(&trash));
+    assert!(follower.follow(&view, || places.to_vec(), false));
+    let generation = follower.generation;
+
+    let hear = |event_loop: &mut EventLoop<'static, Seen>,
+                data: &mut Seen,
+                follower: &mut Follower<Seen>,
+                wanted: fn(Heard) -> bool| {
+        dispatch_until(event_loop, data, |data| {
+            std::mem::take(&mut data.0)
+                .iter()
+                .any(|(from, batch)| wanted(follower.heard(*from, batch, &view)))
+        });
+    };
+    hear(&mut event_loop, &mut data, &mut follower, |heard| {
+        heard.followed
+    });
+    assert!(follower.active(&view));
+
+    seeddesk_atomic_file::write(places[0].join("one"), "0").unwrap();
+    hear(&mut event_loop, &mut data, &mut follower, |heard| {
+        heard.changed
+    });
+    std::fs::create_dir_all(&places[1]).unwrap();
+    hear(&mut event_loop, &mut data, &mut follower, |heard| {
+        heard.changed
+    });
+    assert_eq!(follower.generation, generation);
 }

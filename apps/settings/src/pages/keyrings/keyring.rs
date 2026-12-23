@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use seeddesk_app_services::dbus::{Connection, Message, Value, MESSAGE_TYPE_SIGNAL};
@@ -29,6 +29,59 @@ const WATCH_TICK: Duration = Duration::from_secs(2);
 const ATTRIBUTES: LockPurpose = LockPurpose::named("settings_keyring_attributes");
 /// That lock's file, in Settings' own state directory.
 const ATTRIBUTES_LOCK: &str = "keyring-attributes.lock";
+
+/// A secret on its way between the window and the keyring, wiped wherever it ends: delivered,
+/// refused, or left in a queue nobody reads any more.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Private(String);
+
+impl Private {
+    /// The text itself, for an owner that wipes it.
+    pub fn into_text(mut self) -> String {
+        std::mem::take(&mut self.0)
+    }
+}
+
+impl From<String> for Private {
+    fn from(text: String) -> Self {
+        Self(text)
+    }
+}
+
+impl std::ops::Deref for Private {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Private {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Private(…)")
+    }
+}
+
+impl Drop for Private {
+    fn drop(&mut self) {
+        secrets::wipe_text(&mut self.0);
+        #[cfg(test)]
+        tests::WIPED.with(|wiped| wiped.set(wiped.get() + 1));
+    }
+}
+
+#[cfg(test)]
+impl From<&str> for Private {
+    fn from(text: &str) -> Self {
+        Self(text.to_owned())
+    }
+}
+
+#[cfg(test)]
+impl PartialEq<str> for Private {
+    fn eq(&self, other: &str) -> bool {
+        self.0 == other
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LabelEdit {
@@ -127,7 +180,7 @@ pub struct SaveRequest {
     pub item: String,
     pub label: Option<LabelEdit>,
     pub attributes: Vec<AttributeEdit>,
-    pub secret: Option<String>,
+    pub secret: Option<Private>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -197,7 +250,7 @@ pub enum Command {
         collection: String,
         label: String,
         attributes: Vec<(String, String)>,
-        secret: String,
+        secret: Private,
     },
     DeleteItem {
         item: String,
@@ -219,7 +272,7 @@ pub enum Update {
     Secret {
         id: u64,
         item: String,
-        result: Result<String, Failure>,
+        result: Result<Private, Failure>,
     },
     Superseded {
         id: u64,
@@ -319,7 +372,8 @@ impl Worker {
                 self.read(selected.as_deref())
             }
             Command::Reveal { id, item } => {
-                let result = secrets::secret(&mut self.connection, &self.session.clone(), &item);
+                let result = secrets::secret(&mut self.connection, &self.session.clone(), &item)
+                    .map(Private::from);
                 vec![Update::Secret { id, item, result }]
             }
             Command::Save(request) => {
@@ -518,10 +572,12 @@ impl Worker {
         let facts = secrets::item_facts(&mut self.connection, &item);
         let session = self.session.clone();
         let stored_secret = match (&facts, &retained.save.secret) {
-            (Ok(_), Some(_)) => Some(secrets::secret(&mut self.connection, &session, &item)),
+            (Ok(_), Some(_)) => {
+                Some(secrets::secret(&mut self.connection, &session, &item).map(Private::from))
+            }
             _ => None,
         };
-        let (facts, mut stored_secret) = match (facts, stored_secret) {
+        let (facts, stored_secret) = match (facts, stored_secret) {
             (Ok(facts), stored) => match stored.transpose() {
                 Ok(secret) => (facts, secret),
                 Err(failure) => return self.reconcile_failed(retained, failure),
@@ -535,9 +591,7 @@ impl Worker {
             retained.save.secret.as_deref(),
             stored_secret.as_deref(),
         );
-        if let Some(stored) = &mut stored_secret {
-            secrets::wipe_text(stored);
-        }
+        drop(stored_secret);
         match state {
             Reconciled::Applied => self.finish_save(id, item, Ok(()), true),
             Reconciled::Untouched => self.save(retained.save),
@@ -811,13 +865,19 @@ pub fn collection_of(item: &str) -> Option<String> {
     (!rest.is_empty() && collection.len() > 1).then(|| collection.to_owned())
 }
 
+/// The window's end of the keyring's threads, and the only thing that keeps them going.
+pub type Commands = Arc<Sender<Command>>;
+
 /// Spawns worker and signal-watcher threads immediately without blocking window startup on D-Bus
-/// activation; dropping the returned `Sender` ends the worker and stops the watcher on its next
+/// activation; dropping the returned `Commands` ends the worker and stops the watcher on its next
 /// tick.
 #[must_use]
-pub fn start(updates: Answers<Update>, gate: RetryGate) -> Sender<Command> {
+pub fn start(updates: Answers<Update>, gate: RetryGate) -> Commands {
     let (commands, incoming) = std::sync::mpsc::channel();
-    let watching = commands.clone();
+    let commands = Arc::new(commands);
+    // The watcher only borrows the way to the worker: a sender of its own would keep the worker
+    // waiting for commands, and so both threads and their connections, after the page is gone.
+    let watching = Arc::downgrade(&commands);
     let started = std::thread::Builder::new()
         .name("keyring-calls".to_owned())
         .spawn(move || match open(&gate) {
@@ -1023,7 +1083,7 @@ fn refuse_everything(
     }
 }
 
-fn watch_for_changes(mut connection: Connection, commands: &Sender<Command>) {
+fn watch_for_changes(mut connection: Connection, commands: &Weak<Sender<Command>>) {
     for rule in secrets::change_signal_matches() {
         let asked = connection.call(
             Message::call(
@@ -1039,21 +1099,27 @@ fn watch_for_changes(mut connection: Connection, commands: &Sender<Command>) {
             return;
         }
     }
-    loop {
-        match connection.wait_for_message(WATCH_TICK) {
-            Ok(Some(message)) if is_change(&message) => {
-                if commands
-                    .send(Command::Read {
-                        user_action: false,
-                        selected: None,
-                    })
-                    .is_err()
-                {
-                    return;
-                }
-            }
-            Ok(_) => {}
-            Err(_) => return,
+    relay_changes(commands, || {
+        connection
+            .wait_for_message(WATCH_TICK)
+            .ok()
+            .map(|message| message.is_some_and(|message| is_change(&message)))
+    });
+}
+
+/// Asks for a read whenever `changed` answers that something changed, until it has no more
+/// answers or the page let go of `commands`.
+fn relay_changes(commands: &Weak<Sender<Command>>, mut changed: impl FnMut() -> Option<bool>) {
+    while let Some(changed) = changed() {
+        let Some(commands) = commands.upgrade() else {
+            return;
+        };
+        let read = Command::Read {
+            user_action: false,
+            selected: None,
+        };
+        if changed && commands.send(read).is_err() {
+            return;
         }
     }
 }
@@ -1068,6 +1134,67 @@ fn is_change(message: &Message) -> bool {
 
 #[cfg(test)]
 mod tests {
+    std::thread_local! {
+        pub(super) static WIPED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    #[test]
+    fn letting_go_of_the_keyring_ends_both_of_its_threads() {
+        use super::{relay_changes, Command};
+        let (commands, incoming) = std::sync::mpsc::channel();
+        let commands = std::sync::Arc::new(commands);
+        let watching = std::sync::Arc::downgrade(&commands);
+        let mut page = Some(commands);
+        let mut looks = 0;
+        relay_changes(&watching, || {
+            looks += 1;
+            match looks {
+                1 => Some(true),
+                2 => Some(false),
+                3 => {
+                    page = None;
+                    // The worker waiting for a command is told at once, while the watcher still
+                    // waits on the bus.
+                    assert!(matches!(incoming.recv(), Ok(Command::Read { .. })));
+                    assert!(incoming.recv().is_err());
+                    Some(true)
+                }
+                _ => panic!("the watcher went on without a page"),
+            }
+        });
+        assert_eq!(looks, 3);
+    }
+
+    #[test]
+    fn a_secret_is_wiped_wherever_its_command_or_answer_ends() {
+        use super::{Command, Private, SaveRequest, Update};
+        let wiped = |ends: &dyn Fn()| {
+            let before = WIPED.with(std::cell::Cell::get);
+            ends();
+            WIPED.with(std::cell::Cell::get) - before
+        };
+        let secret = || Private::from("synthetic");
+        assert_eq!(wiped(&|| drop(new_item("", "", &[], "synthetic"))), 1);
+        assert_eq!(
+            wiped(&|| drop(Command::Save(SaveRequest {
+                id: 0,
+                item: String::new(),
+                label: None,
+                attributes: Vec::new(),
+                secret: Some(secret()),
+            }))),
+            1
+        );
+        let answer = Update::Secret {
+            id: 0,
+            item: String::new(),
+            result: Ok(secret()),
+        };
+        assert!(!format!("{answer:?}").contains("synthetic"));
+        assert_eq!(wiped(&|| drop(answer.clone())), 1);
+        assert_eq!(secret().into_text(), "synthetic");
+    }
+
     fn held(id: u64, item: &str, label: (&str, &str), unsettled: bool) -> super::Retained {
         super::Retained {
             save: super::SaveRequest {
@@ -1129,7 +1256,7 @@ mod tests {
             collection: collection.to_owned(),
             label: label.to_owned(),
             attributes: pairs(attributes),
-            secret: secret.to_owned(),
+            secret: secret.into(),
         }
     }
 
@@ -1802,7 +1929,7 @@ mod tests {
             [Update::Secret {
                 id: 1,
                 item: MAIL.to_owned(),
-                result: Ok("correct horse".to_owned()),
+                result: Ok("correct horse".into()),
             }]
         );
     }
@@ -1841,7 +1968,7 @@ mod tests {
                 after: "Bank account".to_owned(),
             }),
             attributes: vec![set("service", "bank.example.org", Some("bank.example.com"))],
-            secret: Some("open sesame".to_owned()),
+            secret: Some("open sesame".into()),
         }));
         assert_eq!(said(&updates), ["Saved."]);
         let read = read_login(&mut worker);
@@ -1858,7 +1985,7 @@ mod tests {
             [Update::Secret {
                 id: 1,
                 item: made.clone(),
-                result: Ok("open sesame".to_owned()),
+                result: Ok("open sesame".into()),
             }]
         );
 
@@ -1873,7 +2000,7 @@ mod tests {
             [Update::Secret {
                 id: 1,
                 item: made.clone(),
-                result: Ok("open sesame".to_owned()),
+                result: Ok("open sesame".into()),
             }],
             "an item saved without its secret kept the secret it had"
         );

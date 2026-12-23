@@ -41,10 +41,6 @@ if [ -n "$RECORDS_DIRECTORY" ] && [ "$KEEP_GOING" != 1 ]; then
     echo "RECORDS_DIRECTORY requires KEEP_GOING=1." >&2
     exit 2
 fi
-if [ "$KEEP_GOING" = 1 ] && [ -n "${SEEDDESK_MUTATOR_WORKTREE:-}" ]; then
-    echo "Mutator's brokered Full Repository diagnostic does not take KEEP_GOING yet. Run it from a host terminal." >&2
-    exit 2
-fi
 
 # Agent sandboxes block KVM; this authenticated diagnostic grants acceptance-level capability
 # without producing an acceptance receipt, preview, VM-lab bundle, or substitute for make check.
@@ -62,12 +58,22 @@ if [ -n "${SEEDDESK_MUTATOR_WORKTREE:-}" ]; then
                 echo "A Mutator test-all profile requires its complete authenticated build broker environment." >&2
                 exit 1
             fi
+            if [ -n "$RECORDS_DIRECTORY" ]; then
+                echo "RECORDS_DIRECTORY is for a host terminal. In a Mutator chat KEEP_GOING=1 keeps every record in a new folder below .artifacts/test-jobs/full-repository/ in this worktree, which the run names." >&2
+                exit 2
+            fi
+            set --
             if [ "$PROFILE_MODE" = heavy ]; then
-                exec "$SEEDDESK_MUTATOR_BUILD_CLIENT" \
-                    --seeddesk-mutator-test-all-profile-client heavy
+                set -- heavy
+            fi
+            if [ "$KEEP_GOING" = 1 ]; then
+                set -- "$@" --keep-going
+            fi
+            if [ "$VM_KEEP_GOING" = 1 ]; then
+                set -- "$@" --vm-keep-going
             fi
             exec "$SEEDDESK_MUTATOR_BUILD_CLIENT" \
-                --seeddesk-mutator-test-all-profile-client
+                --seeddesk-mutator-test-all-profile-client "$@"
             ;;
         1)
             if [ "${SEEDDESK_ISOLATED_VALIDATION:-}" != 1 ] || \

@@ -1,5 +1,5 @@
 use std::sync::mpsc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use seeddesk_app_services::camera_portal::{
     encode_camera, CameraBackendStatus, CameraCallerIdentity, CameraError, CameraGrantView,
@@ -746,4 +746,22 @@ fn descriptive_caller_defaults_and_invalid_metadata_cannot_replace_selected_gran
         assert_eq!(model.shown, Some(snapshot(1)));
         assert_eq!(model.selected, Some(Selection::Grant(7)));
     }
+}
+
+#[test]
+fn the_model_waits_exactly_until_its_next_read() {
+    let now = Instant::now();
+    let mut model = Model::default();
+    assert_eq!(model.wait(now), None, "a hidden page is never woken");
+    model.visibility(true, now);
+    assert_eq!(model.wait(now), Some(Duration::ZERO));
+    let (send, receive) = mpsc::channel();
+    assert!(model.start_using(CameraSettingsCommand::Snapshot, true, now, || receive));
+    assert_eq!(model.wait(now), None, "its answer wakes the page itself");
+    send.send(Ok(snapshot(1))).unwrap();
+    assert!(model.poll(now));
+    let later = now + Duration::from_millis(700);
+    assert_eq!(model.wait(later), Some(Duration::from_millis(1300)));
+    model.visibility(false, later);
+    assert_eq!(model.wait(later), None);
 }

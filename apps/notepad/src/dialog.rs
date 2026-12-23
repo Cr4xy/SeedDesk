@@ -1,4 +1,4 @@
-//! In-window modal panels (naming Notepad files, Replace, and Save-changes confirmation); file
+//! In-window modal panels (naming Notepad files, Go to line, and Save-changes confirmation); file
 //! selection runs in File Explorer via crate::chooser.
 
 use seeddesk_app_documents::document::{Question, Unsaved};
@@ -26,6 +26,12 @@ pub enum ActionAnswer {
 pub enum PendingAction {
     OpenLink(String),
     Save(Box<crate::saves::Job>, bool),
+    /// Reload a tab whose edits there is no room to keep for Undo.
+    Reload {
+        id: String,
+        file: String,
+        versions: crate::app::ShownVersions,
+    },
 }
 
 pub struct NamePrompt {
@@ -37,36 +43,33 @@ pub struct NamePrompt {
     /// The tab the answer belongs to, by record identifier.
     pub target: String,
     pub close_after: bool,
-    /// Set when the panel asks what to replace with rather than for a name:
-    /// what Find looked for, how, and where, as it stood when Replace… was
-    /// chosen. The field then holds the replacement.
-    pub replace: Option<ReplaceAsk>,
+    pub ask: Ask,
 }
 
-/// What one Replace panel replaces: frozen when it opens, so what it does is
-/// what it said it would do.
-#[derive(Clone, Debug)]
-pub struct ReplaceAsk {
-    pub query: String,
-    pub options: crate::authoring::MatchOptions,
-    /// The selection, or the whole text when nothing was selected.
-    pub scope: std::ops::Range<usize>,
-    pub selection: bool,
-    /// The match Find was showing, when it stood inside `scope`: what
-    /// **Replace this one** replaces.
-    pub current: Option<std::ops::Range<usize>>,
-    pub version: crate::document::Version,
+/// What the panel's one line asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ask {
+    /// The name of a Notepad file.
+    Name,
+    /// A line to go to, or a line and a column.
+    Line,
 }
 
 impl NamePrompt {
+    /// What the line itself is called.
+    pub fn field_label(&self) -> &'static str {
+        crate::messages::text(match self.ask {
+            Ask::Name => "Name:",
+            Ask::Line => "Line:",
+        })
+    }
+
     pub fn accept_label(&self) -> &'static str {
-        if self.replace.is_some() {
-            crate::messages::text("Replace all")
-        } else if self.close_after {
-            crate::messages::text("Save and close")
-        } else {
-            crate::messages::text("Save")
-        }
+        crate::messages::text(match self.ask {
+            Ask::Line => "Go",
+            Ask::Name if self.close_after => "Save and close",
+            Ask::Name => "Save",
+        })
     }
 }
 

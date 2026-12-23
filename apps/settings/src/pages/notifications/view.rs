@@ -4,9 +4,11 @@
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use seeddesk_app_media::picture::Picture;
-use seeddesk_control_ui::{Action, Model, Row, View};
+use seeddesk_control_ui::form::REFRESH_EVERY;
+use seeddesk_control_ui::{Action, Model, Row, UnsavedForm, View};
 
 use super::locale::{format, plural, text};
 use super::model::{Controller, Problem};
@@ -28,8 +30,13 @@ const MODES: [(Mode, &str, &str); 3] = [
     (Mode::Off, "off", "off"),
 ];
 
-/// A form refuses a view whose notice is longer than this.
+/// The desktop words its reasons at any length; far more than the notice band
+/// has room for is cut.
 const LONGEST_NOTICE: usize = 4096;
+
+/// How soon to ask again whether the desktop finished saving a choice, which
+/// takes it a moment: the window asks about choices not saved as it closes.
+const SAVING: Duration = Duration::from_millis(100);
 
 /// Each listed app's picture, by its key, for the painter. The actor writes
 /// it whenever the desktop answers; painting only reads it.
@@ -175,7 +182,7 @@ impl Notifications {
     fn app_rows(&self, rows: &mut Vec<Row>) {
         let live = self.live();
         let Some(snapshot) = self.controller.snapshot() else {
-            let words = if self.controller.problem().is_some() {
+            let words = if self.controller.problems().next().is_some() {
                 "unreadable"
             } else {
                 "loading"
@@ -207,7 +214,8 @@ impl Notifications {
                         app.mode == mode,
                         live,
                     )
-                    .with_action(format!("{MODE}{word}:{key}")),
+                    .with_action(format!("{MODE}{word}:{key}"))
+                    .in_group(heading.clone()),
                 );
             }
         }
@@ -234,7 +242,7 @@ impl Notifications {
     }
 
     fn notice(&self) -> Option<String> {
-        let problem = self.controller.problem().map(|problem| match problem {
+        let problems = self.controller.problems().map(|problem| match problem {
             Problem::Unavailable(detail) => with_detail(text("unavailable"), detail),
             Problem::Unconfirmed(detail) => with_detail(text("unconfirmed"), detail),
             Problem::InvalidReply => text("invalid-reply").to_owned(),
@@ -247,11 +255,7 @@ impl Notifications {
                 .snapshot()
                 .is_some_and(|snapshot| snapshot.unsaved && !snapshot.saving))
         .then(|| text("unsaved").to_owned());
-        let notice = [problem, unsaved]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(" ");
+        let notice = problems.chain(unsaved).collect::<Vec<_>>().join(" ");
         (!notice.is_empty()).then(|| bounded(notice, LONGEST_NOTICE))
     }
 }
@@ -327,6 +331,7 @@ impl Model for Notifications {
         let Action::Activate { id, .. } = action else {
             return;
         };
+        self.controller.acted();
         match id.as_str() {
             DND_ON => self.controller.set_do_not_disturb(true),
             DND_OFF => self.controller.set_do_not_disturb(false),
@@ -352,5 +357,29 @@ impl Model for Notifications {
         self.controller.refresh();
         self.synchronize_tokens();
         self.publish_pictures();
+    }
+
+    fn refresh_within(&self) -> Option<Duration> {
+        let saving = self
+            .controller
+            .snapshot()
+            .is_some_and(|snapshot| snapshot.saving);
+        Some(if saving && self.live() {
+            SAVING
+        } else {
+            REFRESH_EVERY
+        })
+    }
+
+    /// A choice still being saved, or one the desktop could not save, is not
+    /// on disk yet; saving presses the same **Retry saving** the page offers.
+    fn unsaved(&self) -> Option<UnsavedForm> {
+        self.controller
+            .snapshot()
+            .is_some_and(|snapshot| snapshot.unsaved || snapshot.saving)
+            .then(|| UnsavedForm {
+                what: text("unsaved-what").into(),
+                save: "retry".into(),
+            })
     }
 }

@@ -201,7 +201,7 @@ fn reconcile_repair_chat_with_weekly_usage(
 fn a_disabled_provider_or_retired_model_moves_the_repair_on_at_launch() {
     for (model, providers, reason) in [
         (
-            RepairModel::ClaudeOpus55,
+            RepairModel::ClaudeOpus56,
             &["codex"][..],
             "Claude is disabled in Mutator Settings",
         ),
@@ -1230,7 +1230,7 @@ fn capacity_escalation_publishes_only_a_model_of_an_enabled_provider() {
             let repair = &state.persistent.repairs[0];
             assert!(!has_blocked_event(&state));
             if claude_enabled {
-                assert_eq!(repair.model, RepairModel::ClaudeOpus55);
+                assert_eq!(repair.model, RepairModel::ClaudeOpus56);
                 assert_eq!(repair.backend, RecordedRepairBackend::Claude);
                 assert_eq!(repair.attempt, 2);
                 assert!(repair.instruction_id.is_some());
@@ -1280,7 +1280,7 @@ fn capacity_wait_publishes_no_instruction() {
 /// enabled provider and publishes a new instruction; it never stops.
 #[test]
 fn a_current_host_refusal_moves_the_repair_to_an_enabled_provider() {
-    let repair = chat_validation_repair(RepairModel::ClaudeOpus55);
+    let repair = chat_validation_repair(RepairModel::ClaudeOpus56);
     enable_repair_providers(&repair.fixture.shared, &["codex"]);
     let before = repair.state().persistent.repairs[0].clone();
     repair_provider_refused(
@@ -1453,7 +1453,7 @@ fn automatic_audit_removals_and_formatting_also_hold_without_authorizing_later_c
 fn credit_capacity_reaches_repair_preflight_without_clearing_an_explicit_exhaustion_mark() {
     use seeddesk_workflow::provider_usage::{CodexCapacity, CodexCredits, UsageSnapshot};
     for exhausted in [false, true] {
-        let (codex, claude) = (RepairModel::CodexAstra63, RepairModel::ClaudeOpus55);
+        let (codex, claude) = (RepairModel::CodexAstra63, RepairModel::ClaudeOpus56);
         let (fixture, operation) = editable_validation_repair_for_model(claude);
         enable_repair_providers(&fixture.shared, &["codex", "claude"]);
         if exhausted {

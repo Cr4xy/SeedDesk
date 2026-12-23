@@ -1,0 +1,27 @@
+# What a Theme Bundle 2.0 WebAssembly module is written against: the
+# `seeddesk_theme_v1` host imports exactly as the sandbox in
+# `crates/seeddesk-render/src/sandbox/` registers them, and safe wrappers that
+# allocate nothing. Built-in and Asset Repository themes use it alike, so it
+# knows no theme. It has no dependencies: whatever it linked would be linked
+# into every theme's module.
+[package]
+name = "seeddesk-theme-sdk"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[features]
+default = ["mock-host"]
+# A stand-in for the sandbox on ordinary computers, so a theme's world runs in
+# plain `cargo test`. It uses `std` and never reaches a WebAssembly build.
+mock-host = []
+
+[dependencies]
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

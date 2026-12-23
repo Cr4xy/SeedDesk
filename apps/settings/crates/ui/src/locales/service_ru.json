@@ -899,7 +899,6 @@
   "The last official update check failed: {detail}": "Последняя проверка официальных обновлений не удалась: {detail}",
   "The last status was reported by the app. It does not show process health or whether the app is still running.": "Последнее состояние сообщило приложение. Оно не отражает работоспособность процесса и не показывает, работает ли приложение до сих пор.",
   "The last successful check found no incoming official SeedDesk commits.": "При последней успешной проверке новых официальных коммитов SeedDesk не найдено.",
-  "The last successful check found {count} incoming official SeedDesk commits. Open Warnings to review and integrate them.": "Новых официальных коммитов SeedDesk, найденных при последней успешной проверке: {count}. Откройте «Предупреждения», чтобы просмотреть и интегрировать их.",
   "The list already holds the {count} repositories SeedDesk keeps. Remove one first.": "В списке уже максимальное число репозиториев, которое хранит SeedDesk: {count}. Сначала удалите один из них.",
   "The list of repositories cannot be used: {error}. Correct or remove {value} to change the list here.": "Список репозиториев невозможно использовать: {error}. Исправьте или удалите {value}, чтобы изменять список здесь.",
   "The machine gave no reason.": "Компьютер не указал причину.",
@@ -1082,7 +1081,6 @@
   "This window has reached its request limit. Close and reopen the app.": "Это окно достигло предела запросов. Закройте и снова откройте приложение.",
   "Throughput": "Скорость передачи",
   "Time": "Время",
-  "Time Control": "Управление временем",
   "Time: {time}": "Время: {time}",
   "Trust device": "Разрешить подключаться автоматически",
   "Trust source": "Источник доверия",
@@ -1159,7 +1157,6 @@
   "You cancelled the pairing.": "Вы отменили сопряжение.",
   "Your default printer and preferences were saved.": "Ваш принтер по умолчанию и настройки сохранены.",
   "Your jobs": "Ваши задания",
-  "Your keyrings": "Ваши связки ключей",
   "Your print preferences were not saved. {reason} They are still shown here; press {retry} to try again.": "Ваши настройки печати не сохранены. {reason} Они по-прежнему показаны здесь; нажмите {retry}, чтобы повторить попытку.",
   "Your print preferences were not saved: {value}. They are still shown here; press {retry} to try again.": "Ваши настройки печати не сохранены: {value}. Они по-прежнему показаны здесь; нажмите {retry}, чтобы повторить попытку.",
   "Your print preferences were saved.": "Ваши настройки печати сохранены.",
@@ -1528,5 +1525,17 @@
   "The device did not take the change.": "Устройство не приняло изменение.",
   "repository.profile.channel_peer": "{name} использует канал «{channel}» вместе с приложениями, у которых есть доступ к сети, поэтому данные могут уйти через них: {apps}.",
   "repository.profile.control_desktop_warning": "Предупреждение: {name} запрашивает «Управление рабочим столом», что без спроса даёт ему ваш полный доступ в ваших приложениях. Предоставляйте это право только приложению, которому доверяете так же, как себе.",
-  "repository.profile.control_network": "Сетевая настройка {name} не действует: с правом «Управление рабочим столом» оно может отправлять данные через ваши другие приложения."
+  "repository.profile.control_network": "Сетевая настройка {name} не действует: с правом «Управление рабочим столом» оно может отправлять данные через ваши другие приложения.",
+  "SeedDesk found no graphics adapter on this computer, so this choice changes nothing here.": "SeedDesk не нашёл на этом компьютере графических адаптеров, поэтому этот выбор здесь ничего не меняет.",
+  "The saved graphics preference could not be read, so SeedDesk uses the fastest adapter. Choose an adapter to save it again.": "Не удалось прочитать сохранённую настройку графики, поэтому SeedDesk использует самый быстрый адаптер. Выберите адаптер, чтобы сохранить её снова.",
+  "Clock and synchronization": "Часы и синхронизация",
+  "Date and time": "Дата и время",
+  "Time zone": "Часовой пояс",
+  "Regional formats": "Региональные форматы",
+  "official.incoming": {
+    "one": "Новых официальных коммитов SeedDesk, найденных при последней успешной проверке: {count}. Откройте «Предупреждения», чтобы просмотреть и интегрировать их.",
+    "few": "Новых официальных коммитов SeedDesk, найденных при последней успешной проверке: {count}. Откройте «Предупреждения», чтобы просмотреть и интегрировать их.",
+    "many": "Новых официальных коммитов SeedDesk, найденных при последней успешной проверке: {count}. Откройте «Предупреждения», чтобы просмотреть и интегрировать их.",
+    "other": "Новых официальных коммитов SeedDesk, найденных при последней успешной проверке: {count}. Откройте «Предупреждения», чтобы просмотреть и интегрировать их."
+  }
 }

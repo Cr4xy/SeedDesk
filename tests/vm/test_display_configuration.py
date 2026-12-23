@@ -354,8 +354,8 @@ class DisplaySettingsCloseTests(unittest.TestCase):
     def opened(self):
         value = inventory("failed")
         nodes = value["sources"][0]["nodes"]
-        nodes[0]["value"]["modal"] = {"title": "Settings", "identity": "settings:8"}
-        nodes[1].update(role="panel", label="Settings", control_id="settings:8")
+        nodes[0]["value"]["modal"] = {"title": "Displays & Power", "identity": "settings:8"}
+        nodes[1].update(role="panel", label="Displays & Power", control_id="settings:8")
         nodes[2].update(label="Close")
         nodes.insert(1, {"role": "button", "label": "Close", "parent": 0,
                          "interaction": {"enabled": True, "supports_press": True}})

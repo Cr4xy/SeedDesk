@@ -1,0 +1,67 @@
+{
+  "compiler.rs": {
+    "jobs": [
+      "fmt-seeddesk-theme-wasm",
+      "build-rust-theme-authoring",
+      "clippy-seeddesk-theme-wasm",
+      "tests-theme-wasm",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-render",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ]
+  },
+  "discovery.rs": {
+    "jobs": [
+      "fmt-seeddesk-theme-wasm",
+      "build-rust-theme-authoring",
+      "clippy-seeddesk-theme-wasm",
+      "tests-theme-wasm",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-render",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ]
+  },
+  "lib.rs": {
+    "jobs": [
+      "fmt-seeddesk-theme-wasm",
+      "build-rust-theme-authoring",
+      "clippy-seeddesk-theme-wasm",
+      "tests-theme-wasm",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-render",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ]
+  },
+  "module.rs": {
+    "jobs": [
+      "fmt-seeddesk-theme-wasm",
+      "build-rust-theme-authoring",
+      "clippy-seeddesk-theme-wasm",
+      "tests-theme-wasm",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-render",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render"
+    ]
+  },
+  "tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-theme-wasm",
+      "build-rust-theme-authoring",
+      "clippy-seeddesk-theme-wasm",
+      "tests-theme-wasm"
+    ],
+    "flake": true
+  }
+}

@@ -208,7 +208,8 @@ impl Application for Controls {
             }
             PointerEventKind::Leave { .. } => self.app.pointer_left(),
             PointerEventKind::Press { button, .. } if *button == BTN_LEFT => {
-                self.app.pointer_moved(x, y) | self.app.press(x, y)
+                self.app.pointer_moved(x, y);
+                self.app.press(x, y)
             }
             PointerEventKind::Release { button, .. } if *button == BTN_LEFT => {
                 self.app.release(x, y)

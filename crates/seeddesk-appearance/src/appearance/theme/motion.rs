@@ -2,15 +2,22 @@
 //! launch outline, bar flash, pointer shake). Surfaces track time via Transition::eased and redraw
 //! only while active (appearance::motion); reduced motion finishes immediately.
 
+use super::bundle::ThemeBundleSpec;
+use super::effect_material::{EffectFront, EffectMaterial};
 use serde::{Deserialize, Serialize};
 
 /// The longest a transition may run. Anything longer stops reading as the
 /// interface answering a person and starts reading as it making them wait.
 pub const MAX_DURATION_MS: u32 = 2_000;
 
-/// Max total duration (hold + travel) for window open/close/minimise/morph transitions. Animating
+/// Max total duration (hold + travel) for window open/minimise/morph transitions. Animating
 /// windows take no input until settled, so transitions must stay within 600 ms.
 pub const MAX_WINDOW_DURATION_MS: u32 = 600;
+
+/// The longest a window may take to leave. Nobody works in it any more: the keyboard goes on to the
+/// next window and presses reach what stands behind as soon as it is asked to close, so it may take
+/// its time. Its program is asked once it has gone, so a question about unsaved work waits as long.
+pub const MAX_WINDOW_CLOSE_DURATION_MS: u32 = 1_600;
 
 /// Keeps full flash cycles (2 * half_ms) below WCAG 2.3.1's 3 Hz photosensitivity limit.
 pub const MIN_FLASH_HALF_MS: u32 = 170;
@@ -85,15 +92,6 @@ pub struct Motion {
     #[serde(deserialize_with = "Option::deserialize")]
     pub pointer_growth: Option<Settle>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub window_drag: Option<Wobble>,
-    /// A coupled sheet pinned at the drag grip. Requires permission both
-    /// to deform windows and to take the pointer's grip.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub window_fabric: Option<Fabric>,
-    /// Compression against another ordinary window during a title drag.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub window_concertina: Option<Concertina>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub desktop_switch: Option<DesktopSwitch>,
 }
 
@@ -134,38 +132,80 @@ impl Motion {
             half_ms: 500,
         }),
         pointer_growth: Some(Settle { half_life_ms: 160 }),
-        window_drag: None,
-        window_fabric: None,
-        window_concertina: None,
         desktop_switch: None,
     };
 
-    /// Every window-effect program these transitions can draw through, each
-    /// once, in the order the shell would first name them: what the broker
-    /// prepares ahead, so no transition's first frame waits for its program.
+    /// Whether this motion palette defines any window transition (`open`, `close`,
+    /// `minimise`, `unminimise`, `maximise`, or `restore`). `Motion::ORIGINAL` has none.
     #[must_use]
-    pub fn window_effect_sources(&self) -> Vec<String> {
-        use crate::appearance::window_effect::{morph_source, Effect};
-        let reveals = [self.window_open, self.window_close]
+    pub fn has_window_motion(&self) -> bool {
+        self.window_open.is_some()
+            || self.window_close.is_some()
+            || self.window_minimise.is_some()
+            || self.window_unminimise.is_some()
+            || self.window_maximise.is_some()
+            || self.window_restore.is_some()
+    }
+
+    /// Every window transition drawn through a material of the theme's bundle, by name.
+    pub fn effect_materials(&self) -> impl Iterator<Item = (&'static str, EffectMaterial)> {
+        [
+            (
+                "window_open",
+                self.window_open.and_then(|reveal| reveal.effect_material),
+            ),
+            (
+                "window_close",
+                self.window_close.and_then(|reveal| reveal.effect_material),
+            ),
+            (
+                "window_minimise",
+                self.window_minimise
+                    .and_then(|minimise| minimise.effect_material),
+            ),
+            (
+                "window_unminimise",
+                self.window_unminimise
+                    .and_then(|minimise| minimise.effect_material),
+            ),
+            (
+                "window_maximise",
+                self.window_maximise.and_then(|morph| morph.effect_material),
+            ),
+            (
+                "window_restore",
+                self.window_restore.and_then(|morph| morph.effect_material),
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(name, material)| Some((name, material?)))
+    }
+
+    /// Leaves out every `effect_material` that names none of `bundle`'s window effects.
+    #[must_use]
+    pub fn with_effects_of(mut self, bundle: Option<&ThemeBundleSpec>) -> Self {
+        let keep = |material: &mut Option<EffectMaterial>| {
+            *material = material.filter(|material| material.validate_in(bundle).is_ok());
+        };
+        for reveal in [&mut self.window_open, &mut self.window_close]
             .into_iter()
             .flatten()
-            .filter_map(|reveal| reveal.effect);
-        let minimises = [self.window_minimise, self.window_unminimise]
-            .into_iter()
-            .flatten()
-            .filter_map(|minimise| minimise.effect);
-        // A morph always draws through its crop program, effect or not.
-        let morphs = [self.window_maximise, self.window_restore]
-            .into_iter()
-            .flatten()
-            .map(|morph| morph_source(morph.effect, morph.stagger));
-        let mut sources: Vec<String> = Vec::new();
-        for source in reveals.chain(minimises).map(Effect::source).chain(morphs) {
-            if !sources.contains(&source) {
-                sources.push(source);
-            }
+        {
+            keep(&mut reveal.effect_material);
         }
-        sources
+        for minimise in [&mut self.window_minimise, &mut self.window_unminimise]
+            .into_iter()
+            .flatten()
+        {
+            keep(&mut minimise.effect_material);
+        }
+        for morph in [&mut self.window_maximise, &mut self.window_restore]
+            .into_iter()
+            .flatten()
+        {
+            keep(&mut morph.effect_material);
+        }
+        self
     }
 
     pub fn validate(&self) -> Result<(), String> {
@@ -182,17 +222,21 @@ impl Motion {
             ("menu_close", self.menu_close, MAX_DURATION_MS),
             ("notification", self.notification, MAX_DURATION_MS),
             ("window_open", self.window_open, MAX_WINDOW_DURATION_MS),
-            ("window_close", self.window_close, MAX_WINDOW_DURATION_MS),
+            (
+                "window_close",
+                self.window_close,
+                MAX_WINDOW_CLOSE_DURATION_MS,
+            ),
         ];
         for (name, reveal, longest) in reveals {
             if let Some(reveal) = reveal {
                 reveal
                     .validate(longest)
                     .map_err(|reason| format!("its {name} transition {reason}"))?;
-                if reveal.decorates() && longest != MAX_WINDOW_DURATION_MS {
+                if reveal.decorates() && !name.starts_with("window_") {
                     return Err(format!(
-                        "its {name} transition names an effect, a flourish or a bend, which \
-                         only a window's transitions draw"
+                        "its {name} transition names an effect material, which only a \
+                         window's transitions draw"
                     ));
                 }
             }
@@ -238,25 +282,6 @@ impl Motion {
             settle
                 .validate()
                 .map_err(|reason| format!("its pointer_growth {reason}"))?;
-        }
-        if let Some(wobble) = self.window_drag {
-            wobble
-                .validate()
-                .map_err(|reason| format!("its window_drag wobble {reason}"))?;
-        }
-        if let Some(fabric) = self.window_fabric {
-            if self.window_drag.is_some() {
-                return Err("choose either window_drag or window_fabric".into());
-            }
-            fabric.validate()?;
-        }
-        if let Some(folds) = self.window_concertina {
-            if self.window_drag.is_some() || self.window_fabric.is_some() {
-                return Err(
-                    "window_concertina cannot accompany window_drag or window_fabric".into(),
-                );
-            }
-            folds.validate()?;
         }
         if let Some(switch) = self.desktop_switch {
             switch
@@ -537,31 +562,6 @@ impl<'de> Deserialize<'de> for Steps {
     }
 }
 
-/// Shell-drawn effects accompanying a window transition (light line, paper roll, embers, corner
-/// brackets, bar beam, cushion dent). Unknown names draw nothing for forward compatibility.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Flourish {
-    #[default]
-    None,
-    CrtLine,
-    PaperRoll,
-    Embers,
-    Brackets,
-    Beam,
-    Cushion,
-    Cathedral,
-    #[serde(other)]
-    Unknown,
-}
-
-impl Flourish {
-    #[must_use]
-    pub fn is_none(&self) -> bool {
-        *self == Self::None
-    }
-}
-
 const CENTRE: [f32; 2] = [0.5, 0.5];
 
 const fn centre() -> [f32; 2] {
@@ -574,7 +574,7 @@ fn is_centre(anchor: &[f32; 2]) -> bool {
 }
 
 /// Far-end pose for an arrive/leave transition: opening starts from this pose and closing ends at
-/// it. Window reveals may also attach a window effect, deform, and shell flourish.
+/// it. Window reveals may also attach a window effect.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Reveal {
@@ -590,16 +590,9 @@ pub struct Reveal {
     pub anchor: [f32; 2],
     #[serde(default, skip_serializing_if = "Steps::is_empty")]
     pub steps: Steps,
-    /// The window effect laid over a window on its way, with how far the
-    /// transition stands as its progress.
+    /// The theme bundle's own `window_effect` material drawn over the window on its way.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub effect: Option<crate::appearance::window_effect::Effect>,
-    #[serde(default, skip_serializing_if = "Flourish::is_none")]
-    pub flourish: Flourish,
-    /// How a window on its way is bent, from the window-bending library,
-    /// as far from flat as it stands from being drawn.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub deform: Option<crate::appearance::window_deform::Deform>,
+    pub effect_material: Option<EffectMaterial>,
 }
 
 impl Reveal {
@@ -619,9 +612,7 @@ impl Reveal {
             offset,
             anchor: CENTRE,
             steps: Steps::NONE,
-            effect: None,
-            flourish: Flourish::None,
-            deform: None,
+            effect_material: None,
         }
     }
 
@@ -707,12 +698,28 @@ impl Reveal {
             presentation_bounds(step.opacity, step.scale)?;
             offset_bounds(step.offset)?;
         }
-        Ok(())
+        self.effect_material
+            .map_or(Ok(()), |material| material.validate())
     }
 
     /// Whether it asks for what only a window's transition draws.
     fn decorates(self) -> bool {
-        self.effect.is_some() || !self.flourish.is_none() || self.deform.is_some()
+        self.effect_material.is_some()
+    }
+
+    /// Where the visible front of this transition's `effect_material` stands, if it declares one.
+    #[must_use]
+    pub const fn front(&self) -> Option<EffectFront> {
+        match self.effect_material {
+            Some(material) => material.front,
+            None => None,
+        }
+    }
+
+    /// Whether it draws a window through a theme bundle window-effect material.
+    #[must_use]
+    pub const fn has_effect(&self) -> bool {
+        self.effect_material.is_some()
     }
 }
 
@@ -790,14 +797,9 @@ pub struct Morph {
     /// unfolding across before it unfolds down waits `[0, 0.4]`.
     #[serde(default, skip_serializing_if = "is_unstaggered")]
     pub stagger: [f32; 2],
+    /// The theme bundle's own `window_effect` material drawn over the morphing window.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub effect: Option<crate::appearance::window_effect::Effect>,
-    #[serde(default, skip_serializing_if = "Flourish::is_none")]
-    pub flourish: Flourish,
-    /// How the window is bent through the pose, from the window-bending
-    /// library, as far from flat as the pose stands from as drawn.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub deform: Option<crate::appearance::window_deform::Deform>,
+    pub effect_material: Option<EffectMaterial>,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)]
@@ -844,9 +846,7 @@ impl Morph {
             offset: self.offset,
             anchor: self.anchor,
             steps: self.steps,
-            effect: self.effect,
-            flourish: self.flourish,
-            deform: self.deform,
+            effect_material: self.effect_material,
         }
     }
 
@@ -887,22 +887,11 @@ impl Morph {
                 "needs a stagger from 0 to {MAX_STAGGER} of its travel along each axis"
             ));
         }
-        if let Some(effect) = self.effect {
-            let slots = effect.kind.slots();
-            if slots > crate::appearance::window_effect::MORPH_SLOTS {
-                return Err(format!(
-                    "names the {} effect, which takes {slots} parameter slots where a window \
-                     growing or going back leaves {}",
-                    effect.kind.name(),
-                    crate::appearance::window_effect::MORPH_SLOTS
-                ));
-            }
-        }
         Ok(())
     }
 }
 
-/// Must match the window-effect library's morph shader arithmetic.
+/// Must match `seeddesk_core::desktop_protocol::morph_travelled`.
 #[must_use]
 pub fn travelled(shown: f32, wait: f32) -> f32 {
     let wait = wait.clamp(0.0, MAX_STAGGER);
@@ -937,17 +926,9 @@ pub struct Minimise {
     /// travel progress toward the button so themes can squash, stretch, or swing without aiming.
     #[serde(default, skip_serializing_if = "Steps::is_empty")]
     pub steps: Steps,
-    /// The window effect laid over the window on its way, with how much of
-    /// it is still shown as its progress: 1 as drawn, 0 at its button.
+    /// The theme bundle's own `window_effect` material drawn over the window on its way.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub effect: Option<crate::appearance::window_effect::Effect>,
-    #[serde(default, skip_serializing_if = "Flourish::is_none")]
-    pub flourish: Flourish,
-    /// How the window is bent on its way, from the window-bending library,
-    /// as far from flat as it has gone toward its button; a deformer that
-    /// bends toward something bends toward the button.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub deform: Option<crate::appearance::window_deform::Deform>,
+    pub effect_material: Option<EffectMaterial>,
 }
 
 impl Minimise {
@@ -990,9 +971,7 @@ impl Minimise {
                 count: self.steps.count,
                 steps,
             },
-            effect: self.effect,
-            flourish: self.flourish,
-            deform: self.deform,
+            effect_material: self.effect_material,
         }
     }
 
@@ -1002,109 +981,9 @@ impl Minimise {
         if !self.toward_button.is_finite() || !(0.0..=1.0).contains(&self.toward_button) {
             return Err("needs toward_button from 0 to 1".into());
         }
-        // Its keyframes, effect and flourish are held to a window reveal's
+        // Its keyframes and effect are held to a window reveal's
         // bounds, measured with no button to travel toward.
         self.reveal([0.0, 0.0]).validate(MAX_WINDOW_DURATION_MS)
-    }
-}
-
-/// Hinged panels folded in pairs from the edge touching another window.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Concertina {
-    /// Equal vertical strips in the whole sheet, including its flat part.
-    pub panels: u8,
-    /// Maximum fraction of each panel's projected width taken up by a fold.
-    pub compression: f32,
-    /// Limit on total displacement in logical pixels.
-    pub reach: f32,
-    pub shade: f32,
-}
-
-impl Concertina {
-    pub(crate) fn validate(self) -> Result<(), String> {
-        if !matches!(self.panels, 4 | 6 | 8) {
-            return Err("window_concertina.panels must be 4, 6 or 8".into());
-        }
-        for (field, value, low, high) in [
-            ("compression", self.compression, 0.2, 0.75),
-            ("reach", self.reach, 8.0, 160.0),
-            ("shade", self.shade, 0.0, 0.45),
-        ] {
-            if !(low..=high).contains(&value) {
-                return Err(format!(
-                    "window_concertina.{field} must be between {low} and {high}"
-                ));
-            }
-        }
-        Ok(())
-    }
-}
-
-/// Elasticity of a woven window. The grid, timestep and safety limits
-/// belong to the engine, never to the document.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Fabric {
-    /// Longitudinal stiffness along the vertical and horizontal yarns.
-    pub warp: f32,
-    pub weft: f32,
-    pub shear: f32,
-    pub bending: f32,
-    pub damping: f32,
-    /// Maximum displacement in logical pixels.
-    pub reach: f32,
-    /// Strongest shadow as a share of the way to black.
-    pub shade: f32,
-}
-
-impl Fabric {
-    pub(crate) fn validate(self) -> Result<(), String> {
-        for (field, value, low, high) in [
-            ("warp", self.warp, 0.1, 1.0),
-            ("weft", self.weft, 0.1, 1.0),
-            ("shear", self.shear, 0.1, 1.0),
-            ("bending", self.bending, 0.0, 1.0),
-            ("damping", self.damping, 0.0, 1.0),
-            ("reach", self.reach, 2.0, 120.0),
-            ("shade", self.shade, 0.0, 0.24),
-        ] {
-            if !(low..=high).contains(&value) {
-                return Err(format!(
-                    "window_fabric.{field} must be between {low} and {high}"
-                ));
-            }
-        }
-        Ok(())
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Wobble {
-    /// How hard it springs back to its shape, from loose, 0.1, to stiff, 1.
-    pub stiffness: f32,
-    /// How soon the wobble dies away, from lively, 0.05, to calm, 1.
-    pub damping: f32,
-    /// The farthest any part of it lags behind, in logical pixels.
-    pub reach: f32,
-}
-
-/// The farthest a wobbling window's parts may lag behind, in logical pixels.
-pub const MAX_WOBBLE_REACH: f32 = 96.0;
-
-impl Wobble {
-    fn validate(self) -> Result<(), String> {
-        if !self.stiffness.is_finite() || !(0.1..=1.0).contains(&self.stiffness) {
-            return Err("needs a stiffness from 0.1 to 1".into());
-        }
-        if !self.damping.is_finite() || !(0.05..=1.0).contains(&self.damping) {
-            return Err("needs a damping from 0.05 to 1".into());
-        }
-        if !self.reach.is_finite() || !(2.0..=MAX_WOBBLE_REACH).contains(&self.reach) {
-            return Err(format!("needs a reach from 2 to {MAX_WOBBLE_REACH} pixels"));
-        }
-        Ok(())
     }
 }
 

@@ -632,7 +632,7 @@ class OfficialUpdates(unittest.TestCase):
         self.assertEqual(rust_toolchain.revision_pin(self.fork, target).release, "1.101.0")
         self.assertIsNone(rust_toolchain.revision_pin(self.fork, self.head()))
         prepared = []
-        with patch.object(rust_toolchain, "prepare_toolchain", side_effect=lambda pin, release, *_: prepared.append(release)), \
+        with patch.object(rust_toolchain, "prepare_for_launch", side_effect=lambda pin, *_: prepared.append(pin.release)), \
                 patch.object(rust_toolchain, "rustup_environment", return_value={}):
             rust_toolchain.install(self.fork, target)
         self.assertEqual(prepared, ["1.101.0"])

@@ -1,4 +1,5 @@
 //! The settings window and current page publish one command table.
+use super::history::Way;
 use super::*;
 use crate::localization::text as t;
 use seeddesk_app_drawing::icon::Common;
@@ -22,19 +23,27 @@ impl Shell {
             return q.commands().map(|i| i as u32);
         }
         let mut table = Table::new([
-            Command::new(1, t("Find a setting"), Common::Grip)
+            Command::new(1, t("Find a setting"), Common::Search)
                 .shortcut(Shortcut::letter('f').ctrl()),
-            Command::new(2, t("Previous page"), Common::ChevronLeft)
+            Command::new(5, t("Back"), Common::ChevronLeft)
+                .shortcut(Shortcut::named(keys::Key::Left).alt())
+                .enabled(self.history.reaches(Way::Back)),
+            Command::new(6, t("Forward"), Common::ChevronRight)
+                .shortcut(Shortcut::named(keys::Key::Right).alt())
+                .enabled(self.history.reaches(Way::Forward)),
+            Command::new(2, t("Previous page"), Common::ChevronUp)
                 .shortcut(Shortcut::named(keys::Key::PageUp).ctrl()),
+            Command::new(3, t("Next page"), Common::ChevronDown)
+                .shortcut(Shortcut::named(keys::Key::PageDown).ctrl()),
             Command::new(4, t("Adjust split panes"), Common::Grip)
                 .shortcut(Shortcut::function(8).any_modifiers()),
-            Command::new(3, t("Next page"), Common::ChevronRight)
-                .shortcut(Shortcut::named(keys::Key::PageDown).ctrl()),
         ]);
-        table.commands.extend(
-            PageId::ALL
-                .map(|id| Command::new(100 + id as u32, entry(id).display_title(), Common::Open)),
-        );
+        table.commands.extend(PageId::ALL.map(|id| {
+            let entry = entry(id);
+            Command::new(100 + id as u32, entry.display_title(), Common::Open)
+                .group(entry.group.label())
+                .detail(entry.display_summary())
+        }));
         if let Some(page) = self.current_ref() {
             let mut page_commands = page.commands();
             // A page number the offset cannot carry is left out, never wrapped
@@ -111,6 +120,8 @@ impl Shell {
             2 => self.step_page(-1, input, open),
             3 => self.step_page(1, input, open),
             4 => self.hand_divider_keys(input),
+            5 => self.travel(Way::Back, input, open),
+            6 => self.travel(Way::Forward, input, open),
             100..1000 => match PageId::ALL.get((action - 100) as usize) {
                 Some(id) => self.select(*id, input, open),
                 None => false,

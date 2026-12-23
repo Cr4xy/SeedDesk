@@ -82,18 +82,6 @@ mod gpu_common;
 
 pub mod effects;
 
-/// High-resolution GPU wave-field simulation and native-resolution shading.
-pub mod wave_field;
-
-/// GPU and CPU optical-bench prism dispersion and window-edge reflection pass.
-pub mod optics;
-
-/// Native-resolution analytical nautical contour chart shading.
-pub mod contour_chart;
-
-/// Native-resolution magnetic iron filings and glowing flux ribbons.
-pub mod magnetic_field;
-
 /// GPU-cached SIMD sparse-strips vector pass, SVG-to-3D triangulation, and
 /// bounded untrusted asset decode budgets.
 pub mod vector;
@@ -142,7 +130,7 @@ pub use theme_bundle::{
     AtomicThemeSwitcher, PreparedThemeBundle, ThemeBundleLoader, ThemeSwitchReceipt,
 };
 pub use theme_readability::{
-    evaluate_theme_readability, evaluate_theme_with_effects, SwatchShortfall,
+    evaluate_theme_readability, evaluate_theme_readability_with_materials, SwatchShortfall,
     ThemeReadabilityReport,
 };
 pub use tiles::{CachedTile, TileCache, TileCacheStats, TileKey, TilePixels};
@@ -1031,7 +1019,6 @@ mod tests {
             high_contrast: false,
             reduce_motion: false,
             screen_effects_off: true,
-            protected_wallpaper: false,
         });
         let stripped = renderer
             .render_scene(&tree, &FrameEvalContext::default(), [w, h])
@@ -1198,7 +1185,6 @@ mod tests {
             high_contrast: false,
             reduce_motion: true,
             screen_effects_off: false,
-            protected_wallpaper: false,
         });
         let f_snap = renderer
             .render_scene(

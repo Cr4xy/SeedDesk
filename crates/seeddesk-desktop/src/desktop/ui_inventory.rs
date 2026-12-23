@@ -2484,7 +2484,13 @@ pub(super) fn panel_surface_scope(state: &DesktopState, output: usize) -> Option
     let current = if count > 1 {
         None
     } else if let Some(settings) = g.settings.as_ref() {
-        settings_output(state).map(|(owner, _)| (owner, settings.identity, "Settings".to_owned()))
+        settings_output(state).map(|(owner, _)| {
+            (
+                owner,
+                settings.identity,
+                display_settings_title().to_owned(),
+            )
+        })
     } else if let Some(settings) = g.time_settings {
         time_settings_layout(state).map(|_| {
             (
@@ -2555,7 +2561,7 @@ pub(super) fn panel_surface_control_id(state: &DesktopState, node: &WidgetNode) 
         return None;
     }
     if *first == SETTINGS_DRAW.source() {
-        if node.role == "panel" && node.label == "Settings" {
+        if node.role == "panel" && node.label == display_settings_title() {
             if let Some((_, output)) = settings_output(state) {
                 if let Some(layout) = settings_layout(output) {
                     if node.region == WidgetRegion::logical(layout.panel) {

@@ -146,6 +146,10 @@ impl Page for MousePage {
         gave_back
     }
 
+    fn reveal(&mut self, setting: &str) -> bool {
+        self.app.reveal(setting)
+    }
+
     fn keyboard_focus(&mut self, _: &mut Input, focused: bool) -> bool {
         !focused && self.app.rail_split.give_keys_back()
     }

@@ -111,11 +111,14 @@ def listing_page(value, *, object_ref, cursor, seen):
     if not (value["cursor"] is not None and value["completeness"] == {"state": "partial", "failure": None}):
         complete(value["completeness"], subject="the native device listing")
     entries = value["entries"]
-    if type(entries) is not list or len(entries) > 128 or len(seen) + len(entries) > 4096:
+    # A page is bounded; a folder goes on through as many as it needs.
+    if type(entries) is not list or len(entries) > 128:
         raise RuntimeError("the native device listing exceeded its declared bound")
     names = set()
     for entry in entries:
-        if (type(entry) is not dict or set(entry) != {"name", "display_name", "kind", "size"}
+        # An entry whose source states no date has no "modified" at all.
+        if (type(entry) is not dict
+                or set(entry) - {"modified"} != {"name", "display_name", "kind", "size"}
                 or type(entry["name"]) is not str or not entry["name"]
                 or len(entry["name"].encode()) > 4096 or entry["name"] in {".", ".."}
                 or "/" in entry["name"] or "\0" in entry["name"]
@@ -123,6 +126,8 @@ def listing_page(value, *, object_ref, cursor, seen):
                 or entry["kind"] not in {"file", "directory", "other"}
                 or entry["size"] is not None and (type(entry["size"]) is not int
                                                  or not 0 <= entry["size"] < 2**64)
+                or "modified" in entry and (type(entry["modified"]) is not int
+                                            or not 0 < entry["modified"] < 2**63)
                 or entry["name"] in names or entry["name"] in seen):
             raise RuntimeError("the native listing contains ambiguous or incomplete entries")
         names.add(entry["name"])
@@ -131,7 +136,7 @@ def listing_page(value, *, object_ref, cursor, seen):
         if type(next_cursor) is not dict or set(next_cursor) != {"handle", "offset"}:
             raise RuntimeError("the native listing continuation is incomplete")
         identity = handle(next_cursor["handle"], service=object_ref["mount"]["service"])
-        if (type(next_cursor["offset"]) is not int or not 0 < next_cursor["offset"] <= 4096
+        if (type(next_cursor["offset"]) is not int or not 0 < next_cursor["offset"] < 2**32
                 or next_cursor["offset"] != len(seen) + len(entries)
                 or not entries):
             raise RuntimeError("the native listing continuation made no coherent progress")

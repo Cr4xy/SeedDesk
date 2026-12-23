@@ -1,0 +1,47 @@
+{
+  "footage.rs": {
+    "jobs": [
+      "fmt-seeddesk-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-renderer",
+      "tests-root-footage"
+    ]
+  },
+  "surface_effect_tests.rs": {
+    "flake": true,
+    "jobs": [
+      "fmt-seeddesk-renderer",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-renderer",
+      "tests-root-lib-seeddesk-renderer",
+      "tests-root-nd-lib-seeddesk-renderer"
+    ]
+  },
+  "window_chrome_tests.rs": {
+    "flake": true,
+    "jobs": [
+      "fmt-seeddesk-renderer",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-renderer",
+      "tests-root-lib-seeddesk-renderer",
+      "tests-root-nd-lib-seeddesk-renderer"
+    ]
+  },
+  "world_vm_tests.rs": {
+    "flake": true,
+    "jobs": [
+      "fmt-seeddesk-renderer",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-renderer",
+      "tests-root-lib-seeddesk-renderer",
+      "tests-root-nd-lib-seeddesk-renderer"
+    ]
+  }
+}

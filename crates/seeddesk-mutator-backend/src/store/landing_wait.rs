@@ -4,6 +4,12 @@ use anyhow::Result;
 
 const LANDING_WAIT_SUFFIX: &str = ".landing-wait-v1";
 
+/// Every child report one wake may hand over at its longest, with its chat and tag, beside the
+/// wait's other fields.
+const MAX_LANDING_WAIT_BYTES: u64 = (crate::children_wait::MAX_CHILD_CHANGES_PER_WAKE
+    * (crate::MAX_CHILD_REPORT_RECORD_BYTES + 128)) as u64
+    + MAX_CHAT_SIDECAR_BYTES;
+
 impl ChatStore {
     fn landed_submission_path(
         &self,
@@ -83,6 +89,7 @@ impl ChatStore {
 
 impl ValidatedSidecar for DurableLandingWait {
     const SUFFIX: &'static str = LANDING_WAIT_SUFFIX;
+    const MAX_BYTES: u64 = MAX_LANDING_WAIT_BYTES;
     const REMOVE_LABEL: &'static str = "wait for other chats to land";
 
     fn validate_sidecar(&self) -> Result<()> {

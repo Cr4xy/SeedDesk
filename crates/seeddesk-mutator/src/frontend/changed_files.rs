@@ -1,5 +1,8 @@
 use super::*;
 use crate::themed;
+use crate::ui::view::panels_localization::{
+    format as panel_format, plural as panel_plural, text as panel_text,
+};
 use seeddesk_core::application_performance_protocol::operations::Operations;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12,12 +15,12 @@ pub(crate) enum FileChange {
 
 impl FileChange {
     pub(crate) fn label(self) -> &'static str {
-        match self {
-            FileChange::Added => "Added",
-            FileChange::Modified => "Changed",
-            FileChange::Deleted => "Deleted",
-            FileChange::Untracked => "Untracked",
-        }
+        panel_text(match self {
+            FileChange::Added => "changes.status.added",
+            FileChange::Modified => "changes.status.changed",
+            FileChange::Deleted => "changes.status.deleted",
+            FileChange::Untracked => "changes.status.untracked",
+        })
     }
 
     pub(crate) fn color(self) -> Color {
@@ -1542,56 +1545,55 @@ fn commit_exists(repository: &Path, oid: &str) -> Result<bool> {
 }
 
 pub(crate) fn describe_chat_work(floor: &str, commits: usize, uncommitted: bool) -> String {
-    let since = format!("What this chat did since {}", short_oid(floor));
-    match (commits, uncommitted) {
-        (0, false) => format!("{since}: nothing yet"),
-        (0, true) => format!("{since}: uncommitted changes only"),
-        (1, false) => format!("{since}: 1 commit"),
-        (1, true) => format!("{since}: 1 commit and uncommitted changes"),
-        (commits, false) => format!("{since}: {commits} commits"),
-        (commits, true) => format!("{since}: {commits} commits and uncommitted changes"),
-    }
+    panel_format(
+        "changes.chat_work",
+        &[
+            ("commit", short_oid(floor)),
+            ("work", &describe_work(commits, uncommitted)),
+        ],
+    )
 }
 
 pub(crate) fn describe_app_work(repository: &str, commits: usize, uncommitted: bool) -> String {
-    let work = match (commits, uncommitted) {
-        (0, false) => "nothing yet".to_owned(),
-        (0, true) => "uncommitted changes only".to_owned(),
-        (1, false) => "1 commit".to_owned(),
-        (1, true) => "1 commit and uncommitted changes".to_owned(),
-        (commits, false) => format!("{commits} commits"),
-        (commits, true) => format!("{commits} commits and uncommitted changes"),
+    panel_format(
+        "changes.app_work",
+        &[
+            ("repository", repository),
+            ("work", &describe_work(commits, uncommitted)),
+        ],
+    )
+}
+
+fn describe_work(commits: usize, uncommitted: bool) -> String {
+    let key = match (commits, uncommitted) {
+        (0, false) => return panel_text("changes.nothing").to_owned(),
+        (0, true) => return panel_text("changes.uncommitted_only").to_owned(),
+        (_, false) => "changes.commits",
+        (_, true) => "changes.commits_and_uncommitted",
     };
-    format!("In {repository}: {work}")
+    panel_plural(
+        key,
+        u64::try_from(commits).unwrap_or(u64::MAX),
+        &[("count", &commits.to_string())],
+    )
 }
 
 pub(crate) fn describe_file_review(floor: &str, file: &ChangedFile) -> String {
     match (&file.status, &file.review) {
-        (FileChange::Untracked, _) => {
-            "A new file this chat has not committed yet, compared with nothing".to_owned()
+        (FileChange::Untracked, _) => panel_text("changes.review.new").to_owned(),
+        (_, ChangeReview::Net) => {
+            panel_format("changes.review.net", &[("commit", short_oid(floor))])
         }
-        (_, ChangeReview::Net) => format!(
-            "What this chat did to this file since {}, as one comparison",
-            short_oid(floor)
+        (_, ChangeReview::Incoming { target }) => panel_format(
+            "changes.review.incoming",
+            &[("target", short_oid(target)), ("commit", short_oid(floor))],
         ),
-        (_, ChangeReview::Incoming { target }) => format!(
-            "What the official update brings to this file: commit {} compared with {}, \
-             where the official history and this checkout meet",
-            short_oid(target),
-            short_oid(floor)
-        ),
-        (_, ChangeReview::Sequence { worktree, .. }) => {
-            let mut description =
-                "Each of this chat's own commits that touched this file, oldest first".to_owned();
-            match worktree {
-                WorktreeChange::None => {}
-                WorktreeChange::Tracked => description.push_str(", then its uncommitted change"),
-                WorktreeChange::Untracked => {
-                    description.push_str(", then the file as its worktree holds it")
-                }
-            }
-            description
-        }
+        (_, ChangeReview::Sequence { worktree, .. }) => panel_text(match worktree {
+            WorktreeChange::None => "changes.review.commits",
+            WorktreeChange::Tracked => "changes.review.commits_then_change",
+            WorktreeChange::Untracked => "changes.review.commits_then_file",
+        })
+        .to_owned(),
     }
 }
 

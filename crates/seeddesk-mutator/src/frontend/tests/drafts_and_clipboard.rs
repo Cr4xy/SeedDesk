@@ -871,11 +871,19 @@ fn clipboard_mimes_pipes_oversized_pictures_and_uri_lists() {
             b"# File Explorer selection\r\n\r\nfile://localhost/tmp/report%20final.%E2%82%AC\r\n"
         )
         .unwrap(),
-        PathBuf::from("/tmp/report final.€")
+        [PathBuf::from("/tmp/report final.€")]
     );
     assert_eq!(
-        read_dropped_file_uri(written_clipboard_pipe(b"file:///tmp/a%2Bb.bin\r\n")).unwrap(),
-        PathBuf::from("/tmp/a+b.bin")
+        parse_dropped_file_uri_list(
+            b"file:///tmp/one\r\n# a comment\r\nfile:///tmp/two\r\nfile:///tmp/a%20third\r\n"
+        )
+        .unwrap(),
+        ["/tmp/one", "/tmp/two", "/tmp/a third"].map(PathBuf::from),
+        "every file of the drop, in the order it names them"
+    );
+    assert_eq!(
+        read_dropped_file_uris(written_clipboard_pipe(b"file:///tmp/a%2Bb.bin\r\n")).unwrap(),
+        [PathBuf::from("/tmp/a+b.bin")]
     );
     for (offered, fragment) in [
         (&b""[..], "did not name a file"),
@@ -887,8 +895,8 @@ fn clipboard_mimes_pipes_oversized_pictures_and_uri_lists() {
         (&b"file:///tmp/a\0b"[..], "zero byte"),
         (&b"file:///tmp/a?revision=2"[..], "query or fragment"),
         (
-            &b"file:///tmp/one\nfile:///tmp/two\n"[..],
-            "one file at a time",
+            &b"file:///tmp/one\nhttps://example.test/two\n"[..],
+            "only a local file",
         ),
     ] {
         assert!(parse_dropped_file_uri_list(offered)

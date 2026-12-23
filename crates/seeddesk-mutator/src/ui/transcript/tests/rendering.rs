@@ -298,6 +298,8 @@ fn mermaid_fences_keep_exact_source_and_never_render_a_streamed_prefix() {
         advance: &|c, size| font.metrics(c, size).advance_width,
         code_advance: &|c, size| font.code().metrics(c, size).advance_width,
         line_box: &message_line_box,
+        fences: Default::default(),
+        captions: Default::default(),
     };
     for (chart, drawn) in [(FLOWCHART, (3, 2, 0)), (COMPARISON, (6, 4, 2))] {
         let source = format!("```mermaid\n{chart}\n```");
@@ -418,6 +420,8 @@ fn transcript_display_fixture_renders_at_available_widths_and_scales() {
         advance: &|c, size| font.metrics(c, size).advance_width,
         code_advance: &|c, size| font.code().metrics(c, size).advance_width,
         line_box: &message_line_box,
+        fences: Default::default(),
+        captions: Default::default(),
     };
     for width in [260, 600, 980] {
         let lines = markdown::layout(DISPLAY_FIXTURE, markdown::Room::of(width - 24), &metrics);
@@ -500,6 +504,8 @@ fn the_compositor_comparison_paints_titled_frames_at_available_widths_and_scales
         advance: &|c, size| font.metrics(c, size).advance_width,
         code_advance: &|c, size| font.code().metrics(c, size).advance_width,
         line_box: &message_line_box,
+        fences: Default::default(),
+        captions: Default::default(),
     };
     let source = format!("Two desktops, layer by layer:\n\n```mermaid\n{COMPARISON}\n```");
     let ink = rule_color(display_bubble());
@@ -615,6 +621,8 @@ fn clipping_matches_the_full_raster(chart: &str, room: i32) {
         advance: &|c, size| font.metrics(c, size).advance_width,
         code_advance: &|c, size| font.code().metrics(c, size).advance_width,
         line_box: &message_line_box,
+        fences: Default::default(),
+        captions: Default::default(),
     };
     let source = format!("```mermaid\n{chart}\n```");
     let line = markdown::layout(&source, markdown::Room::of(room), &metrics).remove(0);
@@ -672,4 +680,129 @@ fn clipping_matches_the_full_raster(chart: &str, room: i32) {
             }
         }
     }
+}
+
+#[test]
+fn a_diff_and_its_bar_read_on_every_bubble_of_every_shipped_theme() {
+    use markdown::DiffTone::{Added, Hunk, Removed};
+    use seeddesk_ui::appearance::{self, contrast_ratio, theme, Ink, Snapshot};
+    let _restore = crate::frontend::headless::RestoreAppearance::with_default();
+    for shipped in theme::SHIPPED {
+        for high_contrast in [false, true] {
+            let mut snapshot = Snapshot::default();
+            snapshot.preferences.theme = theme::ThemeName::new(shipped.name).unwrap();
+            snapshot.preferences.high_contrast = high_contrast;
+            appearance::adopt(snapshot);
+            let shown = |color: Color, ink: Ink| {
+                let color = color.presented(ink);
+                [color.0, color.1, color.2]
+            };
+            let bubbles = crate::themed(|palette| palette.transcript.answer_bubble);
+            for bubble in [
+                bubbles,
+                crate::themed(|palette| palette.transcript.user_bubble),
+                crate::themed(|palette| palette.transcript.system_bubble),
+                crate::themed(|palette| palette.transcript.instruction_bubble),
+                crate::failure_bubble_color(),
+                window_background_color(),
+            ] {
+                let ground = shown(code_fill(bubble), Ink::Fill);
+                let inks = [Added, Removed, Hunk].map(|tone| diff_text_color(tone, bubble));
+                for ink in inks {
+                    let ratio = contrast_ratio(shown(ink, Ink::Text), ground);
+                    assert!(
+                        ratio >= MINIMUM_TEXT_CONTRAST,
+                        "{} (high contrast {high_contrast}): {ink:?} on {bubble:?} is {ratio:.2}",
+                        shipped.name
+                    );
+                }
+                let ratio = contrast_ratio(shown(message_text_color(), Ink::Text), ground);
+                assert!(
+                    ratio >= MINIMUM_TEXT_CONTRAST,
+                    "{} (high contrast {high_contrast}): the language is {ratio:.2} on {bubble:?}",
+                    shipped.name
+                );
+                assert_ne!(inks[0], inks[1], "{}: added reads as removed", shipped.name);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_diff_is_drawn_in_the_colours_of_its_lines() {
+    let font = test_font();
+    let layout = transcript_of(
+        &answered("```diff\n+MMMM\n-MMMM\n@@ MMMM\n MMMM\n```"),
+        &font,
+    );
+    let lines = &layout.blocks[0].lines;
+    let bubble = display_bubble();
+    use markdown::DiffTone::{Added, Hunk, Plain, Removed};
+    let inks = [Added, Removed, Hunk, Plain].map(|tone| diff_text_color(tone, bubble));
+    for (line, own) in lines.iter().zip(inks) {
+        let pixels = painted_lines(&font, std::slice::from_ref(line), 980, 1);
+        let holds = |ink: Color| {
+            pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel[..3] == [ink.2, ink.1, ink.0])
+        };
+        for ink in inks {
+            assert_eq!(holds(ink), ink == own, "{:?} and {ink:?}", line.text);
+        }
+    }
+}
+
+#[test]
+fn the_transcript_speaks_german_where_the_window_does() {
+    use seeddesk_locale::{presentation::with_preferences, Language, Preferences};
+    let german = Preferences {
+        language: Language::German,
+        ..Preferences::default()
+    };
+    let font = test_font();
+    let source = "```mermaid\nflowchart TD\n  A --> B";
+    let chat = answered(source);
+    let caption = |layout: &TranscriptLayout| layout.blocks[0].lines[0].text.clone();
+    assert!(caption(&transcript_of(&chat, &font)).starts_with("Mermaid source"));
+    with_preferences(&german, || {
+        chat.invalidate_layout();
+        assert!(
+            caption(&transcript_of(&chat, &font)).starts_with("Mermaid-Quelltext"),
+            "a message laid out in English is laid out again in German"
+        );
+        let style = code_bar_style(&font);
+        for held in [false, true] {
+            let room = style.control - CODE_COPY_TEXT_INSET * 2;
+            assert_eq!(
+                fit_text_prefix(&font, code_copy_label(held), room, style.label_size),
+                code_copy_label(held),
+                "the control has room for its whole label"
+            );
+        }
+        assert_eq!(code_copy_label(false), "Kopieren");
+        assert_eq!(
+            FindControl::ALL.map(FindControl::label),
+            ["Zurück", "Weiter", "Fertig"]
+        );
+        let mut find = TranscriptFind::new();
+        find.query.insert_str("menu");
+        assert_eq!(find_counter_label(&find), "Keine Treffer");
+        crate::localization::prepare_controls(&font);
+        let size = crate::themed_text(|typography| typography.transcript.message_button);
+        for (width, label) in [
+            (open_message_button_width(), open_message_button_label()),
+            (
+                save_template_button_width(),
+                crate::ui::view::panels_localization::text("p0663"),
+            ),
+        ] {
+            assert!(
+                text_width(&font, label, size) <= (width - 14) as f32,
+                "{label:?} is cut short in {width}"
+            );
+        }
+    });
+    crate::localization::prepare_controls(&font);
 }

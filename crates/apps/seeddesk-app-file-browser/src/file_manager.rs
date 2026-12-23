@@ -257,7 +257,10 @@ impl Listener {
                         }
                         _ => {
                             send(unavailable(
-                                "The desktop returned an invalid file-manager claim.".into(),
+                                crate::explorer_locale::text(
+                                    "The desktop returned an invalid file-manager claim.",
+                                )
+                                .into(),
                             ));
                             return;
                         }
@@ -330,7 +333,10 @@ pub fn acknowledge(correlation: u64) -> Result<(), String> {
     })? {
         Reply::Finished { version } if version == VERSION => Ok(()),
         Reply::Unavailable { reason, .. } => Err(reason),
-        _ => Err("The desktop returned an invalid file-manager acknowledgment.".into()),
+        _ => Err(crate::explorer_locale::text(
+            "The desktop returned an invalid file-manager acknowledgment.",
+        )
+        .into()),
     }
 }
 

@@ -45,7 +45,14 @@ fn fresh_gate_is_an_authenticated_acceptance_option_and_never_a_diagnostic_optio
 #[test]
 fn build_broker_request_authenticates_one_fixed_operation() {
     assert_eq!(
-        broker_make_arguments(BuildRequestKind::Acceptance, None, None, false, false),
+        broker_make_arguments(
+            BuildRequestKind::Acceptance,
+            None,
+            None,
+            false,
+            false,
+            false
+        ),
         ("check", vec!["check".to_owned()])
     );
     let credential = TEST_CREDENTIAL;
@@ -67,7 +74,7 @@ fn build_broker_request_authenticates_one_fixed_operation() {
             "a VM lab build with and without fault twins is one exact operation each"
         );
         assert_eq!(
-            broker_make_arguments(kind, None, None, false, false),
+            broker_make_arguments(kind, None, None, false, false, false),
             ("vm-build", vec!["vm-build".to_owned()]),
             "the route is the broker's declaration, never a make variable"
         );
@@ -108,6 +115,7 @@ fn build_broker_request_authenticates_one_fixed_operation() {
             None,
             false,
             false,
+            false,
         ),
         ("test-all-profile", vec!["test-all-profile".to_owned()])
     );
@@ -116,6 +124,7 @@ fn build_broker_request_authenticates_one_fixed_operation() {
             BuildRequestKind::TestAllProfile(TestAllProfileMode::Heavy),
             None,
             None,
+            false,
             false,
             false,
         ),
@@ -157,6 +166,7 @@ fn focused_vm_case_round_trips_without_a_second_case_registry() {
             BuildRequestKind::FocusedVm(VmTestMode::Full),
             Some(&vm_case),
             None,
+            false,
             false,
             false,
         ),
@@ -237,6 +247,7 @@ fn a_focused_vm_selection_round_trips_and_becomes_the_variables_a_person_types()
             BuildRequestKind::FocusedVm(VmTestMode::Desktop),
             vm_case.as_ref(),
             Some(&resolved),
+            false,
             false,
             false,
         );
@@ -457,7 +468,7 @@ fn flake_gate_is_its_own_authenticated_operation_without_fresh_acceptance() {
         kind
     );
     assert_eq!(
-        broker_make_arguments(kind, None, None, false, false),
+        broker_make_arguments(kind, None, None, false, false, false),
         ("flake-gate", vec!["flake-gate".to_owned()])
     );
     let fresh = AuthenticatedBuildRequest {
@@ -499,14 +510,14 @@ fn acceptance_options_ride_on_the_same_operation() {
     }
     // The observed acceptance is still `make check`, told which observer to keep.
     assert_eq!(
-        broker_make_arguments(BuildRequestKind::Acceptance, None, None, true, false),
+        broker_make_arguments(BuildRequestKind::Acceptance, None, None, true, false, false),
         (
             "check",
             vec!["check".to_owned(), "GATE_PROFILE=1".to_owned()]
         )
     );
     assert_eq!(
-        broker_make_arguments(BuildRequestKind::Acceptance, None, None, true, true),
+        broker_make_arguments(BuildRequestKind::Acceptance, None, None, true, true, false),
         (
             "check",
             vec![
@@ -617,6 +628,38 @@ fn a_focused_command_line_round_trips_exactly_and_nothing_else_authenticates_as_
     let mut vm = build_broker_request(credential, BuildRequestKind::FocusedVm(VmTestMode::Full));
     vm.extend_from_slice(b"\"make check\"\n");
     assert_eq!(authenticate_build_broker_request(&vm, credential), None);
+}
+
+/// The commands the sandbox's router runs in the checkout at once are exactly those that get no
+/// source receipt: they reach no Cargo phase one could attribute.
+#[test]
+fn only_commands_that_may_compile_take_source_receipts() {
+    use super::super::broker::operation::{
+        takes_source_receipts, FOCUSED_COMMAND_ROUTER, LOCAL_MAINTENANCE_COMMANDS,
+    };
+    let arm = FOCUSED_COMMAND_ROUTER
+        .strip_prefix("case \"$1\" in ")
+        .and_then(|rest| rest.split_once(") "))
+        .unwrap()
+        .0;
+    let routed = arm
+        .split('|')
+        .map(|command| command.trim_matches('\''))
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(routed, LOCAL_MAINTENANCE_COMMANDS.into_iter().collect());
+    for command in LOCAL_MAINTENANCE_COMMANDS
+        .into_iter()
+        .chain(["make footage-base", "make footage-base COMMIT=0123456"])
+    {
+        assert!(!takes_source_receipts(command), "{command}");
+    }
+    for command in [
+        "./scripts/cargo.sh check -p seeddesk",
+        "make job ID=tests-core",
+        "make fmt && ./scripts/cargo.sh check",
+    ] {
+        assert!(takes_source_receipts(command), "{command}");
+    }
 }
 
 /// What a parked wait keeps of a diagnostic is judged as a client's request
@@ -737,28 +780,119 @@ fn a_flake_gate_keeps_going_as_its_own_option() {
         );
     }
     assert_eq!(
-        broker_make_arguments(BuildRequestKind::FlakeGate, None, None, false, true),
+        broker_make_arguments(BuildRequestKind::FlakeGate, None, None, false, true, false),
         (
             "flake-gate",
             vec!["flake-gate".to_owned(), "KEEP_GOING=1".to_owned()]
         )
     );
     assert_eq!(
-        broker_make_arguments(BuildRequestKind::FlakeGate, None, None, false, false),
+        broker_make_arguments(BuildRequestKind::FlakeGate, None, None, false, false, false),
         ("flake-gate", vec!["flake-gate".to_owned()])
     );
 }
 
 #[test]
-fn keep_going_is_never_a_diagnostic_option() {
+fn a_full_repository_diagnostic_keeps_going_by_its_own_two_options() {
+    let credential = TEST_CREDENTIAL;
+    for mode in TestAllProfileMode::ALL {
+        let kind = BuildRequestKind::TestAllProfile(mode);
+        for vm_keep_going in [false, true] {
+            let requested = AuthenticatedBuildRequest {
+                keep_going: true,
+                vm_keep_going,
+                ..AuthenticatedBuildRequest::plain(kind)
+            };
+            assert!(requested.options_fit());
+            assert_broker_request_round_trips(&requested);
+            let (target, arguments) =
+                broker_make_arguments(kind, None, None, false, true, vm_keep_going);
+            assert_eq!(target, "test-all-profile");
+            assert_eq!(
+                arguments.contains(&"KEEP_GOING=1".to_owned()),
+                requested.keep_going
+            );
+            assert_eq!(
+                arguments.contains(&"VM_KEEP_GOING=1".to_owned()),
+                vm_keep_going
+            );
+        }
+        for malformed in [
+            "vm-keep-going\n",
+            "vm-keep-going\nkeep-going\n",
+            "keep-going\nkeep-going\n",
+            "keep-going\nvm-keep-going\nvm-keep-going\n",
+            "profile\nkeep-going\n",
+            "fresh\n",
+        ] {
+            let mut request = build_broker_request(credential, kind);
+            request.extend_from_slice(malformed.as_bytes());
+            assert_eq!(
+                authenticate_build_broker_request(&request, credential),
+                None,
+                "{malformed:?}"
+            );
+        }
+    }
+    // The VM option belongs to this one operation, and only beside the other.
+    for kind in [
+        BuildRequestKind::Acceptance,
+        BuildRequestKind::FlakeGate,
+        BuildRequestKind::FocusedCommand,
+    ] {
+        let requested = AuthenticatedBuildRequest {
+            keep_going: true,
+            vm_keep_going: true,
+            ..AuthenticatedBuildRequest::plain(kind)
+        };
+        assert!(!requested.options_fit(), "{kind:?}");
+        assert_eq!(
+            authenticate_build_broker_request(
+                &build_broker_request_for(credential, &requested),
+                credential
+            ),
+            None,
+            "{kind:?}"
+        );
+    }
+
+    let parse = |words: &[&str]| {
+        AuthenticatedBuildRequest::test_all_profile(
+            &words
+                .iter()
+                .map(|word| (*word).to_owned())
+                .collect::<Vec<_>>(),
+        )
+        .map(|request| (request.kind, request.keep_going, request.vm_keep_going))
+    };
+    let light = BuildRequestKind::TestAllProfile(TestAllProfileMode::Light);
+    let heavy = BuildRequestKind::TestAllProfile(TestAllProfileMode::Heavy);
+    assert_eq!(parse(&[]), Some((light, false, false)));
+    assert_eq!(parse(&["light"]), Some((light, false, false)));
+    assert_eq!(parse(&["heavy"]), Some((heavy, false, false)));
+    assert_eq!(parse(&["--keep-going"]), Some((light, true, false)));
+    assert_eq!(
+        parse(&["heavy", "--keep-going", "--vm-keep-going"]),
+        Some((heavy, true, true))
+    );
+    for refused in [
+        &["--vm-keep-going"][..],
+        &["--keep-going", "heavy"],
+        &["--keep-going", "--keep-going"],
+        &["everything"],
+    ] {
+        assert_eq!(parse(refused), None, "{refused:?}");
+    }
+}
+
+#[test]
+fn keep_going_is_no_other_diagnostics_option() {
     let credential = TEST_CREDENTIAL;
     for kind in [
         BuildRequestKind::VmLab { fault_twins: false },
         BuildRequestKind::VmLab { fault_twins: true },
         BuildRequestKind::FocusedCommand,
         BuildRequestKind::FreshInstall,
-        BuildRequestKind::TestAllProfile(TestAllProfileMode::Light),
-        BuildRequestKind::TestAllProfile(TestAllProfileMode::Heavy),
     ]
     .into_iter()
     .chain(VmTestMode::ALL.map(BuildRequestKind::FocusedVm))

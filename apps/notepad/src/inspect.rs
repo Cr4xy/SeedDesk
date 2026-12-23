@@ -6,6 +6,7 @@ use seeddesk_app_drawing::widget::Hierarchy;
 pub use seeddesk_app_drawing::widget::{WidgetInspectionPayload, WidgetRegion, WidgetSource};
 use seeddesk_app_services::regional;
 use seeddesk_app_widgets::find_bar;
+use seeddesk_app_widgets::menu;
 use seeddesk_app_widgets::split_pane;
 use seeddesk_app_widgets::tabs::Described;
 
@@ -124,7 +125,29 @@ pub fn payload(app: &App, layout: &Layout, x: f64, y: f64) -> Option<WidgetInspe
     // The tooltip naming a tab's file stands in front of what it covers, and
     // like every shared tooltip it is measured in logical pixels.
     let (logical_x, logical_y) = app.logical_point(x, y);
-    if layout.tab_tip.as_ref().is_some_and(|tip| {
+    if let Some((menu, placed)) = app
+        .context_menu
+        .as_ref()
+        .zip(layout.menu.as_ref())
+        .filter(|(_, placed)| placed.holds(logical_x, logical_y))
+    {
+        menu::inspect(
+            &mut answer.hierarchy,
+            placed,
+            &menu.rows,
+            menu.name.clone(),
+            logical_x,
+            logical_y,
+            &[menu::MENU_DEFINITION, menu::MENU_DRAW],
+            |_| {
+                vec![
+                    menu::MENU_DRAW,
+                    view::HIT_TEST,
+                    crate::app::context_menu::MENU_ACTION,
+                ]
+            },
+        );
+    } else if layout.tab_tip.as_ref().is_some_and(|tip| {
         tip.inspect(
             &mut answer.hierarchy,
             logical_x,
@@ -157,6 +180,20 @@ pub fn payload(app: &App, layout: &Layout, x: f64, y: f64) -> Option<WidgetInspe
                 true,
                 field,
                 &[view::MODAL_DRAW, view::HIT_TEST, crate::app::FIELD_ACTION],
+            );
+        }
+        if let Some((label, area, pressable)) = app.spelling_panel.described(placed, x, y) {
+            let sources = [
+                crate::spelling_panel::FORM_DRAW,
+                view::HIT_TEST,
+                crate::app::PANEL_ACTION,
+            ];
+            answer.push(
+                &label,
+                if pressable { "button" } else { "text" },
+                pressable,
+                area,
+                if pressable { &sources } else { &sources[..1] },
             );
         }
     } else if let Some(modal) = &layout.modal {
@@ -193,6 +230,20 @@ pub fn payload(app: &App, layout: &Layout, x: f64, y: f64) -> Option<WidgetInspe
             cancel,
             &[
                 view::CANCEL_TOOL_DRAW,
+                view::HIT_TEST,
+                crate::app::COMMAND_ACTION,
+            ],
+        );
+    } else if let Some(syntax) = layout.syntax.filter(|syntax| syntax.rect.holds(x, y)) {
+        answer.status(layout, x, y);
+        let command = crate::app::Command::ChooseSyntax;
+        answer.push(
+            &format!("{} — {}", syntax.name, command.label()),
+            "button",
+            app.command_available(command),
+            syntax.rect,
+            &[
+                view::SYNTAX_DRAW,
                 view::HIT_TEST,
                 crate::app::COMMAND_ACTION,
             ],
@@ -262,13 +313,35 @@ fn describe_toolbar(app: &App, layout: &Layout, answer: &mut Answer, x: f64, y: 
             ],
         );
     } else if layout.caret_readout.holds(x, y) {
-        answer.push(
-            &app.caret_readout(),
-            "text",
-            false,
-            layout.caret_readout,
-            &[view::TOOLBAR_DRAW],
-        );
+        if layout.readout_goes {
+            let goes = crate::app::Command::GoToLine.label();
+            // A screen reader follows the caret through the text itself, so the button is named
+            // for what it does rather than renamed by every key.
+            let name = if seeddesk_app_ui::inventory::is_semantic() {
+                goes.to_owned()
+            } else {
+                format!("{} — {goes}", app.caret_readout())
+            };
+            answer.push(
+                &name,
+                "button",
+                true,
+                layout.caret_readout,
+                &[
+                    view::TOOLBAR_DRAW,
+                    view::HIT_TEST,
+                    crate::app::COMMAND_ACTION,
+                ],
+            );
+        } else {
+            answer.push(
+                &app.caret_readout(),
+                "text",
+                false,
+                layout.caret_readout,
+                &[view::TOOLBAR_DRAW],
+            );
+        }
     }
 }
 
@@ -283,10 +356,23 @@ fn describe_notice(layout: &Layout, answer: &mut Answer, x: f64, y: f64) {
         band.rect,
         &[view::NOTICE_DRAW],
     );
+    if let Some(bar) = band.scrollbar.filter(|bar| bar.track.holds(x, y)) {
+        answer.push(
+            crate::messages::text("Scroll the notice"),
+            "scrollbar",
+            !layout
+                .inactive
+                .iter()
+                .any(|rect| rect.overlap(bar.track).is_some()),
+            bar.track,
+            &[view::NOTICE_DRAW, view::HIT_TEST, crate::app::SCROLL_ACTION],
+        );
+        return;
+    }
     let Some(button) = band
         .buttons
         .iter()
-        .find(|button| button.rect.intersect(band.viewport).holds(x, y))
+        .find(|button| button.rect.intersect(band.answers).holds(x, y))
     else {
         return;
     };
@@ -307,7 +393,7 @@ fn describe_notice(layout: &Layout, answer: &mut Answer, x: f64, y: f64) {
             .inactive
             .iter()
             .any(|rect| rect.overlap(button.rect).is_some()),
-        button.rect.intersect(band.viewport),
+        button.rect.intersect(band.answers),
         &[view::NOTICE_DRAW, view::HIT_TEST, action],
     );
 }
@@ -361,10 +447,13 @@ fn describe_editor(app: &App, layout: &Layout, answer: &mut Answer, x: f64, y: f
     );
     // The divider between the two sides of a comparison answers for its
     // whole grip, over the edges of both sides.
-    if let Some(panes) = layout.comparison {
+    let comparison = layout
+        .comparison
+        .zip(app.active_tab().map(view::comparison_names));
+    if let Some((panes, names)) = &comparison {
         let words = split_pane::Described {
-            first: crate::messages::text("your version"),
-            second: crate::messages::text("the file on disk"),
+            first: names.divides.0,
+            second: names.divides.1,
             placed: view::COMPARISON_SPLIT,
         };
         if panes.split.inspect(&mut answer.hierarchy, words, x, y) {
@@ -400,30 +489,21 @@ fn describe_editor(app: &App, layout: &Layout, answer: &mut Answer, x: f64, y: f
         );
         return;
     }
-    if let Some(panes) = layout.comparison {
+    if let Some((panes, names)) = &comparison {
         if panes.header.holds(x, y) {
             let (label, rect) = if panes.left_label.holds(x, y) {
-                (
-                    crate::messages::text("Your version — read only"),
-                    panes.left_label,
-                )
+                (names.left, panes.left_label)
             } else if panes.right_label.holds(x, y) {
-                (
-                    crate::messages::text("On disk now — edit and save it here"),
-                    panes.right_label,
-                )
+                (names.right, panes.right_label)
             } else {
-                (
-                    crate::messages::text("Comparing your version with the file on disk"),
-                    panes.header,
-                )
+                (names.header, panes.header)
             };
             answer.push(label, "text", false, rect, &[view::EDITOR_DRAW]);
             return;
         }
         if panes.left_gutter.holds(x, y) {
             answer.push(
-                crate::messages::text("Line numbers of your version"),
+                names.left_gutter,
                 "text",
                 false,
                 panes.left_gutter,
@@ -433,7 +513,7 @@ fn describe_editor(app: &App, layout: &Layout, answer: &mut Answer, x: f64, y: f
         }
         if panes.left_text.holds(x, y) {
             answer.push(
-                crate::messages::text("Your version — read only"),
+                names.left,
                 "text-area",
                 true,
                 panes.left_text,
@@ -477,7 +557,10 @@ fn describe_editor(app: &App, layout: &Layout, answer: &mut Answer, x: f64, y: f
         return;
     }
     answer.push(
-        crate::messages::text("Text editing area"),
+        comparison.as_ref().map_or_else(
+            || crate::messages::text("Text editing area"),
+            |(_, names)| names.right_text,
+        ),
         "text-area",
         true,
         layout.text,
@@ -557,15 +640,7 @@ fn describe_panel(app: &App, layout: &Layout, answer: &mut Answer, x: f64, y: f6
     if let (PanelLayout::Name(name), Modal::Name(prompt)) = (&modal.inner, asked) {
         if name.field.holds(x, y) {
             answer.push(
-                &format!(
-                    "{} {}",
-                    if prompt.replace.is_some() {
-                        crate::messages::text("Replace with:")
-                    } else {
-                        crate::messages::text("Name:")
-                    },
-                    prompt.field.text()
-                ),
+                &format!("{} {}", prompt.field_label(), prompt.field.text()),
                 "textbox",
                 true,
                 name.field,
@@ -573,6 +648,97 @@ fn describe_panel(app: &App, layout: &Layout, answer: &mut Answer, x: f64, y: f6
             );
         }
     }
+}
+
+/// A revision of everything [`inventory`] describes to a screen reader, cheap enough to take on
+/// every key: equal revisions mean equal controls. The whole layout goes in as it is, so a part
+/// added to it is never forgotten here, and beside it what the inventory asks the app itself.
+/// Where a scrollbar's thumb stands and how long it is are left out, as the text is: neither is a control.
+///
+/// Nothing while a panel or a menu stands over the window, whose few controls are then simply
+/// described again.
+pub fn revision(app: &App, layout: &Layout) -> Option<u64> {
+    use std::fmt::Write;
+    use std::hash::Hasher;
+
+    struct Digest(std::collections::hash_map::DefaultHasher);
+    impl Write for Digest {
+        fn write_str(&mut self, text: &str) -> std::fmt::Result {
+            self.0.write(text.as_bytes());
+            Ok(())
+        }
+    }
+
+    if layout.modal.is_some() || layout.spelling.is_some() || layout.menu.is_some() {
+        return None;
+    }
+    let tracks = [layout.vertical, layout.horizontal].map(|bar| bar.map(|bar| bar.track));
+    let layout = Layout {
+        vertical: None,
+        horizontal: None,
+        ..layout.clone()
+    };
+    let mut digest = Digest(Default::default());
+    write!(
+        digest,
+        "{layout:?}{tracks:?}{:?}{:?}",
+        app.shown_tabs,
+        (
+            app.scale,
+            app.tabs.len(),
+            app.focused,
+            app.wrap,
+            app.find.typing(),
+            app.compare_split.has_keys(),
+            app.reference_has_focus(),
+            app.choosing(),
+            (!layout.readout_goes).then(|| app.caret_readout()),
+        )
+    )
+    .ok()?;
+    if let Some(tab) = app.active_tab() {
+        let comparison = tab.comparison.as_ref();
+        write!(
+            digest,
+            "{:?}",
+            (
+                tab.record.title(),
+                tab.document.text_control_id(),
+                tab.content_state == crate::app::ContentState::Ready,
+                tab.rendering(),
+                comparison.map(|view| view.left.text_control_id()),
+                comparison.map(|_| view::comparison_names(tab).divides),
+            )
+        )
+        .ok()?;
+    }
+    if let Some(picture) = app.picture() {
+        write!(
+            digest,
+            "{:?}",
+            (picture.slider_area(), picture.slider_label())
+        )
+        .ok()?;
+    }
+    if let Some(band) = &layout.find {
+        for (part, area) in band.bar.parts() {
+            let mut answer = Answer {
+                hierarchy: Hierarchy::new(),
+                scale: app.scale.max(1),
+            };
+            let (x, y) = area.middle();
+            describe_find(app, &layout, &mut answer, x, y);
+            let described = answer.hierarchy.finish(x, y);
+            write!(
+                digest,
+                "{:?}{}",
+                app.find.checked(part),
+                serde_json::to_string(&described).ok()?
+            )
+            .ok()?;
+        }
+    }
+    Some(digest.0.finish())
 }
 
 /// Enumerate the visible semantic controls from the layout used by painting and input.
@@ -594,12 +760,34 @@ pub fn inventory(
         if let Some(field) = placed.field {
             probe!(&mut points, window, field);
         }
+        if let Some(form) = &placed.form {
+            probe!(&mut points, window, form.context, form.suggestions);
+        }
+        for area in &placed.suggestions {
+            probe!(&mut points, window, *area);
+        }
     } else if let Some(modal) = &layout.modal {
         for area in modal.frame.scaled(scale).areas() {
             probe!(&mut points, window, area);
         }
         if let PanelLayout::Name(panel) = &modal.inner {
             probe!(&mut points, window, panel.field);
+        }
+    } else if let Some(placed) = &layout.menu {
+        // While a menu stands, a press anywhere else only puts it away, so its choices are the
+        // window's only controls.
+        probe!(&mut points, window, window);
+        for area in placed.areas() {
+            probe!(
+                &mut points,
+                window,
+                Rect::new(
+                    area.x * scale,
+                    area.y * scale,
+                    area.width * scale,
+                    area.height * scale,
+                )
+            );
         }
     } else {
         probe!(
@@ -620,6 +808,9 @@ pub fn inventory(
         }
         if let Some(cancel) = layout.cancel_tool {
             probe!(&mut points, window, cancel);
+        }
+        if let Some(syntax) = layout.syntax {
+            probe!(&mut points, window, syntax.rect);
         }
         if let Some(tip) = &layout.tab_tip {
             let area = tip.area;
@@ -646,7 +837,10 @@ pub fn inventory(
         if let Some(notice) = &layout.notice {
             probe!(&mut points, window, notice.rect);
             for button in &notice.buttons {
-                probe!(&mut points, window, button.rect.intersect(notice.viewport));
+                probe!(&mut points, window, button.rect.intersect(notice.answers));
+            }
+            if let Some(bar) = notice.scrollbar {
+                probe!(&mut points, window, bar.track, bar.thumb);
             }
         }
         if let Some(panes) = &layout.comparison {
@@ -684,6 +878,19 @@ pub fn inventory(
             let mut state = node.interaction();
             let same =
                 |area: Rect| node.is_device_rect(area.x, area.y, area.width, area.height, scale);
+            if let Some((menu, placed)) = app.context_menu.as_ref().zip(layout.menu.as_ref()) {
+                for (index, (row, area)) in menu.rows.iter().zip(&placed.rows).enumerate() {
+                    if node.role == "menu-item"
+                        && node.is_device_rect(area.x, area.y, area.width, area.height, 1)
+                    {
+                        state.enabled(row.choosable());
+                        state.focused = Some(app.focused && menu.lit == Some(index));
+                        if row.item().is_some_and(|item| item.current) {
+                            state.selected = Some(true);
+                        }
+                    }
+                }
+            }
             if let Some(placed) = &layout.spelling {
                 for (answer, rect) in placed.answers.iter().zip(&placed.device.buttons) {
                     if same(*rect) {
@@ -717,8 +924,9 @@ pub fn inventory(
                         if let Some(checked) = app.find.checked(part) {
                             state.checked = Some(checked);
                         }
-                        if part == find_bar::Part::Query {
-                            state.focused = Some(app.focused && app.find.has_keys());
+                        if matches!(part, find_bar::Part::Query | find_bar::Part::Replacement) {
+                            let typed = app.find.typing().map(find_bar::Entry::part);
+                            state.focused = Some(app.focused && typed == Some(part));
                         }
                     }
                 }
@@ -935,7 +1143,7 @@ mod tests {
         let m = layout(&mut app, &mut fonts);
         let table = cmd::divider(cmd::printing(app.window_commands(), &app.print), false);
         let area = cmd::ToolbarArea {
-            area: crate::view::command_toolbar_area(m.toolbar, 1),
+            area: crate::view::command_toolbar_area(m.toolbar, m.caret_readout, 1),
             icons_only: false,
         };
         let overlay = cmd::Overlay::new().expect("shared toolbar");

@@ -49,6 +49,10 @@ pub struct NetworkPage {
     paste_wanted: bool,
     /// The shared clipboard is reading a paste for the page itself.
     paste_reading: bool,
+    shown: bool,
+    /// Whether the host was last told to follow the machine, which is how it
+    /// starts.
+    following: bool,
 }
 
 impl NetworkPage {
@@ -78,6 +82,21 @@ impl NetworkPage {
             custody,
             paste_wanted: false,
             paste_reading: false,
+            shown: true,
+            following: true,
+        }
+    }
+
+    /// Follow the machine while the page is shown. A hidden page goes on
+    /// following it only until an admitted save or join has ended, which a
+    /// description is what tells.
+    fn follow(&mut self) {
+        let follow = self.shown || self.close_state() == CloseState::Pending;
+        if follow != self.following {
+            self.following = follow;
+            if let Some(host) = &self.host {
+                host.watch(follow);
+            }
         }
     }
 
@@ -315,6 +334,7 @@ impl Page for NetworkPage {
         self.app.configuration_tick();
         self.app.flush_configuration();
         self.settle();
+        self.follow();
         if let Some(input) = input {
             self.app.dirty |= input.poll(&mut self.app, now);
             self.paste(input);
@@ -465,6 +485,13 @@ impl Page for NetworkPage {
         if !shown {
             self.app.page_hidden();
         }
+        self.shown = shown;
+        self.follow();
+    }
+    fn reveal(&mut self, setting: &str) -> bool {
+        let shown = self.app.reveal_setting(setting);
+        self.settle();
+        shown
     }
     fn inspect(&mut self, x: f64, y: f64) -> Option<serde_json::Value> {
         serde_json::to_value(super::inspect::payload(&self.app, x, y)?).ok()
@@ -492,6 +519,8 @@ impl NetworkPage {
             custody: Default::default(),
             paste_wanted: false,
             paste_reading: false,
+            shown: true,
+            following: true,
         }
     }
 }
@@ -557,11 +586,13 @@ mod tests {
                     title: "Connections",
                     section: "network",
                     settings: &[],
+                    synonyms: &[],
                 },
                 Tab {
                     title: "Network activity",
                     section: "network-activity",
                     settings: &[],
+                    synonyms: &[],
                 },
             ],
         };
@@ -703,6 +734,38 @@ mod tests {
         page.shown(false);
         assert!(page.app.sheets.open.is_none());
         assert!(page.app.sheets.sim.fields.iter().all(|f| f.is_empty()));
+    }
+
+    #[test]
+    fn a_hidden_page_stops_asking_about_the_machine_until_it_is_shown_again() {
+        let (orders, asked) = mpsc::channel();
+        let mut page = NetworkPage::for_test(described_app());
+        page.host = Some(host::Host::controlled(orders));
+        let told = || -> Vec<Command> { asked.try_iter().map(|order| order.command).collect() };
+        page.shown(true);
+        assert!(told().is_empty(), "it was following already");
+        page.shown(false);
+        assert_eq!(told(), [Command::Watch(false)]);
+        page.shown(false);
+        page.poll(None, Instant::now());
+        assert!(told().is_empty());
+        page.shown(true);
+        assert_eq!(told(), [Command::Watch(true)]);
+    }
+
+    #[test]
+    fn a_hidden_page_follows_an_admitted_save_to_its_end() {
+        let (orders, asked) = mpsc::channel();
+        let mut page = NetworkPage::for_test(described_app());
+        page.host = Some(host::Host::controlled(orders));
+        let told = || -> Vec<Command> { asked.try_iter().map(|order| order.command).collect() };
+        let operation = Operation::new(5, String::new(), b"Neighbour".to_vec());
+        page.app.enterprise_operation = Some(operation.clone());
+        page.shown(false);
+        assert!(told().is_empty(), "only a description tells how it ended");
+        operation.settle(CustodyOutcome::Connected);
+        page.poll(None, Instant::now());
+        assert_eq!(told(), [Command::Watch(false)]);
     }
 
     #[test]

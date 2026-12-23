@@ -674,3 +674,15 @@ fn an_installed_file_is_read_by_its_index_and_an_unindexed_one_whole() {
     );
     std::fs::remove_dir_all(&directory).unwrap();
 }
+
+#[test]
+fn what_a_translation_leaves_out_is_named() {
+    let english =
+        r#"{"Open": "Open", "Save": "Save", "items": {"one": "{count}", "other": "{count}"}}"#;
+    assert_eq!(
+        untranslated(english, r#"{"Save": "Enregistrer"}"#).unwrap(),
+        ["Open", "items"]
+    );
+    assert!(untranslated(english, english).unwrap().is_empty());
+    assert!(untranslated(english, "{").is_err());
+}

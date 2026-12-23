@@ -1,0 +1,252 @@
+{
+  "accordion.rs": {
+    "jobs": [
+      "fmt-seeddesk-theme-kit",
+      "build-rust-theme-authoring",
+      "clippy-seeddesk-theme-kit",
+      "tests-theme-kit",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render",
+      "clippy-seeddesk-theme-wasm",
+      "tests-theme-wasm"
+    ]
+  },
+  "cloth.rs": {
+    "jobs": [
+      "fmt-seeddesk-theme-kit",
+      "build-rust-theme-authoring",
+      "clippy-seeddesk-theme-kit",
+      "tests-theme-kit",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render",
+      "clippy-seeddesk-theme-wasm",
+      "tests-theme-wasm"
+    ]
+  },
+  "color.rs": {
+    "jobs": [
+      "fmt-seeddesk-theme-kit",
+      "build-rust-theme-authoring",
+      "clippy-seeddesk-theme-kit",
+      "tests-theme-kit",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render",
+      "clippy-seeddesk-theme-wasm",
+      "tests-theme-wasm"
+    ]
+  },
+  "deform_curves.rs": {
+    "jobs": [
+      "fmt-seeddesk-theme-kit",
+      "build-rust-theme-authoring",
+      "clippy-seeddesk-theme-kit",
+      "tests-theme-kit",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render",
+      "clippy-seeddesk-theme-wasm",
+      "tests-theme-wasm"
+    ]
+  },
+  "deform_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-theme-kit",
+      "build-rust-theme-authoring",
+      "clippy-seeddesk-theme-kit",
+      "tests-theme-kit"
+    ],
+    "flake": true
+  },
+  "geom2d.rs": {
+    "jobs": [
+      "fmt-seeddesk-theme-kit",
+      "build-rust-theme-authoring",
+      "clippy-seeddesk-theme-kit",
+      "tests-theme-kit",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render",
+      "clippy-seeddesk-theme-wasm",
+      "tests-theme-wasm"
+    ]
+  },
+  "hand.rs": {
+    "jobs": [
+      "fmt-seeddesk-theme-kit",
+      "build-rust-theme-authoring",
+      "clippy-seeddesk-theme-kit",
+      "tests-theme-kit",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render",
+      "clippy-seeddesk-theme-wasm",
+      "tests-theme-wasm",
+      "clippy-seeddesk-render",
+      "tests-root-lib-seeddesk-renderer",
+      "tests-root-nd-lib-seeddesk-renderer",
+      "tests-root-footage"
+    ]
+  },
+  "hand_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-theme-kit",
+      "build-rust-theme-authoring",
+      "clippy-seeddesk-theme-kit",
+      "tests-theme-kit"
+    ],
+    "flake": true
+  },
+  "lattice_curves.rs": {
+    "jobs": [
+      "fmt-seeddesk-theme-kit",
+      "build-rust-theme-authoring",
+      "clippy-seeddesk-theme-kit",
+      "tests-theme-kit",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render",
+      "clippy-seeddesk-theme-wasm",
+      "tests-theme-wasm"
+    ]
+  },
+  "lib.rs": {
+    "jobs": [
+      "fmt-seeddesk-theme-kit",
+      "build-rust-theme-authoring",
+      "clippy-seeddesk-theme-kit",
+      "tests-theme-kit",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render",
+      "clippy-seeddesk-theme-wasm",
+      "tests-theme-wasm"
+    ]
+  },
+  "math.rs": {
+    "jobs": [
+      "fmt-seeddesk-theme-kit",
+      "build-rust-theme-authoring",
+      "clippy-seeddesk-theme-kit",
+      "tests-theme-kit",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render",
+      "clippy-seeddesk-theme-wasm",
+      "tests-theme-wasm"
+    ]
+  },
+  "mesh3d.rs": {
+    "jobs": [
+      "fmt-seeddesk-theme-kit",
+      "build-rust-theme-authoring",
+      "clippy-seeddesk-theme-kit",
+      "tests-theme-kit",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render",
+      "clippy-seeddesk-theme-wasm",
+      "tests-theme-wasm"
+    ]
+  },
+  "motion.rs": {
+    "jobs": [
+      "fmt-seeddesk-theme-kit",
+      "build-rust-theme-authoring",
+      "clippy-seeddesk-theme-kit",
+      "tests-theme-kit",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render",
+      "clippy-seeddesk-theme-wasm",
+      "tests-theme-wasm"
+    ]
+  },
+  "noise.rs": {
+    "jobs": [
+      "fmt-seeddesk-theme-kit",
+      "build-rust-theme-authoring",
+      "clippy-seeddesk-theme-kit",
+      "tests-theme-kit",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render",
+      "clippy-seeddesk-theme-wasm",
+      "tests-theme-wasm"
+    ]
+  },
+  "rand.rs": {
+    "jobs": [
+      "fmt-seeddesk-theme-kit",
+      "build-rust-theme-authoring",
+      "clippy-seeddesk-theme-kit",
+      "tests-theme-kit",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render",
+      "clippy-seeddesk-theme-wasm",
+      "tests-theme-wasm"
+    ]
+  },
+  "shape_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-theme-kit",
+      "build-rust-theme-authoring",
+      "clippy-seeddesk-theme-kit",
+      "tests-theme-kit"
+    ],
+    "flake": true
+  },
+  "tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-theme-kit",
+      "build-rust-theme-authoring",
+      "clippy-seeddesk-theme-kit",
+      "tests-theme-kit"
+    ],
+    "flake": true
+  },
+  "wobble.rs": {
+    "jobs": [
+      "fmt-seeddesk-theme-kit",
+      "build-rust-theme-authoring",
+      "clippy-seeddesk-theme-kit",
+      "tests-theme-kit",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render",
+      "clippy-seeddesk-theme-wasm",
+      "tests-theme-wasm"
+    ]
+  }
+}

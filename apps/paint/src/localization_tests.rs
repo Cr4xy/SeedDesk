@@ -1,6 +1,7 @@
 //! Real painter and command behavior; fixtures stay independent of host preferences.
 use crate::{
     app::{App, Command},
+    commands::WindowCommand,
     test_support::open_window as window,
     tool::Tool,
 };
@@ -63,7 +64,7 @@ fn german_commands_resize_and_shared_discard_dialog_preserve_pixels() {
             assert!(
                 label.width
                     >= window.text.measure(
-                        dialog.panel.fields()[*index],
+                        dialog.panel.field(*index),
                         seeddesk_app_widgets::theme::text_size()
                     )
             );
@@ -129,7 +130,12 @@ fn live_language_change_keeps_painted_and_draft_text_and_rewords_status() {
         assert_eq!(window.app.document.kind().saves[0].label, "PNG-Bilder");
         assert_eq!(window.app.document.kind().opens[0].label, "Bilder");
         assert_eq!(
-            window.app.window_commands().get(300).unwrap().name,
+            window
+                .app
+                .window_commands()
+                .get(WindowCommand::Accept.id())
+                .unwrap()
+                .name,
             "Text übernehmen"
         );
     });
@@ -348,4 +354,32 @@ fn long_lossy_path_failed_open_keeps_full_standing_details_across_language_chang
         assert!(window.app.status.is_trouble());
         assert_eq!(window.app.image, pixels);
     });
+}
+
+#[test]
+fn the_export_panel_fits_its_words_in_every_language() {
+    use seeddesk_app_widgets::theme;
+    for language in Language::ALL {
+        regional::with_preferences(&preferences(language), || {
+            let mut window = window();
+            window
+                .app_mut()
+                .app
+                .image
+                .set(0, 0, crate::image::TRANSPARENT);
+            window.resize(560, 420);
+            window.app_mut().app.run(Command::ExportJpeg);
+            window.turn();
+            let dialog = window.app.dialog.as_ref().expect("the export panel");
+            let places = window.app.layout().dialog(dialog, &window.text);
+            let wide = |words: &str| window.text.measure(words, theme::text_size());
+            assert!(places.fields[0].1.width >= wide(dialog.panel.field(0)));
+            assert!(places.matte.width >= wide(crate::messages::text("Background")));
+            let size = dialog.export.as_ref().unwrap().size_words();
+            assert!(places.size.width >= wide(&size), "{size}");
+            for (matte, area) in &places.mattes {
+                assert!(area.width >= wide(matte.label()) + 24, "{}", matte.label());
+            }
+        });
+    }
 }

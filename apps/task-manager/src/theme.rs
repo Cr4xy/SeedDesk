@@ -3,14 +3,9 @@
 //! The shape of this window is Windows' own task manager: a tab strip over a
 //! sunken list with pressable column headings, a row of raised buttons under
 //! it, a status bar along the bottom, and a Performance tab of segmented
-//! meters and green history graphs. The *colours* are SeedDesk's, because
-//! SeedDesk hands its applications a dark toolkit appearance and a window that
-//! ignored it would be the one grey rectangle on the desktop.
-//!
-//! The graphs are the exception, and deliberately so. Green on near-black is
-//! what a task manager's history graph looks like, it survives a dark theme
-//! unchanged, and no amount of restyling would make anything else read as
-//! quickly. So the chrome is dark SeedDesk and the graphs are left alone.
+//! meters and history graphs. The *colours* are the chosen theme's, the graphs'
+//! included: Original draws them the classic green on near-black, and a light
+//! theme draws deep inks on its own pale ground, where that green would vanish.
 //!
 //! Everything here is `u32` in the `ARGB8888` order `wl_shm` was asked for, and
 //! every measurement is in surface-local logical pixels.
@@ -83,13 +78,6 @@ pub fn field_style() -> FieldStyle {
     }
 }
 
-pub const GRAPH_FILL: u32 = 0xff1d7538; // theme-ratchet: content
-pub const GRAPH_LINE: u32 = 0xff46ea7b; // theme-ratchet: content
-/// Receive and send are two lines on one network graph. Receive keeps the
-/// task-manager green; send uses SeedDesk's clear blue so an overlap still
-/// reads as two directions rather than one thicker line.
-pub const NETWORK_RECEIVE: u32 = GRAPH_LINE; // theme-ratchet: content
-pub const NETWORK_SEND: u32 = 0xff67a2f4; // theme-ratchet: content
 pub fn graph_selected() -> u32 {
     palette(|p| p.app_task_manager_graph_selected)
 }
@@ -112,8 +100,10 @@ pub fn process_legend_style() -> ReadoutStyle {
         face: role_process_legend(),
         divider: Some(role_divider()),
         stripe: Some(role_process_legend_alternate()),
-        width: Some(spacing(|s| s.app_task_manager_process_legend_width)),
-        value_width: Some(spacing(|s| s.app_task_manager_process_legend_value_width)),
+        width: Some(scaled_spacing(|s| s.app_task_manager_process_legend_width)),
+        value_width: Some(scaled_spacing(|s| {
+            s.app_task_manager_process_legend_value_width
+        })),
         ..ReadoutStyle::bevelled()
     }
 }
@@ -143,6 +133,11 @@ pub fn button_row_height() -> i32 {
 pub fn button_width() -> i32 {
     scaled_spacing(|s| s.app_task_manager_button_width)
 }
+/// The width of one action button: the common one, and more where the whole
+/// label needs it.
+pub fn labelled_button_width(text: &seeddesk_app_drawing::text::Text, label: &str) -> i32 {
+    button_width().max(seeddesk_app_widgets::theme::button_width(text, label))
+}
 /// Filter field width in the toolbar; its height uses the shared `field_height`.
 pub fn field_width() -> i32 {
     scaled_spacing(|s| s.app_task_manager_field_width)
@@ -152,7 +147,7 @@ pub const CELL_PADDING: i32 = 6;
 
 /// The size the window asks for, which is what `seeddesk-app.toml` requests.
 pub const INITIAL_WIDTH: i32 = 1000;
-pub const INITIAL_HEIGHT: i32 = 760;
+pub const INITIAL_HEIGHT: i32 = 870;
 /// Below this the table's columns and the Performance tab's panels stop being
 /// able to share the window, so it asks never to be given less.
 pub const MINIMUM_WIDTH: u32 = 560;
@@ -189,6 +184,21 @@ pub fn role_graph_background() -> u32 {
 }
 pub fn role_graph_grid() -> u32 {
     palette(|p| p.app_task_manager_graph_grid)
+}
+pub fn role_graph_fill() -> u32 {
+    palette(|p| p.app_task_manager_graph_fill)
+}
+pub fn role_graph_line() -> u32 {
+    palette(|p| p.app_task_manager_graph_line)
+}
+/// Receive and send are two lines on one network graph, and the readings beside
+/// it: every shipped theme keeps the two apart, so an overlap still reads as two
+/// directions rather than one thicker line.
+pub fn role_network_receive() -> u32 {
+    palette(|p| p.app_task_manager_network_receive)
+}
+pub fn role_network_send() -> u32 {
+    palette(|p| p.app_task_manager_network_send)
 }
 pub fn role_process_legend() -> u32 {
     palette(|p| p.app_task_manager_process_legend)

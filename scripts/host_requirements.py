@@ -1562,8 +1562,8 @@ def unvalidated_gate_refusal(requirements: Requirements) -> str:
 
 
 def rust_toolchain_problem(root: Path) -> str | None:
-    """Return why this account's rustup cannot run the checkout's pinned Rust release, or None; must
-    run as the building account because rustup stores toolchains per account.
+    """Return why this account's rustup cannot run the checkout's pinned Rust release and targets,
+    or None; must run as the building account because rustup stores toolchains per account.
     """
 
     try:
@@ -1572,20 +1572,36 @@ def rust_toolchain_problem(root: Path) -> str | None:
         return None  # rustup itself is a package, reported with the others.
     except rust_toolchain.SelectorUnavailable as error:
         return str(error)
+    pin: rust_toolchain.Pin | None
     try:
-        release = rust_toolchain.checkout_toolchain(root)
+        if not (root / rust_toolchain.PIN_FILE).exists() and not (root / rust_toolchain.PIN_FILE).is_symlink():
+            pin = None
+            release = rust_toolchain.LEGACY_TOOLCHAIN
+        else:
+            pin = rust_toolchain.read_pin(root)
+            release = pin.release
     except rust_toolchain.PinError as error:
         return str(error)
+    probe_env = {**os.environ, "RUSTUP_AUTO_INSTALL": "0"}
+    if not rust_toolchain.has_rustup_store(probe_env):
+        return f"this account has not installed Rust {release}, the release SeedDesk pins"
     try:
         completed = subprocess.run(
             selector.command("run", release, "rustc", "--version"), capture_output=True, text=True,
             timeout=PROBE_TIMEOUT_SECONDS, check=False, cwd="/",
-            env={**os.environ, "RUSTUP_AUTO_INSTALL": "0"},
+            env=probe_env,
         )
     except (OSError, subprocess.TimeoutExpired) as error:
         return f"rustup could not be asked for Rust {release}: {error}"
     if completed.returncode != 0:
         return f"this account has not installed Rust {release}, the release SeedDesk pins"
+    if pin is not None and pin.targets:
+        try:
+            missing = rust_toolchain.missing_targets(pin, probe_env, release=release)
+        except rust_toolchain.ToolchainError as error:
+            return f"rustup could not check targets for Rust {release}: {error}"
+        if missing:
+            return f"Rust {release} is missing pinned target(s) {', '.join(missing)}"
     return None
 
 

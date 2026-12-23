@@ -4,7 +4,7 @@
 //! window, because either can take longer than a frame.
 //!
 //! - **A picture.** A photograph, a drawing, or the first frame of a film,
-//!   fitted into one square. A picture in any format the apps' shared reader
+//!   made small in its own shape. A picture in any format the apps' shared reader
 //!   reads — PNG, JPEG, GIF, BMP, ICO and WebP ([`crate::picture`]) — is
 //!   decoded here, with nothing started beside it. A film, and a picture in a
 //!   format behind decoders no file explorer should carry — HEIF, AVIF, TIFF,
@@ -18,7 +18,12 @@
 //!   link inside a film reaches nothing. When the sandbox cannot start, the
 //!   file has no picture; nothing runs outside it.
 //! - **The first lines of text.** Read here rather than converted, because a
-//!   file that is text is already the preview of itself.
+//!   file that is text is already the preview of itself. A PDF and an SVG
+//!   drawing begin with text as well, but theirs describes a picture and says
+//!   nothing to a person, so it is not shown.
+//!
+//! A row's small mark shows neither a film nor text, so the list view asks
+//! for pictures only ([`Job::whole`]) and starts no converter.
 //!
 //! What a file is, is read from its first bytes rather than from its name. A
 //! name is what somebody typed; the bytes are what the file holds, and a
@@ -40,18 +45,22 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+pub(crate) mod cache;
+mod frontier;
+pub use frontier::Frontier;
+
 use seeddesk_tool_sandbox::{Resource, ToolSandbox};
+use seeddesk_wait::Wake;
 
 use crate::app::Stamp;
 use crate::picture::{self, Limits, Picture};
-use crate::queue::Queue;
 use crate::widget::WidgetSource;
 use crate::widget_source;
 
-/// How large a made picture is, on its own grid. Twice the largest box one is
-/// drawn in, so a tile stays sharp on a high-resolution screen and is averaged
-/// down rather than stretched up on an ordinary one.
-pub const THUMBNAIL: i32 = 192;
+/// How long the longer edge of a made picture is at most. Twice the width of
+/// the largest box one is drawn in, so a tile stays sharp on a high-resolution
+/// screen and is averaged down rather than stretched up on an ordinary one.
+pub const THUMBNAIL: i32 = 240;
 const READ_BYTES: usize = 4096;
 /// The largest picture file read whole to be decoded here: far past any
 /// photograph a camera writes, and a stop for a file that only claims to
@@ -106,15 +115,120 @@ pub struct Job {
     pub generation: u64,
     /// The larger look somebody pressed Space for ([`look`]) rather than a
     /// tile.
-    pub look: bool,
+    pub look: Option<LookTicket>,
+    /// Whether a frame of a film and, for a tile, the first lines of text are
+    /// wanted as well as a picture. A row's small mark shows neither.
+    pub whole: bool,
+}
+
+/// Whether somebody still waits for one larger look. Stepping past a file
+/// withdraws its ticket, so a worker never decodes a picture nobody will see.
+#[derive(Clone, Debug, Default)]
+pub struct LookTicket(Arc<std::sync::atomic::AtomicBool>);
+
+impl LookTicket {
+    pub fn withdraw(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
+    #[must_use]
+    pub fn withdrawn(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
+impl PartialEq for LookTicket {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for LookTicket {}
+
+/// A larger look: what is drawn, and how large the picture in the file is,
+/// in pixels, which is seldom the size it is drawn from. A frame borrowed
+/// from a film's tile says nothing about the film, so it has no size.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Looked {
+    pub preview: Preview,
+    pub original: Option<(i32, i32)>,
+}
+
+impl From<Preview> for Looked {
+    fn from(preview: Preview) -> Self {
+        Self {
+            preview,
+            original: None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Made {
     pub stamp: Stamp,
     pub preview: Preview,
+    /// [`Looked::original`], for a larger look at a picture.
+    pub original: Option<(i32, i32)>,
     pub generation: u64,
     pub look: bool,
+    /// [`Job::whole`], as it was asked.
+    pub whole: bool,
+}
+
+impl Made {
+    /// Whether this is all there is to show of the file, rather than only
+    /// that it is no picture for a row's small mark.
+    #[must_use]
+    pub fn settled(&self) -> bool {
+        self.whole || matches!(self.preview, Preview::Picture(_) | Preview::Withheld)
+    }
+}
+
+impl Job {
+    /// Read the file and make what was asked for, or nothing once nobody
+    /// waits for it any more.
+    pub(crate) fn make(self, until: &Until<'_>) -> Option<Made> {
+        let look_wanted = self.look.is_some();
+        let convert = |file: &File, subject| thumbnail_with_patience(file, subject, until);
+        let Looked { preview, original } = if look_wanted {
+            look_with(&self.stamp.path, self.whole, until, convert)
+        } else {
+            of_with(&self.stamp.path, self.whole, until, convert).into()
+        };
+        (!until.given_up()).then_some(Made {
+            stamp: self.stamp,
+            preview,
+            original,
+            generation: self.generation,
+            look: look_wanted,
+            whole: self.whole,
+        })
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn make_now(self) -> Made {
+        self.make(&Until::FOREVER)
+            .expect("nobody gives this reading up")
+    }
+}
+
+/// Whether a reading is still wanted, asked between its steps, and what wakes
+/// it out of a wait when the answer changes.
+pub(crate) struct Until<'a> {
+    given_up: &'a dyn Fn() -> bool,
+    woken: Option<&'a Wake>,
+}
+
+impl Until<'_> {
+    const FOREVER: Until<'static> = Until {
+        given_up: &|| false,
+        woken: None,
+    };
+
+    fn given_up(&self) -> bool {
+        (self.given_up)()
+    }
 }
 
 pub type Answers = dyn Fn(Made) -> bool + Send + Sync;
@@ -124,31 +238,48 @@ pub const PREVIEW_DEFINITION: WidgetSource = widget_source!(Definition);
 /// Builds a file preview, reading only regular files because opening an unread FIFO/pipe blocks the
 /// preview thread indefinitely.
 pub fn of(path: &Path) -> Preview {
-    of_with(path, |file| thumbnail_with_patience(file, RENDER_LIMIT))
+    of_with(path, true, &Until::FOREVER, |file, subject| {
+        thumbnail_with_patience(file, subject, &Until::FOREVER)
+    })
 }
 
-/// Larger Space-bar preview (LOOK_EDGE images, LOOK_LINES text). Intentionally returns Nothing for
-/// films and converter-only pictures so callers reuse the existing tile frame instead of running a
-/// second conversion.
-pub fn look(path: &Path) -> Preview {
+/// Larger Space-bar preview (LOOK_EDGE images, LOOK_LINES text). A film or converter-only picture
+/// shows the frame its tile already took; only where no tile took one (`film`) is it taken here.
+fn look_with(
+    path: &Path,
+    film: bool,
+    until: &Until<'_>,
+    convert: impl FnOnce(&File, Subject) -> Option<Picture>,
+) -> Looked {
     let mut file = match open_preview(path) {
         Ok(file) => file,
-        Err(preview) => return preview,
+        Err(preview) => return preview.into(),
     };
     let Some(head) = head_of(&mut file) else {
-        return Preview::Nothing;
+        return Preview::Nothing.into();
     };
-    if picture::Format::of(&head).is_some() {
-        if file.rewind().is_err() {
-            return Preview::Nothing;
+    match Subject::of(&head, path) {
+        Subject::Picture => {
+            if file.rewind().is_err() {
+                return Preview::Nothing.into();
+            }
+            decoded_within(&file, LOOK_EDGE, until).map_or_else(
+                || Preview::Nothing.into(),
+                |made| Looked {
+                    preview: Preview::Picture(Arc::new(made.picture)),
+                    original: Some(made.original),
+                },
+            )
         }
-        return decoded_within(&file, LOOK_EDGE).map_or(Preview::Nothing, |picture| {
-            Preview::Picture(Arc::new(picture))
-        });
+        subject @ (Subject::Film | Subject::Still) if film => {
+            converted(file, subject, convert).into()
+        }
+        Subject::Words => look_at_words(file, head).into(),
+        Subject::Film | Subject::Still | Subject::Other => Preview::Nothing.into(),
     }
-    if is_film_or_other_picture(&head) {
-        return Preview::Nothing;
-    }
+}
+
+fn look_at_words(file: File, head: Vec<u8>) -> Preview {
     let mut text = head;
     if file
         .take((LOOK_BYTES - text.len().min(LOOK_BYTES)) as u64)
@@ -160,11 +291,57 @@ pub fn look(path: &Path) -> Preview {
     text_lines_within(&text, LOOK_LINES, LOOK_COLUMNS).map_or(Preview::Nothing, Preview::Lines)
 }
 
-fn of_with(path: &Path, convert: impl FnOnce(&File) -> Option<Picture>) -> Preview {
+fn of_with(
+    path: &Path,
+    whole: bool,
+    until: &Until<'_>,
+    convert: impl FnOnce(&File, Subject) -> Option<Picture>,
+) -> Preview {
     match open_preview(path) {
-        Ok(file) => of_opened(file, convert),
+        Ok(file) => of_opened(file, path, whole, until, convert),
         Err(preview) => preview,
     }
+}
+
+/// `path` is only what the file is called; every byte comes from `file`.
+fn of_opened(
+    mut file: File,
+    path: &Path,
+    whole: bool,
+    until: &Until<'_>,
+    convert: impl FnOnce(&File, Subject) -> Option<Picture>,
+) -> Preview {
+    let Some(head) = head_of(&mut file) else {
+        return Preview::Nothing;
+    };
+    match Subject::of(&head, path) {
+        Subject::Picture => {
+            if file.rewind().is_err() {
+                return Preview::Nothing;
+            }
+            picture_or_nothing(decoded_within(&file, THUMBNAIL, until).map(|made| made.picture))
+        }
+        subject @ (Subject::Film | Subject::Still) if whole => converted(file, subject, convert),
+        Subject::Words if whole => text_lines(&head).map_or(Preview::Nothing, Preview::Lines),
+        _ => Preview::Nothing,
+    }
+}
+
+fn converted(
+    mut file: File,
+    subject: Subject,
+    convert: impl FnOnce(&File, Subject) -> Option<Picture>,
+) -> Preview {
+    if file.rewind().is_err() {
+        return Preview::Nothing;
+    }
+    picture_or_nothing(convert(&file, subject))
+}
+
+fn picture_or_nothing(made: Option<Picture>) -> Preview {
+    made.map_or(Preview::Nothing, |picture| {
+        Preview::Picture(Arc::new(picture))
+    })
 }
 
 /// Pin via O_PATH so type/target checks and readers never reopen path or re-traverse remote mounts.
@@ -200,27 +377,6 @@ fn open_preview(path: &Path) -> Result<File, Preview> {
     File::open(held).map_err(|_| Preview::Nothing)
 }
 
-fn of_opened(mut file: File, convert: impl FnOnce(&File) -> Option<Picture>) -> Preview {
-    let Some(head) = head_of(&mut file) else {
-        return Preview::Nothing;
-    };
-    let picture = picture::Format::of(&head).is_some();
-    if !picture && !is_film_or_other_picture(&head) {
-        return text_lines(&head).map_or(Preview::Nothing, Preview::Lines);
-    }
-    if file.rewind().is_err() {
-        return Preview::Nothing;
-    }
-    let made = if picture {
-        decoded(&file)
-    } else {
-        convert(&file)
-    };
-    made.map_or(Preview::Nothing, |picture| {
-        Preview::Picture(Arc::new(picture))
-    })
-}
-
 pub use seeddesk_app_file_listing::privacy::withheld;
 
 fn head_of(file: &mut File) -> Option<Vec<u8>> {
@@ -229,42 +385,140 @@ fn head_of(file: &mut File) -> Option<Vec<u8>> {
     (!bytes.is_empty()).then_some(bytes)
 }
 
-/// Decodes a supported picture up to PICTURE_BYTES, rejecting headers past PICTURE_LIMITS before
-/// pixel allocation. Already-small images are not upscaled so icons are scaled only once by the
-/// tile.
-fn decoded(file: &File) -> Option<Picture> {
-    decoded_within(file, THUMBNAIL).map(Picture::squared)
+/// Decodes a supported picture up to PICTURE_BYTES to fit within `edge`, rejecting headers past
+/// PICTURE_LIMITS before pixel allocation. Already-small images are not upscaled so icons are scaled
+/// only once by the tile.
+fn decoded_within(file: &File, edge: i32, until: &Until<'_>) -> Option<picture::Fitted> {
+    let bytes = whole_file(file, until)?;
+    picture::decode_fitted(&bytes, PICTURE_LIMITS, edge, &|| until.given_up()).ok()
 }
 
-fn decoded_within(file: &File, edge: i32) -> Option<Picture> {
+/// Every byte of a picture file, read piece by piece so that a reading from
+/// slow storage ends soon after nobody wants it.
+fn whole_file(file: &File, until: &Until<'_>) -> Option<Vec<u8>> {
+    const PIECE: u64 = 1024 * 1024;
     let mut bytes = Vec::new();
-    file.take(PICTURE_BYTES + 1).read_to_end(&mut bytes).ok()?;
-    if bytes.len() as u64 > PICTURE_BYTES {
-        return None;
+    loop {
+        if until.given_up() {
+            return None;
+        }
+        let read = file.take(PIECE).read_to_end(&mut bytes).ok()?;
+        if bytes.len() as u64 > PICTURE_BYTES {
+            return None;
+        }
+        if read == 0 {
+            return Some(bytes);
+        }
     }
-    let picture = picture::decode(&bytes, PICTURE_LIMITS).ok()?;
-    Some(picture.fitted_within(edge, edge))
 }
 
-/// Sniffs container magic bytes for films and converter-only images. Audio-only containers are
-/// intentionally excluded because they have no frame and spawning ffmpeg costs ~0.1s per file.
-fn is_film_or_other_picture(head: &[u8]) -> bool {
-    let starts = |mark: &[u8]| head.starts_with(mark);
-    let at = |offset: usize, mark: &[u8]| {
-        head.len() >= offset + mark.len() && &head[offset..offset + mark.len()] == mark
-    };
-    let riff = starts(b"RIFF") && at(8, b"AVI ");
-    starts(b"II*\0")
-        || starts(b"MM\0*")
-        || starts(&[0xff, 0x0a])
-        || riff
-        // MP4, MOV, HEIF, and AVIF all name their brand in the first box.
-        || at(4, b"ftyp")
+/// What a file holds, as far as a preview of it goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Subject {
+    /// A picture the apps' shared reader reads.
+    Picture,
+    /// Moving pictures, which only the converter reads.
+    Film,
+    /// One picture only the converter reads.
+    Still,
+    /// Text, as far as its first bytes say.
+    Words,
+    /// Nothing a preview shows: sound, or the source of a page or a drawing.
+    Other,
+}
+
+impl Subject {
+    /// Sniffs the file's first bytes. Two containers hold films and sound alike under the same
+    /// bytes, and only there does the name's ending tell them apart.
+    fn of(head: &[u8], path: &Path) -> Self {
+        let starts = |mark: &[u8]| head.starts_with(mark);
+        let at = |offset: usize, mark: &[u8]| head.get(offset..offset + mark.len()) == Some(mark);
+        let named = |ending: &str| {
+            path.extension()
+                .is_some_and(|found| found.eq_ignore_ascii_case(ending))
+        };
+        let film_unless = |sound: bool| if sound { Self::Other } else { Self::Film };
+        if picture::Format::of(head).is_some() {
+            return Self::Picture;
+        }
+        // MP4, MOV, HEIF, AVIF and M4A all name their brand in the first box.
+        if at(4, b"ftyp") {
+            return match head.get(8..12) {
+                Some(b"M4A " | b"M4B " | b"M4P " | b"F4A " | b"F4B ") => Self::Other,
+                Some(b"heic" | b"heix" | b"heim" | b"heis" | b"mif1" | b"avif") => Self::Still,
+                _ => Self::Film,
+            };
+        }
+        // TIFF in either byte order, and JPEG XL.
+        if starts(b"II*\0") || starts(b"MM\0*") || starts(&[0xff, 0x0a]) {
+            return Self::Still;
+        }
         // Matroska and WebM.
-        || starts(&[0x1a, 0x45, 0xdf, 0xa3])
-        || starts(b"FLV\x01")
-        || starts(&[0x00, 0x00, 0x01, 0xba])
-        || starts(&[0x30, 0x26, 0xb2, 0x75])
+        if starts(&[0x1a, 0x45, 0xdf, 0xa3]) {
+            return film_unless(named("mka"));
+        }
+        // ASF, which is WMV and WMA.
+        if starts(&[0x30, 0x26, 0xb2, 0x75]) {
+            return film_unless(named("wma"));
+        }
+        if (starts(b"RIFF") && at(8, b"AVI "))
+            || starts(b"FLV\x01")
+            || starts(&[0x00, 0x00, 0x01, 0xba])
+        {
+            return Self::Film;
+        }
+        if describes_a_page(head) {
+            return Self::Other;
+        }
+        Self::Words
+    }
+}
+
+/// Whether text is a PDF, or an XML document whose outermost element is an
+/// SVG drawing. A page that only contains a drawing is still text.
+fn describes_a_page(head: &[u8]) -> bool {
+    let mut rest = head.strip_prefix(b"\xef\xbb\xbf").unwrap_or(head);
+    loop {
+        rest = rest.trim_ascii_start();
+        let after = |end: &[u8]| {
+            rest.windows(end.len())
+                .position(|window| window == end)
+                .map(|found| &rest[found + end.len()..])
+        };
+        // What may stand before the outermost element. One that does not end
+        // within the first bytes leaves the element unknown.
+        let next = if rest.starts_with(b"<?") {
+            after(b"?>")
+        } else if rest.starts_with(b"<!--") {
+            after(b"-->")
+        } else if rest
+            .get(..9)
+            .is_some_and(|start| start.eq_ignore_ascii_case(b"<!doctype"))
+        {
+            let named = rest[9..].trim_ascii_start();
+            if named.starts_with(b"svg") {
+                return true;
+            }
+            after(b">")
+        } else {
+            break;
+        };
+        let Some(next) = next else {
+            return false;
+        };
+        rest = next;
+    }
+    if rest.starts_with(b"%PDF-") {
+        return true;
+    }
+    let Some(element) = rest.strip_prefix(b"<") else {
+        return false;
+    };
+    let name = element
+        .split(|byte| byte.is_ascii_whitespace() || matches!(byte, b'>' | b'/'))
+        .next()
+        .unwrap_or_default();
+    name == b"svg" || name.ends_with(b":svg")
 }
 
 /// Extracts preview text lines, rejecting NUL-containing or mostly-invalid UTF-8 files so binary
@@ -308,7 +562,13 @@ fn text_lines_within(head: &[u8], count: usize, columns: usize) -> Option<Vec<St
 /// The machine's media converter, a declared installation requirement at this
 /// fixed path, as for every other program that converts the person's media.
 pub const CONVERTER: &str = "/usr/bin/ffmpeg";
-const FRAME_BYTES: u64 = THUMBNAIL as u64 * THUMBNAIL as u64 * 4;
+/// The most one frame takes down the pipe: its pixels and the few words of
+/// its size in front of them.
+const FRAME_BYTES: u64 = THUMBNAIL as u64 * THUMBNAIL as u64 * 4 + FRAME_HEADER;
+const FRAME_HEADER: u64 = 128;
+/// How far into a film its picture is taken: a film often fades in from
+/// black. A shorter one shows its first frame.
+const PAST_THE_FADE: &str = "1";
 /// The converter's private scratch, which lives in memory. It writes no
 /// scratch file on its way from one file to one frame down a pipe; this
 /// leaves it a little room and no more.
@@ -322,49 +582,99 @@ const LIMITS: [(Resource, u64); 4] = [
     (Resource::CoreDump, 0),
 ];
 
-/// Extracts the first frame into a square picture via a bounded pipe read from the converter so
-/// hangs or endless output are cut off, leaving no files on disk.
-pub fn thumbnail(path: &Path) -> Option<Picture> {
-    thumbnail_with_patience(&open_preview(path).ok()?, RENDER_LIMIT)
+/// Takes one frame of a film, or the whole of a converter-only picture, via a bounded pipe read from
+/// the converter so hangs or endless output are cut off, leaving no files on disk.
+fn thumbnail_with_patience(file: &File, subject: Subject, until: &Until<'_>) -> Option<Picture> {
+    let deadline = Instant::now() + RENDER_LIMIT;
+    let patience = || deadline.checked_duration_since(Instant::now());
+    thumbnail_within(Path::new(CONVERTER), file, subject, until, &patience)
 }
 
-fn thumbnail_with_patience(file: &File, patience: Duration) -> Option<Picture> {
-    thumbnail_within(Path::new(CONVERTER), file, patience)
+fn thumbnail_within(
+    converter: &Path,
+    file: &File,
+    subject: Subject,
+    until: &Until<'_>,
+    patience: &dyn Fn() -> Option<Duration>,
+) -> Option<Picture> {
+    let bound = Patience { until, patience };
+    let take = |from: Option<&str>| render(converter_command(converter, file, from).ok()?, &bound);
+    if subject == Subject::Film {
+        if let Some(picture) = take(Some(PAST_THE_FADE)) {
+            return Some(picture);
+        }
+        seeddesk_wait::Bound::remaining(&bound)?;
+    }
+    take(None)
 }
 
-fn thumbnail_within(converter: &Path, file: &File, patience: Duration) -> Option<Picture> {
-    render(converter_command(converter, file).ok()?, patience)
+/// How long a converter is waited for: until nobody wants its picture, and
+/// never past its own time.
+struct Patience<'a> {
+    until: &'a Until<'a>,
+    patience: &'a dyn Fn() -> Option<Duration>,
 }
 
-fn converter_command(converter: &Path, file: &File) -> std::io::Result<Command> {
+impl seeddesk_wait::Bound for Patience<'_> {
+    fn remaining(&self) -> Option<Duration> {
+        if self.until.given_up() {
+            return None;
+        }
+        (self.patience)()
+    }
+
+    fn moved(&self) -> Option<&Wake> {
+        self.until.woken
+    }
+}
+
+/// `from` is how many seconds into the film its frame is taken, or its very
+/// first frame.
+fn converter_command(
+    converter: &Path,
+    file: &File,
+    from: Option<&str>,
+) -> std::io::Result<Command> {
+    // Made small in its own shape, and never larger than it is.
     let fitted = format!(
-        "scale={THUMBNAIL}:{THUMBNAIL}:force_original_aspect_ratio=decrease,\
-         pad={THUMBNAIL}:{THUMBNAIL}:(ow-iw)/2:(oh-ih)/2:color=black@0"
+        "scale='min({THUMBNAIL},iw)':'min({THUMBNAIL},ih)':force_original_aspect_ratio=decrease"
     );
     sandboxed(converter, file, |sandbox, input| {
+        sandbox.args([
+            "-v",
+            "error",
+            "-nostdin",
+            "-protocol_whitelist",
+            "file,pipe",
+            "-threads",
+            "1",
+            "-filter_threads",
+            "1",
+        ]);
+        if let Some(from) = from {
+            sandbox.args(["-ss", from]);
+        }
         sandbox
-            .args([
-                "-v",
-                "error",
-                "-nostdin",
-                "-protocol_whitelist",
-                "file,pipe",
-                "-threads",
-                "1",
-                "-filter_threads",
-                "1",
-                "-i",
-            ])
+            .arg("-i")
             .arg(input)
             .args(["-an", "-sn", "-frames:v", "1", "-vf"])
             .arg(&fitted)
             .args([
-                "-threads", "1", "-f", "rawvideo", "-pix_fmt", "bgra", "pipe:1",
+                "-threads",
+                "1",
+                "-f",
+                "image2pipe",
+                "-c:v",
+                "pam",
+                "-pix_fmt",
+                "rgba",
+                "pipe:1",
             ]);
     })
 }
 
-fn render(mut command: Command, patience: Duration) -> Option<Picture> {
+fn render(mut command: Command, bound: &impl seeddesk_wait::Bound) -> Option<Picture> {
+    bound.remaining()?;
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -373,20 +683,13 @@ fn render(mut command: Command, patience: Duration) -> Option<Picture> {
         .ok()?;
     drop(command);
 
-    // Stopped and reaped on every way out, the deadline included.
+    // Stopped and reaped on every way out, a withdrawn reading included.
     let converting = crate::child::ReapChild(&mut child);
     let answer = converting.0.stdout.take()?;
-    let frame = within_patience(
-        |bound| {
-            let frame = read_frame(answer, &bound)?;
-            let finished = seeddesk_wait::child_exit(converting.0, &bound).ok()??;
-            finished.success().then_some(frame)
-        },
-        Instant::now,
-        patience,
-    );
+    let frame = read_frame(answer, bound)?;
+    let finished = seeddesk_wait::child_exit(converting.0, bound).ok()??;
     drop(converting);
-    picture_of(&frame?, THUMBNAIL, THUMBNAIL)
+    finished.success().then(|| picture_of(&frame))?
 }
 
 /// Runs program in the converter sandbox: anonymized read-only input, no host writes, SCRATCH_BYTES
@@ -406,19 +709,19 @@ fn sandboxed(
     sandbox.command()
 }
 
-/// Reads exactly one frame followed by EOF within bound; rejects extra bytes immediately and stops
-/// waiting at bound if the converter stalls without closing stdout.
+/// Reads all the converter says within bound; gives up at once past the most one frame takes and
+/// stops waiting at bound if the converter stalls without closing stdout.
 fn read_frame(
     mut answer: impl Read + std::os::fd::AsFd,
     bound: &impl seeddesk_wait::Bound,
 ) -> Option<Vec<u8>> {
     use rustix::fs::{fcntl_getfl, fcntl_setfl, OFlags};
     fcntl_setfl(&answer, fcntl_getfl(&answer).ok()? | OFlags::NONBLOCK).ok()?;
-    let mut frame = Vec::with_capacity(FRAME_BYTES as usize);
+    let mut frame = Vec::new();
     let mut chunk = [0_u8; 64 * 1024];
     loop {
         match answer.read(&mut chunk) {
-            Ok(0) => return (frame.len() as u64 == FRAME_BYTES).then_some(frame),
+            Ok(0) => return Some(frame),
             Ok(count) if (frame.len() + count) as u64 > FRAME_BYTES => return None,
             Ok(count) => frame.extend_from_slice(&chunk[..count]),
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
@@ -434,50 +737,51 @@ fn read_frame(
     }
 }
 
-/// Does `work` for as long as `patience` allows on `clock`: what it answered,
-/// or nothing once the patience ran out first. `work` waits within the bound
-/// it is handed, so it ends the moment the converter does.
-fn within_patience<T>(
-    work: impl FnOnce(&dyn Fn() -> Option<Duration>) -> Option<T>,
-    clock: impl Fn() -> Instant,
-    patience: Duration,
-) -> Option<T> {
-    let deadline = clock() + patience;
-    work(&|| deadline.checked_duration_since(clock()))
-}
-
-/// Raw `bgra` bytes as the picture they are. That byte order is one
-/// `ARGB8888` word per pixel on a little-endian machine, which is the order
-/// this window is drawn in, so the pixels are read rather than converted.
-fn picture_of(bytes: &[u8], width: i32, height: i32) -> Option<Picture> {
-    let pixels = bytes
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .copied()
-        .map(u32::from_le_bytes)
-        .collect();
-    Picture::new(width, height, pixels)
-}
-
-pub fn run(jobs: &Queue<Job>, current: &AtomicU64, send: &Answers) {
-    while let Some(job) = jobs.take() {
-        // A file in a directory the window has left is nobody's question any
-        // more, however long it waited to be asked.
-        if job.generation != current.load(Ordering::Relaxed) {
-            continue;
+/// The one frame the converter wrote, in the form it names itself: a few
+/// lines giving its width and height, then red, green, blue and opacity for
+/// every pixel. Anything short of that or past it is no picture.
+fn picture_of(bytes: &[u8]) -> Option<Picture> {
+    const END: &[u8] = b"ENDHDR\n";
+    let header = bytes.len().min(FRAME_HEADER as usize);
+    let end = bytes[..header]
+        .windows(END.len())
+        .position(|window| window == END)?;
+    let mut lines = std::str::from_utf8(&bytes[..end]).ok()?.lines();
+    if lines.next() != Some("P7") {
+        return None;
+    }
+    let (mut width, mut height) = (None, None);
+    for line in lines {
+        match line.split_once(' ')? {
+            ("WIDTH", value) => width = value.parse().ok(),
+            ("HEIGHT", value) => height = value.parse().ok(),
+            ("DEPTH", "4") | ("MAXVAL", "255") | ("TUPLTYPE", "RGB_ALPHA") => {}
+            _ => return None,
         }
-        let preview = if job.look {
-            look(&job.stamp.path)
-        } else {
-            of(&job.stamp.path)
-        };
-        if !send(Made {
-            stamp: job.stamp,
-            preview,
-            generation: job.generation,
-            look: job.look,
-        }) {
+    }
+    let (pixels, rest) = bytes[end + END.len()..].as_chunks::<4>();
+    if !rest.is_empty() {
+        return None;
+    }
+    let pixels = pixels
+        .iter()
+        .map(|[red, green, blue, alpha]| picture::argb(*red, *green, *blue, *alpha))
+        .collect();
+    Picture::new(
+        width.filter(|edge| (1..=THUMBNAIL).contains(edge))?,
+        height.filter(|edge| (1..=THUMBNAIL).contains(edge))?,
+        pixels,
+    )
+}
+
+fn run(jobs: &Frontier, send: &Answers) {
+    while let Some((job, errand)) = jobs.take() {
+        let made = job.make(&Until {
+            given_up: &|| jobs.given_up(&errand),
+            woken: errand.woken(),
+        });
+        jobs.finish(&errand);
+        if made.is_some_and(|made| !send(made)) {
             return;
         }
     }
@@ -486,16 +790,15 @@ pub fn run(jobs: &Queue<Job>, current: &AtomicU64, send: &Answers) {
 pub fn spawn(
     current: Arc<AtomicU64>,
     send: impl Fn(Made) -> bool + Send + Sync + 'static,
-) -> Arc<Queue<Job>> {
-    let jobs = Arc::new(Queue::new());
+) -> Arc<Frontier> {
+    let jobs = Arc::new(Frontier::new(current));
     let send = Arc::new(send);
     for index in 0..makers() {
         let jobs = Arc::clone(&jobs);
-        let current = Arc::clone(&current);
         let send = Arc::clone(&send);
         std::thread::Builder::new()
             .name(format!("file-explorer-previews-{index}"))
-            .spawn(move || run(&jobs, &current, &*send))
+            .spawn(move || run(&jobs, &*send))
             .expect("a preview thread");
     }
     jobs
@@ -508,10 +811,9 @@ mod privacy_tests;
 #[cfg(test)]
 mod tests {
     use super::{
-        is_film_or_other_picture, of, of_with, picture_of, run, text_lines, thumbnail,
-        thumbnail_within, withheld, Job, Made, Picture, Preview, CONVERTER, THUMBNAIL,
+        of, picture_of, run, text_lines, withheld, Frontier, Job, Made, Picture, Preview, Subject,
+        Until, CONVERTER, THUMBNAIL,
     };
-    use crate::queue::Queue;
     use crate::test_helpers::Directory;
     use std::path::{Path, PathBuf};
     use std::process::{Command, Stdio};
@@ -543,12 +845,30 @@ mod tests {
         film_with(Path::new(CONVERTER), into)
     }
 
+    /// What the converter makes of a film when no load can hurry it.
+    fn converted(converter: &Path, file: &std::fs::File, subject: Subject) -> Option<Picture> {
+        let deadline = Instant::now() + PATIENCE;
+        super::thumbnail_within(converter, file, subject, &Until::FOREVER, &|| {
+            deadline.checked_duration_since(Instant::now())
+        })
+    }
+
     fn thumbnail_into(converter: &Path, path: &Path) -> Option<Picture> {
-        let file = super::open_preview(path).ok()?;
-        thumbnail_within(converter, &file, PATIENCE)
+        converted(converter, &super::open_preview(path).ok()?, Subject::Film)
+    }
+
+    /// A tile's preview of a file that no converter is started for.
+    fn unconverted(path: &Path) -> Preview {
+        super::of_with(path, true, &Until::FOREVER, |_, subject| {
+            panic!("the converter was asked about {subject:?}")
+        })
     }
 
     fn film_with(converter: &Path, into: &Path) -> PathBuf {
+        film_of(converter, into, "testsrc=size=64x32:duration=1", "1")
+    }
+
+    fn film_of(converter: &Path, into: &Path, source: &str, frames: &str) -> PathBuf {
         let path = into.join("film.avi");
         let made = Command::new(converter)
             .args([
@@ -562,8 +882,8 @@ mod tests {
                 "lavfi",
                 "-i",
             ])
-            .arg("testsrc=size=64x32:duration=1")
-            .args(["-frames:v", "1", "-threads", "1"])
+            .arg(source)
+            .args(["-frames:v", frames, "-threads", "1"])
             .arg(&path)
             .status()
             .expect("start the installed converter for a film fixture");
@@ -583,21 +903,81 @@ mod tests {
     }
 
     #[test]
-    fn conversion_checks_can_wait_beyond_the_desktops_deadline() {
+    fn a_converter_is_waited_for_until_its_time_or_until_nobody_wants_it() {
+        use seeddesk_wait::Bound;
         use std::cell::Cell;
-        for (patience, expected) in [(super::RENDER_LIMIT, false), (PATIENCE, true)] {
-            let start = Instant::now();
-            let elapsed = Cell::new(Duration::ZERO);
-            let result = super::within_patience(
-                |bound| {
-                    elapsed.set(Duration::from_secs(9));
-                    bound().map(|_| ())
-                },
-                || start + elapsed.get(),
-                patience,
-            );
-            assert_eq!(result.is_some(), expected);
-        }
+        let left = Cell::new(Some(Duration::from_secs(8)));
+        let unwanted = Cell::new(false);
+        let given_up = || unwanted.get();
+        let until = Until {
+            given_up: &given_up,
+            woken: None,
+        };
+        let patience = || left.get();
+        let bound = super::Patience {
+            until: &until,
+            patience: &patience,
+        };
+        assert_eq!(bound.remaining(), Some(Duration::from_secs(8)));
+        unwanted.set(true);
+        assert_eq!(bound.remaining(), None, "left behind with time to spare");
+        unwanted.set(false);
+        left.set(None);
+        assert_eq!(bound.remaining(), None, "out of time");
+    }
+
+    /// Leaving a folder must not wait out a converter still busy with it, so
+    /// one that never answers is started and the folder left.
+    #[test]
+    fn leaving_the_folder_stops_a_converter_that_never_answers() {
+        let scratch = scratch("left-behind");
+        scratch.write("film", b"a film");
+        let file = std::fs::File::open(scratch.join("film")).unwrap();
+        let command = super::sandboxed(Path::new("/usr/bin/bash"), &file, |sandbox, _| {
+            sandbox.args(["-c", "echo started >&2; exec sleep infinity"]);
+        })
+        .expect("the converter's sandbox");
+        let generation = Arc::new(AtomicU64::new(1));
+        let frontier = Arc::new(Frontier::new(Arc::clone(&generation)));
+        frontier.show(
+            vec![Job {
+                stamp: crate::app::Stamp::unrevised(scratch.join("film"), 6),
+                generation: 1,
+                look: None,
+                whole: true,
+            }],
+            |_| true,
+        );
+        let (_, errand) = frontier.take().expect("the job");
+        // How often the reading asked whether it is still wanted: once before
+        // it starts the converter, and again as it waits for it.
+        let asked = Arc::new(seeddesk_wait::Shared::new(0_u32));
+        let reading = {
+            let (frontier, errand) = (Arc::clone(&frontier), Arc::clone(&errand));
+            let asked = Arc::clone(&asked);
+            std::thread::spawn(move || {
+                super::render(
+                    command,
+                    &super::Patience {
+                        until: &Until {
+                            given_up: &|| {
+                                let given_up = frontier.given_up(&errand);
+                                asked.update(|asked| *asked += 1);
+                                given_up
+                            },
+                            woken: errand.woken(),
+                        },
+                        patience: &|| Some(Duration::MAX),
+                    },
+                )
+            })
+        };
+        drop(asked.wait_until(&seeddesk_wait::Forever, |asked| *asked >= 2));
+        generation.store(2, std::sync::atomic::Ordering::Relaxed);
+        frontier.show(Vec::new(), |_| true);
+        // Returning at all is the claim: the converter sleeps for ever and
+        // its time never runs out.
+        assert_eq!(reading.join().unwrap(), None);
     }
 
     #[test]
@@ -605,7 +985,7 @@ mod tests {
         let scratch = scratch("no-output-directory");
         scratch.write("film", b"a film");
         let file = std::fs::File::open(scratch.join("film")).unwrap();
-        let command = super::converter_command(Path::new(CONVERTER), &file).unwrap();
+        let command = super::converter_command(Path::new(CONVERTER), &file, None).unwrap();
         let arguments: Vec<String> = command
             .get_args()
             .map(|argument| argument.to_string_lossy().into_owned())
@@ -642,12 +1022,43 @@ mod tests {
     }
 
     #[test]
-    fn only_exactly_one_frame_and_the_end_of_the_pipe_is_an_answer() {
-        let whole = super::FRAME_BYTES as usize;
-        assert_eq!(answered(vec![7; whole]), Some(vec![7; whole]));
-        assert_eq!(answered(vec![7; whole - 1]), None, "a short frame");
-        assert_eq!(answered(vec![7; whole + 1]), None, "more than a frame");
-        assert_eq!(answered(Vec::new()), None, "nothing at all");
+    fn a_converter_that_says_more_than_a_frame_is_not_read_to_its_end() {
+        let most = super::FRAME_BYTES as usize;
+        assert_eq!(answered(vec![7; most]), Some(vec![7; most]));
+        assert_eq!(answered(vec![7; most + 1]), None, "more than a frame");
+        assert_eq!(answered(Vec::new()), Some(Vec::new()));
+    }
+
+    fn frame(header: &str, pixels: &[u8]) -> Vec<u8> {
+        [header.as_bytes(), pixels].concat()
+    }
+
+    #[test]
+    fn only_exactly_the_frame_it_announces_is_a_picture() {
+        const HEADER: &str =
+            "P7\nWIDTH 2\nHEIGHT 1\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n";
+        let picture = picture_of(&frame(HEADER, &[1, 2, 3, 255, 4, 5, 6, 0])).expect("a frame");
+        assert_eq!((picture.width(), picture.height()), (2, 1));
+        assert_eq!(picture.pixels(), [0xff01_0203, 0x0004_0506]);
+        for (header, pixels, why) in [
+            (HEADER, 7, "a short frame"),
+            (HEADER, 12, "more than a frame"),
+            (HEADER, 0, "no pixels"),
+            ("", 8, "no header"),
+            ("P6\n2 1\n255\n", 8, "another form"),
+            (
+                "P7\nWIDTH 2\nHEIGHT 1\nDEPTH 3\nMAXVAL 255\nENDHDR\n",
+                8,
+                "another depth",
+            ),
+            ("P7\nWIDTH 2\nDEPTH 4\nENDHDR\n", 8, "no height"),
+        ] {
+            assert_eq!(picture_of(&frame(header, &vec![9; pixels])), None, "{why}");
+        }
+        let wide = THUMBNAIL + 1;
+        let header = format!("P7\nWIDTH {wide}\nHEIGHT 1\nDEPTH 4\nENDHDR\n");
+        let pixels = vec![9; wide as usize * 4];
+        assert_eq!(picture_of(&frame(&header, &pixels)), None, "past a tile");
     }
 
     struct Deadline {
@@ -843,63 +1254,173 @@ touch '{}'
 
     #[test]
     fn what_a_file_is_is_read_from_its_bytes_and_not_from_its_name() {
-        assert!(is_film_or_other_picture(b"\0\0\0 ftypisom"));
-        assert!(is_film_or_other_picture(b"\0\0\0 ftypheic"));
-        assert!(is_film_or_other_picture(b"RIFF\0\0\0\0AVI LIST"));
-        assert!(is_film_or_other_picture(&[0x1a, 0x45, 0xdf, 0xa3]));
-        assert!(is_film_or_other_picture(b"II*\0"));
-        assert!(
-            !is_film_or_other_picture(b"RIFF\0\0\0\0WAVEfmt "),
-            "sound has no frame"
-        );
-        assert!(!is_film_or_other_picture(b"hello, world"));
-        assert!(!is_film_or_other_picture(b""));
+        let of = |head: &[u8]| Subject::of(head, Path::new("/home/somebody/notes.txt"));
+        for head in [
+            b"\0\0\0 ftypisom".as_slice(),
+            b"\0\0\0 ftypqt  ",
+            b"RIFF\0\0\0\0AVI LIST",
+            b"FLV\x01",
+            &[0x1a, 0x45, 0xdf, 0xa3],
+            &[0x30, 0x26, 0xb2, 0x75],
+            &[0x00, 0x00, 0x01, 0xba],
+        ] {
+            assert_eq!(of(head), Subject::Film, "{head:?}");
+        }
+        for head in [
+            b"\0\0\0 ftypheic".as_slice(),
+            b"\0\0\0 ftypavif",
+            b"II*\0",
+            b"MM\0*",
+            &[0xff, 0x0a],
+        ] {
+            assert_eq!(of(head), Subject::Still, "{head:?}");
+        }
         for head in [
             b"\x89PNG\r\n\x1a\n".as_slice(),
             &[0xff, 0xd8, 0xff, 0xe0],
             b"GIF89a...",
             b"RIFF\0\0\0\0WEBPVP8 ",
         ] {
-            assert!(crate::picture::Format::of(head).is_some());
-            assert!(!is_film_or_other_picture(head), "{head:?}");
+            assert_eq!(of(head), Subject::Picture, "{head:?}");
         }
+        assert_eq!(of(b"hello, world"), Subject::Words);
+        assert_eq!(of(b""), Subject::Words);
+    }
+
+    #[test]
+    fn sound_is_never_handed_to_the_converter() {
+        for brand in [b"M4A ", b"M4B ", b"M4P "] {
+            let head = [b"\0\0\0 ftyp".as_slice(), brand].concat();
+            assert_eq!(
+                Subject::of(&head, Path::new("/music/song.mp4")),
+                Subject::Other
+            );
+        }
+        let matroska = [0x1a, 0x45, 0xdf, 0xa3];
+        let asf = [0x30, 0x26, 0xb2, 0x75];
+        for (head, name, subject) in [
+            (matroska, "song.mka", Subject::Other),
+            (matroska, "SONG.MKA", Subject::Other),
+            (matroska, "film.mkv", Subject::Film),
+            (asf, "song.wma", Subject::Other),
+            (asf, "film.wmv", Subject::Film),
+        ] {
+            assert_eq!(Subject::of(&head, Path::new(name)), subject, "{name}");
+        }
+        assert_ne!(
+            Subject::of(b"RIFF\0\0\0\0WAVEfmt ", Path::new("song.wav")),
+            Subject::Film
+        );
+    }
+
+    #[test]
+    fn the_source_of_a_page_or_a_drawing_is_not_quoted() {
+        for head in [
+            "%PDF-1.7\n1 0 obj",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\">",
+            "\u{feff}<?xml version=\"1.0\"?>\n<!-- made by hand -->\n<svg>",
+            "<?xml version='1.0'?><!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\"",
+            "<?xml version='1.0'?>\n<s:svg xmlns:s='http://www.w3.org/2000/svg'/>",
+        ] {
+            assert_eq!(
+                Subject::of(head.as_bytes(), Path::new("notes.txt")),
+                Subject::Other,
+                "{head}"
+            );
+        }
+        for head in [
+            "about %PDF-1.7 files",
+            "<!DOCTYPE html><html><body><svg></svg></body></html>",
+            "<?xml version='1.0'?><note>an svg</note>",
+            "<!-- a comment that does not end <svg>",
+            "<svgish>",
+            "fn main() {}",
+        ] {
+            assert_eq!(
+                Subject::of(head.as_bytes(), Path::new("notes.txt")),
+                Subject::Words,
+                "{head}"
+            );
+        }
+        let scratch = scratch("sources");
+        scratch.write("drawing.svg", "<svg><path d='M0 0'/></svg>");
+        scratch.write("paper.pdf", "%PDF-1.4\n%words\n");
+        for name in ["drawing.svg", "paper.pdf"] {
+            let path = scratch.join(name);
+            assert_eq!(unconverted(&path), Preview::Nothing);
+            let looked = super::look_with(&path, true, &Until::FOREVER, |_, _| {
+                panic!("no converter for {name}")
+            });
+            assert_eq!(looked.preview, Preview::Nothing);
+        }
+    }
+
+    #[test]
+    fn a_small_mark_asks_for_a_picture_and_nothing_else() {
+        let scratch = scratch("marks");
+        scratch.write("notes.txt", "hello");
+        scratch.write("film.avi", b"RIFF\0\0\0\0AVI LIST");
+        a_picture(&scratch.path, "stripes.png", 64, 32);
+        let mark = |name: &str| {
+            super::of_with(&scratch.join(name), false, &Until::FOREVER, |_, _| {
+                panic!("a converter was started for a small mark")
+            })
+        };
+        assert_eq!(mark("notes.txt"), Preview::Nothing);
+        assert_eq!(mark("film.avi"), Preview::Nothing);
+        assert!(matches!(mark("stripes.png"), Preview::Picture(_)));
     }
 
     #[test]
     fn a_picture_is_decoded_here_and_never_handed_to_a_converter() {
         let scratch = scratch("decoded");
         let path = a_picture(&scratch.path, "stripes.png", 64, 32);
-        let Preview::Picture(picture) =
-            of_with(&path, |_| panic!("a picture the shared reader reads"))
-        else {
+        let Preview::Picture(picture) = unconverted(&path) else {
             panic!("a picture file has a picture preview");
         };
-        assert_eq!((picture.width(), picture.height()), (64, 64));
-        assert_eq!(picture.pixel(32, 2) >> 24, 0, "the room above");
-        assert_eq!(picture.pixel(32, 62) >> 24, 0, "and below");
-        assert_eq!(picture.pixel(32, 32) >> 24, 0xff, "and the picture itself");
+        assert_eq!((picture.width(), picture.height()), (64, 32));
+        assert!(
+            picture.pixels().iter().all(|pixel| pixel >> 24 == 0xff),
+            "with no room around it"
+        );
         let renamed = scratch.path.join("notes.txt");
         std::fs::rename(&path, &renamed).expect("the same picture, renamed");
-        assert!(matches!(
-            of_with(&renamed, |_| panic!("no converter")),
-            Preview::Picture(_)
-        ));
+        assert!(matches!(unconverted(&renamed), Preview::Picture(_)));
     }
 
     #[test]
     fn a_large_picture_is_reduced_to_one_tile_and_keeps_its_shape() {
         let scratch = scratch("reduced");
         let path = a_picture(&scratch.path, "wide.png", 800, 200);
-        let Preview::Picture(picture) = of_with(&path, |_| panic!("no converter")) else {
+        let Preview::Picture(picture) = unconverted(&path) else {
             panic!("a picture file has a picture preview");
         };
-        assert_eq!((picture.width(), picture.height()), (THUMBNAIL, THUMBNAIL));
-        let band = THUMBNAIL / 4;
-        let top = (THUMBNAIL - band) / 2;
-        assert_eq!(picture.pixel(THUMBNAIL / 2, top - 1) >> 24, 0);
-        assert_eq!(picture.pixel(THUMBNAIL / 2, top) >> 24, 0xff);
-        assert_eq!(picture.pixel(THUMBNAIL / 2, top + band - 1) >> 24, 0xff);
-        assert_eq!(picture.pixel(THUMBNAIL / 2, top + band) >> 24, 0);
+        assert_eq!(
+            (picture.width(), picture.height()),
+            (THUMBNAIL, THUMBNAIL / 4)
+        );
+    }
+
+    #[test]
+    fn a_reading_nobody_wants_any_more_has_no_answer() {
+        let scratch = scratch("withdrawn");
+        let path = a_picture(&scratch.path, "wide.png", 64, 32);
+        let job = Job {
+            stamp: crate::app::Stamp::unrevised(path, 1),
+            generation: 1,
+            look: None,
+            whole: true,
+        };
+        let asked = std::cell::Cell::new(0);
+        let until = Until {
+            given_up: &|| {
+                asked.set(asked.get() + 1);
+                asked.get() > 1
+            },
+            woken: None,
+        };
+        assert_eq!(job.clone().make(&until), None);
+        assert!(matches!(job.make_now().preview, Preview::Picture(_)));
     }
 
     #[test]
@@ -913,10 +1434,7 @@ touch '{}'
         claim.extend_from_slice(&40_000_u32.to_be_bytes());
         claim.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
         scratch.write("huge.png", &claim);
-        assert_eq!(
-            of_with(&scratch.join("huge.png"), |_| panic!("no converter")),
-            Preview::Nothing
-        );
+        assert_eq!(unconverted(&scratch.join("huge.png")), Preview::Nothing);
     }
 
     #[test]
@@ -924,7 +1442,7 @@ touch '{}'
         let scratch = scratch("bitmap-lookalike");
         scratch.write("note", "BM, said the note, and stopped.");
         assert_eq!(
-            of_with(&scratch.join("note"), |_| panic!("no converter for text")),
+            unconverted(&scratch.join("note")),
             Preview::Lines(vec!["BM, said the note, and stopped.".to_owned()])
         );
     }
@@ -989,10 +1507,7 @@ touch '{}'
             let nested = PathBuf::from(directory).join("customer/archive/notes.txt");
             assert!(withheld(&nested));
             // Even an absent descendant is withheld before metadata or open.
-            assert_eq!(
-                of_with(&nested, |_| panic!("a secret was converted")),
-                Preview::Withheld
-            );
+            assert_eq!(unconverted(&nested), Preview::Withheld);
         }
         for directory in [
             "/home/somebody/photos",
@@ -1061,21 +1576,39 @@ touch '{}'
     }
 
     #[test]
-    fn a_film_previews_as_a_square_picture_of_its_first_frame() {
+    fn a_film_previews_as_one_frame_in_its_own_shape() {
         let scratch = scratch("film");
+        // A film of one frame ends long before the moment past the fade, so
+        // its first frame stands for it.
         let path = a_film(&scratch.path);
-        let Preview::Picture(picture) = of_with(&path, |file| {
-            thumbnail_within(Path::new(CONVERTER), file, PATIENCE)
-        }) else {
+        let film = |path: &Path| {
+            super::of_with(path, true, &Until::FOREVER, |file, subject| {
+                assert_eq!(subject, Subject::Film);
+                converted(Path::new(CONVERTER), file, subject)
+            })
+        };
+        let Preview::Picture(picture) = film(&path) else {
             panic!("a film has a picture preview");
         };
-        assert_eq!(picture.width(), THUMBNAIL);
-        assert_eq!(picture.height(), THUMBNAIL);
-        assert_eq!(picture.pixel(THUMBNAIL / 2, 2) >> 24, 0, "the room above");
-        assert_ne!(
-            picture.pixel(THUMBNAIL / 2, THUMBNAIL / 2) >> 24,
-            0,
-            "and the picture itself"
+        assert_eq!((picture.width(), picture.height()), (64, 32));
+        assert!(picture.pixels().iter().all(|pixel| pixel >> 24 == 0xff));
+    }
+
+    #[test]
+    fn a_film_that_begins_in_black_is_shown_past_its_fade() {
+        let scratch = scratch("fade");
+        let path = film_of(
+            Path::new(CONVERTER),
+            &scratch.path,
+            "color=c=black:size=64x32:rate=10:duration=1[a];\
+             color=c=white:size=64x32:rate=10:duration=1[b];[a][b]concat",
+            "20",
+        );
+        let picture = thumbnail_into(Path::new(CONVERTER), &path).expect("a frame");
+        assert!(
+            picture.pixel(32, 16) & 0xff > 200,
+            "{:08x} is not the white the film fades to",
+            picture.pixel(32, 16)
         );
     }
 
@@ -1096,21 +1629,9 @@ touch '{}'
     }
 
     #[test]
-    fn a_converter_that_wrote_nothing_usable_is_no_picture() {
-        assert_eq!(picture_of(&[], 4, 4), None);
-        assert_eq!(
-            picture_of(&[0; 16], 4, 4),
-            None,
-            "four pixels is not sixteen"
-        );
-        assert!(picture_of(&[0; 64], 4, 4).is_some());
-        assert_eq!(Picture::new(0, 0, Vec::new()), None);
-    }
-
-    #[test]
     fn a_missing_file_makes_no_picture() {
         let scratch = scratch("missing");
-        assert_eq!(thumbnail(&scratch.path.join("not-created.png")), None);
+        assert_eq!(of(&scratch.path.join("not-created.png")), Preview::Nothing);
     }
 
     #[test]
@@ -1119,25 +1640,20 @@ touch '{}'
         scratch.write("notes.txt", "hello");
         let generation = Arc::new(AtomicU64::new(2));
         let stamp = super::Stamp::of(&crate::files::list(&scratch.path).unwrap()[0]);
-        let jobs = Queue::new();
-        jobs.push_all(vec![
-            Job {
-                stamp: stamp.clone(),
-                generation: 1,
-                look: false,
-            },
-            Job {
-                stamp: stamp.clone(),
-                generation: 2,
-                look: false,
-            },
-        ]);
-        jobs.close();
+        let jobs = Frontier::new(generation);
+        let job = |generation| Job {
+            stamp: stamp.clone(),
+            generation,
+            look: None,
+            whole: true,
+        };
+        jobs.show(vec![job(1), job(2)], |_| true);
         let made: Arc<Mutex<Vec<Made>>> = Arc::new(Mutex::new(Vec::new()));
         let collected = Arc::clone(&made);
-        run(&jobs, &generation, &move |answer| {
+        // The window goes once it has the one answer.
+        run(&jobs, &move |answer| {
             collected.lock().expect("the collector").push(answer);
-            true
+            false
         });
         let made = made.lock().expect("the collector");
         assert_eq!(made.len(), 1, "the stale job was never made");

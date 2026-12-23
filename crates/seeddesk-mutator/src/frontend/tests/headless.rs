@@ -2868,7 +2868,7 @@ fn row_menu_auto_merge_dormant_merge_and_archive_worktree_checks() {
             panic!("expected archive confirmation");
         };
         assert_eq!(
-            (conf.chat.as_str(), &conf.concerns),
+            (conf.chats[0].chat.as_str(), &conf.chats[0].concerns),
             (dirty_id, &vec![crate::ArchiveConcern::Uncommitted])
         );
         assert!(
@@ -2884,7 +2884,8 @@ fn row_menu_auto_merge_dormant_merge_and_archive_worktree_checks() {
         h.settle_filesystem();
         assert_eq!(
             h.mutator.window_question.as_ref().and_then(|q| match q {
-                WindowQuestion::Archive(c) => Some((c.chat.as_str(), &c.concerns)),
+                WindowQuestion::Archive(c) =>
+                    Some((c.chats[0].chat.as_str(), &c.chats[0].concerns)),
                 WindowQuestion::LetWrite(_) => None,
             }),
             Some((dirty_id, &vec![crate::ArchiveConcern::Uncommitted]))
@@ -2924,7 +2925,7 @@ fn row_menu_auto_merge_dormant_merge_and_archive_worktree_checks() {
             panic!("expected archive confirmation");
         };
         assert_eq!(
-            (conf.chat.as_str(), &conf.concerns),
+            (conf.chats[0].chat.as_str(), &conf.chats[0].concerns),
             (stopped_id, &vec![crate::ArchiveConcern::Uncommitted])
         );
         assert!(
@@ -2952,7 +2953,7 @@ fn row_menu_auto_merge_dormant_merge_and_archive_worktree_checks() {
             panic!("expected archive confirmation");
         };
         assert_eq!(
-            (conf.chat.as_str(), &conf.concerns),
+            (conf.chats[0].chat.as_str(), &conf.chats[0].concerns),
             (unans_id, &vec![crate::ArchiveConcern::Uncommitted])
         );
         assert!(!h.mutator.chat_store.read_chat_archived(unans_id));
@@ -3234,6 +3235,8 @@ fn scheduler_queue_place_lending_and_repair_chat_lifecycle() {
         exhausted_terminal_models: Vec::new(),
         unknown_usage_terminal_failures: Vec::new(),
         clean_validation_retry: false,
+        returned_results: 0,
+        failure: None,
         before_oid: "a".repeat(40),
         target_oid: "a".repeat(40),
         resulting_oid: Some(result.to_owned()),
@@ -5771,7 +5774,7 @@ fn test_jobs_pages_layout_caching_scheduler_status_and_history() {
     {
         let mut w = HeadlessMutator::open();
         let shared = w.mutator.chat_store.shared_state_directory.clone();
-        crate::test_jobs::record_service_stopped(&shared).unwrap();
+        seeddesk_workflow::sdscheduler_ipc::record_service_stopped(&shared).unwrap();
         w.mutator.next_test_jobs_refresh = seeddesk_core::clock::behaviour();
         w.run_until("stopped warning", |w| {
             w.mutator.poll_test_jobs();
@@ -7528,7 +7531,7 @@ fn clipboard_pictures_tickets_cancellation_seat_removal_and_undo_redo() {
         w.run(Lane::Filesystem);
         let queue = w.connection.new_event_queue::<Mutator>();
         smithay_client_toolkit::data_device_manager::data_source::DataSourceHandler::cancelled(
-            &mut w.mutator,
+            &mut *w.mutator,
             &w.connection,
             &queue.handle(),
             if cancel_current { &current } else { &old },
@@ -7557,7 +7560,7 @@ fn clipboard_pictures_tickets_cancellation_seat_removal_and_undo_redo() {
         let seat = w.mutator.seat_state.seats().next().unwrap();
         let queue = w.connection.new_event_queue::<Mutator>();
         smithay_client_toolkit::seat::SeatHandler::remove_seat(
-            &mut w.mutator,
+            &mut *w.mutator,
             &w.connection,
             &queue.handle(),
             seat,

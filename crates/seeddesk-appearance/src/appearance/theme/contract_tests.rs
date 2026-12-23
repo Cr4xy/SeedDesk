@@ -84,7 +84,6 @@ fn a_theme_file_missing_a_role_is_refused_like_one_naming_a_role_nobody_knows() 
         &["spacing", "shell", "bar_height"],
         &["accent", "focus"],
         &["keeps_own_accent"],
-        &["skins"],
         &["schema"],
         &["motion"],
         &["motion", "hover"],
@@ -97,6 +96,122 @@ fn a_theme_file_missing_a_role_is_refused_like_one_naming_a_role_nobody_knows() 
             .expect("Original writes it");
         assert!(read(&written).is_err(), "{path:?} left out is refused");
     }
+}
+
+/// A theme file written before Task Manager's graph colours were roles still loads, with colours
+/// that read on its own grounds whichever scheme it has.
+#[test]
+fn a_theme_file_without_graph_colours_gets_ones_that_read_on_its_grounds() {
+    let strip = |written: &mut Value| {
+        let widgets = parent_object(written, &["palette", "widgets"]);
+        for role in super::widgets::MAY_BE_LEFT_OUT {
+            widgets.remove(role).expect("every shipped theme writes it");
+        }
+    };
+    for shipped in SHIPPED {
+        let mut written: Value = serde_json::from_str(shipped.file).expect("a theme is JSON");
+        strip(&mut written);
+        let theme = Theme::parse(&written.to_string()).unwrap_or_else(|error| panic!("{error}"));
+        let widgets = &theme.palette.widgets;
+        let contrast = |ink: Color, ground: Color| {
+            crate::appearance::contrast_ratio(ink.rgb_channels(), ground.rgb_channels())
+        };
+        let (graph, window) = (
+            widgets.app_task_manager_graph_background,
+            widgets.shared_background,
+        );
+        assert!(contrast(widgets.app_task_manager_graph_line, graph) >= 3.0);
+        for ink in [
+            widgets.app_task_manager_network_receive,
+            widgets.app_task_manager_network_send,
+        ] {
+            assert!(contrast(ink, graph) >= 3.0, "{}", shipped.name);
+            assert!(contrast(ink, window) >= 4.5, "{}", shipped.name);
+        }
+        assert_eq!(
+            super::readability::high_contrast_problems(&theme),
+            Vec::<String>::new()
+        );
+    }
+
+    // A light window may keep the classic near-black graph.
+    let mut mixed: Value = serde_json::from_str(
+        SHIPPED
+            .iter()
+            .find(|theme| theme.name == "paper")
+            .expect("Paper ships")
+            .file,
+    )
+    .expect("a theme is JSON");
+    strip(&mut mixed);
+    mixed["palette"]["widgets"]["app_task_manager_graph_background"] = json!("#081209");
+    mixed["palette"]["widgets"]["app_task_manager_network_send"] = json!("#123456");
+    let widgets = Theme::parse(&mixed.to_string())
+        .expect("a theme")
+        .palette
+        .widgets;
+    let original = Theme::original().palette.widgets;
+    assert_eq!(
+        widgets.app_task_manager_graph_line,
+        original.app_task_manager_graph_line
+    );
+    assert_ne!(
+        widgets.app_task_manager_network_receive, original.app_task_manager_network_receive,
+        "the received reading is also text on the light window"
+    );
+    assert_eq!(
+        widgets.app_task_manager_network_send,
+        Color::rgb(0x12, 0x34, 0x56),
+        "a role the file does write is kept"
+    );
+}
+
+/// An older SeedDesk publishes a theme this build does not ship without the graph colours: they
+/// follow the published grounds, never Original's.
+#[test]
+fn a_published_unknown_theme_without_graph_colours_gets_ones_for_its_own_grounds() {
+    let mut neon = published_neon();
+    let paper = named("paper").expect("Paper ships").palette.widgets;
+    neon.theme.palette.widgets = paper;
+    let read = mutate_published(&neon, |older| {
+        let widgets = parent_object(older, &["theme", "palette", "widgets"]);
+        for role in super::widgets::MAY_BE_LEFT_OUT {
+            widgets.remove(role);
+        }
+    })
+    .expect("still drawn");
+    let widgets = &read.theme.palette.widgets;
+    assert!(
+        crate::appearance::contrast_ratio(
+            widgets.app_task_manager_network_receive.rgb_channels(),
+            widgets.shared_background.rgb_channels(),
+        ) >= 4.5
+    );
+}
+
+/// A theme this build does not ship keeps the graph colours and pointer decorations it was published
+/// with, and goes without a decoration written in a form this build cannot read.
+#[test]
+fn a_published_unknown_theme_keeps_its_own_graph_colours_and_pointer_decorations() {
+    let decorated = SHIPPED
+        .iter()
+        .filter_map(|shipped| named(shipped.name))
+        .find(|theme| {
+            let pointer = &theme.icons.pointer;
+            pointer.click.is_some() && pointer.trail.is_some() && pointer.reticle.is_some()
+        })
+        .expect("a shipped theme decorates its pointer");
+    let mut neon = published_neon();
+    neon.theme.icons = decorated.icons;
+    neon.theme.palette.widgets.app_task_manager_graph_line = Color::rgb(0x12, 0x34, 0x56);
+    assert_eq!(mutate_published(&neon, |_| {}), Ok(neon.clone()));
+
+    let read = mutate_published(&neon, |newer| {
+        parent_object(newer, &["theme", "icons", "pointer", "click"])
+            .insert("sparkle".into(), json!(1));
+    });
+    neon.theme.icons.pointer.click = None;
+    assert_eq!(read, Ok(neon), "the rest is still drawn");
 }
 
 #[test]
@@ -182,26 +297,9 @@ fn with_no_appearance_directory_at_all_an_application_draws_its_compiled_in_orig
 }
 
 #[test]
-fn a_theme_name_or_skin_variant_this_build_does_not_know_draws_original_and_the_standard_skin() {
+fn a_theme_name_this_build_does_not_know_draws_original() {
     let _guard = AdoptedAppearance::adopt(choosing("neon"));
     assert_eq!(*current(), Theme::original());
-    assert_eq!(
-        current()
-            .skins
-            .variant("button", &[skins::STANDARD, "bevel"]),
-        skins::STANDARD
-    );
-    let skinned = Skins::standard().with("button", "hologram");
-    assert_eq!(
-        skinned.variant("button", &[skins::STANDARD, "bevel"]),
-        skins::STANDARD
-    );
-    assert_eq!(
-        Skins::standard()
-            .with("button", "bevel")
-            .variant("button", &[skins::STANDARD, "bevel"]),
-        "bevel"
-    );
 }
 
 #[test]
@@ -295,26 +393,10 @@ fn a_published_theme_is_read_whichever_seeddesk_wrote_it() {
     assert!(mutate_published(&neon, |doc| doc["theme"]["name"] = json!("Not A Name")).is_err());
 }
 
-/// Rolling scanlines that change four times a second: a flash.
-fn rolling_scanlines() -> Vec<crate::appearance::effect::Layer> {
-    vec![crate::appearance::effect::Layer {
-        name: "scanlines".into(),
-        parameters: [("strength", 0.08), ("period", 3.0), ("speed", 12.0)]
-            .into_iter()
-            .map(|(name, value)| {
-                (
-                    name.to_owned(),
-                    crate::appearance::effect::Value::Number(value),
-                )
-            })
-            .collect(),
-    }]
-}
-
 /// No theme may opt out of accessibility bounds: accessibility_opt_outs is rejected in theme files
-/// as an unknown field, ignored in published documents, and flash/effect limits always apply.
+/// as an unknown field, ignored in published documents, and flash limits always apply.
 #[test]
-fn no_theme_opts_out_of_the_flash_and_effect_bounds() {
+fn no_theme_opts_out_of_the_flash_bounds() {
     let mut written = serde_json::to_value(Theme::original()).expect("written");
     assert!(written.get("accessibility_opt_outs").is_none());
     written["accessibility_opt_outs"] = json!({ "flashing": true });
@@ -346,57 +428,6 @@ fn no_theme_opts_out_of_the_flash_and_effect_bounds() {
         written["theme"]["accessibility_opt_outs"] = json!({ "flashing": true });
     })
     .is_err());
-
-    // A screen effect changing faster than the bound is left out whole.
-    let mut rolling = published_neon();
-    rolling.theme.effect = Some(rolling_scanlines());
-    assert!(rolling.theme.validate().is_err());
-    let read = mutate_published(&neon, |written| {
-        written["theme"]["effect"] = serde_json::to_value(rolling_scanlines()).expect("json");
-        written["theme"]["accessibility_opt_outs"] = json!({ "flashing": true });
-    })
-    .expect("drawn");
-    assert_eq!(read.theme.effect, None);
-}
-
-/// Skins is an open map, so overlaying a published theme onto Original (which names no skins) must
-/// preserve all published skin entries rather than keeping only keys present in the base.
-#[test]
-fn a_published_theme_carries_its_skin_choices_to_a_reader_that_does_not_ship_it() {
-    let mut neon = published_neon();
-    neon.theme.skins = Skins::standard()
-        .with("button", "hologram")
-        .with("menu_panel", "bracketed");
-    let bytes = neon.to_bytes().expect("written");
-    let read = Published::read(&bytes).expect("read back");
-    assert_eq!(read, neon, "every skin choice travels");
-    assert_eq!(
-        read.theme
-            .skins
-            .variant("button", &["standard", "hologram"]),
-        "hologram",
-        "a reader that knows the variant draws it"
-    );
-    assert_eq!(
-        read.theme.skins.variant("menu_panel", &["standard"]),
-        "standard",
-        "a reader that does not know the variant draws standard"
-    );
-
-    // A newer SeedDesk writing one entry in a form this build cannot hold
-    // keeps every other choice, and that kind draws as standard.
-    let read = mutate_published(&neon, |newer| {
-        newer["theme"]["skins"]["slider"] = json!({"variant": "plasma", "speed": 2});
-    })
-    .expect("still drawn");
-    assert_eq!(read.theme.skins, neon.theme.skins);
-
-    // An older document that wrote no skins keeps the reader's own.
-    let read = mutate_published(&neon, |older| {
-        parent_object(older, &["theme"]).remove("skins");
-    })
-    .expect("still drawn");
-    assert_eq!(read.theme.skins, Skins::standard());
 }
 
 #[test]
@@ -762,35 +793,35 @@ fn the_portal_accent_is_the_colour_the_chosen_theme_marks_things_in() {
 }
 
 /// Unshipped published themes preserve valid scenes over Original (which names none), while
-/// silently dropping unknown moments, unknown scene names, and out-of-bounds durations.
+/// silently dropping unknown moments, timelines this build cannot read, and out-of-bounds
+/// durations.
 #[test]
 fn a_published_theme_s_scenes_are_taken_moment_by_moment() {
-    use super::scenes::{Moment, Scene, SceneName, Scenes};
+    use super::scenes::{Moment, Scene, Scenes};
+    let timeline = json!({"steps": [{"draw": [{"fill": {"color": "curtain"}}]}]});
+    let unlock = json!({"duration_ms": 800, "timeline": timeline});
     let mut neon = published_neon();
     neon.theme.scenes = Scenes {
-        unlock: Some(Scene {
-            name: SceneName::BootReadout,
-            duration_ms: 800,
-        }),
+        unlock: Some(serde_json::from_value::<Scene>(unlock).expect("a scene")),
         ..Scenes::NONE
     };
     let bytes = neon.to_bytes().expect("written");
     assert_eq!(Published::read(&bytes).expect("read back"), neon);
 
     let read = mutate_published(&neon, |newer| {
-        newer["theme"]["scenes"]["maximise"] = json!({"name": "crt_warmup", "duration_ms": 300});
-        newer["theme"]["scenes"]["lock"] = json!({"name": "hologram_fold", "duration_ms": 500});
-        newer["theme"]["scenes"]["resume"] = json!({"name": "lights_up", "duration_ms": 9000});
+        newer["theme"]["scenes"]["maximise"] = json!({"duration_ms": 300, "timeline": timeline});
+        newer["theme"]["scenes"]["lock"] = json!({"duration_ms": 500, "timeline": "a later form"});
+        newer["theme"]["scenes"]["resume"] = json!({"duration_ms": 9000, "timeline": timeline});
     })
     .expect("still drawn");
     assert_eq!(
         read.theme.scenes.at(Moment::Unlock),
-        neon.theme.scenes.unlock
+        neon.theme.scenes.unlock.as_ref()
     );
     assert_eq!(
-        read.theme.scenes.at(Moment::Lock).map(|scene| scene.name),
-        Some(SceneName::Unknown),
-        "a scene this build lacks plays nothing"
+        read.theme.scenes.at(Moment::Lock),
+        None,
+        "a scene this build cannot read plays nothing"
     );
     assert_eq!(read.theme.scenes.at(Moment::Resume), None);
 
@@ -798,6 +829,78 @@ fn a_published_theme_s_scenes_are_taken_moment_by_moment() {
     // nothing of them.
     let original = serde_json::to_string(&Theme::original()).expect("written");
     assert!(!original.contains("scenes"));
+}
+
+/// A theme writes each scene's timeline. One this build cannot read, or past its limits, refuses a
+/// theme's own file and says why; a published theme goes without that scene and keeps the rest.
+#[test]
+fn a_scene_s_timeline_is_read_whole_or_refused_by_name() {
+    use super::scenes::{Moment, Scene};
+    let drawing = |draw: Value| json!({"steps": [{"draw": [draw]}]});
+    let known = drawing(json!({"fill": {"color": {"fade": ["curtain", "progress"]}}}));
+    let sci_fi = named("sci-fi").expect("Sci-Fi ships");
+    let file = |lock: &Value| {
+        let mut written = serde_json::to_value(&sci_fi).expect("json");
+        written["scenes"]["lock"] = lock.clone();
+        Theme::parse(&written.to_string())
+    };
+    let published = |lock: &Value| {
+        mutate_published(&published_neon(), |theme| {
+            theme["theme"]["scenes"] = json!({
+                "lock": lock, "unlock": {"duration_ms": 480, "timeline": known}
+            });
+        })
+        .expect("the theme is read whatever its scene is")
+        .theme
+    };
+
+    let written = json!({"duration_ms": 480, "timeline": known});
+    for theme in [file(&written).expect("a theme's file"), published(&written)] {
+        let scene = theme.scenes.at(Moment::Lock).expect("a scene");
+        let again = serde_json::to_value(scene).expect("written");
+        assert_eq!(again, written);
+        assert_eq!(
+            serde_json::from_value::<Scene>(again).expect("read back"),
+            *scene
+        );
+    }
+
+    let filling = |color: Value| drawing(json!({"fill": {"color": color}}));
+    let typing = drawing(json!({"readout": {
+        "lines": [["pasword"]], "left": 0, "top": 0, "shown": 1, "color": "text"
+    }}));
+    for (timeline, told) in [
+        (drawing(json!({"ripple": {"color": "curtain"}})), "`ripple`"),
+        (filling(json!("curtian")), "`curtian`"),
+        (filling(json!({"fade": ["text", {"sine": 1}]})), "`sine`"),
+        (filling(json!({"fade": ["text", "progres"]})), "`progres`"),
+        (
+            filling(json!({"fade": ["text", true]})),
+            "a number or an operation",
+        ),
+        (typing, "`pasword`"),
+        (json!({"steps": [], "loops": 3}), "`loops`"),
+        (json!("a later form"), "a later form"),
+        (
+            json!({"steps": vec![json!({"draw": []}); 1000]}),
+            "lock scene",
+        ),
+        (
+            filling(json!({"fade": ["text", {"value": "gone"}]})),
+            "gone",
+        ),
+    ] {
+        let written = json!({"duration_ms": 480, "timeline": timeline});
+        assert_err_contains(file(&written), &[told]);
+        let theme = published(&written);
+        assert_eq!(theme.scenes.at(Moment::Lock), None, "{told}");
+        assert!(theme.scenes.at(Moment::Unlock).is_some(), "{told}");
+    }
+    assert_err_contains(file(&json!({"duration_ms": 480})), &["timeline"]);
+    assert_err_contains(
+        file(&json!({"duration_ms": 5000, "timeline": known})),
+        &["lock scene"],
+    );
 }
 
 #[test]
@@ -810,12 +913,6 @@ fn a_scene_outside_its_bounds_is_refused() {
         written["scenes"]["unlock"]["duration_ms"] = json!(duration);
         assert_err_contains(Theme::parse(&written.to_string()), &["unlock scene"]);
     }
-    let mut unknown: Value = serde_json::to_value(&shipped).expect("json");
-    unknown["scenes"]["unlock"]["name"] = json!("hologram_fold");
-    assert!(
-        Theme::parse(&unknown.to_string()).is_ok(),
-        "an unknown scene draws nothing"
-    );
 }
 
 #[test]
@@ -834,4 +931,235 @@ fn published_themes_refuse_each_nonpositive_denominator_metric() {
         }
     }
     assert_eq!(Published::read(&good.to_bytes().unwrap()).unwrap(), good);
+}
+
+#[test]
+fn published_themes_omit_bundle_and_ignore_unknown_bundle_fields_without_losing_daylight() {
+    let night = daylight::Step::at(23, 0);
+    let mut bundled = 0usize;
+    let mut daylight_checked = 0usize;
+    for shipped in SHIPPED {
+        let parsed = Theme::parse(shipped.file).expect("shipped theme parses");
+        if parsed.bundle.is_none() {
+            continue;
+        }
+        bundled += 1;
+        let prefs = choosing(shipped.name).preferences;
+        let day = Published::of_at(&prefs, daylight::Step::DAY);
+        let at_night = Published::of_at(&prefs, night);
+        if !parsed.daylight.is_empty() {
+            daylight_checked += 1;
+            assert_ne!(
+                at_night.theme.palette, day.theme.palette,
+                "{} night daylight changes the published palette",
+                shipped.name
+            );
+        }
+
+        let bytes = at_night.to_bytes().expect("published bytes");
+        let raw: Value = serde_json::from_slice(&bytes).expect("published JSON");
+        assert!(
+            raw["theme"].get("bundle").is_none(),
+            "{}: Published::to_bytes must omit bundle for older-build compatibility",
+            shipped.name
+        );
+
+        let round_trip = Published::read(&bytes).expect("published round-trip");
+        assert_eq!(
+            round_trip.theme.palette, at_night.theme.palette,
+            "{}: round-trip preserves published daylight palette",
+            shipped.name
+        );
+        assert_eq!(
+            round_trip.theme.bundle, parsed.bundle,
+            "{}: reader keeps its own base bundle",
+            shipped.name
+        );
+
+        // Simulate a document written by another build that includes `bundle` with unknown
+        // top-level and `bundle.materials[0]` fields: reader must ignore `bundle` and keep
+        // the published daylight palette without falling back.
+        let read_with_unknown = mutate_published(&at_night, |doc| {
+            doc["theme"]["bundle"] = json!({
+                "bundle_schema": 2,
+                "future_bundle_flag": true,
+                "assets": [],
+                "materials": [{
+                    "id": "future-material",
+                    "role": "surface_material",
+                    "wgsl_path": "materials/future.wgsl",
+                    "sha256": "0".repeat(64),
+                    "uniforms": [
+                        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+                        0.0, 0.0
+                    ],
+                    "uses_clock": true,
+                    "future_material_field": "unsupported"
+                }]
+            });
+        })
+        .unwrap_or_else(|error| {
+            panic!(
+                "{}: Published::read must ignore unknown bundle fields: {error}",
+                shipped.name
+            )
+        });
+        assert_eq!(
+            read_with_unknown.theme.palette, at_night.theme.palette,
+            "{}: unknown bundle fields must not drop published daylight palette",
+            shipped.name
+        );
+        assert_eq!(
+            read_with_unknown.theme.bundle, parsed.bundle,
+            "{}: reader keeps its own base bundle when ignoring published bundle",
+            shipped.name
+        );
+    }
+    assert!(bundled > 0, "at least one shipped theme carries a bundle");
+    assert!(
+        daylight_checked > 0,
+        "at least one bundled shipped theme exercises daylight"
+    );
+
+    // An unshipped theme published with unknown bundle fields also keeps its palette and
+    // falls back to Original's absent bundle.
+    let neon = published_neon();
+    let neon_read = mutate_published(&neon, |doc| {
+        doc["theme"]["bundle"] = json!({
+            "bundle_schema": 2,
+            "future_bundle_flag": true,
+            "assets": [],
+            "materials": [{
+                "id": "future-material",
+                "role": "surface_material",
+                "wgsl_path": "materials/future.wgsl",
+                "sha256": "0".repeat(64),
+                "future_material_field": true
+            }]
+        });
+    })
+    .expect("unshipped published theme ignores unknown bundle fields");
+    assert_eq!(neon_read, neon);
+    assert!(neon_read.theme.bundle.is_none());
+}
+
+/// A SeedDesk from before recipes does not know `skin_recipes` and passes over it as it does every
+/// field of a theme it has never heard of, so it keeps the whole palette. One that has recipes
+/// carries them whole, and loses only those it cannot draw.
+#[test]
+fn published_skin_recipes_reach_those_who_know_them_and_cost_the_others_nothing() {
+    use crate::appearance::skin::{Kind, STANDARD};
+
+    let night = daylight::Step::at(23, 0);
+    let paper = choosing("paper").preferences;
+    let mut turned = Published::of_at(&paper, night);
+    let dusk = turned.theme.palette.clone();
+    assert_ne!(dusk, Published::of(&paper).theme.palette, "it turns");
+    let recipes = json!({
+        "button": { "ops": [
+            { "draw": "standard" },
+            { "when": [{ "hovered": true }], "draw": { "edge_band": {
+                "side": "bottom", "thickness": { "px": 2.0 },
+                "color": { "mix": ["face", "accent", 0.7] } } } },
+        ] },
+        "card": { "ops": [{ "draw": { "box": { "fill": { "solid": "face" } } } }] },
+    });
+    turned.theme.skin_recipes = serde_json::from_value(recipes.clone()).expect("recipes");
+    turned.theme.validate().expect("a drawable theme");
+
+    let written: Value = serde_json::from_slice(&turned.to_bytes().unwrap()).unwrap();
+    assert_eq!(written["theme"]["skin_recipes"], recipes);
+    let read = Published::read(&turned.to_bytes().unwrap()).expect("read back");
+    assert_eq!(read.theme.skin_recipes, turned.theme.skin_recipes);
+    assert_eq!(read.theme.palette, dusk);
+    let button = Kind::Button;
+    assert!(button.recipe(&read.theme).is_some());
+    assert_eq!(button.variant(&read.theme), STANDARD);
+
+    // Under a name a build does not know, recipes are what any newer field is to this one.
+    let older = mutate_published(&turned, |doc| {
+        let theme = parent_object(doc, &["theme"]);
+        let recipes = theme.remove("skin_recipes").expect("published recipes");
+        theme.insert("skin_recipes_to_come".into(), recipes);
+    })
+    .expect("a field nobody here knows is passed over");
+    assert_eq!(older.theme.palette, dusk);
+    assert!(older.theme.skin_recipes.is_empty());
+
+    // Operations, controls and shapes from a later SeedDesk, and values past the limits, cost the
+    // theme that one recipe.
+    for newer in [
+        json!({ "ops": [{ "draw": { "hologram": { "depth": 3 } } }] }),
+        json!({ "ops": [{ "draw": "standard", "easing": "spring" }] }),
+        json!({ "ops": [] }),
+        json!({ "ops": [{ "within": "thumb", "draw": "standard" }] }),
+        json!("bevelled"),
+        json!(null),
+    ] {
+        let read = mutate_published(&turned, |doc| {
+            doc["theme"]["skin_recipes"]["button"] = newer.clone();
+            doc["theme"]["skin_recipes"]["hologram"] = recipes["card"].clone();
+        })
+        .expect("still drawn");
+        assert_eq!(read.theme.palette, dusk, "{newer}");
+        assert!(button.recipe(&read.theme).is_none(), "{newer}");
+        assert!(Kind::Card.recipe(&read.theme).is_some());
+    }
+    for unreadable in [json!([]), json!("recipes"), json!(null), json!({})] {
+        let read = mutate_published(&turned, |doc| {
+            doc["theme"]["skin_recipes"] = unreadable.clone();
+        })
+        .expect("still drawn");
+        assert_eq!(read.theme.palette, dusk);
+        assert!(read.theme.skin_recipes.is_empty());
+    }
+
+    // Themes without recipes are written as they always were.
+    let neon = published_neon();
+    let plain: Value = serde_json::from_slice(&neon.to_bytes().unwrap()).unwrap();
+    assert!(plain["theme"].get("skin_recipes").is_none());
+    assert_eq!(Published::read(&neon.to_bytes().unwrap()).unwrap(), neon);
+}
+
+#[test]
+fn published_themes_strip_legacy_desktop_print_and_preserve_kohaku_bundle() {
+    let kohaku = named("kohaku").expect("kohaku ships");
+    let expected_bg = kohaku
+        .bundle
+        .as_ref()
+        .and_then(|bundle| bundle.background_image.clone())
+        .expect("kohaku carries bundle.background_image");
+    let published = Published {
+        accent: Accent::ORIGINAL,
+        theme: kohaku.clone(),
+    };
+    for legacy in [json!("koi"), json!("another-print"), json!(null)] {
+        let read = mutate_published(&published, |doc| {
+            doc["theme"]["desktop_print"] = legacy.clone();
+        })
+        .unwrap_or_else(|error| {
+            panic!("legacy desktop_print={legacy} must be ignored cleanly: {error}")
+        });
+        assert_eq!(
+            read.theme
+                .bundle
+                .as_ref()
+                .and_then(|bundle| bundle.background_image.as_ref()),
+            Some(&expected_bg),
+            "kohaku keeps its local base bundle background_image when reading legacy published doc"
+        );
+    }
+
+    // Legacy `desktop_print` on an unshipped theme is also safely stripped.
+    let neon = published_neon();
+    let neon_read = mutate_published(&neon, |doc| {
+        doc["theme"]["desktop_print"] = json!("koi");
+    })
+    .expect("unshipped published theme ignores legacy desktop_print");
+    assert_eq!(neon_read, neon);
+
+    // Direct Theme::parse refuses unknown legacy `desktop_print` field.
+    let mut written = serde_json::to_value(&kohaku).expect("kohaku serializes");
+    written["desktop_print"] = json!("koi");
+    assert!(Theme::parse(&written.to_string()).is_err());
 }

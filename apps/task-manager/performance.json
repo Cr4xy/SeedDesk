@@ -29,6 +29,39 @@
         "frame",
         "budget"
       ]
+    },
+    {
+      "id": "task-manager.performance_refresh",
+      "package": "app:task-manager",
+      "test": "performance::performance_refresh_with_hours_of_history",
+      "component": "app:task-manager",
+      "units": "processor meters on the page",
+      "description": "Run one periodic refresh timer tick and worker snapshot arrival on the Performance page through Task Manager's window and shell while a screen reader asks for the window, with every reading the recorder keeps in the graphs; scale multiplies the machine's processors",
+      "sources": [
+        "src/main.rs",
+        "src/app.rs",
+        "src/app/timeline.rs",
+        "src/paint.rs",
+        "src/layout.rs",
+        "src/inspect.rs"
+      ],
+      "shared_sources": {
+        "seeddesk-app-window": [
+          "src/shell.rs",
+          "src/shell/accessibility.rs",
+          "src/shell/due.rs",
+          "src/shell/draw.rs"
+        ]
+      },
+      "tags": [
+        "task-manager",
+        "refresh",
+        "paint",
+        "accessibility",
+        "frame",
+        "graph",
+        "history"
+      ]
     }
   ]
 }

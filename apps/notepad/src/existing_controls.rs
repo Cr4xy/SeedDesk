@@ -157,7 +157,7 @@ impl App {
         }
     }
 
-    fn reference_caret_row(&self) -> Option<(usize, &Comparison)> {
+    pub(super) fn reference_caret_row(&self) -> Option<(usize, &Comparison)> {
         let reference = self.active_tab()?.comparison.as_ref()?;
         let line = reference.left.position_of(reference.left.caret()).line;
         let row = reference
@@ -173,7 +173,7 @@ impl App {
         };
         let column = reference.left.caret_column();
         let rows = self.rows_extent();
-        let columns = self.columns_extent();
+        let columns = self.caret_columns();
         self.scroll_row.reveal(row, 1, rows);
         self.scroll_column.reveal(column, 1, columns);
     }
@@ -189,7 +189,8 @@ impl App {
         let Some(row) = view::reference_row(self, layout, index) else {
             return;
         };
-        let across = row.caret_x(caret, seeddesk_ui::text_layout::Affinity::Leading) - row.x;
+        let affinity = crate::editor::editor_affinity(self, caret);
+        let across = row.caret_x(caret, affinity) - row.x;
         let cell = layout.advance.max(1);
         let column = across.max(0) as usize / cell as usize;
         let extent = Extent::new(

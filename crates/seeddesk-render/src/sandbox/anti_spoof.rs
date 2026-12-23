@@ -5,9 +5,18 @@ use std::collections::{HashMap, HashSet};
 
 use seeddesk_scene::{NodeId, NodeKind, RectF, SceneBudget, SceneTree, Transform3D};
 
+use crate::sandbox::chrome_slots::{ChromeSlot, MAX_CHROME_SLOTS};
 use crate::sandbox::host_api::{
     DecorationLayer, EmittedDecoration, MAX_SANDBOX_MATERIAL_PASSES, SANDBOX_FRAME_FILL_OUTPUTS,
     SANDBOX_NODE_ID_BASE,
+};
+use crate::sandbox::text_decor::{
+    MAX_SANDBOX_BG_TEXT_CHARS_PER_FRAME, MAX_SANDBOX_BG_TEXT_NODES_PER_FRAME,
+    MAX_SANDBOX_TEXT_FONT_PX, MAX_SANDBOX_TEXT_LINE_BYTES, MIN_SANDBOX_TEXT_FONT_PX,
+};
+use crate::sandbox::vector_paths::{
+    MAX_SANDBOX_VECTOR_COMMANDS_PER_FRAME, MAX_SANDBOX_VECTOR_PATHS_PER_FRAME,
+    MAX_SANDBOX_VECTOR_PATH_COMMANDS,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -75,11 +84,37 @@ impl HostProtectedZone {
 #[derive(Clone, Debug, Default)]
 pub struct HostProtectedZones {
     pub zones: Vec<HostProtectedZone>,
+    /// The unused chrome of this output the host hands the module, in the
+    /// same coordinates. A decoration bound to one of them is clipped to where
+    /// it shows instead of being kept off every zone.
+    pub chrome_slots: Vec<ChromeSlot>,
 }
 
 impl HostProtectedZones {
     pub fn push(&mut self, kind: ProtectedZoneKind, bounds: RectF) {
         self.zones.push(HostProtectedZone { kind, bounds });
+    }
+
+    /// Hands the module `slots`, each within its limits; one showing nowhere,
+    /// repeating another's id or past [`MAX_CHROME_SLOTS`] is left out.
+    pub fn set_chrome_slots(&mut self, slots: impl IntoIterator<Item = ChromeSlot>) {
+        self.chrome_slots.clear();
+        for slot in slots.into_iter().filter_map(ChromeSlot::sanitized) {
+            if self.chrome_slots.len() >= MAX_CHROME_SLOTS {
+                break;
+            }
+            if self.chrome_slot(slot.slot_id).is_none() {
+                self.chrome_slots.push(slot);
+            }
+        }
+    }
+
+    /// The slot named `slot_id`, if the host handed one.
+    #[must_use]
+    pub fn chrome_slot(&self, slot_id: u64) -> Option<&ChromeSlot> {
+        self.chrome_slots
+            .iter()
+            .find(|slot| slot.slot_id == slot_id)
     }
 
     /// Live surfaces are spliced in after tree build, so the renderer adds their zones separately.
@@ -282,7 +317,8 @@ enum DropReason {
 /// Enforces anti-spoofing, kind/ID/layer/accessibility/exclusive-plane invariants and output bounds
 /// (viewport_size px): every layer's decorations must lie on the output, at most
 /// MAX_SANDBOX_MATERIAL_PASSES draw, and cost-weighted area <= SANDBOX_FRAME_FILL_OUTPUTS outputs
-/// (excess dropped in emission order).
+/// (excess dropped in emission order), the frame's first pass of the bundle's background material
+/// counting as a plain fill. Reduce motion drops material passes but those its bundle keeps.
 pub fn sanitize_decorations(
     emitted: Vec<EmittedDecoration>,
     allowed_layers: &[DecorationLayer],
@@ -319,6 +355,11 @@ pub fn sanitize_decorations(
         (f64::from(output.width) * f64::from(output.height)) * SANDBOX_FRAME_FILL_OUTPUTS as f64;
     let mut fill_used = 0.0f64;
     let mut material_passes = 0usize;
+    let mut background_drawn = false;
+    let mut bg_text_nodes = 0usize;
+    let mut bg_text_glyphs = 0usize;
+    let mut vector_paths = 0usize;
+    let mut vector_commands = 0usize;
 
     // Record original group children so we can prune foreground/chrome groups
     // whose children were all stripped.
@@ -344,13 +385,36 @@ pub fn sanitize_decorations(
     for dec in emitted {
         let id = dec.node.id;
 
-        if !is_allowed_sandbox_node(&dec.node, &budget) {
+        if !is_allowed_sandbox_node(&dec.node, dec.layer, &budget) {
             stats.stripped_forbidden_kind += 1;
             dropped.insert(id, DropReason::ForbiddenKind);
             continue;
         }
 
-        if !allowed_layers.contains(&dec.layer) {
+        // A decoration in a chrome slot is allowed by the slot, which the host handed only to a
+        // theme granted it, and drawn at the chrome's own depth clipped to where the slot
+        // shows: only plain pictures, and never while the person asked for stillness.
+        let slot = match dec.chrome_slot {
+            None => None,
+            Some(slot_id) => {
+                let Some(slot) = protected.chrome_slot(slot_id).filter(|_| {
+                    dec.layer == DecorationLayer::WindowChromeDecoration
+                        && is_slot_picture(&dec.node.kind)
+                }) else {
+                    stats.stripped_forbidden_kind += 1;
+                    dropped.insert(id, DropReason::ForbiddenKind);
+                    continue;
+                };
+                if accessibility.screen_effects_off || accessibility.reduce_motion {
+                    stats.suppressed_by_accessibility += 1;
+                    dropped.insert(id, DropReason::Accessibility);
+                    continue;
+                }
+                Some(slot)
+            }
+        };
+
+        if slot.is_none() && !allowed_layers.contains(&dec.layer) {
             stats.stripped_disallowed_layer += 1;
             dropped.insert(id, DropReason::DisallowedLayer);
             continue;
@@ -364,9 +428,12 @@ pub fn sanitize_decorations(
             dropped.insert(id, DropReason::Accessibility);
             continue;
         }
+        // A material its bundle keeps under Reduce motion is drawn still, as the desktop draws
+        // it: the renderer holds a simulation as it stands and its clock reads nothing.
         if accessibility.reduce_motion
             && (dec.layer == DecorationLayer::AmbientForeground
-                || matches!(dec.node.kind, NodeKind::MaterialPass { .. }))
+                || (matches!(dec.node.kind, NodeKind::MaterialPass { .. })
+                    && !dec.material.kept_under_reduce_motion))
         {
             stats.suppressed_by_accessibility += 1;
             dropped.insert(id, DropReason::Accessibility);
@@ -392,8 +459,17 @@ pub fn sanitize_decorations(
 
             // 5. Anti-UI-spoofing overlap check for foreground & chrome
             // layers. Background decorations stay strictly behind host
-            // surfaces and are never elevated above host UI.
-            if matches!(
+            // surfaces and are never elevated above host UI. A chrome slot's
+            // decoration may lie over zones, as the host clips it to the
+            // slot's visible rectangles, none of which covers a control, the
+            // host's text or another window; it must show in one of them.
+            if let Some(slot) = slot {
+                if !slot.shows(world_bounds) {
+                    stats.stripped_offscreen += 1;
+                    dropped.insert(id, DropReason::Offscreen);
+                    continue;
+                }
+            } else if matches!(
                 dec.layer,
                 DecorationLayer::AmbientForeground | DecorationLayer::WindowChromeDecoration
             ) && protected.intersects(world_bounds)
@@ -403,6 +479,29 @@ pub fn sanitize_decorations(
                 continue;
             }
 
+            if let NodeKind::GlyphRun { glyphs, .. } = &dec.node.kind {
+                if bg_text_nodes >= MAX_SANDBOX_BG_TEXT_NODES_PER_FRAME
+                    || bg_text_glyphs.saturating_add(glyphs.len())
+                        > MAX_SANDBOX_BG_TEXT_CHARS_PER_FRAME
+                {
+                    stats.stripped_over_budget += 1;
+                    dropped.insert(id, DropReason::OverBudget);
+                    continue;
+                }
+            }
+
+            if let NodeKind::VectorPath { commands, .. } = &dec.node.kind {
+                if vector_paths >= MAX_SANDBOX_VECTOR_PATHS_PER_FRAME
+                    || commands.len() > MAX_SANDBOX_VECTOR_PATH_COMMANDS
+                    || vector_commands.saturating_add(commands.len())
+                        > MAX_SANDBOX_VECTOR_COMMANDS_PER_FRAME
+                {
+                    stats.stripped_over_budget += 1;
+                    dropped.insert(id, DropReason::OverBudget);
+                    continue;
+                }
+            }
+
             let weight = match dec.node.kind {
                 NodeKind::MaterialPass { quality_cost, .. } => {
                     if material_passes >= MAX_SANDBOX_MATERIAL_PASSES {
@@ -410,7 +509,30 @@ pub fn sanitize_decorations(
                         dropped.insert(id, DropReason::OverBudget);
                         continue;
                     }
-                    f64::from(quality_cost.max(1))
+                    // The frame's first background pass counts as a plain fill, whatever its
+                    // shader costs: the desktop draws a theme's background at any cost too, and
+                    // any other pass, or a second background, is weighed by what it costs.
+                    // A simulation's step is weighed on the pixels its targets hold.
+                    if dec.material.background
+                        && dec.layer == DecorationLayer::Background
+                        && !background_drawn
+                    {
+                        1.0
+                    } else {
+                        let share = f64::from(dec.material.pixel_share);
+                        let share = if share.is_finite() {
+                            share.clamp(0.0025, 1.0)
+                        } else {
+                            1.0
+                        };
+                        let work = f64::from(quality_cost.max(1)) * share;
+                        // What is shown over the bounds costs a plain fill there at least.
+                        if dec.material.shown {
+                            work.max(1.0)
+                        } else {
+                            work
+                        }
+                    }
                 }
                 _ => 1.0,
             };
@@ -423,6 +545,14 @@ pub fn sanitize_decorations(
             fill_used += fill;
             if matches!(dec.node.kind, NodeKind::MaterialPass { .. }) {
                 material_passes += 1;
+                background_drawn |=
+                    dec.material.background && dec.layer == DecorationLayer::Background;
+            } else if let NodeKind::GlyphRun { glyphs, .. } = &dec.node.kind {
+                bg_text_nodes += 1;
+                bg_text_glyphs += glyphs.len();
+            } else if let NodeKind::VectorPath { commands, .. } = &dec.node.kind {
+                vector_paths += 1;
+                vector_commands += commands.len();
             }
         } else if let NodeKind::Group { clip, opacity, .. } = &dec.node.kind {
             if !opacity.is_finite() || !(0.0..=1.0).contains(opacity) {
@@ -448,10 +578,19 @@ pub fn sanitize_decorations(
     // were stripped.
     loop {
         let surviving_ids: HashSet<NodeId> = candidates.iter().map(|d| d.node.id).collect();
+        let slots: HashMap<NodeId, Option<u64>> = candidates
+            .iter()
+            .map(|d| (d.node.id, d.chrome_slot))
+            .collect();
         let mut to_remove: Vec<(NodeId, DropReason)> = Vec::new();
 
         for dec in &candidates {
             if let Some(pid) = dec.parent_id {
+                // A child is in its parent's slot or in none, as its parent is.
+                if slots.get(&pid).is_some_and(|slot| *slot != dec.chrome_slot) {
+                    to_remove.push((dec.node.id, DropReason::ForbiddenKind));
+                    continue;
+                }
                 if !surviving_ids.contains(&pid) {
                     let reason = dropped
                         .get(&pid)
@@ -518,7 +657,25 @@ fn finite_extent(value: f32) -> f32 {
     }
 }
 
-fn is_allowed_sandbox_node(node: &seeddesk_scene::SceneNode, budget: &SceneBudget) -> bool {
+/// What a chrome slot may hold: plain pictures only, never text, a control,
+/// a window, a blur of what lies behind or a shader pass, which the host may
+/// draw once for every piece of the slot that shows.
+const fn is_slot_picture(kind: &NodeKind) -> bool {
+    matches!(
+        kind,
+        NodeKind::Group { .. }
+            | NodeKind::SdfBox { .. }
+            | NodeKind::Image { .. }
+            | NodeKind::VectorPath { .. }
+            | NodeKind::Mesh3D { .. }
+    )
+}
+
+fn is_allowed_sandbox_node(
+    node: &seeddesk_scene::SceneNode,
+    layer: DecorationLayer,
+    budget: &SceneBudget,
+) -> bool {
     if node.id.0 < SANDBOX_NODE_ID_BASE {
         return false;
     }
@@ -526,18 +683,31 @@ fn is_allowed_sandbox_node(node: &seeddesk_scene::SceneNode, budget: &SceneBudge
     if node.shown_text.is_some() || node.control_anchor.is_some() {
         return false;
     }
-    if matches!(
-        node.kind,
-        NodeKind::GlyphRun { .. }
-            | NodeKind::ControlAnchorNode { .. }
-            | NodeKind::ExternalSurface { .. }
-            | NodeKind::BackdropBlur { .. }
-            | NodeKind::WaveField { .. }
-            | NodeKind::Optics { .. }
-            | NodeKind::ContourChart { .. }
-            | NodeKind::MagneticField { .. }
-    ) {
-        return false;
+    match &node.kind {
+        // Decorative text is structurally allowed ONLY on Background (behind
+        // every window and desktop surface), must carry real positioned glyphs,
+        // and may never attach host copyable-text metadata (`shown_line`).
+        NodeKind::GlyphRun {
+            shown_line,
+            glyphs,
+            font_size_px,
+            ..
+        } => {
+            if layer != DecorationLayer::Background
+                || shown_line.is_some()
+                || glyphs.is_empty()
+                || glyphs.len() > MAX_SANDBOX_TEXT_LINE_BYTES
+                || !(MIN_SANDBOX_TEXT_FONT_PX..=MAX_SANDBOX_TEXT_FONT_PX).contains(font_size_px)
+            {
+                return false;
+            }
+        }
+        NodeKind::ControlAnchorNode { .. }
+        | NodeKind::ExternalSurface { .. }
+        | NodeKind::BackdropBlur { .. } => {
+            return false;
+        }
+        _ => {}
     }
     node.validate(budget).is_ok()
 }

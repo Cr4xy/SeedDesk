@@ -255,6 +255,42 @@ impl From<&str> for Failure {
     }
 }
 
+/// What a form page says went wrong, by what ends it. A reading that failed is over once one
+/// succeeds; a refused change or a value not taken stays until the person acts again, so that the
+/// page reading itself anew never takes it away unread.
+#[derive(Debug, Default)]
+pub struct Failures {
+    unread: Option<Failure>,
+    refused: Option<Failure>,
+}
+impl Failures {
+    /// The page read everything it shows, or could not.
+    pub fn read(&mut self, result: Result<(), Failure>) {
+        self.unread = result.err();
+    }
+    pub fn refuse(&mut self, reason: Failure) {
+        self.refused = Some(reason);
+    }
+    /// The person did something new, so what the last thing came to has been read.
+    pub fn acted(&mut self) {
+        self.refused = None;
+    }
+    /// Whether the page could not be read.
+    pub fn unread(&self) -> bool {
+        self.unread.is_some()
+    }
+    pub fn notice(&self) -> Option<String> {
+        let refused = self.refused.as_ref().map(Failure::render);
+        let unread = self.unread.as_ref().map(Failure::render);
+        match (refused, unread) {
+            (Some(refused), Some(unread)) if refused != unread => {
+                Some(format!("{refused}\n{unread}"))
+            }
+            (refused, unread) => refused.or(unread),
+        }
+    }
+}
+
 impl Failure {
     pub fn publish<M>(&self, status: &mut seeddesk_app_widgets::status_line::Status<M>) {
         use seeddesk_app_widgets::status_line::{Tone, Words};
@@ -265,5 +301,31 @@ impl Failure {
                 .expect("validated Settings failure message"),
             None => status.say(Words::trouble(detail)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Failure, Failures};
+
+    #[test]
+    fn a_good_reading_ends_only_a_failed_one_and_a_refusal_waits_for_the_person() {
+        let mut failures = Failures::default();
+        assert_eq!(failures.notice(), None);
+        failures.read(Err("No answer.".into()));
+        failures.refuse("Not saved.".into());
+        assert!(failures.unread());
+        assert_eq!(failures.notice().as_deref(), Some("Not saved.\nNo answer."));
+        failures.read(Ok(()));
+        assert_eq!(failures.notice().as_deref(), Some("Not saved."));
+        failures.read(Err(Failure::External("Not saved.".into())));
+        assert_eq!(
+            failures.notice().as_deref(),
+            Some("Not saved."),
+            "the same reason is said once"
+        );
+        failures.acted();
+        failures.read(Ok(()));
+        assert_eq!(failures.notice(), None);
     }
 }

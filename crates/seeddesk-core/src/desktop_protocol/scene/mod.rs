@@ -2,6 +2,7 @@ use super::*;
 
 mod appearance;
 mod background_program;
+mod chrome_slots;
 mod composition;
 mod cursor;
 mod cursor_comet;
@@ -19,6 +20,7 @@ mod solid;
 
 pub use appearance::*;
 pub use background_program::*;
+pub use chrome_slots::*;
 pub use composition::*;
 pub use cursor::*;
 pub use cursor_comet::*;

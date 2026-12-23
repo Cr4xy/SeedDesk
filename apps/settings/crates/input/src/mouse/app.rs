@@ -29,6 +29,8 @@ pub const SWITCH_ACTION: WidgetSource = widget_source!(Action);
 /// Where turning the selected touchpad on or off is carried out: the press,
 /// the command and its key all end in [`App::set_enabled`].
 pub const TOUCHPAD_ACTION: WidgetSource = widget_source!(Action);
+pub const WHEEL_ACTION: WidgetSource = widget_source!(Action);
+pub const SCROLL_ACTION: WidgetSource = widget_source!(Action);
 pub const STATUS_DEFINITION: WidgetSource = widget_source!(Definition);
 
 pub const RESTING_MESSAGE: &str =
@@ -53,16 +55,21 @@ pub enum Target {
     /// The selected touchpad's Off or On, by the state it asks for rather
     /// than by toggling whatever it is now.
     Enabled(bool),
-    /// An absolute wheel amount offered by the existing command sheet.
+    /// An absolute wheel amount, in percent.
     WheelAmount(u16),
     ResetWheelAmount,
+    RailScrollbar,
+    SettingsScrollbar,
     /// The pad, which does nothing at all and exists to be moved across.
     Pad,
 }
 
 impl Target {
     const fn is_button(self) -> bool {
-        !matches!(self, Self::Track | Self::Pad)
+        !matches!(
+            self,
+            Self::Track | Self::Pad | Self::RailScrollbar | Self::SettingsScrollbar
+        )
     }
 }
 
@@ -786,6 +793,19 @@ impl App {
             .is_some_and(|device| device.configured.wheel_scroll_factor.is_some())
     }
 
+    /// Which of the offered answers stands: the default while nothing was chosen, and none for an
+    /// amount set elsewhere that is not one of them.
+    #[must_use]
+    pub fn wheel_answer(&self) -> Option<usize> {
+        let device = self.shown_device()?;
+        match device.configured.wheel_scroll_factor {
+            None => Some(model::WHEEL_PERCENTS.len()),
+            Some(factor) => model::WHEEL_PERCENTS
+                .iter()
+                .position(|percent| f64::from(*percent) / 100.0 == factor),
+        }
+    }
+
     #[must_use]
     pub fn saving_wheel_scroll_factor(&self) -> bool {
         self.wanted(Intent::WheelFactor(None)).is_some()
@@ -1125,7 +1145,11 @@ impl App {
         let trail_before = self.trail_area(layout.practice.pad);
         let peak = self.practice.peak;
         let dragging = self.dragging;
+        let scrolled = (self.rail_scroll.offset(), self.settings_scroll.offset());
         self.pointer_moved(x, y, at);
+        if scrolled != (self.rail_scroll.offset(), self.settings_scroll.offset()) {
+            return Damage::area(layout.window);
+        }
         let mut damage = Damage::Nothing;
         let after = layout.target(x, y);
         if before != after {
@@ -1185,6 +1209,17 @@ impl App {
         let before = self.pointer;
         self.pointer = Some((x, y));
         let layout = layout::compute(self);
+        if self.rail_scroll.held() {
+            let rail = &layout.rail;
+            return self.rail_scroll.drag(rail.bar, x, y, rail.extent);
+        }
+        if self.settings_scroll.held() {
+            // The pad moves with the rest, so a trail on it is over.
+            return self
+                .settings_scroll
+                .drag(layout.settings_bar, x, y, layout.settings_extent)
+                | self.practice.left();
+        }
         let mut changed = before != self.pointer;
         if self.pressed == Some(Target::Track) {
             let notch = self.held_notch(&layout, x);
@@ -1216,6 +1251,8 @@ impl App {
         self.pressed.take().is_some()
             | self.dragging.take().is_some()
             | self.hold.take().is_some()
+            | self.rail_scroll.release()
+            | self.settings_scroll.release()
             | self.practice.left()
     }
 
@@ -1239,6 +1276,21 @@ impl App {
                 None => self.speed_notch().or(Some(layout.notch_at(x))),
             };
         }
+        match self.pressed {
+            Some(Target::RailScrollbar) => {
+                let rail = &layout.rail;
+                return self.rail_scroll.press(rail.bar, x, y, rail.extent);
+            }
+            Some(Target::SettingsScrollbar) => {
+                return self.settings_scroll.press(
+                    layout.settings_bar,
+                    x,
+                    y,
+                    layout.settings_extent,
+                );
+            }
+            _ => {}
+        }
         if self.pressed == Some(Target::Pad) {
             self.practice.restart();
             return true;
@@ -1250,6 +1302,8 @@ impl App {
         let Some(pressed) = self.pressed.take() else {
             return false;
         };
+        self.rail_scroll.release();
+        self.settings_scroll.release();
         let layout = layout::compute(self);
         if pressed == Target::Track {
             let notch = self.held_notch(&layout, x);
@@ -1298,6 +1352,23 @@ impl App {
         // keeping its position for the next wheel event.
         self.cancel_gesture();
         true
+    }
+
+    /// Bring the card of one setting a search named into view.
+    pub fn reveal(&mut self, setting: &str) -> bool {
+        if !matches!(setting, "Wheel scroll amount" | "Wheel amount") {
+            return false;
+        }
+        let layout = layout::compute(self);
+        let Some(wheel) = layout.wheel else {
+            return false;
+        };
+        let top = wheel.area.y - layout.settings.y + self.settings_scroll.pixels();
+        self.settings_scroll.reveal(
+            usize::try_from(top).unwrap_or(0),
+            usize::try_from(wheel.area.height).unwrap_or(0),
+            layout.settings_extent,
+        )
     }
 
     /// The session's lettering, its size or its accent changed, so every box
@@ -1417,7 +1488,7 @@ impl App {
                 self.set_wheel_scroll_factor(f64::from(percent) / 100.0)
             }
             Target::ResetWheelAmount => self.reset_wheel_scroll_factor(),
-            Target::Track | Target::Pad => true,
+            Target::Track | Target::Pad | Target::RailScrollbar | Target::SettingsScrollbar => true,
         }
     }
 }
@@ -1433,19 +1504,10 @@ impl App {
             (Target::Enabled(true), t("Turn touchpad on").into()),
             (Target::Enabled(false), t("Turn touchpad off").into()),
         ];
-        targets.extend([25u16, 50, 100, 200, 400].map(|percent| {
-            (
-                Target::WheelAmount(percent),
-                crate::localization::message(
-                    "Wheel amount: {percent}%",
-                    &[("percent", &percent.to_string())],
-                ),
-            )
-        }));
-        targets.push((
-            Target::ResetWheelAmount,
-            t("Use default wheel amount").into(),
-        ));
+        targets.extend(
+            (0..model::WHEEL_ANSWERS)
+                .map(|answer| (layout::wheel_target(answer), model::wheel_label(answer))),
+        );
         targets.extend(super::model::Switch::ALL.into_iter().flat_map(|switch| {
             (0..2).map(move |answer| (Target::Answer(switch, answer), switch.label(answer)))
         }));
@@ -1884,6 +1946,85 @@ mod tests {
         assert_eq!(app.answer(Switch::PrimaryButton), Some(1));
         click(&mut app, card.answers[0]);
         assert_eq!(app.answer(Switch::PrimaryButton), Some(0));
+    }
+
+    #[test]
+    fn pressing_a_wheel_answer_saves_it_and_default_withdraws_only_it() {
+        let (sent, mut app) = recorded_two_devices();
+        app.choose(Switch::PrimaryButton, 1);
+        sent.forget();
+        let default = model::WHEEL_PERCENTS.len();
+        assert_eq!(app.wheel_answer(), Some(default));
+        let press = |app: &mut App, answer: usize| {
+            let wheel = layout::compute(app).wheel.expect("a wheel to change");
+            click(app, wheel.answers[answer]);
+        };
+        for (answer, percent) in model::WHEEL_PERCENTS.into_iter().enumerate() {
+            press(&mut app, answer);
+            assert_eq!(app.wheel_answer(), Some(answer));
+            assert_eq!(
+                crate::mouse::paint::wheel_amount_reading(&app),
+                format!("Wheel scroll amount: {percent}%")
+            );
+            let requests = sent.take();
+            assert_eq!(requests.len(), 1);
+            assert_eq!(
+                requests[0]["settings"]["wheel_scroll_factor"],
+                f64::from(percent) / 100.0
+            );
+        }
+        press(&mut app, default);
+        assert_eq!(app.wheel_answer(), Some(default));
+        let requests = sent.take();
+        assert!(requests[0]["settings"]["wheel_scroll_factor"].is_null());
+        assert_eq!(requests[0]["settings"]["left_handed"], true);
+
+        app.set_wheel_scroll_factor(0.3);
+        assert_eq!(app.wheel_answer(), None, "no answer offered stands");
+        assert_eq!(
+            crate::mouse::paint::wheel_amount_reading(&app),
+            "Wheel scroll amount: 30%"
+        );
+    }
+
+    #[test]
+    fn the_scrollbars_are_dragged_and_change_nothing_else() {
+        let (sent, mut app) = recorded(fixture::many_devices(40));
+        app.resized(850, 622);
+        let drag = |app: &mut App, bar: seeddesk_app_widgets::scrollbar::Scrollbar| {
+            let (x, y) = bar.thumb.middle();
+            assert!(app.press(x, y));
+            let damage = app.motion_damage(x, f64::from(bar.track.bottom()) + 50.0, 10);
+            assert_ne!(damage, seeddesk_app_drawing::frames::Damage::Nothing);
+            app.release(x, y);
+            assert!(!app.rail_scroll.held() && !app.settings_scroll.held());
+        };
+        let placed = layout::compute(&app);
+        drag(&mut app, placed.rail.bar);
+        assert_eq!(app.rail_scroll.offset(), placed.rail.extent.furthest());
+        assert_eq!(app.settings_scroll.offset(), 0);
+        drag(&mut app, placed.settings_bar);
+        assert_eq!(
+            app.settings_scroll.offset(),
+            placed.settings_extent.furthest()
+        );
+        assert_eq!(app.selected, Some(1));
+        assert!(sent.take().is_empty());
+    }
+
+    #[test]
+    fn a_search_result_brings_the_wheel_card_into_view() {
+        let mut app = fixture::app(fixture::two_devices());
+        app.resized(850, theme::MINIMUM_HEIGHT as i32);
+        let shown = |app: &App| {
+            let layout = layout::compute(app);
+            let wheel = layout.wheel.expect("a wheel to change").area;
+            layout.settings.intersect(wheel) == wheel
+        };
+        assert!(!shown(&app));
+        assert!(app.reveal("Wheel scroll amount"));
+        assert!(shown(&app));
+        assert!(!app.reveal("Tap to click"));
     }
 
     #[test]

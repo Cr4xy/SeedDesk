@@ -4,7 +4,7 @@ use crate::{
     authoring::{self, AuthoringError, EditPlan, MatchOptions},
     document::Version,
 };
-use seeddesk_app_storage::saved::ReadTask;
+use seeddesk_app_storage::saved::OperationTask;
 use std::{collections::HashMap, ops::Range, sync::Arc};
 
 #[derive(Clone, Debug)]
@@ -30,6 +30,11 @@ pub enum Action {
         selections: Vec<Range<usize>>,
         tab_width: usize,
     },
+    /// Comment out the touched lines with `token`, or take it away from them.
+    ToggleLineComment {
+        selections: Vec<Range<usize>>,
+        token: &'static str,
+    },
     SortUnique {
         selection: Range<usize>,
     },
@@ -40,6 +45,10 @@ pub enum Action {
 impl Action {
     pub fn mutates(&self) -> bool {
         !matches!(self, Self::WordCount { .. })
+    }
+    /// Carry the action out on `text`, saying what went wrong in words for the window.
+    pub fn run(&self, text: &str) -> Result<Outcome, crate::messages::Notice> {
+        self.execute(text).map_err(refusal)
     }
     fn execute(&self, text: &str) -> Result<Outcome, AuthoringError> {
         let plan = match self {
@@ -74,6 +83,9 @@ impl Action {
             } => line_selections(text, selections, |range| {
                 authoring::unindent_lines(text, range, *tab_width)
             }),
+            Self::ToggleLineComment { selections, token } => {
+                authoring::toggle_line_comment(text, selections, token)
+            }
             Self::SortUnique { selection } => authoring::sort_unique_lines(text, selection.clone()),
             Self::WordCount { scope } => {
                 return authoring::word_count(text, scope.clone()).map(|words| Outcome::Words {
@@ -84,6 +96,13 @@ impl Action {
         }?;
         Ok(Outcome::Edits(plan))
     }
+}
+
+fn refusal(_: AuthoringError) -> crate::messages::Notice {
+    crate::messages::notice(
+        "The chosen text scope is no longer valid for this operation.",
+        &[],
+    )
 }
 
 /// Merge complete-line operations from all carets. Overlapping line selections
@@ -138,15 +157,24 @@ pub struct Answer {
 }
 struct Running {
     request: Request,
-    task: ReadTask<Result<Outcome, AuthoringError>>,
+    task: OperationTask<Result<Outcome, AuthoringError>>,
     queued: Option<Request>,
 }
-#[derive(Default)]
 pub struct Worker {
+    /// Rung once an answer can be taken.
+    wake: crate::wake::Wake,
     running: HashMap<String, Running>,
     ready: HashMap<String, (Answer, bool)>,
 }
 impl Worker {
+    pub fn new(wake: crate::wake::Wake) -> Self {
+        Self {
+            wake,
+            running: HashMap::new(),
+            ready: HashMap::new(),
+        }
+    }
+
     pub fn busy(&self) -> bool {
         !self.running.is_empty() || !self.ready.is_empty()
     }
@@ -162,11 +190,17 @@ impl Worker {
         #[cfg(not(test))]
         let task = {
             let working = request.clone();
-            ReadTask::start(move || Ok(working.action.execute(&working.text)))
+            OperationTask::start(
+                move || Ok(working.action.execute(&working.text)),
+                self.wake.ringer(),
+            )
         };
         #[cfg(test)]
-        let task: Result<_, String> =
-            Ok(ReadTask::ready(Ok(request.action.execute(&request.text))));
+        let task: Result<_, String> = {
+            let answer = request.action.execute(&request.text);
+            self.wake.ring();
+            Ok(OperationTask::ready(Ok(answer)))
+        };
         match task {
             Ok(task) => {
                 self.running.insert(
@@ -209,14 +243,7 @@ impl Worker {
             origin: running.request.origin,
             result: result
                 .map_err(crate::messages::Notice::from)
-                .and_then(|result| {
-                    result.map_err(|_| {
-                        crate::messages::notice(
-                            "The chosen text scope is no longer valid for this operation.",
-                            &[],
-                        )
-                    })
-                }),
+                .and_then(|result| result.map_err(refusal)),
         })
     }
     pub fn pending(&self, id: &str, ticket: u64) -> bool {

@@ -266,21 +266,17 @@ fn choice_label(choice: &Choice) -> String {
 
 impl Model for TouchpadGestures {
     fn view(&self) -> View {
-        let mut rows = vec![Row::heading(
-            "touchpad-gestures-heading",
-            t("Touchpad gestures"),
-        )];
         let loaded = self.preferences.is_some();
         let enabled = self
             .preferences
             .as_ref()
             .is_some_and(|preferences| preferences.enabled);
-        rows.push(Row::check(
+        let mut rows = vec![Row::check(
             ON,
             t("Use three- and four-finger swipes for the desktop"),
             loaded && enabled,
             loaded,
-        ));
+        )];
         // Everything after the box, up to Refresh, is about the swipes the
         // desktop takes, so it stands in under it.
         let under = rows.len();
@@ -384,6 +380,11 @@ impl Model for TouchpadGestures {
             service: SERVICE,
             version: SERVICE_VERSION,
         });
+    }
+
+    /// Read as the page opens or comes back into view, by its own changes and by Refresh.
+    fn refresh_within(&self) -> Option<std::time::Duration> {
+        None
     }
 }
 

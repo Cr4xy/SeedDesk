@@ -73,11 +73,21 @@ pub(crate) enum ManagerBanner {
     StopValidation,
 }
 
-const MANAGER_DEPENDENCY_HEADER_HEIGHT: i32 = 68;
-const MANAGER_DEPENDENCY_ROW_HEIGHT: i32 = 76;
-const MANAGER_DEPENDENCY_ROW_GAP: i32 = 8;
-const MANAGER_DEPENDENCY_REFUSAL_HEIGHT: i32 = 22;
-const MANAGER_DEPENDENCY_MORE_HEIGHT: i32 = 24;
+fn manager_dependency_header_height() -> i32 {
+    seeddesk_ui::appearance::metric(68)
+}
+fn manager_dependency_row_height() -> i32 {
+    seeddesk_ui::appearance::metric(76)
+}
+fn manager_dependency_row_gap() -> i32 {
+    seeddesk_ui::appearance::metric(8)
+}
+fn manager_dependency_refusal_height() -> i32 {
+    seeddesk_ui::appearance::metric(22)
+}
+fn manager_dependency_more_height() -> i32 {
+    seeddesk_ui::appearance::metric(24)
+}
 const MANAGER_DEPENDENCY_APPROVE_WIDTH: i32 = 124;
 const MANAGER_DEPENDENCY_DECLINE_WIDTH: i32 = 132;
 const MANAGER_DEPENDENCY_LIST_RESERVE: i32 = 70;
@@ -91,50 +101,50 @@ fn manager_dependency_rows_and_height(
         8i32.saturating_add(
             i32::try_from(refusals)
                 .unwrap_or(i32::MAX)
-                .saturating_mul(MANAGER_DEPENDENCY_REFUSAL_HEIGHT),
+                .saturating_mul(manager_dependency_refusal_height()),
         )
     } else {
         0
     };
     let max_card_height = body_height
         .saturating_sub(MANAGER_DEPENDENCY_LIST_RESERVE)
-        .max(MANAGER_DEPENDENCY_HEADER_HEIGHT + MANAGER_DEPENDENCY_ROW_HEIGHT + 16);
-    let base_height = MANAGER_DEPENDENCY_HEADER_HEIGHT
+        .max(manager_dependency_header_height() + manager_dependency_row_height() + 16);
+    let base_height = manager_dependency_header_height()
         .saturating_add(refusal_height)
         .saturating_add(14);
-    let stride = MANAGER_DEPENDENCY_ROW_HEIGHT + MANAGER_DEPENDENCY_ROW_GAP;
+    let stride = manager_dependency_row_height() + manager_dependency_row_gap();
     let visible = if releases == 0 {
         0
     } else {
         let full_rows_height = i32::try_from(releases)
             .unwrap_or(i32::MAX)
             .saturating_mul(stride)
-            .saturating_sub(MANAGER_DEPENDENCY_ROW_GAP);
+            .saturating_sub(manager_dependency_row_gap());
         if base_height.saturating_add(full_rows_height) <= max_card_height {
             releases
         } else {
             let room = max_card_height
                 .saturating_sub(base_height)
-                .saturating_sub(MANAGER_DEPENDENCY_MORE_HEIGHT);
+                .saturating_sub(manager_dependency_more_height());
             let fit = room
-                .saturating_add(MANAGER_DEPENDENCY_ROW_GAP)
+                .saturating_add(manager_dependency_row_gap())
                 .checked_div(stride)
                 .unwrap_or(1)
                 .max(1);
             usize::try_from(fit).unwrap_or(1).min(releases)
         }
     };
-    let mut height = MANAGER_DEPENDENCY_HEADER_HEIGHT;
+    let mut height = manager_dependency_header_height();
     if visible > 0 {
         let count = i32::try_from(visible).unwrap_or(i32::MAX);
         height = height.saturating_add(
             count
                 .saturating_mul(stride)
-                .saturating_sub(MANAGER_DEPENDENCY_ROW_GAP),
+                .saturating_sub(manager_dependency_row_gap()),
         );
     }
     if visible < releases {
-        height = height.saturating_add(MANAGER_DEPENDENCY_MORE_HEIGHT);
+        height = height.saturating_add(manager_dependency_more_height());
     }
     height = height.saturating_add(refusal_height).saturating_add(14);
     (visible, height)
@@ -169,6 +179,68 @@ pub(crate) fn manager_banner(manager: &MergeManagerModel) -> Option<ManagerBanne
     }
 }
 
+/// The list as it stood when the pointer took it: which entry each row is, and
+/// the card above them. What an entry says still follows the manager; new
+/// entries and another card wait until the pointer leaves.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct HeldManagerRows {
+    keys: Vec<u64>,
+    banner: Option<ManagerBanner>,
+}
+
+impl HeldManagerRows {
+    pub(crate) fn of(manager: &MergeManagerModel) -> Self {
+        Self {
+            keys: manager.entries().iter().map(|entry| entry.key).collect(),
+            banner: manager_banner(manager),
+        }
+    }
+}
+
+/// The entry of every row, newest first. A held row whose entry the history
+/// has dropped meanwhile keeps its place and holds nothing.
+pub(crate) fn manager_rows<'a>(
+    manager: &'a MergeManagerModel,
+    held: Option<&HeldManagerRows>,
+) -> Vec<Option<&'a ManagerEntry>> {
+    let entries = manager.entries();
+    let Some(held) = held else {
+        return entries.into_iter().map(Some).collect();
+    };
+    let by_key: std::collections::HashMap<u64, &ManagerEntry> = entries
+        .into_iter()
+        .map(|entry| (entry.key, entry))
+        .collect();
+    held.keys
+        .iter()
+        .map(|key| by_key.get(key).copied())
+        .collect()
+}
+
+pub(crate) fn manager_row_count(
+    manager: &MergeManagerModel,
+    held: Option<&HeldManagerRows>,
+) -> usize {
+    held.map_or(manager.entries.len(), |held| held.keys.len())
+}
+
+/// The card the list leaves room for.
+pub(crate) fn shown_manager_banner(
+    manager: &MergeManagerModel,
+    held: Option<&HeldManagerRows>,
+) -> Option<ManagerBanner> {
+    held.map_or_else(|| manager_banner(manager), |held| held.banner)
+}
+
+/// Whether the manager still asks what the card above the list shows. While
+/// it does not, the card's room stays empty and answers nothing.
+pub(crate) fn manager_card_stands(
+    manager: &MergeManagerModel,
+    held: Option<&HeldManagerRows>,
+) -> bool {
+    held.is_none_or(|held| held.banner == manager_banner(manager))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ManagerDependencyRowLayout {
     pub(crate) row: Area,
@@ -178,19 +250,68 @@ pub(crate) struct ManagerDependencyRowLayout {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ManagerDependencyLayout {
     pub(crate) card: Area,
+    /// The shown releases, from the question's `first` on.
     pub(crate) rows: Vec<ManagerDependencyRowLayout>,
+    pub(crate) first: usize,
     pub(crate) hidden_releases: usize,
     pub(crate) more_top: Option<i32>,
     pub(crate) refusals_top: i32,
     pub(crate) decline: Option<Area>,
 }
 
+impl ManagerDependencyLayout {
+    /// Where the release at `index` of the question is drawn, while it is.
+    pub(crate) fn row(&self, index: usize) -> Option<&ManagerDependencyRowLayout> {
+        self.rows.get(index.checked_sub(self.first)?)
+    }
+
+    /// The bar the releases scroll by, in the margin the card always keeps
+    /// beside them; it draws nothing while every release is shown.
+    pub(crate) fn scrollbar(&self) -> Scrollbar {
+        let (top, bottom) = self
+            .rows
+            .first()
+            .zip(self.rows.last())
+            .map_or((self.card.y, self.card.y), |(first, last)| {
+                (first.row.y, last.row.y + last.row.height)
+            });
+        Scrollbar {
+            x: self.card.x + self.card.width - (15 + scrollbar_width()) / 2,
+            track_top: top,
+            track_height: bottom - top,
+            total: i64::try_from(self.rows.len() + self.hidden_releases).unwrap_or(i64::MAX),
+            visible: i64::try_from(self.rows.len()).unwrap_or(i64::MAX),
+            offset: i64::try_from(self.first).unwrap_or(i64::MAX),
+        }
+    }
+
+    /// How far the releases scroll.
+    pub(crate) fn furthest(&self) -> usize {
+        self.hidden_releases
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn manager_dependency_layout(
     sidebar: i32,
     width: i32,
     height: i32,
     content_top: i32,
     question: &seeddesk_workflow::merge_manager_protocol::DependencyApprovalQuestion,
+) -> ManagerDependencyLayout {
+    manager_dependency_layout_from(sidebar, width, height, content_top, question, 0)
+}
+
+/// The card with its releases scrolled to the one at `first`, or as near to
+/// it as they go. Whole releases scroll, so that one is never offered for
+/// approval with part of what it says out of sight.
+pub(crate) fn manager_dependency_layout_from(
+    sidebar: i32,
+    width: i32,
+    height: i32,
+    content_top: i32,
+    question: &seeddesk_workflow::merge_manager_protocol::DependencyApprovalQuestion,
+    first: usize,
 ) -> ManagerDependencyLayout {
     let body = manager_body_area(sidebar, width, height, content_top);
     let declined = question.decline_operation_id.is_some();
@@ -223,14 +344,16 @@ pub(crate) fn manager_dependency_layout(
     let approve_width = MANAGER_DEPENDENCY_APPROVE_WIDTH
         .min(inner_width / 3)
         .max(80);
-    let mut y = card.y + MANAGER_DEPENDENCY_HEADER_HEIGHT;
+    let mut y = card.y + manager_dependency_header_height();
     let mut rows = Vec::with_capacity(visible_count);
-    for release in question.releases.iter().take(visible_count) {
+    let hidden_releases = question.releases.len().saturating_sub(visible_count);
+    let first = first.min(hidden_releases);
+    for release in question.releases.iter().skip(first).take(visible_count) {
         let row = Area {
             x: inner_x,
             y,
             width: inner_width,
-            height: MANAGER_DEPENDENCY_ROW_HEIGHT,
+            height: manager_dependency_row_height(),
         };
         let approve = release.listed.then(|| Area {
             x: row.x + row.width - approve_width - 10,
@@ -239,15 +362,14 @@ pub(crate) fn manager_dependency_layout(
             height: button_height,
         });
         rows.push(ManagerDependencyRowLayout { row, approve });
-        y = y.saturating_add(MANAGER_DEPENDENCY_ROW_HEIGHT + MANAGER_DEPENDENCY_ROW_GAP);
+        y = y.saturating_add(manager_dependency_row_height() + manager_dependency_row_gap());
     }
     if visible_count > 0 {
-        y = y.saturating_sub(MANAGER_DEPENDENCY_ROW_GAP);
+        y = y.saturating_sub(manager_dependency_row_gap());
     }
-    let hidden_releases = question.releases.len().saturating_sub(visible_count);
     let more_top = if hidden_releases > 0 {
-        let top = y.saturating_add(16);
-        y = y.saturating_add(MANAGER_DEPENDENCY_MORE_HEIGHT);
+        let top = y.saturating_add(theme.metric(16));
+        y = y.saturating_add(manager_dependency_more_height());
         Some(top)
     } else {
         None
@@ -256,6 +378,7 @@ pub(crate) fn manager_dependency_layout(
     ManagerDependencyLayout {
         card,
         rows,
+        first,
         hidden_releases,
         more_top,
         refusals_top,
@@ -517,13 +640,15 @@ impl ManagerRowSource for ManagerEntryDetail {
         &self.lines
     }
     fn row_counts(&self, layout: ManagerDetailLayout, font: &Font) -> Vec<usize> {
+        let face_key =
+            seeddesk_ui::appearance::face_key(seeddesk_ui::appearance::theme::FaceRole::Interface);
         let key = (
             self.content_revision,
             layout.text_width,
             manager_detail_text_size().to_bits(),
             font as *const Font as usize,
-            seeddesk_ui::appearance::face(seeddesk_ui::appearance::theme::FaceRole::Interface)
-                as u8,
+            face_key.face as u8,
+            face_key.bundle.map(|id| id.0),
         );
         let mut cached = self.wrapped_rows.borrow_mut();
         if cached.key != Some(key) {
@@ -927,7 +1052,7 @@ fn draw_manager_button(
         canvas,
         font,
         area.x + (area.width - label_width) / 2,
-        area.y + 22,
+        area.y + theme.metric(22),
         &fitted,
         size,
         theme.color(theme.palette().manager.button_label),
@@ -1032,9 +1157,11 @@ fn render_manager_entry_list(
         width,
         height,
         content_top,
-        manager_banner(manager),
+        shown_manager_banner(manager, view.held_manager_rows),
     );
-    if let Some(phase) = manager.unexpected_repair_decision() {
+    if !manager_card_stands(manager, view.held_manager_rows) {
+        // Its room stays, so the rows below it do.
+    } else if let Some(phase) = manager.unexpected_repair_decision() {
         render_manager_repair_decision(
             canvas,
             view.sidebar_width,
@@ -1055,6 +1182,7 @@ fn render_manager_entry_list(
             content_top,
             &view.dependency_approvals_pending,
             view.dependency_decline_pending,
+            view.dependency_first,
         );
     } else if let Some(stoppable) = manager.stoppable_validation() {
         render_manager_stop_offer(
@@ -1069,7 +1197,7 @@ fn render_manager_entry_list(
     }
     let chat_title = |identity: &str| view.chat_title(identity);
     let names = manager.proposal_names(&chat_title);
-    let entries = manager.entries();
+    let entries = manager_rows(manager, view.held_manager_rows);
     for (row, entry) in entries
         .iter()
         .skip(view.manager_scroll)
@@ -1085,8 +1213,11 @@ fn render_manager_entry_list(
                 height: row_height,
             },
             &looks::manager::event_row(),
-            State::REST.hovered(view.hovered_manager_event == Some(row)),
+            State::REST.hovered(entry.is_some() && view.hovered_manager_event == Some(row)),
         );
+        let Some(entry) = entry else {
+            continue;
+        };
         let row_width = layout.body.width - 28;
         draw_fitted_text(
             canvas,
@@ -1345,6 +1476,7 @@ pub(crate) fn render_manager_dependency_approval(
     content_top: i32,
     approvals_pending: &[bool],
     decline_pending: bool,
+    first: usize,
 ) {
     use seeddesk_workflow::merge_manager_protocol::DependencyApprovalKind;
 
@@ -1356,7 +1488,8 @@ pub(crate) fn render_manager_dependency_approval(
     let event_identity_size = theme.text(typography.event_identity);
     let detail_color = theme.color(palette.manager.decision_card_detail);
     let failed_color = theme.color(palette.manager.failed);
-    let layout = manager_dependency_layout(sidebar, width, height, content_top, question);
+    let layout =
+        manager_dependency_layout_from(sidebar, width, height, content_top, question, first);
     skins::on(canvas).card(layout.card, &looks::manager::decision_card(), State::REST);
     let header_text_width = layout
         .decline
@@ -1373,7 +1506,7 @@ pub(crate) fn render_manager_dependency_approval(
         canvas,
         font,
         layout.card.x + 15,
-        layout.card.y + 26,
+        layout.card.y + theme.metric(26),
         title,
         header_text_width,
         theme.text(typography.card_title),
@@ -1391,14 +1524,15 @@ pub(crate) fn render_manager_dependency_approval(
         canvas,
         font,
         layout.card.x + 15,
-        layout.card.y + 48,
+        layout.card.y + theme.metric(48),
         &summary,
         header_text_width,
         card_detail_size,
         detail_color,
     );
 
-    for (index, (release, row_layout)) in question.releases.iter().zip(&layout.rows).enumerate() {
+    let shown = question.releases.iter().enumerate().skip(layout.first);
+    for ((index, release), row_layout) in shown.zip(&layout.rows) {
         skins::on(canvas).card(row_layout.row, &looks::manager::event_row(), State::REST);
         let text_width_budget = row_layout
             .approve
@@ -1432,7 +1566,7 @@ pub(crate) fn render_manager_dependency_approval(
             canvas,
             font,
             row_layout.row.x + 12,
-            row_layout.row.y + 18,
+            row_layout.row.y + theme.metric(18),
             &heading,
             text_width_budget,
             event_title_size,
@@ -1446,7 +1580,7 @@ pub(crate) fn render_manager_dependency_approval(
             canvas,
             font,
             row_layout.row.x + 12,
-            row_layout.row.y + 36,
+            row_layout.row.y + theme.metric(36),
             &digest,
             text_width_budget,
             event_identity_size,
@@ -1457,7 +1591,7 @@ pub(crate) fn render_manager_dependency_approval(
             canvas,
             font,
             row_layout.row.x + 12,
-            row_layout.row.y + 52,
+            row_layout.row.y + theme.metric(52),
             &seeddesk_line,
             text_width_budget,
             card_detail_size,
@@ -1470,7 +1604,7 @@ pub(crate) fn render_manager_dependency_approval(
                 canvas,
                 font,
                 row_layout.row.x + 12,
-                row_layout.row.y + 68,
+                row_layout.row.y + theme.metric(68),
                 &list_says,
                 text_width_budget,
                 event_identity_size,
@@ -1490,7 +1624,7 @@ pub(crate) fn render_manager_dependency_approval(
                 canvas,
                 font,
                 row_layout.row.x + 12,
-                row_layout.row.y + 68,
+                row_layout.row.y + theme.metric(68),
                 notice,
                 text_width_budget,
                 event_identity_size,
@@ -1516,11 +1650,13 @@ pub(crate) fn render_manager_dependency_approval(
         }
     }
 
+    draw_scrollbar(canvas, layout.scrollbar());
     if let Some(more_top) = layout.more_top {
         let more = panel_format(
             "manager.dependency.more",
             &[
-                ("shown", &layout.rows.len().to_string()),
+                ("first", &(layout.first + 1).to_string()),
+                ("last", &(layout.first + layout.rows.len()).to_string()),
                 ("total", &question.releases.len().to_string()),
             ],
         );
@@ -1540,8 +1676,8 @@ pub(crate) fn render_manager_dependency_approval(
         let y = layout.refusals_top
             + i32::try_from(index)
                 .unwrap_or(i32::MAX)
-                .saturating_mul(MANAGER_DEPENDENCY_REFUSAL_HEIGHT)
-            + 15;
+                .saturating_mul(manager_dependency_refusal_height())
+            + theme.metric(15);
         draw_fitted_text(
             canvas,
             font,

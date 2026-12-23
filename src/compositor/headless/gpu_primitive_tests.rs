@@ -201,8 +201,8 @@ fn gpu_primitives_window_transform_moves_client_pixels_and_withholds_input() {
     session.adopt_gpu_scene(GpuScene::default()).unwrap();
     assert!(session.runtime.wayland.pointer_focus_at(point).is_some());
 }
-/// Verifies window-effect shaders receive each pixel's frame position and progress, uncovering the
-/// window top-down and leaving it whole at completion.
+/// Verifies geometric morph-crop clips a window to its morph reach while holding and leaves it
+/// whole at completion without any GLSL shader.
 #[test]
 fn gpu_primitives_window_effect_draws_a_window_through_its_program() {
     seeddesk_test_seal::seal_test!();
@@ -214,16 +214,9 @@ fn gpu_primitives_window_effect_draws_a_window_through_its_program() {
     let before = session.render_output(OUTPUT);
     let (x, y) = at(80, 100);
     assert_eq!(before.pixel(x, y), red);
-    let source = "vec4 seeddesk_window_effect(vec2 point, vec4 colour) {\n\
-        if (point.y > window_progress) { return vec4(0.0); }\n\
-        if (point.x < 0.25 && window_parameters[0].x > 0.5) { return vec4(0.0, colour.a, 0.0, colour.a); }\n\
-        return colour;\n}";
     let scene = |progress: u16| {
         let mut visual = builders::window_transform(id);
         visual.effect = Some(crate::desktop_protocol::WindowEffect {
-            program: 0,
-            parameters: [1024, 0, 0, 0, 0, 0, 0, 0],
-            more_parameters: [0; crate::desktop_protocol::WINDOW_EFFECT_MORE_PARAMETER_COUNT],
             progress,
             frame: [
                 content.x * 1024,
@@ -232,26 +225,27 @@ fn gpu_primitives_window_effect_draws_a_window_through_its_program() {
                 content.height * 1024,
             ],
             time_ms: 0,
-            overlay: None,
+            material: None,
+            morph: Some(crate::desktop_protocol::WindowMorphCrop {
+                reach: [1024, 512],
+                stagger: [0, 0],
+            }),
         });
         GpuScene {
             windows: vec![visual],
-            window_effects: vec![source.into()],
             ..GpuScene::default()
         }
     };
-    session.adopt_gpu_scene(scene(500)).unwrap();
+    session.adopt_gpu_scene(scene(250)).unwrap();
     let half = session.render_output(OUTPUT);
     let (x, y) = at(80, 20);
     assert_eq!(half.pixel(x, y), red, "the top half is uncovered");
-    let (x, y) = at(10, 20);
-    assert_eq!(
-        half.pixel(x, y),
-        [0, 255, 0, 255],
-        "the program sees where in the frame it is drawing"
-    );
     let (x, y) = at(80, 100);
-    assert_ne!(half.pixel(x, y), red, "the bottom half is not yet drawn");
+    assert_ne!(
+        half.pixel(x, y),
+        red,
+        "the bottom half is cropped while holding"
+    );
     session.adopt_gpu_scene(scene(1000)).unwrap();
     let whole = session.render_output(OUTPUT);
     let (x, y) = at(80, 100);

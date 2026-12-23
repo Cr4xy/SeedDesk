@@ -32,13 +32,18 @@ pub fn category(machine: &Machine) -> Category {
     let plugged = devices.len().saturating_sub(hubs);
     category.set_summary(match devices.len() {
         0 => crate::locale::label("USB"),
-        _ => crate::locale::label_message_raw(
-            "{plugged} devices · {hubs} controllers",
+        _ if hubs == 1 => crate::locale::label_plural(
+            "summary.usb.one_controller",
+            plugged as u64,
+            &[("plugged", &plugged.to_string()), ("hubs", "1")],
+        ),
+        _ => crate::locale::label_plural(
+            "summary.usb.many_controllers",
+            plugged as u64,
             &[
-                ("plugged", &(plugged).to_string()),
-                ("hubs", &(hubs).to_string()),
+                ("plugged", &plugged.to_string()),
+                ("hubs", &hubs.to_string()),
             ],
-            format!("{plugged} devices · {hubs} controllers"),
         ),
     });
     category
@@ -250,7 +255,7 @@ mod tests {
         let scratch = desk("named");
         let category = category(&scratch.machine());
         assert_eq!(category.id, "usb");
-        assert_eq!(category.summary, "1 devices \u{b7} 1 controllers");
+        assert_eq!(category.summary, "1 device \u{b7} 1 controller");
         let keyboard = &category.groups[0];
         assert_eq!(keyboard.title, "Example Instruments keys 49");
         assert_eq!(keyboard.note.as_deref(), Some("1-5"));

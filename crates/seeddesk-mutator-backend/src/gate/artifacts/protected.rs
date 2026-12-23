@@ -598,6 +598,25 @@ impl ProtectedArtifactDirectory {
         self.pinned_path().join(name)
     }
 
+    /// The directory's own host path, for a name another process opens later: the desktop broker
+    /// reads app previews itself, and `/proc/self/fd/N` would name one of its own descriptors
+    /// there. Refuses when the path no longer leads to the pinned directory.
+    pub fn host_path(&self) -> Result<&Path> {
+        let pinned = self.descriptor.metadata()?;
+        let named = fs::symlink_metadata(&self.path).with_context(|| {
+            format!(
+                "inspect protected artifact directory {}",
+                self.path.display()
+            )
+        })?;
+        ensure!(
+            named.is_dir() && named.dev() == pinned.dev() && named.ino() == pinned.ino(),
+            "protected artifact directory {} was replaced",
+            self.path.display()
+        );
+        Ok(&self.path)
+    }
+
     pub fn descriptor_fd(&self) -> RawFd {
         self.descriptor.as_raw_fd()
     }
@@ -614,6 +633,8 @@ impl ProtectedArtifactDirectory {
         PathBuf::from(ChildValue::path(INHERITED_SLOT).render())
     }
 
+    /// Only for a helper that opens the file itself; one that passes the name on to another process
+    /// needs [`Self::host_path`].
     pub fn inherited_publication_path(&self, name: &str) -> PathBuf {
         self.inherited_path().join(name)
     }

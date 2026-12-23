@@ -40,6 +40,10 @@ pub enum Job {
         shown: crate::app::Shown,
         /// The free memory a test states for the reader.
         free: crate::app::Stated,
+        /// What the file looked like when it was last seen. While it still does, it is not read.
+        seen: Option<DiskSignature>,
+        /// Rung once the answer is there.
+        wake: crate::wake::Wake,
     },
 }
 pub enum Answer {
@@ -47,6 +51,8 @@ pub enum Answer {
         job: Box<crate::saves::Job>,
         problem: crate::saves::Problem,
     },
+    /// The file still looks the way it was last seen.
+    Unchanged { path: PathBuf, id: String },
     Read {
         path: PathBuf,
         intent: Read,
@@ -83,9 +89,16 @@ pub struct Worker {
     /// An answer a waiter waited for, kept for [`Worker::take`].
     arrived: Option<(String, Answer)>,
 }
+fn looks_as_seen(path: &Path, seen: Option<DiskSignature>) -> bool {
+    seen.is_some_and(|seen| {
+        std::fs::metadata(path).is_ok_and(|found| found.is_file() && seen.matches_file(&found))
+    })
+}
+
 impl Worker {
-    pub fn busy(&self) -> bool {
-        !self.pending.is_empty()
+    /// Whether a tab's file is being read, which takes as long as its server does.
+    pub fn reading(&self, id: &str) -> bool {
+        self.pending.contains(id)
     }
 
     pub fn new() -> Self {
@@ -93,25 +106,30 @@ impl Worker {
         let (reply, receive) = mpsc::sync_channel(8);
         std::thread::spawn(move || {
             while let Ok((key, job)) = work.recv() {
-                let answer = match job {
-                    Job::Read {
+                let Job::Read {
+                    path,
+                    intent,
+                    shown,
+                    free,
+                    seen,
+                    wake,
+                } = job;
+                let answer = match intent {
+                    Read::Poll { id } if looks_as_seen(&path, seen) => {
+                        Answer::Unchanged { path, id }
+                    }
+                    intent => Answer::Read {
+                        result: crate::app::stated(free, || {
+                            crate::app::read_text_file(&path, shown)
+                        }),
                         path,
                         intent,
-                        shown,
-                        free,
-                    } => {
-                        let result =
-                            crate::app::stated(free, || crate::app::read_text_file(&path, shown));
-                        Answer::Read {
-                            path,
-                            intent,
-                            result,
-                        }
-                    }
+                    },
                 };
                 if reply.send((key, answer)).is_err() {
                     break;
                 }
+                wake.ring();
             }
         });
         Self {

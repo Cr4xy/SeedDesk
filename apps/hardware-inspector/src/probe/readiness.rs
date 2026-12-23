@@ -598,6 +598,10 @@ fn unclaimed(device: &Device) -> Group {
         crate::locale::label("Device ID"),
         device.identity.pair_text(),
     );
+    group.optional(
+        crate::locale::label("Subsystem"),
+        device.identity.subsystem_text(),
+    );
     group.row(
         crate::locale::label("What to do"),
         crate::locale::label(

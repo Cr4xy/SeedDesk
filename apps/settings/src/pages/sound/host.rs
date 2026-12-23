@@ -2,26 +2,34 @@
 //! Commands. Each World records the command count written when its oldest query was asked so the
 //! window knows when an optimistic local change is reflected.
 
-use std::collections::HashMap;
-use std::io;
+use std::collections::{BTreeMap, HashMap};
+use std::io::{self, Read, Write};
+use std::os::fd::AsFd;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use seeddesk_app_storage::watch::Watcher;
 use seeddesk_app_window::shell::calloop::channel::Sender as Wake;
+use seeddesk_sound::connection::HANDSHAKE_TIMEOUT;
 use seeddesk_sound::protocol::{
     read_card, read_list, read_playback, read_recording, read_server, read_sink, read_source,
     CardInfo, DeviceInfo, ServerInfo, StreamInfo, COMMAND_ERROR, COMMAND_REPLY, COMMAND_SUBSCRIBE,
     COMMAND_SUBSCRIBE_EVENT, SUBSCRIBE_EVERYTHING, VERSION_LADDER,
 };
 use seeddesk_sound::wire::{Payload, Reader};
-use seeddesk_sound::{self as sound, Client, Command, Connection, DeviceKind, StreamKind, Subject};
+use seeddesk_sound::{
+    self as sound, Client, Command, Connection, DeviceKind, NonblockingConnection, StreamKind,
+    Subject,
+};
+use seeddesk_wait::Forever;
 
-/// Max read timeout before checking queued commands; kept short (25 ms) for responsive slider
-/// dragging. Because this also sets the idle wake interval, only an open sound page runs this
-/// thread.
-pub const DRAGGING_LATENCY: Duration = Duration::from_millis(25);
+use crate::pages::sound::hardware;
+
+/// How long one read of the connection that switches mono listening waits
+/// before its own deadline is looked at again.
+const TRANSACTION_WAIT: Duration = Duration::from_millis(100);
 
 /// How long the thread waits before looking for a sound server again. A
 /// session may well start before its sound server does, and a server may be
@@ -49,6 +57,10 @@ pub struct World {
     pub playback: Vec<StreamInfo>,
     pub recording: Vec<StreamInfo>,
     pub cards: Vec<CardInfo>,
+    /// The USB device behind each sound card that is one, by the card's
+    /// number in the kernel. Looked up as the cards are described, on the
+    /// thread that follows the server and never on the window's.
+    pub usb_devices: BTreeMap<u32, PathBuf>,
     /// The lists the server described in a way this app could not read. The
     /// window says so where the list would have been rather than showing an
     /// invented one.
@@ -274,41 +286,67 @@ impl Order {
     }
 }
 
+/// Dropped, it ends its thread: `orders` goes first, so the thread its
+/// closing `wake` wakes finds nobody left to order anything.
 pub struct Host {
     orders: std::sync::mpsc::Sender<Order>,
+    /// Written to after each order, which is what wakes the thread.
+    wake: UnixStream,
 }
 
 impl Host {
     /// Asks the sound server for something. A window whose thread has ended
     /// quietly does nothing, exactly as one with no sound server does.
     pub fn ask(&self, order: Order) {
-        let _ignored = self.orders.send(order);
+        if self.orders.send(order).is_ok() {
+            // A full pipe already wakes the thread; nothing is lost.
+            let _ignored = (&self.wake).write(&[1]);
+        }
     }
 }
 
-/// Starts the sound-server follower thread, waking updates on change; use DRAGGING_LATENCY for
-/// interactive sliders or longer for passive listeners. The thread runs until process exit.
-pub fn start(updates: &Wake<Update>, latency: Duration) -> io::Result<Host> {
-    start_at(updates, latency, sound::socket_path()).map(|(host, _worker)| host)
+/// Starts the sound-server follower thread, waking updates on change. It sleeps until the server
+/// says something or an order is asked, and ends with the returned [`Host`].
+pub fn start(updates: &Wake<Update>) -> io::Result<Host> {
+    start_at(updates, sound::socket_path()).map(|(host, _worker)| host)
 }
 
 pub(crate) fn start_at(
     updates: &Wake<Update>,
-    latency: Duration,
     socket: PathBuf,
 ) -> io::Result<(Host, std::thread::JoinHandle<()>)> {
     let (sender, orders) = std::sync::mpsc::channel();
+    let (wake, woken) = wake_pipe()?;
     let updates = updates.clone();
     let worker = std::thread::Builder::new()
         .name("settings-sound".to_owned())
-        .spawn(move || follow_forever(&socket, latency, &orders, &updates))?;
-    Ok((Host { orders: sender }, worker))
+        .spawn(move || follow_forever(&socket, &orders, &woken, &updates))?;
+    Ok((
+        Host {
+            orders: sender,
+            wake,
+        },
+        worker,
+    ))
+}
+
+fn wake_pipe() -> io::Result<(UnixStream, UnixStream)> {
+    let (wake, woken) = UnixStream::pair()?;
+    wake.set_nonblocking(true)?;
+    woken.set_nonblocking(true)?;
+    Ok((wake, woken))
+}
+
+fn open(socket: &Path, version: u32) -> io::Result<NonblockingConnection> {
+    let until = Instant::now() + HANDSHAKE_TIMEOUT;
+    let bound = || until.checked_duration_since(Instant::now());
+    NonblockingConnection::open(socket, &CLIENT, version, &bound)
 }
 
 fn follow_forever(
     socket: &Path,
-    latency: Duration,
     orders: &Receiver<Order>,
+    woken: &UnixStream,
     updates: &Wake<Update>,
 ) {
     // Monotonic across reconnects: an unreadable server payload will repeat on retry.
@@ -318,7 +356,7 @@ fn follow_forever(
     let mut instance = 0u64;
     loop {
         let version = VERSION_LADDER[rung];
-        match Connection::open(socket, &CLIENT, version, latency) {
+        match open(socket, version) {
             Ok(connection) => {
                 // Every join revokes old authority, including reconnects to
                 // the same daemon and protocol-version retries.
@@ -327,7 +365,8 @@ fn follow_forever(
                 };
                 instance = next;
                 said_it_was_gone = false;
-                match Follower::new(connection, instance, &mut applied).run(orders, updates) {
+                let follower = Follower::new(connection, socket, instance, &mut applied);
+                match follower.run(orders, woken, updates) {
                     // The next rung states less of every description, so
                     // whatever could not be read is not stated at all.
                     Ended::Unreadable => rung = (rung + 1).min(VERSION_LADDER.len() - 1),
@@ -465,7 +504,10 @@ enum Question {
 }
 
 struct Follower<'a> {
-    connection: Connection,
+    connection: NonblockingConnection,
+    /// Where this server listens, for the connection of its own that a
+    /// change made of several commands gets.
+    socket: &'a Path,
     world: World,
     pending: HashMap<u32, Question>,
     stale: Vec<Subject>,
@@ -481,10 +523,16 @@ struct Follower<'a> {
 }
 
 impl<'a> Follower<'a> {
-    fn new(connection: Connection, instance: u64, applied: &'a mut u64) -> Self {
+    fn new(
+        connection: NonblockingConnection,
+        socket: &'a Path,
+        instance: u64,
+        applied: &'a mut u64,
+    ) -> Self {
         let version = connection.version();
         Self {
             connection,
+            socket,
             world: World {
                 instance,
                 version,
@@ -502,10 +550,15 @@ impl<'a> Follower<'a> {
         }
     }
 
-    fn run(mut self, orders: &Receiver<Order>, updates: &Wake<Update>) -> Ended {
+    fn run(
+        mut self,
+        orders: &Receiver<Order>,
+        woken: &UnixStream,
+        updates: &Wake<Update>,
+    ) -> Ended {
         let mut subscribe = Payload::new();
         subscribe.u32(SUBSCRIBE_EVERYTHING);
-        match self.connection.request(COMMAND_SUBSCRIBE, &subscribe) {
+        match self.connection.queue(COMMAND_SUBSCRIBE, &subscribe) {
             Ok(tag) => {
                 self.pending.insert(tag, Question::Following);
             }
@@ -518,10 +571,24 @@ impl<'a> Follower<'a> {
             if let Err(ended) = self.ask_about_what_changed() {
                 return ended;
             }
+            if let Err(error) = self.connection.flush() {
+                return closed("The sound server stopped taking commands.", error);
+            }
             let packets = match self.connection.receive() {
                 Ok(packets) => packets,
                 Err(error) => return closed("The sound server stopped answering.", error),
             };
+            if packets.is_empty() {
+                // Nothing left to read, so nothing to do before the server
+                // writes, takes what is still to be written, or an order is
+                // asked for: no clock wakes this thread.
+                if let Err(error) = self.connection.wait_ready_or(woken.as_fd(), &Forever) {
+                    return closed("The sound server stopped answering.", error);
+                }
+                let mut bytes = [0; 64];
+                while matches!((&*woken).read(&mut bytes), Ok(read) if read > 0) {}
+                continue;
+            }
             for packet in packets {
                 match packet.command {
                     COMMAND_SUBSCRIBE_EVENT => {
@@ -627,15 +694,23 @@ impl<'a> Follower<'a> {
             }
             if let Command::Mono { output, enabled } = order.command {
                 let result = match self.world.device(DeviceKind::Output, output) {
-                    Some(device) => seeddesk_sound::listening::set_mono(
-                        &mut self.connection,
-                        &seeddesk_sound::diagnostics::Device {
-                            cookie: self.world.cookie,
-                            index: device.index,
-                            name: device.name.clone(),
-                        },
-                        enabled,
-                    ),
+                    Some(device) => Connection::open(
+                        self.socket,
+                        &CLIENT,
+                        self.connection.version(),
+                        TRANSACTION_WAIT,
+                    )
+                    .and_then(|mut connection| {
+                        seeddesk_sound::listening::set_mono(
+                            &mut connection,
+                            &seeddesk_sound::diagnostics::Device {
+                                cookie: self.world.cookie,
+                                index: device.index,
+                                name: device.name.clone(),
+                            },
+                            enabled,
+                        )
+                    }),
                     None => Err(io::Error::new(
                         io::ErrorKind::NotFound,
                         "That sound output is no longer available.",
@@ -664,7 +739,7 @@ impl<'a> Follower<'a> {
                 self.stale_everything();
                 continue;
             };
-            match self.connection.request(number, &arguments) {
+            match self.connection.queue(number, &arguments) {
                 Ok(tag) => {
                     self.pending
                         .insert(tag, Question::Doing(order.command.clone()));
@@ -696,7 +771,7 @@ impl<'a> Follower<'a> {
                 continue;
             }
             let asked_at = *self.applied;
-            match self.connection.request(subject.command(), &Payload::new()) {
+            match self.connection.queue(subject.command(), &Payload::new()) {
                 Ok(tag) => {
                     self.pending.insert(tag, Question::About(subject));
                     self.floor = Some(self.floor.map_or(asked_at, |floor| floor.min(asked_at)));
@@ -732,9 +807,11 @@ impl<'a> Follower<'a> {
                     .map(|list| self.world.playback = list),
                 Subject::Recording => read_list(payload, version, read_recording)
                     .map(|list| self.world.recording = list),
-                Subject::Cards => {
-                    read_list(payload, version, read_card).map(|list| self.world.cards = list)
-                }
+                Subject::Cards => read_list(payload, version, read_card).map(|list| {
+                    self.world.usb_devices =
+                        hardware::usb_devices(&list, &hardware::usb_device_of_sound_card);
+                    self.world.cards = list;
+                }),
             };
         match read {
             Ok(()) => {
@@ -761,7 +838,9 @@ mod tests {
     use super::{Address, Identity, Order, Resource, Update, World};
     use seeddesk_sound::protocol::{DeviceInfo, ServerInfo, StreamInfo};
     use seeddesk_sound::Command;
-    use seeddesk_sound::{DeviceKind, StreamKind};
+    use seeddesk_sound::{DeviceKind, NonblockingConnection, StreamKind};
+    use std::os::unix::net::UnixStream;
+    use std::path::Path;
 
     fn output(index: u32, name: &str) -> DeviceInfo {
         DeviceInfo {
@@ -787,34 +866,103 @@ mod tests {
         }
     }
 
+    /// A connection past its handshake and the server's end of it. Both
+    /// handshake replies exist before the client starts; no worker, timer or
+    /// real daemon determines the order of events.
+    fn joined() -> (NonblockingConnection, UnixStream) {
+        use std::io::Write;
+        let (client, mut server) = UnixStream::pair().unwrap();
+        for (tag, version) in [(0, Some(32)), (1, None)] {
+            server
+                .write_all(&reply(tag, |reply| {
+                    if let Some(version) = version {
+                        reply.u32(version);
+                    }
+                }))
+                .unwrap();
+        }
+        let connection =
+            NonblockingConnection::from_stream(client, &super::CLIENT, 32, &seeddesk_wait::Forever)
+                .unwrap();
+        (connection, server)
+    }
+
+    fn reply(tag: u32, fill: impl FnOnce(&mut seeddesk_sound::wire::Payload)) -> Vec<u8> {
+        let mut reply = seeddesk_sound::wire::Payload::new();
+        reply.u32(seeddesk_sound::protocol::COMMAND_REPLY);
+        reply.u32(tag);
+        fill(&mut reply);
+        reply.framed()
+    }
+
+    /// The next command written to the server's end, with its tag. Waits
+    /// for as long as it takes to come.
+    fn command(server: &mut UnixStream) -> (u32, u32) {
+        use std::io::Read;
+        let mut header = [0; 20];
+        server.read_exact(&mut header).unwrap();
+        let size = u32::from_be_bytes(header[..4].try_into().unwrap()) as usize;
+        let mut body = vec![0; size];
+        server.read_exact(&mut body).unwrap();
+        let mut fields = seeddesk_sound::wire::Reader::over(&body);
+        (fields.u32().unwrap(), fields.u32().unwrap())
+    }
+
+    /// With nothing to read the follower sleeps with no timeout at all, so
+    /// only its wake pipe can tell it of an order, and of its window's end.
+    #[test]
+    fn a_sleeping_follower_takes_an_order_and_its_end_from_the_wake_pipe() {
+        use std::io::Write;
+        let (connection, mut server) = joined();
+        // Nothing but the pair of ends this test holds.
+        for _ in 0..2 {
+            command(&mut server);
+        }
+        let (orders, asked) = std::sync::mpsc::channel();
+        let (wake, woken) = super::wake_pipe().unwrap();
+        let host = super::Host { orders, wake };
+        let (updates, _events) = seeddesk_app_window::shell::calloop::channel::channel();
+        let follower = std::thread::spawn(move || {
+            let mut applied = 0;
+            super::Follower::new(connection, Path::new("no-socket"), 1, &mut applied)
+                .run(&asked, &woken, &updates)
+        });
+        let (first, tag) = command(&mut server);
+        assert_eq!(first, seeddesk_sound::protocol::COMMAND_SUBSCRIBE);
+        server.write_all(&reply(tag, |_| {})).unwrap();
+        for _ in seeddesk_sound::Subject::ALL {
+            command(&mut server);
+        }
+        // Every question is asked and unanswered: the server says nothing
+        // more, and the next thing to come is this order.
+        host.ask(Order {
+            instance: 1,
+            sequence: 1,
+            command: Command::MakeDefault {
+                kind: DeviceKind::Output,
+                name: "speakers".to_owned(),
+            },
+            resources: Vec::new(),
+        });
+        assert_eq!(
+            command(&mut server).0,
+            seeddesk_sound::protocol::COMMAND_SET_DEFAULT_SINK
+        );
+        drop(host);
+        assert!(matches!(
+            follower.join().unwrap(),
+            super::Ended::WindowClosed
+        ));
+    }
+
     #[test]
     fn the_follower_writes_only_the_current_namespace_order_to_the_socket() {
-        use seeddesk_sound::{
-            wire::{Payload, Reader},
-            Connection,
-        };
-        use std::io::{Read, Write};
-        let (client, mut server) = std::os::unix::net::UnixStream::pair().unwrap();
-        // Both handshake replies exist before the client starts; no worker,
-        // timer or real daemon restart determines this test's event order.
-        for (tag, version) in [(0, Some(32)), (1, None)] {
-            let mut reply = Payload::new();
-            reply.u32(seeddesk_sound::protocol::COMMAND_REPLY);
-            reply.u32(tag);
-            if let Some(version) = version {
-                reply.u32(version);
-            }
-            server.write_all(&reply.framed()).unwrap();
-        }
-        let connection = Connection::from_stream(
-            client,
-            &super::CLIENT,
-            32,
-            std::time::Duration::from_secs(90),
-        )
-        .unwrap();
+        use seeddesk_sound::wire::Reader;
+        use std::io::Read;
+        let (connection, mut server) = joined();
         let mut applied = 0;
-        let mut follower = super::Follower::new(connection, 2, &mut applied);
+        let mut follower =
+            super::Follower::new(connection, Path::new("no-socket"), 2, &mut applied);
         // The restarted server gave index 0 to another output than the one
         // an older description of this same connection called index 0.
         follower.world.outputs = vec![output(0, "speakers")];
@@ -829,6 +977,7 @@ mod tests {
         }
         assert!(follower.take_orders(&orders, &updates).is_ok());
         assert_eq!(*follower.applied, 11, "refused orders are still counted");
+        follower.connection.flush().unwrap();
         match events.try_recv() {
             Ok(Update::Refused(said)) => assert_eq!(
                 said.as_str(),

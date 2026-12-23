@@ -812,6 +812,48 @@ fn remove_branch_keep_lock(common_git_directory: &Path, branch: &str) -> Result<
     Ok(())
 }
 
+/// Unlinks every file the chat store holds under the chat's identity, so a kind of sidecar added
+/// later is covered without being named here. What the rest of the deletion still needs stays: the
+/// transcript, the archive flag and deletion marker a crash resumes from, and the locks this
+/// cleanup holds. The caller fences the directory.
+fn unlink_empty_chat_sidecars(store: &ChatStore, identity: &str) -> Result<()> {
+    let kept = [
+        store.log_path(identity),
+        store.archived_path(identity),
+        store.deleting_path(identity),
+        store.owner_lock_path(identity),
+        store.process_lock_path(identity),
+        store.workspace_lock_path(identity),
+    ];
+    let sidecar = format!("{identity}.");
+    // A writer that stopped before publishing leaves its stage under the sidecar's hidden name.
+    let stage = format!(".{identity}.");
+    let scanning = || format!("scan the chat store {}", store.directory.display());
+    for entry in fs::read_dir(&store.directory).with_context(scanning)? {
+        let entry = entry.with_context(scanning)?;
+        let name = entry.file_name();
+        let name = name.as_bytes();
+        if !name.starts_with(sidecar.as_bytes())
+            && !(name.starts_with(stage.as_bytes()) && name.ends_with(b".tmp"))
+        {
+            continue;
+        }
+        let path = entry.path();
+        if kept.contains(&path) {
+            continue;
+        }
+        match fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(error)
+                    .with_context(|| format!("remove deleted chat sidecar {}", path.display()))
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn remove_empty_chat_sidecars(store: &ChatStore, identity: &str) -> Result<()> {
     {
         let _placement = store.lock_worktree_placement()?;
@@ -823,164 +865,11 @@ pub(super) fn remove_empty_chat_sidecars(store: &ChatStore, identity: &str) -> R
             identity,
         )?;
     }
-    for model in AgentModel::DURABLE {
-        match model.backend() {
-            Some(crate::Backend::Codex) => {
-                store.remove_sidecar(
-                    &crate::CodexSessionContext::path(store, identity, model),
-                    "deleted Codex account record",
-                )?;
-                store.remove_sidecar(
-                    &crate::CodexSessionContext::legacy_path(store, identity, model),
-                    "deleted legacy Codex account record",
-                )?;
-            }
-            Some(crate::Backend::Claude) => {
-                store.remove_sidecar(
-                    &crate::ClaudeSessionContext::path(store, identity, model),
-                    "deleted Claude account record",
-                )?;
-                store.remove_sidecar(
-                    &crate::ClaudeSessionContext::legacy_path(store, identity, model),
-                    "deleted legacy Claude account record",
-                )?;
-            }
-            Some(crate::Backend::Gemini) => {
-                store.remove_sidecar(
-                    &crate::GeminiSessionContext::path(store, identity, model),
-                    "deleted Gemini account record",
-                )?;
-            }
-            None => {}
-        }
-    }
-    for (path, label) in [
-        (store.name_path(identity), "deleted chat name"),
-        (
-            store.subagent_limit_path(identity),
-            "deleted subagent limit",
-        ),
-        (
-            store.subagent_handoff_path(identity),
-            "deleted subagent handoff",
-        ),
-        (store.session_path(identity), "deleted chat session"),
-        (store.mixed_path(identity), "deleted mixed-chat sessions"),
-        (store.owner_path(identity), "deleted chat owner"),
-        (store.activity_path(identity), "deleted provider activity"),
-        (
-            store.directory.join(format!("{identity}.questions")),
-            "deleted agent questions",
-        ),
-        (store.order_path(identity), "deleted chat order"),
-        (
-            store.excused_path(identity),
-            "deleted chat attention excuse",
-        ),
-        (store.priority_path(identity), "deleted chat priority mark"),
-        (
-            store.scheduler_standing_path(identity),
-            "deleted chat scheduler standing",
-        ),
-        (
-            store.auto_merge_path(identity),
-            "deleted chat auto merge mode",
-        ),
-        (
-            store.keep_worktree_path(identity),
-            "deleted chat keep-worktree choice",
-        ),
-        (store.done_path(identity), "deleted chat done mark"),
-        (
-            store.subtree_collapsed_path(identity),
-            "deleted folded chat tree",
-        ),
-        (
-            store.coordinator_path(identity),
-            "deleted chat coordinator setting",
-        ),
-        (
-            store.keep_going_path(identity),
-            "deleted chat Keep Going setting",
-        ),
-        (
-            store.kept_submission_path(identity),
-            "deleted chat kept submission",
-        ),
-        (store.group_path(identity), "deleted chat group"),
-        (
-            store.spawned_by_path(identity),
-            "deleted chat descent marker",
-        ),
-        (store.chat_links_path(identity), "deleted chat links"),
-        (
-            store.command_line_origin_path(identity),
-            "deleted chat command-line origin marker",
-        ),
-        (
-            store.command_line_start_path(identity),
-            "deleted chat command-line start request",
-        ),
-        (
-            store.terminal_preparer_path(identity),
-            "deleted chat terminal preparer record",
-        ),
-        (
-            store.terminal_messages_path(identity),
-            "deleted chat messages from its terminal",
-        ),
-        (store.prepared_path(identity), "deleted prepared messages"),
-        (
-            store.scripted_turn_path(identity),
-            "deleted scripted first turn",
-        ),
-        (
-            store.workspace_materialized_path(identity),
-            "deleted workspace materialization marker",
-        ),
-        (
-            store.worktrees_path(identity),
-            "deleted chat worktree record",
-        ),
-        (
-            store.startup_refusal_path(identity),
-            "deleted chat startup refusal",
-        ),
-        (store.queued_path(identity), "deleted queued messages"),
-        (store.starts_path(identity), "deleted chat starts"),
-        (
-            store.start_accounts_path(identity),
-            "deleted chat start accounts",
-        ),
-        (store.spend_path(identity), "deleted chat spend"),
-        (
-            store.spend_recovery_path(identity),
-            "deleted chat fresh-cost record",
-        ),
-        (
-            store.worktree_usage_path(identity),
-            "deleted chat worktree usage",
-        ),
-        (store.merged_path(identity), "deleted chat merge marker"),
-        (
-            store.prepare_chat_path(identity),
-            "deleted prepare-chat transaction",
-        ),
-        (
-            store.diagnostic_path(identity),
-            "deleted diagnostic transaction",
-        ),
-        (
-            store.archive_request_path(identity),
-            "deleted chat archive request",
-        ),
-        (
-            store.taken_archive_request_path(identity),
-            "deleted chat archive request",
-        ),
-    ] {
-        store.remove_sidecar(&path, label)?;
-    }
+    unlink_empty_chat_sidecars(store, identity)?;
+    // One fence covers every unlink above. It runs even when nothing was left to unlink: an earlier
+    // attempt may have unlinked these names and stopped before its fence, and a power loss could
+    // then bring them back.
+    store.ensure_sidecars_durable()?;
     store.remove_sandbox_standing_dir(identity)?;
     Ok(())
 }

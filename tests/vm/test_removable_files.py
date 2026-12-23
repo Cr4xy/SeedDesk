@@ -429,6 +429,13 @@ elif request['operation'] == 'compress':
 elif request['operation'] == 'extract':
     with zipfile.ZipFile(request['archive']) as archive:
         archive.extractall(request['destination'])
+    # An archive of one folder becomes that folder, under the name that was asked for.
+    inside = os.listdir(request['destination'])
+    if len(inside) == 1 and os.path.isdir(os.path.join(request['destination'], inside[0])):
+        single = request['destination'] + '.single'
+        os.rename(os.path.join(request['destination'], inside[0]), single)
+        os.rmdir(request['destination'])
+        os.rename(single, request['destination'])
     if fault == 'workspace-leftover':
         os.mkdir(os.path.join(os.path.dirname(request['destination']), '.seeddesk-extract-left'))
     answer = {'ok': {'destination': request['destination']}}
@@ -483,7 +490,7 @@ class FileOperationsOnTheStick(unittest.TestCase):
                                  'packed-' + token + '.zip', 'unpacked-' + token]))
         self.assertEqual((stick / folder / 'inside.txt').read_bytes(), b'moved onto FAT32\n')
         self.assertEqual((stick / ('saved-' + token + '.txt')).read_bytes(), b'saved again on FAT32\n')
-        self.assertEqual((stick / ('unpacked-' + token) / folder / 'inside.txt').read_bytes(),
+        self.assertEqual((stick / ('unpacked-' + token) / 'inside.txt').read_bytes(),
                          b'moved onto FAT32\n')
         self.assert_home_retired(home)
 

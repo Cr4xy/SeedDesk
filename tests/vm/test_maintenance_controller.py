@@ -173,36 +173,65 @@ class MaintenanceControllerTests(unittest.TestCase):
         self.assertFalse(answer.package_due)
         self.assertIn('sudo make run-fast', answer.reason)
 
-    def test_ensure_account_toolchain_installs_only_when_pinned_release_is_missing(self):
-        import rust_toolchain
-        pin = rust_toolchain.Pin('1.100.0', 'minimal', ('clippy', 'rustfmt', 'llvm-tools'))
-        with patch.dict(os.environ, {'SEEDDESK_MERGE_TOOLCHAIN_ROOT': '/protected/toolchain'}, clear=False), \
-                patch.object(maintenance.subprocess, 'run') as run_cmd:
-            maintenance.ensure_account_toolchain(self.root)
-        run_cmd.assert_not_called()
+    INSTALL = ['./scripts/cargo.sh', 'install-toolchain']
 
-        with patch.dict(os.environ, {}, clear=True), \
+    def ensured(self, *, environment=None, targets=(), store=True, release='1.100.0',
+                installed=frozenset(), sync_status=0):
+        """What one preparation runs, and what it says on standard error."""
+        import rust_toolchain
+        pin = rust_toolchain.Pin('1.100.0', 'minimal', ('clippy', 'rustfmt', 'llvm-tools'), targets)
+        ran = []
+
+        def run(command, **kwargs):
+            # Standard output is this program's answer, the controller's path.
+            self.assertIs(kwargs['stdout'], sys.stderr)
+            self.assertEqual(kwargs['cwd'], self.root)
+            ran.append((command, kwargs['check']))
+            return maintenance.subprocess.CompletedProcess(command, 0 if command == self.INSTALL else sync_status)
+
+        with patch.dict(os.environ, environment or {}, clear=True), \
                 patch.object(rust_toolchain, 'read_pin', return_value=pin), \
                 patch.object(rust_toolchain, 'trusted_home', return_value=self.root), \
-                patch.object(rust_toolchain, 'has_toolchain_store', return_value=True), \
-                patch.object(rust_toolchain, 'installed_release', return_value='1.100.0'), \
-                patch.object(maintenance.subprocess, 'run') as run_cmd:
+                patch.object(rust_toolchain, 'has_toolchain_store', return_value=store), \
+                patch.object(rust_toolchain, 'installed_release', return_value=release), \
+                patch.object(rust_toolchain, 'installed_targets', return_value=installed), \
+                patch.object(maintenance.subprocess, 'run', side_effect=run), \
+                contextlib.redirect_stdout(io.StringIO()) as answered, \
+                contextlib.redirect_stderr(io.StringIO()) as said:
             maintenance.ensure_account_toolchain(self.root)
-        run_cmd.assert_not_called()
+        self.assertEqual(answered.getvalue(), '')
+        return ran, said.getvalue()
 
-        for has_store, installed in ((False, None), (True, None), (True, '1.99.1')):
-            output = io.StringIO()
-            with self.subTest(has_store=has_store, installed=installed), \
-                    patch.dict(os.environ, {}, clear=True), \
-                    patch.object(rust_toolchain, 'read_pin', return_value=pin), \
-                    patch.object(rust_toolchain, 'trusted_home', return_value=self.root), \
-                    patch.object(rust_toolchain, 'has_toolchain_store', return_value=has_store), \
-                    patch.object(rust_toolchain, 'installed_release', return_value=installed), \
-                    patch.object(maintenance.subprocess, 'run') as run_cmd, \
-                    contextlib.redirect_stderr(output):
-                maintenance.ensure_account_toolchain(self.root)
-            run_cmd.assert_called_once_with(
-                ['./scripts/cargo.sh', 'install-toolchain'],
-                cwd=self.root, stdout=output, check=True,
-            )
-            self.assertIn('1.100.0', output.getvalue())
+    @property
+    def sync(self):
+        return ['/usr/bin/python3', '-I', '-B', str(self.root / 'scripts/rust_toolchain_hosts.py'),
+                '--root', str(self.root), '--pinned', '--cached', '--best-effort-servers']
+
+    def test_a_complete_pin_is_only_checked_against_the_gate_runner_servers(self):
+        wasm = 'wasm32-unknown-unknown'
+        for targets in ((), (wasm,)):
+            with self.subTest(targets=targets):
+                ran, said = self.ensured(targets=targets, installed=frozenset({'x86_64-unknown-linux-gnu', wasm}))
+                self.assertEqual(ran, [(self.sync, False)])
+                self.assertEqual(said, '')
+
+    def test_an_incomplete_pin_is_installed_before_the_servers_are_checked(self):
+        for missing in (dict(store=False, release=None), dict(release=None), dict(release='1.99.1'),
+                        dict(targets=('wasm32-unknown-unknown',), installed=frozenset({'x86_64-unknown-linux-gnu'}))):
+            with self.subTest(missing=missing):
+                ran, said = self.ensured(**missing)
+                self.assertEqual(ran, [(self.INSTALL, True), (self.sync, False)])
+                self.assertIn('1.100.0', said)
+
+    def test_the_protected_store_and_a_pool_job_reach_no_server(self):
+        protected = {'SEEDDESK_MERGE_TOOLCHAIN_ROOT': '/protected/toolchain'}
+        self.assertEqual(self.ensured(environment=protected, release=None), ([], ''))
+        job = {'SEEDDESK_JOB_ID': 'vm-desktop-account-install'}
+        self.assertEqual(self.ensured(environment=job), ([], ''))
+        ran, _ = self.ensured(environment=job, release=None)
+        self.assertEqual(ran, [(self.INSTALL, True)])
+
+    def test_a_failed_server_check_is_reported_and_stops_nothing(self):
+        ran, said = self.ensured(sync_status=1)
+        self.assertEqual(ran, [(self.sync, False)])
+        self.assertIn('the next launch tries again', said)

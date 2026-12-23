@@ -8,6 +8,7 @@ fn emitter() -> ParticleEmitter {
         seed: 42,
         layer: ParticleLayer::Windows,
         sprite: ParticleSprite::Ember,
+        custom_sprite: None,
         spawn: ParticleSpawn::Line {
             from: [100 * PX, 400 * PX],
             to: [500 * PX, 400 * PX],
@@ -275,4 +276,164 @@ fn particle_emitters_validation_bounds_and_wire_compatibility() {
         scene
     );
     scene.validate(&[], &[]).unwrap();
+}
+
+#[test]
+fn reference_particle_sampler_ignores_malformed_unvalidated_custom_sprites() {
+    use crate::scene_primitives::reference::particles::particle_ink_with_sprites;
+
+    let particle = Particle {
+        layer: ParticleLayer::Front,
+        sprite: ParticleSprite::Dot,
+        custom_sprite: Some(42),
+        centre: [100.0, 100.0],
+        axis: [1.0, 0.0],
+        size: 16.0 * f64::from(PX),
+        length: 16.0 * f64::from(PX),
+        flip: 1.0,
+        rgba: [1.0, 0.5, 0.25, 1.0],
+        glow: 0.0,
+        variant: 0.0,
+    };
+    let truncated = CustomParticleSprite {
+        id: 42,
+        width: 8,
+        height: 8,
+        tumble_shade: false,
+        rgba: Arc::from(vec![255_u8; 12]),
+    };
+    assert_eq!(
+        particle_ink_with_sprites(
+            &particle,
+            [1.0, 0.5, 0.25],
+            [100.0, 100.0],
+            f64::from(PX),
+            &[truncated]
+        ),
+        [0.0; 4]
+    );
+    let overflowing_dims = CustomParticleSprite {
+        id: 42,
+        width: u32::MAX,
+        height: u32::MAX,
+        tumble_shade: false,
+        rgba: Arc::from(Vec::new()),
+    };
+    assert_eq!(
+        particle_ink_with_sprites(
+            &particle,
+            [1.0, 0.5, 0.25],
+            [100.0, 100.0],
+            f64::from(PX),
+            &[overflowing_dims]
+        ),
+        [0.0; 4]
+    );
+}
+
+fn valid_custom_sprite(id: u64, size: u32) -> CustomParticleSprite {
+    let mut rgba = vec![0_u8; (size * size * 4) as usize];
+    for y in 1..(size - 1) {
+        for x in 1..(size - 1) {
+            let idx = ((y * size + x) * 4) as usize;
+            rgba[idx] = 200;
+            rgba[idx + 1] = 40;
+            rgba[idx + 2] = 0;
+            rgba[idx + 3] = 255;
+        }
+    }
+    CustomParticleSprite {
+        id,
+        width: size,
+        height: size,
+        tumble_shade: true,
+        rgba: Arc::from(rgba),
+    }
+}
+
+#[test]
+fn custom_particle_sprites_validate_wire_bounds_and_migration() {
+    let sprite = valid_custom_sprite(0xDEAD_BEEF, 8);
+    let mut custom_emitter = emitter();
+    custom_emitter.custom_sprite = Some(sprite.id);
+    let scene = GpuScene {
+        particles: vec![custom_emitter.clone()],
+        custom_particle_sprites: vec![sprite.clone()],
+        ..GpuScene::default()
+    };
+    scene.validate(&[], &[]).unwrap();
+
+    // Round-trip via JSON and GpuSceneChanges.
+    let encoded = serde_json::to_string(&scene).unwrap();
+    let decoded: GpuScene = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(decoded, scene);
+    let changes = GpuSceneChanges::between(&GpuScene::default(), &scene).unwrap();
+    let mut target = GpuScene::default();
+    changes.write_into(&mut target);
+    assert_eq!(target, scene);
+
+    // Dangling custom_sprite reference refused.
+    assert!(validate_particles_with_sprites(&[custom_emitter.clone()], &[]).is_err());
+
+    // Zero id refused.
+    let mut zero_id = sprite.clone();
+    zero_id.id = 0;
+    assert!(zero_id.validate().is_err());
+
+    // Duplicate ids refused.
+    assert!(validate_particles_with_sprites(&[], &[sprite.clone(), sprite.clone()]).is_err());
+
+    // Too many custom sprites (> 16) refused.
+    let too_many: Vec<_> = (1..=(MAX_CUSTOM_PARTICLE_SPRITES as u64 + 1))
+        .map(|id| valid_custom_sprite(id, 4))
+        .collect();
+    assert!(validate_particles_with_sprites(&[], &too_many).is_err());
+
+    // Dimensions outside 4..=64 refused.
+    assert!(CustomParticleSprite {
+        id: 1,
+        width: 3,
+        height: 4,
+        tumble_shade: false,
+        rgba: Arc::from(vec![0_u8; 3 * 4 * 4]),
+    }
+    .validate()
+    .is_err());
+    assert!(CustomParticleSprite {
+        id: 1,
+        width: 65,
+        height: 4,
+        tumble_shade: false,
+        rgba: Arc::from(vec![0_u8; 65 * 4 * 4]),
+    }
+    .validate()
+    .is_err());
+
+    // Non-premultiplied texel refused.
+    let mut bad_premul = sprite.clone();
+    let mut raw = bad_premul.rgba.to_vec();
+    raw[(8 + 1) * 4] = 200;
+    raw[(8 + 1) * 4 + 3] = 100;
+    bad_premul.rgba = Arc::from(raw);
+    assert!(bad_premul.validate().is_err());
+
+    // Non-transparent border texel refused.
+    let mut bad_border = sprite.clone();
+    let mut raw = bad_border.rgba.to_vec();
+    raw[3] = 255;
+    bad_border.rgba = Arc::from(raw);
+    assert!(bad_border.validate().is_err());
+
+    // Oversized hostile base64 payload refused during deserialization before allocation.
+    let huge = "A".repeat(MAX_CUSTOM_PARTICLE_SPRITE_BYTES * 2);
+    let hostile = format!(r#"{{"id":1,"width":64,"height":64,"rgba":"{huge}"}}"#);
+    assert!(serde_json::from_str::<CustomParticleSprite>(&hostile).is_err());
+
+    // Migration validates custom particle sprites too.
+    let before = crate::desktop_protocol::state::state();
+    let mut after = before.clone();
+    after.appearance.gpu_scene = scene;
+    validate_migration(&before, &after).unwrap();
+    after.appearance.gpu_scene.custom_particle_sprites.clear();
+    assert!(validate_migration(&before, &after).is_err());
 }

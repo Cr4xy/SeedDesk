@@ -173,6 +173,10 @@ refused at once (no attempt or pool request) with a corrected line:
   step rendering `THEME=probe` or populating `.artifacts/style-gallery/probe/` (focused workers
   start from a Git snapshot without `.artifacts/`; `CHECK_ONLY=1` compiles/renders nothing and runs
   directly in checkout via `make style-gallery CHECK_ONLY=1` on the `THEME=probe` probe gallery).
+- A command reading an existing checkout file Git ignores (e.g., `sh .artifacts/scratch/a.sh`):
+  workers receive untracked files but no ignored ones → use an untracked, non-ignored file or
+  `INPUTS=`. Output options, worker-owned places (`target/`, `app-repositories/`,
+  `tests/vm/cache/`), and everything after a command that may write files are not judged.
 
 Shell-expanded words, subshells, and commands after changing to an unknown directory are not judged.
 Broker re-applies these rules in `scripts/focused.sh` before SDScheduler; runner-dependent checks
@@ -248,9 +252,12 @@ Cargo phase immediately after worker admission and after completion (including C
 an already admitted Test Job, cache hits, and failures). Dirty diagnostics stay supported and accept
 nothing.
 
-Each source holds HEAD, dirty state, and SHA256 of sorted Git-visible paths, executable modes,
-symlink targets, and file bytes (tracked deletions and untracked inputs count; ignored outputs do
-not; index/refs untouched). Configured asset repositories get their own identities. Unreadable,
+Each source holds HEAD, dirty state, and SHA256 of sorted Git-visible paths, executable modes, and
+Git object ids of file bytes and symlink targets (tracked deletions and untracked inputs count;
+ignored outputs do not; index/refs untouched). HEAD's tree names clean files; only paths
+`git status` reports are read, so a file marked assume-unchanged counts as clean. Local maintenance
+commands (`make fmt`, `gate-info`, `tree-check`, `lockfiles`, `third-party-notices`) compile nothing
+and get no receipt. Configured asset repositories get their own identities. Unreadable,
 unsupported, or changing inputs produce an unavailable receipt—never a substituted request identity.
 
 `inspect_gate.source_attribution` retains up to 32 phase observations (16 start/end pairs)
@@ -747,9 +754,12 @@ Sealed frame directories must lie strictly below checkout `.artifacts/`; sealing
 
 ### Keep-going Full Repository diagnostic
 
-Run from a host terminal (brokered `make test-all-profile` refuses `KEEP_GOING`):
+In a chat with a SeedDesk worktree, `make test-all-profile KEEP_GOING=1 [VM_KEEP_GOING=1]` goes
+through the build broker and keeps its records below that worktree's
+`.artifacts/test-jobs/full-repository/`; `RECORDS_DIRECTORY` is for host terminals:
 
 ```sh
+make test-all-profile KEEP_GOING=1 VM_KEEP_GOING=1
 make test-all-profile KEEP_GOING=1 RECORDS_DIRECTORY=/path/to/new/run
 # Supervisor direct scheduler invocation:
 python3 -B scripts/test_job_gate.py run --root . --full-repository \
@@ -1667,7 +1677,7 @@ Empty, undeclared, or now-used exemptions are refused. Asset repositories with `
 
 ## The Rust release SeedDesk builds with
 
-`rust-toolchain.toml` pins an exact stable release, installation profile, and components (including Clippy/rustfmt and LLVM tools); privileged Rust pins its own at `root/rust-toolchain.toml`. The build wrapper refuses missing/nonexact pins; `scripts/cargo.sh install-toolchain` installs the selected release alongside others. Pin changes alter compiler identity in job keys and cross the preview boundary: **Merge untested**, then **Restart SeedDesk** after landing.
+`rust-toolchain.toml` pins an exact stable release, installation profile, and components (including Clippy/rustfmt and LLVM tools); privileged Rust pins its own at `root/rust-toolchain.toml`. The build wrapper refuses missing/nonexact pins; `scripts/cargo.sh install-toolchain` installs the selected release alongside others. Optional `targets` are verified by the wrapper and by SDScheduler's planning probe, which refuses a checkout whose pinned target this account lacks and adds the sorted targets to the compiler identity. Launches and Mutator starts also install the pin on enabled gate runner servers ([Gate runner servers](GATE_RUNNER_SERVERS.md)). Because a gate's jobs read every machine's `~/.rustup` read-only, a new target is first listed in `STAGED_TARGETS` (`scripts/rust_toolchain.py`): installations add it everywhere while no check, build or key asks for it, and the later commit that pins it empties the list. Pin changes alter compiler identity in job keys and cross the preview boundary: **Merge untested**, then **Restart SeedDesk** after landing.
 
 ### Moving to a newer release
 
@@ -2031,7 +2041,7 @@ Before runs including repository apps, the gallery prints the same [newer-SeedDe
 - **Output & matrix**: `.artifacts/style-gallery/original/index.html` holds full-size PNGs, area contact sheets/legends (`shell`, `widgets`, `apps`, `mutator`, configured `repositories`), manifest, and `review-desktop.png`/`review-apps.png` ([APPEARANCE.md](APPEARANCE.md), “Seeing every surface follow a theme”). Matrix: `TextSize::CHECKED` (75%, 100%, 130%) + 100% high contrast (ordinary tests draw a small 100% sample). The shell draws each profile on its own thread so keys one profile's fixtures leave down never reach the next (ordinary tests draw both 100% profiles to enforce this). Indistinct visual states reuse their ordinary face.
 - **Fixtures**: Use actual painters, desktop solid/raster composition, `frame_png`, `TestWindow`, and Mutator presented frames—never a VM or substitute drawing. `desktop::tests::style_gallery::keep_scene` preserves composition order, native rasters, origin, scale, clipping, and premultiplied alpha. Core fixtures cover buttons, fields, checkboxes, tables, scrollbars, and progress bars. Proves CPU painters only, never GPU/scanout.
 - **`AGAINST`**: Resolves a local commit into a disposable `target/style-gallery-checkouts` clone, installs only declared test fixtures/hooks, and preserves its painters, layout, colour, font, and dependencies (supports revisions predating the command/other themes; incompatible APIs fail explicitly). Removes the clone and retains PNGs at `against/<commit>/`. Sheets and `comparison.{json,txt}` classify identical/changed/added/removed surfaces and exact changed-pixel counts (incl. size changes) with zero tolerance; differing surfaces get tight `box`, padded `crop_box`, and aligned before/after crop PNGs beside the area's diff sheet (added/removed regions share coordinates with a blank missing-side placeholder). Compares Original only, carrying any `AREA`/`APP` selection to both renderers and comparing only that selection; repository apps use [app-frames](#comparing-repository-app-frames-with-a-revision), not `AGAINST`.
-- **Selection, caching & provenance**: `THEME` picks a shipped theme, `probe`, `effect-<name>`, or `effect-layers` (effects run last at the same evaluator dispatch); `THEME_FILE=<path>` loads a runtime draft; `REVIEW_ONLY=1` draws review surfaces only (`scripts/style_gallery.py::select_theme`/`drafted` own selection; follow [THEMING.md](THEMING.md) for redesigns). Subset via `AREA="shell widgets"` (one or more space-separated areas), built-in `APP=<id>`, or repo `APP=<repository>/<id>` (script takes repeated `--area` and one `--app`; `APP` refuses unrelated areas and review-only). Partial rerenders keep other pictures only when theme bytes and review/full profile selection match; full runs replace the gallery, and every render replaces comparison artifacts so old comparisons never describe a new selection. `captures.json` records each area/app's SeedDesk revision, dirty-source digest, and relevant repository source identities—retained earlier pictures remain diagnostic evidence of that source, not proof of the latest. Runs use one pool job, write `timings.json`, and create no acceptance.
+- **Selection, caching & provenance**: `THEME` picks a shipped theme or `probe` (pictures show no bundle materials or module drawing); `THEME_FILE=<path>` loads a runtime draft; `REVIEW_ONLY=1` draws review surfaces only (`scripts/style_gallery.py::select_theme`/`drafted` own selection; follow [THEMING.md](THEMING.md) for redesigns). Subset via `AREA="shell widgets"` (one or more space-separated areas), built-in `APP=<id>`, or repo `APP=<repository>/<id>` (script takes repeated `--area` and one `--app`; `APP` refuses unrelated areas and review-only). Partial rerenders keep other pictures only when theme bytes and review/full profile selection match; full runs replace the gallery, and every render replaces comparison artifacts so old comparisons never describe a new selection. `captures.json` records each area/app's SeedDesk revision, dirty-source digest, and relevant repository source identities—retained earlier pictures remain diagnostic evidence of that source, not proof of the latest. Runs use one pool job, write `timings.json`, and create no acceptance.
 - **Probe & `CHECK_ONLY=1`**: `THEME=probe` auto-runs the colour check after rendering and exports `.artifacts/style-gallery/probe/` (`captures.json`, `manifest.json`, `.trusted-mask` sidecars) to the checkout even on nonzero exit. `TrustedSurface` pictures write pixel-exact RLE `.trusted-mask` sidecars beside each PNG (`probe::encode_trusted_mask`); probe excludes trusted pixels from counts and finding bounding boxes so security-protected controls stay Original without hiding adjacent untrusted same-colour Original leaks, reporting total findings and distinct surfaces. The Start menu fixture installs a deterministic SeedDesk row list with built-in marks instead of scanning host desktop entries. `CHECK_ONLY=1` (`--check-only`, implies `THEME=probe`) rechecks exported probe frames against the current Original palette, `style_gallery_content.json`, and each picture's `.trusted-mask` sidecar without rendering, compiling, or changing capture provenance/PNGs; accepts `AREA` and built-in `APP`, refuses missing pictures or incompatible theme/comparison options, removes obsolete finding crops, and exits nonzero on findings. Run `make style-gallery CHECK_ONLY=1` directly in the checkout, not via `make focused` (fresh workers lack `.artifacts/style-gallery/probe/`, so `focused_admission.py` refuses standalone `CHECK_ONLY=1` before queueing); needed only after editing `style_gallery_content.json` or `original.json`. `original-colours.{json,txt}` lists each colour's count, roles, tight `box`, `crop_box`, and context-crop PNG beside the report (zero-based `x`, `y`, `width`, `height`, up to 12px context). `index.html` labels crops by surface, colour/status, and location, linking reports and capture metadata.
 
 Hosted harness variants and boundaries:

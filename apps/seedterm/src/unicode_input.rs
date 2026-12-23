@@ -71,6 +71,13 @@ impl UnicodeInput {
         self.digits.is_some()
     }
 
+    /// Visible preedit string shown at the cursor while composing hex digits
+    /// (`u` followed by the kept digits), or `None` when not composing.
+    #[must_use]
+    pub fn preedit(&self) -> Option<String> {
+        self.digits.as_ref().map(|digits| format!("u{digits}"))
+    }
+
     pub fn cancel(&mut self) {
         self.digits = None;
         self.invalid = false;
@@ -159,16 +166,22 @@ mod tests {
     #[test]
     fn space_commits_and_backspace_edits_the_bounded_sequence() {
         let mut input = UnicodeInput::default();
+        assert_eq!(input.preedit(), None);
         input.key(Key::Character, prefix(), Some("U"));
+        assert_eq!(input.preedit().as_deref(), Some("u"));
         input.key(Key::Character, plain(), Some("2"));
         input.key(Key::Character, plain(), Some("0"));
         input.key(Key::Character, plain(), Some("1"));
+        assert_eq!(input.preedit().as_deref(), Some("u201"));
         input.key(Key::Backspace, plain(), None);
+        assert_eq!(input.preedit().as_deref(), Some("u20"));
         input.key(Key::Character, plain(), Some("3"));
+        assert_eq!(input.preedit().as_deref(), Some("u203"));
         assert_eq!(
             input.key(Key::Character, plain(), Some(" ")),
             Outcome::Commit("ȃ".to_owned())
         );
+        assert_eq!(input.preedit(), None);
     }
 
     #[test]

@@ -1,13 +1,15 @@
 //! Which machine a window shows, and adding another one.
 //!
 //! The picker at the end of the tab strip lists **This computer**, every
-//! machine the person added, **Add machine...**, and, while another machine is
-//! shown, **Remove** for it. Choosing a machine starts every page again from
-//! that machine's readings: its graphs, its process table, and whatever was
-//! selected on the last one. A remote machine is only watched: nothing in this
-//! window can end, pause or reschedule one of its processes.
+//! machine the person added, **Add machine…**, and **Remove** for each of
+//! those machines, which connects to none of them. Choosing a machine starts
+//! every page again from that machine's readings: its graphs, its process
+//! table, and whatever was selected on the last one. Choosing the machine
+//! already shown connects to it again where its connection ended. A remote
+//! machine is only watched: nothing in this window can end, pause or
+//! reschedule one of its processes.
 //!
-//! **Add machine...** asks for one SSH alias, or `user@host`, and offers the
+//! **Add machine…** asks for one SSH alias, or `user@host`, and offers the
 //! names this computer already knows (see [`crate::machines::suggestions`]).
 //! Adding saves the list and shows the new machine at once; whether it can be
 //! reached is what the window then says while it connects.
@@ -54,6 +56,9 @@ pub enum Marker {
     /// The history service is installed there and not running: a press
     /// installs and starts it again.
     Stopped,
+    /// The machine cannot be reached until something is changed: a press
+    /// connects to it again.
+    Retry,
 }
 
 impl Marker {
@@ -65,12 +70,24 @@ impl Marker {
             Self::Updating => "Updating history service…",
             Self::Outdated => "Update history service…",
             Self::Stopped => "History service stopped · Restart…",
+            Self::Retry => "Try again",
         })
     }
 
     #[must_use]
     pub fn pressable(self) -> bool {
-        matches!(self, Self::KeepHistory | Self::Outdated | Self::Stopped)
+        self == Self::Retry || self.installs().is_some()
+    }
+
+    /// What a press does with the history service, as a command's name.
+    #[must_use]
+    pub fn installs(self) -> Option<&'static str> {
+        Some(crate::locale::text(match self {
+            Self::KeepHistory => "Install history service…",
+            Self::Outdated => "Update history service…",
+            Self::Stopped => "Restart history service…",
+            Self::LiveOnly | Self::Updating | Self::Retry => return None,
+        }))
     }
 
     #[must_use]
@@ -101,6 +118,16 @@ impl App {
     #[must_use]
     pub fn remote_machine(&self) -> Option<&str> {
         self.machine.as_deref()
+    }
+
+    /// The machine this window shows, or the saved one it is to show as soon
+    /// as the machine list says it is still on it.
+    #[must_use]
+    pub fn chosen_machine(&self) -> Option<&str> {
+        self.pending_startup_machine
+            .as_ref()
+            .map(|pending| pending.alias.as_str())
+            .or(self.remote_machine())
     }
 
     pub(super) fn machines_answered(&mut self, answer: MachinesAnswer) {
@@ -143,9 +170,7 @@ impl App {
         if self.machines.len() < crate::machines::MAX_MACHINES {
             options.push(MachineOption::Add);
         }
-        if let Some(machine) = &self.machine {
-            options.push(MachineOption::Remove(machine.clone()));
-        }
+        options.extend(self.machines.iter().cloned().map(MachineOption::Remove));
         options
     }
 
@@ -154,7 +179,7 @@ impl App {
         match option {
             MachineOption::ThisComputer => locale::text("This computer").to_owned(),
             MachineOption::Remote(alias) => alias.clone(),
-            MachineOption::Add => locale::text("Add machine...").to_owned(),
+            MachineOption::Add => locale::text("Add machine…").to_owned(),
             MachineOption::Remove(alias) => {
                 locale::msg1("Remove {name} from this list", "name", alias)
             }
@@ -186,6 +211,9 @@ impl App {
         };
         match option {
             MachineOption::ThisComputer => self.show_machine(None),
+            MachineOption::Remote(alias) if self.machine.as_ref() == Some(&alias) => {
+                self.retry_machine();
+            }
             MachineOption::Remote(alias) => self.show_machine(Some(alias)),
             MachineOption::Add => self.open_add_machine(),
             MachineOption::Remove(alias) => {
@@ -196,7 +224,9 @@ impl App {
                     .cloned()
                     .collect::<Vec<_>>();
                 self.keep_machines(list);
-                self.show_machine(None);
+                if self.machine.as_ref() == Some(&alias) {
+                    self.show_machine(None);
+                }
             }
         }
     }
@@ -208,29 +238,38 @@ impl App {
         }
         self.machine = machine;
         self.remote = None;
+        self.retry_request = false;
         self.selected = None;
         self.question = None;
         self.menu = None;
+        self.column_menu = None;
         self.reading = crate::system::Reading::default();
         self.measurement_taken = None;
         self.missing = 0;
+        self.quiet = false;
         self.fault = None;
         self.sampling_fault = None;
         self.sampling_message = None;
-        self.disk_choice = crate::app::DiskChoice::MostBusy;
+        // The disk the person chose is one of this computer's.
+        self.disk_choice = if self.machine.is_none() {
+            self.kept.disk.clone()
+        } else {
+            crate::app::DiskChoice::MostBusy
+        };
         self.disk_chooser.close();
         self.machine_chooser.close();
-        self.history_revision = 0;
-        self.apply_history(
-            crate::record::HistoryChange {
-                base: 0,
-                revision: 0,
-                reset: true,
-                appended: Vec::new(),
-                evicted: Vec::new(),
-            },
-            Some(crate::worker::Graphs::default()),
-        );
+        // What was held still or pinned was the other machine's.
+        if let Some(frozen) = self.frozen.take() {
+            super::retire_samples(frozen.samples);
+        }
+        self.pinned = None;
+        self.apply_history(crate::record::HistoryChange {
+            base: 0,
+            revision: 0,
+            reset: true,
+            appended: Vec::new(),
+            evicted: Vec::new(),
+        });
         // Frame stalls are this computer's own; another machine has none
         // this window can show.
         if self.machine.is_some() && self.tab == Tab::Stalls {
@@ -297,10 +336,19 @@ impl App {
         }
     }
 
-    /// History marker beside the picker for a remote machine, or None while it runs this window's
+    /// What stands beside the picker for a remote machine, or None while it runs this window's
     /// recorder version.
     #[must_use]
     pub fn remote_marker(&self) -> Option<Marker> {
+        if self.failure().is_some_and(|failure| failure.permanent) {
+            return Some(Marker::Retry);
+        }
+        self.history_marker()
+    }
+
+    /// How the machine shown keeps its history.
+    #[must_use]
+    pub fn history_marker(&self) -> Option<Marker> {
         self.machine.as_ref()?;
         let view = self.shown_view();
         let Some(service) = view.and_then(|view| view.service.as_ref()) else {
@@ -317,14 +365,44 @@ impl App {
         })
     }
 
-    /// Press the marker: open SeedTerm with the installer typed in for the
+    /// Press the marker that stood there when the press began. One that has
+    /// changed since does nothing.
+    pub(super) fn press_marker(&mut self, marker: Marker) {
+        if self.remote_marker() != Some(marker) {
+            return;
+        }
+        if marker == Marker::Retry {
+            self.retry_machine();
+        } else {
+            self.install_history_service();
+        }
+    }
+
+    /// Open SeedTerm with the history service's installer typed in for the
     /// machine shown.
-    pub(super) fn press_marker(&mut self) {
+    pub(super) fn install_history_service(&mut self) {
         if self
-            .remote_marker()
-            .is_some_and(|marker| marker.pressable())
+            .history_marker()
+            .is_some_and(|marker| marker.installs().is_some())
         {
             self.install_request = self.machine.clone();
+            self.refresh();
+        }
+    }
+
+    /// Why the connection to the machine shown ended, while it is down.
+    #[must_use]
+    pub fn failure(&self) -> Option<remote::Failure> {
+        match self.remote_status()? {
+            (_, remote::Status::Ended(failure)) => Some(*failure),
+            _ => None,
+        }
+    }
+
+    /// Connect to the machine shown again now, where its connection ended.
+    pub(super) fn retry_machine(&mut self) {
+        if self.failure().is_some() {
+            self.retry_request = true;
             self.refresh();
         }
     }
@@ -360,7 +438,7 @@ impl App {
     pub fn remote_connecting(&self) -> Option<String> {
         match self.remote_status()? {
             (alias, remote::Status::Connecting) => Some(crate::locale::message(
-                "Connecting to {name}...",
+                "Connecting to {name}…",
                 &[("name", alias)],
             )),
             _ => None,
@@ -369,13 +447,16 @@ impl App {
 
     #[must_use]
     pub fn remote_notice(&self) -> Option<String> {
-        match self.remote_status()? {
-            (_, remote::Status::Ended(reason)) => Some(format!(
-                "{reason} {}",
-                crate::locale::text("Task Manager tries again in a few seconds.")
-            )),
-            _ => None,
-        }
+        let failure = self.failure()?;
+        Some(if failure.permanent {
+            failure.words().to_owned()
+        } else {
+            format!(
+                "{} {}",
+                failure.words(),
+                crate::locale::text("Task Manager tries again within a minute.")
+            )
+        })
     }
 
     pub(super) fn adding_field_mut(&mut self) -> Option<&mut seeddesk_app_widgets::field::Field> {
@@ -444,7 +525,7 @@ impl App {
         }
         if let Some(tab) = tab {
             if self.tab != tab {
-                self.tab = tab;
+                self.show_tab(tab);
                 self.disk_chooser.close();
                 self.machine_chooser.close();
                 changed = true;
@@ -471,7 +552,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::Control;
+    use crate::app::{Control, RowId};
     use crate::geom::Rect;
     use crate::remote;
 
@@ -553,7 +634,7 @@ mod tests {
         assert_eq!(app.remote_marker(), Some(Marker::LiveOnly));
         assert_eq!(
             app.remote_connecting().as_deref(),
-            Some("Connecting to builder...")
+            Some("Connecting to builder…")
         );
         assert_eq!(app.remote_notice(), None, "connecting is no failure");
 
@@ -567,13 +648,21 @@ mod tests {
             ..Default::default()
         }];
         app.rebuild();
-        app.selected = Some(42);
+        app.selected = Some(RowId::Process(42));
         assert!(!app.enabled(Control::EndTask));
         assert!(!app.enabled(Control::FindWindow));
         app.ask_to_end();
         assert!(app.question.is_none());
-        app.open_menu(42, (10, 10));
-        assert!(app.menu.is_none());
+        app.open_menu(RowId::Process(42), (10, 10));
+        let menu = app.menu.as_ref().expect("what its row says can be copied");
+        assert!(menu.remote);
+        assert!(menu.items().iter().all(|item| matches!(
+            item,
+            crate::app::MenuItem::CopyName
+                | crate::app::MenuItem::CopyPid
+                | crate::app::MenuItem::CopyCommand
+        )));
+        assert_eq!(app.take_cores_request(), None);
     }
 
     #[test]
@@ -582,13 +671,15 @@ mod tests {
         app.show_machine(Some("nas".to_owned()));
         app.remote = Some(RemoteView {
             alias: "nas".to_owned(),
-            status: remote::Status::Ended("That machine did not answer.".to_owned()),
+            status: remote::Status::Ended(remote::Failure::transient(
+                "That machine did not answer.",
+            )),
             service: None,
             updating: false,
         });
         assert_eq!(
             app.remote_notice().as_deref(),
-            Some("That machine did not answer. Task Manager tries again in a few seconds.")
+            Some("That machine did not answer. Task Manager tries again within a minute.")
         );
         assert_eq!(
             app.measurement_notice(),
@@ -603,6 +694,156 @@ mod tests {
             updating: false,
         });
         assert_eq!(app.remote_notice(), None);
+    }
+
+    fn refused() -> RemoteView {
+        RemoteView {
+            alias: "nas".to_owned(),
+            status: remote::Status::Ended(remote::Failure::permanent(
+                "SSH could not find a machine by that name.",
+            )),
+            service: None,
+            updating: false,
+        }
+    }
+
+    #[test]
+    fn a_lasting_failure_promises_no_retry_and_offers_one() {
+        let mut app = window();
+        app.machines = vec!["nas".to_owned()];
+        app.show_machine(Some("nas".to_owned()));
+        app.refresh_now();
+        assert!(!app.command_table().get(15).expect("the retry").enabled);
+        app.remote = Some(refused());
+        assert_eq!(
+            app.remote_notice().as_deref(),
+            Some("SSH could not find a machine by that name.")
+        );
+        assert_eq!(app.remote_marker(), Some(Marker::Retry));
+        let mut retried = |press: &dyn Fn(&mut App)| {
+            app.remote = Some(refused());
+            press(&mut app);
+            let request = app.take_sample().expect("asked at once");
+            app.sample_active = None;
+            app.refresh();
+            assert!(!app.take_sample().expect("the next reading").retry, "once");
+            app.sample_active = None;
+            request.retry
+        };
+        assert!(retried(&|app| {
+            let marker = crate::layout::frame(app).marker;
+            crate::test_support::click_rect(app, marker);
+        }));
+        assert!(retried(&|app| assert!(app.run_table_command(15))));
+        assert!(
+            retried(&|app| {
+                let shown = app.selected_machine_option();
+                app.choose_machine_option(shown);
+            }),
+            "choosing the machine again, as its notices say"
+        );
+    }
+
+    #[test]
+    fn a_press_begun_on_one_marker_never_lands_on_the_one_that_replaced_it() {
+        let mut app = window();
+        app.show_machine(Some("nas".to_owned()));
+        app.remote = Some(refused());
+        let marker = crate::layout::frame(&app).marker;
+        let (x, y) = (f64::from(marker.right() - 4), f64::from(marker.centre_y()));
+        app.pointer_moved(x, y);
+        app.press();
+        app.remote = Some(RemoteView {
+            status: remote::Status::Live,
+            service: Some(remote::Service {
+                installed: None,
+                running: None,
+            }),
+            ..refused()
+        });
+        assert_eq!(app.remote_marker(), Some(Marker::KeepHistory));
+        assert_eq!(
+            app.control_at(x, y),
+            Some(Control::Marker(Marker::KeepHistory))
+        );
+        app.release();
+        assert_eq!(app.install_request, None);
+        assert!(!app.retry_request);
+    }
+
+    #[test]
+    fn a_machine_gone_quiet_is_named_beside_its_last_reading() {
+        let mut app = window();
+        app.show_machine(Some("nas".to_owned()));
+        app.remote = Some(RemoteView {
+            status: remote::Status::Live,
+            ..refused()
+        });
+        app.measured();
+        app.hold_wall_seconds(1_000);
+        app.measurement_taken = Some(995);
+        assert_eq!(app.measurement_notice(), None);
+        app.measurement_taken = Some(994);
+        let notice = app.measurement_notice().expect("it fell quiet");
+        assert_eq!(
+            notice,
+            "nas has not sent a new reading. The figures shown are its last ones."
+        );
+        assert!(app.measuring(), "the last figures stay");
+    }
+
+    #[test]
+    fn remote_actions_stay_in_reach_of_the_keys_in_a_narrow_window() {
+        let mut app = window();
+        assert!(
+            app.command_table().get(15).is_none() && app.command_table().get(16).is_none(),
+            "this computer needs neither"
+        );
+        app.machines = vec!["nas".to_owned()];
+        app.show_machine(Some("nas".to_owned()));
+        app.resized(560, 380);
+        for (installed, running, name) in [
+            (None, None, "Install history service…"),
+            (Some("old"), Some(true), "Update history service…"),
+            (Some("old"), Some(false), "Restart history service…"),
+        ] {
+            app.remote = Some(RemoteView {
+                status: remote::Status::Live,
+                service: Some(remote::Service {
+                    installed: installed.map(str::to_owned),
+                    running,
+                }),
+                ..refused()
+            });
+            assert!(
+                crate::layout::frame(&app).marker.is_empty(),
+                "no room for it"
+            );
+            let table = app.command_table();
+            let command = table.get(16).expect("the history service");
+            assert_eq!((command.name.as_str(), command.enabled), (name, true));
+            assert!(app.run_table_command(16));
+            assert_eq!(app.install_request.take().as_deref(), Some("nas"));
+        }
+        assert!(app.run_table_command(14), "the list of machines");
+        assert!(app.machine_chooser.is_open());
+        // This computer, nas, Add machine…, Remove nas.
+        assert!(app.key(Key::End, Default::default(), None));
+        assert!(app.key(Key::Enter, Default::default(), None));
+        assert!(app.machines.is_empty());
+        assert_eq!(app.remote_machine(), None);
+    }
+
+    #[test]
+    fn a_saved_machine_is_removed_without_connecting_to_it() {
+        let mut app = window();
+        app.machines = vec!["builder".to_owned(), "nas".to_owned()];
+        app.show_machine(Some("builder".to_owned()));
+        let remove = option(&app, &MachineOption::Remove("nas".to_owned()));
+        app.choose_machine_option(remove);
+        assert_eq!(app.machines, ["builder"]);
+        assert_eq!(app.remote_machine(), Some("builder"), "still shown");
+        assert_eq!(app.machines_request.save, Some(vec!["builder".to_owned()]));
     }
 
     #[test]
@@ -646,7 +887,10 @@ mod tests {
         seen(service(None, None), false);
         let marker = crate::layout::frame(&app).marker;
         let (x, y) = crate::test_support::centre(marker);
-        assert_eq!(app.control_at(x, y), Some(Control::Marker));
+        assert_eq!(
+            app.control_at(x, y),
+            Some(Control::Marker(Marker::KeepHistory))
+        );
         crate::test_support::click_rect(&mut app, marker);
         let request = app.take_sample().expect("a reading carries the request");
         assert_eq!(request.install.as_deref(), Some("builder"));

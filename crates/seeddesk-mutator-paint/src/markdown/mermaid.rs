@@ -1727,6 +1727,8 @@ mod tests {
             advance: &|_, _| 8.0,
             code_advance: &|_, _| 8.0,
             line_box: &|_| (22, 17),
+            fences: Default::default(),
+            captions: Default::default(),
         }
     }
 

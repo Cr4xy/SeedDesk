@@ -7,7 +7,10 @@
 pub use seeddesk_app_services::files::{
     format_binary_size as bytes, format_percent as percent, format_thousands as thousands,
 };
+use seeddesk_app_services::localtime::{self, TimeZone};
 use seeddesk_app_services::regional;
+
+use crate::locale;
 
 pub fn rate(amount: u64) -> String {
     format!("{}/s", bytes(amount))
@@ -52,21 +55,29 @@ pub fn duration(seconds: u64) -> String {
 
 pub fn ago(taken: u64, now: u64) -> String {
     let elapsed = now.saturating_sub(taken);
-    match elapsed {
-        0 => "just now".to_owned(),
-        1 => "1 second ago".to_owned(),
-        2..=59 => format!(
-            "{elapsed} seconds ago",
-            elapsed = regional::integer(elapsed)
-        ),
-        60..=119 => "1 minute ago".to_owned(),
-        _ => format!("{} minutes ago", regional::integer(elapsed / 60)),
-    }
+    let (key, count) = match elapsed {
+        0 => return locale::text("just now").to_owned(),
+        1..=59 => ("{count} seconds ago", elapsed),
+        60..=3_599 => ("{count} minutes ago", elapsed / 60),
+        _ => ("{count} hours ago", elapsed / 3_600),
+    };
+    locale::plural(key, count, &[("count", &regional::integer(count))])
+}
+
+/// The time of day of one reading, to the second: readings are a second apart.
+pub fn clock(taken: u64, zone: &TimeZone) -> String {
+    let taken = i64::try_from(taken).unwrap_or(i64::MAX);
+    let offset = zone.offset_at(taken);
+    let second = taken.saturating_add(i64::from(offset)).rem_euclid(60);
+    regional::civil(localtime::civil(taken, offset)).map_or_else(String::new, |mut shown| {
+        shown.second = u8::try_from(second).unwrap_or(0);
+        regional::preferences().display_time(shown, true)
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{ago, duration, fine_percent, mebibytes, rate};
+    use super::{ago, clock, duration, fine_percent, mebibytes, rate};
 
     #[test]
     fn traffic_is_written_as_a_rate_without_changing_its_units() {
@@ -105,12 +116,23 @@ mod tests {
     }
 
     #[test]
+    fn a_reading_is_dated_to_the_second_in_the_windows_zone() {
+        let utc = seeddesk_app_services::localtime::TimeZone::utc();
+        assert_eq!(clock(1_700_000_000, &utc), "22:13:20");
+        let east = seeddesk_app_services::localtime::TimeZone::stated(3_600, Vec::new());
+        assert_eq!(clock(1_700_000_000, &east), "23:13:20");
+    }
+
+    #[test]
     fn a_historical_sample_says_how_long_ago_it_was_taken() {
         assert_eq!(ago(100, 100), "just now");
         assert_eq!(ago(99, 100), "1 second ago");
         assert_eq!(ago(58, 100), "42 seconds ago");
         assert_eq!(ago(40, 100), "1 minute ago");
         assert_eq!(ago(0, 1024), "17 minutes ago");
+        assert_eq!(ago(0, 3_599), "59 minutes ago");
+        assert_eq!(ago(0, 3_600), "1 hour ago");
+        assert_eq!(ago(0, 10_000), "2 hours ago");
         assert_eq!(ago(101, 100), "just now", "a clock step is not an age");
     }
 }

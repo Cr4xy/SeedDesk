@@ -1,5 +1,6 @@
 //! Read-only file observations, snapshots, selection and search.
 pub mod diagnostics;
+mod entries;
 pub mod file_search;
 pub mod files;
 pub mod filesystem_scope;

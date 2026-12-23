@@ -1,8 +1,11 @@
 //! Active tab state lives in App's own fields while inactive tabs store only folder, history,
-//! selection, and search, restored via App::enter on switch. Also active in file chooser windows;
+//! selection, scroll position, and search, restored via App::enter on switch. Also active in file chooser windows;
 //! the tab strip stays hidden until at least two tabs are open.
 use super::*;
 use crate::tabs::Step;
+use seeddesk_app_ui::clipboard::ContentRetirement;
+use seeddesk_app_widgets::reorder::Move;
+use std::path::Component;
 
 /// What a tab that is not being shown keeps.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -11,8 +14,25 @@ pub(crate) struct Tab {
     back: Vec<file_search::HistoryStop>,
     forward: Vec<file_search::HistoryStop>,
     chosen: Option<PathBuf>,
+    /// Several chosen entries, by path where the window knew every one of
+    /// them, and with the listing that holds the choice otherwise.
+    selected: Vec<PathBuf>,
+    listing: Option<Box<crate::listing_model::Window>>,
+    /// Whether the person chose them rather than the window.
+    deliberate: bool,
+    scroll: usize,
     search: Option<file_search::SavedSearch>,
     search_contents: bool,
+}
+
+/// Where a tab being shown again stood, until its folder or its search has
+/// been read and it can stand there again.
+pub(super) struct TabRestore {
+    scroll: usize,
+    selected: Vec<PathBuf>,
+    deliberate: bool,
+    /// Anything the person does meanwhile keeps the view where they put it.
+    revision: u64,
 }
 
 /// The slot at `shown` is empty; the active tab's state lives on `App`.
@@ -23,6 +43,8 @@ pub(crate) struct Tabs {
     /// How far the strip has been scrolled, as it was last laid out.
     pub(crate) scroll: i32,
     pub(crate) wheel: crate::scroll_view::WheelAccumulator,
+    /// Closed tabs and the place each stood at, the last one closed last.
+    closed: Vec<(usize, Tab)>,
 }
 
 impl Default for Tabs {
@@ -32,6 +54,7 @@ impl Default for Tabs {
             shown: 0,
             scroll: 0,
             wheel: crate::scroll_view::WheelAccumulator::new(),
+            closed: Vec::new(),
         }
     }
 }
@@ -39,6 +62,53 @@ impl Default for Tabs {
 /// The most tabs one window holds; past this a new one is refused rather
 /// than squeezed onto a strip nobody can read.
 pub const MOST_TABS: usize = 64;
+
+/// How many closed tabs can be opened again, the oldest forgotten first.
+const CLOSED_TABS: usize = 32;
+
+/// What each tab is called: its folder's name, with as many of the folders
+/// above it before it as tell it from another tab's folder of the same name.
+/// Two tabs on one folder are called alike.
+fn titles(directories: &[&Path], trash: &str) -> Vec<String> {
+    let names: Vec<_> = directories
+        .iter()
+        .map(|directory| {
+            if *directory == Path::new(crate::trash::VIEW) {
+                trash.to_owned()
+            } else {
+                files::display_name(directory)
+            }
+        })
+        .collect();
+    let mut called: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (index, name) in names.iter().enumerate() {
+        called.entry(name).or_default().push(index);
+    }
+    names
+        .iter()
+        .enumerate()
+        .map(|(index, name)| {
+            let directory = directories[index];
+            let rivals: Vec<Vec<Component<'_>>> = called[name.as_str()]
+                .iter()
+                .map(|other| directories[*other])
+                .filter(|other| *other != directory)
+                .map(|other| other.components().collect())
+                .collect();
+            if rivals.is_empty() || directory == Path::new(crate::trash::VIEW) {
+                return name.clone();
+            }
+            let steps: Vec<_> = directory.components().collect();
+            (2..steps.len())
+                .map(|count| &steps[steps.len() - count..])
+                .find(|end| !rivals.iter().any(|rival| rival.ends_with(end)))
+                .map_or_else(
+                    || directory.display().to_string(),
+                    |end| end.iter().collect::<PathBuf>().display().to_string(),
+                )
+        })
+        .collect()
+}
 
 impl App {
     pub fn tab_count(&self) -> usize {
@@ -73,8 +143,7 @@ impl App {
             .into_iter()
             .enumerate()
             .filter(|(_, directory)| {
-                *directory == Path::new(crate::trash::VIEW)
-                    || !(managed_session_path(directory) || self.natively_listed(directory))
+                *directory == Path::new(crate::trash::VIEW) || self.lasting_folder(directory)
             })
             .collect::<Vec<_>>();
         let last = kept.len().checked_sub(1)?;
@@ -89,6 +158,12 @@ impl App {
                 .collect(),
             front,
         ))
+    }
+
+    /// Whether `directory` is a folder of this machine that can be there the
+    /// next time, rather than one a connection or a device stands behind.
+    pub(super) fn lasting_folder(&self, directory: &Path) -> bool {
+        pinned_flow::lasting(&self.remote.file_request_policy(), directory)
     }
 
     /// Restores local/Trash tabs up to MOST_TABS without adding a Back step, skipping missing or
@@ -138,16 +213,66 @@ impl App {
     }
 
     pub fn tab_titles(&self) -> Vec<String> {
-        self.tab_directories()
-            .into_iter()
-            .map(|directory| {
-                if directory == Path::new(crate::trash::VIEW) {
-                    ui::text("Trash").to_owned()
-                } else {
-                    files::display_name(directory)
-                }
-            })
-            .collect()
+        titles(&self.tab_directories(), ui::text("Trash"))
+    }
+
+    /// A press on a tab shows it when it is let go of there, and carries it
+    /// along the strip when the pointer walks away with it.
+    pub(super) fn press_tab(&mut self) {
+        if let (Some(strip), Some((x, y))) = (layout::compute(self).tabs, self.pointer) {
+            strip.reorder_press(&mut self.tab_reorder, f64::from(x), f64::from(y));
+        }
+    }
+
+    pub(crate) fn carrying_tab(&self) -> bool {
+        self.tab_reorder.dragging()
+    }
+
+    /// The pointer moved with a tab held; answers whether the strip looks
+    /// different for it.
+    pub(super) fn carry_tab(&mut self, layout: &layout::Layout, x: f64, y: f64) -> bool {
+        if !self.tab_reorder.held() {
+            return false;
+        }
+        let Some(strip) = &layout.tabs else {
+            return self.tab_reorder.cancel();
+        };
+        let changed = strip.reorder_motion(&mut self.tab_reorder, x, y);
+        if self.tab_reorder.dragging() {
+            // It is being moved, so letting go of it is no click on it.
+            self.press.cancel();
+        }
+        changed
+    }
+
+    /// Put a carried tab down where the line stands. Answers whether one was
+    /// being carried, which makes the release this one's alone.
+    pub(super) fn release_tab(&mut self) -> bool {
+        let carried = self.tab_reorder.dragging();
+        let movement = self.tab_reorder.release(self.tab_count());
+        if !carried {
+            return false;
+        }
+        self.cancel_press();
+        self.clear_press_tracking();
+        self.last_click = None;
+        if let Some(movement) = movement {
+            self.reorder_tab(movement);
+        }
+        true
+    }
+
+    fn reorder_tab(&mut self, movement: Move) {
+        if !self.tabs_available() {
+            return;
+        }
+        // The strip stays where it stands, as when another tab is shown.
+        if let Some(strip) = layout::compute(self).tabs {
+            self.tabs.scroll = strip.offset;
+        }
+        if movement.apply(&mut self.tabs.slots) {
+            self.tabs.shown = movement.index(self.tabs.shown);
+        }
     }
 
     /// Whether tabs can be opened, shown or closed now: not while a question
@@ -172,6 +297,7 @@ impl App {
             return;
         }
         self.note_file_manager_input();
+        self.tab_reorder.cancel();
         let at = self.tabs.shown + 1;
         self.tabs.slots.insert(
             at,
@@ -210,34 +336,145 @@ impl App {
         if let Some(strip) = crate::layout::compute(self).tabs {
             self.tabs.scroll = strip.offset;
         }
-        let saved_search = self.saved_search();
-        let saved_contents = self.search_contents;
-        if self.searching() {
-            let root = self.file_search.as_ref().unwrap().root.clone();
-            self.cancel_file_search();
-            self.directory = root;
-        }
-        let leaving = Tab {
-            directory: self.directory.clone(),
-            back: std::mem::take(&mut self.back),
-            forward: std::mem::take(&mut self.forward),
-            chosen: self.single_selection().map(|entry| entry.path.clone()),
-            search: saved_search,
-            search_contents: saved_contents,
-        };
-        self.tabs.slots[self.tabs.shown] = leaving;
+        self.tabs.slots[self.tabs.shown] = self.leave_tab();
         let arriving = std::mem::take(&mut self.tabs.slots[index]);
         self.tabs.shown = index;
         self.back = arriving.back;
         self.forward = arriving.forward;
         self.search_contents = arriving.search_contents;
         self.select_folder(&arriving.directory);
-        self.enter(&arriving.directory);
+        let held = arriving.listing.is_some();
+        self.enter_showing(&arriving.directory, arriving.listing.map(|held| *held));
         if let Some(search) = arriving.search {
             self.restore_saved_search(search);
         } else if let Some(path) = arriving.chosen {
             self.listing_selection = Some(path);
         }
+        if held {
+            self.chosen_by_the_person = arriving.deliberate;
+        }
+        if self.row_count() > 0 {
+            self.scroll_to_line(arriving.scroll);
+        }
+        self.tab_restore = Some(TabRestore {
+            scroll: arriving.scroll,
+            selected: if held { Vec::new() } else { arriving.selected },
+            deliberate: arriving.deliberate,
+            revision: self.intent_revision,
+        });
+    }
+
+    /// What the shown tab keeps while another is shown.
+    fn leave_tab(&mut self) -> Tab {
+        let search = self.saved_search();
+        let count = self.selection_count();
+        let selected = if count > 1 || (count == 1 && search.is_some()) {
+            let known = self.selected_paths();
+            if known.len() == count {
+                known
+            } else {
+                Vec::new()
+            }
+        } else {
+            Vec::new()
+        };
+        // A listing knows every chosen entry however many there are; a
+        // search's own listing is made anew when the search runs again.
+        let listing = (count > 1 && search.is_none())
+            .then(|| self.listing.shown.clone().map(Box::new))
+            .flatten();
+        let tab = Tab {
+            directory: self
+                .file_search
+                .as_ref()
+                .map_or_else(|| self.directory.clone(), |search| search.root.clone()),
+            back: std::mem::take(&mut self.back),
+            forward: std::mem::take(&mut self.forward),
+            chosen: self.single_selection().map(|entry| entry.path.clone()),
+            selected,
+            listing,
+            deliberate: self.chosen_by_the_person,
+            scroll: self.scroll.offset(),
+            search,
+            search_contents: self.search_contents,
+        };
+        if self.searching() {
+            self.cancel_file_search();
+            self.directory.clone_from(&tab.directory);
+        }
+        tab
+    }
+
+    pub(super) fn scroll_to_line(&mut self, line: usize) {
+        let extent = layout::table(self).extent();
+        self.scroll.set(line, extent);
+    }
+
+    /// Once the shown tab's folder or search has been read whole, choose what
+    /// was chosen in it and stand where it stood.
+    pub(super) fn restore_tab_view(&mut self) {
+        let Some(restore) = &mut self.tab_restore else {
+            return;
+        };
+        if restore.revision != self.intent_revision {
+            self.tab_restore = None;
+            return;
+        }
+        let selected = std::mem::take(&mut restore.selected);
+        let deliberate = restore.deliberate;
+        if !self.listing_settled() {
+            if let Some(restore) = &mut self.tab_restore {
+                restore.selected = selected;
+            }
+            return;
+        }
+        if !selected.is_empty() {
+            if self.uses_listing_model() {
+                // Its answer comes back here for the scroll position.
+                if let Some(cleanup) = ContentRetirement::acquire() {
+                    self.reveal_listing_paths(selected, cleanup.into_shared());
+                    return;
+                }
+            } else {
+                self.rebuild(SelectionMemory {
+                    cursor: selected.first().cloned(),
+                    anchor: selected.first().cloned(),
+                    paths: selected.into_iter().collect(),
+                    had_rows: true,
+                });
+            }
+        }
+        if let Some(restore) = self.tab_restore.take() {
+            if self.selection_count() > 1 {
+                self.chosen_by_the_person = deliberate;
+            }
+            self.scroll_to_line(restore.scroll);
+        }
+    }
+
+    pub(super) fn can_reopen_tab(&self) -> bool {
+        self.tabs_available() && !self.tabs.closed.is_empty()
+    }
+
+    /// Open the tab closed last again, where it stood, and show it.
+    pub fn reopen_tab(&mut self) {
+        if !self.can_reopen_tab() {
+            return;
+        }
+        if self.tab_count() >= MOST_TABS {
+            self.say_quiet(ui::owned("tabs.most", &[("count", &MOST_TABS.to_string())]));
+            return;
+        }
+        let Some((index, tab)) = self.tabs.closed.pop() else {
+            return;
+        };
+        self.tab_reorder.cancel();
+        let at = index.min(self.tab_count());
+        self.tabs.slots.insert(at, tab);
+        if at <= self.tabs.shown {
+            self.tabs.shown += 1;
+        }
+        self.show_tab(at);
     }
 
     /// Close tab `index`. The last tab is never closed: it is the window.
@@ -245,6 +482,7 @@ impl App {
         if self.tab_count() < 2 || index >= self.tab_count() || !self.tabs_available() {
             return;
         }
+        self.tab_reorder.cancel();
         if index == self.tabs.shown {
             let next = if index + 1 < self.tab_count() {
                 index + 1
@@ -253,20 +491,35 @@ impl App {
             };
             self.show_tab(next);
         }
-        self.tabs.slots.remove(index);
+        let mut closed = self.tabs.slots.remove(index);
         if index < self.tabs.shown {
             self.tabs.shown -= 1;
         }
+        // An open tab may hold its whole folder; what is closed holds no
+        // more of one than the folders remembered for walking back do.
+        if closed
+            .listing
+            .as_ref()
+            .is_some_and(|held| held.source_count > REMEMBERED_ENTRY_LIMIT as u64)
+        {
+            closed.listing = None;
+        }
+        if self.tabs.closed.len() == CLOSED_TABS {
+            self.tabs.closed.remove(0);
+        }
+        self.tabs.closed.push((index, closed));
     }
 
-    /// Push the wheel down where the pointer is: over a folder, open it in a
-    /// tab behind the shown one, as a browser opens a link; over a tab, close
-    /// it. Answers whether the window looks different for it.
+    /// Push the wheel down where the pointer is: over a folder, wherever the
+    /// window names one, open it in a tab behind the shown one, as a browser
+    /// opens a link; over a tab, close it. Answers whether the window looks
+    /// different for it.
     pub fn middle_press(&mut self) -> bool {
         let Some((x, y)) = self.pointer else {
             return false;
         };
-        let target = layout::compute(self).target_at(f64::from(x), f64::from(y));
+        let layout = layout::compute(self);
+        let target = layout.target_at(f64::from(x), f64::from(y));
         let count = self.tab_count();
         match target {
             Some(Target::Tab(index) | Target::TabClose(index)) => self.close_tab(index),
@@ -280,7 +533,19 @@ impl App {
                 };
                 self.open_tab(folder, false);
             }
-            _ => return false,
+            Some(Target::Crumb(index)) => {
+                let Some((_, folder, _)) = layout.toolbar.crumbs.get(index) else {
+                    return false;
+                };
+                self.open_tab(folder.clone(), false);
+            }
+            Some(target) => {
+                let Some((folder, _)) = self.sidebar_folder(target) else {
+                    return self.explain_missing_pin(target);
+                };
+                self.open_tab(folder, false);
+            }
+            None => return false,
         }
         self.tab_count() != count
     }
@@ -309,7 +574,9 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_helpers::{control, rect_centre, render_pixels, seeded_app, Directory};
+    use crate::test_helpers::{
+        control, control_shift, rect_centre, render_pixels, seeded_app, Directory,
+    };
 
     #[track_caller]
     fn window() -> (Directory, App) {
@@ -460,6 +727,220 @@ mod tests {
         app.activate(Target::TabClose(2), false);
         assert_eq!(app.tab_count(), 2);
         let _ = render_pixels(&app, false);
+    }
+
+    /// Carry the tab at `from` until the pointer is at `x`, and let go there.
+    #[track_caller]
+    fn carry(app: &mut App, from: usize, x: i32) {
+        let strip = app.layout_now().tabs.expect("a strip");
+        let (at, y) = rect_centre(strip.slot(from).unwrap().visible);
+        app.pointer_moved(at, y);
+        assert!(app.press());
+        app.pointer_moved(f64::from(x), y);
+        assert!(app.carrying_tab());
+    }
+
+    #[test]
+    fn a_tab_dragged_along_the_strip_stands_where_the_line_was_and_keeps_its_folder() {
+        let (home, mut app) = window();
+        app.open_tab(home.join("photos"), false);
+        app.open_tab(home.join("music"), false);
+        assert_eq!(app.tab_titles()[1..], ["music", "photos"]);
+        let strip = app.layout_now().tabs.unwrap();
+
+        // The shown tab goes behind the last one and stays the shown one.
+        carry(&mut app, 0, strip.slots[2].area.right() - 2);
+        let pixels = render_pixels(&app, true);
+        let end = strip.slots[2].area.right();
+        assert!(crate::test_helpers::carries_colour(
+            &pixels,
+            &app,
+            Rect::new(end - 3, strip.view.y, 6, strip.view.height),
+            crate::tabs::accent(),
+        ));
+        assert_eq!(app.shown_tab(), 0, "nothing moves before it is let go of");
+        app.release(100);
+        assert_eq!(
+            app.tab_directories(),
+            [
+                home.join("music").as_path(),
+                &home.join("photos"),
+                &home.path
+            ]
+        );
+        assert_eq!(app.shown_tab(), 2);
+        assert_eq!(app.directory, home.path);
+
+        // One behind it changes places without being shown.
+        let first = app.layout_now().tabs.unwrap().slots[0].area;
+        carry(&mut app, 1, first.x + 2);
+        app.release(200);
+        assert_eq!(app.tab_titles()[..2], ["photos", "music"]);
+        assert_eq!(app.shown_tab(), 2);
+
+        // Away from the strip, and after Escape, it stays where it was.
+        let before = app.tab_titles();
+        carry(&mut app, 0, strip.slots[2].area.right() - 2);
+        let body = app.layout_now().list.body;
+        app.hover_rect(body);
+        app.release(300);
+        assert_eq!(app.tab_titles(), before);
+        carry(&mut app, 0, strip.slots[2].area.right() - 2);
+        assert!(app.press_key(Key::Escape));
+        app.release(400);
+        assert_eq!(app.tab_titles(), before);
+
+        // A press that stays on the tab still shows it.
+        let tab = app.layout_now().tabs.unwrap().slots[1].visible;
+        app.click_rect(tab, 500);
+        assert_eq!(app.directory, home.join("music"));
+    }
+
+    #[test]
+    fn closing_a_tab_while_one_is_carried_puts_the_carried_one_back() {
+        let (home, mut app) = window();
+        app.open_tab(home.join("photos"), false);
+        app.open_tab(home.join("music"), false);
+        let end = app.layout_now().tabs.unwrap().slots[2].area.right();
+        carry(&mut app, 0, end - 2);
+        app.close_tab(1);
+        app.reopen_tab();
+        let order = app.tab_titles();
+        app.release(100);
+        assert_eq!(app.tab_titles(), order);
+    }
+
+    #[test]
+    fn tabs_whose_folders_share_a_name_say_which_is_which() {
+        let called = |paths: &[&str]| {
+            titles(
+                &paths.iter().map(Path::new).collect::<Vec<_>>(),
+                "Papierkorb",
+            )
+        };
+        assert_eq!(
+            called(&[
+                "/home/me/app-a/src",
+                "/home/me/app-b/src",
+                "/home/me/Downloads"
+            ]),
+            ["app-a/src", "app-b/src", "Downloads"]
+        );
+        assert_eq!(
+            called(&["/w/a/crates/ui/src", "/w/b/crates/ui/src", "/w/b/other/src"]),
+            ["a/crates/ui/src", "b/crates/ui/src", "other/src"]
+        );
+        assert_eq!(
+            called(&["/src", "/me/src", "/me/src"]),
+            ["/src", "me/src", "me/src"],
+            "the folder at the root says its whole path, and one folder in two tabs one name"
+        );
+        assert_eq!(
+            called(&[crate::trash::VIEW, "/me/Papierkorb", "/"]),
+            ["Papierkorb", "me/Papierkorb", "/"]
+        );
+
+        let (home, mut app) = seeded_app("tabs-alike", &["app-a/src", "app-b/src"], &[]);
+        app.resized(1000, 640);
+        app.open_tab(home.join("app-a/src"), false);
+        app.open_tab(home.join("app-b/src"), false);
+        assert_eq!(app.tab_titles()[1..], ["app-b/src", "app-a/src"]);
+        let _ = render_pixels(&app, true);
+        app.close_tab(2);
+        assert_eq!(app.tab_titles()[1..], ["src"], "one alone needs no more");
+    }
+
+    #[test]
+    fn closed_tabs_open_again_newest_first_where_they_stood() {
+        let (home, mut app) = window();
+        app.open_tab(home.join("photos"), false);
+        app.open_tab(home.join("music"), true);
+        app.finish_fixture_listing();
+        let song = app.row_index_of("song.ogg");
+        app.select(song);
+        app.go(&home.join("photos"));
+        app.finish_fixture_listing();
+        app.go_back();
+        app.finish_fixture_listing();
+        assert!(app.can_go_forward());
+        app.press_char(control(), "w");
+        app.close_tab(1);
+        assert_eq!(app.tab_directories(), [home.path.as_path()]);
+
+        app.press_char(control_shift(), "T");
+        app.finish_fixture_listing();
+        assert_eq!(app.tab_count(), 2);
+        assert_eq!(app.directory, home.join("photos"));
+        app.press_char(control_shift(), "T");
+        app.finish_fixture_listing();
+        assert_eq!(app.shown_tab(), 1, "it stands where it was closed");
+        assert_eq!(app.directory, home.join("music"));
+        assert!(
+            !app.can_go_back() && app.can_go_forward(),
+            "its history too"
+        );
+        assert_eq!(
+            app.tab_directories(),
+            [
+                home.path.as_path(),
+                &home.join("music"),
+                &home.join("photos")
+            ]
+        );
+        let reopen = commands::id::REOPEN_TAB;
+        assert!(!app.command_table().get(reopen).unwrap().enabled);
+        app.reopen_tab();
+        assert_eq!(app.tab_count(), 3);
+    }
+
+    #[test]
+    fn only_so_many_closed_tabs_are_kept() {
+        let (home, mut app) = window();
+        for _ in 0..CLOSED_TABS + 3 {
+            app.open_tab(home.join("photos"), false);
+            app.close_tab(1);
+        }
+        assert_eq!(app.tabs.closed.len(), CLOSED_TABS);
+    }
+
+    #[test]
+    fn a_tab_keeps_its_scroll_position_and_every_chosen_entry() {
+        let names: Vec<_> = (0..80).map(|index| format!("item-{index:02}")).collect();
+        let files: Vec<_> = names
+            .iter()
+            .map(|name| (name.as_str(), b"x".as_slice()))
+            .collect();
+        let (home, mut app) = seeded_app("tabs-scroll", &["zz"], &files);
+        app.resized(720, 420);
+        for index in [3, 9, 12, 40, 41] {
+            app.toggle_selection(index);
+        }
+        let chosen = app.selected_names();
+        app.scroll_to_line(20);
+        app.open_tab(home.join("zz"), true);
+        app.finish_fixture_listing();
+        assert_eq!(app.scroll.offset(), 0);
+        app.show_tab(0);
+        app.finish_fixture_listing();
+        assert_eq!(app.scroll.offset(), 20);
+        assert_eq!(app.selected_names(), chosen);
+
+        // Closed and opened again, it stands there still.
+        app.close_tab(0);
+        app.finish_fixture_listing();
+        app.reopen_tab();
+        app.finish_fixture_listing();
+        assert_eq!(app.scroll.offset(), 20);
+        assert_eq!(app.selected_names(), chosen);
+
+        // What the person does before the folder is read again wins.
+        app.show_tab(1);
+        app.finish_fixture_listing();
+        app.show_tab(0);
+        app.select(0);
+        app.finish_fixture_listing();
+        assert_eq!(app.selected_names(), [app.row(0).unwrap().name.clone()]);
+        assert_eq!(app.scroll.offset(), 0);
     }
 
     #[test]

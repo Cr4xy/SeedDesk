@@ -401,6 +401,13 @@ fn an_x_server_that_answers_again_in_time_is_left_alone() {
     assert!(!server.ended(), "a server that answered in time was ended");
     assert!(running_server(&session, display));
     assert!(session.logged("x_server_held_up_desktop").is_empty());
+    let slow = session.logged("x_server_slow_answer");
+    assert!(
+        slow.iter()
+            .any(|line| line["display_number"] == u64::from(display)
+                && line["waited_ms"].as_u64().unwrap() >= 4_000),
+        "the journal does not name the wait the desktop stood still for: {slow:?}"
+    );
     assert!(unpublished(&session).is_empty());
     program.create_window(
         &mut session,
@@ -409,6 +416,48 @@ fn an_x_server_that_answers_again_in_time_is_left_alone() {
         InputModel::Passive,
     );
     assert!(has_window(&session, "X window"));
+}
+
+/// Starting a program tells its own X server the primary display and waits for nobody else's: one
+/// slow server of another program would otherwise stall the whole desktop at every start. The
+/// other server is stopped and the clock stands still, so a launch that waited on it would never
+/// finish.
+#[test]
+fn a_program_start_does_not_wait_for_another_programs_x_server() {
+    seeddesk_test_seal::seal_test!();
+    let mut session = start();
+    let (_, mut slow_terminal, slow_display) = session.open_terminal_titled("Slow terminal");
+    session.settle();
+    let (slow, _) = watched(&session, slow_display);
+
+    let stopped = Stopped::new(&slow);
+    let display = {
+        let _guard =
+            seeddesk_test_seal::hang_guard::StallGuard::start("the program start", HANG_GUARD);
+        session.open_terminal_titled("Started terminal").2
+    };
+    assert!(has_window(&session, "Started terminal"));
+    assert!(
+        slow.wait_began().is_none(),
+        "the desktop waits for the stopped server"
+    );
+    assert!(!slow.ended());
+    stopped.resume();
+
+    let primary = "Virtual-1".to_owned();
+    let published = session
+        .runtime
+        .wayland
+        .xwayland
+        .iter()
+        .find(|instance| instance.display_number == display)
+        .and_then(|instance| instance.xwm.as_ref())
+        .expect("the started program's X server is managed")
+        .get_randr_primary_output()
+        .expect("read the primary output back");
+    assert_eq!(published, Some(primary));
+    session.roundtrip(&mut slow_terminal);
+    assert!(session.logged("x_server_held_up_desktop").is_empty());
 }
 
 /// Five stopped X servers in one display-change pass share one cumulative wait

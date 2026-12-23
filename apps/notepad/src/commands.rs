@@ -22,6 +22,9 @@ pub fn table(app: &App) -> Table<Command> {
 
             entry(Command::PreviousDiffPart, Common::ChevronLeft),
             entry(Command::NextDiffPart, Common::ChevronRight),
+            entry(Command::PreviousDifference, Common::ChevronUp)
+                .shortcut(Shortcut::function(7).shift()),
+            entry(Command::NextDifference, Common::ChevronDown).shortcut(Shortcut::function(7)),
             entry(Command::ShowMoreLines, Common::Plus)
                 .detail(text("Show unchanged lines above and below this change")),
             entry(Command::ShowWholeFile, Common::ChevronDown)
@@ -50,13 +53,17 @@ pub fn table(app: &App) -> Table<Command> {
                 .shortcut(Shortcut::named(Key::F6)),
             entry(Command::FocusDraft, Common::ChevronRight)
                 .shortcut(Shortcut::named(Key::F6).shift()),
-            entry(Command::Rename, Common::Grip),
-            entry(Command::NewTab, Common::New)
-                .shortcut(Shortcut::letter('t').ctrl())
-                .shortcut(Shortcut::letter('t').ctrl().shift()),
+            entry(Command::Rename, Common::Grip).shortcut(Shortcut::named(Key::F2)),
+            entry(Command::NewTab, Common::New).shortcut(Shortcut::letter('t').ctrl()),
+            entry(Command::ReopenClosedTab, Common::Undo)
+                .shortcut(Shortcut::letter('t').ctrl().shift())
+                .detail(text("Open the file or saved note closed last again")),
             entry(Command::CloseTab, Common::Close)
                 .shortcut(Shortcut::letter('w').ctrl())
                 .shortcut(Shortcut::letter('w').ctrl().shift()),
+            entry(Command::CloseOtherTabs, Common::Close),
+            entry(Command::CloseTabsToRight, Common::Close),
+            entry(Command::CopyPath, Common::Copy),
             entry(Command::NextTab, Common::ChevronRight)
                 .shortcut(Shortcut::named(Key::Tab).ctrl())
                 .shortcut(Shortcut::named(Key::PageDown).ctrl())
@@ -91,8 +98,15 @@ pub fn table(app: &App) -> Table<Command> {
             entry(Command::FindNext, Common::Grip).shortcut(Shortcut::letter('g').ctrl()),
             entry(Command::FindPrevious, Common::Grip)
                 .shortcut(Shortcut::letter('g').ctrl().shift()),
+            entry(Command::GoToLine, Common::ChevronRight)
+                .shortcut(Shortcut::letter('l').ctrl())
+                .detail(text("Move the caret to a line, or to a line and a column")),
             entry(Command::ToggleWrap, Common::Command(CommandIcon::Text)),
-            entry(Command::RenderMarkdown, Common::Command(CommandIcon::Text)),
+            entry(Command::RenderMarkdown, Common::Command(CommandIcon::Text))
+                .shortcut(Shortcut::letter('m').ctrl().shift()),
+            entry(Command::ChooseSyntax, Common::Command(CommandIcon::List)).detail(text(
+                "Colour this text as another language, or let Notepad tell which it is",
+            )),
             // Where each text command works is in its own name: the whole
             // file, or the selection, never one standing in for the other.
             entry(Command::ReplaceInFile, Common::Search)
@@ -101,10 +115,40 @@ pub fn table(app: &App) -> Table<Command> {
             entry(Command::ReplaceInSelection, Common::Search)
                 .detail(text("Replace what Find looks for only inside the selection")),
             entry(Command::IndentLines, Common::ChevronRight)
+                .shortcut(Shortcut::letter(']').ctrl())
                 .detail(text("Put a tab before every line the selection or a caret is on")),
-            entry(Command::UnindentLines, Common::ChevronLeft).detail(text(
-                "Take one tab, or up to four spaces, from the start of every line the selection or a caret is on",
-            )),
+            entry(Command::UnindentLines, Common::ChevronLeft)
+                .shortcut(Shortcut::letter('[').ctrl())
+                .detail(text(
+                    "Take one tab, or up to four spaces, from the start of every line the selection or a caret is on",
+                )),
+            // German keyboards have / only with Shift, which is the window's key for its list of
+            // shortcuts; # stands on a key of its own there.
+            entry(Command::ToggleLineComment, Common::Command(CommandIcon::Text))
+                .shortcut(Shortcut::letter('/').ctrl())
+                .shortcut(Shortcut::letter('#').ctrl())
+                .detail(text(
+                    "Turn the lines a caret or the selection is on into comments, or back",
+                )),
+            entry(Command::DuplicateLines, Common::Copy)
+                .shortcut(Shortcut::letter('d').ctrl().shift())
+                .detail(text("Copy the selection, or the line of every caret, below itself")),
+            entry(Command::DeleteLines, Common::Close)
+                .shortcut(Shortcut::letter('k').ctrl().shift())
+                .detail(text("Delete every line a caret or the selection is on")),
+            entry(Command::MoveLinesUp, Common::ChevronUp)
+                .shortcut(Shortcut::named(Key::Up).alt()),
+            entry(Command::MoveLinesDown, Common::ChevronDown)
+                .shortcut(Shortcut::named(Key::Down).alt()),
+            entry(Command::SelectNextOccurrence, Common::Command(CommandIcon::Select))
+                .shortcut(Shortcut::letter('d').ctrl())
+                .detail(text(
+                    "Select the word at the caret, then each further place it stands",
+                )),
+            entry(Command::AddCaretAbove, Common::ChevronUp)
+                .shortcut(Shortcut::named(Key::Up).ctrl().alt()),
+            entry(Command::AddCaretBelow, Common::ChevronDown)
+                .shortcut(Shortcut::named(Key::Down).ctrl().alt()),
             entry(Command::SortLines, Common::Command(CommandIcon::List)).detail(text(
                 "Sort the selected lines exactly by their characters and keep one of each",
             )),
@@ -121,6 +165,7 @@ pub fn table(app: &App) -> Table<Command> {
             entry(Command::CancelTextOperation, Common::Close),
         ]
         .into_iter()
+        .chain(zoom_commands())
         .filter(|entry| if let Some(view)=app.picture(){view.offers(entry.action)}else{!entry.action.picture_only()})
         .filter(|entry| !app.viewer() || entry.action.allowed_in_viewer())
         .map(|mut entry| {
@@ -167,4 +212,23 @@ pub fn table(app: &App) -> Table<Command> {
             .unwrap_or(usize::MAX)
     });
     table
+}
+
+/// The text's zoom on the keys every window zooms with. A picture has its own.
+fn zoom_commands() -> impl Iterator<Item = Entry<Command>> {
+    use seeddesk_app_widgets::zoom_pan;
+    seeddesk_app_documents::commands::zoom_commands(false)
+        .commands
+        .into_iter()
+        .filter_map(|shared| {
+            let command = match shared.action {
+                zoom_pan::Command::ZoomIn => Command::ZoomIn,
+                zoom_pan::Command::ZoomOut => Command::ZoomOut,
+                zoom_pan::Command::ActualSize => Command::ResetZoom,
+                _ => return None,
+            };
+            let mut entry = Entry::new(command, command.label(), shared.icon);
+            entry.shortcuts = shared.shortcuts;
+            Some(entry)
+        })
 }

@@ -1647,6 +1647,22 @@ pub(super) fn handle_authenticated_desktop_service_request(
         }
         return handle_screen_sharing_service(state, request, &body, descriptor);
     }
+    if service.as_deref() == Some(display_service::SERVICE) {
+        if source != DesktopServiceRequestSource::Application
+            || application_id != SETTINGS_APPLICATION_ID
+        {
+            return display_service::refuse(request);
+        }
+        return display_service::handle(state, request, &body, descriptor);
+    }
+    if service.as_deref() == Some(power_service::SERVICE) {
+        if source != DesktopServiceRequestSource::Application
+            || application_id != SETTINGS_APPLICATION_ID
+        {
+            return power_service::refuse(request);
+        }
+        return power_service::handle(state, request, &body, descriptor);
+    }
     if service.as_deref() == Some("notification_preferences") {
         if source != DesktopServiceRequestSource::Application
             || application_id != SETTINGS_APPLICATION_ID
@@ -3512,12 +3528,19 @@ pub(super) fn portal_source_choices(
 /// program.
 pub(super) fn portal_origin_line(origin: &DesktopServiceOrigin) -> String {
     match origin.delegated.as_ref() {
-        Some(asking) => format!("Asked for by {} (process {}).", asking.program, asking.pid),
+        Some(asking) => ui_format(
+            "Asked for by {program} (process {process}).",
+            &[
+                ("program", &asking.program),
+                ("process", &asking.pid.to_string()),
+            ],
+        ),
         None => match origin.bus_application_id.as_deref() {
-            Some(application) => {
-                format!("SeedDesk cannot tell which program asked; it came from {application}.")
-            }
-            None => "SeedDesk cannot tell which program asked.".to_owned(),
+            Some(application) => ui_format(
+                "SeedDesk cannot tell which program asked; it came from {application}.",
+                &[("application", application)],
+            ),
+            None => ui_static("SeedDesk cannot tell which program asked.").to_owned(),
         },
     }
 }

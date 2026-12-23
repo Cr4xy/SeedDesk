@@ -11,8 +11,8 @@ The bar shows network, Bluetooth, output volume, microphone, keyboard, battery, 
 | Sound output | Volume and mute | Settings → Sound → Outputs, current device |
 | Microphone | Recording activity and default-input mute | Settings → Sound → Inputs, current device |
 | Keyboard | Effective layout or `IM` | Settings → Keyboard |
-| Battery | Charge/charging, when present | Desktop settings → Power |
-| Displays | Display mark | Desktop settings → Displays |
+| Battery | Charge/charging, when present | Displays & Power → Power |
+| Displays | Display mark | Displays & Power → Displays |
 
 Tooltips and semantic inspection expose the same names and details.
 

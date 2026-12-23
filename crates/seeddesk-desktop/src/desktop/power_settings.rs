@@ -54,10 +54,16 @@ fn automatic_status_value(status: AutomaticFeatureStatus, reading: Option<String
     )
 }
 
+/// How wide each of the two page buttons beside the panel's title is: its longest label in any
+/// language, leaving the title the rest.
+pub(super) const PAGE_TAB_WIDTH: i32 = 116;
+/// Where a page button's label starts.
+pub(super) const PAGE_TAB_INSET: i32 = 8;
+
 pub(super) fn power_tab(layout: &SettingsLayout) -> Rect {
     Rect {
-        x: layout.title.right() - 120,
-        width: 120,
+        x: layout.title.right() - PAGE_TAB_WIDTH,
+        width: PAGE_TAB_WIDTH,
         ..layout.title
     }
 }
@@ -98,6 +104,8 @@ enum PowerSetting {
     ResumeAutomaticBrightness,
     AutomaticRotation,
     RotationLock,
+    /// Leaves the panel for Settings' own Power & Battery page.
+    OpenSettings,
 }
 
 struct PowerSettingRow {
@@ -129,6 +137,47 @@ fn lid_label(action: LidAction) -> &'static str {
         LidAction::Suspend => "Suspend",
         LidAction::Lock => "Lock",
         LidAction::Nothing => "Keep running",
+    }
+}
+
+/// Who answers a closing lid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum LidOwner {
+    /// The person leaves the lid to the computer's own policy.
+    Host,
+    ServiceUnavailable,
+    /// Nothing reports a lid switch.
+    NoLid,
+    OtherDesktop,
+    SeedDesk,
+    Waiting,
+}
+
+pub(super) fn lid_owner(state: &DesktopState) -> LidOwner {
+    if !persistent_state(state).power.manage_lid {
+        LidOwner::Host
+    } else if !state.power.connected {
+        LidOwner::ServiceUnavailable
+    } else if state.power.lid_closed.is_none() {
+        LidOwner::NoLid
+    } else if state.power.other_lid_owner {
+        LidOwner::OtherDesktop
+    } else if state.power.lid_owned {
+        LidOwner::SeedDesk
+    } else {
+        LidOwner::Waiting
+    }
+}
+
+fn lid_owner_label(owner: LidOwner) -> &'static str {
+    match owner {
+        LidOwner::Host => "Host policy",
+        LidOwner::ServiceUnavailable => "Power service unavailable",
+        LidOwner::NoLid => "Lid status unavailable",
+        LidOwner::OtherDesktop => "Other desktop owns lid",
+        LidOwner::SeedDesk => "SeedDesk while active",
+        LidOwner::Waiting => "Host policy / waiting",
     }
 }
 
@@ -287,21 +336,9 @@ fn power_settings_rows(state: &DesktopState, layout: &SettingsLayout) -> Vec<Pow
                 Details,
                 policy.charge.selected.is_some(),
             ),
+            row("open-settings", "Open in Settings…", "", OpenSettings, true),
         ],
         PowerPage::Idle => {
-            let owner = if !preferences.manage_lid {
-                "Host policy"
-            } else if !state.power.connected {
-                "Power service unavailable"
-            } else if state.power.lid_closed.is_none() {
-                "Lid status unavailable"
-            } else if state.power.other_lid_owner {
-                "Other desktop owns lid"
-            } else if state.power.lid_owned {
-                "SeedDesk while active"
-            } else {
-                "Host policy / waiting"
-            };
             vec![
                 row(
                     "blank-battery",
@@ -366,7 +403,13 @@ fn power_settings_rows(state: &DesktopState, layout: &SettingsLayout) -> Vec<Pow
                     Lid(2),
                     true,
                 ),
-                row("lid-owner", "Lid handling", owner, ManageLid, true),
+                row(
+                    "lid-owner",
+                    "Lid handling",
+                    lid_owner_label(lid_owner(state)),
+                    ManageLid,
+                    true,
+                ),
             ]
         }
         PowerPage::Sleep => [
@@ -845,6 +888,21 @@ fn details_text(state: &DesktopState) -> String {
     }
 }
 
+/// Records the idle, lid and backlight choices and applies them at once: every idle interval
+/// starts anew.
+pub(super) fn change_power_preferences(
+    state: &mut DesktopState,
+    preferences: PowerPreferences,
+) -> DesktopAction {
+    update_persistent_state(state, |persistent| persistent.power = preferences);
+    update_generation_state(state, |generation| {
+        generation.power.initialized = false;
+        generation.power.idle_sleep = IdleSleepPolicy::default();
+        generation.power.notice = None;
+    });
+    settle_power(state)
+}
+
 pub(super) fn handle_power_settings(
     state: &mut DesktopState,
     layout: &SettingsLayout,
@@ -978,6 +1036,9 @@ pub(super) fn handle_power_settings(
                 AutomaticDisplayCommand::RotationLock(!locked),
             );
         }
+        PowerSetting::OpenSettings => {
+            return open_section_in_settings(state, activation::SECTION_POWER);
+        }
         PowerSetting::DetailPage(forward) => update_generation_state(state, |g| {
             g.power.details_offset = if forward {
                 g.power.details_offset.saturating_add(10)
@@ -1020,13 +1081,7 @@ pub(super) fn handle_power_settings(
                 }
                 _ => {}
             }
-            update_persistent_state(state, |p| p.power = preferences);
-            update_generation_state(state, |g| {
-                g.power.initialized = false;
-                g.power.idle_sleep = IdleSleepPolicy::default();
-                g.power.notice = None;
-            });
-            return settle_power(state);
+            return change_power_preferences(state, preferences);
         }
     }
     DesktopAction::None
@@ -1155,7 +1210,12 @@ pub(super) fn power_settings_targets(
                     "status",
                     false,
                 ),
-                (layout.title, ui_static("Settings title"), "label", false),
+                (
+                    layout.title,
+                    ui_static("Displays & Power title"),
+                    "label",
+                    false,
+                ),
             ]
             .into_iter()
             .map(|(r, l, role, a)| (r, l.into(), role, a)),

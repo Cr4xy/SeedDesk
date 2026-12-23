@@ -25,7 +25,7 @@ seeddesk-atomic-file = { path = "../seeddesk-atomic-file" }
 seeddesk-asset-approvals = { path = "../seeddesk-asset-approvals" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-toml = { version = "=1.2.1+spec-1.1.0", default-features = false, features = ["parse", "serde"] }
+toml = { version = "=1.2.2+spec-1.1.0", default-features = false, features = ["parse", "serde"] }
 
 [features]
 # The in-memory user application layer (`fake_layer`) the tests of every

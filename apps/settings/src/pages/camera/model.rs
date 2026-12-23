@@ -197,6 +197,14 @@ impl Model {
         }
     }
 
+    /// How long until the desktop is read again, or nothing while it is not
+    /// to be: the page is hidden, or an answer is on its way.
+    pub(crate) fn wait(&self, now: Instant) -> Option<Duration> {
+        self.next_refresh
+            .filter(|_| self.visible && !self.busy())
+            .map(|at| at.saturating_duration_since(now))
+    }
+
     pub(crate) fn poll(&mut self, now: Instant) -> bool {
         let changed = self.receive();
         if self.visible && !self.busy() && self.next_refresh.is_some_and(|at| now >= at) {

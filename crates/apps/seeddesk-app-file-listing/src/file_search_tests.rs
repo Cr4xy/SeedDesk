@@ -533,6 +533,36 @@ fn chunked_content_matching_finds_words_spanning_chunk_boundaries() {
 }
 
 #[test]
+fn a_window_moved_on_never_starts_inside_a_character() {
+    let text = "aé漢🚢z".as_bytes();
+    let starts: Vec<usize> = (0..=text.len())
+        .map(|at| character_start(text, at))
+        .collect();
+    assert_eq!(starts, [0, 1, 1, 3, 3, 3, 6, 6, 6, 6, 10, 11]);
+    // Bytes that are no text at all still move on.
+    assert_eq!(character_start(&[0x80; 9], 8), 8);
+
+    // However the characters fall against the chunks, the word is found.
+    for shift in 0..8 {
+        for filler in ["é", "漢", "🚢"] {
+            let mut data = vec![b'x'; shift];
+            while data.len() < CONTENT_CHUNK + TEXT_PROBE - 5 {
+                data.extend_from_slice(filler.as_bytes());
+            }
+            data.extend_from_slice("漢字船舶 ".as_bytes());
+            data.extend_from_slice(filler.repeat(9).as_bytes());
+            let mut cursor = Cursor::new(data.as_slice());
+            let matched =
+                stream_matches_query(&mut cursor, &Query::new("漢字船舶"), CONTENT_BYTES).unwrap();
+            assert!(
+                matches!(matched, StreamMatch::Found { .. }),
+                "{shift} {filler}"
+            );
+        }
+    }
+}
+
+#[test]
 fn options_refines_only_when_strictly_narrower() {
     let a = Options::names(Query::new("rech"));
     let b = Options::names(Query::new("rechn"));

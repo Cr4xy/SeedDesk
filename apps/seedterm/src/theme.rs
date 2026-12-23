@@ -4,7 +4,9 @@
 
 use seeddesk_app_widgets::tabs::{TabStyle, TabWidth};
 use seeddesk_app_widgets::theme::BACKGROUND;
-pub use seeddesk_app_widgets::theme::{field_edge_focused, role_chrome, role_text_success};
+pub use seeddesk_app_widgets::theme::{
+    field_edge_focused, role_chrome, role_drag_threshold, role_text_success,
+};
 use seeddesk_ui::appearance::{
     self,
     theme::{self, widgets::WidgetSpacing},

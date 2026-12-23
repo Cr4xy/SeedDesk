@@ -152,6 +152,12 @@ pub(crate) fn multi_chat_menu_items(states: &[ChatMenuState<'_>]) -> Vec<ChatMen
     items
 }
 
+/// The menu's archive row for the chats it acts on: back out of the archive only when every one
+/// of them is in it.
+pub(crate) fn archive_menu_item(archived: impl IntoIterator<Item = bool>) -> ChatMenuItem {
+    ChatMenuItem::Archive(!archived.into_iter().all(|archived| archived))
+}
+
 pub(crate) fn multi_chat_menu_disabled() -> Vec<ChatMenuItem> {
     vec![ChatMenuItem::Duplicate, ChatMenuItem::BrowseAsAgent]
 }

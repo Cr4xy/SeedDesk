@@ -79,6 +79,14 @@ impl Document {
             self.push(Content::Text(body));
         }
     }
+    /// Whether this is nothing but one picture that is wider than it is tall, which a page turned
+    /// on its side shows larger.
+    pub(super) fn lies_across(&self) -> bool {
+        matches!(
+            self.content.as_slice(),
+            [Content::Picture(picture)] if picture.width() > picture.height()
+        )
+    }
     pub fn push(&mut self, content: Content) {
         self.content.push(content);
     }

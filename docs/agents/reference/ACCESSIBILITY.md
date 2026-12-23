@@ -91,10 +91,18 @@ existing support is a regression; feature-specific limits below remain explicit.
 ## The Mutator window
 
 - `F6` enters a ring over described chat-list, header, composer, panel, and menu
-  controls. With a card open, `Tab` also enters, walking only card buttons;
+  controls. In the ring, `F6`/`Shift+F6` go to the first control of the next or
+  previous landmark that has one: chat list, header, main content, composer
+  (`Landmark` in `frontend/accessibility.rs`). With a card open, `Tab` also enters, walking only card buttons;
   cards never seize the keyboard. `Tab`/`Shift+Tab`/arrows follow reading order,
   `Home`/`End` reach the ends, `Escape` returns input, and other keys return it
   and operate normally. `Enter`/`Space` click the target's middle.
+- The Menu key or `Shift+F10` opens the chat menu of the row the ring stands on,
+  else of the open chat, with the ring on its first item. Its rows include
+  **Rename** and **Archive**/**Unarchive**. `Escape` closes the menu and returns
+  the ring to the row.
+- `Ctrl+N` opens New chat, `Ctrl+,` Settings and `Alt+A` the next chat waiting for
+  the person; `Tab`/`Shift+Tab` walk the Settings pages.
 - A header too narrow for its controls in two rows (`HeaderLayout::collapsed`)
   shows one compact **Actions** button instead, named with a waiting offer and
   described with its expanded state. `Enter`/`Space`/`Down` opens the panel,
@@ -141,8 +149,7 @@ existing support is a regression; feature-specific limits below remain explicit.
   control hover faces, Menu-mark movement, travelling launch outlines, and
   pointer shake growth/shrink. Waiting buttons stay lit instead of flashing;
   requested closes reach programs immediately. Shared app widgets and Mutator
-  skins also change in one step. Screen effects freeze; movement-only sweeps
-  disappear. Themes' lock, unlock, session-end, and resume scenes and title-bar
+  skins also change in one step. Screen effects freeze. Themes' lock, unlock, session-end, and resume scenes and title-bar
   light sweeps do not play at all (high contrast omits them too).
 - Third-party programs receive portal `enable-animations=false` and live
   XSETTINGS `Gtk/EnableAnimations=0`; animations ignoring those settings
@@ -154,18 +161,17 @@ existing support is a regression; feature-specific limits below remain explicit.
 
 - Settings (**Accessibility**) or broker-owned `Ctrl+Alt+Shift+E` (session-only;
   survives broken generation/effect code and cannot be taken by themes) turns
-  off screen overlays (scanlines, grain, vignettes, colour fringes, curved
-  glass, light sweeps) and living backgrounds (replaced by the theme's plain
-  desktop colour) while retaining the theme. `Preferences.screen_effects`
-  defaults to on, uses the appearance service, and serializes only when off.
-- High contrast removes effects, including veil stripes.
-- Reduce motion freezes every layer whatever the theme declares and holds a
-  living background still.
-- Every layer changes a point at most 3 times/s (`effect::MAX_CHANGES_PER_SECOND`,
-  fixed library bound for every theme; limits flashing without claiming a
-  complete WCAG 2.3.1 guarantee).
-- Readability is checked at every declared pair's worst effect position using the
-  same contrast ratios as without effects.
+  off a theme's screen overlays (its Theme Bundle 2.0 `screen_post` materials:
+  scanlines, grain, vignettes, glass) and living backgrounds (its
+  `living_background` materials, replaced by the theme's plain desktop colour)
+  while retaining the theme. `Preferences.screen_effects` defaults to on, uses
+  the appearance service, and serializes only when off. A theme's own
+  WebAssembly program answers these settings itself
+  ([THEMING.md](THEMING.md#what-stops-a-themes-own-program)).
+- High contrast removes effects and every bundle material.
+- Reduce motion freezes every bundle material's clock at time 0.
+- Readability is checked through each screen material at every declared pair's
+  worst position using the same contrast ratios as without effects.
 - Lock screens, credential prompts, screenshots, recordings, and shared screens
   have no screen overlay effects.
 

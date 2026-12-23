@@ -13,6 +13,8 @@ fn measure(partial: bool) {
     app.text.set_scale(2);
     let (width, height) = (app.width * 2, app.height * 2);
     let mut bytes = vec![0; (width * height * 4) as usize];
+    // The pad is the last of the settings, below what a box this low shows at first.
+    app.scroll_settings(isize::MAX);
     let pad = layout::compute(&app).practice.pad;
     for step in 0..64 {
         app.pointer_moved(

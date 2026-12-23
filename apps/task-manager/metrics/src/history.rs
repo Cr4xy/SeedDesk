@@ -12,14 +12,18 @@
 //! own: no desktop, no session bus, no window toolkit. That is what lets the
 //! recorder run on a server with none of them.
 
-use std::collections::VecDeque;
+use std::borrow::Cow;
+use std::collections::{HashSet, VecDeque};
+use std::fmt::{self, Write as _};
 use std::fs::{OpenOptions, Permissions};
-use std::io::Write;
+use std::io::{BufWriter, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use serde::{Deserialize, Serialize};
+use serde::de::{Deserializer, Visitor};
+use serde::{Deserialize, Serialize, Serializer};
 
 use crate::disks::{self, DiskSample};
 use crate::system::{
@@ -58,7 +62,9 @@ pub const MAX_HISTORY_BYTES: u64 = MAX_SAMPLE_BYTES as u64 * COMPACT_AT_LINES as
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct HistoricalProcess {
     pub pid: i32,
-    pub name: String,
+    /// Shared by every sample that names the same process, where they were
+    /// taken in through one [`Names`].
+    pub name: Arc<str>,
     pub cpu: Option<f64>,
     pub memory: u64,
     pub gpu: Option<f64>,
@@ -142,11 +148,85 @@ impl ProcessHistory {
     }
 }
 
+/// More different process names than a few hours of any desktop hold at once.
+const MAX_NAMES: usize = 4096;
+
+/// One allocation for each process name, however many samples repeat it: a few
+/// dozen processes are named in every one of thousands of samples. It holds a
+/// bounded number of names, and lets go of those no sample uses any more
+/// before it takes in more.
+#[derive(Debug, Default)]
+pub struct Names {
+    held: HashSet<Arc<str>>,
+}
+
+impl Names {
+    pub fn shared(&mut self, name: &str) -> Arc<str> {
+        if let Some(held) = self.held.get(name) {
+            return held.clone();
+        }
+        if self.held.len() >= MAX_NAMES {
+            self.held.retain(|held| Arc::strong_count(held) > 1);
+            // Names that are nearly all in use are no reason to look through
+            // all of them again for every new one.
+            if self.held.len() > MAX_NAMES / 2 {
+                self.held.clear();
+            }
+        }
+        let name = Arc::<str>::from(name);
+        self.held.insert(name.clone());
+        name
+    }
+
+    /// Give `sample` the names held already.
+    pub fn share(&mut self, sample: &mut Sample) {
+        for process in sample
+            .processes
+            .iter_mut()
+            .flat_map(|history| &mut history.processes)
+        {
+            process.name = self.shared(&process.name);
+        }
+    }
+}
+
+/// A process name as a history line holds it, read and written in place.
+struct StoredName<'a>(Cow<'a, str>);
+
+impl Serialize for StoredName<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
+}
+
+impl<'de: 'a, 'a> Deserialize<'de> for StoredName<'a> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Name;
+        impl<'de> Visitor<'de> for Name {
+            type Value = StoredName<'de>;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+                formatter.write_str("a process name")
+            }
+
+            fn visit_borrowed_str<E>(self, name: &'de str) -> Result<Self::Value, E> {
+                Ok(StoredName(Cow::Borrowed(name)))
+            }
+
+            // A name with an escape in it is not in the line as it reads.
+            fn visit_str<E>(self, name: &str) -> Result<Self::Value, E> {
+                Ok(StoredName(Cow::Owned(name.to_owned())))
+            }
+        }
+        deserializer.deserialize_str(Name)
+    }
+}
+
 /// The compact JSON shape appended to a history line. Short field names and
 /// tuple entries keep nearly three hours of repeated process names inexpensive.
-type StoredProcess = (
+type StoredProcess<'a> = (
     i32,
-    String,
+    StoredName<'a>,
     Option<f64>,
     u64,
     Option<f64>,
@@ -160,7 +240,7 @@ type StoredProcess = (
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct StoredProcessHistory {
+struct StoredProcessHistory<'a> {
     #[serde(rename = "n")]
     total: u32,
     #[serde(rename = "g")]
@@ -177,12 +257,12 @@ struct StoredProcessHistory {
     disk_total: Option<u32>,
     #[serde(rename = "t")]
     disk_wait_total: Option<u32>,
-    #[serde(rename = "p")]
-    processes: Vec<StoredProcess>,
+    #[serde(rename = "p", borrow)]
+    processes: Vec<StoredProcess<'a>>,
 }
 
-impl From<&ProcessHistory> for StoredProcessHistory {
-    fn from(history: &ProcessHistory) -> Self {
+impl<'a> From<&'a ProcessHistory> for StoredProcessHistory<'a> {
+    fn from(history: &'a ProcessHistory) -> Self {
         Self {
             total: history.total,
             gpu_total: history.gpu_total,
@@ -198,7 +278,7 @@ impl From<&ProcessHistory> for StoredProcessHistory {
                 .map(|process| {
                     (
                         process.pid,
-                        process.name.clone(),
+                        StoredName(Cow::Borrowed(&*process.name)),
                         process.cpu,
                         process.memory,
                         process.gpu,
@@ -215,9 +295,10 @@ impl From<&ProcessHistory> for StoredProcessHistory {
     }
 }
 
-impl From<StoredProcessHistory> for ProcessHistory {
-    fn from(stored: StoredProcessHistory) -> Self {
-        Self {
+impl StoredProcessHistory<'_> {
+    fn kept(self, names: &mut Names) -> ProcessHistory {
+        let stored = self;
+        ProcessHistory {
             total: stored.total,
             gpu_total: stored.gpu_total,
             vram_total: stored.vram_total,
@@ -244,7 +325,7 @@ impl From<StoredProcessHistory> for ProcessHistory {
                         disk_waited,
                     )| HistoricalProcess {
                         pid,
-                        name,
+                        name: names.shared(&name.0),
                         cpu,
                         memory,
                         gpu,
@@ -501,7 +582,7 @@ pub fn process_history(
             .into_iter()
             .map(|row| HistoricalProcess {
                 pid: row.process.pid,
-                name: recorded_name(&row.process.name),
+                name: recorded_name(&row.process.name).into(),
                 cpu: row.load,
                 memory: row.process.memory,
                 gpu: gpu_supported.then(|| row.gpu.unwrap_or(0.0)),
@@ -570,30 +651,46 @@ pub fn now_seconds() -> u64 {
 /// JSON attribution, ending with name:busy:read:written per disk (kernel disk names never contain
 /// ':' or space).
 pub fn write_sample(sample: &Sample) -> String {
-    let mut line = sample.taken.to_string();
+    let mut line = String::new();
+    append_sample(&mut line, sample);
+    line
+}
+
+/// [`write_sample`], at the end of a line that starts empty.
+fn append_sample(line: &mut String, sample: &Sample) {
+    // Writing to a string does not fail.
+    let _ = write!(line, "{}", sample.taken);
     line.push(' ');
     match sample.cpu {
-        Some(load) => line.push_str(&format!("{load:.4}")),
+        Some(load) => {
+            let _ = write!(line, "{load:.4}");
+        }
         None => line.push('-'),
     }
-    line.push_str(&format!(" {:.4}", sample.memory));
+    let _ = write!(line, " {:.4}", sample.memory);
     for fraction in [sample.gpu, sample.vram] {
         line.push(' ');
         match fraction {
-            Some(value) => line.push_str(&format!("{value:.4}")),
+            Some(value) => {
+                let _ = write!(line, "{value:.4}");
+            }
             None => line.push('-'),
         }
     }
     for rate in [sample.received, sample.sent] {
         line.push(' ');
         match rate {
-            Some(value) => line.push_str(&value.to_string()),
+            Some(value) => {
+                let _ = write!(line, "{value}");
+            }
             None => line.push('-'),
         }
     }
     line.push(' ');
     match sample.pressure {
-        Some(value) => line.push_str(&format!("{value:.4}")),
+        Some(value) => {
+            let _ = write!(line, "{value:.4}");
+        }
         None => line.push('-'),
     }
     for disk in sample.disks.iter().take(disks::MAX_DISKS) {
@@ -604,13 +701,17 @@ pub fn write_sample(sample: &Sample) -> String {
         line.push_str(&disk.name);
         line.push(':');
         match disk.busy {
-            Some(value) => line.push_str(&format!("{value:.4}")),
+            Some(value) => {
+                let _ = write!(line, "{value:.4}");
+            }
             None => line.push('-'),
         }
         for rate in [disk.read, disk.written] {
             line.push(':');
             match rate {
-                Some(value) => line.push_str(&value.to_string()),
+                Some(value) => {
+                    let _ = write!(line, "{value}");
+                }
                 None => line.push('-'),
             }
         }
@@ -624,13 +725,12 @@ pub fn write_sample(sample: &Sample) -> String {
         }
     }
     line.push('\n');
-    line
 }
 
 /// One line of the log, or nothing when it is not one. A line that cannot be
 /// read is left out rather than guessed at: the graph is then shorter by a
 /// column, which is what a reading nobody has is.
-pub fn parse_sample(line: &str) -> Option<Sample> {
+pub fn parse_sample(line: &str, names: &mut Names) -> Option<Sample> {
     let (figures, stored) = line
         .split_once('\t')
         .map_or((line, None), |(figures, stored)| (figures, Some(stored)));
@@ -680,7 +780,7 @@ pub fn parse_sample(line: &str) -> Option<Sample> {
     let processes = stored
         .filter(|stored| stored.len() <= MAX_SAMPLE_BYTES)
         .and_then(|stored| serde_json::from_str::<StoredProcessHistory>(stored).ok())
-        .map(ProcessHistory::from)
+        .map(|stored| stored.kept(names))
         .filter(ProcessHistory::plausible);
     Some(Sample {
         taken,
@@ -705,6 +805,8 @@ pub fn fraction(field: &str) -> Option<f64> {
         .filter(|value| value.is_finite() && (0.0..=1.0).contains(value))
 }
 
+const REWRITE_BUFFER_BYTES: usize = 256 * 1024;
+
 /// Append-only history log (newest last), rewritten in full from memory once line count reaches 2x
 /// retained capacity to avoid rewriting ~3 hours of data every second; readable by its owner alone.
 pub struct HistoryLog {
@@ -713,6 +815,9 @@ pub struct HistoryLog {
     /// truth the log is written from, so a compaction is a write of what is
     /// held here rather than a read of what was written before.
     samples: VecDeque<Sample>,
+    names: Names,
+    /// The line being written, kept for its room.
+    line: String,
     lines: usize,
     /// Whether this writer has started a fresh log; earlier runs are separated by unknown downtime
     /// and must not be spliced into one continuous curve.
@@ -724,16 +829,20 @@ impl HistoryLog {
         Self {
             path,
             samples: VecDeque::new(),
+            names: Names::default(),
+            line: String::new(),
             lines: 0,
             started: false,
         }
     }
 
-    pub fn push(&mut self, sample: Sample) {
+    pub fn push(&mut self, mut sample: Sample) {
+        self.names.share(&mut sample);
         while self.samples.len() >= RETAINED_SAMPLES {
             self.samples.pop_front();
         }
-        let line = write_sample(&sample);
+        self.line.clear();
+        append_sample(&mut self.line, &sample);
         self.samples.push_back(sample);
         if !self.started || self.lines >= COMPACT_AT_LINES {
             self.started = self.rewrite();
@@ -744,7 +853,7 @@ impl HistoryLog {
             .append(true)
             .mode(0o600)
             .open(&self.path)
-            .and_then(|mut file| file.write_all(line.as_bytes()));
+            .and_then(|mut file| file.write_all(self.line.as_bytes()));
         match appended {
             Ok(()) => self.lines += 1,
             // Whatever went wrong with the file, the writer is still holding
@@ -758,12 +867,22 @@ impl HistoryLog {
     /// there. Answers whether it worked, which is also whether this writer
     /// has a log of its own yet.
     fn rewrite(&mut self) -> bool {
-        let mut text = String::new();
-        for sample in &self.samples {
-            text.push_str(&write_sample(sample));
-        }
-        let written = seeddesk_atomic_file::Replacing::create(&self.path).and_then(|mut file| {
-            file.write_all(text.as_bytes())?;
+        let Self {
+            path,
+            samples,
+            line,
+            ..
+        } = self;
+        let written = seeddesk_atomic_file::Replacing::create(path).and_then(|mut file| {
+            // Line by line: the whole of it is tens of megabytes of text.
+            let mut out = BufWriter::with_capacity(REWRITE_BUFFER_BYTES, &mut file);
+            for sample in samples.iter() {
+                line.clear();
+                append_sample(line, sample);
+                out.write_all(line.as_bytes())?;
+            }
+            out.flush()?;
+            drop(out);
             file.commit_with_permissions(Permissions::from_mode(0o600))
         });
         if written.is_err() {
@@ -771,5 +890,109 @@ impl HistoryLog {
         }
         self.lines = self.samples.len();
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        parse_sample, write_sample, HistoricalProcess, HistoryLog, Names, ProcessHistory, Sample,
+        COMPACT_AT_LINES, MAX_NAMES, RETAINED_SAMPLES,
+    };
+    use seeddesk_app_storage::test_support::Directory;
+    use std::sync::Arc;
+
+    fn sample(taken: u64, names: &[&str]) -> Sample {
+        Sample {
+            taken,
+            memory: 0.5,
+            processes: Some(ProcessHistory {
+                total: 9,
+                processes: (1..)
+                    .zip(names)
+                    .map(|(pid, name)| HistoricalProcess {
+                        pid,
+                        name: (*name).into(),
+                        memory: 4096,
+                        ..HistoricalProcess::default()
+                    })
+                    .collect(),
+                ..ProcessHistory::default()
+            }),
+            ..Sample::default()
+        }
+    }
+
+    fn name(sample: &Sample, index: usize) -> &Arc<str> {
+        &sample.processes.as_ref().unwrap().processes[index].name
+    }
+
+    #[test]
+    fn samples_read_and_recorded_share_one_allocation_for_each_name() {
+        let wanted = ["browser", "a \"quoted\" name"];
+        let mut names = Names::default();
+        let [first, second] = [1, 2].map(|taken| {
+            let line = write_sample(&sample(taken, &wanted));
+            parse_sample(line.trim_end(), &mut names).expect("a reading")
+        });
+        assert_eq!(first, sample(1, &wanted));
+        for index in 0..wanted.len() {
+            assert!(Arc::ptr_eq(name(&first, index), name(&second, index)));
+        }
+
+        let scratch = Directory::new("shared-names");
+        let mut log = HistoryLog::new(scratch.join("history"));
+        for taken in 0..3 {
+            log.push(sample(taken, &wanted));
+        }
+        assert!(Arc::ptr_eq(
+            name(&log.samples[0], 1),
+            name(&log.samples[2], 1)
+        ));
+    }
+
+    #[test]
+    fn names_nothing_uses_any_more_are_let_go_of() {
+        let mut names = Names::default();
+        let kept = names.shared("kept");
+        for index in 0..MAX_NAMES * 3 {
+            names.shared(&format!("passing {index}"));
+            assert!(names.held.len() <= MAX_NAMES);
+        }
+        assert!(Arc::ptr_eq(&kept, &names.shared("kept")));
+
+        // With every name in use there is still an end to them, and each is
+        // still the name it was asked for.
+        let used = (0..MAX_NAMES * 2)
+            .map(|index| names.shared(&format!("used {index}")))
+            .collect::<Vec<_>>();
+        assert!(names.held.len() <= MAX_NAMES);
+        assert_eq!(&*used[7], "used 7");
+    }
+
+    #[test]
+    fn a_log_written_out_again_reads_as_the_samples_it_holds() {
+        let scratch = Directory::new("rewritten-log");
+        let path = scratch.join("history");
+        let mut log = HistoryLog::new(path.clone());
+        let last = COMPACT_AT_LINES as u64 + 2;
+        for taken in 0..last {
+            log.push(sample(taken, &["browser", "editor"]));
+        }
+        let text = std::fs::read_to_string(path).unwrap();
+        let mut names = Names::default();
+        let read = text
+            .lines()
+            .map(|line| parse_sample(line, &mut names).expect("a reading"))
+            .collect::<Vec<_>>();
+        assert_eq!(read.last(), Some(&sample(last - 1, &["browser", "editor"])));
+        assert!(
+            read.len() < COMPACT_AT_LINES,
+            "the log was written out again"
+        );
+        assert_eq!(
+            read[read.len() - RETAINED_SAMPLES..],
+            *log.samples.make_contiguous()
+        );
     }
 }

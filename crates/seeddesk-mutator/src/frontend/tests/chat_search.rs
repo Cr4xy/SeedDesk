@@ -665,3 +665,56 @@ fn a_part_of_a_worktree_id_lists_its_chat_before_every_chat_that_says_it() {
     let active = headless.mutator.active_chat.expect("a chat is open");
     assert_eq!(headless.mutator.chats[active].identity(), identity(1));
 }
+
+/// A chat is found by its title before the worker has read anything, in either case and whatever
+/// the conversation says, within the chosen scope and order.
+#[test]
+fn a_title_lists_its_chat_before_any_transcript_is_read() {
+    seeddesk_test_seal::seal_test!();
+    let mut headless = HeadlessMutator::open();
+    let now = now_unix_ms();
+    for (number, text, archived) in [
+        (1, "Nothing of it here.", false),
+        (2, "Nor here.", true),
+        (3, "The harbour, the harbour and the harbour.", false),
+    ] {
+        record_chat(&mut headless, number, &[said("u1", text, now)], archived);
+    }
+    for (number, name) in [(1, "Über the HARBOUR"), (2, "Harbour lights"), (3, "Other")] {
+        let chat = headless.chat_index_of(&identity(number));
+        headless.mutator.chats[chat].chat.custom_name = Some(name.to_owned());
+    }
+    headless.focus();
+
+    search_all_chats(&mut headless);
+    headless.type_text("harbour");
+    let mut found = listed(&headless);
+    found.sort_unstable();
+    assert_eq!(
+        found,
+        [identity(1), identity(2)],
+        "no transcript is read yet"
+    );
+    let panel = headless.mutator.chat_search.as_ref().unwrap();
+    for entry in &panel.listed {
+        let mark = entry.titled.clone().expect("the title is marked");
+        assert_eq!(entry.title[mark].to_lowercase(), "harbour");
+    }
+
+    headless.mutator.finish_chat_search();
+    headless.mutator.act_on_chat_search(ChatSearchAction::Order);
+    assert_eq!(listed(&headless)[0], identity(3), "it says it most often");
+    let panel = headless.mutator.chat_search.as_ref().unwrap();
+    assert_eq!(panel.totals(), (5, 3, 1));
+    headless.draw();
+    headless.keep_frame("everyday-search-title");
+
+    headless
+        .mutator
+        .act_on_chat_search(ChatSearchAction::Scope(ChatSearchScope::Archived));
+    assert_eq!(listed(&headless), [identity(2)]);
+    headless.press_key(Keysym::Return, None);
+    let active = headless.mutator.active_chat.expect("the chat is open");
+    assert_eq!(headless.mutator.chats[active].identity(), identity(2));
+    assert!(headless.mutator.find.is_none() && headless.mutator.find_jump.is_none());
+}

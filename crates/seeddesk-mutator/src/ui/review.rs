@@ -53,6 +53,10 @@ pub(crate) const CHANGED_FILES_PADDING: i32 = 24;
 /// The card's own text begins with its heading and the line under it, so the
 /// first file it lists is its third line.
 pub(crate) const CHANGED_FILES_FIRST_ROW_LINE: usize = 2;
+/// The heading's text size, and the room before each of the totals after it,
+/// both at the designed text size.
+const CHANGED_FILES_HEADING_SIZE: f32 = 21.0;
+const CHANGED_FILES_TOTALS_GAP: i32 = 12;
 /// The column each row's status word is drawn in, which the path then starts
 /// clear of so the paths line up under one another however the statuses read.
 #[cfg(test)]
@@ -128,6 +132,13 @@ pub(crate) struct ChangedFilesDrawnLine {
     pub(crate) cells: Vec<ChangedFilesCell>,
 }
 
+#[cfg(test)]
+impl ChangedFilesDrawnLine {
+    pub(crate) fn baseline(&self) -> i32 {
+        self.baseline
+    }
+}
+
 /// Columns of one card line in reading order; joined by two spaces for clipboard selection so drags
 /// can span partial or multiple columns.
 pub(crate) fn changed_files_line_columns(
@@ -135,7 +146,14 @@ pub(crate) fn changed_files_line_columns(
     index: usize,
 ) -> Option<Vec<String>> {
     Some(match index {
-        0 => vec![panel.heading()],
+        0 => {
+            let mut columns = vec![panel.heading()];
+            if let Some(lines) = panel.total_lines() {
+                columns.push(format!("+{}", lines.added));
+                columns.push(format!("-{}", lines.removed));
+            }
+            columns
+        }
         1 => vec![panel.subtitle()],
         _ => {
             let (position, line) = panel.file_line(index)?;
@@ -154,7 +172,8 @@ pub(crate) fn changed_files_line_columns(
                 }
                 // A file with no lines to count says so, rather than reading
                 // as a file whose counts the card forgot to draw.
-                None => columns.push("Binary".to_owned()),
+                None => columns
+                    .push(crate::ui::view::panels_localization::text("changes.binary").to_owned()),
             }
             columns
         }
@@ -201,69 +220,89 @@ pub(crate) fn changed_files_drawn_lines(
     let card = layout.card;
     let left = card.x + CHANGED_FILES_PADDING;
     let text_room = card.width.saturating_sub(CHANGED_FILES_PADDING * 2).max(1);
+    let path_size = theme.text(typography.changed_files_path);
+    let writers_size = theme.text(typography.changed_files_writers);
     let mut drawn = Vec::new();
-    let mut single = |index: usize,
-                      band: Area,
-                      baseline: i32,
-                      paint: (i32, i32),
-                      x: i32,
-                      size: f32,
-                      color: Color,
-                      fitted: bool| {
-        let Some(columns) = changed_files_line_columns(panel, index) else {
-            return;
-        };
+    // The heading, and after it the lines every listed file adds and removes
+    // together, in the colours the rows' own counts are written in. The counts
+    // keep their room, so a heading too long for a narrow card gives way.
+    if let Some(columns) = changed_files_line_columns(panel, 0) {
         let (text, ranges) = joined_columns(&columns);
-        let spelling = if fitted {
-            fit_text_prefix(font, &text, text_room, size)
-        } else {
-            text.clone()
-        };
+        let heading_size = theme.text(CHANGED_FILES_HEADING_SIZE);
+        let gap = theme.metric(CHANGED_FILES_TOTALS_GAP);
+        let totals_width = columns[1..]
+            .iter()
+            .map(|total| gap + text_width(font, total, path_size).ceil() as i32)
+            .sum::<i32>();
+        let mut x = left;
+        let cells = ranges
+            .into_iter()
+            .zip(&columns)
+            .enumerate()
+            .map(|(place, (range, column))| {
+                let (drawn, size, color) = match place {
+                    0 => (
+                        fit_text_prefix(
+                            font,
+                            column,
+                            (text_room - totals_width).max(1),
+                            heading_size,
+                        ),
+                        heading_size,
+                        palette.changed_files_heading,
+                    ),
+                    1 => (column.clone(), path_size, palette.lines_added),
+                    _ => (column.clone(), path_size, palette.lines_removed),
+                };
+                let cell = ChangedFilesCell {
+                    range,
+                    x,
+                    size,
+                    color: theme.color(color),
+                    drawn,
+                };
+                x += text_width(font, &cell.drawn, size).ceil() as i32 + gap;
+                cell
+            })
+            .collect();
         drawn.push(ChangedFilesDrawnLine {
-            index,
-            band,
-            baseline,
-            paint,
+            index: 0,
+            band: Area {
+                height: heading_bottom,
+                ..card
+            },
+            baseline: card.y + heading_baseline,
+            paint: (
+                card.y + heading_baseline - theme.metric(24),
+                theme.metric(30),
+            ),
+            cells,
+            text,
+        });
+    }
+    if let Some(text) = changed_files_line_text(panel, 1) {
+        drawn.push(ChangedFilesDrawnLine {
+            index: 1,
+            band: Area {
+                y: card.y + heading_bottom,
+                height: (layout.list.y - card.y - heading_bottom).max(1),
+                ..card
+            },
+            baseline: card.y + subtitle_baseline,
+            paint: (
+                card.y + subtitle_baseline - theme.metric(15),
+                theme.metric(22),
+            ),
             cells: vec![ChangedFilesCell {
-                range: ranges.into_iter().next().unwrap_or(0..text.len()),
-                x,
-                drawn: spelling,
-                size,
-                color,
+                range: 0..text.len(),
+                x: left,
+                drawn: fit_text_prefix(font, &text, text_room, path_size),
+                size: path_size,
+                color: theme.color(palette.changed_files_subtitle),
             }],
             text,
         });
-    };
-    single(
-        0,
-        Area {
-            x: card.x,
-            y: card.y,
-            width: card.width,
-            height: heading_bottom,
-        },
-        card.y + heading_baseline,
-        (card.y + heading_baseline - 24, 30),
-        left,
-        21.0,
-        theme.color(palette.changed_files_heading),
-        false,
-    );
-    single(
-        1,
-        Area {
-            x: card.x,
-            y: card.y + heading_bottom,
-            width: card.width,
-            height: (layout.list.y - card.y - heading_bottom).max(1),
-        },
-        card.y + subtitle_baseline,
-        (card.y + subtitle_baseline - 15, 22),
-        left,
-        13.0,
-        theme.color(palette.changed_files_subtitle),
-        true,
-    );
+    }
     let overflows = panel.files.len() > layout.visible_rows();
     let right_inset = if overflows { scrollbar_width() + 8 } else { 8 };
     let path_room = layout
@@ -271,8 +310,6 @@ pub(crate) fn changed_files_drawn_lines(
         .width
         .saturating_sub(status_width + right_inset + counts_width)
         .max(1);
-    let path_size = theme.text(typography.changed_files_path);
-    let writers_size = theme.text(typography.changed_files_writers);
     for (row, (position, file)) in panel
         .files
         .iter()
@@ -310,7 +347,7 @@ pub(crate) fn changed_files_drawn_lines(
                 range,
                 x: area.x + 10,
                 drawn: status.clone(),
-                size: 12.0,
+                size: writers_size,
                 color: file.status.color(),
             });
         }
@@ -322,7 +359,7 @@ pub(crate) fn changed_files_drawn_lines(
                 range,
                 x: area.x + status_width,
                 drawn: fit_text_suffix(font, path, path_room, path_size),
-                size: 13.0,
+                size: path_size,
                 color: theme.color(palette.changed_files_path),
             });
         }
@@ -335,16 +372,16 @@ pub(crate) fn changed_files_drawn_lines(
             };
             cells.push(ChangedFilesCell {
                 range,
-                x: right_aligned(count, 12.0, right),
+                x: right_aligned(count, writers_size, right),
                 drawn: count.clone(),
-                size: 12.0,
+                size: writers_size,
                 color,
             });
         }
         drawn.push(ChangedFilesDrawnLine {
             index,
             band: area,
-            baseline: area.y + 20,
+            baseline: area.y + theme.metric(20),
             paint: (area.y, area.height),
             text,
             cells,
@@ -391,14 +428,14 @@ pub(crate) fn changed_files_drawn_lines(
                 range: 0..written.lead.len(),
                 x,
                 drawn: lead,
-                size: 12.0,
+                size: writers_size,
                 color,
             })
             .chain((!written.chains.is_empty()).then(|| ChangedFilesCell {
                 range: written.lead.len() + 1..written.line.len(),
                 x: chains_x,
                 drawn: chains,
-                size: 12.0,
+                size: writers_size,
                 color,
             }))
             .collect(),

@@ -33,9 +33,13 @@ pub enum Look {
         least: i32,
         mirrored: bool,
     },
-    /// 1px stepped trace (width in bottom-axis units, at least least px off floor when > floor);
-    /// adjacent zero values stay on the floor undrawn.
-    Steps { width: f64, least: i32 },
+    /// Stepped trace `thickness` logical pixels thick (width in bottom-axis units, at least least px
+    /// off floor when > floor); adjacent zero values stay on the floor undrawn.
+    Steps {
+        width: f64,
+        thickness: i32,
+        least: i32,
+    },
     /// A level mark `thickness` logical pixels thick at each value's height,
     /// `width` of the bottom axis's units wide, at least `least` pixels off
     /// the floor while its value is above it.
@@ -172,8 +176,12 @@ pub fn paint(chart: &Chart, canvas: &mut Canvas, series: &Series<'_>) {
                 }
             }
         }
-        Look::Steps { width, least } => {
-            for piece in step_boxes(chart, series.points, width, least) {
+        Look::Steps {
+            width,
+            thickness,
+            least,
+        } => {
+            for piece in step_boxes(chart, series.points, width, thickness, least) {
                 canvas.fill(piece, series.colour);
             }
         }
@@ -230,9 +238,17 @@ fn mark_box(plot: Rect, column: Rect, height: i32, thickness: i32) -> Rect {
 }
 
 /// The pieces a stepped trace is drawn as: in each column, a run from its own
-/// height to the height of the column after it.
-fn step_boxes(chart: &Chart, points: &[(f64, f64)], width: f64, least: i32) -> Vec<Rect> {
+/// height to the height of the column after it. A thicker trace grows up and to
+/// the right, so its floor stays the plot's.
+fn step_boxes(
+    chart: &Chart,
+    points: &[(f64, f64)],
+    width: f64,
+    thickness: i32,
+    least: i32,
+) -> Vec<Rect> {
     let plot = chart.plot;
+    let extra = thickness.max(1) - 1;
     let placed: Vec<(Rect, Option<i32>)> = columns(chart, points, width)
         .map(|(column, value)| {
             let height = value.is_finite().then(|| {
@@ -255,7 +271,12 @@ fn step_boxes(chart: &Chart, points: &[(f64, f64)], width: f64, least: i32) -> V
         let other = after.map_or(y, |after| plot.bottom() - after.max(least));
         let top = y.min(other);
         let tall = (y - other).abs() + 1;
-        pieces.push(Rect::new(column.x, top, column.width, tall));
+        pieces.push(Rect::new(
+            column.x,
+            top - extra,
+            column.width + extra,
+            tall + extra,
+        ));
     }
     pieces
 }
@@ -291,7 +312,11 @@ pub fn regions(chart: &Chart, series: &Series<'_>, reach: f64, most: usize) -> V
         } => columns(chart, series.points, width)
             .flat_map(|(column, value)| bar_boxes(chart, column, value, least, mirrored))
             .collect(),
-        Look::Steps { width, least } => step_boxes(chart, series.points, width, least),
+        Look::Steps {
+            width,
+            thickness,
+            least,
+        } => step_boxes(chart, series.points, width, thickness, least),
         Look::Marks {
             width,
             thickness,

@@ -378,3 +378,280 @@ fn the_cargo_wrapper_keeps_the_protected_compiler_after_clearing_environment() {
         )
     );
 }
+
+#[test]
+fn optional_targets_are_parsed_validated_sorted_and_deduplicated() {
+    let (_repository, paths, pin) = fixture();
+    assert!(pin.targets.is_empty());
+
+    let write_and_read = |content: &str| {
+        seeddesk_atomic_file::write(paths.scratch_worktree.join("rust-toolchain.toml"), content)
+            .unwrap();
+        read_toolchain_pin(&paths.scratch_worktree)
+    };
+
+    let empty = write_and_read(
+        "[toolchain]\nchannel = \"1.99.0\"\nprofile = \"minimal\"\ncomponents = [\"clippy\", \"rustfmt\", \"llvm-tools\"]\ntargets = []\n",
+    )
+    .unwrap();
+    assert!(empty.targets.is_empty());
+
+    let single = write_and_read(
+        "[toolchain]\nchannel = \"1.99.0\"\ntargets = [\"wasm32-unknown-unknown\"]\n",
+    )
+    .unwrap();
+    assert_eq!(single.targets, ["wasm32-unknown-unknown"]);
+
+    let multi = write_and_read(
+        "[toolchain]\nchannel = \"1.99.0\"\ntargets = [\"wasm32-unknown-unknown\", \"x86_64-unknown-linux-gnu\", \"aarch64-unknown-linux-gnu\", \"wasm32-unknown-unknown\"]\n",
+    )
+    .unwrap();
+    assert_eq!(
+        multi.targets,
+        [
+            "aarch64-unknown-linux-gnu",
+            "wasm32-unknown-unknown",
+            "x86_64-unknown-linux-gnu",
+        ]
+    );
+
+    let max_len = "a".repeat(64);
+    let boundary = write_and_read(&format!(
+        "[toolchain]\nchannel = \"1.99.0\"\ntargets = [\"{max_len}\"]\n"
+    ))
+    .unwrap();
+    assert_eq!(boundary.targets, [max_len]);
+
+    let too_long = "a".repeat(65);
+    for invalid in [
+        "",
+        "..",
+        "-wasm32-unknown-unknown",
+        "_wasm32-unknown-unknown",
+        "Wasm32-unknown-unknown",
+        "wasm32.unknown",
+        "wasm32/unknown",
+        "wasm32\\unknown",
+        "wasm32\u{0000}unknown",
+        "w\u{00e4}sm32-unknown-unknown",
+        "wasm32 unknown",
+        "all",
+        too_long.as_str(),
+    ] {
+        let encoded = serde_json::to_string(invalid).unwrap();
+        let error = write_and_read(&format!(
+            "[toolchain]\nchannel = \"1.99.0\"\ntargets = [{encoded}]\n"
+        ))
+        .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("invalid target"),
+            "unexpected error for {invalid:?}: {error:#}"
+        );
+    }
+
+    for malformed in [
+        "[toolchain]\nchannel = \"1.99.0\"\ntargets = \"wasm32-unknown-unknown\"\n",
+        "[toolchain]\nchannel = \"1.99.0\"\ntargets = [123]\n",
+    ] {
+        assert!(
+            write_and_read(malformed).is_err(),
+            "{malformed:?} was accepted"
+        );
+    }
+}
+
+#[test]
+fn empty_targets_preserve_exact_pin_serialization_digest_and_legacy_receipt() {
+    let (_repository, paths, pin_absent) = fixture();
+    let store = toolchain_store(&paths);
+
+    // Byte-for-byte identical serialization to pins from before `targets` existed.
+    let legacy_json =
+        br#"{"channel":"1.99.0","profile":"minimal","components":["clippy","llvm-tools","rustfmt"]}"#;
+    assert_eq!(serde_json::to_vec(&pin_absent).unwrap(), legacy_json);
+    let expected_dir = store.join(seeddesk_core::digest::hex(Sha256::digest(legacy_json)));
+    assert_eq!(pin_directory(&store, &pin_absent).unwrap(), expected_dir);
+
+    seeddesk_atomic_file::write(
+        paths.scratch_worktree.join("rust-toolchain.toml"),
+        "[toolchain]\nchannel = \"1.99.0\"\nprofile = \"minimal\"\ncomponents = [\"clippy\", \"rustfmt\", \"llvm-tools\"]\ntargets = []\n",
+    )
+    .unwrap();
+    let pin_empty = read_toolchain_pin(&paths.scratch_worktree).unwrap();
+    assert_eq!(pin_empty, pin_absent);
+    assert_eq!(pin_directory(&store, &pin_empty).unwrap(), expected_dir);
+
+    seeddesk_atomic_file::write(
+        paths.scratch_worktree.join("rust-toolchain.toml"),
+        "[toolchain]\nchannel = \"1.99.0\"\nprofile = \"minimal\"\ncomponents = [\"clippy\", \"rustfmt\", \"llvm-tools\"]\ntargets = [\"wasm32-unknown-unknown\"]\n",
+    )
+    .unwrap();
+    let pin_wasm = read_toolchain_pin(&paths.scratch_worktree).unwrap();
+    let wasm_dir = pin_directory(&store, &pin_wasm).unwrap();
+    assert_ne!(wasm_dir, expected_dir);
+
+    seeddesk_atomic_file::write(
+        paths.scratch_worktree.join("rust-toolchain.toml"),
+        "[toolchain]\nchannel = \"1.99.0\"\nprofile = \"minimal\"\ncomponents = [\"clippy\", \"rustfmt\", \"llvm-tools\"]\ntargets = [\"x86_64-unknown-linux-gnu\", \"wasm32-unknown-unknown\", \"wasm32-unknown-unknown\"]\n",
+    )
+    .unwrap();
+    let pin_unsorted = read_toolchain_pin(&paths.scratch_worktree).unwrap();
+    seeddesk_atomic_file::write(
+        paths.scratch_worktree.join("rust-toolchain.toml"),
+        "[toolchain]\nchannel = \"1.99.0\"\nprofile = \"minimal\"\ncomponents = [\"clippy\", \"rustfmt\", \"llvm-tools\"]\ntargets = [\"wasm32-unknown-unknown\", \"x86_64-unknown-linux-gnu\"]\n",
+    )
+    .unwrap();
+    let pin_sorted = read_toolchain_pin(&paths.scratch_worktree).unwrap();
+    assert_eq!(
+        pin_directory(&store, &pin_unsorted).unwrap(),
+        pin_directory(&store, &pin_sorted).unwrap()
+    );
+
+    // An existing installation receipt written without a `targets` field remains valid
+    // for an empty-targets pin and is rejected for a pin requesting a target.
+    let tools = prepare_toolchain_with(&paths, &pin_absent, fixture_toolchain_install).unwrap();
+    let receipt_bytes = fs::read_to_string(tools.root.join("ready.json")).unwrap();
+    assert!(!receipt_bytes.contains("\"targets\""));
+    let legacy_receipt = format!(
+        r#"{{"schema":1,"pin":{},"name":"1.99.0-{}-unknown-linux-gnu"}}"#,
+        std::str::from_utf8(legacy_json).unwrap(),
+        std::env::consts::ARCH
+    );
+    seeddesk_atomic_file::write(tools.root.join("ready.json"), legacy_receipt).unwrap();
+    assert!(installed_toolchain(&tools.root, &pin_absent).is_ok());
+    assert!(installed_toolchain(&tools.root, &pin_wasm).is_err());
+}
+
+#[test]
+fn installer_and_protected_toolchain_handle_pinned_targets() {
+    let (_repository, paths, pin_without_targets) = fixture();
+    let root = toolchain_store(&paths).join("installation");
+    let rustup = RustupSelector {
+        path: "/usr/bin/rustup".into(),
+        argv0: "/usr/bin/rustup".into(),
+    };
+
+    let command_no_targets = toolchain_install_command(&rustup, &pin_without_targets, &root);
+    let args_no_targets = command_args(&command_no_targets);
+    assert!(!args_no_targets.iter().any(|arg| arg == "--target"));
+
+    seeddesk_atomic_file::write(
+        paths.scratch_worktree.join("rust-toolchain.toml"),
+        "[toolchain]\nchannel = \"1.99.0\"\nprofile = \"minimal\"\ncomponents = [\"clippy\", \"rustfmt\", \"llvm-tools\"]\ntargets = [\"wasm32-unknown-unknown\", \"aarch64-unknown-linux-gnu\"]\n",
+    )
+    .unwrap();
+    let pin_with_targets = read_toolchain_pin(&paths.scratch_worktree).unwrap();
+    let command = toolchain_install_command(&rustup, &pin_with_targets, &root);
+    let args = command_args(&command);
+    for target in ["aarch64-unknown-linux-gnu", "wasm32-unknown-unknown"] {
+        assert!(has_arg_sequence(
+            &args,
+            &[OsStr::new("--target"), OsStr::new(target)]
+        ));
+    }
+
+    let original =
+        prepare_toolchain_with(&paths, &pin_without_targets, fixture_toolchain_install).unwrap();
+    let upgraded =
+        prepare_toolchain_with(&paths, &pin_with_targets, fixture_toolchain_install).unwrap();
+    assert_ne!(upgraded.root, original.root);
+    assert!(!original.root.exists());
+    let receipt = fs::read_to_string(upgraded.root.join("ready.json")).unwrap();
+    assert!(
+        receipt.contains("\"targets\":[\"aarch64-unknown-linux-gnu\",\"wasm32-unknown-unknown\"]")
+    );
+    assert!(selected_toolchain(&paths).is_ok());
+
+    // Removing or symlinking a pinned target's library, target, or rustlib directory invalidates the install.
+    let toolchain_dir = upgraded.bin.parent().unwrap();
+    let rustlib = toolchain_dir.join("lib/rustlib");
+    let target_dir = rustlib.join("wasm32-unknown-unknown");
+    let target_lib = target_dir.join("lib");
+    let external = tempfile::tempdir().unwrap();
+    fs::create_dir_all(external.path().join("wasm32-unknown-unknown/lib")).unwrap();
+    fs::create_dir_all(external.path().join("aarch64-unknown-linux-gnu/lib")).unwrap();
+
+    fs::remove_dir_all(&target_lib).unwrap();
+    assert!(installed_toolchain(&upgraded.root, &pin_with_targets).is_err());
+    std::os::unix::fs::symlink(
+        external.path().join("wasm32-unknown-unknown/lib"),
+        &target_lib,
+    )
+    .unwrap();
+    assert!(installed_toolchain(&upgraded.root, &pin_with_targets).is_err());
+
+    fs::remove_dir_all(&target_dir).unwrap();
+    std::os::unix::fs::symlink(external.path().join("wasm32-unknown-unknown"), &target_dir)
+        .unwrap();
+    assert!(installed_toolchain(&upgraded.root, &pin_with_targets).is_err());
+
+    fs::remove_file(&target_dir).unwrap();
+    fs::create_dir_all(&target_lib).unwrap();
+    assert!(installed_toolchain(&upgraded.root, &pin_with_targets).is_ok());
+
+    fs::remove_dir_all(&rustlib).unwrap();
+    std::os::unix::fs::symlink(external.path(), &rustlib).unwrap();
+    assert!(installed_toolchain(&upgraded.root, &pin_with_targets).is_err());
+}
+
+#[test]
+fn the_cargo_wrapper_checks_pinned_targets_in_protected_installs() {
+    let (_repository, paths, _pin) = fixture();
+    seeddesk_atomic_file::write(
+        paths.scratch_worktree.join("rust-toolchain.toml"),
+        "[toolchain]\nchannel = \"1.99.0\"\nprofile = \"minimal\"\ncomponents = [\"clippy\", \"rustfmt\", \"llvm-tools\"]\ntargets = [\"wasm32-unknown-unknown\"]\n",
+    )
+    .unwrap();
+    let pin = read_toolchain_pin(&paths.scratch_worktree).unwrap();
+    let tools = prepare_toolchain_with(&paths, &pin, fixture_toolchain_install).unwrap();
+    let host = format!("{}-unknown-linux-gnu", std::env::consts::ARCH);
+    write_executable_script(
+        &tools.bin.join("rustc"),
+        format!(
+            "#!/bin/sh\nprintf 'rustc {}\\nbinary: rustc\\ncommit-hash: fixture\\nhost: {}\\n'\n",
+            pin.channel, host
+        ),
+        0o700,
+    );
+    write_executable_script(
+        &tools.bin.join("cargo"),
+        "#!/bin/sh\nprintf 'cargo 1.99.0 (protected)\\n'\n",
+        0o700,
+    );
+    let project = setup_plain_cargo_project("[package]\nname = \"fixture\"\nversion = \"0.1.0\"\n");
+    seeddesk_atomic_file::write(
+        project.path().join("rust-toolchain.toml"),
+        "[toolchain]\nchannel = \"1.99.0\"\ntargets = [\"wasm32-unknown-unknown\"]\n",
+    )
+    .unwrap();
+    let ok = Command::new("/bin/sh")
+        .arg(project.path().join("scripts/cargo.sh"))
+        .arg("version")
+        .env("SEEDDESK_MERGE_TOOLCHAIN_ROOT", &tools.root)
+        .output()
+        .unwrap();
+    assert!(
+        ok.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+
+    seeddesk_atomic_file::write(
+        project.path().join("rust-toolchain.toml"),
+        "[toolchain]\nchannel = \"1.99.0\"\ntargets = [\"nonexistent-unknown-none\"]\n",
+    )
+    .unwrap();
+    let missing = Command::new("/bin/sh")
+        .arg(project.path().join("scripts/cargo.sh"))
+        .arg("version")
+        .env("SEEDDESK_MERGE_TOOLCHAIN_ROOT", &tools.root)
+        .output()
+        .unwrap();
+    assert!(!missing.status.success());
+    assert!(
+        String::from_utf8_lossy(&missing.stderr)
+            .contains("missing pinned target nonexistent-unknown-none"),
+        "{}",
+        String::from_utf8_lossy(&missing.stderr)
+    );
+}

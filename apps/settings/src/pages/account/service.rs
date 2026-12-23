@@ -2,7 +2,10 @@
 //! never open files or hold credentials.
 
 use super::{
-    model::{Action, Effect, PictureDraft, PreparedPicture, Reply, Request, State},
+    model::{
+        Action, Effect, PictureDraft, PreparedPicture, Reply, Request, State, HOME_UNSENDABLE,
+        PICTURE_MISSING, PICTURE_UNCONVERTED, PICTURE_UNREADABLE,
+    },
     password,
 };
 use seeddesk_app_media::picture::{self, Limits};
@@ -18,9 +21,16 @@ pub const PICTURE_EDGE: i32 = 256;
 /// Decode ordinary camera photos off-thread, including animation's first frame,
 /// then retain only a 256px normalized preview and one small PNG in memory.
 pub fn prepare_picture(path: &Path) -> Result<PreparedPicture, Error> {
-    let picture = picture::read_user_file_for_editing(path, Limits { max_edge: 16384, max_pixels: 64 * 1024 * 1024 })
-        .map_err(|_| Error::Invalid("This picture could not be opened. Choose a supported image with at most 64 million pixels.".into()))?
-        .fitted_within(PICTURE_EDGE, PICTURE_EDGE).squared();
+    let picture = picture::read_user_file_for_editing(
+        path,
+        Limits {
+            max_edge: 16384,
+            max_pixels: 64 * 1024 * 1024,
+        },
+    )
+    .map_err(|_| Error::Invalid(PICTURE_UNREADABLE.into()))?
+    .fitted_within(PICTURE_EDGE, PICTURE_EDGE)
+    .squared();
     let rgba: Vec<u8> = picture
         .pixels()
         .iter()
@@ -31,9 +41,7 @@ pub fn prepare_picture(path: &Path) -> Result<PreparedPicture, Error> {
         .collect();
     let png =
         seeddesk_app_media::png::encode(picture.width() as u32, picture.height() as u32, &rgba)
-            .map_err(|_| {
-                Error::Invalid("This picture could not be converted. Choose another image.".into())
-            })?;
+            .map_err(|_| Error::Invalid(PICTURE_UNCONVERTED.into()))?;
     Ok(PreparedPicture {
         preview: Arc::new(picture),
         png: Arc::new(png),
@@ -77,11 +85,10 @@ impl Backend for HostBackend {
                 ..
             } => {
                 let submitted = SubmittedIcon::create(&picture.png)?;
-                let path = submitted.path().to_str().ok_or_else(|| {
-                    Error::Invalid(
-                        "Your home folder's path cannot be sent to the account service.".into(),
-                    )
-                })?;
+                let path = submitted
+                    .path()
+                    .to_str()
+                    .ok_or_else(|| Error::Invalid(HOME_UNSENDABLE.into()))?;
                 let profile = self.client.set_icon_file(path)?;
                 submitted.confirm(&profile)?;
                 profile
@@ -90,7 +97,7 @@ impl Backend for HostBackend {
             Request::SetPicture {
                 picture: PictureDraft::Unchanged,
                 ..
-            } => return Err(Error::Invalid("Choose a picture first.".into())),
+            } => return Err(Error::Invalid(PICTURE_MISSING.into())),
         };
         if self.cancel.is_raised() {
             return Err(Error::Cancelled);
@@ -133,7 +140,7 @@ impl Controller {
         let notify = controller.notify.clone();
         match Observer::start_with_notify(move || notify()) {
             Ok(observer) => controller.observer = Some(observer),
-            Err(error) => controller.state.error = Some(error.to_string()),
+            Err(error) => controller.state.observation_failed(&error),
         }
         controller
     }

@@ -226,6 +226,20 @@
       "clippy-seeddesk-app-file-listing"
     ]
   },
+  "entries.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-listing",
+      "@app-test-builds-using-seeddesk-app-file-listing",
+      "tests-shared-seeddesk-app-file-listing",
+      "@app-payloads-using-seeddesk-app-file-listing",
+      "@app-checks-exercising-seeddesk-app-file-listing",
+      "doctests-seeddesk-app-file-listing",
+      "vm-desktop-sshfs-recovery",
+      "@app-tests-of-seeddesk-app-file-ops",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "clippy-seeddesk-app-file-listing"
+    ]
+  },
   "listing_worker.rs": {
     "jobs": [
       "fmt-seeddesk-app-file-listing",

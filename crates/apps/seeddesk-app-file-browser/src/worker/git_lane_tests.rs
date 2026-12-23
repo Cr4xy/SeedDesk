@@ -1,4 +1,4 @@
-use super::{spawn, Lane, Query};
+use super::{spawn, spawn_on, Lane, Query};
 use crate::git::{Head, Mark, Reading};
 use crate::wait::{self, Interest};
 use crate::worker::Event;
@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Only a lane that never answers at all takes this long.
 const HANG_GUARD: Duration = Duration::from_secs(90);
@@ -127,7 +127,7 @@ fn readable(wake: &wait::Wake) -> bool {
 
 #[test]
 fn asking_again_about_the_same_folder_lets_git_finish_and_another_folder_stops_it() {
-    let lane = Lane::new().unwrap();
+    let lane = Lane::new(Instant::now).unwrap();
     let here = PathBuf::from("/here");
     let query = |path: &Path| Query {
         request: 1,
@@ -146,4 +146,100 @@ fn asking_again_about_the_same_folder_lets_git_finish_and_another_folder_stops_i
     assert!(!lane.begin(Path::new("/there")));
     lane.close();
     assert_eq!(lane.take(), Err(()));
+}
+
+/// A clock that stands still until the test lets it go, and from then on
+/// moves by the longest a change may wait each time it is read.
+#[derive(Clone)]
+struct Clock(Arc<wait::Shared<ClockState>>);
+
+struct ClockState {
+    now: Instant,
+    reads: u64,
+    running: bool,
+}
+
+impl Clock {
+    fn still() -> Self {
+        Self(Arc::new(wait::Shared::new(ClockState {
+            now: Instant::now(),
+            reads: 0,
+            running: false,
+        })))
+    }
+
+    fn read(&self) -> Instant {
+        self.0.update(|clock| {
+            clock.reads += 1;
+            if clock.running {
+                clock.now += crate::settle::LONGEST;
+            }
+            clock.now
+        })
+    }
+}
+
+#[test]
+fn a_burst_of_changes_in_the_repository_waits_until_it_comes_to_rest() {
+    let scratch = crate::test_support::Directory::new("git-lane-burst");
+    let root = scratch.path.clone();
+    git(&root, &["init", "-q", "-b", "main"]);
+    seeddesk_atomic_file::write(root.join("notes.txt"), b"one\n").unwrap();
+
+    let clock = Clock::still();
+    let reading = clock.clone();
+    let (events, answers) = std::sync::mpsc::channel();
+    let events = std::sync::Mutex::new(events);
+    let lane = spawn_on(
+        move || reading.read(),
+        Arc::new(move |event| events.lock().unwrap().send(event).is_ok()),
+    )
+    .expect("a lane");
+    lane.ask(Query {
+        request: 7,
+        path: Some(root.clone()),
+    });
+    answer(&answers, |reading| {
+        mark(reading, "notes.txt") == Some(Mark::New)
+    });
+
+    let before = clock.0.lock().reads;
+    git(&root, &["add", "notes.txt"]);
+    // The lane has woken for it; with the clock still, nothing comes to rest.
+    drop(
+        clock
+            .0
+            .wait_until(&wait::Forever, |clock| clock.reads > before),
+    );
+    assert!(
+        answers.try_recv().is_err(),
+        "Git was asked in the middle of a burst"
+    );
+    clock.0.update(|clock| clock.running = true);
+    lane.wake.wake().unwrap();
+    answer(&answers, |reading| {
+        mark(reading, "notes.txt") == Some(Mark::Staged)
+    });
+    lane.close();
+}
+
+#[test]
+fn a_repository_that_keeps_its_branches_in_tables_is_followed_there() {
+    let scratch = crate::test_support::Directory::new("git-lane-reftable");
+    let root = scratch.path.clone();
+    git(&root, &["init", "-q", "-b", "main"]);
+    let tables = root.join(".git/reftable");
+    std::fs::create_dir(&tables).unwrap();
+    let (lane, answers) = lane();
+    lane.ask(Query {
+        request: 7,
+        path: Some(root.clone()),
+    });
+    answer(&answers, |reading| {
+        reading.is_some_and(|reading| reading.status.is_some())
+    });
+    // What a commit leaves behind in such a repository, and nothing else.
+    seeddesk_atomic_file::write(tables.join("tables.list"), b"0x01-0x02.ref\n").unwrap();
+    answer(&answers, |_| true);
+    lane.close();
 }

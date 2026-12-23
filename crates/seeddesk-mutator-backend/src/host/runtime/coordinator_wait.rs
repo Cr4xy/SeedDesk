@@ -77,6 +77,7 @@ impl ChatHostRuntime {
             coordinator: true,
             children: false,
             child_change: None,
+            child_changes: Vec::new(),
             id: uuid::Uuid::new_v4().simple().to_string(),
             model,
             wake_on: WakeOn::All,

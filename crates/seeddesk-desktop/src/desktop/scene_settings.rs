@@ -1,6 +1,67 @@
 use super::*;
 use seeddesk_ui::appearance::skin;
 
+/// What this desktop's own panel for displays, color and power calls itself, apart from the
+/// Settings application.
+pub(super) fn display_settings_title() -> &'static str {
+    ui_static("Displays & Power")
+}
+
+/// The room the panel's title has before the first of the two page buttons beside it.
+pub(super) fn display_settings_title_width(layout: &SettingsLayout) -> i32 {
+    color_tab(layout).x - layout.title.x - 8
+}
+
+/// The button that leads to the open page's counterpart in Settings, as wide as its words.
+pub(super) fn open_settings_button(layout: &SettingsLayout) -> Option<Rect> {
+    let row = layout.open_settings?;
+    let words = text_width(body_font(), ui_static("Open in Settings…"));
+    Some(Rect {
+        width: (words + status_label_padding() * 4).min(row.width),
+        ..row
+    })
+}
+
+fn push_open_settings_button(
+    elements: &mut Vec<SolidSceneElement>,
+    grid: OutputGrid,
+    state: &DesktopState,
+    layout: &SettingsLayout,
+    with_text: bool,
+) {
+    let Some(button) = open_settings_button(layout) else {
+        return;
+    };
+    skin::button(
+        &mut ScenePainter::solids(elements, grid),
+        &shell_theme(),
+        area(button),
+        &plain_button_look(),
+        skin::State::REST.hovered(button.contains(state.pointer)),
+    );
+    if with_text {
+        push_button_label(
+            elements,
+            grid,
+            ui_static("Open in Settings…"),
+            button,
+            text_rgba(),
+        );
+    }
+}
+
+/// Puts the panel away and shows `section` in Settings, where the same choices have more room.
+pub(super) fn open_section_in_settings(
+    state: &mut DesktopState,
+    section: &'static str,
+) -> DesktopAction {
+    update_generation_state(state, |generation| generation.settings = None);
+    let cancelled = cancel_color_import(state);
+    let opening =
+        activation::reach_application(state, SETTINGS_APPLICATION_ID, Some(section), None);
+    desktop_actions([cancelled, opening])
+}
+
 /// Draws display settings and auto-lock controls: display properties (primary, bar, refresh, scale)
 /// stay pending until Apply, while lock-after persists immediately and keep-awake reflects live
 /// policy.
@@ -24,20 +85,21 @@ pub(super) fn push_settings(
         &panel_look(),
     );
     if with_text {
+        let title = if settings
+            .displays
+            .iter()
+            .find(|display| display.enabled && display.primary)
+            .is_some_and(|display| settings_layout(display.shell_output()).is_none())
+        {
+            ui_static("Choose a larger primary display")
+        } else {
+            display_settings_title()
+        };
         push_text(
             elements,
             grid,
             heading_font(),
-            if settings
-                .displays
-                .iter()
-                .find(|display| display.enabled && display.primary)
-                .is_some_and(|display| settings_layout(display.shell_output()).is_none())
-            {
-                ui_static("Choose a larger primary display")
-            } else {
-                ui_static("Settings")
-            },
+            &fitted_text(heading_font(), title, display_settings_title_width(&layout)),
             layout.title.x,
             layout.title.y + (layout.title.height - heading_font().line_height) / 2,
             text_rgba(),
@@ -63,7 +125,7 @@ pub(super) fn push_settings(
             } else {
                 ui_static("Color")
             },
-            color.x + 8,
+            color.x + PAGE_TAB_INSET,
             color.y + 2,
             text_rgba(),
         );
@@ -87,7 +149,7 @@ pub(super) fn push_settings(
             } else {
                 ui_static("Power")
             },
-            tab.x + 8,
+            tab.x + PAGE_TAB_INSET,
             tab.y + 2,
             text_rgba(),
         );
@@ -96,6 +158,7 @@ pub(super) fn push_settings(
         push_power_settings(elements, grid, state, &layout, with_text);
         return;
     }
+    push_open_settings_button(elements, grid, state, &layout, with_text);
     if color_page {
         push_color_settings(elements, grid, state, &layout, settings, with_text);
         return;
@@ -186,14 +249,7 @@ pub(super) fn push_settings(
     let refresh = refresh_choices(display, pending.mode);
     let resolutions = resolution_choices(display, pending.mode);
     let mirrored = settings.displays.iter().any(|display| display.mirrored);
-    let (width, height) = pending
-        .orientation
-        .size(pending.mode.width, pending.mode.height);
-    let scaled_mode = DisplayMode {
-        width,
-        height,
-        ..pending.mode
-    };
+    let scaled_mode = turned_mode(pending);
     for (row, label, value, steps_back, steps_forward, draggable) in [
         (
             layout.selected,

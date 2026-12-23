@@ -75,5 +75,18 @@
       "build-runtime-renderer",
       "clippy-seeddesk-appearance"
     ]
+  },
+  "theme_convert.rs": {
+    "jobs": [
+      "fmt-seeddesk-appearance",
+      "clippy-seeddesk-appearance",
+      "clippy-seeddesk-ui",
+      "build-theme-check",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk-appearance",
+      "tests-root-nd-lib-seeddesk-appearance"
+    ]
   }
 }

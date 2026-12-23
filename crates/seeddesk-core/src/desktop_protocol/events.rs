@@ -235,6 +235,53 @@ pub struct DisplayFrameCount {
     pub presented: u32,
 }
 
+/// The most voices one [`DesktopEvent::ThemeSynthVoices`] carries.
+pub const MAX_THEME_SYNTH_VOICES: usize = 64;
+
+/// One voice the theme's world module asked for, as the render daemon handed it over: a bounded
+/// description, never samples. The generation brings each number into its range before playing it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ThemeSynthVoice {
+    /// 0 sine, 1 triangle, 2 saw, 3 struck body, 4 filtered noise.
+    pub waveform: u8,
+    pub frequency_hz: f32,
+    pub duration_ms: f32,
+    pub gain: f32,
+    pub attack_ms: f32,
+    pub decay_ms: f32,
+    pub brightness: f32,
+    pub pan: f32,
+}
+
+fn deserialize_theme_synth_voices<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<ThemeSynthVoice>, D::Error> {
+    struct Voices;
+    impl<'de> serde::de::Visitor<'de> for Voices {
+        type Value = Vec<ThemeSynthVoice>;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(formatter, "at most {MAX_THEME_SYNTH_VOICES} voices")
+        }
+
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self,
+            mut sequence: A,
+        ) -> Result<Self::Value, A::Error> {
+            let mut voices = Vec::new();
+            while let Some(voice) = sequence.next_element()? {
+                if voices.len() == MAX_THEME_SYNTH_VOICES {
+                    return Err(serde::de::Error::invalid_length(voices.len() + 1, &self));
+                }
+                voices.push(voice);
+            }
+            Ok(voices)
+        }
+    }
+    deserializer.deserialize_seq(Voices)
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DesktopEvent {
@@ -732,6 +779,13 @@ pub enum DesktopEvent {
     ClipboardHistoryFailed {
         reason: ClipboardHistoryFailureKind,
     },
+    /// Voices the active theme's world module started, at most [`MAX_THEME_SYNTH_VOICES`]. Sent
+    /// only while the session is unlocked and Event sounds is on; whether and how they sound is
+    /// the generation's.
+    ThemeSynthVoices {
+        #[serde(deserialize_with = "deserialize_theme_synth_voices")]
+        voices: Vec<ThemeSynthVoice>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -844,6 +898,7 @@ impl DesktopEvent {
             Self::ClipboardHistoryChanged => "clipboard_history_changed",
             Self::ClipboardHistoryFailed { .. } => "clipboard_history_failed",
             Self::ClipboardConverted { .. } => "clipboard_converted",
+            Self::ThemeSynthVoices { .. } => "theme_synth_voices",
         }
     }
 }
@@ -851,6 +906,30 @@ impl DesktopEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn theme_synth_voices_travel_whole_and_a_longer_burst_is_refused() {
+        let event = |count| DesktopEvent::ThemeSynthVoices {
+            voices: vec![
+                ThemeSynthVoice {
+                    waveform: 4,
+                    frequency_hz: 440.5,
+                    duration_ms: 100.0,
+                    gain: 0.5,
+                    attack_ms: 1.0,
+                    decay_ms: 50.0,
+                    brightness: 0.25,
+                    pan: -1.0,
+                };
+                count
+            ],
+        };
+        let most = event(MAX_THEME_SYNTH_VOICES);
+        let json = serde_json::to_string(&most).unwrap();
+        assert_eq!(serde_json::from_str::<DesktopEvent>(&json).unwrap(), most);
+        let more = serde_json::to_string(&event(MAX_THEME_SYNTH_VOICES + 1)).unwrap();
+        assert!(serde_json::from_str::<DesktopEvent>(&more).is_err());
+    }
+
     /// The event kind travels into the journal beside a rejection. It must stay
     /// a fixed name rather than the event, because the payloads carry pointer
     /// positions and clock readings that no diagnosis needs.
@@ -925,6 +1004,7 @@ mod tests {
                 target_window: Some(9),
             },
             DesktopEvent::PointerAxis { vertical: -1.0 },
+            DesktopEvent::ThemeSynthVoices { voices: Vec::new() },
             DesktopEvent::TouchpadSwipe {
                 stage: TouchpadSwipeStage::Update { dx: 3.0, dy: -1.0 },
                 source_time: crate::desktop_protocol::InputTime {

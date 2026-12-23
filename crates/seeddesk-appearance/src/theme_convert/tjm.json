@@ -1,0 +1,89 @@
+{
+  "cli.rs": {
+    "jobs": [
+      "fmt-seeddesk-appearance",
+      "clippy-seeddesk-appearance",
+      "clippy-seeddesk-ui",
+      "build-theme-check",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk-appearance",
+      "tests-root-nd-lib-seeddesk-appearance"
+    ]
+  },
+  "glitch.wgsl": {
+    "jobs": [
+      "clippy-seeddesk-appearance",
+      "clippy-seeddesk-ui",
+      "build-theme-check",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk-appearance",
+      "tests-root-nd-lib-seeddesk-appearance"
+    ]
+  },
+  "materials.rs": {
+    "jobs": [
+      "fmt-seeddesk-appearance",
+      "clippy-seeddesk-appearance",
+      "clippy-seeddesk-ui",
+      "build-theme-check",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk-appearance",
+      "tests-root-nd-lib-seeddesk-appearance"
+    ]
+  },
+  "reaction_recipes.rs": {
+    "jobs": [
+      "fmt-seeddesk-appearance",
+      "clippy-seeddesk-appearance",
+      "clippy-seeddesk-ui",
+      "build-theme-check",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk-appearance",
+      "tests-root-nd-lib-seeddesk-appearance"
+    ]
+  },
+  "scenes.rs": {
+    "jobs": [
+      "fmt-seeddesk-appearance",
+      "clippy-seeddesk-appearance",
+      "clippy-seeddesk-ui",
+      "build-theme-check",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk-appearance",
+      "tests-root-nd-lib-seeddesk-appearance"
+    ]
+  },
+  "skin_recipes.rs": {
+    "jobs": [
+      "fmt-seeddesk-appearance",
+      "clippy-seeddesk-appearance",
+      "clippy-seeddesk-ui",
+      "build-theme-check",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "tests-root-lib-seeddesk-appearance",
+      "tests-root-nd-lib-seeddesk-appearance"
+    ]
+  },
+  "theme_convert_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-appearance",
+      "clippy-seeddesk-appearance",
+      "build-runtime-renderer",
+      "tests-root-lib-seeddesk-appearance",
+      "tests-root-nd-lib-seeddesk-appearance"
+    ],
+    "flake": true
+  }
+}

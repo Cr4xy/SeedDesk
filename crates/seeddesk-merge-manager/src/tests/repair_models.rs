@@ -5,7 +5,7 @@ use seeddesk_workflow::provider_usage::{
 };
 
 const ASTRA: RepairModel = RepairModel::CodexAstra63;
-const OPUS: RepairModel = RepairModel::ClaudeOpus55;
+const OPUS: RepairModel = RepairModel::ClaudeOpus56;
 const NOW: u64 = 1_790_000_000_000;
 const EVERY_BACKEND: [RepairBackend; 3] = [
     RepairBackend::Codex,

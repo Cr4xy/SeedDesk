@@ -17,7 +17,10 @@ use seeddesk_sound::test_server::{PrivateServer, PATIENCE};
 use seeddesk_sound::wire::{Payload, Reader};
 use seeddesk_sound::{Command, Connection, DeviceKind, StreamKind, Subject};
 
-use crate::pages::sound::host::{Order, Update, World, CLIENT, DRAGGING_LATENCY};
+use crate::pages::sound::host::{Order, Update, World, CLIENT};
+
+/// How long one read of a fixture's own connection waits.
+const READ_WAIT: Duration = Duration::from_millis(25);
 
 fn ask(connection: &mut Connection, command: u32) -> Vec<u8> {
     let tag = connection
@@ -49,7 +52,7 @@ fn a_real_server_is_read_at_every_version_this_app_speaks() {
             server.socket(),
             &CLIENT,
             asked,
-            DRAGGING_LATENCY,
+            READ_WAIT,
             PATIENCE,
             PATIENCE,
         )
@@ -150,7 +153,7 @@ fn mono_listening_uses_the_real_server_and_stereo_retires_its_output() {
         server.socket(),
         &CLIENT,
         VERSION_LADDER[0],
-        DRAGGING_LATENCY,
+        READ_WAIT,
         PATIENCE,
         PATIENCE,
     )
@@ -239,7 +242,6 @@ impl Window {
         let window = Self::new(&mut sender);
         let (host, worker) = crate::pages::sound::host::start_at(
             &sender.expect("the loop took an end"),
-            DRAGGING_LATENCY,
             server.socket().to_owned(),
         )
         .expect("the thread");

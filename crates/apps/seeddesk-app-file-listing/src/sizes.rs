@@ -3,6 +3,7 @@
 //! Shows cached size_memory estimates immediately, hides live totals until final or >= remembered
 //! to avoid shrink-regrow flicker, and prioritizes unremembered dirs.
 
+use std::collections::HashMap;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -79,6 +80,11 @@ fn measure_with_clock(
         depth: usize,
         bytes: u64,
         items: u64,
+        /// How many entries the walk had met when it came here.
+        began: u64,
+        /// Whether a file below was left out because the walk had already
+        /// counted it outside this directory, which by itself holds more.
+        shared: bool,
     }
 
     let root = fs::symlink_metadata(path).ok()?;
@@ -97,6 +103,9 @@ fn measure_with_clock(
     let mut bytes: u64 = 0;
     let mut items: u64 = 0;
     let mut complete = true;
+    // The files with several names met so far, and when: the same bytes are
+    // counted once. A file with one name, as nearly all are, costs nothing.
+    let mut linked: HashMap<u64, u64> = HashMap::new();
     let mut said = clock();
     let mut open = Vec::new();
     if current.load(Ordering::Relaxed) != generation {
@@ -109,6 +118,8 @@ fn measure_with_clock(
             depth: 0,
             bytes: 0,
             items: 0,
+            began: 0,
+            shared: false,
         }),
         Err(_) => complete = false,
     }
@@ -122,7 +133,7 @@ fn measure_with_clock(
             if let Some(parent) = open.last_mut() {
                 parent.bytes = parent.bytes.saturating_add(finished.bytes);
                 parent.items = parent.items.saturating_add(finished.items);
-                if finished.items >= REMEMBERED_ITEMS {
+                if finished.items >= REMEMBERED_ITEMS && !finished.shared {
                     found(Learned {
                         path: finished.path,
                         bytes: finished.bytes,
@@ -159,13 +170,25 @@ fn measure_with_clock(
                         depth,
                         bytes: 0,
                         items: 0,
+                        began: items,
+                        shared: false,
                     }),
                     Err(_) => complete = false,
                 }
             }
         } else {
-            bytes = bytes.saturating_add(data.len());
-            directory.bytes = directory.bytes.saturating_add(data.len());
+            let before = (data.nlink() > 1 && data.dev() == device)
+                .then(|| linked.insert(data.ino(), items))
+                .flatten();
+            if let Some(first) = before {
+                linked.insert(data.ino(), first);
+                for directory in open.iter_mut().filter(|open| open.began >= first) {
+                    directory.shared = true;
+                }
+            } else {
+                bytes = bytes.saturating_add(data.len());
+                directory.bytes = directory.bytes.saturating_add(data.len());
+            }
         }
         let now = clock();
         if now.saturating_duration_since(said) >= PROGRESS {
@@ -509,8 +532,10 @@ fn run_prepared_with(
 #[cfg(test)]
 mod tests {
     use super::{measure, measure_with_clock, Measured, MAX_DEPTH, PROGRESS, REMEMBERED_ITEMS};
-    use std::path::PathBuf;
+    use std::fs;
+    use std::path::{Path, PathBuf};
     use std::sync::atomic::AtomicU64;
+    use std::time::Instant;
 
     struct Scratch {
         path: PathBuf,
@@ -520,6 +545,12 @@ mod tests {
         fn drop(&mut self) {
             crate::remove_test_scratch(&self.path);
         }
+    }
+
+    fn empty(name: &str) -> Scratch {
+        let path = crate::test_scratch_directory("sizes", name);
+        fs::create_dir_all(&path).expect("a scratch folder");
+        Scratch { path }
     }
 
     fn tree(name: &str) -> Scratch {
@@ -557,6 +588,71 @@ mod tests {
             measured.bytes
         );
         assert!(measured.complete);
+    }
+
+    #[test]
+    fn a_file_with_several_names_is_counted_once() {
+        let scratch = empty("hard-links");
+        let write = |name: &str, bytes: usize| {
+            let path = scratch.path.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            seeddesk_atomic_file::write(path, vec![b'x'; bytes]).unwrap();
+        };
+        write("one/big", 4000);
+        write("one/own", 10);
+        fs::hard_link(scratch.path.join("one/big"), scratch.path.join("one/again")).unwrap();
+        fs::create_dir(scratch.path.join("two")).unwrap();
+        fs::hard_link(scratch.path.join("one/big"), scratch.path.join("two/big")).unwrap();
+        let total = |path: &Path| {
+            let measured =
+                measure(path, 1, &AtomicU64::new(1), &mut |_| true).expect("a measurement");
+            (measured.bytes, measured.items)
+        };
+        assert_eq!(
+            total(&scratch.path),
+            (4010, 6),
+            "every name is still an item"
+        );
+        assert_eq!(total(&scratch.path.join("one")), (4010, 3));
+        assert_eq!(total(&scratch.path.join("two")), (4000, 1));
+    }
+
+    /// What a folder is remembered to hold is what it holds by itself, not
+    /// what it added to the walk that came by.
+    #[test]
+    fn a_folder_sharing_files_with_one_walked_before_is_not_remembered_too_small() {
+        let scratch = empty("hard-links-remembered");
+        for folder in ["one", "two"] {
+            fs::create_dir_all(scratch.path.join(folder).join("inner")).unwrap();
+            for index in 0..REMEMBERED_ITEMS {
+                fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(scratch.path.join(format!("{folder}/inner/{index}")))
+                    .unwrap();
+            }
+        }
+        let shared = scratch.path.join("one/inner/shared");
+        seeddesk_atomic_file::write(&shared, [b'x'; 100]).unwrap();
+        // Both names in one folder take nothing from what it holds.
+        fs::hard_link(&shared, scratch.path.join("one/inner/twice")).unwrap();
+        fs::hard_link(&shared, scratch.path.join("two/inner/shared")).unwrap();
+        let mut learned = Vec::new();
+        measure_with_clock(
+            &scratch.path,
+            1,
+            &AtomicU64::new(1),
+            &mut |_| true,
+            &mut Instant::now,
+            &mut |found| learned.push((found.path, found.bytes)),
+        )
+        .expect("a measurement");
+        // Which folder the walk meets first is the filesystem's choice.
+        let names: Vec<_> = learned.iter().map(|(path, _)| path.clone()).collect();
+        assert_eq!(learned.len(), 2, "{names:?}");
+        let first = names[1].clone();
+        assert_eq!(names[0], first.join("inner"));
+        assert!(learned.iter().all(|(_, bytes)| *bytes == 100));
     }
 
     #[test]

@@ -10,8 +10,9 @@ pub const MAX_PACKET: usize = 1024 * 1024;
 pub const MAX_DEVICES: usize = 128;
 pub const MAX_MOUNTS: usize = 64;
 pub const MAX_IMPORTS: usize = 32;
+/// The most entries one listing page carries. A folder itself has no limit: its
+/// listing goes on through as many pages as it needs.
 pub const PAGE_SIZE: usize = 128;
-pub const MAX_SCAN: usize = 4096;
 pub const MAX_TEXT: usize = 4096;
 pub const MAX_URI: usize = 24 * 1024;
 
@@ -253,6 +254,9 @@ pub struct Entry {
     pub display_name: String,
     pub kind: ObjectKind,
     pub size: Option<u64>,
+    /// Seconds since the epoch, or nothing when the source states no date.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modified: Option<i64>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
@@ -452,12 +456,6 @@ impl Request {
                 object.validate()?;
                 if let Some(cursor) = cursor {
                     cursor.handle.validate()?;
-                }
-                if cursor
-                    .as_ref()
-                    .is_some_and(|c| c.offset as usize > MAX_SCAN)
-                {
-                    return Err("The folder listing is too large.".into());
                 }
                 Ok(())
             }

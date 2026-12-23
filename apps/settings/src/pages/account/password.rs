@@ -54,22 +54,29 @@ pub enum Error {
     Cancelled,
     Failed,
 }
-impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
+impl Error {
+    /// What the page says, as the catalog's key, which is its English wording.
+    pub const fn message(&self) -> &'static str {
+        match self {
             Self::Unavailable => "The host password program could not be started.",
             Self::InvalidResponse => "The response contains a control character or is too long.",
             Self::StaleResponse => "The password question has changed. Read the current question and try again.",
             Self::ConversationLost => "The password conversation ended without a confirmed result. Check your account before trying again.",
             Self::Cancelled => "The password conversation was cancelled. A password change was not confirmed.",
             Self::Failed => "The host did not change your password. Read its explanation and try again.",
-        })
+        }
+    }
+}
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.message())
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Prompt {
     pub id: u64,
+    /// The program's own question, or nothing where it asked without one.
     pub text: String,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -198,11 +205,7 @@ impl Conversation {
         // PAM prompts lack delimiters and some end with a newline, so fall back to last message;
         // never auto-answer.
         let text = if self.line.is_empty() {
-            self.view
-                .messages
-                .last()
-                .cloned()
-                .unwrap_or_else(|| "Response to the host password program".into())
+            self.view.messages.last().cloned().unwrap_or_default()
         } else {
             self.text(&self.line)
         };

@@ -391,10 +391,6 @@ pub(super) fn scene_picture(state: &DesktopState) -> Picture {
     // scene's own art.
     let gpu = &state.appearance.gpu_scene;
     let mut picture = Picture::new(width, height, state.appearance.background_rgba);
-    // Behind everything, where the plain colour was: the theme's living
-    // background, by the evaluator written beside its GLSL.
-    let size = [picture.width as u32, picture.height as u32]; // style-gallery: theme
-    super::super::living_background::fill(&mut picture.pixels, size, state); // style-gallery: theme
     picture.scene(&state.background, &state.background_rasters, output, scale);
     picture.primitives(&gpu.background, output, scale);
     picture.primitives(&gpu.scene, output, scale);
@@ -442,10 +438,6 @@ pub(super) fn scene_picture(state: &DesktopState) -> Picture {
             scale,
         );
     }
-    // Last, as the broker runs it over the composed display: the theme's
-    // screen effect, by the evaluator written beside its GLSL.
-    let size = [picture.width as u32, picture.height as u32]; // style-gallery: theme
-    super::super::screen_effect::draw_over(&mut picture.pixels, size, output, scale, state); // style-gallery: theme
     picture
 }
 

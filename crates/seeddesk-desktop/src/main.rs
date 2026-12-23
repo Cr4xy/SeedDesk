@@ -335,6 +335,23 @@ mod theme_audio {
         seeddesk_shell_status::theme_audio::record_for_test();
         seeddesk_shell_status::theme_audio::other_playback(playing);
     }
+    #[cfg(test)]
+    pub fn allow_synth_voices(allowed: bool) {
+        seeddesk_shell_status::theme_audio::record_for_test();
+        seeddesk_shell_status::theme_audio::allow_synth_voices(allowed);
+    }
+    #[cfg(test)]
+    pub fn play_synth_voices(
+        voices: &[seeddesk_ui::appearance::theme::sounds::SynthVoice],
+    ) -> usize {
+        seeddesk_shell_status::theme_audio::record_for_test();
+        seeddesk_shell_status::theme_audio::play_synth_voices(voices)
+    }
+    #[cfg(test)]
+    pub fn clear_synth_voices() {
+        seeddesk_shell_status::theme_audio::record_for_test();
+        seeddesk_shell_status::theme_audio::clear_synth_voices();
+    }
 }
 use seeddesk_shell_status::tray;
 mod warnings {

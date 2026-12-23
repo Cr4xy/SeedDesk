@@ -106,9 +106,10 @@ pub fn open_window_with(
             let mut fonts = Fonts::load().expect("the embedded fonts");
             let layout = view::layout(&mut app, &mut fonts);
             Notepad {
-                app,
+                app: crate::measured::Measured::new(app),
                 fonts,
                 layout,
+                laid_for: None,
                 window,
                 logical: (width, height),
                 scale: 1,

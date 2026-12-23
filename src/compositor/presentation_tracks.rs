@@ -14,7 +14,9 @@
 //! names its identity, and simulated afresh for the moment each frame is
 //! presented ([`PresentationTracks::particles_at`]).
 use super::*;
-use crate::desktop_protocol::{Deformation, GpuScene, Particle, PresentationTrack};
+use crate::desktop_protocol::{
+    Deformation, GpuScene, Particle, PresentationTrack, ScenePresentation,
+};
 use std::borrow::Cow;
 
 /// Inflate a display for a pure bend. Bilinear interpolation stays
@@ -59,8 +61,18 @@ impl PresentationTracks {
         }
     }
 
-    fn elapsed(&self, track: &PresentationTrack, at: Instant) -> u64 {
+    /// How long `track` has run at `at`, in microseconds.
+    pub(super) fn elapsed(&self, track: &PresentationTrack, at: Instant) -> u64 {
         self.since(track.id, at)
+    }
+
+    /// How far `track` has come at `at`, 0..1.
+    pub(super) fn progress(&self, track: &PresentationTrack, at: Instant) -> f32 {
+        let whole = track.duration_micros();
+        if whole == 0 {
+            return 1.0;
+        }
+        (self.elapsed(track, at) as f64 / whole as f64).clamp(0.0, 1.0) as f32
     }
 
     fn since(&self, id: u64, at: Instant) -> u64 {
@@ -81,13 +93,80 @@ impl PresentationTracks {
                 .any(|emitter| !emitter.finished(self.since(emitter.id, at)))
     }
 
+    /// The window whose chrome `run` holds, plus whether this is a morph-crop chrome run:
+    /// - Ordinary chrome rides its window's track with identical transform and opacity, unbent and
+    ///   without an effect.
+    /// - Morph chrome (`effect.morph.is_some()`, `effect.material.is_none()`) matches a morphing
+    ///   window with the same transform, morph crop, frame and progress, with `opacity == 0` while
+    ///   holding and `opacity == shown.opacity` while travelling.
+    fn window_carrying(
+        &self,
+        scene: &GpuScene,
+        run: &ScenePresentation,
+        drawn: &ScenePresentation,
+        at: Instant,
+    ) -> Option<(u64, bool)> {
+        if drawn.deform.is_some() {
+            return None;
+        }
+        if let Some(effect) = &drawn.effect {
+            let morph = effect.morph?;
+            if effect.material.is_some() {
+                return None;
+            }
+            let (holding, _, _) = morph.crop_rect(effect.progress, effect.frame);
+            let window = scene.windows.iter().find(|window| {
+                let shown = self.window_at(window, at);
+                if shown.deform.is_some()
+                    || shown.scale != drawn.scale
+                    || shown.pivot != drawn.pivot
+                    || shown.translation != drawn.translation
+                {
+                    return false;
+                }
+                let Some(win_effect) = &shown.effect else {
+                    return false;
+                };
+                if win_effect.morph != Some(morph)
+                    || win_effect.frame != effect.frame
+                    || win_effect.progress != effect.progress
+                {
+                    return false;
+                }
+                if holding {
+                    drawn.opacity == 0
+                } else {
+                    drawn.opacity == shown.opacity
+                }
+            })?;
+            return Some((window.window, true));
+        }
+        let track = run.track.as_ref()?;
+        let window = scene.windows.iter().find(|window| {
+            window
+                .track
+                .as_ref()
+                .is_some_and(|carrying| carrying.id == track.id)
+        })?;
+        let shown = self.window_at(window, at);
+        (shown.deform.is_none()
+            && shown.opacity == drawn.opacity
+            && shown.scale == drawn.scale
+            && shown.pivot == drawn.pivot
+            && shown.translation == drawn.translation)
+            .then_some((window.window, false))
+    }
+
     /// Whether any visible shell art run in `scene` is faded, scaled, moved, bent, or effected at
-    /// `at` (e.g. a title bar opening, closing, or flying after a throw).
+    /// `at` (e.g. a title bar opening, closing, or flying after a throw). The chrome of a window
+    /// that `carries` its own (`(window_id, is_morph)`) is left out: whoever draws that window
+    /// draws it there too.
     pub(super) fn shell_art_presented(
         &self,
         scene: &GpuScene,
         at: Instant,
         view: Option<(&[crate::desktop_protocol::SolidSceneElement], Rect)>,
+        carries: &dyn Fn(u64, bool) -> bool,
     ) -> bool {
         scene.scene_presentations.iter().any(|presentation| {
             let sampled;
@@ -97,7 +176,11 @@ impl PresentationTracks {
             } else {
                 presentation
             };
-            if run.stands_as_drawn() {
+            if run.stands_as_drawn()
+                || self
+                    .window_carrying(scene, presentation, run, at)
+                    .is_some_and(|(window, morph)| carries(window, morph))
+            {
                 return false;
             }
             if let (Some((solids, output)), Some(bend)) = (view, &run.deform) {
@@ -281,7 +364,7 @@ fn tracks(scene: &GpuScene) -> impl Iterator<Item = &PresentationTrack> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::desktop_protocol::{PresentationSample, ScenePresentation};
+    use crate::desktop_protocol::PresentationSample;
 
     fn track(id: u64) -> PresentationTrack {
         PresentationTrack {
@@ -362,20 +445,107 @@ mod tests {
         let mut tracks = PresentationTracks::default();
         let fading = scene(None, Some(1));
         tracks.adopt(&fading, at(0));
-        assert!(tracks.shell_art_presented(&fading, at(0), None));
-        assert!(tracks.shell_art_presented(&fading, at(15_000), None));
-        assert!(!tracks.shell_art_presented(&fading, at(20_000), None));
+        assert!(tracks.shell_art_presented(&fading, at(0), None, &|_, _| false));
+        assert!(tracks.shell_art_presented(&fading, at(15_000), None, &|_, _| false));
+        assert!(!tracks.shell_art_presented(&fading, at(20_000), None, &|_, _| false));
         // Flying: unfaded, but carried away from where it was composed.
         let mut flying = scene(None, Some(2));
         let run = &mut flying.scene_presentations[0];
         run.opacity = 1000;
         run.track = None;
         run.translation = [40, -12];
-        assert!(tracks.shell_art_presented(&flying, at(0), None));
+        assert!(tracks.shell_art_presented(&flying, at(0), None, &|_, _| false));
         // A window's own presentation is not shell art, and nothing at all
         // stands apart on a desktop at rest.
-        assert!(!tracks.shell_art_presented(&scene(Some(3), None), at(0), None));
-        assert!(!tracks.shell_art_presented(&GpuScene::default(), at(0), None));
+        assert!(!tracks.shell_art_presented(&scene(Some(3), None), at(0), None, &|_, _| false));
+        assert!(!tracks.shell_art_presented(&GpuScene::default(), at(0), None, &|_, _| false));
+    }
+
+    /// Chrome shown just as its window is needs no broker where the window
+    /// carries it; chrome that is bent, or stands apart from its window, does.
+    #[test]
+    fn a_window_carries_the_chrome_that_moves_as_it_does() {
+        let start = crate::clock::behaviour();
+        let mut tracks = PresentationTracks::default();
+        let opening = scene(Some(1), Some(1));
+        tracks.adopt(&opening, start);
+        let presented = |scene: &GpuScene, carries: &dyn Fn(u64, bool) -> bool| {
+            tracks.shell_art_presented(scene, start + Duration::from_micros(5_000), None, carries)
+        };
+        assert!(!presented(&opening, &|window, morph| window == 9 && !morph));
+        assert!(
+            presented(&opening, &|window, _| window == 8),
+            "not that one"
+        );
+        let mut apart = opening.clone();
+        apart.scene_presentations[0].pivot = [1024, 0];
+        assert!(presented(&apart, &|_, _| true));
+        let mut other = opening.clone();
+        other.scene_presentations[0].track = Some(track(2));
+        assert!(presented(&other, &|_, _| true));
+        let mut bent = opening.clone();
+        bent.scene_presentations[0].deform = Some(Deformation {
+            lattice: [2, 2],
+            frame: [0, 0, 1024, 1024],
+            keeps_input: false,
+            smooth: false,
+            step_micros: 20_000,
+            frames: vec![crate::desktop_protocol::DeformationFrame {
+                offsets: vec![[64, 0]; 4],
+                shade: Vec::new(),
+            }],
+        });
+        assert!(presented(&bent, &|_, _| true));
+
+        // Morph chrome rides a track of its own, hides while holding, and is carried only when
+        // the daemon clips window chrome.
+        let crop = crate::desktop_protocol::WindowMorphCrop {
+            reach: [512, 1024],
+            stagger: [0, 400],
+        };
+        let morph_fx = |progress: u16| crate::desktop_protocol::WindowEffect {
+            progress,
+            frame: [0, 0, 200 * 1024, 100 * 1024],
+            time_ms: 0,
+            material: None,
+            morph: Some(crop),
+        };
+        let mut holding = scene(None, None);
+        holding.windows = vec![crate::desktop_protocol::WindowVisualTransform {
+            window: 9,
+            opacity: 1000,
+            scale: [1000, 1000],
+            pivot: [0, 0],
+            translation: [0, 0],
+            effect: Some(morph_fx(250)),
+            track: None,
+            deform: None,
+            catch: None,
+            toward: None,
+        }];
+        holding.scene_presentations = vec![ScenePresentation {
+            solid_elements: [0, 1],
+            opacity: 0,
+            scale: [1000, 1000],
+            pivot: [0, 0],
+            translation: [0, 0],
+            effect: Some(morph_fx(250)),
+            track: None,
+            deform: None,
+        }];
+        assert!(!presented(&holding, &|window, morph| window == 9 && morph));
+        assert!(presented(&holding, &|_, morph| !morph));
+        // Visible chrome while holding is NOT carried.
+        let mut visible_while_holding = holding.clone();
+        visible_while_holding.scene_presentations[0].opacity = 1000;
+        assert!(presented(&visible_while_holding, &|_, _| true));
+        // Travelling chrome matches window opacity.
+        let mut travelling = holding;
+        travelling.windows[0].effect = Some(morph_fx(750));
+        travelling.windows[0].opacity = 800;
+        travelling.scene_presentations[0].effect = Some(morph_fx(750));
+        travelling.scene_presentations[0].opacity = 800;
+        assert!(!presented(&travelling, &|window, morph| window == 9 && morph));
     }
 
     #[test]
@@ -387,6 +557,7 @@ mod tests {
             seed: 1,
             layer: Default::default(),
             sprite: crate::desktop_protocol::ParticleSprite::Dot,
+            custom_sprite: None,
             spawn: crate::desktop_protocol::ParticleSpawn::Point { at: [0, 0] },
             carrier: None,
             delay_micros: 0,

@@ -53,6 +53,11 @@ pub enum Target {
     /// Sidebar place index by permanent role ID (places::HOME, etc.), not display position.
     Place(usize),
     PlacesRetry,
+    /// One pinned folder, by the name its pin keeps wherever it stands.
+    Pinned(crate::pinned::Id),
+    /// Between two pinned folders, before this one or after the last: where
+    /// carried folders would be pinned. Nothing there can be pressed.
+    PinnedGap(Option<crate::pinned::Id>),
     Folder(usize, bool),
     Network(usize),
     NetworkLocation(usize),
@@ -69,6 +74,9 @@ pub enum Target {
     Scrollbar,
     SidebarScrollbar,
     Divider,
+    /// The line after one column of the list, by the column's place among
+    /// those shown.
+    ColumnDivider(usize),
     DialogField,
     DialogAutoLock,
     DialogButton(usize),
@@ -78,6 +86,8 @@ pub enum Target {
     /// A dialog's **Always open with this application** box.
     DialogCheckbox,
     PermissionBit(u32),
+    /// One of the formats a new archive is offered, by its place.
+    ArchiveFormat(usize),
     ContextMenu(ContextMenuAction),
 }
 
@@ -113,9 +123,18 @@ pub const SEARCH_COLUMNS: [Column; 4] = [
     Column::Modified,
 ];
 
+pub const TRASH_COLUMNS: [Column; 4] = [
+    Column::Name,
+    Column::Original,
+    Column::Size,
+    Column::Deleted,
+];
+
 pub fn active_columns(app: &App) -> &'static [Column] {
     if app.searching() {
         &SEARCH_COLUMNS
+    } else if app.in_trash() {
+        &TRASH_COLUMNS
     } else {
         &COLUMNS
     }
@@ -137,36 +156,58 @@ pub fn style(view: View) -> TableStyle {
     TableStyle {
         row_height: view.row_height(),
         header_height: theme::header_height(),
+        // The columns of the list are made wider and narrower by these lines;
+        // the other views have no columns to part.
+        separator: (view == View::List).then(theme::role_divider),
         ..TableStyle::standard()
     }
 }
 
-/// Size and Modified stay fixed to their widest possible text so directory navigation does not
-/// shift columns; during search, Location shares flexible width with Name.
+/// Size and Modified stay fixed to their widest possible text, or to the width the person gave
+/// them, so directory navigation does not shift columns; during search, Location shares flexible
+/// width with Name until the person gives it one.
 /// Non-list views still pass these columns so sortable headings remain.
-fn columns(app: &App) -> Vec<table::Column<'static>> {
+fn columns(app: &App, area: Rect) -> Vec<table::Column<'static>> {
+    let resized = |column: Column| {
+        app.column_widths
+            .width(column)
+            .filter(|_| app.view == View::List)
+    };
+    let active = active_columns(app);
+    let dated = active[active.len() - 1];
     let mut columns = columns_of(
         app.view,
-        app.size_column_width(),
-        app.modified_column_width(),
+        resized(Column::Size).unwrap_or_else(|| app.size_column_width()),
+        dated,
+        resized(dated).unwrap_or_else(|| app.modified_column_width()),
     )
     .to_vec();
-    if app.searching() {
-        let mut location = table::Column::fill(Column::Location.heading(), location_minimum());
-        if app.view != View::List {
-            location = location.aligned(Align::Left);
+    // A search says where each match lies, and Trash where each item was.
+    if let [_, place, _, _] = *active {
+        columns.insert(1, table::Column::fill(place.heading(), location_minimum()));
+        if app.view == View::List {
+            // Two columns that both fill have no line between them to move,
+            // so the second is given the width it would have taken.
+            let width = resized(place).unwrap_or_else(|| {
+                lay_out_table(app, area, &columns)
+                    .spans
+                    .get(1)
+                    .map_or(0, |(_, width)| *width)
+            });
+            columns[1].width = table::Width::Fixed {
+                width,
+                minimum: location_minimum(),
+            };
         }
-        columns.insert(1, location);
     }
     columns
 }
 
-fn columns_of(view: View, size: i32, modified: i32) -> [table::Column<'static>; 3] {
+fn columns_of(view: View, size: i32, dated: Column, date: i32) -> [table::Column<'static>; 3] {
     let columns = [
         table::Column::fill(Column::Name.heading(), name_minimum()),
         table::Column::fixed(Column::Size.heading(), size, figure_minimum()),
-        table::Column::fixed(Column::Modified.heading(), modified, figure_minimum())
-            .ordered(Orders::TIME),
+        table::Column::fixed(dated.heading(), date, figure_minimum()).ordered(Orders::TIME),
     ];
     if view == View::List {
         columns
@@ -192,21 +233,28 @@ fn headings(view: View) -> Headings {
 }
 
 fn lay_out_table(app: &App, area: Rect, columns: &[table::Column<'_>]) -> Table {
-    table::lay_out(
+    let style = style(app.view);
+    let table = table::lay_out(
         &app.text,
         area,
         columns,
         entries(app.view, app.row_count()),
         app.scroll,
-        &style(app.view),
+        &style,
         headings(app.view),
-    )
+    );
+    if app.view == View::List {
+        table.resizable(&style)
+    } else {
+        table
+    }
 }
 
 /// Single source of truth for entry counts and paging across layout, keyboard navigation, wheel
 /// scrolling, and scrollbar so tiled views agree on page size.
 pub fn table(app: &App) -> Table {
-    lay_out_table(app, regions(app).2, &columns(app))
+    let area = regions(app).2;
+    lay_out_table(app, area, &columns(app, area))
 }
 
 pub const REGIONS_DEFINITION: WidgetSource = widget_source!(Definition);
@@ -242,6 +290,9 @@ pub struct Toolbar {
     pub path: Rect,
     /// One box per step of the path, when it is not being typed into.
     pub crumbs: Vec<(Rect, PathBuf, String)>,
+    /// Where the trail says that steps were left out, after its first one.
+    /// It leads nowhere: pressing it edits the path, as the bar around it.
+    pub crumbs_left_out: Option<Rect>,
     pub filter: Rect,
     pub search: crate::find_bar::SearchBox,
     pub search_contents: Rect,
@@ -324,6 +375,12 @@ pub struct Sidebar {
     /// Absolute flattened indices corresponding to the loaded viewport rows.
     pub folder_indices: Vec<usize>,
     pub folder_error: Option<&'static str>,
+    /// The folders the person pinned. All empty while nothing is pinned and
+    /// nothing that could be is carried over the window.
+    pub pinned_heading: Rect,
+    pub pinned: Vec<PinnedRow>,
+    /// What to do with the empty section.
+    pub pinned_hint: Rect,
     pub network_heading: Rect,
     pub network_add: Rect,
     pub network: Vec<NetworkRow>,
@@ -341,6 +398,16 @@ pub struct Sidebar {
     /// The band along the bottom saying how full the disk under the open
     /// directory is.
     pub space: SpaceBand,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PinnedRow {
+    pub id: crate::pinned::Id,
+    pub area: Rect,
+    pub label: Rect,
+    /// Where it says that the folder is not there now. Empty for one that
+    /// is, or that nobody has looked for yet.
+    pub missing: Rect,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -419,8 +486,10 @@ pub struct List {
     /// The columns inside one row, as x ranges down the whole body. Only the
     /// list view draws them; the other two give the whole entry to one box.
     pub name: Rect,
+    /// Where a match lies, or where a trashed item was; empty in a folder.
     pub location: Rect,
     pub size: Rect,
+    /// When an entry was changed, or a trashed item deleted.
     pub modified: Rect,
 }
 
@@ -449,7 +518,7 @@ impl Default for List {
 impl List {
     pub fn face(&self, cell: Rect) -> Rect {
         if self.view.tiled() {
-            cell.inset(TILE_MARGIN)
+            cell.inset(tile_margin())
         } else {
             cell
         }
@@ -468,7 +537,7 @@ impl List {
                 theme::role_preview_row_art(),
             ),
             View::Grid => {
-                let inner = self.face(cell).inset(TILE_PADDING);
+                let inner = self.face(cell).inset(tile_padding());
                 Rect::new(
                     inner.x,
                     inner.y,
@@ -518,7 +587,7 @@ impl List {
                 label
             }
             View::Grid => {
-                let inner = self.face(cell).inset(TILE_PADDING);
+                let inner = self.face(cell).inset(tile_padding());
                 let (_, below) = inner.split_top(self.art(cell).height);
                 let (label, _) = below.split_top(tile_label_height());
                 label
@@ -536,7 +605,7 @@ impl List {
                 detail
             }
             View::Grid => {
-                let inner = self.face(cell).inset(TILE_PADDING);
+                let inner = self.face(cell).inset(tile_padding());
                 let (_, below) = inner.split_top(self.art(cell).height + tile_label_height());
                 below
             }
@@ -555,8 +624,12 @@ impl List {
     }
 }
 
-const TILE_MARGIN: i32 = 3;
-const TILE_PADDING: i32 = 5;
+fn tile_margin() -> i32 {
+    seeddesk_ui::appearance::metric(3)
+}
+fn tile_padding() -> i32 {
+    seeddesk_ui::appearance::metric(5)
+}
 fn tile_label_height() -> i32 {
     seeddesk_ui::appearance::metric(20)
 }
@@ -580,6 +653,10 @@ pub struct Dialog {
     pub checkbox: Rect,
     pub checkbox_label: Rect,
     pub permissions: Option<PermissionGrid>,
+    /// The formats of a dialog that names a new archive, one box each in
+    /// [`crate::archive::CREATION_PRESETS`]' order, inside `formats_area`.
+    pub formats: Vec<Rect>,
+    pub formats_area: Rect,
 }
 
 impl Dialog {
@@ -595,13 +672,13 @@ impl Dialog {
     }
 }
 
-/// Permissions dialog band (read item facts, r/w/x bit boxes, pending Apply summary); fixed size
+/// Access band of the Properties dialog (current access, r/w/x bit boxes, pending Apply summary); fixed size
 /// across states so layout does not shift when an answer arrives.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PermissionGrid {
-    /// Owner, group, current access and special bits, one box each; the
-    /// last has room for two lines.
-    pub facts: [Rect; 4],
+    /// Current access and special bits, one box each; the last has room for
+    /// two lines.
+    pub facts: [Rect; 2],
     /// The headings over the three columns: read, write, execute.
     pub columns: [Rect; 3],
     /// The headings beside the three rows: owner, group, others.
@@ -622,6 +699,8 @@ pub struct ContextMenu {
 }
 
 impl ContextMenu {
+    /// Every choice with its box, which is empty for one scrolled out of a
+    /// menu too tall for its window.
     pub fn choices(&self) -> Vec<(Rect, ContextMenuAction, &str)> {
         self.rows
             .iter()
@@ -638,7 +717,7 @@ impl ContextMenu {
         self.rows
             .iter()
             .zip(&self.placed.rows)
-            .filter(|(row, _)| matches!(row, crate::menu::Row::Separator))
+            .filter(|(row, area)| matches!(row, crate::menu::Row::Separator) && !area.is_empty())
             .map(|(_, area)| crate::menu::rule(*area, &crate::menu::MenuStyle::standard()))
             .collect()
     }
@@ -687,6 +766,9 @@ impl Layout {
             }
             if dialog.checkbox.holds(x, y) || dialog.checkbox_label.holds(x, y) {
                 return Some(Target::DialogCheckbox);
+            }
+            if let Some(index) = crate::choice::hit(&dialog.formats, x, y) {
+                return Some(Target::ArchiveFormat(index));
             }
             if let Some(grid) = &dialog.permissions {
                 for (area, bit) in &grid.cells {
@@ -779,6 +861,9 @@ impl Layout {
             if self.sidebar.places_retry.holds(x, y) {
                 return Some(Target::PlacesRetry);
             }
+            if let Some(row) = self.sidebar.pinned.iter().find(|row| row.area.holds(x, y)) {
+                return Some(Target::Pinned(row.id));
+            }
             if self.sidebar.network_heading.holds(x, y) {
                 return Some(Target::NetworkManager);
             }
@@ -831,7 +916,8 @@ impl Layout {
                 .map(Target::Heading),
             Part::Thumb | Part::Track => Some(Target::Scrollbar),
             Part::Row(index) => Some(Target::Row(index)),
-            Part::Divider(_) | Part::AcrossThumb | Part::AcrossTrack | Part::Empty => None,
+            Part::Divider(index) => Some(Target::ColumnDivider(index)),
+            Part::AcrossThumb | Part::AcrossTrack | Part::Empty => None,
         }
     }
 
@@ -856,6 +942,7 @@ impl Layout {
                 .iter()
                 .position(|each| *each == column)
                 .and_then(|index| self.list.table.headings.get(index).copied()),
+            Target::ColumnDivider(index) => self.list.table.dividers.get(index).copied(),
             Target::Crumb(index) => self.toolbar.crumbs.get(index).map(|(area, _, _)| *area),
             // A tab's look changes with the pointer over the whole strip:
             // its close mark shows on the one under it.
@@ -887,6 +974,9 @@ impl Layout {
                     .area,
             ),
             Target::PlacesRetry => sidebar(self.sidebar.places_retry),
+            Target::Pinned(id) => {
+                sidebar(self.sidebar.pinned.iter().find(|row| row.id == id)?.area)
+            }
             Target::Folder(index, _) => {
                 let loaded = self
                     .sidebar
@@ -910,6 +1000,7 @@ impl Layout {
             Target::Scrollbar
             | Target::SidebarScrollbar
             | Target::Divider
+            | Target::PinnedGap(_)
             | Target::Network(_)
             | Target::DialogAutoLock
             | Target::DialogField
@@ -917,6 +1008,7 @@ impl Layout {
             | Target::DialogRow(_)
             | Target::DialogCheckbox
             | Target::PermissionBit(_)
+            | Target::ArchiveFormat(_)
             | Target::ContextMenu(_) => None,
         }?;
         // An edge drawn round a hovered box is drawn on it, and one pixel
@@ -953,19 +1045,25 @@ pub fn compute(app: &App) -> Layout {
     layout.context_menu = app
         .context_menu
         .as_ref()
-        .map(|menu| context_menu(app, window, menu));
+        .map(|menu| context_menu(app, menu));
     layout.dialog = dialog_of(app);
     layout
 }
 
 pub const CONTEXT_MENU_DEFINITION: WidgetSource = widget_source!(Definition);
 
-fn context_menu(app: &App, window: Rect, menu: &crate::app::ContextMenu) -> ContextMenu {
+/// Where menus may stand. The window draws its command toolbar over whatever
+/// the browser paints, so a menu keeps below it and scrolls when it is taller.
+pub(crate) fn menu_area(app: &App) -> Rect {
+    app.area().split_top(theme::toolbar_height()).1
+}
+
+fn context_menu(app: &App, menu: &crate::app::ContextMenu) -> ContextMenu {
     let rows = app.menu();
-    let placed = crate::menu::layout(
+    let placed = app.menu_view.layout(
         &rows,
         crate::menu::Anchor::Point(menu.at.0, menu.at.1),
-        window,
+        menu_area(app),
         &app.text,
         &crate::menu::MenuStyle::standard(),
     );
@@ -1041,14 +1139,13 @@ pub fn dialog_of(app: &App) -> Option<Dialog> {
         &crate::dialog::DialogStyle::standard(),
     );
     Some(match view.dialog.kind {
-        crate::app::DialogKind::FilePermissions => {
-            let permissions = Some(permission_grid(frame.content, &app.text));
-            Dialog {
-                frame,
-                permissions,
-                ..Dialog::default()
-            }
-        }
+        crate::app::DialogKind::Properties => Dialog {
+            permissions: app
+                .properties_show_access()
+                .then(|| permission_grid(frame.content, &app.text)),
+            frame,
+            ..Dialog::default()
+        },
         crate::app::DialogKind::VolumeHolders => Dialog {
             frame,
             ..Dialog::default()
@@ -1099,6 +1196,11 @@ fn toolbar(app: &App, area: Rect) -> Toolbar {
     };
     let search = crate::find_bar::lay_out_box(filter, !app.filter.is_empty());
     let buttons = table.toolbar_with(commands, &app.text, true).buttons;
+    let (crumbs, crumbs_left_out) = if app.focus == crate::app::Focus::Path {
+        (Vec::new(), None)
+    } else {
+        crumbs(app, path)
+    };
     Toolbar {
         commands,
         buttons,
@@ -1107,30 +1209,31 @@ fn toolbar(app: &App, area: Rect) -> Toolbar {
         filter,
         search,
         search_contents,
-        crumbs: if app.focus == crate::app::Focus::Path {
-            Vec::new()
-        } else {
-            crumbs(app, path)
-        },
+        crumbs,
+        crumbs_left_out,
     }
 }
 
 pub const CRUMBS_DEFINITION: WidgetSource = widget_source!(Definition);
 
+/// What stands where steps of the trail were left out.
+pub const CRUMBS_LEFT_OUT: &str = "…";
+
 /// Lays out path breadcrumbs; when too wide, preserves the root and trailing directory steps while
-/// eliding intermediate steps after the root.
-fn crumbs(app: &App, area: Rect) -> Vec<(Rect, PathBuf, String)> {
+/// eliding intermediate steps after the root, in whose place the second answer stands.
+fn crumbs(app: &App, area: Rect) -> (Vec<(Rect, PathBuf, String)>, Option<Rect>) {
     if app.in_trash() {
-        return vec![(
+        let trash = (
             area,
             PathBuf::from(crate::trash::VIEW),
             ui::text("Trash").into(),
-        )];
+        );
+        return (vec![trash], None);
     }
     let trail = files::breadcrumbs(&app.directory);
     let inner = area.inset_xy(4, 0);
     if inner.is_empty() {
-        return Vec::new();
+        return (Vec::new(), None);
     }
     // Each step is drawn as its name plus a separator; the width one needs is
     // decided by the painter's own measurement, which the layout is given.
@@ -1140,17 +1243,24 @@ fn crumbs(app: &App, area: Rect) -> Vec<(Rect, PathBuf, String)> {
         .collect();
     let total: i32 = widths.iter().sum();
     let mut dropped = 0;
-    if total > inner.width {
-        let mut kept = total;
+    let left_out_width = app.crumb_width(CRUMBS_LEFT_OUT);
+    if total > inner.width && trail.len() > 2 {
+        let mut kept = total + left_out_width;
         while dropped + 2 < trail.len() && kept > inner.width {
             dropped += 1;
             kept -= widths[dropped];
         }
     }
     let mut placed = Vec::new();
+    let mut left_out = None;
     let mut x = inner.x;
     for (index, (name, path)) in trail.iter().enumerate() {
         if index > 0 && index <= dropped {
+            if index == 1 {
+                let width = left_out_width.min((inner.right() - x).max(0));
+                left_out = Some(Rect::new(x, inner.y, width, inner.height));
+                x += width;
+            }
             continue;
         }
         let width = widths[index].min((inner.right() - x).max(0));
@@ -1164,7 +1274,7 @@ fn crumbs(app: &App, area: Rect) -> Vec<(Rect, PathBuf, String)> {
         ));
         x += width;
     }
-    placed
+    (placed, left_out.filter(|area| !area.is_empty()))
 }
 
 pub const SIDEBAR_DEFINITION: WidgetSource = widget_source!(Definition);
@@ -1172,7 +1282,7 @@ pub const SIDEBAR_DEFINITION: WidgetSource = widget_source!(Definition);
 /// How tall one two-line sidebar row — a volume, or a saved network
 /// location — stands.
 fn sidebar_detail_row_height() -> i32 {
-    theme::sidebar_row_height() + 14
+    theme::sidebar_row_height() + seeddesk_ui::appearance::metric(14)
 }
 
 /// Returns unclipped total sidebar height; because sidebar items never wrap, scrollbar narrowing
@@ -1186,6 +1296,13 @@ fn sidebar_content_height(app: &App) -> Result<usize, &'static str> {
     let gap = u64::try_from(theme::role_gap()).unwrap_or(0);
     let height = tree
         .checked_add(heading * 2 + row + if app.places_line() { row } else { 0 })
+        .and_then(|n| {
+            if !app.pinned_section() {
+                return Some(n);
+            }
+            let rows = (app.pins().len() as u64).max(1);
+            n.checked_add(heading)?.checked_add(rows.checked_mul(row)?)
+        })
         .and_then(|n| n.checked_add((app.network.connections.len() as u64).checked_mul(detail)?))
         .and_then(|n| n.checked_add(gap * 2 + heading * 2 + row))
         .and_then(|n| n.checked_add((app.remote.rows.len() as u64).checked_mul(detail + row * 2)?))
@@ -1196,8 +1313,8 @@ fn sidebar_content_height(app: &App) -> Result<usize, &'static str> {
                 (app.volumes.len() as u64).checked_mul(detail)?
             })
         })
-        .ok_or("The sidebar is too tall for this machine")?;
-    usize::try_from(height).map_err(|_| "The sidebar is too tall for this machine")
+        .ok_or(ui::text("The sidebar is too tall for this machine"))?;
+    usize::try_from(height).map_err(|_| ui::text("The sidebar is too tall for this machine"))
 }
 
 /// Returns the sidebar's scrollable pixel extent and viewport height, shared by wheel input,
@@ -1248,13 +1365,13 @@ fn sidebar(app: &App, area: Rect) -> Sidebar {
     };
     let extent = Extent::new(content_height, column.height.max(0) as usize);
     let offset = app.sidebar_scroll.within(extent) as u64;
-    let (rows, scrollbar) = if extent.scrolls() {
-        column.split_right(theme::role_scrollbar_width())
-    } else {
-        (column, Rect::EMPTY)
-    };
+    // The bar's room is kept whether or not the sidebar scrolls, so that no button moves when a
+    // folder is opened above it or a drive is plugged in.
+    let (rows, scrollbar) = column.split_right(theme::role_scrollbar_width());
     sidebar.content = rows;
-    sidebar.bar = app.sidebar_scroll.bar(scrollbar, extent).inset(2);
+    if extent.scrolls() {
+        sidebar.bar = app.sidebar_scroll.bar(scrollbar, extent).inset(2);
+    }
 
     // Use i128 for unbounded natural y positions so huge trees don't overflow before viewport
     // clipping.
@@ -1334,6 +1451,32 @@ fn sidebar(app: &App, area: Rect) -> Sidebar {
             let inner = row.inset_xy(theme::role_padding(), 0);
             let (_, retry) = inner.split_right(app.chip_width(ui::text("Retry")));
             sidebar.places_retry = centred_chip(retry);
+        }
+    }
+    if app.pinned_section() {
+        sidebar.pinned_heading = take(theme::sidebar_heading_height().max(0) as u64);
+        for pin in app.pins() {
+            let row = take(theme::sidebar_row_height().max(0) as u64);
+            // Its name stands under the names of the places above.
+            let (_, label) = row.split_left(style.indent.max(0));
+            let (label, missing) = if app.pin_available(pin) {
+                (label, Rect::EMPTY)
+            } else {
+                let words = ui::text("Unavailable");
+                let wide = app.text.measure(words, theme::small_text_size());
+                let (label, _) = label.split_right(theme::role_padding());
+                let (label, missing) = label.split_right(wide);
+                (label.split_right(theme::role_gap()).0, missing)
+            };
+            sidebar.pinned.push(PinnedRow {
+                id: pin.id,
+                area: row,
+                label,
+                missing,
+            });
+        }
+        if app.pins().is_empty() {
+            sidebar.pinned_hint = take(theme::sidebar_row_height().max(0) as u64);
         }
     }
     sidebar.network_heading = take((theme::sidebar_heading_height()).max(0) as u64);
@@ -1446,9 +1589,10 @@ fn space_band(area: Rect, used: f64) -> SpaceBand {
         return SpaceBand::default();
     }
     let inner = area.inset_xy(theme::role_padding() + 4, 4);
-    let (mount, rest) = inner.split_top(16);
-    let (meter, detail) = rest.split_top(8);
-    let meter = Rect::new(meter.x, meter.y + 2, meter.width, 6);
+    let metric = seeddesk_ui::appearance::metric;
+    let (mount, rest) = inner.split_top(metric(16));
+    let (meter, detail) = rest.split_top(metric(8));
+    let meter = Rect::new(meter.x, meter.y + metric(2), meter.width, metric(6));
     let filled = (f64::from(meter.width) * used.clamp(0.0, 1.0)).round();
     SpaceBand {
         area,
@@ -1520,7 +1664,7 @@ fn centred_chip(area: Rect) -> Rect {
     if area.is_empty() {
         return Rect::EMPTY;
     }
-    let height = 20.min(area.height);
+    let height = seeddesk_ui::appearance::metric(20).min(area.height);
     Rect::new(area.x, area.centre_y() - height / 2, area.width, height)
 }
 
@@ -1528,13 +1672,13 @@ pub const LIST_DEFINITION: WidgetSource = widget_source!(Definition);
 
 fn list(app: &App, area: Rect) -> List {
     let active = active_columns(app);
-    let columns = columns(app);
+    let columns = columns(app, area);
     let table = lay_out_table(app, area, &columns);
     let rows = table
         .drawn()
         .map(|index| (table.row(index), index))
         .collect();
-    let (location, size, modified) = if app.searching() {
+    let (location, size, modified) = if active.len() == 4 {
         (table.column(1), table.column(2), table.column(3))
     } else {
         (Rect::EMPTY, table.column(1), table.column(2))
@@ -1567,7 +1711,7 @@ pub fn chooser_row_height() -> i32 {
 const CHOOSER_MIN_ROWS: i32 = 3;
 const CHOOSER_MAX_ROWS: i32 = 12;
 pub fn chooser_checkbox_size() -> i32 {
-    seeddesk_ui::appearance::metric(16)
+    crate::controls::check_box_side(chooser_checkbox_height())
 }
 fn chooser_checkbox_height() -> i32 {
     seeddesk_ui::appearance::metric(24)
@@ -1586,7 +1730,10 @@ pub fn chooser_rows(list: Rect) -> usize {
 /// [`crate::app::Dialog::enter_cancels`] is set, Cancel becomes primary and confirm is plain.
 pub fn dialog_answers(dialog: &crate::app::Dialog) -> Vec<crate::dialog::Button<'_>> {
     let confirm = dialog.confirm_index();
-    let enter = if dialog.enter_cancels {
+    let enter = if dialog.conflict().is_some() {
+        // Skipping, which changes nothing, is what the keys start on.
+        Some(1)
+    } else if dialog.enter_cancels {
         (!dialog.cancel.is_empty()).then_some(0)
     } else {
         confirm
@@ -1610,12 +1757,18 @@ pub fn dialog_answers(dialog: &crate::app::Dialog) -> Vec<crate::dialog::Button<
                     |choice| choice.look,
                 ),
             )
-            .enabled(
+            .enabled(if let Some(question) = dialog.conflict() {
+                // Stopping stands in front of the answers.
+                index
+                    .checked_sub(1)
+                    .and_then(|at| question.choices().get(at).copied())
+                    .is_none_or(|choice| question.conflict.allows(choice))
+            } else {
                 !dialog.busy()
                     || (Some(index) != confirm
                         && !(dialog.kind == crate::app::DialogKind::NetworkClose
-                            && Some(index) == dialog.alternative_index())),
-            )
+                            && Some(index) == dialog.alternative_index()))
+            })
         })
         .collect()
 }
@@ -1650,34 +1803,37 @@ pub fn dialog_spec<'a>(
         crate::dialog::Content::exactly(4 * dialog_field_height() + theme::role_gap())
     } else if dialog.unlock_other.is_some() {
         crate::dialog::Content::exactly(3 * dialog_field_height() + theme::role_gap())
+    } else if dialog.makes_archive() {
+        crate::dialog::Content::exactly(
+            dialog_field_height() + theme::role_gap() + theme::button_height(),
+        )
     } else if dialog.field.is_some() {
         crate::dialog::Content::exactly(dialog_field_height())
-    } else if dialog.kind == crate::app::DialogKind::FilePermissions {
-        crate::dialog::Content::exactly(permission_content_height())
-    } else if matches!(
-        dialog.kind,
-        crate::app::DialogKind::Look {
-            picture: Some(_),
-            ..
+    } else if let crate::app::DialogKind::Look { picture, .. } = &dialog.kind {
+        if picture.is_some() {
+            crate::dialog::Content::between(look_minimum_height(), look_maximum_height())
+        } else {
+            // Words take their lines out of the same room a picture stands
+            // in, so the answers keep their place from one file to the next
+            // and while one is being read.
+            let more = dialog.message.lines().count().saturating_sub(1);
+            let words = i32::try_from(more)
+                .unwrap_or(i32::MAX)
+                .saturating_mul(crate::dialog::DialogStyle::standard().line_height);
+            crate::dialog::Content::between(0, look_maximum_height().saturating_sub(words).max(0))
         }
-    ) {
-        crate::dialog::Content::between(look_minimum_height(), look_maximum_height())
+    } else if dialog.apply_all_label().is_some() {
+        crate::dialog::Content::exactly(chooser_checkbox_height())
     } else {
         crate::dialog::Content::NONE
     };
-    let steady = if dialog.kind == crate::app::DialogKind::FilePermissions {
-        PERMISSION_REMARK_LINES
-    } else {
-        0
-    };
     crate::dialog::Spec::new(&dialog.title, &dialog.message, answers)
-        .steady(steady)
-        .focused(dialog.settings_focused)
+        .focused(dialog.focused_answer())
         .scrolled(dialog.message_scroll.offset())
         .scrollable()
         .complaint(dialog.complaint.as_deref())
         .content(content)
-        .width(if dialog.chooser.is_some() {
+        .width(if dialog.chooser.is_some() || dialog.conflict().is_some() {
             chooser_dialog_width()
         } else if matches!(dialog.kind, crate::app::DialogKind::Look { .. }) {
             look_width()
@@ -1711,7 +1867,7 @@ pub fn look_picture(content: Rect, picture: &crate::picture::Picture) -> Rect {
     Rect::centred_in(content, fitted(width), fitted(height))
 }
 
-/// Reserves 3 lines in Permissions dialog for status/failure messages across all states; longer
+/// Reserves 3 lines in the Properties dialog for status/failure messages across all states; longer
 /// errors shift controls and trigger the [`crate::app::App::worker_event`] click guard.
 const PERMISSION_REMARK_LINES: usize = 3;
 
@@ -1719,11 +1875,11 @@ fn permission_line() -> i32 {
     crate::dialog::DialogStyle::standard().line_height
 }
 
-/// How tall the Permissions dialog's own band is: four facts, the special
+/// How tall the band of access boxes is: current access, the special
 /// bits given a second line, the grid's headings and three rows of boxes,
 /// and what Apply would set.
 fn permission_content_height() -> i32 {
-    6 * permission_line() + 3 * theme::row_height() + 2 * theme::role_gap() + permission_line()
+    4 * permission_line() + 3 * theme::row_height() + 2 * theme::role_gap() + permission_line()
 }
 
 /// Shared dialog presentation data used by layout, painting, and inspection so
@@ -1731,6 +1887,7 @@ fn permission_content_height() -> i32 {
 pub(crate) struct DialogView<'a> {
     pub dialog: &'a crate::app::Dialog,
     answers: Vec<crate::dialog::Button<'a>>,
+    pub properties: Option<crate::app::PropertiesPresentation>,
     pub permissions: Option<crate::app::PermissionPresentation>,
     pub holders: Option<crate::app::HolderPresentation>,
 }
@@ -1743,37 +1900,59 @@ impl<'a> DialogView<'a> {
         } else {
             dialog_answers(dialog)
         };
-        let permissions = (dialog.kind == crate::app::DialogKind::FilePermissions)
+        let properties = (dialog.kind == crate::app::DialogKind::Properties)
+            .then(|| app.properties_presentation());
+        let permissions = (properties.is_some() && app.properties_show_access())
             .then(|| app.permission_presentation());
         let holders = (dialog.kind == crate::app::DialogKind::VolumeHolders)
             .then(|| app.holder_presentation());
         Some(Self {
             dialog,
             answers,
+            properties,
             permissions,
             holders,
         })
     }
 
     pub(crate) fn spec(&self, app: &App) -> crate::dialog::Spec<'_> {
-        match (&self.permissions, &self.holders) {
-            (Some(words), _) => permission_spec(self.dialog, words, &self.answers),
+        match (&self.properties, &self.holders) {
+            (Some(words), _) => {
+                properties_spec(self.dialog, words, self.permissions.as_ref(), &self.answers)
+            }
             (None, Some(words)) => holder_spec(app, self.dialog, words, &self.answers),
             (None, None) => dialog_spec(self.dialog, &self.answers),
         }
     }
 }
 
-/// What the Permissions dialog says, laid out by the shared question: its
-/// note and complaint come from the open view rather than the dialog.
-pub fn permission_spec<'a>(
+/// What the Properties dialog says, laid out by the shared question: its
+/// facts are the message, which scrolls, and the access boxes of a single
+/// entry the band under it.
+pub fn properties_spec<'a>(
     dialog: &'a crate::app::Dialog,
-    words: &'a crate::app::PermissionPresentation,
+    words: &'a crate::app::PropertiesPresentation,
+    access: Option<&'a crate::app::PermissionPresentation>,
     answers: &'a [crate::dialog::Button<'a>],
 ) -> crate::dialog::Spec<'a> {
-    dialog_spec(dialog, answers)
-        .note(words.note.as_deref())
-        .complaint(words.complaint.as_deref())
+    let spec = crate::dialog::Spec::new(&dialog.title, &words.message, answers)
+        .focused(dialog.focused_answer())
+        .scrolled(dialog.message_scroll.offset())
+        .scrollable()
+        .of_values()
+        .width(properties_width());
+    match access {
+        Some(access) => spec
+            .steady(PERMISSION_REMARK_LINES)
+            .note(words.note.as_deref().or(access.note.as_deref()))
+            .complaint(access.complaint.as_deref())
+            .content(crate::dialog::Content::exactly(permission_content_height())),
+        None => spec.steady(1).note(words.note.as_deref()),
+    }
+}
+
+fn properties_width() -> i32 {
+    crate::dialog::standard_width() * 4 / 3
 }
 
 /// Where the facts, headings and boxes stand inside `content`. A window too
@@ -1781,9 +1960,9 @@ pub fn permission_spec<'a>(
 fn permission_grid(content: Rect, text: &crate::text::Text) -> PermissionGrid {
     let line = permission_line();
     let mut rest = content;
-    let mut facts = [Rect::EMPTY; 4];
+    let mut facts = [Rect::EMPTY; 2];
     for (index, fact) in facts.iter_mut().enumerate() {
-        let (taken, left) = rest.split_top(if index == 3 { 2 * line } else { line });
+        let (taken, left) = rest.split_top(if index == 1 { 2 * line } else { line });
         *fact = taken;
         rest = left;
     }
@@ -1887,6 +2066,18 @@ fn labels_both_fields(dialog: &crate::app::Dialog) -> bool {
     matches!(dialog.kind, crate::app::DialogKind::RenameMany { .. })
 }
 
+/// A dialog's tick box and its words, across `row`.
+fn check_row(row: Rect) -> (Rect, Rect) {
+    let (box_area, label) = row.split_left(chooser_checkbox_height());
+    let checkbox = Rect::new(
+        box_area.x,
+        box_area.y + (box_area.height - chooser_checkbox_size()) / 2,
+        chooser_checkbox_size(),
+        chooser_checkbox_size(),
+    );
+    (checkbox, label.inset_xy(theme::role_gap() / 2, 0))
+}
+
 fn dialog_controls(dialog: &crate::app::Dialog, frame: crate::dialog::Placed) -> Dialog {
     let content = frame.content;
     if dialog.unlock_other.is_some() {
@@ -1907,6 +2098,27 @@ fn dialog_controls(dialog: &crate::app::Dialog, frame: crate::dialog::Placed) ->
             ..Dialog::default()
         };
     }
+    if dialog.makes_archive() {
+        let (field, below) = content.split_top(dialog_field_height());
+        let (_, below) = below.split_top(theme::role_gap());
+        let (formats_area, _) = below.split_top(theme::button_height());
+        return Dialog {
+            field,
+            formats: crate::choice::segments(formats_area, crate::archive::CREATION_PRESETS.len()),
+            formats_area,
+            frame,
+            ..Dialog::default()
+        };
+    }
+    if dialog.apply_all_label().is_some() {
+        let (checkbox, checkbox_label) = check_row(content);
+        return Dialog {
+            checkbox,
+            checkbox_label,
+            frame,
+            ..Dialog::default()
+        };
+    }
     let Some(chooser) = dialog.chooser.as_ref() else {
         return Dialog {
             field: if dialog.field.is_some() {
@@ -1922,14 +2134,7 @@ fn dialog_controls(dialog: &crate::app::Dialog, frame: crate::dialog::Placed) ->
     let (_, below) = below.split_top(theme::role_gap());
     let (list, checkbox_area) = below.split_bottom(chooser_checkbox_height() + theme::role_gap());
     let (_, checkbox_row) = checkbox_area.split_top(theme::role_gap());
-    let (box_area, label) = checkbox_row.split_left(chooser_checkbox_height());
-    let checkbox = Rect::new(
-        box_area.x,
-        box_area.y + (box_area.height - chooser_checkbox_size()) / 2,
-        chooser_checkbox_size(),
-        chooser_checkbox_size(),
-    );
-    let checkbox_label = label.inset_xy(theme::role_gap() / 2, 0);
+    let (checkbox, checkbox_label) = check_row(checkbox_row);
     let fits = chooser_rows(list);
     let first = chooser.scroll.within(chooser.extent(fits));
     let mut rows = Vec::with_capacity(fits);
@@ -2192,7 +2397,7 @@ mod tests {
         table::lay_out(
             &Text::new().expect("the font"),
             area,
-            &columns_of(view, 70, 130),
+            &columns_of(view, 70, super::Column::Modified, 130),
             entries(view, count),
             ScrollView::new(),
             &style(view),
@@ -2224,9 +2429,12 @@ mod tests {
         assert!(grid.tile_width >= theme::role_tile_width());
         assert_eq!(
             grid.tile_width * i32::try_from(grid.across).expect("the columns"),
-            800,
-            "the tiles share out the whole width"
+            800 - theme::role_scrollbar_width(),
+            "the tiles share out the whole width beside the scrollbar's"
         );
+        let full = laid(View::Grid, area(640), 900);
+        assert!(full.bar.is_shown() && !grid.bar.is_shown());
+        assert_eq!((full.across, full.row(1)), (grid.across, grid.row(1)));
         assert_eq!(grid.page(), grid.across * grid.visible);
         assert_eq!(grid.lines(), 0);
         assert_eq!(laid(View::Grid, area(640), 1).lines(), 1);

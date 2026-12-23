@@ -181,6 +181,7 @@
   "status.usage": "Das Nutzungslimit von {voice} ist erreicht; nach dem Zurücksetzen geht es automatisch weiter",
   "status.capacity": "{voice} ist ausgelastet; ein neuer Versuch erfolgt automatisch",
   "status.transient_error": "Bei {voice} gab es einen vorübergehenden Verbindungs- oder Serverfehler; ein neuer Versuch erfolgt automatisch",
+  "status.model_access": "Warte auf ein {voice}-Konto mit Zugriff auf dieses Modell",
   "status.credential": "Die Anmeldung bei {voice} funktioniert nicht mehr; nach ihrer Erneuerung geht es automatisch weiter",
   "status.collaborators": {
     "one": "Für {voice} arbeitet {count} weiterer Agent…",
@@ -346,6 +347,9 @@
   "Selected chat's title": "Titel des ausgewählten Chats",
   "Selected chat's conversation": "Unterhaltung des ausgewählten Chats",
   "Archive chat": "Chat archivieren",
+  "Rename": "Umbenennen",
+  "menu.archive": "Archivieren",
+  "menu.unarchive": "Aus dem Archiv holen",
   "Restore chat": "Chat wiederherstellen",
   "Outside chat menu": "Außerhalb des Chat-Menüs",
   "Chat settings": "Chat-Einstellungen",

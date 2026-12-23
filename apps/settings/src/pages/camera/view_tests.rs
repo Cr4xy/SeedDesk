@@ -1034,3 +1034,26 @@ fn camera_keyboard_reaches_a_moved_stop_while_the_pointer_is_held_off() {
         assert_eq!(sent(&page), vec![Action::Stop { grant: 8 }.command()]);
     });
 }
+
+/// A name too long for its row is shortened by the drawing alone, so a copy
+/// takes all of it.
+#[test]
+fn camera_long_app_names_are_shown_shortened_and_copied_whole() {
+    let long = "Reader of every document in the house ".repeat(6);
+    let long = long.trim_end();
+    let mut data = snapshot();
+    data.entries[0].label = long.to_owned();
+    assert!(data.validate());
+    let mut page = page(data);
+    let size = (850, 1200);
+    page.resized(size.0, size.1);
+    let ((), shown) = seeddesk_app_drawing::shown_text::recording(Vec::new(), (1, size), || {
+        painted(&mut page);
+    });
+    let name = shown
+        .lines()
+        .iter()
+        .find(|line| line.whole.as_deref() == Some(long))
+        .expect("the row keeps the whole name");
+    assert_ne!(&*name.text, long, "shortened to fit its row");
+}

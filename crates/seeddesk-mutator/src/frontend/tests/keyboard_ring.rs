@@ -14,10 +14,12 @@ fn ask_to_archive(window: &mut HeadlessMutator, identity: &str) -> usize {
     window.mutator.select_chat(chat);
     window.mutator.window_question = Some(WindowQuestion::Archive(ArchiveConfirmation {
         scroll: 0,
-        chat: window.mutator.chats[chat].identity().to_owned(),
-        title: window.mutator.chats[chat].chat.title(),
-        concerns: vec![ArchiveConcern::Working],
-        keeps_worktree: false,
+        chats: vec![crate::ConcernedChat {
+            chat: window.mutator.chats[chat].identity().to_owned(),
+            title: window.mutator.chats[chat].chat.title(),
+            concerns: vec![ArchiveConcern::Working],
+            keeps_worktree: false,
+        }],
     }));
     window.mutator.frames.invalidate();
     window.settle();
@@ -611,4 +613,86 @@ fn mutator_reader_exports_editable_fields_and_keeps_readonly_controls_non_editab
         .unwrap_or_else(|| panic!("missing transcript article in {nodes:#?}"));
     assert_eq!(article.2, "article");
     assert!(!has(article.3, engine::STATE_EDITABLE));
+}
+
+#[test]
+fn f6_goes_from_one_part_of_the_window_to_the_next_and_tab_from_control_to_control() {
+    seeddesk_test_seal::seal_test!();
+    let mut window = HeadlessMutator::open();
+    let chat = window.store_started_chat("0000000000000000000000000000a120", "Jump about.");
+    window.mutator.chats[chat]
+        .chat
+        .messages
+        .push(test_message(Speaker::Agent, "```rust\nfn main() {}\n```"));
+    window.mutator.chats[chat].chat.invalidate_layout();
+    window.mutator.select_chat(chat);
+    window.focus();
+    window.draw();
+    let controls = window.mutator.ring_controls();
+    let sidebar = window.mutator.sidebar_width;
+    let copy = controls
+        .iter()
+        .find(|control| matches!(control.target, ClickTarget::TranscriptCode(_)))
+        .expect("the copy control is in the ring with no pointer near it")
+        .clone();
+    assert_eq!(copy.label, "Copy code block");
+
+    window.press_key(Keysym::F6, None);
+    assert_eq!(ring_target(&window), Some(controls[0].target));
+    assert!(controls[0].area.x < sidebar, "the chat list comes first");
+    window.press_key(Keysym::Tab, None);
+    assert_eq!(ring_target(&window), Some(controls[1].target));
+    assert!(controls[1].area.x < sidebar);
+
+    let mut landed = Vec::new();
+    for _ in 0..4 {
+        window.press_key(Keysym::F6, None);
+        landed.push(ring_target(&window).unwrap());
+    }
+    let header = crate::header_height(sidebar, window.mutator.width);
+    let area = |target: ClickTarget| {
+        controls
+            .iter()
+            .find(|control| control.target == target)
+            .unwrap()
+            .area
+    };
+    assert!(
+        area(landed[0]).x >= sidebar && area(landed[0]).y < header,
+        "then the header: {landed:?}"
+    );
+    assert!(
+        area(landed[1]).x >= sidebar
+            && area(landed[1]).y >= header
+            && landed[1] != ClickTarget::MessageField,
+        "then the conversation: {landed:?}"
+    );
+    assert_eq!(landed[2], ClickTarget::MessageField, "then the message");
+    assert_eq!(landed[3], controls[0].target, "and round to the chat list");
+
+    for wanted in [landed[2], landed[1], landed[0], landed[3]] {
+        shift_key(&mut window, Keysym::F6);
+        assert_eq!(ring_target(&window), Some(wanted), "Shift+F6 goes back");
+    }
+    window.press_key(Keysym::Escape, None);
+    shift_key(&mut window, Keysym::F6);
+    assert_eq!(
+        ring_target(&window),
+        Some(ClickTarget::MessageField),
+        "Shift+F6 enters at the last part"
+    );
+
+    // The ring presses Copy as a pointer does, and a reader is told of it.
+    walk_ring_to(&mut window, copy.target);
+    window.press_key(Keysym::Return, None);
+    assert_eq!(window.copied_text().as_deref(), Some("fn main() {}"));
+    let description = window.mutator.reader_description();
+    assert!(
+        description["nodes"]
+            .as_array()
+            .expect("a node list")
+            .iter()
+            .any(|node| node["role"] == "button" && node["label"] == "Copy code block"),
+        "the copy control is not described: {description}"
+    );
 }

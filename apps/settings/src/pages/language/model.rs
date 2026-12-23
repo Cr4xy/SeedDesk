@@ -140,27 +140,36 @@ impl Model for Settings {
                 // the current language still finds theirs.
                 _ => language.native_name().to_owned(),
             };
-            rows.push(Row::choice(
-                language_id(language),
-                label,
-                p.language == language,
-                self.available,
-            ));
+            rows.push(
+                Row::choice(
+                    language_id(language),
+                    label,
+                    p.language == language,
+                    self.available,
+                )
+                .in_group("language"),
+            );
         }
         rows.push(Row::heading("region-label", self.tr("Region")));
-        rows.push(Row::choice(
-            "legacy",
-            self.tr("Day.Month.Year and a 24-hour clock"),
-            p.region.is_none(),
-            self.available,
-        ));
-        for region in Region::ALL {
-            rows.push(Row::choice(
-                region.tag(),
-                self.tr(region.label()),
-                p.region == Some(region),
+        rows.push(
+            Row::choice(
+                "legacy",
+                self.tr("Day.Month.Year and a 24-hour clock"),
+                p.region.is_none(),
                 self.available,
-            ));
+            )
+            .in_group("region"),
+        );
+        for region in Region::ALL {
+            rows.push(
+                Row::choice(
+                    region.tag(),
+                    self.tr(region.label()),
+                    p.region == Some(region),
+                    self.available,
+                )
+                .in_group("region"),
+            );
         }
         // Examples use regional defaults, independently of clock overrides.
         let defaults = Preferences {
@@ -184,6 +193,7 @@ impl Model for Settings {
             ),
             None => (self.tr("Not set"), self.tr("Not set")),
         };
+        rows.push(Row::heading("formats-label", self.tr("Regional formats")));
         for (id, label, value) in [
             ("date", "Date", defaults.date_label(example)),
             ("time", "Time", defaults.time_label(example)),
@@ -212,12 +222,15 @@ impl Model for Settings {
             self.tr("Many Chinese characters are written differently in mainland China, Taiwan, Hong Kong, Japan and Korea. Choose the forms you read. Japanese and Korean text, and text that states its language, keep their own forms."),
         ));
         for forms in ChineseCharacters::ALL {
-            rows.push(Row::choice(
-                forms.id(),
-                self.tr(forms.label()),
-                p.chinese_characters == forms,
-                self.available,
-            ));
+            rows.push(
+                Row::choice(
+                    forms.id(),
+                    self.tr(forms.label()),
+                    p.chinese_characters == forms,
+                    self.available,
+                )
+                .in_group("chinese-characters"),
+            );
         }
         rows.push(Row::text(
             "chinese-characters-example",
@@ -293,6 +306,11 @@ impl Model for Settings {
     fn refresh(&mut self) {
         self.request(Self::settings_request(None, false));
     }
+    /// Only a save under way changes the page on its own: the desktop's
+    /// answer to the next reading says how it ended.
+    fn refresh_within(&self) -> Option<std::time::Duration> {
+        (self.save == SaveStatus::Saving).then_some(seeddesk_control_ui::form::REFRESH_EVERY)
+    }
     /// A failed save, or one still under way when the desktop stopped
     /// answering, is not on disk yet: closing asks first, and saving presses
     /// the same Retry the page offers.
@@ -317,6 +335,33 @@ mod tests {
             save,
         })
         .unwrap()
+    }
+    #[test]
+    fn the_examples_of_the_regions_formats_stand_under_their_own_heading() {
+        use crate::test_support::{keep_form_at_every_size, outline};
+        let settings = Settings::new();
+        let view = settings.view();
+        let headings: Vec<_> = outline(&view).into_iter().map(|(label, _)| label).collect();
+        assert_eq!(
+            headings,
+            [
+                "Interface language",
+                "Region",
+                "Regional formats",
+                "Chinese characters"
+            ]
+        );
+        let start = view
+            .rows
+            .iter()
+            .position(|row| row.id == "formats-label")
+            .unwrap();
+        let under: Vec<_> = view.rows[start + 1..start + 6]
+            .iter()
+            .map(|row| row.id.as_str())
+            .collect();
+        assert_eq!(under, ["date", "time", "number", "currency", "measurement"]);
+        keep_form_at_every_size(&view);
     }
     fn has_row(settings: &Settings, id: &str) -> bool {
         form_helpers::row(&settings.view(), id).is_some()
@@ -392,6 +437,35 @@ mod tests {
         assert!(!has_row(&settings, "retry"));
         assert!(settings.unsaved().is_none());
         assert_eq!(settings.preferences.language, Language::German);
+    }
+
+    #[test]
+    fn only_a_save_under_way_is_looked_at_again_and_each_question_is_one_radio_group() {
+        let mut settings = Settings::new();
+        failing_desktop(&mut settings, 0);
+        settings.refresh();
+        assert_eq!(settings.refresh_within(), None);
+        let mut groups = std::collections::BTreeMap::<String, usize>::new();
+        for row in settings.view().rows {
+            if matches!(row.kind, seeddesk_control_ui::RowKind::Choice(_)) {
+                *groups.entry(row.group.expect("a group")).or_default() += 1;
+            }
+        }
+        assert_eq!(
+            groups.into_iter().collect::<Vec<_>>(),
+            [
+                (
+                    "chinese-characters".to_owned(),
+                    ChineseCharacters::ALL.len()
+                ),
+                ("language".to_owned(), Language::ALL.len()),
+                ("region".to_owned(), Region::ALL.len() + 1),
+            ]
+        );
+        settings.relay = Box::new(|_| Err(NoAnswer::StillWorking("slow".into())));
+        press(&mut settings, "german");
+        assert!(settings.unsaved().is_some());
+        assert!(settings.refresh_within().is_some());
     }
 
     #[test]

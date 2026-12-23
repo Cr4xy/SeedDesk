@@ -71,7 +71,7 @@ use seeddesk_core::renderer_protocol::{
     ThemeBundlePermissions, ThemeBundleTrustMode, ThemeRepositoryAuthority,
 };
 use seeddesk_ui::appearance::theme::{
-    repository as theme_catalogue, ApprovedThemeModule, AssetThemeSource, ModuleDigest,
+    repository as theme_catalogue, ApprovedThemeModule, AssetThemeSource, ModuleDigest, Theme,
     WasmTrustContext, SHIPPED,
 };
 use serde::de::IgnoredAny;
@@ -143,7 +143,8 @@ fn granted_permissions(
     request: &ThemeRequest,
 ) -> Option<ThemeBundlePermissions> {
     use seeddesk_asset_approvals::capabilities::ThemePermission::{
-        DrawOverlay, ReadPointer, ReadScreen, RunModule,
+        DeformWindows, DrawOverlay, LinkControls, ReactToWindows, ReadPointer, ReadScreen,
+        RunModule,
     };
     let granted = &grants.decision(request)?.0;
     let permissions = ThemeBundlePermissions {
@@ -151,9 +152,22 @@ fn granted_permissions(
         draw_overlay: granted.contains(&DrawOverlay),
         read_screen: granted.contains(&ReadScreen),
         read_pointer: granted.contains(&ReadPointer),
+        // The module bends windows only with this; the desktop is told it as well.
+        deform_windows: granted.contains(&DeformWindows),
+        // The module is told the bar's controls and decorates chrome slots only with these;
+        // the desktop is told them as well.
+        link_controls: granted.contains(&LinkControls),
+        react_to_windows: granted.contains(&ReactToWindows),
     };
-    // Desktop operations alone give the renderer no access.
-    (permissions != ThemeBundlePermissions::default()).then_some(permissions)
+    // Bending windows, linking controls or reacting to windows alone runs no module and gives
+    // the renderer no access.
+    let access = ThemeBundlePermissions {
+        deform_windows: false,
+        link_controls: false,
+        react_to_windows: false,
+        ..permissions
+    };
+    (access != ThemeBundlePermissions::default()).then_some(permissions)
 }
 
 /// Forward each desktop permission independently. An effect that needs
@@ -185,50 +199,67 @@ fn desktop_operations(
 /// a catalogue, a gallery override or a permission record for this table.
 /// Each consumer checks its own copy of the file before using the inputs.
 pub(super) struct BuiltInEffects {
-    pub(super) desktop: std::sync::Arc<DesktopThemeAccess>,
+    pub(super) desktop: Option<std::sync::Arc<DesktopThemeAccess>>,
     pub(super) bundle: Option<ThemeBundleTrustMode>,
 }
 
-pub(super) fn built_in_effects(name: &str) -> Option<&'static BuiltInEffects> {
+fn built_in_effects_for_theme(theme: &Theme, raw_file: &[u8]) -> Option<BuiltInEffects> {
     use DesktopThemeOperation::{DeformWindows, LinkControls, ReactToWindows, ReadPointer};
+    let required = theme.required_built_in_permissions();
+    if required.is_empty() {
+        return None;
+    }
+    let mut operations = Vec::new();
+    if required.desktop.react_to_windows {
+        operations.push(ReactToWindows);
+    }
+    if required.desktop.link_controls {
+        operations.push(LinkControls);
+    }
+    if required.desktop.deform_windows {
+        operations.push(DeformWindows);
+    }
+    if required.desktop.read_pointer {
+        operations.push(ReadPointer);
+    }
+    let identity = crate::digest::sha256(raw_file);
+    let desktop = (!operations.is_empty()).then(|| {
+        std::sync::Arc::new(DesktopThemeAccess {
+            reference: theme.name.clone(),
+            commit: None,
+            preview_owner: None,
+            identity,
+            operations,
+        })
+    });
+    let bundle = (!required.bundle.is_empty()).then_some(ThemeBundleTrustMode::BuiltInGranted {
+        manifest_sha256: identity,
+        permissions: ThemeBundlePermissions {
+            read_pointer: required.bundle.read_pointer,
+            read_screen: required.bundle.read_screen,
+            run_module: required.bundle.run_module,
+            draw_overlay: required.bundle.draw_overlay,
+            deform_windows: required.bundle.deform_windows,
+            link_controls: required.bundle.link_controls,
+            react_to_windows: required.bundle.react_to_windows,
+        },
+    });
+    Some(BuiltInEffects { desktop, bundle })
+}
+
+pub(super) fn built_in_effects(name: &str) -> Option<&'static BuiltInEffects> {
     static EFFECTS: std::sync::OnceLock<BTreeMap<&str, BuiltInEffects>> =
         std::sync::OnceLock::new();
     EFFECTS
         .get_or_init(|| {
             SHIPPED
                 .iter()
-                .filter_map(|theme| {
-                    let operations = match theme.name {
-                        "bobbin" | "cyanotype" | "zoetrope" | "archipelago" | "lodestone"
-                        | "soundboard" | "drafting-room" | "hourglass" | "marquetry"
-                        | "orangery" | "murmuration" | "night-freight" | "spectrum"
-                        | "tidepool" | "letterpress" => vec![ReactToWindows],
-                        "sailcloth" => vec![DeformWindows, ReadPointer],
-                        "concertina" => vec![ReactToWindows, DeformWindows, ReadPointer],
-                        "escapement" => vec![LinkControls],
-                        "lantern-theatre" | "sci-fi" | "kintsugi" | "vitrail" => vec![ReadPointer],
-                        _ => return None,
-                    };
-                    let identity = crate::digest::sha256(theme.file.as_bytes());
-                    let desktop = std::sync::Arc::new(DesktopThemeAccess {
-                        reference: theme.name.into(),
-                        commit: None,
-                        preview_owner: None,
-                        identity,
-                        operations,
+                .filter_map(|shipped| {
+                    let parsed = Theme::parse(shipped.file).unwrap_or_else(|error| {
+                        panic!("shipped theme {:?} failed to parse: {error}", shipped.name)
                     });
-                    let bundle = matches!(theme.name, "sci-fi" | "kintsugi" | "vitrail").then_some(
-                        ThemeBundleTrustMode::BuiltInGranted {
-                            manifest_sha256: identity,
-                            permissions: ThemeBundlePermissions {
-                                read_pointer: true,
-                                read_screen: false,
-                                run_module: theme.name == "vitrail",
-                                draw_overlay: theme.name == "vitrail",
-                            },
-                        },
-                    );
-                    Some((theme.name, BuiltInEffects { desktop, bundle }))
+                    let effects = built_in_effects_for_theme(&parsed, shipped.file.as_bytes())?;
+                    Some((shipped.name, effects))
                 })
                 .collect()
         })
@@ -1136,7 +1167,8 @@ pub(super) fn wake_for(
 
 impl Runtime {
     /// A changed observation is sent even to an otherwise idle desktop.
-    /// Reconciliation reads the latest decision when the request leaves.
+    /// Reconciliation reads the latest decision when the request leaves. Runs every turn, and before
+    /// each request, so none leaves with access the broker would refuse its answer for.
     pub(super) fn forward_theme_access_change(&mut self) {
         let access = self.active_desktop_theme_access();
         if access == self.wayland.desktop_theme_access.as_ref() {
@@ -1162,7 +1194,7 @@ impl Runtime {
             return None;
         }
         if hint.commit.is_none() && !hint.preview {
-            return built_in_effects(&hint.reference).map(|effects| &effects.desktop);
+            return built_in_effects(&hint.reference).and_then(|effects| effects.desktop.as_ref());
         }
         if !self.repository_listing.watched() {
             return None;
@@ -1409,8 +1441,15 @@ pub(super) fn test_theme_package(commit: &str) -> theme_catalogue::RepositoryThe
                 artifact_sha256: "ab".repeat(32),
                 source_url: "https://example.invalid/lights.wasm".into(),
             },
+            uses_pointer: false,
+            deforms_windows: false,
+            chrome_slots: Vec::new(),
+            links_controls: false,
             allowed_layers: vec![seeddesk_ui::appearance::theme::WasmDecorationLayer::Background],
         }),
+        accent: None,
+        background_image: None,
+        fonts: seeddesk_ui::appearance::theme::BundleFonts::default(),
     });
     theme_catalogue::RepositoryTheme {
         repository: "demo".into(),
@@ -1448,33 +1487,24 @@ mod tests {
         for shipped in SHIPPED {
             let recipe = seeddesk_ui::appearance::theme::Theme::parse(shipped.file).unwrap();
             let effects = built_in_effects(shipped.name);
-            let operations = effects.map_or(&[][..], |effect| effect.desktop.operations.as_slice());
-            let responds = recipe.wave_field.is_some()
-                || recipe.flow_print.is_some()
-                || recipe.dimensions.is_some()
-                || recipe.route.is_some()
-                || recipe.optics.is_some()
-                || recipe.contours.is_some()
-                || recipe.braid.is_some()
-                || recipe.strings.is_some()
-                || recipe.granular.is_some()
-                || recipe.growth.is_some()
-                || recipe.flock.is_some()
-                || recipe.inlay.is_some()
-                || recipe.magnetism.is_some()
-                || recipe.photogram.is_some()
-                || recipe.kinegram.is_some()
-                || recipe.motion.window_concertina.is_some();
-            let bends =
-                recipe.motion.window_fabric.is_some() || recipe.motion.window_concertina.is_some();
-            let pointer = bends
-                || recipe.puppet.is_some()
-                || effects
-                    .and_then(|effect| effect.bundle)
-                    .is_some_and(|mode| mode.permissions().read_pointer);
+            let operations = effects
+                .and_then(|effect| effect.desktop.as_deref())
+                .map_or(&[][..], |desktop| desktop.operations.as_slice());
+            let responds = recipe.required_bundle_permissions().react_to_windows;
+            let bends = recipe
+                .bundle
+                .as_ref()
+                .and_then(|bundle| bundle.wasm.as_ref())
+                .is_some_and(|module| module.deforms_windows);
+            let pointer = effects
+                .and_then(|effect| effect.bundle)
+                .is_some_and(|mode| mode.permissions().read_pointer);
             for (operation, needed) in [
                 (ReactToWindows, responds),
-                (LinkControls, recipe.reactions.mechanism.is_some()),
+                (
+                    LinkControls,
+                    recipe.required_bundle_permissions().link_controls,
+                ),
                 (DeformWindows, bends),
                 (ReadPointer, pointer),
             ] {
@@ -1485,6 +1515,170 @@ mod tests {
                     shipped.name
                 );
             }
+        }
+    }
+
+    #[test]
+    fn built_in_effects_are_invariant_under_theme_renaming() {
+        for (index, shipped) in SHIPPED.iter().enumerate() {
+            let recipe = Theme::parse(shipped.file).unwrap();
+            let mut renamed = recipe.clone();
+            renamed.name = format!("renamed-shipped-{index}");
+            assert_eq!(
+                renamed.required_built_in_permissions(),
+                recipe.required_built_in_permissions(),
+                "{}",
+                shipped.name
+            );
+            let original = built_in_effects(shipped.name);
+            let derived = built_in_effects_for_theme(&renamed, shipped.file.as_bytes());
+            assert_eq!(
+                derived
+                    .as_ref()
+                    .and_then(|e| e.desktop.as_deref())
+                    .map(|d| d.operations.as_slice()),
+                original
+                    .and_then(|e| e.desktop.as_deref())
+                    .map(|d| d.operations.as_slice()),
+                "{}: desktop operations must be theme-name invariant",
+                shipped.name
+            );
+            assert_eq!(
+                derived.as_ref().and_then(|e| e.bundle),
+                original.and_then(|e| e.bundle),
+                "{}: bundle permissions must be theme-name invariant",
+                shipped.name
+            );
+        }
+    }
+
+    #[test]
+    fn built_in_effects_match_pinned_permissions_across_buckets() {
+        use DesktopThemeOperation::{DeformWindows, LinkControls, ReactToWindows, ReadPointer};
+
+        let module = ThemeBundlePermissions {
+            run_module: true,
+            ..Default::default()
+        };
+        let title_module = ThemeBundlePermissions {
+            react_to_windows: true,
+            ..module
+        };
+        let linking_module = ThemeBundlePermissions {
+            link_controls: true,
+            ..module
+        };
+        let pointer_module = ThemeBundlePermissions {
+            read_pointer: true,
+            ..module
+        };
+        let bending_module = ThemeBundlePermissions {
+            deform_windows: true,
+            ..pointer_module
+        };
+        let overlay_bending_module = ThemeBundlePermissions {
+            draw_overlay: true,
+            ..bending_module
+        };
+        let expected: &[(
+            &str,
+            &[DesktopThemeOperation],
+            Option<ThemeBundlePermissions>,
+        )] = &[
+            // No privileged desktop or bundle permissions.
+            ("original", &[], None),
+            ("afterglow", &[], None),
+            // Packaged world modules that decorate title bars' spare room.
+            ("zoetrope", &[ReactToWindows], Some(title_module)),
+            // Packaged world modules that decorate the panel bar's spare room, told of its
+            // controls switching.
+            ("escapement", &[LinkControls], Some(linking_module)),
+            // Packaged world modules that draw the background only.
+            ("letterpress", &[], Some(module)),
+            ("murmuration", &[], Some(module)),
+            ("night-freight", &[], Some(module)),
+            ("orangery", &[], Some(module)),
+            ("archipelago", &[], Some(module)),
+            ("lodestone", &[], Some(module)),
+            ("spectrum", &[], Some(module)),
+            ("tidepool", &[], Some(module)),
+            // The same, following the pointer.
+            ("soundboard", &[ReadPointer], Some(pointer_module)),
+            ("hourglass", &[ReadPointer], Some(pointer_module)),
+            ("lantern-theatre", &[ReadPointer], Some(pointer_module)),
+            ("cyanotype", &[ReadPointer], Some(pointer_module)),
+            // Packaged world modules that bend windows, following the hand that drags them.
+            (
+                "sailcloth",
+                &[DeformWindows, ReadPointer],
+                Some(bending_module),
+            ),
+            (
+                "concertina",
+                &[DeformWindows, ReadPointer],
+                Some(bending_module),
+            ),
+            (
+                "conversation-pit",
+                &[DeformWindows, ReadPointer],
+                Some(bending_module),
+            ),
+            (
+                "kohaku",
+                &[DeformWindows, ReadPointer],
+                Some(bending_module),
+            ),
+            ("paper", &[DeformWindows, ReadPointer], Some(bending_module)),
+            // The same, beside pointer-reactive materials and overlay screen posts, or a module
+            // that also draws ornaments in front of the desktop.
+            (
+                "sci-fi",
+                &[DeformWindows, ReadPointer],
+                Some(overlay_bending_module),
+            ),
+            (
+                "kintsugi",
+                &[DeformWindows, ReadPointer],
+                Some(overlay_bending_module),
+            ),
+            (
+                "vitrail",
+                &[DeformWindows, ReadPointer],
+                Some(overlay_bending_module),
+            ),
+        ];
+
+        for &(name, expected_desktop, expected_bundle) in expected {
+            let effects = built_in_effects(name);
+            if expected_desktop.is_empty() && expected_bundle.is_none() {
+                assert!(effects.is_none(), "{name} should need no built-in effects");
+                continue;
+            }
+            let effects = effects.unwrap_or_else(|| panic!("{name} must produce built-in effects"));
+            let actual_desktop = effects
+                .desktop
+                .as_deref()
+                .map_or(&[][..], |desktop| desktop.operations.as_slice());
+            assert_eq!(actual_desktop, expected_desktop, "{name} desktop ops");
+            let actual_bundle = effects.bundle.map(|mode| {
+                let ThemeBundleTrustMode::BuiltInGranted {
+                    manifest_sha256,
+                    permissions,
+                } = mode
+                else {
+                    panic!("{name} must grant BuiltInGranted");
+                };
+                let shipped = SHIPPED
+                    .iter()
+                    .find(|s| s.name == name)
+                    .expect("shipped manifest");
+                assert_eq!(
+                    manifest_sha256,
+                    crate::digest::sha256(shipped.file.as_bytes())
+                );
+                permissions
+            });
+            assert_eq!(actual_bundle, expected_bundle, "{name} bundle permissions");
         }
     }
 
@@ -1544,10 +1738,15 @@ mod tests {
         assert!(desktop_operations(&grants, &request)
             .unwrap()
             .contains(&Operation::ReadPointer));
+        // Bending windows, linking controls and reacting to windows reach the renderer with the
+        // input they are granted beside: the module decorates chrome slots only with them.
         assert_eq!(
             granted_permissions(&grants, &request),
             Some(ThemeBundlePermissions {
                 read_pointer: true,
+                deform_windows: true,
+                link_controls: true,
+                react_to_windows: true,
                 ..Default::default()
             })
         );

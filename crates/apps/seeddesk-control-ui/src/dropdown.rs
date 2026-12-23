@@ -7,10 +7,10 @@ use crate::form::{Action, App, Key, Row, RowKind};
 use crate::shared::combobox::{self, Combobox, List, Response};
 use crate::shared::geom::Rect;
 use crate::shared::keys::Key as Shared;
-use seeddesk_ui::TextFieldModifiers;
+use seeddesk_ui::{TextFieldKey, TextFieldModifiers};
 
-/// The most answers one dropdown row offers. A form refuses a view whose
-/// dropdown offers more: a list that long wants a search field narrowing it.
+/// The most answers a page should offer in one dropdown row. The form shows
+/// more, but a list that long wants a search field narrowing it.
 pub const MAX_OPTIONS: usize = 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -122,6 +122,9 @@ impl App {
         let (id, combobox) = self.dropdown.as_ref()?;
         let (index, rect, row) = self.shown_dropdown(id)?;
         let field = self.dropdown_field(index, rect)?;
+        if self.visible_rect(field).is_empty() {
+            return None;
+        }
         Some((
             row,
             combobox,
@@ -134,12 +137,16 @@ impl App {
     }
 
     pub fn open_dropdown_at(&mut self, id: &str) -> bool {
+        let Some(index) = self.view.rows.iter().position(|row| {
+            row.id == id && matches!(row.kind, RowKind::Dropdown(_)) && self.enabled(row)
+        }) else {
+            return false;
+        };
+        // Its list opens from the whole field, not from a piece the form's edge cuts off.
+        self.scroll_to(index);
         let Some((index, rect, row)) = self.shown_dropdown(id) else {
             return false;
         };
-        if !self.enabled(&self.view.rows[index]) || row.options.is_empty() {
-            return false;
-        }
         let Some(field) = self.dropdown_field(index, rect) else {
             return false;
         };
@@ -199,10 +206,7 @@ impl App {
             self.dropdown_respond(response);
             return Some(true);
         }
-        let (index, rect) = self
-            .layout()
-            .into_iter()
-            .find(|(_, rect)| rect.holds(x, y))?;
+        let (index, rect) = self.row_at(x, y)?;
         self.dropdown_field(index, rect)?;
         if !self.enabled(&self.view.rows[index]) {
             return Some(true);
@@ -253,7 +257,11 @@ impl App {
     ) -> Option<bool> {
         if self.dropdown.is_none() {
             let id = self.focus.clone()?;
-            self.shown_dropdown(&id)?;
+            let (index, _, _) = self.shown_dropdown(&id)?;
+            // Out of sight, the key brings it back rather than open it.
+            if !self.shown(index) {
+                return None;
+            }
             let opens = match key {
                 Key::Enter => true,
                 Key::Character => typed == Some(" "),
@@ -278,8 +286,8 @@ impl App {
             Key::Down => Shared::Down,
             Key::PageUp => Shared::PageUp,
             Key::PageDown => Shared::PageDown,
-            Key::Home => Shared::Home,
-            Key::End => Shared::End,
+            Key::Home | Key::Field(TextFieldKey::Home) => Shared::Home,
+            Key::End | Key::Field(TextFieldKey::End) => Shared::End,
             Key::Enter => Shared::Enter,
             Key::Character => Shared::Character,
             // An open list has the keys: nothing reaches the rows under it.
@@ -299,9 +307,10 @@ impl App {
         let open = self.dropdown_open_on(&row.id);
         combobox::Look {
             enabled: self.enabled(row),
-            hovered: self.dropdown.is_none()
-                && self.enabled(row)
-                && self.pointer.is_some_and(|(x, y)| field.holds(x, y)),
+            hovered: self.enabled(row)
+                && self
+                    .pointer_on_rows()
+                    .is_some_and(|(x, y)| field.holds(x, y)),
             pressed: false,
             open,
             focused: self.focus.as_ref() == Some(&row.id),

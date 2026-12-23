@@ -4,6 +4,7 @@
 //! failed runs.
 
 use super::*;
+use crate::hardware_evidence;
 use crate::release_checks::{self, ReleaseGateView, Run, Standing};
 use crate::{ReleaseGateAction, ReleaseGateControl, ReleaseGatePanel};
 
@@ -22,7 +23,17 @@ pub(crate) struct ReleaseGateState {
     pub(crate) panel: ReleaseGatePanel,
     pub(crate) view: Option<ReleaseGateView>,
     pub(crate) problem: Option<String>,
+    /// A reading that would move the page's controls, until the pointer
+    /// leaves them.
+    held: seeddesk_ui::StableList<Result<ReleaseGateView, String>>,
+    /// The person pressed a control since the last reading began, so the next
+    /// one answers them and shows under a resting pointer.
+    answer_owed: bool,
+    read_answers: bool,
     read: Option<Receiver<Result<ReleaseGateView>>>,
+    /// Reads what this computer's hardware showed, for an open page only. One
+    /// reading thread runs at a time, so nothing waits for this lock.
+    pub(crate) hardware: Arc<Mutex<hardware_evidence::Reader>>,
     next_read: Option<Instant>,
     /// When running checks' asset repositories are next refreshed; `None`
     /// while this window knows of no running check.
@@ -65,20 +76,95 @@ impl Mutator {
             return None;
         }
         let state = &self.release_gate;
-        Some(crate::release_gate_layout(
-            &state.panel,
+        Some(self.release_gate_layout_of(
+            state.view.as_ref(),
+            state.problem.as_deref(),
+            &state.stopping,
+        ))
+    }
+
+    fn release_gate_layout_of(
+        &self,
+        view: Option<&ReleaseGateView>,
+        problem: Option<&str>,
+        stopping: &BTreeSet<String>,
+    ) -> crate::ReleaseGateLayout {
+        crate::release_gate_layout(
+            &self.release_gate.panel,
             &crate::ReleaseGateInput {
-                view: state.view.as_ref(),
-                problem: state.problem.as_deref(),
-                control: &state.control,
-                stopping: &state.stopping,
+                view,
+                problem,
+                control: &self.release_gate.control,
+                stopping,
                 language: self.release_gate_language(),
             },
             self.sidebar_width,
             self.width,
             self.content_page_height(),
             self.content_top(),
-        ))
+        )
+    }
+
+    /// Whether showing `reading` would move, add, remove or rename anything
+    /// on the page that answers a press.
+    fn release_gate_reading_moves(&self, reading: &Result<ReleaseGateView, String>) -> bool {
+        use super::held_lists::release_gate_targets;
+        let state = &self.release_gate;
+        // Nothing can be aimed at before the first reading.
+        if state.view.is_none() {
+            return false;
+        }
+        let Some(shown) = self.release_gate_layout() else {
+            return false;
+        };
+        let next = match reading {
+            Ok(view) => self.release_gate_layout_of(
+                Some(view),
+                None,
+                &still_stopping(&state.stopping, view),
+            ),
+            Err(problem) => {
+                self.release_gate_layout_of(state.view.as_ref(), Some(problem), &state.stopping)
+            }
+        };
+        release_gate_targets(&shown) != release_gate_targets(&next)
+    }
+
+    /// Follow the pointer and the buttons, and show a reading that waited for
+    /// them.
+    pub(super) fn settle_held_release_gate(&mut self) {
+        let (over, pressed) = self.release_gate_use();
+        let held = &mut self.release_gate.held;
+        let left = held.pointer(over);
+        if pressed {
+            held.press(());
+        } else {
+            held.release();
+        }
+        if let Some(reading) = left.or_else(|| held.take_ready()) {
+            self.show_release_gate_reading(reading);
+        }
+    }
+
+    fn show_release_gate_reading(&mut self, reading: Result<ReleaseGateView, String>) {
+        let state = &mut self.release_gate;
+        let changed = match reading {
+            Ok(view) => {
+                state.stopping = still_stopping(&state.stopping, &view);
+                let changed = state.view.as_ref() != Some(&view) || state.problem.is_some();
+                state.view = Some(view);
+                state.problem = None;
+                changed
+            }
+            Err(problem) => {
+                let changed = state.problem.as_deref() != Some(problem.as_str());
+                state.problem = Some(problem);
+                changed
+            }
+        };
+        if changed && self.release_gate_open {
+            self.frames.invalidate();
+        }
     }
 
     /// The page's layout where nothing stands over it at `position`.
@@ -164,16 +250,20 @@ impl Mutator {
             return;
         }
         self.release_gate.next_read = None;
+        self.release_gate.read_answers |= std::mem::take(&mut self.release_gate.answer_owed);
         if refresh_clones {
             self.release_gate.next_clones = Some(now + CLONES_INTERVAL);
         }
         let project = self.project_root.clone();
         let shared = self.chat_store.shared_state_directory.clone();
+        let hardware = self
+            .release_gate_open
+            .then(|| self.release_gate.hardware.clone());
         let (sender, receiver) = mpsc::sync_channel(1);
         let spawned = thread::Builder::new()
             .name("mutator-release-gate-read".to_owned())
             .spawn(move || {
-                let view = release_checks::read_view(&project, &shared);
+                let view = read_page(&project, &shared, hardware.as_deref());
                 if let (true, Ok(view)) = (refresh_clones, &view) {
                     release_checks::refresh_live_asset_repositories(&shared, view);
                 }
@@ -192,41 +282,24 @@ impl Mutator {
 
     fn adopt_release_gate_read(&mut self, result: Result<ReleaseGateView>, now: Instant) {
         self.release_gate.next_read = Some(now + READ_INTERVAL);
-        match result {
-            Ok(view) => {
-                let running = view
-                    .checks
-                    .iter()
-                    .filter_map(|standing| standing.active.as_ref())
-                    .map(|run| run.run_id.as_str())
-                    .collect::<BTreeSet<_>>();
-                self.release_gate
-                    .stopping
-                    .retain(|run| running.contains(run.as_str()));
-                let live = view
-                    .checks
-                    .iter()
-                    .any(|standing| standing.active.is_some() || standing.loop_status.is_active());
-                let next_clones = self.release_gate.next_clones;
-                self.release_gate.next_clones =
-                    live.then(|| next_clones.unwrap_or(now + CLONES_INTERVAL));
-                let changed = self.release_gate.view.as_ref() != Some(&view)
-                    || self.release_gate.problem.is_some();
-                self.release_gate.view = Some(view);
-                self.release_gate.problem = None;
-                if changed && self.release_gate_open {
-                    self.frames.invalidate();
-                }
-            }
-            Err(error) => {
-                let problem = format!("{error:#}");
-                if self.release_gate.problem.as_deref() != Some(problem.as_str()) {
-                    self.release_gate.problem = Some(problem);
-                    if self.release_gate_open {
-                        self.frames.invalidate();
-                    }
-                }
-            }
+        let reading = result.map_err(|error| format!("{error:#}"));
+        if let Ok(view) = &reading {
+            let live = view
+                .checks
+                .iter()
+                .any(|standing| standing.active.is_some() || standing.loop_status.is_active());
+            let next_clones = self.release_gate.next_clones;
+            self.release_gate.next_clones =
+                live.then(|| next_clones.unwrap_or(now + CLONES_INTERVAL));
+        }
+        self.settle_held_release_gate();
+        let answers = std::mem::take(&mut self.release_gate.read_answers);
+        let (_, pressed) = self.release_gate_use();
+        if (answers && !pressed) || !self.release_gate_reading_moves(&reading) {
+            self.release_gate.held.discard_pending();
+            self.show_release_gate_reading(reading);
+        } else if let Some(reading) = self.release_gate.held.offer(reading) {
+            self.show_release_gate_reading(reading);
         }
     }
 
@@ -235,8 +308,12 @@ impl Mutator {
     #[cfg(test)]
     pub(crate) fn read_release_gate_now(&mut self) {
         self.release_gate.read = None;
-        let result =
-            release_checks::read_view(&self.project_root, &self.chat_store.shared_state_directory);
+        self.release_gate.read_answers |= std::mem::take(&mut self.release_gate.answer_owed);
+        let result = read_page(
+            &self.project_root,
+            &self.chat_store.shared_state_directory,
+            Some(&self.release_gate.hardware),
+        );
         self.adopt_release_gate_read(result, seeddesk_core::clock::behaviour());
     }
 
@@ -390,6 +467,7 @@ impl Mutator {
                         Some(format!("{error:#}")),
                     ));
                 }
+                window.release_gate.answer_owed = true;
                 window.invalidate_release_gate();
                 window.frames.invalidate();
             },
@@ -515,6 +593,35 @@ impl Mutator {
             _ => {}
         }
     }
+}
+
+/// The runs a stop was asked of that `view` still shows running.
+fn still_stopping(stopping: &BTreeSet<String>, view: &ReleaseGateView) -> BTreeSet<String> {
+    view.checks
+        .iter()
+        .filter_map(|standing| standing.active.as_ref())
+        .filter(|run| stopping.contains(&run.run_id))
+        .map(|run| run.run_id.clone())
+        .collect()
+}
+
+/// The checks, and beside them what `hardware` reads of this computer.
+fn read_page(
+    project: &Path,
+    shared: &Path,
+    hardware: Option<&Mutex<hardware_evidence::Reader>>,
+) -> Result<ReleaseGateView> {
+    let mut view = release_checks::read_view(project, shared)?;
+    if let Some(hardware) = hardware {
+        // A reader that panicked left at worst a file it reads again.
+        view.hardware = Some(
+            hardware
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .read(project, view.canonical.as_deref()),
+        );
+    }
+    Ok(view)
 }
 
 fn shell_quoted(text: &str) -> String {

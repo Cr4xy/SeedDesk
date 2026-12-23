@@ -1677,3 +1677,300 @@ fn the_window_finds_a_tab_by_its_type() {
         Some(PageId::Mouse)
     );
 }
+
+/// A page of one line of text, which ignores the pointer so the window's text selection gets it.
+struct Lettered {
+    text: Text,
+    words: &'static str,
+    unsaved: bool,
+}
+
+impl Lettered {
+    /// Clear of the sidebar divider's grip, and where the sidebar's rows have their icons and no
+    /// text at the same place in the window.
+    const LEFT: i32 = 24;
+    const BASELINE: i32 = 300;
+
+    fn page(words: &'static str, unsaved: bool) -> Box<dyn Page> {
+        Box::new(Self {
+            text: Text::new().unwrap(),
+            words,
+            unsaved,
+        })
+    }
+}
+
+impl Page for Lettered {
+    fn preclose(&self) -> crate::page::Preclose<'_> {
+        if self.unsaved {
+            crate::page::Preclose::Unsaved("the sound settings")
+        } else {
+            crate::page::Preclose::Clean
+        }
+    }
+    fn resized(&mut self, _: i32, _: i32) {}
+    fn set_scale(&mut self, _: i32) {}
+    fn poll(&mut self, _: Option<&mut Input>, _: Instant) -> bool {
+        false
+    }
+    fn paint(&mut self, canvas: &mut Canvas) {
+        self.text.draw(
+            canvas,
+            Self::LEFT,
+            Self::BASELINE,
+            self.words,
+            16.0,
+            crate::theme::text(),
+        );
+    }
+    fn key(&mut self, _: &mut Input, _: &KeyEvent, _: Modifiers) -> bool {
+        false
+    }
+    fn keyboard_focus(&mut self, _: &mut Input, _: bool) -> bool {
+        false
+    }
+    fn pointer(
+        &mut self,
+        _: &mut Input,
+        _: &PointerEventKind,
+        _: (f64, f64),
+        _: Modifiers,
+    ) -> bool {
+        false
+    }
+    fn hovered_button_state(&mut self) -> Option<ButtonState> {
+        None
+    }
+    fn inspect(&mut self, _: f64, _: f64) -> Option<serde_json::Value> {
+        None
+    }
+    fn inventory(&mut self, _: u32) -> Option<serde_json::Value> {
+        None
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+}
+
+type TestWindow = seeddesk_app_window::shell::test::TestWindow<crate::Settings>;
+
+const WORDS: &str = "Words of a page";
+
+fn lettered_window(page: Box<dyn Page>, scale: i32) -> TestWindow {
+    let mut window = crate::test_support::open_page_window(900, 700, PageId::Sound, page, true);
+    window.set_scale(scale);
+    // The press that brings the keyboard into the page is the window's own.
+    window.with(|settings, desk| settings.shell.focus_on(Focus::Page, desk.fields()));
+    window.repaint();
+    window
+}
+
+/// Where the window says `words` stand, in logical pixels.
+#[track_caller]
+fn shown_at(window: &TestWindow, words: &str, scale: i32) -> seeddesk_app_drawing::geom::Rect {
+    let found: Vec<_> = window
+        .shown_lines()
+        .into_iter()
+        .filter(|(text, _)| text == words)
+        .collect();
+    let [(_, area)] = found[..] else {
+        panic!("{words:?} is recorded once: {found:?}");
+    };
+    seeddesk_app_drawing::geom::Rect::new(
+        area.x / scale,
+        area.y / scale,
+        area.width / scale,
+        area.height / scale,
+    )
+}
+
+#[track_caller]
+fn the_page_text_is_selected_where_it_is_seen(page: Box<dyn Page>, scale: i32, below: i32) {
+    let mut window = lettered_window(page, scale);
+    let page_area = layout::page(&window.app_mut().shell);
+    let line = shown_at(&window, WORDS, scale);
+    let baseline = page_area.y + below + Lettered::BASELINE;
+    assert!(
+        (line.x - page_area.x - Lettered::LEFT).abs() <= 1,
+        "{line:?} in {page_area:?}"
+    );
+    assert!(
+        line.y < baseline && baseline <= line.bottom() && line.height < 40,
+        "{line:?} stands on {baseline}"
+    );
+
+    let highlight = seeddesk_app_drawing::theme::field_selection();
+    assert_eq!(window.frame().count(line, highlight), 0);
+    let y = f64::from(baseline - 4);
+    let (from, to) = (f64::from(line.x) + 0.5, f64::from(line.right()) + 4.0);
+    assert!(window.selects_text_at(from, y, false));
+    window.drag((from, y), (to, y), 4);
+    assert!(
+        window.frame().count(line, highlight) > 100,
+        "the highlight is laid behind the words where they are seen"
+    );
+    window.chord(CTRL, Keysym::c);
+    assert_eq!(window.copied_text().as_deref(), Some(WORDS));
+}
+
+#[test]
+fn a_pages_text_is_selected_and_copied_where_the_window_shows_it() {
+    for scale in [1, 2] {
+        the_page_text_is_selected_where_it_is_seen(Lettered::page(WORDS, false), scale, 0);
+    }
+}
+
+fn lettered_tabs() -> Box<dyn Page> {
+    Box::new(crate::tabbed::Tabbed::new(
+        Text::new().unwrap(),
+        crate::page::entry(PageId::Network).tabbed(),
+        vec![
+            Lettered::page(WORDS, false),
+            Lettered::page("Words of a tab not shown", false),
+        ],
+    ))
+}
+
+#[test]
+fn a_tabs_text_is_selected_and_copied_where_the_window_shows_it() {
+    for scale in [1, 2] {
+        let strip = seeddesk_ui::appearance::metric(40);
+        the_page_text_is_selected_where_it_is_seen(lettered_tabs(), scale, strip);
+    }
+}
+
+#[test]
+fn a_drag_over_the_sidebar_selects_no_page_text() {
+    for page in [Lettered::page(WORDS, false), lettered_tabs()] {
+        let mut window = lettered_window(page, 1);
+        let x = f64::from(Lettered::LEFT + 2);
+        // Where the page's text would stand if the page began at the window's corner.
+        for y in [Lettered::BASELINE - 4, Lettered::BASELINE + 36] {
+            let y = f64::from(y);
+            assert!(!window
+                .stack_at(x, y)
+                .iter()
+                .any(|line| line.contains(WORDS)));
+            assert!(!window.selects_text_at(x, y, true));
+            window.hold(seeddesk_app_window::shell::test::ALT);
+            // Released on another row, which opens no page.
+            window.drag((x, y), (x, y + 200.0), 4);
+            window.hold(Modifiers::default());
+            window.chord(CTRL, Keysym::c);
+            assert_eq!(window.copied_text(), None);
+        }
+    }
+}
+
+#[test]
+fn a_question_over_the_window_covers_the_pages_text() {
+    let mut window = lettered_window(Lettered::page(WORDS, true), 1);
+    let line = shown_at(&window, WORDS, 1);
+    let (x, y) = (f64::from(line.x) + 1.0, f64::from(line.centre_y()));
+    assert!(window.selects_text_at(x, y, false));
+    window.ask_to_close();
+    window.repaint();
+    assert!(window.app_mut().shell.leaving.asking());
+    assert!(!window.selects_text_at(x, y, true));
+}
+
+#[test]
+fn alt_left_and_alt_right_walk_the_pages_shown_before() {
+    const ALT: Modifiers = Modifiers {
+        ctrl: false,
+        alt: true,
+        shift: false,
+        caps_lock: false,
+        logo: false,
+        num_lock: false,
+    };
+    let mut window = Window::new();
+    let offered = |window: &Window| {
+        let table = window.shell.command_table();
+        [5, 6].map(|way| table.get(way).expect("a way through the pages").enabled)
+    };
+    assert_eq!(offered(&window), [false, false]);
+    assert!(
+        !window.key(Keysym::Left, None, ALT),
+        "nowhere to go back to"
+    );
+    window.click_target(Target::Page(PageId::Keyboard));
+    window.show("sound", None);
+    assert_eq!(offered(&window), [true, false]);
+
+    // From the page as from the search, whose own field leaves these keys alone.
+    assert!(window.key(Keysym::Left, None, ALT));
+    assert_eq!(window.shell.selected, PageId::Keyboard);
+    assert_eq!(offered(&window), [true, true]);
+    window.shell.focus_on(Focus::Search, &mut window.input);
+    assert!(window.key(Keysym::Left, None, ALT));
+    assert_eq!(window.shell.selected, PageId::Appearance);
+    assert_eq!(window.shell.focus, Focus::Search, "the keyboard stays put");
+    assert_eq!(offered(&window), [false, true]);
+    assert!(window.key(Keysym::Right, None, ALT));
+    assert_eq!(window.shell.selected, PageId::Keyboard);
+
+    // Going elsewhere from here leaves nothing to go forward to.
+    window.show("fun", None);
+    assert_eq!(offered(&window), [true, false]);
+    assert!(!window.key(Keysym::Right, None, ALT));
+    assert!(window.key(Keysym::Left, None, ALT));
+    assert_eq!(window.shell.selected, PageId::Keyboard);
+}
+
+#[test]
+fn the_command_sheet_says_what_each_page_is_and_keeps_its_neighbours_together() {
+    use seeddesk_app_drawing::icon::Common;
+    let window = Window::new();
+    let table = window.shell.command_table();
+    let search = table.get(1).expect("the search");
+    assert_eq!(search.icon, Common::Search.into());
+    let at = |action: u32| {
+        table
+            .commands
+            .iter()
+            .position(|command| command.action == action)
+            .expect("the command is in the sheet")
+    };
+    assert_eq!(at(3), at(2) + 1, "Next page stands after Previous page");
+    for page in PageId::ALL {
+        let entry = crate::page::entry(page);
+        let command = table.get(100 + page as u32).expect("every page is there");
+        assert_eq!(command.group, entry.group.label());
+        assert_eq!(command.detail, entry.display_summary());
+    }
+    assert!(
+        table
+            .filtered("pairing")
+            .iter()
+            .chain(&table.filtered("remember them"))
+            .any(|command| command.action == 100 + PageId::Bluetooth as u32),
+        "a page is found by what it is for"
+    );
+}
+
+#[test]
+fn a_press_the_page_ignores_takes_the_keyboard_and_is_drawn_on_the_next_turn() {
+    struct Ignoring;
+    impl Page for Ignoring {
+        crate::test_support::stub_page_methods! {}
+    }
+    let mut window = Window::new();
+    window
+        .shell
+        .install_page(PageId::Appearance, Box::new(Ignoring));
+    let (x, y) = rect_centre(layout::page(&window.shell));
+    window.pointer(pointer_motion(0), x, y);
+    assert_eq!(window.shell.focus, Focus::Search);
+    assert!(
+        !window.pointer(left_press(0), x, y),
+        "the press is still free to select the text under it"
+    );
+    assert_eq!(window.shell.focus, Focus::Page);
+    let now = Instant::now();
+    assert!(
+        window.shell.poll(&mut window.input, now),
+        "the search is drawn without the keyboard"
+    );
+    assert!(!window.shell.poll(&mut window.input, now), "once");
+}

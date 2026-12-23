@@ -6,6 +6,7 @@
 use crate::localization::text as t;
 use std::collections::BTreeMap;
 
+use seeddesk_app_widgets::choice;
 use seeddesk_app_widgets::split_pane;
 
 use crate::keyboard::app::{self, App};
@@ -172,6 +173,21 @@ fn in_use(app: &App, layout: &Layout, hit: &mut Hit<'_>) {
     if hit.label(column.heading, &heading, || t("In use")) {
         return;
     }
+    if column.bar.press(hit.x, hit.y).is_some() {
+        hit.nodes.push_rect(
+            t("Scroll the layouts in use"),
+            "scrollbar",
+            true,
+            column.bar.track,
+            &[paint::SCROLLBAR_DRAW, layout::HIT_TEST, app::SCROLL_ACTION],
+        );
+        return;
+    }
+    if !column.viewport.holds(hit.x, hit.y) {
+        return;
+    }
+    // Only the part of a box the column is not scrolled past is on the window.
+    let seen = |area: Rect| area.intersect(column.viewport);
     if let Some(row) = column.rows.iter().find(|row| row.area.holds(hit.x, hit.y)) {
         let Some(entry) = app.in_use.get(row.at) else {
             return;
@@ -180,7 +196,7 @@ fn in_use(app: &App, layout: &Layout, hit: &mut Hit<'_>) {
             &entry.name,
             "button",
             app.in_use_available(row.at),
-            row.area,
+            seen(row.area),
             &[
                 paint::IN_USE_DRAW,
                 layout::HIT_TEST,
@@ -189,7 +205,7 @@ fn in_use(app: &App, layout: &Layout, hit: &mut Hit<'_>) {
             ],
         );
         let _ = hit.button(
-            row.remove,
+            seen(row.remove),
             app.in_use_removable(row.at),
             &[paint::IN_USE_DRAW, layout::HIT_TEST, app::IN_USE_ACTION],
             || {
@@ -200,37 +216,63 @@ fn in_use(app: &App, layout: &Layout, hit: &mut Hit<'_>) {
                     &entry.name,
                 )
             },
-        ) || hit.text(row.name, &row_draw, || &entry.name)
-            || hit.text(row.note, &row_draw, || entry.code());
+        ) || hit.text(seen(row.name), &row_draw, || &entry.name)
+            || hit.text(seen(row.note), &row_draw, || entry.code());
         return;
     }
     if column.rows.is_empty()
-        && hit.text(column.note, &row_draw, || {
+        && hit.text(seen(column.note), &row_draw, || {
             t("This desktop has not said what it types on.")
         })
     {
         return;
     }
     let btn = |action| [paint::BUTTON_DRAW, layout::HIT_TEST, action];
-    let _ = hit.label(column.switch_heading, &heading, || t("Switch with"))
-        || hit.button(column.switch, true, &btn(app::SWITCH_ACTION), || {
+    if let Some((answer, (_, words))) = column
+        .memory
+        .iter()
+        .zip(layout::MEMORY_MODES)
+        .find(|(answer, _)| answer.row.holds(hit.x, hit.y))
+    {
+        hit.nodes.push_rect(
+            t(words),
+            choice::ROLE,
+            app.layout_memory_available(),
+            seen(answer.row),
+            &[paint::MEMORY_DRAW, layout::HIT_TEST, app::MEMORY_ACTION],
+        );
+        return;
+    }
+    let _ = hit.label(seen(column.switch_heading), &heading, || t("Switch with"))
+        || hit.button(seen(column.switch), true, &btn(app::SWITCH_ACTION), || {
             app.switch_name()
         })
-        || hit.label(column.compose_heading, &heading, || t("Compose key"))
-        || hit.button(column.compose, true, &btn(app::COMPOSE_ACTION), || {
-            app.compose_name()
+        || hit.label(seen(column.memory_heading), &heading, || {
+            t("When you switch windows")
         })
-        || hit.button(column.reset, app.chosen, &btn(app::RESET_ACTION), || {
-            t("Use the desktop's own keyboard")
+        || hit.label(seen(column.compose_heading), &heading, || t("Compose key"))
+        || hit.button(
+            seen(column.compose),
+            true,
+            &btn(app::COMPOSE_ACTION),
+            || app.compose_name(),
+        )
+        || hit.button(
+            seen(column.reset),
+            app.chosen,
+            &btn(app::RESET_ACTION),
+            || t("Use the desktop's own keyboard"),
+        )
+        || hit.label(seen(column.input_method_heading), &heading, || {
+            t("Input method")
         })
-        || hit.label(column.input_method_heading, &heading, || t("Input method"))
         || (column.input_method.holds(hit.x, hit.y) && {
             let (label, enabled) = app.input_method_button();
             hit.nodes.push_rect(
                 &label,
                 "button",
                 enabled,
-                column.input_method,
+                seen(column.input_method),
                 &btn(app::INPUT_METHOD_ACTION),
             );
             true
@@ -354,7 +396,7 @@ fn inventory_with_work(
         push_probes(&mut probes, crate::keyboard::character_view::probes(app));
     }
     if let Some(l) = &shortcuts_layout {
-        push_probes(&mut probes, [l.bar.track, l.search]);
+        push_probes(&mut probes, [l.bar.track, l.filter_bar.track, l.search]);
         if let Some(group) = &l.super_escape {
             push_probes(&mut probes, group.answers.iter().map(|a| a.row));
         }
@@ -378,22 +420,32 @@ fn inventory_with_work(
             layout.in_use.heading,
         ],
     );
+    let seen = |area: Rect| area.intersect(layout.in_use.viewport);
     if layout.in_use.rows.is_empty() {
-        push_probes(&mut probes, [layout.in_use.note]);
+        push_probes(&mut probes, [layout.in_use.note].map(seen));
     }
     for row in &layout.in_use.rows {
-        push_probes(&mut probes, [row.area, row.name, row.note, row.remove]);
+        push_probes(
+            &mut probes,
+            [row.area, row.name, row.note, row.remove].map(seen),
+        );
     }
     push_probes(
         &mut probes,
+        layout.in_use.memory.iter().map(|answer| seen(answer.row)),
+    );
+    push_probes(
+        &mut probes,
         [
-            layout.in_use.switch_heading,
-            layout.in_use.switch,
-            layout.in_use.compose_heading,
-            layout.in_use.compose,
-            layout.in_use.reset,
-            layout.in_use.input_method_heading,
-            layout.in_use.input_method,
+            seen(layout.in_use.switch_heading),
+            seen(layout.in_use.switch),
+            seen(layout.in_use.memory_heading),
+            seen(layout.in_use.compose_heading),
+            seen(layout.in_use.compose),
+            seen(layout.in_use.reset),
+            seen(layout.in_use.input_method_heading),
+            seen(layout.in_use.input_method),
+            layout.in_use.bar.track,
             layout.catalogue.area,
             layout.catalogue.heading,
             layout.catalogue.search,
@@ -482,15 +534,19 @@ fn interaction(
     if node.role == split_pane::ROLE {
         return seeddesk_app_widgets::split_pane::interaction(app.in_use_split.has_keys()).into();
     }
-    if node.role == seeddesk_app_widgets::choice::ROLE {
-        // Matches the Super+Escape choice by label against desktop state without binding keys.
-        return seeddesk_app_widgets::choice::interaction(
-            app.super_escape
+    if node.role == choice::ROLE {
+        // Matches an answer by its label against what stands, without binding keys.
+        let memory = layout::MEMORY_MODES
+            .into_iter()
+            .find(|(_, words)| t(words) == node.label);
+        let chosen = match memory {
+            Some((mode, _)) => app.selected_layout_memory_mode() == Some(mode),
+            None => app
+                .super_escape
                 .choice
                 .is_some_and(|choice| choice.label() == node.label),
-            true,
-            None,
-        );
+        };
+        return choice::interaction(chosen, node.interactive, None);
     }
     let interactive = matches!(node.role, "button" | "tab" | "text-field" | "scrollbar");
     WidgetInteractionState {

@@ -30,6 +30,10 @@ impl App {
             set_tab_text_access(tab, false);
         }
     }
+    /// Whether a screen reader is being told about this window.
+    pub fn reader_listens(&self) -> bool {
+        self.semantic_text.enabled
+    }
     pub fn semantic_text_inventory(
         &self,
         layout: &crate::view::Layout,
@@ -198,6 +202,7 @@ impl App {
         if let Some((anchor, cursor)) = selection {
             self.cancel_composition();
             self.find.give_keys(false);
+            self.forget_caret_geometry();
             let tab = self.tabs.get_mut(self.active).unwrap();
             let document = if reference {
                 let view = tab.comparison.as_mut().unwrap();
@@ -211,6 +216,7 @@ impl App {
             };
             document.place_caret(anchor, false);
             document.place_caret(cursor, true);
+            self.relook();
             self.ensure_caret_visible();
             self.redraw = true;
             return Some(true);

@@ -51,10 +51,13 @@ pub fn task_manager(window: WindowId, app: App) -> TaskManager {
         stall_answers,
         clear_stalls: |_| {},
         worker: None,
+        preferences: None,
         painted_clock: crate::app::VisibleClockState::default(),
         recorders_clock: false,
         next_look: None,
+        titles_awaited: false,
         submitted: Vec::new(),
+        changes: Vec::new(),
     }
 }
 
@@ -85,6 +88,7 @@ pub fn process(pid: i32, name: &str, load: f64, memory: u64, threads: u32) -> Pr
             parent: 1,
             name: name.to_owned(),
             command: format!("/usr/bin/{name} --serve"),
+            kernel_thread: false,
             state: State::Sleeping,
             cpu_ticks: 0,
             nice: 0,
@@ -124,6 +128,7 @@ pub fn nvme_drive(index: usize, model: impl Into<String>, size: u64) -> SolidSta
         power_on_seconds: None,
         available_spare_percent: None,
         media_errors: None,
+        temperature_celsius: None,
         health: Health::Unknown,
     }
 }
@@ -143,6 +148,7 @@ pub fn nvme_drive_smart(
         power_on_seconds: Some(power_on_seconds),
         available_spare_percent: Some(available_spare_percent),
         media_errors: Some(0),
+        temperature_celsius: Some(42),
         health: Health::NoWarning,
         ..nvme_drive(index, model, size)
     }

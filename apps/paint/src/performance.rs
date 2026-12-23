@@ -23,11 +23,18 @@
 
 use seeddesk_app_ui::performance;
 
-use crate::app::App;
+use seeddesk_app_window::shell::test::TestWindow;
+use seeddesk_app_window::shell::BTN_LEFT;
+
+use crate::app::{App, Command};
 use crate::canvas::Canvas;
 use crate::geom::Rect;
+use crate::image::{Image, WHITE};
+use crate::test_support::{at, open_window};
 use crate::text::Text;
+use crate::tool::Tool;
 use crate::view;
+use crate::Paint;
 
 /// How many buffer pixels one logical pixel is. Two is what a 4K screen at
 /// 200% asks for, and it is what makes these numbers comparable with the
@@ -60,8 +67,8 @@ fn buffer(width: i32, height: i32) -> Vec<u8> {
     vec![0; pixels * 4]
 }
 
-/// The whole window painted again, picture and chrome, which is what one
-/// stroke of the brush costs.
+/// The whole window painted again, picture and chrome: what everything costs
+/// that changes more than what follows the pointer.
 #[test]
 #[ignore = "opt-in performance workload"]
 fn redraw_the_picture_and_its_chrome() {
@@ -126,4 +133,126 @@ fn fill_a_large_connected_region() {
         },
         usize::try_from(side).unwrap().saturating_pow(2),
     );
+}
+
+/// A 4K picture in a window shown on a 200% screen, which is what a person
+/// painting over a screenshot of their own display has open.
+const PICTURE: (i32, i32) = (3840, 2160);
+
+/// The real window around that picture, so a step costs what it costs a
+/// person: the event, what it changes, and the frame it asks for.
+fn painting(tool: Tool) -> TestWindow<Paint> {
+    let (width, height) = window();
+    let mut window = open_window();
+    window.resize(width, height).set_scale(SCALE);
+    window.with(|paint, desk| {
+        paint.app.image = Image::new(PICTURE.0, PICTURE.1, WHITE).expect("memory for a 4K picture");
+        paint.app.run(Command::ZoomFit);
+        paint.app.choose_tool(tool);
+        paint.app.settings.size = 16;
+        desk.redraw(paint.window);
+    });
+    window
+}
+
+/// Step `step` of a pointer going round the middle of the picture.
+fn around(window: &TestWindow<Paint>, step: &mut u32) -> (f64, f64) {
+    *step += 1;
+    let angle = f64::from(*step) * 0.05;
+    at(
+        &window.app,
+        (600.0f64.mul_add(angle.cos(), 1920.0)) as i32,
+        (400.0f64.mul_add(angle.sin(), 1080.0)) as i32,
+    )
+}
+
+/// A 4K picture fitted into the window, every shown pixel averaged out of
+/// several: what says whether a smaller copy of the picture is worth keeping.
+#[test]
+#[ignore = "opt-in performance workload"]
+fn redraw_a_large_picture_shown_smaller() {
+    let (mut app, width, height) = editing();
+    app.image = Image::new(PICTURE.0, PICTURE.1, 0xff20_60a0).expect("memory for a 4K picture"); // theme-ratchet: content
+    app.run(Command::ZoomFit);
+    let text = Text::new().expect("the compiled-in font");
+    let mut bytes = buffer(width, height);
+    performance::measure(
+        || {
+            let mut canvas = Canvas::new(&mut bytes, width, height, SCALE);
+            view::paint(&app, &text, &mut canvas);
+            u64::from(canvas.pixel(width / 2, height / 2))
+        },
+        usize::try_from(width * height).expect("a window of a sane size"),
+    );
+}
+
+/// One motion of a pointer drawing nothing, from the event to its frame.
+#[test]
+#[ignore = "opt-in performance workload"]
+fn follow_the_pointer_over_the_picture() {
+    let mut window = painting(Tool::Brush);
+    let mut step = 0;
+    performance::measure(
+        || {
+            let (x, y) = around(&window, &mut step);
+            window.move_to(x, y);
+            window.painted()
+        },
+        1,
+    );
+}
+
+/// One motion of a brush held down on a 4K picture, from the event to its frame.
+#[test]
+#[ignore = "opt-in performance workload"]
+fn draw_one_step_of_a_stroke() {
+    let mut window = painting(Tool::Brush);
+    let mut step = 0;
+    let (x, y) = around(&window, &mut step);
+    window.move_to(x, y).press(BTN_LEFT);
+    performance::measure(
+        || {
+            let (x, y) = around(&window, &mut step);
+            window.move_to(x, y);
+            window.painted()
+        },
+        1,
+    );
+    assert!(window.app.drag.is_some());
+}
+
+/// One motion of a box being pulled out on a 4K picture.
+#[test]
+#[ignore = "opt-in performance workload"]
+fn pull_a_box_one_step_further() {
+    let mut window = painting(Tool::Rectangle);
+    let mut step = 0;
+    let (x, y) = at(&window.app, 1200, 600);
+    window.move_to(x, y).press(BTN_LEFT);
+    performance::measure(
+        || {
+            let (x, y) = around(&window, &mut step);
+            window.move_to(x, y);
+            window.painted()
+        },
+        1,
+    );
+    assert!(window.app.drag.is_some());
+}
+
+/// One dot on a 4K picture: the press, the release, and the step Undo keeps.
+#[test]
+#[ignore = "opt-in performance workload"]
+fn put_one_dot_down() {
+    let mut window = painting(Tool::Brush);
+    let mut step = 0;
+    performance::measure(
+        || {
+            let (x, y) = around(&window, &mut step);
+            window.click(x, y);
+            window.painted()
+        },
+        1,
+    );
+    assert!(window.app.can_undo());
 }

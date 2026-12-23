@@ -198,6 +198,19 @@
     ],
     "flake": true
   },
+  "hardware_evidence.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-backend-others",
+      "tests-mutator-frontend",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ]
+  },
   "harness_wishlist.rs": {
     "jobs": [
       "fmt-seeddesk-mutator-backend",
@@ -357,6 +370,18 @@
       "tests-mutator-host",
       "tests-mutator-frontend",
       "py-gate-records",
+      "clippy-seeddesk-mutator-backend",
+      "build-rust-mutator-backend"
+    ]
+  },
+  "rust_toolchain_sync.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator-backend",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-backend-others",
       "clippy-seeddesk-mutator-backend",
       "build-rust-mutator-backend"
     ]

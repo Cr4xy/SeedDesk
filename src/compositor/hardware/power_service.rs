@@ -23,7 +23,7 @@ use std::{
     sync::{
         atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering},
         mpsc::{self, Receiver, SyncSender},
-        Arc, Mutex, OnceLock,
+        Arc, Mutex, MutexGuard, OnceLock,
     },
     thread,
     time::{Duration, Instant},
@@ -100,6 +100,10 @@ const POWER_SLEEP_DELAY_RELEASE: crate::clock::Watchdog =
     crate::clock::Watchdog::named("broker.power_sleep_delay_release");
 const POWER_SLEEP_DELAY_RELEASE_TIMEOUT: Duration = Duration::from_secs(5);
 const RECONNECT_RETRY: Duration = Duration::from_secs(5);
+/// How soon logind is asked again about a sleep mode it answered with an error or not at all.
+const CAPABILITY_RETRY: Duration = Duration::from_secs(60);
+/// A query answered later than this is named in the journal.
+const SLOW_QUERY: Duration = Duration::from_secs(2);
 
 const SLEEP_MODES: [SleepMode; 3] = [
     SleepMode::Suspend,
@@ -134,6 +138,102 @@ impl SleepCapabilities {
         state.suspend_available = available(SleepMode::Suspend);
         state.hibernate_available = available(SleepMode::Hibernate);
         state.suspend_then_hibernate_available = available(SleepMode::SuspendThenHibernate);
+    }
+}
+
+/// When logind is asked which sleep modes the host offers.
+///
+/// Each question has logind ask polkit, which keeps memory for every one, so none is asked on a
+/// timer: only on a new connection, after a resume, when the desktop shows its sleep actions,
+/// directly before sleeping, and when something that withheld a mode is gone.
+struct SleepQuestions {
+    /// Every mode is to be asked about.
+    due: bool,
+    /// The desktop's requests already answered by a round ([`Desired::sleep_questions`]).
+    asked: u64,
+    /// Something a withheld answer can rest on changed: a sleep blocker or another login went, or
+    /// this login became the active one.
+    recheck: bool,
+    active: bool,
+    blocked: bool,
+    /// Modes logind refused for now, rather than as unsupported.
+    withheld: BTreeSet<SleepMode>,
+    /// Modes whose question failed or is still unanswered, asked again at `retry`.
+    unanswered: BTreeSet<SleepMode>,
+    retry: Instant,
+    /// The admitted sleep action waiting for its mode's fresh answer, and then for its turn.
+    waiting: Option<PowerOperation>,
+    answered: Option<PowerOperation>,
+}
+
+impl SleepQuestions {
+    fn new(asked: u64) -> Self {
+        Self {
+            due: true,
+            asked,
+            recheck: false,
+            active: false,
+            blocked: false,
+            withheld: BTreeSet::new(),
+            unanswered: BTreeSet::new(),
+            retry: crate::clock::behaviour(),
+            waiting: None,
+            answered: None,
+        }
+    }
+
+    /// Takes logind's answer about `mode`, a late one included, and returns whether it offers it.
+    fn answer(&mut self, mode: SleepMode, answer: Option<&str>) -> bool {
+        self.unanswered.remove(&mode);
+        if matches!(answer, Some("yes" | "na")) {
+            self.withheld.remove(&mode);
+        } else {
+            self.withheld.insert(mode);
+        }
+        self.settle(mode);
+        answer == Some("yes")
+    }
+
+    fn failed(&mut self, mode: SleepMode) {
+        self.unanswered.insert(mode);
+        self.retry = crate::clock::behaviour() + CAPABILITY_RETRY;
+        self.settle(mode);
+    }
+
+    fn settle(&mut self, mode: SleepMode) {
+        if let Some(operation) = self
+            .waiting
+            .take_if(|operation| operation.sleep_mode() == Some(mode))
+        {
+            self.answered = Some(operation);
+        }
+    }
+
+    /// The machine sleeps, or slept, for another reason. An action still waiting for its answer is
+    /// given up: carried out later, it would put the machine back to sleep once somebody woke it.
+    fn slept(&mut self) -> Option<PowerOperation> {
+        self.waiting.take().or_else(|| self.answered.take())
+    }
+
+    fn follow_active(&mut self, active: bool) {
+        self.recheck |= active && !self.active;
+        self.active = active;
+    }
+
+    fn follow_blockers(&mut self, blocked: bool) {
+        self.recheck |= self.blocked && !blocked;
+        self.blocked = blocked;
+    }
+
+    /// Whether a round is to be asked now; `outstanding` says a question still awaits its answer,
+    /// which decides whether anything was withheld.
+    fn take_due(&mut self, outstanding: bool) -> bool {
+        if self.recheck && !outstanding {
+            self.recheck = false;
+            self.due |= !self.withheld.is_empty();
+        }
+        self.due |= !self.unanswered.is_empty() && crate::clock::behaviour() >= self.retry;
+        std::mem::take(&mut self.due)
     }
 }
 
@@ -183,6 +283,9 @@ pub(super) struct Desired {
     /// How many times the desktop asked for the greeter. The monitor asks the
     /// display manager once for each.
     greeter_requests: AtomicU64,
+    /// How many times the desktop began showing its sleep actions. The monitor asks logind which
+    /// modes it offers once for each.
+    sleep_questions: AtomicU64,
     stopped: AtomicBool,
     /// Wakes the service thread for a command, its stop, any desired-state
     /// change, or the session's protection of a sleep preparation.
@@ -195,6 +298,10 @@ pub(super) struct Desired {
     /// consumed the broker's desired state and published its observation.
     #[cfg(test)]
     checkpoint: Mutex<Option<SyncSender<()>>>,
+    /// The queries awaiting an answer as the thread last went to wait, so that a test moves the
+    /// clock past a deadline only while nothing but what it holds back is outstanding.
+    #[cfg(test)]
+    outstanding: seeddesk_wait::Shared<Vec<&'static str>>,
 }
 
 impl Desired {
@@ -249,6 +356,12 @@ impl Desired {
         self.harnessed
     }
 
+    /// The desktop shows its sleep actions: what logind offers is asked afresh.
+    pub fn ask_sleep_modes(&self) {
+        self.sleep_questions.fetch_add(1, Ordering::AcqRel);
+        self.changed.notify();
+    }
+
     /// The broker has protected the session for the sleep preparation of
     /// `epoch`, which releases its delay.
     pub fn prepare(&self, epoch: u64) {
@@ -263,7 +376,12 @@ impl Desired {
 
     /// Asks every generation exchange and capture finalization the broker is
     /// waiting in to yield to session protection.
-    fn raise_session_protection(&self) {
+    ///
+    /// `_published` is the held observation that already states why. The broker reads it under
+    /// the same lock, so it can neither yield before the reason is there, which would have it
+    /// restore an interrupted desktop nothing has locked yet and give up on it, nor protect the
+    /// session and settle the request before it is made, which would leave it standing for good.
+    fn raise_session_protection(&self, _published: &MutexGuard<'_, PowerState>) {
         if self.raises_session_protection() {
             SESSION_PROTECTION.raise();
         }
@@ -308,6 +426,8 @@ struct PowerConnection {
     epoch: u64,
     resume: u64,
     delay: Option<HeldInhibitor>,
+    /// Since when the sleep delay this connection once held has been missing.
+    delay_missing: Option<Instant>,
     /// Acquisition can fail independently of observations and held descriptors.
     user_bus: InhibitorClient,
     /// How many greeter requests have been passed to the display manager, so
@@ -323,6 +443,18 @@ struct PowerConnection {
 }
 
 impl PowerConnection {
+    /// The services stopped answering or went away. Returns the epoch the broker has to protect
+    /// the session for before the held sleep delay may go, or none while no delay is held.
+    ///
+    /// `published` is the last observation handed to the broker: unless it, or an announcement it
+    /// does not carry yet, says the machine was going to sleep, the epoch is a disturbance's.
+    fn disturbed(&mut self, published: &PowerState) -> Option<(u64, bool)> {
+        self.delay.as_ref()?;
+        let sleeping = published.preparing || published.sleep_epoch != self.epoch;
+        self.epoch = self.epoch.saturating_add(1);
+        Some((self.epoch, !sleeping))
+    }
+
     fn interrupt_sleep(
         &mut self,
         results: &PowerResults,
@@ -431,6 +563,9 @@ pub(super) struct PowerMonitor {
     published: Arc<seeddesk_wait::Signal>,
     commands: SyncSender<QueuedOperation>,
     results: Arc<PowerResults>,
+    /// The last sleep epoch raised because the services stopped answering, not because the
+    /// machine was going to sleep.
+    disturbance: Arc<AtomicU64>,
 }
 
 struct QueuedOperation {
@@ -491,6 +626,8 @@ impl PowerMonitor {
         let wanted = Arc::clone(&desired);
         let requests = Arc::clone(&login_requests);
         let completing = Arc::clone(&results);
+        let disturbance = Arc::new(AtomicU64::new(0));
+        let disturbed = Arc::clone(&disturbance);
         if let Err(error) = thread::Builder::new()
             .name("power-services".into())
             .spawn(move || {
@@ -505,6 +642,7 @@ impl PowerMonitor {
                     }
                 };
                 while !wanted.stopped.load(Ordering::Acquire) {
+                    let mut reconnect = RECONNECT_RETRY;
                     if let Err(error) = run(
                         (&wanted, &woken),
                         &requests,
@@ -517,16 +655,22 @@ impl PowerMonitor {
                         tracing::warn!(event = "power_service_unavailable", error = %error);
                         // Preserve a held sleep delay across service errors until the broker
                         // protects the session.
-                        if connection.delay.is_some() {
-                            connection.epoch = connection.epoch.saturating_add(1);
-                            wanted.raise_session_protection();
-                        }
-                        *shared.lock().unwrap() = PowerState {
+                        let backlights = read_backlights(&backlight_root);
+                        let mut observation = shared.lock().unwrap();
+                        let protecting = connection.disturbed(&observation);
+                        *observation = PowerState {
                             sleep_epoch: connection.epoch,
                             resume_serial: connection.resume,
-                            backlights: read_backlights(&backlight_root),
+                            backlights,
                             ..PowerState::default()
                         };
+                        if let Some((epoch, disturbance)) = protecting {
+                            if disturbance {
+                                disturbed.store(epoch, Ordering::Release);
+                            }
+                            wanted.raise_session_protection(&observation);
+                        }
+                        drop(observation);
                         connection.interrupt_sleep(&completing, &shared, &publishing);
                         publishing.notify();
                         let release =
@@ -546,7 +690,15 @@ impl PowerMonitor {
                                 Ok(false) | Err(_) => break,
                             }
                         }
-                        connection.delay.take();
+                        if connection.delay.take().is_some() {
+                            connection.delay_missing = Some(crate::clock::behaviour());
+                            tracing::warn!(
+                                event = "power_sleep_delay_lost",
+                                "the machine can sleep before SeedDesk locks until a new delay is held"
+                            );
+                            // Nothing holds sleep back now, so the first attempt waits for nothing.
+                            reconnect = Duration::ZERO;
+                        }
                         connection.user_bus = InhibitorClient::default();
                     }
                     connection.interrupt_sleep(&completing, &shared, &publishing);
@@ -554,7 +706,7 @@ impl PowerMonitor {
                     // and a stop ends the thread at once; reconnecting waits
                     // for its retry on behaviour time.
                     let retry =
-                        crate::clock::behaviour_until(crate::clock::behaviour() + RECONNECT_RETRY);
+                        crate::clock::behaviour_until(crate::clock::behaviour() + reconnect);
                     loop {
                         if wanted.stopped.load(Ordering::Acquire) {
                             return;
@@ -598,7 +750,14 @@ impl PowerMonitor {
             published,
             commands,
             results,
+            disturbance,
         }
+    }
+
+    /// Whether sleep epoch `epoch` was raised because the machine's services stopped answering,
+    /// rather than because the machine was going to sleep.
+    pub(super) fn disturbed(&self, epoch: u64) -> bool {
+        epoch != 0 && self.disturbance.load(Ordering::Acquire) == epoch
     }
 
     /// Follows the login this desktop runs inside, and the display manager's
@@ -635,6 +794,7 @@ impl PowerMonitor {
             published: Arc::new(seeddesk_wait::Signal::new()),
             commands,
             results: Arc::new(PowerResults::default()),
+            disturbance: Arc::new(AtomicU64::new(0)),
         }
     }
 
@@ -645,6 +805,26 @@ impl PowerMonitor {
             "only a headless session owns service checkpoints"
         );
         ServiceCheckpoint(Arc::clone(&self.desired))
+    }
+
+    /// Waits until `settled` holds of the names, in order, of the queries awaiting an answer.
+    #[cfg(test)]
+    pub(super) fn wait_until_outstanding(
+        &self,
+        what: &str,
+        guard: &impl seeddesk_wait::Bound,
+        mut settled: impl FnMut(&[&'static str]) -> bool,
+    ) {
+        let reached = self
+            .desired
+            .outstanding
+            .wait_until(guard, |outstanding| {
+                let mut outstanding = outstanding.clone();
+                outstanding.sort_unstable();
+                settled(&outstanding)
+            })
+            .is_some();
+        assert!(reached, "the power service never waited for only {what}");
     }
 
     pub fn snapshot(&self) -> PowerState {
@@ -867,6 +1047,34 @@ impl InhibitorClient {
 }
 
 impl Query {
+    /// The query's name in the journal; never a device, login or request it names.
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Manager => "manager_properties",
+            Self::ActivatePower => "start_upower",
+            Self::PowerOwner => "upower_owner",
+            Self::Battery => "battery",
+            Self::Supply => "supply",
+            Self::Critical => "critical_action",
+            Self::Capability(SleepMode::Suspend) => "can_suspend",
+            Self::Capability(SleepMode::Hibernate) => "can_hibernate",
+            Self::Capability(SleepMode::SuspendThenHibernate) => "can_suspend_then_hibernate",
+            Self::Interface => "manager_interface",
+            Self::Inhibitors => "list_inhibitors",
+            Self::Session => "login",
+            Self::LockedHint => "locked_hint",
+            Self::Sessions => "list_logins",
+            Self::LockOther(_) => "lock_other_login",
+            Self::Delay => "take_sleep_delay",
+            Self::Lid => "take_lid",
+            Self::PowerKey => "take_power_key",
+            Self::BlockSleep => "block_sleep",
+            Self::BlockIdle => "block_idle",
+            Self::Suspend(_) => "sleep",
+            Self::Brightness(_) => "brightness",
+        }
+    }
+
     fn inhibitor(&self) -> Option<PowerInhibitor> {
         match self {
             Self::Delay => Some(PowerInhibitor::SleepDelay),
@@ -881,7 +1089,32 @@ impl Query {
 
 struct Pending {
     query: Query,
+    sent: Instant,
     deadline: Instant,
+    /// The deadline passed and was dealt with; a late answer still counts.
+    expired: bool,
+}
+
+impl Pending {
+    fn new(query: Query) -> Self {
+        Self {
+            query,
+            sent: POWER_SERVICE_CALL.now(),
+            deadline: POWER_SERVICE_CALL.deadline(CALL_TIMEOUT),
+            expired: false,
+        }
+    }
+
+    fn waited_ms(&self) -> u64 {
+        let waited = POWER_SERVICE_CALL
+            .now()
+            .saturating_duration_since(self.sent);
+        u64::try_from(waited.as_millis()).unwrap_or(u64::MAX)
+    }
+
+    fn asks_about(&self, mode: SleepMode) -> bool {
+        matches!(self.query, Query::Capability(asked) if asked == mode)
+    }
 }
 
 fn suspend_pending(pending: &BTreeMap<u32, Pending>) -> bool {
@@ -890,18 +1123,60 @@ fn suspend_pending(pending: &BTreeMap<u32, Pending>) -> bool {
         .any(|call| matches!(call.query, Query::Suspend(_)))
 }
 
+/// What passed its deadline unanswered.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Overdue {
+    /// Questions about sleep modes. They wait behind polkit, so a slow answer says nothing about
+    /// whether logind would still announce a sleep.
+    capabilities: Vec<SleepMode>,
+    /// Anything else: logind or the bus no longer answers.
+    other: Option<&'static str>,
+}
+
+/// Names every query whose deadline passed, once, and keeps it: its late answer still counts.
 /// PrepareForSleep resets the sleep call's deadline while other queries still time out.
-fn overdue(pending: &mut BTreeMap<u32, Pending>, preparing: bool) -> bool {
-    if preparing {
-        for call in pending.values_mut() {
-            if matches!(call.query, Query::Suspend(_)) {
-                call.deadline = POWER_SERVICE_CALL.deadline(CALL_TIMEOUT);
-            }
+fn take_overdue(pending: &mut BTreeMap<u32, Pending>, preparing: bool) -> Overdue {
+    let mut overdue = Overdue::default();
+    for call in pending.values_mut().filter(|call| !call.expired) {
+        if preparing && matches!(call.query, Query::Suspend(_)) {
+            call.deadline = POWER_SERVICE_CALL.deadline(CALL_TIMEOUT);
+        }
+        if !POWER_SERVICE_CALL.expired(call.deadline) {
+            continue;
+        }
+        call.expired = true;
+        tracing::warn!(
+            event = "power_query_expired",
+            query = call.query.name(),
+            waited_ms = call.waited_ms()
+        );
+        match call.query {
+            Query::Capability(mode) => overdue.capabilities.push(mode),
+            _ => overdue.other = overdue.other.or(Some(call.query.name())),
         }
     }
-    pending
+    overdue
+}
+
+/// Asks logind whether it offers `mode`, unless that question already awaits its answer.
+fn ask_sleep_mode(
+    bus: &mut Connection,
+    pending: &mut BTreeMap<u32, Pending>,
+    mode: SleepMode,
+) -> Result<()> {
+    if pending
         .values()
-        .any(|p| POWER_SERVICE_CALL.expired(p.deadline))
+        .any(|call| call.asks_about(mode) && !call.expired)
+    {
+        return Ok(());
+    }
+    pending.retain(|_, call| !call.asks_about(mode));
+    send(
+        bus,
+        pending,
+        Query::Capability(mode),
+        manager(sleep_methods(mode).0),
+    )
 }
 
 fn send(
@@ -911,13 +1186,7 @@ fn send(
     call: Message,
 ) -> Result<()> {
     let serial = bus.send(call)?;
-    pending.insert(
-        serial,
-        Pending {
-            query,
-            deadline: POWER_SERVICE_CALL.deadline(CALL_TIMEOUT),
-        },
-    );
+    pending.insert(serial, Pending::new(query));
     Ok(())
 }
 
@@ -983,6 +1252,7 @@ fn run(
         epoch,
         resume,
         delay,
+        delay_missing,
         user_bus,
         greeter_sent,
         sleep_requests,
@@ -993,6 +1263,7 @@ fn run(
     let mut bus = Connection::open(bus_path, uid)?;
     for rule in [
         "type='signal',sender='org.freedesktop.login1',path='/org/freedesktop/login1',interface='org.freedesktop.login1.Manager',member='PrepareForSleep'",
+        "type='signal',sender='org.freedesktop.login1',path='/org/freedesktop/login1',interface='org.freedesktop.login1.Manager',member='SessionRemoved'",
         "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.freedesktop.login1'",
         "type='signal',sender='org.freedesktop.login1',path='/org/freedesktop/login1',interface='org.freedesktop.DBus.Properties',member='PropertiesChanged'",
         "type='signal',sender='org.freedesktop.UPower',path_namespace='/org/freedesktop/UPower',interface='org.freedesktop.DBus.Properties',member='PropertiesChanged'",
@@ -1037,8 +1308,11 @@ fn run(
     // successful reading.
     let mut inventory_warned = false;
     let mut can_sleep = SleepCapabilities::default();
+    let mut questions = SleepQuestions::new(desired.sleep_questions.load(Ordering::Acquire));
     let mut flags_supported = SleepCapabilities::default();
     let mut last_published = PowerState::default();
+    // The last epoch the session's protection was asked for, once each.
+    let mut protected = *epoch;
     let mut renewed_resume = *resume;
     // The login's own object, once logind named it, and the locked hint last
     // told it; a new connection tells it again.
@@ -1108,6 +1382,14 @@ fn run(
             }
             if message.kind == MessageKind::Signal
                 && message.sender.as_deref() == Some(owner.as_str())
+                && message.path.as_deref() == Some(LOGIN_PATH)
+                && message.is(MANAGER, "SessionRemoved")
+            {
+                // Policy can withhold sleep while another account is logged in.
+                questions.recheck = true;
+            }
+            if message.kind == MessageKind::Signal
+                && message.sender.as_deref() == Some(owner.as_str())
                 && login_path.is_some()
                 && message.path.as_deref() == login_path.as_deref()
             {
@@ -1146,6 +1428,13 @@ fn run(
             let call = pending
                 .remove(&serial)
                 .expect("the authenticated reply is pending");
+            if call.waited_ms() >= SLOW_QUERY.as_millis() as u64 {
+                tracing::warn!(
+                    event = "power_query_slow",
+                    query = call.query.name(),
+                    waited_ms = call.waited_ms()
+                );
+            }
             if message.kind == MessageKind::Error {
                 if let Some(kind) = call.query.inhibitor() {
                     user_bus.refused(kind, &message.error_name.as_deref().unwrap_or("unknown"));
@@ -1211,7 +1500,16 @@ fn run(
                         );
                         state.backlights = read_backlights(backlight_root);
                     }
-                    Query::Capability(mode) => can_sleep.set(mode, false),
+                    Query::Capability(mode) => {
+                        can_sleep.set(mode, false);
+                        if message.error_name.as_deref()
+                            == Some("org.freedesktop.DBus.Error.UnknownMethod")
+                        {
+                            questions.answer(mode, Some("na"));
+                        } else {
+                            questions.failed(mode);
+                        }
+                    }
                     Query::Interface => flags_supported = SleepCapabilities::default(),
                     Query::Battery => {
                         state.battery_percent = None;
@@ -1295,7 +1593,17 @@ fn run(
                         }
                     }
                 }
-                Query::Delay => *delay = user_bus.held(PowerInhibitor::SleepDelay, &message),
+                Query::Delay => {
+                    *delay = user_bus.held(PowerInhibitor::SleepDelay, &message);
+                    if delay.is_some() {
+                        let missing_ms = delay_missing.take().map(|since| {
+                            let missing =
+                                crate::clock::behaviour().saturating_duration_since(since);
+                            u64::try_from(missing.as_millis()).unwrap_or(u64::MAX)
+                        });
+                        tracing::info!(event = "power_sleep_delay_acquired", missing_ms);
+                    }
+                }
                 Query::Lid => lid = user_bus.held(PowerInhibitor::Lid, &message),
                 Query::PowerKey => power_key = user_bus.held(PowerInhibitor::PowerKey, &message),
                 Query::BlockSleep => block_sleep = user_bus.held(PowerInhibitor::Sleep, &message),
@@ -1322,10 +1630,8 @@ fn run(
                     state.backlights = read_backlights(backlight_root);
                 }
                 Query::Capability(mode) => {
-                    can_sleep.set(
-                        mode,
-                        matches!(message.body.as_slice(), [Value::Str(s)] if s == "yes"),
-                    );
+                    let answer = message.body.first().and_then(Value::as_str);
+                    can_sleep.set(mode, questions.answer(mode, answer));
                 }
                 Query::Interface => {
                     // Older logind lacks *WithFlags sleep capability calls.
@@ -1344,6 +1650,11 @@ fn run(
                     let values = message.body.first().context("missing logind properties")?;
                     state.lid_closed = boolean(values.entry("LidClosed"));
                     state.docked = boolean(values.entry("Docked"));
+                    let blocked = values
+                        .entry("BlockInhibited")
+                        .and_then(Value::as_str)
+                        .is_some_and(|what| what.split(':').any(|what| what == "sleep"));
+                    questions.follow_blockers(blocked);
                     if let Some(preparing) = boolean(values.entry("PreparingForSleep")) {
                         transition(&mut state, preparing, epoch, resume);
                     }
@@ -1433,27 +1744,47 @@ fn run(
                 }
             }
         }
-        if state.preparing && desired.prepared.load(Ordering::Acquire) != state.sleep_epoch {
-            desired.raise_session_protection();
-        }
         if bus.is_closed() {
             bail!("system bus connection closed");
         }
-        // A late reply cannot reopen a released inhibitor or accept an old
-        // operation. Reconnect with no capabilities after any bounded timeout.
-        if overdue(&mut user_bus.pending, false) {
-            user_bus.unavailable(&"inhibitor acquisition timed out");
+        // An inhibitor waits behind polkit as well. Its late answer is the soonest it can be held,
+        // and one no longer wanted is let go below, so the request is never given up on.
+        take_overdue(&mut user_bus.pending, false);
+        let overdue = take_overdue(&mut pending, state.preparing);
+        if let Some(query) = overdue.other {
+            bail!("power service did not answer {query} in time");
         }
-        if overdue(&mut pending, state.preparing) {
-            bail!("power service did not answer in time");
+        for mode in overdue.capabilities {
+            can_sleep.set(mode, false);
+            questions.failed(mode);
         }
 
-        if state.preparing && desired.prepared.load(Ordering::Acquire) == state.sleep_epoch {
-            delay.take();
+        if state.preparing || state.resume_serial != renewed_resume {
+            if let Some(operation) = questions.slept() {
+                sleep_requests.remove(&operation.request().expect("a sleep request"));
+                record_result(
+                    &mut state,
+                    results,
+                    published,
+                    &operation,
+                    PowerOutcome::Busy,
+                );
+            }
+        }
+        if state.preparing
+            && desired.prepared.load(Ordering::Acquire) == state.sleep_epoch
+            && delay.take().is_some()
+        {
+            *delay_missing = Some(crate::clock::behaviour());
+            tracing::info!(
+                event = "power_sleep_delay_released",
+                "the session is locked, so the machine may sleep"
+            );
         }
         if state.resume_serial != renewed_resume {
             renewed_resume = state.resume_serial;
             delay_retry = crate::clock::behaviour();
+            questions.due = true;
         }
         let needs = |kind: fn(&Query) -> bool| !user_bus.pending.values().any(|p| kind(&p.query));
         if !state.preparing
@@ -1626,6 +1957,46 @@ fn run(
         state.lid_owned = lid.is_some();
         state.power_key_owned = power_key.is_some();
         state.session_active = active;
+        if let Some(operation) = questions.answered.take() {
+            let mode = operation.sleep_mode().expect("a closed sleep operation");
+            let refusal = if questions.unanswered.contains(&mode) {
+                Some(PowerOutcome::Failed)
+            } else {
+                sleep_refusal(
+                    &state,
+                    mode,
+                    inhibitors_known,
+                    inhibited,
+                    suspend_pending(&pending),
+                )
+            };
+            if let Some(outcome) = refusal {
+                sleep_requests.remove(&operation.request().expect("a sleep request"));
+                record_result(&mut state, results, published, &operation, outcome);
+            } else {
+                // Flag 1 honours all-account inhibitors while same-account locks are
+                // checked via inventory.
+                send(
+                    &mut bus,
+                    &mut pending,
+                    Query::Suspend(operation),
+                    manager(sleep_methods(mode).1).with_body(vec![Value::Uint64(1)]),
+                )?;
+            }
+        }
+        let asked = desired.sleep_questions.load(Ordering::Acquire);
+        questions.due |= asked != questions.asked;
+        questions.asked = asked;
+        questions.follow_active(active);
+        let outstanding = pending
+            .values()
+            .any(|call| matches!(call.query, Query::Capability(_)) && !call.expired);
+        if !state.preparing && questions.take_due(outstanding) {
+            questions.retry = crate::clock::behaviour() + CAPABILITY_RETRY;
+            for mode in SLEEP_MODES {
+                ask_sleep_mode(&mut bus, &mut pending, mode)?;
+            }
+        }
         while let Ok(QueuedOperation {
             operation,
             charge_epoch,
@@ -1665,20 +2036,14 @@ fn run(
                         mode,
                         inhibitors_known,
                         inhibited,
-                        suspend_pending(&pending),
+                        suspend_pending(&pending) || questions.waiting.is_some(),
                     );
                     if let Some(outcome) = outcome {
                         record_result(&mut state, results, published, &operation, outcome);
                     } else {
                         sleep_requests.insert(operation.request().expect("a sleep request"));
-                        // Flag 1 honours all-account inhibitors while same-account locks are
-                        // checked via inventory.
-                        send(
-                            &mut bus,
-                            &mut pending,
-                            Query::Suspend(operation),
-                            manager(sleep_methods(mode).1).with_body(vec![Value::Uint64(1)]),
-                        )?;
+                        questions.waiting = Some(operation);
+                        ask_sleep_mode(&mut bus, &mut pending, mode)?;
                     }
                 }
                 PowerOperation::Brightness { .. } => {
@@ -1766,14 +2131,6 @@ fn run(
             ] {
                 send(&mut bus, &mut pending, query, call)?;
             }
-            for mode in SLEEP_MODES {
-                send(
-                    &mut bus,
-                    &mut pending,
-                    Query::Capability(mode),
-                    manager(sleep_methods(mode).0),
-                )?;
-            }
         }
 
         charge.step(
@@ -1789,7 +2146,13 @@ fn run(
         }
         if state != last_published {
             validate_power_state(&state)?;
-            *shared.lock().unwrap() = state.clone();
+            let mut observation = shared.lock().unwrap();
+            *observation = state.clone();
+            if state.preparing && protected != state.sleep_epoch {
+                protected = state.sleep_epoch;
+                desired.raise_session_protection(&observation);
+            }
+            drop(observation);
             published.notify();
             last_published = state.clone();
         }
@@ -1856,10 +2219,14 @@ fn run(
         {
             next_behaviour = next_behaviour.min(login_retry);
         }
+        if !state.preparing && !questions.unanswered.is_empty() {
+            next_behaviour = next_behaviour.min(questions.retry);
+        }
         let call_deadline = pending
             .values()
             .filter(|p| !(state.preparing && matches!(p.query, Query::Suspend(_))))
             .chain(user_bus.pending.values())
+            .filter(|p| !p.expired)
             .map(|p| p.deadline)
             .min();
         let bound = PowerWaitBound {
@@ -1867,6 +2234,15 @@ fn run(
             call_deadline,
             charge_deadline: charge.next_deadline(),
         };
+        #[cfg(test)]
+        desired.outstanding.update(|outstanding| {
+            *outstanding = pending
+                .values()
+                .chain(user_bus.pending.values())
+                .filter(|call| !call.expired)
+                .map(|call| call.query.name())
+                .collect();
+        });
         let mut watched: Vec<(BorrowedFd<'_>, seeddesk_wait::Interest)> = Vec::with_capacity(5);
         watched.push((bus.as_fd(), seeddesk_wait::Interest::Readable));
         if bus.wants_write() {
@@ -2574,13 +2950,7 @@ mod tests {
             pid: 71,
         };
         let mut client = InhibitorClient::default();
-        client.pending.insert(
-            1,
-            Pending {
-                query: Query::Delay,
-                deadline: POWER_SERVICE_CALL.deadline(CALL_TIMEOUT),
-            },
-        );
+        client.pending.insert(1, Pending::new(Query::Delay));
         client.unavailable(&"helper died");
         assert!(client.pending.is_empty());
         other.write_all(b"still held").unwrap();
@@ -3011,26 +3381,158 @@ mod tests {
     fn a_sleep_preparation_renews_only_the_sleep_call() {
         let passed = POWER_SERVICE_CALL.now();
         let call = |query| Pending {
-            query,
             deadline: passed,
+            ..Pending::new(query)
         };
         let sleep = || Query::Suspend(PowerOperation::Suspend { request: 1 });
         let mut preparing = BTreeMap::from([(1, call(sleep()))]);
-        assert!(
-            !overdue(&mut preparing, true),
+        assert_eq!(
+            take_overdue(&mut preparing, true),
+            Overdue::default(),
             "a sleep preparation is progress on the sleep call"
         );
         assert!(preparing[&1].deadline > passed);
         let mut waiting = BTreeMap::from([(1, call(sleep()))]);
-        assert!(
-            overdue(&mut waiting, false),
+        assert_eq!(
+            take_overdue(&mut waiting, false).other,
+            Some("sleep"),
             "a sleep call nothing has prepared for still times out"
         );
         let mut silent = BTreeMap::from([(1, call(sleep())), (2, call(Query::Inhibitors))]);
-        assert!(
-            overdue(&mut silent, true),
+        assert_eq!(
+            take_overdue(&mut silent, true).other,
+            Some("list_inhibitors"),
             "a preparation does not excuse an unanswered query"
         );
+    }
+
+    /// Only the questions that wait behind polkit may stay unanswered, whatever else is open, and
+    /// each is dealt with once while its late answer still finds it.
+    #[test]
+    fn only_a_sleep_question_may_stay_unanswered() {
+        let passed = POWER_SERVICE_CALL.now();
+        let call = |query| Pending {
+            deadline: passed,
+            ..Pending::new(query)
+        };
+        let mut questions = SLEEP_MODES
+            .into_iter()
+            .zip(1..)
+            .map(|(mode, serial)| (serial, call(Query::Capability(mode))))
+            .collect::<BTreeMap<_, _>>();
+        assert_eq!(
+            take_overdue(&mut questions, false),
+            Overdue {
+                capabilities: SLEEP_MODES.to_vec(),
+                other: None,
+            }
+        );
+        assert_eq!(take_overdue(&mut questions, false), Overdue::default());
+        assert_eq!(questions.len(), 3, "a late answer finds its question");
+        for query in [
+            Query::Manager,
+            Query::ActivatePower,
+            Query::PowerOwner,
+            Query::Battery,
+            Query::Supply,
+            Query::Critical,
+            Query::Interface,
+            Query::Inhibitors,
+            Query::Session,
+            Query::LockedHint,
+            Query::Sessions,
+            Query::LockOther("c2".into()),
+        ] {
+            let name = query.name();
+            let mut pending = BTreeMap::from([
+                (1, call(Query::Capability(SleepMode::Suspend))),
+                (2, call(query)),
+            ]);
+            assert_eq!(
+                take_overdue(&mut pending, false),
+                Overdue {
+                    capabilities: vec![SleepMode::Suspend],
+                    other: Some(name),
+                }
+            );
+        }
+    }
+
+    /// A round follows only what can change an answer, and an answer that was not withheld is not
+    /// asked for again.
+    #[test]
+    fn sleep_questions_are_asked_again_only_for_a_reason() {
+        seeddesk_test_seal::seal_test!();
+        let directory = tempfile::tempdir().unwrap();
+        let clock = crate::clock::harness::HarnessClock::install(directory.path());
+        let mut questions = SleepQuestions::new(0);
+        assert!(questions.take_due(false), "a new connection asks");
+        assert!(questions.answer(SleepMode::Suspend, Some("yes")));
+        assert!(!questions.answer(SleepMode::Hibernate, Some("na")));
+        questions.follow_active(true);
+        questions.follow_blockers(true);
+        questions.follow_blockers(false);
+        clock.advance(CAPABILITY_RETRY * 10);
+        assert!(!questions.take_due(false), "nothing was withheld");
+
+        questions.follow_blockers(true);
+        assert!(!questions.answer(SleepMode::Suspend, Some("challenge")));
+        assert!(!questions.take_due(false), "the blocker still stands");
+        questions.follow_blockers(false);
+        assert!(
+            !questions.take_due(true),
+            "a question under way decides first"
+        );
+        assert!(questions.take_due(false), "the blocker is gone");
+        assert!(!questions.take_due(false), "once");
+        questions.follow_active(false);
+        questions.follow_active(true);
+        assert!(
+            questions.take_due(false),
+            "this login is the active one again"
+        );
+
+        questions.failed(SleepMode::Suspend);
+        assert!(!questions.take_due(false));
+        clock.advance(CAPABILITY_RETRY);
+        assert!(questions.take_due(false), "a failed question is repeated");
+        assert!(questions.answer(SleepMode::Suspend, Some("yes")));
+        clock.advance(CAPABILITY_RETRY);
+        assert!(!questions.take_due(false));
+    }
+
+    /// Services that fail while the machine was going to sleep are the sleep's, even when the
+    /// broker was not handed its announcement yet; the person is told of no disturbance then.
+    #[test]
+    fn only_services_that_fail_outside_a_sleep_are_a_disturbance() {
+        let held = || {
+            let (descriptor, _peer) = std::os::unix::net::UnixStream::pair().unwrap();
+            Some(HeldInhibitor {
+                _fd: descriptor.into(),
+                pid: 71,
+            })
+        };
+        let awake = PowerState {
+            sleep_epoch: 4,
+            ..PowerState::default()
+        };
+        let connection = |delay, epoch| PowerConnection {
+            delay,
+            epoch,
+            ..PowerConnection::default()
+        };
+        assert_eq!(
+            connection(None, 4).disturbed(&awake),
+            None,
+            "nothing is lost with no delay held"
+        );
+        assert_eq!(connection(held(), 4).disturbed(&awake), Some((5, true)));
+        let asleep = PowerState {
+            preparing: true,
+            ..awake.clone()
+        };
+        assert_eq!(connection(held(), 4).disturbed(&asleep), Some((5, false)));
+        assert_eq!(connection(held(), 5).disturbed(&awake), Some((6, false)));
     }
 
     /// In test builds where one process runs many unit tests, only a harnessed monitor (running

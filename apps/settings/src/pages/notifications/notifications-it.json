@@ -29,5 +29,6 @@
   "unconfirmed": "Il desktop non ha risposto in tempo, quindi non si sa se l'ultima modifica è stata applicata. Aggiorna per vedere cosa vale ora.",
   "invalid-reply": "Impossibile leggere la risposta del desktop. Aggiorna per riprovare.",
   "invalid-selection": "Questa scelta non corrisponde più a ciò che mostra il desktop. Aggiorna, poi scegli di nuovo.",
-  "desktop-problem": "Il desktop ha segnalato un problema con le scelte di notifica:"
+  "desktop-problem": "Il desktop ha segnalato un problema con le scelte di notifica:",
+  "unsaved-what": "le scelte per le notifiche"
 }

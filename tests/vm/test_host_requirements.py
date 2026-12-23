@@ -1029,3 +1029,62 @@ class PacmanDependencyFixtures(unittest.TestCase):
     def test_no_package_repair_is_printed_for_an_inapplicable_need(self):
         requirements = host_requirements.load(ROOT, identity={"ID": "arch"})
         self.assertEqual(host_repair.repair(requirements, ["namespace-policy"]), "")
+
+
+class RustToolchainReadinessTests(unittest.TestCase):
+    def test_rust_toolchain_problem_checks_pinned_targets_and_never_creates_a_store(self):
+        import rust_toolchain
+
+        checkout = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        atomic_file.write_text(
+            checkout / "rust-toolchain.toml",
+            '[toolchain]\nchannel = "1.97.1"\nprofile = "minimal"\n'
+            'components = ["clippy", "rustfmt", "llvm-tools"]\n'
+            'targets = ["wasm32-unknown-unknown"]\n',
+            encoding="utf-8",
+        )
+        selector = rust_toolchain.Selector("/usr/bin/rustup")
+
+        with mock.patch.dict(os.environ, {"HOME": str(home)}, clear=True), \
+                mock.patch.object(rust_toolchain, "select", return_value=selector), \
+                patch_run(side_effect=AssertionError("must not invoke rustup without settings.toml")):
+            problem = host_requirements.rust_toolchain_problem(checkout)
+        self.assertIn("1.97.1", problem)
+        self.assertFalse((home / ".rustup").exists())
+
+        (home / ".rustup").mkdir()
+        atomic_file.write_text(home / ".rustup/settings.toml", 'version = "12"\n', encoding="utf-8")
+
+        # Release present, pinned target missing -> reports missing target and install-toolchain repair.
+        with mock.patch.dict(os.environ, {"HOME": str(home)}, clear=True), \
+                mock.patch.object(rust_toolchain, "select", return_value=selector), \
+                patch_run(return_value=completed(0, "rustc 1.97.1\n")), \
+                mock.patch.object(rust_toolchain, "installed_targets",
+                                  return_value=frozenset({"x86_64-unknown-linux-gnu"})):
+            problem = host_requirements.rust_toolchain_problem(checkout)
+        self.assertEqual(problem, "Rust 1.97.1 is missing pinned target(s) wasm32-unknown-unknown")
+        self.assertIn("./scripts/cargo.sh install-toolchain",
+                      host_requirements.describe([], problem, "install"))
+
+        # Release present, pinned target present -> ready.
+        with mock.patch.dict(os.environ, {"HOME": str(home)}, clear=True), \
+                mock.patch.object(rust_toolchain, "select", return_value=selector), \
+                patch_run(return_value=completed(0, "rustc 1.97.1\n")), \
+                mock.patch.object(rust_toolchain, "installed_targets",
+                                  return_value=frozenset({"x86_64-unknown-linux-gnu", "wasm32-unknown-unknown"})):
+            self.assertIsNone(host_requirements.rust_toolchain_problem(checkout))
+
+        # Empty targets -> ready without querying targets.
+        atomic_file.write_text(
+            checkout / "rust-toolchain.toml",
+            '[toolchain]\nchannel = "1.97.1"\nprofile = "minimal"\n'
+            'components = ["clippy", "rustfmt", "llvm-tools"]\n',
+            encoding="utf-8",
+        )
+        with mock.patch.dict(os.environ, {"HOME": str(home)}, clear=True), \
+                mock.patch.object(rust_toolchain, "select", return_value=selector), \
+                patch_run(return_value=completed(0, "rustc 1.97.1\n")), \
+                mock.patch.object(rust_toolchain, "installed_targets",
+                                  side_effect=AssertionError("empty targets should not query targets")):
+            self.assertIsNone(host_requirements.rust_toolchain_problem(checkout))

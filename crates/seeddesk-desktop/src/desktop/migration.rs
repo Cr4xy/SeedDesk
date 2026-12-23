@@ -619,7 +619,10 @@ pub(super) fn handle_window_arrival(
             || parent.is_some_and(|parent| {
                 focused_window_place(state) == Some(window_place(state, parent))
             })
-            || arriving_window_continues_the_focused_program(state, target));
+            || state
+                .focused_window
+                .is_some_and(|focused| arriving_window_continues(state, target, focused))
+            || arriving_window_answers_a_close(state, target, parent));
     if foreground {
         focus_arriving_window(state, target);
         if generation.attention_windows.contains(&target) {
@@ -654,24 +657,32 @@ fn nothing_holds_the_keyboard(state: &DesktopState) -> bool {
         .is_none_or(|focused| !window_may_hold_focus(state, focused))
 }
 
-/// Continues focused program via same connection (requiring non-empty identity so silent launch
+/// Whether a window is what its program has to say to being closed, such as a question about
+/// unsaved work: the window the person closed gave the keyboard on, where it still is.
+fn arriving_window_answers_a_close(state: &DesktopState, target: u64, parent: Option<u64>) -> bool {
+    closing_windows_that_gave_the_keyboard_to(state.focused_window)
+        .into_iter()
+        .any(|closing| {
+            parent.is_some_and(|parent| window_place(state, parent) == window_place(state, closing))
+                || arriving_window_continues(state, target, closing)
+        })
+}
+
+/// Continues the program of `in_use` via same connection (requiring non-empty identity so silent launch
 /// helpers cannot steal focus from SeedTerm and strand a file dialog) or same per-launch X11 server
 /// (X11 lacks activation tokens and apps like `xev` set no class).
-fn arriving_window_continues_the_focused_program(state: &DesktopState, target: u64) -> bool {
+fn arriving_window_continues(state: &DesktopState, target: u64, in_use: u64) -> bool {
     let Some(arriving_window) = state.windows.iter().find(|window| window.id == target) else {
         return false;
     };
-    let Some(focused) = state.focused_window else {
-        return false;
-    };
-    let place = window_place(state, focused);
+    let place = window_place(state, in_use);
     let in_use_window = state
         .windows
         .iter()
         .find(|window| window.id == place)
         .or_else(|| {
-            (place != focused)
-                .then(|| state.windows.iter().find(|window| window.id == focused))
+            (place != in_use)
+                .then(|| state.windows.iter().find(|window| window.id == in_use))
                 .flatten()
         });
     let Some(in_use_window) = in_use_window else {

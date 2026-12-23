@@ -97,8 +97,10 @@ const INPUT_TIME_STEP: u32 = 10_000;
 
 pub(crate) struct HeadlessMutator {
     /// The window itself. Fields are dropped in order, so the window closes
-    /// its Wayland objects and its workers before the desk is stopped.
-    pub(crate) mutator: Mutator,
+    /// its Wayland objects and its workers before the desk is stopped. Boxed
+    /// because one test opens many windows, and each would otherwise take its
+    /// whole size of that test's stack several times over.
+    pub(crate) mutator: Box<Mutator>,
     event_loop: EventLoop<'static, Mutator>,
     /// The loop a whole turn runs on ([`Self::whole_turn`]): it holds nothing
     /// of the window's, only the wake that ends its first wait.
@@ -352,7 +354,7 @@ impl HeadlessMutator {
             .map_err(|error| error.to_string())
             .expect("give the loop of whole turns its wake");
         let mut headless = Self {
-            mutator,
+            mutator: Box::new(mutator),
             event_loop,
             turn_loop,
             turn_wake,
@@ -502,6 +504,11 @@ impl HeadlessMutator {
         self.settle();
     }
 
+    pub(crate) fn suspend(&mut self, suspended: bool) {
+        self.desk.suspend(suspended);
+        self.settle();
+    }
+
     pub(crate) fn settle_filesystem(&mut self) {
         self.finish(Lane::Filesystem);
     }
@@ -646,7 +653,7 @@ impl HeadlessMutator {
         let serial = self.next_serial();
         let queue = self.mutator.queue_handle.clone();
         KeyboardHandler::enter(
-            &mut self.mutator,
+            &mut *self.mutator,
             &self.connection,
             &queue,
             &keyboard,
@@ -664,7 +671,7 @@ impl HeadlessMutator {
         let serial = self.next_serial();
         let queue = self.mutator.queue_handle.clone();
         KeyboardHandler::leave(
-            &mut self.mutator,
+            &mut *self.mutator,
             &self.connection,
             &queue,
             &keyboard,
@@ -762,7 +769,7 @@ impl HeadlessMutator {
         let mut pressed = key(keysym, text);
         pressed.time = time;
         KeyboardHandler::press_key(
-            &mut self.mutator,
+            &mut *self.mutator,
             &self.connection,
             &queue,
             &keyboard,
@@ -773,7 +780,7 @@ impl HeadlessMutator {
         released.time = time.wrapping_add(1);
         let serial = self.next_serial();
         KeyboardHandler::release_key(
-            &mut self.mutator,
+            &mut *self.mutator,
             &self.connection,
             &queue,
             &keyboard,
@@ -794,7 +801,7 @@ impl HeadlessMutator {
         let mut pressed = key(keysym, text);
         pressed.time = time;
         KeyboardHandler::press_key(
-            &mut self.mutator,
+            &mut *self.mutator,
             &self.connection,
             &queue,
             &keyboard,
@@ -834,7 +841,7 @@ impl HeadlessMutator {
         self.input_time = self.input_time.max(released.time);
         let serial = self.next_serial();
         KeyboardHandler::release_key(
-            &mut self.mutator,
+            &mut *self.mutator,
             &self.connection,
             &queue,
             &keyboard,
@@ -853,7 +860,7 @@ impl HeadlessMutator {
             .expect("the desk's seat gave the window a pointer");
         let queue = self.mutator.queue_handle.clone();
         PointerHandler::pointer_frame(
-            &mut self.mutator,
+            &mut *self.mutator,
             &self.connection,
             &queue,
             &pointer,
@@ -890,6 +897,18 @@ impl HeadlessMutator {
         let time = self.next_time();
         let events = self.pointer_enter_and_motion(&surface, position, time);
         self.pointer_frame(&events);
+        self.settle();
+    }
+
+    /// The pointer goes to another window, as the desktop tells this one.
+    pub(crate) fn point_away(&mut self) {
+        let surface = self.mutator.window.wl_surface().clone();
+        let serial = self.next_serial();
+        self.pointer_frame(&[PointerEvent {
+            surface,
+            position: (0.0, 0.0),
+            kind: PointerEventKind::Leave { serial },
+        }]);
         self.settle();
     }
 
@@ -944,7 +963,7 @@ impl HeadlessMutator {
         let queue = self.mutator.queue_handle.clone();
         let serial = self.next_serial();
         KeyboardHandler::update_modifiers(
-            &mut self.mutator,
+            &mut *self.mutator,
             &self.connection,
             &queue,
             &keyboard,

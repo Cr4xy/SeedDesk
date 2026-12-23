@@ -130,6 +130,8 @@ pub struct Spec<'a> {
     pub width: i32,
     pub focused: Option<usize>,
     pub memory: Option<&'a WrapMemory>,
+    /// Whether every line of the message is one value, which a right click offers to copy.
+    pub values: bool,
 }
 
 /// Caches wrapped message lines across frames because wrapping long licences costs more than one
@@ -143,18 +145,20 @@ struct Remembered {
     pixels: u32,
     scale: i32,
     face: seeddesk_ui::appearance::theme::Face,
+    face_id: seeddesk_ui::text_layout::FaceId,
     lines: std::rc::Rc<[String]>,
 }
 
 impl WrapMemory {
     fn wrap(&self, text: &Text, message: &str, width: i32, pixels: f32) -> std::rc::Rc<[String]> {
-        let (scale, face) = (text.scale(), text.measured_face());
+        let (scale, face, face_id) = (text.scale(), text.measured_face(), text.measured_face_id());
         let mut remembered = self.0.borrow_mut();
         if let Some(kept) = remembered.as_ref().filter(|kept| {
             kept.width == width
                 && kept.pixels == pixels.to_bits()
                 && kept.scale == scale
                 && kept.face == face
+                && kept.face_id == face_id
                 && kept.message == message
         }) {
             return kept.lines.clone();
@@ -166,6 +170,7 @@ impl WrapMemory {
             pixels: pixels.to_bits(),
             scale,
             face,
+            face_id,
             lines: lines.clone(),
         });
         lines
@@ -208,7 +213,15 @@ impl<'a> Spec<'a> {
             width: standard_width(),
             focused: None,
             memory: None,
+            values: false,
         }
+    }
+
+    /// Every line of the message is one value to read and copy.
+    #[must_use]
+    pub const fn of_values(mut self) -> Self {
+        self.values = true;
+        self
     }
 
     #[must_use]
@@ -393,6 +406,9 @@ pub struct Placed {
     /// The lines of the message that are shown, already broken to fit, and a
     /// last line saying how to see the rest when they do not all fit.
     pub lines: Vec<(Rect, String)>,
+    /// For a message of values, whether each of `lines` begins one rather than carrying on the
+    /// one above.
+    pub value_starts: Vec<bool>,
     pub note: Rect,
     pub note_lines: Vec<(Rect, String)>,
     pub complaint: Rect,
@@ -416,6 +432,7 @@ impl Default for Placed {
             message_max_scroll: 0,
             message_line_height: 1,
             lines: Vec::new(),
+            value_starts: Vec::new(),
             note: Rect::EMPTY,
             note_lines: Vec::new(),
             complaint: Rect::EMPTY,
@@ -474,6 +491,7 @@ impl Placed {
             message_max_scroll: self.message_max_scroll,
             message_line_height: self.message_line_height,
             lines: lines(&self.lines),
+            value_starts: self.value_starts.clone(),
             note: up(self.note),
             note_lines: lines(&self.note_lines),
             complaint: up(self.complaint),
@@ -688,6 +706,15 @@ pub fn layout(window: Rect, text: &Text, spec: &Spec, style: &DialogStyle) -> Pl
         crate::scrollbar::Scrollbar::NONE
     };
     let mut shown: Vec<String> = lines.iter().skip(first).take(capacity).cloned().collect();
+    let value_starts = if spec.values {
+        begins_line(spec.message, &lines)
+            .into_iter()
+            .skip(first)
+            .take(capacity)
+            .collect()
+    } else {
+        Vec::new()
+    };
     if scrolling && !spec.message_scrollbar {
         shown.push(crate::localization::text(MORE_HINT).to_owned());
     }
@@ -724,6 +751,7 @@ pub fn layout(window: Rect, text: &Text, spec: &Spec, style: &DialogStyle) -> Pl
         message_max_scroll,
         message_line_height: line_height,
         lines: placed_lines,
+        value_starts,
         note,
         note_lines: placed_note,
         complaint,
@@ -731,6 +759,28 @@ pub fn layout(window: Rect, text: &Text, spec: &Spec, style: &DialogStyle) -> Pl
         content,
         buttons,
     }
+}
+
+/// Whether each row `source` was wrapped into begins one of its lines.
+fn begins_line(source: &str, rows: &[String]) -> Vec<bool> {
+    let mut cursor = 0;
+    rows.iter()
+        .enumerate()
+        .map(|(index, row)| {
+            let Some(gap) = source[cursor..].find(row.as_str()) else {
+                return true;
+            };
+            // An empty row is found where the last one ended, in front of its own break.
+            let begins =
+                index == 0 || row.is_empty() || source[cursor..cursor + gap].contains('\n');
+            cursor += gap + row.len();
+            if row.is_empty() && index > 0 {
+                let rest = &source[cursor..];
+                cursor += rest.find('\n').map_or(rest.len(), |at| at + 1);
+            }
+            begins
+        })
+        .collect()
 }
 
 fn place_lines(area: Rect, lines: Vec<String>, line_height: i32) -> Vec<(Rect, String)> {
@@ -786,7 +836,13 @@ pub fn paint(
     placed
         .message_bar
         .paint(canvas, crate::scrollbar::Look::STANDARD);
-    for (rect, line) in &placed.lines {
+    let mut value = None;
+    for (index, (rect, line)) in placed.lines.iter().enumerate() {
+        if placed.value_starts.get(index) == Some(&true) || index == 0 && spec.values {
+            // The one before ends first: scopes give back what stood when they began.
+            drop(value.take());
+            value = Some(crate::shown_text::value());
+        }
         text.draw_in(
             canvas,
             *rect,
@@ -796,6 +852,7 @@ pub fn paint(
             style.ink,
         );
     }
+    drop(value);
     for (rect, line) in &placed.note_lines {
         text.draw_in(
             canvas,
@@ -1010,6 +1067,42 @@ mod tests {
     use crate::theme;
     use crate::widget::Hierarchy;
     use seeddesk_ui::ButtonState;
+
+    #[test]
+    fn each_line_of_values_is_copied_whole_however_it_wraps() {
+        let source = "Name: a\u{3000}\n\nPath: /one/two three/four\nEnd: é";
+        let rows = ["Name: a", "", "Path: /one/two", "three/four", "End: é"].map(String::from);
+        assert_eq!(
+            super::begins_line(source, &rows),
+            [true, true, true, false, true]
+        );
+
+        let text = Text::new().unwrap();
+        let style = DialogStyle::standard();
+        let long = format!("Path: {}", "folder/".repeat(40));
+        let message = format!("Name: plain\n{long}");
+        let spec = Spec::new("Properties", &message, &ANSWERS)
+            .scrollable()
+            .of_values();
+        let placed = layout(WINDOW, &text, &spec, &style);
+        assert!(placed.lines.len() > 2, "the path wraps");
+        let mut bytes = vec![0; (WINDOW.width * WINDOW.height * 4) as usize];
+        let ((), shown) =
+            crate::shown_text::recording(Vec::new(), (1, (WINDOW.width, WINDOW.height)), || {
+                let mut canvas = Canvas::new(&mut bytes, WINDOW.width, WINDOW.height, 1);
+                paint(&mut canvas, &text, &placed, &spec, &style, |_| {
+                    ButtonState::Idle
+                });
+            });
+        let copied = |index: usize| {
+            let row = placed.lines[index].0;
+            shown.control_text_at(row.x as f32 + 4.0, row.centre_y() as f32)
+        };
+        assert_eq!(copied(0).as_deref(), Some("Name: plain"));
+        for row in 1..placed.lines.len() {
+            assert_eq!(copied(row).as_deref(), Some(long.as_str()));
+        }
+    }
 
     const WINDOW: Rect = Rect::new(0, 0, 900, 640);
     const ANSWERS: [Button<'static>; 3] = [

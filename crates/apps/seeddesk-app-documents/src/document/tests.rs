@@ -289,6 +289,55 @@ fn saves_after_the_one_that_created_a_free_name_replace_it() {
     assert_eq!(flow.publication_for(&chosen), Publication::Replace);
 }
 
+/// A pinned save checks the file it replaces through the very descriptor it
+/// publishes against, so a newer file that appears while it is staged stays.
+#[test]
+fn a_pinned_save_never_replaces_a_file_that_changed_while_it_was_staged() {
+    use std::io::Write;
+    let directory = Directory::new("document-pinned-save");
+    directory.write("pic.png", b"opened");
+    let path = directory.join("pic.png");
+    let mut flow = native_in(&directory, super::background::own_or_system);
+    flow.opened(&path);
+    flow.changed(Instant::now());
+    let mut save = |meanwhile: Option<&'static [u8]>| {
+        let permit = flow.prepare_save().unwrap();
+        let shown = path.clone();
+        let (tell, changed) = std::sync::mpsc::channel();
+        flow.save_in_background_pinned_prepared(permit, path.clone(), move |destination| {
+            let mut stage = seeddesk_atomic_file::PinnedReplacing::create_exact(destination.path())
+                .map_err(|error| error.to_string())?;
+            stage
+                .write_all(b"mine")
+                .map_err(|error| error.to_string())?;
+            if let Some(theirs) = meanwhile {
+                seeddesk_atomic_file::write(&shown, theirs).unwrap();
+            }
+            let published = destination.publish(stage);
+            let refused = published
+                .as_ref()
+                .is_err_and(seeddesk_atomic_file::destination_changed);
+            tell.send(refused).unwrap();
+            published
+                .map(|receipt| receipt.is_some())
+                .map_err(|error| error.to_string().into())
+        });
+        let finished = flow.finish_saves_for_test().remove(0);
+        (finished, changed.recv().unwrap(), flow.unsaved())
+    };
+
+    let (finished, refused, unsaved) = save(Some(b"theirs"));
+    assert!(refused && unsaved, "the edits are kept");
+    assert!(finished.current && finished.failure_message.is_some());
+    assert!(matches!(finished.result, super::SaveResult::Failed(_)));
+    assert_eq!(std::fs::read(&path).unwrap(), b"theirs");
+
+    let (finished, refused, unsaved) = save(None);
+    assert!(!refused && !unsaved);
+    assert_eq!(finished.result, super::SaveResult::Written);
+    assert_eq!(std::fs::read(&path).unwrap(), b"mine");
+}
+
 /// The chooser only asked "Replace pic.png?" about a link another account
 /// planted; the save refuses it and keeps the edits.
 #[test]

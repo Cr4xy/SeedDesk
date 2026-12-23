@@ -6,3 +6,4 @@ pub use appearance::*;
 use seeddesk_interaction::clock;
 use seeddesk_text::text_layout;
 pub mod theme_check;
+pub mod theme_convert;

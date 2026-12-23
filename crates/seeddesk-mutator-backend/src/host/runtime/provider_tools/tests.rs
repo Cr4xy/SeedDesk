@@ -253,6 +253,7 @@ fn a_parked_chat_retains_role_changes_across_restart_until_its_first_input() {
         coordinator: false,
         children: true,
         child_change: None,
+        child_changes: Vec::new(),
         id: "11111111111111111111111111111111".to_owned(),
         model: AgentModel::CodexSol,
         wake_on: Default::default(),

@@ -8,10 +8,11 @@
 //!
 //! The person installs it, in their own terminal: **Keep history** opens
 //! SeedTerm with one line typed in and not run, which runs [`INSTALL`] for that
-//! machine. The script copies the recorder and [`SETUP`] there with the
-//! person's own `scp`, then runs the setup through `ssh -t`, so a password or
-//! a `sudo` prompt (keeping user services running after logout can need one)
-//! is answered where the person can see what asks. Both scripts are plain,
+//! machine. The script sends the recorder and [`SETUP`] there through the
+//! person's own `ssh`, which reaches every name this window can watch, then
+//! runs the setup through `ssh -t`, so a password or a `sudo` prompt (keeping
+//! user services running after logout can need one) is answered where the
+//! person can see what asks. Both scripts are plain,
 //! commented shell beside the recorder in this app's state directory, where
 //! the person can read them before pressing Enter.
 //!
@@ -55,7 +56,7 @@ machine=$1
 mode=${2:-}
 here=$(dirname "$0")
 version=@VERSION@
-# The files are copied into a folder of this run's own there, then renamed
+# The files are sent into a folder of this run's own there, then renamed
 # into place. The recorder there may be this very version, running, and a
 # running program's file cannot be written over, only replaced. The setup
 # removes such a folder that an interrupted run left behind.
@@ -67,14 +68,16 @@ else
     batch=
     echo "Installing Task Manager's history service on $machine..."
 fi
+# Your login shell there may not be a POSIX one, so sh runs every command.
+# The files go through ssh itself: scp reads a name with a colon in it, such
+# as an IPv6 address or ssh://HOST:PORT, differently.
 # shellcheck disable=SC2086
-ssh $batch -o ConnectTimeout=15 -- "$machine" "mkdir -p $upload"
-# shellcheck disable=SC2086
-scp -q $batch -o ConnectTimeout=15 -- "$here/task-manager-recorder-$version" "$here/setup-$version.sh" "$machine:$upload/"
+tar -C "$here" -cf - "task-manager-recorder-$version" "setup-$version.sh" |
+    ssh $batch -o ConnectTimeout=15 -- "$machine" "sh -c 'mkdir -p $upload && tar -C $upload -xf -'"
 if [ "$mode" = --update ]; then
-    ssh -o BatchMode=yes -o ConnectTimeout=15 -- "$machine" "$place && sh @REMOTE@/setup-$version.sh --update"
+    ssh -o BatchMode=yes -o ConnectTimeout=15 -- "$machine" "sh -c '$place && sh @REMOTE@/setup-$version.sh --update'"
 else
-    ssh -t -o ConnectTimeout=15 -- "$machine" "$place && sh @REMOTE@/setup-$version.sh"
+    ssh -t -o ConnectTimeout=15 -- "$machine" "sh -c '$place && sh @REMOTE@/setup-$version.sh'"
 fi
 "#;
 
@@ -86,6 +89,8 @@ const SETUP: &str = r#"#!/bin/sh
 # and, unless --update, asks systemd to keep your user services running after
 # you log out, which is what keeps the history while nobody is logged in.
 set -eu
+# This copy goes again however the setup ends.
+trap 'rm -f -- "$0"' EXIT
 version=@VERSION@
 directory="$HOME/@REMOTE@"
 if [ "${1:-}" = --update ]; then
@@ -95,11 +100,10 @@ if [ "${1:-}" = --update ]; then
     active=$(systemctl --user is-active @SERVICE@ 2>/dev/null) || true
     case "$enabled" in
         masked*)
-            # You masked it: nothing is replaced. Only this copy goes again.
+            # You masked it: nothing is replaced.
             if [ "$(readlink "$directory/task-manager-recorder" 2>/dev/null)" != "task-manager-recorder-$version" ]; then
                 rm -f -- "$directory/task-manager-recorder-$version"
             fi
-            rm -f -- "$0"
             exit 0
             ;;
     esac
@@ -111,7 +115,7 @@ chmod 0755 "$directory/task-manager-recorder-$version"
 status=0
 "$directory/task-manager-recorder-$version" --check >/dev/null 2>&1 || status=$?
 if [ "$status" -ne 2 ]; then
-    rm -f -- "$directory/task-manager-recorder-$version" "$0"
+    rm -f -- "$directory/task-manager-recorder-$version"
     echo "Task Manager's history service cannot run on $(hostname): its system is too old or not x86_64 Linux. Nothing was installed." >&2
     exit 1
 fi
@@ -156,11 +160,13 @@ if [ "${1:-}" != --update ]; then
     user=$(id -un)
     if [ "$(loginctl show-user "$user" -p Linger --value 2>/dev/null)" != yes ]; then
         echo "Keeping your user services running after you log out:"
-        loginctl enable-linger "$user" 2>/dev/null || sudo loginctl enable-linger "$user"
+        # The service runs already: without this it only stops at logout.
+        loginctl enable-linger "$user" 2>/dev/null ||
+            sudo loginctl enable-linger "$user" ||
+            echo "Warning: user services will stop when you log out of $(hostname), and no history is kept while they are stopped. To change that, run there: sudo loginctl enable-linger $user" >&2
     fi
     echo "Task Manager's history service runs on $(hostname). Its history starts now."
 fi
-rm -f -- "$0"
 "#;
 
 fn filled(template: &str) -> String {
@@ -287,16 +293,19 @@ mod tests {
         // Copied into a folder of the run's own, then renamed into place on
         // the machine, never written over the files there.
         assert!(install.contains("upload=.local/share/seeddesk-task-manager/upload-$$"));
-        assert!(install.contains(r#""$machine:$upload/""#));
-        assert!(!install.contains(r#""$machine:.local/share/seeddesk-task-manager/""#));
+        assert!(
+            !install.contains("scp -"),
+            "every name ssh takes is reached"
+        );
         assert!(install.contains(
             "mv -f -- $upload/task-manager-recorder-$version $upload/setup-$version.sh .local/share/seeddesk-task-manager/"
         ));
         assert!(install.contains(
-            r#""$place && sh .local/share/seeddesk-task-manager/setup-$version.sh --update""#
+            r#""sh -c '$place && sh .local/share/seeddesk-task-manager/setup-$version.sh --update'""#
         ));
-        assert!(install
-            .contains(r#""$place && sh .local/share/seeddesk-task-manager/setup-$version.sh""#));
+        assert!(install.contains(
+            r#""sh -c '$place && sh .local/share/seeddesk-task-manager/setup-$version.sh'""#
+        ));
         let setup = std::fs::read_to_string(
             scratch
                 .path
@@ -343,6 +352,17 @@ mod tests {
         commands: &Path,
         machine: &Path,
         mode: Option<&str>,
+        state: (&str, &str),
+    ) {
+        install_as("box", script, commands, machine, mode, state);
+    }
+
+    fn install_as(
+        name: &str,
+        script: &Path,
+        commands: &Path,
+        machine: &Path,
+        mode: Option<&str>,
         (enabled, active): (&str, &str),
     ) {
         let path = format!(
@@ -352,9 +372,10 @@ mod tests {
         );
         let status = std::process::Command::new("sh")
             .arg(script)
-            .arg("box")
+            .arg(name)
             .args(mode)
             .env("PATH", path)
+            .env("MACHINE_NAME", name)
             .env("MACHINE_HOME", machine)
             .env("SERVICE_ENABLED", enabled)
             .env("SERVICE_ACTIVE", active)
@@ -378,20 +399,14 @@ mod tests {
             &commands,
             "ssh",
             r#"while [ "$1" != -- ]; do shift; done
-[ "$2" = box ] || exit 255
+[ "$2" = "$MACHINE_NAME" ] || exit 255
+# What a login shell that is not POSIX is given: one sh and its command.
+case "$3" in "sh -c '"*"'") ;; *) exit 254 ;; esac
 cd "$MACHINE_HOME" && HOME=$MACHINE_HOME exec sh -c "$3"
 "#,
         );
-        stand_in(
-            &commands,
-            "scp",
-            r#"while [ "$1" != -- ]; do shift; done
-shift
-recorder=$1 setup=$2
-case "$3" in box:*) ;; *) exit 1 ;; esac
-cp -- "$recorder" "$setup" "$MACHINE_HOME/${3#box:}"
-"#,
-        );
+        stand_in(&commands, "scp", "exit 1\n");
+        stand_in(&commands, "sudo", "exit 1\n");
         stand_in(
             &commands,
             "systemctl",
@@ -524,6 +539,53 @@ esac
                 .collect();
             assert_eq!(systemctl_asked(&machine), expected, "{state:?}");
         }
+    }
+
+    #[test]
+    fn every_name_ssh_takes_is_installed_on() {
+        let scratch = Directory::new("task-manager-install-names");
+        let (script, commands, machine) = machine_in(&scratch);
+        let installed = machine
+            .join(REMOTE_DIRECTORY)
+            .join(format!("task-manager-recorder-{RECORDER_VERSION}"));
+        for name in ["me@box", "ssh://me@box:2222", "fe80::1", "box:2222"] {
+            install_as(
+                name,
+                &script,
+                &commands,
+                &machine,
+                None,
+                ("not-found", "inactive"),
+            );
+            assert!(installed.exists(), "{name}");
+            std::fs::remove_dir_all(machine.join(REMOTE_DIRECTORY)).unwrap();
+        }
+    }
+
+    #[test]
+    fn services_that_stop_at_logout_are_a_warning_and_not_a_failed_install() {
+        let scratch = Directory::new("task-manager-install-linger");
+        let (script, commands, machine) = machine_in(&scratch);
+        stand_in(
+            &commands,
+            "loginctl",
+            "[ \"$1\" = show-user ] && echo no && exit 0\nexit 1\n",
+        );
+        install_on(
+            &script,
+            &commands,
+            &machine,
+            None,
+            ("not-found", "inactive"),
+        );
+        assert_eq!(
+            systemctl_asked(&machine),
+            ["--user daemon-reload", "--user enable", "--user restart"]
+        );
+        let setup = machine
+            .join(REMOTE_DIRECTORY)
+            .join(format!("setup-{RECORDER_VERSION}.sh"));
+        assert!(!setup.exists(), "the setup removes itself");
     }
 
     #[test]

@@ -73,10 +73,6 @@ PICTURES = "style-gallery-pictures"
 PROFILE = re.compile(r"-(text-[0-9]+(?:-contrast)?)(?:[-.]|$)")
 # What a theme name may be (`theme::is_file_name`).
 THEME_NAME = re.compile(r"[a-z][a-z0-9-]{0,63}")
-# Generated screen-effect themes over Original (`seeddesk_ui::appearance::effect::gallery_theme`),
-# named by EFFECTS templates or "layers"; never shipped.
-EFFECT_PREFIX = "effect-"
-EFFECTS = Path("crates/seeddesk-appearance/src/appearance/effect")
 # Fixture lines that select the theme, which a baseline checkout predating
 # themes cannot compile; a baseline draws Original without them.
 THEME_SELECTION_MARKER = "// style-gallery: theme"
@@ -91,17 +87,39 @@ TRUSTED_MASK_SUFFIX = ".trusted-mask"
 TRUSTED_MASK_MAGIC = b"SDTM\x01\x00\x00\x00"
 
 
-def effect_themes(root: Path = ROOT) -> list[str]:
-    effects = sorted(path.stem for path in (root / EFFECTS).glob("*.glsl"))
-    return [f"{EFFECT_PREFIX}{effect}" for effect in effects + (["layers"] if effects else [])]
+def shipped_theme_path(name: str, root: Path = ROOT) -> Path | None:
+    if not (name.replace("-", "").isalnum() and name[:1].isalpha()) or name in {"tjm", "order"}:
+        return None
+    flat = root / THEMES / f"{name}.json"
+    if flat.is_file():
+        return flat
+    packaged = root / THEMES / name / "theme.json"
+    if packaged.is_file():
+        return packaged
+    return None
+
+
+def shipped_theme_names(root: Path = ROOT) -> list[str]:
+    themes_dir = root / THEMES
+    if not themes_dir.is_dir():
+        return []
+    names: set[str] = set()
+    for entry in themes_dir.iterdir():
+        if entry.name.startswith("."):
+            continue
+        if entry.is_dir() and (entry / "theme.json").is_file():
+            names.add(entry.name)
+        elif entry.is_file() and entry.suffix == ".json" and entry.stem not in {"tjm", "order"}:
+            names.add(entry.stem)
+    return sorted(names)
 
 
 def select_theme(name: str, root: Path = ROOT) -> str:
     name = name.lower()
-    if name == PROBE or name in effect_themes(root) or (name.replace("-", "").isalnum() and name[:1].isalpha() and (root / THEMES / f"{name}.json").is_file()):
+    if name == PROBE or shipped_theme_path(name, root) is not None:
         return name
-    shipped = sorted(path.stem for path in (root / THEMES).glob("*.json"))
-    raise ValueError(f"Unknown theme {name!r}; this revision provides {', '.join(shipped + [PROBE] + effect_themes(root))}")
+    shipped = shipped_theme_names(root)
+    raise ValueError(f"Unknown theme {name!r}; this revision provides {', '.join(shipped + [PROBE])}")
 
 
 @dataclass(frozen=True)
@@ -116,15 +134,13 @@ class Choice:
 
 def chosen(name: str, root: Path = ROOT) -> Choice:
     """A theme the checkout provides (`select_theme`), with its label: a
-    shipped file's own, and the generated themes' as `probe::theme` and
-    `effect::gallery_theme` name them."""
+    shipped file's own, and the probe's as `probe::theme` names it."""
     name = select_theme(name, root)
     if name == PROBE:
         return Choice(name, "Probe")
-    if name.startswith(EFFECT_PREFIX):
-        return Choice(name, f"Original with {name.removeprefix(EFFECT_PREFIX).replace('-', ' ')}")
+    theme_path = shipped_theme_path(name, root)
     try:
-        label = json.loads((root / THEMES / f"{name}.json").read_text()).get("label")
+        label = json.loads(theme_path.read_text()).get("label") if theme_path is not None else None
     except (OSError, ValueError, AttributeError):
         label = None
     return Choice(name, label if isinstance(label, str) and label.strip() else name)
@@ -146,8 +162,8 @@ def drafted(path: Path) -> Choice:
     label = theme.get("label") if isinstance(theme, dict) else None
     if not isinstance(name, str) or not THEME_NAME.fullmatch(name):
         raise ValueError(f"The draft theme {path} needs a name of lowercase letters, digits and dashes.")
-    if name == PROBE or name.startswith(EFFECT_PREFIX):
-        raise ValueError(f"The draft theme {path} is called {name!r}, a name the gallery keeps for the themes it generates.")
+    if name == PROBE:
+        raise ValueError(f"The draft theme {path} is called {name!r}, a name the gallery keeps for the theme it generates.")
     if not isinstance(label, str) or not label.strip():
         raise ValueError(f"The draft theme {path} needs a label to show.")
     return Choice(name, label, written)
@@ -1333,7 +1349,8 @@ def capture_source(root):
 
 
 def capture_key(theme, review_only):
-    source = theme.draft if theme.draft is not None else (ROOT / THEMES / f"{theme.name}.json").read_bytes() if (ROOT / THEMES / f"{theme.name}.json").is_file() else theme.name.encode()
+    theme_path = shipped_theme_path(theme.name, ROOT)
+    source = theme.draft if theme.draft is not None else theme_path.read_bytes() if theme_path is not None else theme.name.encode()
     return {"theme": theme.name, "theme_sha256": hashlib.sha256(source).hexdigest(), "review_only": review_only}
 
 

@@ -46,6 +46,7 @@ pub(crate) const DESK_WINDOW_SIZE: (u32, u32) = (1280, 800);
 /// `xdg_toplevel` states, as the protocol numbers them.
 const TOPLEVEL_MAXIMIZED: u32 = 1;
 const TOPLEVEL_ACTIVATED: u32 = 4;
+const TOPLEVEL_SUSPENDED: u32 = 9;
 /// `wl_seat` capabilities: a pointer and a keyboard.
 const SEAT_CAPABILITIES: u32 = 1 | 2;
 /// `wl_shm` formats every compositor must offer: ARGB and XRGB 8888.
@@ -463,6 +464,7 @@ enum DeskCommand {
         height: u32,
         maximized: bool,
     },
+    Suspend(bool),
     ActivateWindowMenu {
         tag: u32,
     },
@@ -580,6 +582,12 @@ impl HeadlessDesk {
             height,
             maximized,
         });
+    }
+
+    /// Say whether anybody can see the window, as a desktop does when it is
+    /// covered, minimized or on another virtual desktop.
+    pub(crate) fn suspend(&self, suspended: bool) {
+        self.command(DeskCommand::Suspend(suspended));
     }
 
     pub(crate) fn window_menu_declarations(&self) -> Vec<DeskWindowMenu> {
@@ -804,6 +812,11 @@ fn serve(
                         height,
                         maximized,
                     } => desk.configure(width, height, maximized),
+                    DeskCommand::Suspend(suspended) => {
+                        desk.suspended = suspended;
+                        let (width, height) = desk.size;
+                        desk.configure(width, height, desk.maximized);
+                    }
                     DeskCommand::ActivateWindowMenu { tag } => desk.activate_window_menu(tag),
                     DeskCommand::PressTrigger => desk.press_trigger(),
                     DeskCommand::DragOver { data, position } => desk.drag_over(data, position),
@@ -1052,6 +1065,7 @@ struct DeskState {
     configured: BTreeSet<u32>,
     size: (u32, u32),
     maximized: bool,
+    suspended: bool,
     serial: u32,
     outgoing: Vec<u8>,
     outgoing_descriptors: Vec<OwnedFd>,
@@ -1130,6 +1144,7 @@ impl DeskState {
             configured: BTreeSet::new(),
             size: DESK_WINDOW_SIZE,
             maximized: false,
+            suspended: false,
             serial: 0,
             outgoing: Vec::new(),
             outgoing_descriptors: Vec::new(),
@@ -2285,6 +2300,9 @@ impl DeskState {
         let mut states = vec![TOPLEVEL_ACTIVATED];
         if self.maximized {
             states.push(TOPLEVEL_MAXIMIZED);
+        }
+        if self.suspended {
+            states.push(TOPLEVEL_SUSPENDED);
         }
         let (width, height) = self.size;
         self.send(

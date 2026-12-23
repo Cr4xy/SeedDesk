@@ -307,8 +307,15 @@ class GuestCameraFixtures:
             if owner is None or (value["pid"], value["start_ticks"]) != (owner.pid, owner.start_ticks):
                 raise StaleObservation("Camera Stop caller no longer matches its held process birth")
             window = WindowRef(self.bridge.menu_entry("Settings", "settings", True, deadline))
-            page = self.observations.resolve_control(replace(window.instance.selector("tree-item", ""),
-                control_id="page-camera"), deadline=deadline)
+            def row(identity):
+                return self.observations.resolve_control(replace(
+                    window.instance.selector("tree-item", ""), control_id=identity), deadline=deadline)
+
+            # Settings names only the sidebar rows in view. Folding the two long groups above
+            # Security & Privacy brings Camera up on the guest's small display.
+            for group in (row("group-personal"), row("group-devices")):
+                self.executor.ensure(Press(group), ControlFlags(group, expanded=False), deadline=deadline)
+            page = row("page-camera")
             self.executor.ensure(Press(page), ControlFlags(page, selected=True), deadline=deadline)
             self.stop = observe_camera(self.guest, lambda inventory: stop_from_inventory(inventory,
                 window.instance.session, window.instance.window, owner.pid, owner.start_ticks,

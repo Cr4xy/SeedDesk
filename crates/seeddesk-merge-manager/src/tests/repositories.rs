@@ -2057,7 +2057,7 @@ fn a_repair_chat_keeps_the_next_repair_and_registers_the_worktrees_it_opens_late
     let fixture = Fixture::new("inherited-chat");
     let chat_id = "mutator/h1/chat-1";
     let chat_seeddesk = fixture.seeddesk_worktree("h1");
-    let model = RepairModel::ClaudeOpus55;
+    let model = RepairModel::ClaudeOpus56;
     fixture.state().persistent.repairs.push(RepairRecord {
         resulting_oid: Some(fixture.base_oid.clone()),
         status: RepairStatus::Approved,

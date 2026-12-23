@@ -1,0 +1,145 @@
+{
+  "de.json": {
+    "jobs": [
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings",
+      "build-app-settings",
+      "check-app-settings",
+      "vm-desktop-printing"
+    ]
+  },
+  "en.json": {
+    "jobs": [
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings",
+      "build-app-settings",
+      "check-app-settings",
+      "vm-desktop-printing"
+    ]
+  },
+  "es.json": {
+    "jobs": [
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings",
+      "build-app-settings",
+      "check-app-settings",
+      "vm-desktop-printing"
+    ]
+  },
+  "fr.json": {
+    "jobs": [
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings",
+      "build-app-settings",
+      "check-app-settings",
+      "vm-desktop-printing"
+    ]
+  },
+  "it.json": {
+    "jobs": [
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings",
+      "build-app-settings",
+      "check-app-settings",
+      "vm-desktop-printing"
+    ]
+  },
+  "ja.json": {
+    "jobs": [
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings",
+      "build-app-settings",
+      "check-app-settings",
+      "vm-desktop-printing"
+    ]
+  },
+  "ko.json": {
+    "jobs": [
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings",
+      "build-app-settings",
+      "check-app-settings",
+      "vm-desktop-printing"
+    ]
+  },
+  "nl.json": {
+    "jobs": [
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings",
+      "build-app-settings",
+      "check-app-settings",
+      "vm-desktop-printing"
+    ]
+  },
+  "pl.json": {
+    "jobs": [
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings",
+      "build-app-settings",
+      "check-app-settings",
+      "vm-desktop-printing"
+    ]
+  },
+  "pt_BR.json": {
+    "jobs": [
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings",
+      "build-app-settings",
+      "check-app-settings",
+      "vm-desktop-printing"
+    ]
+  },
+  "ru.json": {
+    "jobs": [
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings",
+      "build-app-settings",
+      "check-app-settings",
+      "vm-desktop-printing"
+    ]
+  },
+  "tr.json": {
+    "jobs": [
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings",
+      "build-app-settings",
+      "check-app-settings",
+      "vm-desktop-printing"
+    ]
+  },
+  "translations.json": {
+    "jobs": []
+  },
+  "uk.json": {
+    "jobs": [
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings",
+      "build-app-settings",
+      "check-app-settings",
+      "vm-desktop-printing"
+    ]
+  },
+  "zh_CN.json": {
+    "jobs": [
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings",
+      "build-app-settings",
+      "check-app-settings",
+      "vm-desktop-printing"
+    ]
+  }
+}

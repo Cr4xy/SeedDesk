@@ -206,8 +206,7 @@ impl ClaudeSessionContext {
                             model.label()
                         )
                     } else {
-                        "Add or enable a Claude account in Settings before starting a chat"
-                            .to_owned()
+                        format!("Add or enable a Claude account with access to {} in Settings before starting a chat", model.label())
                     }
                 })?
                 .clone()

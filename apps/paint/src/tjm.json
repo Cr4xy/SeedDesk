@@ -19,6 +19,16 @@
       "check-app-paint"
     ]
   },
+  "asking.rs": {
+    "jobs": [
+      "fmt-app-paint",
+      "build-rust-app-paint",
+      "clippy-app-paint",
+      "tests-app-paint",
+      "build-app-paint",
+      "check-app-paint"
+    ]
+  },
   "commands.rs": {
     "jobs": [
       "fmt-app-paint",
@@ -28,6 +38,15 @@
       "build-app-paint",
       "check-app-paint"
     ]
+  },
+  "edit_tests.rs": {
+    "jobs": [
+      "fmt-app-paint",
+      "build-rust-app-paint",
+      "clippy-app-paint",
+      "tests-app-paint"
+    ],
+    "flake": true
   },
   "formats.rs": {
     "jobs": [
@@ -185,6 +204,34 @@
       "check-app-paint"
     ]
   },
+  "saves.rs": {
+    "jobs": [
+      "fmt-app-paint",
+      "build-rust-app-paint",
+      "clippy-app-paint",
+      "tests-app-paint",
+      "build-app-paint",
+      "check-app-paint"
+    ]
+  },
+  "app_tests.rs": {
+    "jobs": [
+      "fmt-app-paint",
+      "build-rust-app-paint",
+      "clippy-app-paint",
+      "tests-app-paint"
+    ],
+    "flake": true
+  },
+  "saves_tests.rs": {
+    "jobs": [
+      "fmt-app-paint",
+      "build-rust-app-paint",
+      "clippy-app-paint",
+      "tests-app-paint"
+    ],
+    "flake": true
+  },
   "resample_tests.rs": {
     "jobs": [
       "fmt-app-paint",
@@ -242,6 +289,25 @@
     "flake": true
   },
   "transaction_tests.rs": {
+    "jobs": [
+      "fmt-app-paint",
+      "build-rust-app-paint",
+      "clippy-app-paint",
+      "tests-app-paint"
+    ],
+    "flake": true
+  },
+  "export_dialog.rs": {
+    "jobs": [
+      "fmt-app-paint",
+      "build-rust-app-paint",
+      "clippy-app-paint",
+      "tests-app-paint",
+      "build-app-paint",
+      "check-app-paint"
+    ]
+  },
+  "export_dialog_tests.rs": {
     "jobs": [
       "fmt-app-paint",
       "build-rust-app-paint",
@@ -370,6 +436,110 @@
       "clippy-app-paint",
       "tests-app-paint",
       "check-app-paint"
+    ],
+    "flake": true
+  },
+  "ergonomics_tests.rs": {
+    "jobs": [
+      "fmt-app-paint",
+      "build-rust-app-paint",
+      "clippy-app-paint",
+      "tests-app-paint"
+    ],
+    "flake": true
+  },
+  "coverage.rs": {
+    "jobs": [
+      "fmt-app-paint",
+      "build-rust-app-paint",
+      "clippy-app-paint",
+      "tests-app-paint",
+      "build-app-paint",
+      "check-app-paint"
+    ]
+  },
+  "history.rs": {
+    "jobs": [
+      "fmt-app-paint",
+      "build-rust-app-paint",
+      "clippy-app-paint",
+      "tests-app-paint",
+      "build-app-paint",
+      "check-app-paint"
+    ]
+  },
+  "repaint.rs": {
+    "jobs": [
+      "fmt-app-paint",
+      "build-rust-app-paint",
+      "clippy-app-paint",
+      "tests-app-paint",
+      "build-app-paint",
+      "check-app-paint"
+    ]
+  },
+  "repaint_tests.rs": {
+    "jobs": [
+      "fmt-app-paint",
+      "build-rust-app-paint",
+      "clippy-app-paint",
+      "tests-app-paint"
+    ],
+    "flake": true
+  },
+  "undo_tests.rs": {
+    "jobs": [
+      "fmt-app-paint",
+      "build-rust-app-paint",
+      "clippy-app-paint",
+      "tests-app-paint"
+    ],
+    "flake": true
+  },
+  "lettering.rs": {
+    "jobs": [
+      "fmt-app-paint",
+      "build-rust-app-paint",
+      "clippy-app-paint",
+      "tests-app-paint",
+      "build-app-paint",
+      "check-app-paint"
+    ]
+  },
+  "callout.rs": {
+    "jobs": [
+      "fmt-app-paint",
+      "build-rust-app-paint",
+      "clippy-app-paint",
+      "tests-app-paint",
+      "build-app-paint",
+      "check-app-paint"
+    ]
+  },
+  "lettering_tests.rs": {
+    "jobs": [
+      "fmt-app-paint",
+      "build-rust-app-paint",
+      "clippy-app-paint",
+      "tests-app-paint"
+    ],
+    "flake": true
+  },
+  "callout_tests.rs": {
+    "jobs": [
+      "fmt-app-paint",
+      "build-rust-app-paint",
+      "clippy-app-paint",
+      "tests-app-paint"
+    ],
+    "flake": true
+  },
+  "shape_tests.rs": {
+    "jobs": [
+      "fmt-app-paint",
+      "build-rust-app-paint",
+      "clippy-app-paint",
+      "tests-app-paint"
     ],
     "flake": true
   }

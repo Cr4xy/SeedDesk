@@ -42,6 +42,15 @@ pub enum Operation {
         timer: u64,
         extra: Millis,
     },
+    ExtendOccurrence {
+        timer: u64,
+        at: Moment,
+        extra: Millis,
+    },
+    RestartOccurrence {
+        timer: u64,
+        at: Moment,
+    },
     Clear(u64),
     Add,
     Remove(u64),
@@ -305,6 +314,9 @@ impl Clock {
                 .map_err(|_| RefusalReason::LapMemory)?
                 .is_some(),
             Operation::Reset => {
+                if self.session.stopwatch.is_running() {
+                    return Err(refused());
+                }
                 self.lap_epoch = self.lap_epoch.wrapping_add(1);
                 self.session.stopwatch.reset()
             }
@@ -335,11 +347,29 @@ impl Clock {
                 if !self.session.countdowns[index].countdown.is_ringing() {
                     return Err(refused());
                 }
-                self.session.countdowns[index].countdown.restart(now)
+                self.session.countdowns[index].restart(now)
             }
             Operation::Extend { timer, extra } => {
                 let index = self.index(*timer)?;
                 self.session.countdowns[index].countdown.extend(*extra, now)
+            }
+            Operation::ExtendOccurrence { timer, at, extra } => {
+                let index = self.index(*timer)?;
+                match self.session.countdowns[index].countdown {
+                    Countdown::Ringing(ran_out) if ran_out.at == *at => {
+                        self.session.countdowns[index].countdown.extend(*extra, now)
+                    }
+                    _ => return Err(refused()),
+                }
+            }
+            Operation::RestartOccurrence { timer, at } => {
+                let index = self.index(*timer)?;
+                match self.session.countdowns[index].countdown {
+                    Countdown::Ringing(ran_out) if ran_out.at == *at => {
+                        self.session.countdowns[index].restart(now)
+                    }
+                    _ => return Err(refused()),
+                }
             }
             Operation::Clear(timer) => {
                 let index = self.index(*timer)?;
@@ -902,5 +932,98 @@ mod tests {
             assert!(!clock.dirty());
             assert!(clock.failure.is_none());
         }
+    }
+
+    #[test]
+    fn reset_is_refused_while_stopwatch_is_running_and_accepted_once_stopped() {
+        let mut clock = Clock::new(Session::default(), 7);
+        assert!(send(&mut clock, 1, Operation::Start, 100).refusal.is_none());
+        assert!(
+            send(&mut clock, 1, Operation::Reset, 200).refusal.is_some(),
+            "Reset while running must be refused"
+        );
+        assert!(clock.session.stopwatch.is_running());
+        assert!(send(&mut clock, 1, Operation::Stop, 300).refusal.is_none());
+        assert!(send(&mut clock, 1, Operation::Reset, 400).refusal.is_none());
+        assert!(clock.session.stopwatch.is_clear());
+    }
+
+    #[test]
+    fn occurrence_fenced_extend_and_restart_reject_stale_notifications_and_restore_set_duration() {
+        use crate::format::MINUTE;
+        let mut clock = Clock::new(Session::default(), 7);
+        assert!(send(
+            &mut clock,
+            1,
+            Operation::StartCountdown {
+                timer: 0,
+                total: 10 * MINUTE,
+            },
+            1_000
+        )
+        .refusal
+        .is_none());
+        let first_expiry = 1_000 + 10 * MINUTE;
+        assert_eq!(clock.settle(first_expiry), [0]);
+
+        // Stale occurrence timestamp is refused.
+        assert!(send(
+            &mut clock,
+            1,
+            Operation::ExtendOccurrence {
+                timer: 0,
+                at: first_expiry - 1,
+                extra: MINUTE,
+            },
+            first_expiry + 10
+        )
+        .refusal
+        .is_some());
+        assert!(clock.session.countdowns[0].countdown.is_ringing());
+
+        // Matching occurrence snoozes by 1 minute.
+        assert!(send(
+            &mut clock,
+            1,
+            Operation::ExtendOccurrence {
+                timer: 0,
+                at: first_expiry,
+                extra: MINUTE,
+            },
+            first_expiry + 20
+        )
+        .refusal
+        .is_none());
+        assert_eq!(clock.session.countdowns[0].countdown.total(), MINUTE);
+
+        // Old notification's Restart cannot clobber the now-running timer.
+        assert!(send(
+            &mut clock,
+            1,
+            Operation::RestartOccurrence {
+                timer: 0,
+                at: first_expiry,
+            },
+            first_expiry + 30
+        )
+        .refusal
+        .is_some());
+        assert_eq!(clock.session.countdowns[0].countdown.total(), MINUTE);
+
+        // After snooze expires, RestartOccurrence restores the original 10 minutes.
+        let second_expiry = first_expiry + 20 + MINUTE;
+        assert_eq!(clock.settle(second_expiry), [0]);
+        assert!(send(
+            &mut clock,
+            1,
+            Operation::RestartOccurrence {
+                timer: 0,
+                at: second_expiry,
+            },
+            second_expiry + 10
+        )
+        .refusal
+        .is_none());
+        assert_eq!(clock.session.countdowns[0].countdown.total(), 10 * MINUTE);
     }
 }

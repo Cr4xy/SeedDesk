@@ -191,13 +191,13 @@ class SettingsPanel:
         if shell is None:
             return None
         owner, scopes, nodes = shell
-        panels = [node for node in nodes if node.get("role") == "panel" and node.get("label") == "Settings"]
+        panels = [node for node in nodes if node.get("role") == "panel" and node.get("label") == "Displays & Power"]
         if (len(panels) != 1 or type(panels[0].get("control_id")) is not str
                 or not panels[0]["control_id"]):
             return None
         identity = panels[0]["control_id"]
         matching = [key for key, scope in scopes.items()
-                    if scope["value"].get("modal") == {"title": "Settings", "identity": identity}]
+                    if scope["value"].get("modal") == {"title": "Displays & Power", "identity": identity}]
         if len(matching) != 1:
             return None
         return cls(owner, matching[0], identity)
@@ -210,7 +210,7 @@ class SettingsPanel:
         if owner != self.owner or self.scope not in scopes:
             raise StaleObservation("the Settings panel's owner was replaced")
         modal = scopes[self.scope]["value"].get("modal")
-        if modal is not None and modal != {"title": "Settings", "identity": self.identity}:
+        if modal is not None and modal != {"title": "Displays & Power", "identity": self.identity}:
             raise StaleObservation("another modal replaced the retained Settings panel")
         return modal, nodes
 

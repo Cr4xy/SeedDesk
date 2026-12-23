@@ -173,6 +173,10 @@
       "app_task_manager_field": "#11141a",
       "app_task_manager_graph_background": "#081209",
       "app_task_manager_graph_grid": "#17371e",
+      "app_task_manager_graph_fill": "#1d7538",
+      "app_task_manager_graph_line": "#46ea7b",
+      "app_task_manager_network_receive": "#46ea7b",
+      "app_task_manager_network_send": "#67a2f4",
       "app_task_manager_process_legend": "#242933",
       "app_task_manager_process_legend_alternate": "#20252e",
       "app_task_manager_meter_on": "#3ad46a",
@@ -2218,7 +2222,6 @@
     "settings": {},
     "mutator": {}
   },
-  "skins": {},
   "sounds": {
     "notification": {
       "kind": "silent"
@@ -2337,7 +2340,6 @@
     "fill": "solid",
     "page_pictures": "artwork",
     "pointer": {
-      "shapes": "standard",
       "outline": 1.25
     }
   },
@@ -2374,6 +2376,5 @@
     "pointer_growth": {
       "half_life_ms": 160
     }
-  },
-  "effect": null
+  }
 }

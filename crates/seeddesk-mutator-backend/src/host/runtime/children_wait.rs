@@ -39,17 +39,23 @@ impl ChatHostRuntime {
         }
     }
 
-    fn next_child_change(&self) -> Result<Option<ChildChange>> {
+    /// The news every child has ready now, one change of each, up to what one wake hands over.
+    /// Nothing waits for more news to arrive: the first change ends the wait.
+    fn ready_child_changes(&self) -> Result<Vec<ChildChange>> {
         let store = &self.host.session.ownership.store;
         let mut children = self.own_children()?;
         children.sort();
+        let mut changes = Vec::new();
         for chat in children {
+            if changes.len() == crate::children_wait::MAX_CHILD_CHANGES_PER_WAKE {
+                break;
+            }
             let Some(setting) = store.read_child_setting(&chat)? else {
                 continue;
             };
             if setting.is_taken_over() {
                 if !setting.takeover_told {
-                    return Ok(Some(ChildChange::TakenOver { chat }));
+                    changes.push(ChildChange::TakenOver { chat });
                 }
                 continue;
             }
@@ -63,7 +69,8 @@ impl ChatHostRuntime {
                 .is_some_and(|report| report.is_findings_only());
             if let Some(report) = report {
                 if setting.acknowledged != Some(report.reported_unix_ms) {
-                    return Ok(Some(ChildChange::Report { chat, report }));
+                    changes.push(ChildChange::Report { chat, report });
+                    continue;
                 }
             }
             if store.read_chat_archived(&chat) {
@@ -72,31 +79,42 @@ impl ChatHostRuntime {
                     && !integrated
                     && !report_is_review
                 {
-                    return Ok(Some(ChildChange::Archived { chat }));
+                    changes.push(ChildChange::Archived { chat });
                 }
                 continue;
             }
             if let Some(record) = self.suspension.reports().records.get(&chat) {
                 if let Some(reason) = &record.stopped {
                     if reason.starts_with(crate::wait_graph::RING_REASON) {
-                        return Ok(Some(ChildChange::Stopped {
+                        changes.push(ChildChange::Stopped {
                             chat,
                             reason: reason.clone(),
-                        }));
+                        });
+                        continue;
                     }
                     if reason.starts_with(landing_wait::AGENT_STOPPED_REASON)
                         && !setting.rest_told
                         && !self.follow_up_on_its_way(&chat)
                     {
                         let reason = child_rest_cause(store, &chat, reason);
-                        return Ok(Some(ChildChange::Rest { chat, reason }));
+                        changes.push(ChildChange::Rest { chat, reason });
                     }
                 } else if setting.rest_told && !has_final_report {
                     store.change_child_setting(&chat, |setting| setting.rest_told = false)?;
                 }
             }
         }
-        Ok(None)
+        Ok(changes)
+    }
+
+    /// Add what became ready between the request and the end of the turn that made it.
+    pub(super) fn gather_ready_child_news(&mut self) -> Result<()> {
+        let changes = self.ready_child_changes()?;
+        if !changes.is_empty() {
+            let wait = self.suspension.landing_mut().context("no child wait")?;
+            wait.durable.set_child_changes(changes);
+        }
+        Ok(())
     }
 
     /// Only an archive that happens during the wait is news to it. Older
@@ -179,9 +197,9 @@ impl ChatHostRuntime {
         // Even news already available uses the durable wake's receipt.
         // A tool answer alone cannot recover a handoff interrupted by a restart.
         self.remember_existing_child_archives()?;
-        let change = self.next_child_change()?;
+        let changes = self.ready_child_changes()?;
         // Deliver pending news before deciding that the fleet has finished.
-        if change.is_none() && !self.has_waitable_children()? {
+        if changes.is_empty() && !self.has_waitable_children()? {
             let pending = self.suspension.take_pending_landing().unwrap();
             let mut reply = landing_wait::refused(NO_WAITABLE_CHILDREN);
             reply.data["tool"] = json!(crate::coordinator_tools::CHILDREN_WAIT_TOOL);
@@ -189,7 +207,7 @@ impl ChatHostRuntime {
             self.revision = self.revision.wrapping_add(1).max(1);
             return Ok(());
         }
-        let woke = change.as_ref().map(|_| LandingWake::Landed);
+        let woke = (!changes.is_empty()).then_some(LandingWake::Landed);
         let model = self
             .host
             .session
@@ -198,10 +216,11 @@ impl ChatHostRuntime {
             .context("no requesting provider")?
             .identity
             .model;
-        let durable = DurableLandingWait {
+        let mut durable = DurableLandingWait {
             coordinator: false,
             children: true,
-            child_change: change,
+            child_change: None,
+            child_changes: Vec::new(),
             id: uuid::Uuid::new_v4().simple().to_string(),
             model,
             wake_on: WakeOn::Any,
@@ -210,12 +229,13 @@ impl ChatHostRuntime {
             woke,
             restarted: false,
         };
+        durable.set_child_changes(changes);
         self.commit_landing_admission(durable)
     }
 
     pub(super) fn follow_children_wait(&mut self) -> Result<()> {
-        let change = self.next_child_change()?;
-        let woke = if change.is_some() {
+        let changes = self.ready_child_changes()?;
+        let woke = if !changes.is_empty() {
             Some(LandingWake::Landed)
         } else if !self.has_waitable_children()? {
             Some(LandingWake::Stopped)
@@ -224,7 +244,7 @@ impl ChatHostRuntime {
         };
         if let Some(woke) = woke {
             let wait = self.suspension.landing_mut().unwrap();
-            wait.durable.child_change = change;
+            wait.durable.set_child_changes(changes);
             wait.durable.woke = Some(woke);
             let durable = wait.durable.clone();
             self.persist_landing_wait(&durable)?;
@@ -239,11 +259,12 @@ impl ChatHostRuntime {
         durable: &DurableLandingWait,
     ) -> Result<(String, String)> {
         let store = &self.host.session.ownership.store;
-        let item = match &durable.child_change {
-            Some(ChildChange::Report { chat, report }) => {
+        let changes = durable.all_child_changes().collect::<Vec<_>>();
+        let item = match changes.as_slice() {
+            [ChildChange::Report { chat, report }] => {
                 super::super::children::report_item(chat, report)
             }
-            Some(ChildChange::TakenOver { chat }) => {
+            [ChildChange::TakenOver { chat }] => {
                 format!("child-taken-over:{chat}:{}", durable.id)
             }
             _ => format!("{CHILDREN_RESUME_ITEM_PREFIX}{}", durable.id),
@@ -251,35 +272,38 @@ impl ChatHostRuntime {
         if let Some(text) = self.saved_wait_instruction(&item)? {
             return Ok((item, text));
         }
-        let mut changed = match &durable.child_change {
-            Some(ChildChange::Report { chat, report }) => Some(crate::children_wait::report_text(
-                chat,
-                report,
-                store
-                    .read_child_setting(chat)?
-                    .is_some_and(|setting| setting.lands_itself),
-            )),
-            change => change.as_ref().map(ChildChange::text),
-        }
-        .unwrap_or_else(|| match durable.woke {
-            Some(LandingWake::Person) => {
-                "The person wrote to this chat, ending the wait.".to_owned()
+        let changed = match changes.as_slice() {
+            [] => match durable.woke {
+                Some(LandingWake::Person) => {
+                    "The person wrote to this chat, ending the wait.".to_owned()
+                }
+                Some(LandingWake::Stopped) => NO_WAITABLE_CHILDREN.to_owned(),
+                _ => "The Mutator wrote to this chat, ending the wait.".to_owned(),
+            },
+            [change] => child_change_text(store, change)?,
+            changes => {
+                let count = changes.len();
+                let mut text = format!("{count} children have news. All of it follows.");
+                for (index, change) in changes.iter().enumerate() {
+                    let news = match change {
+                        // An ordinary report message whose receipt a crash cut off.
+                        ChildChange::Report { chat, report }
+                            if self
+                                .saved_wait_instruction(&super::super::children::report_item(
+                                    chat, report,
+                                ))?
+                                .is_some() =>
+                        {
+                            format!("[Child chat](chat:{chat}) reported; that report is already in this conversation as its own message.")
+                        }
+                        change => child_change_text(store, change)?,
+                    };
+                    text.push_str(&format!("\n\n**{} of {count}:** {news}", index + 1));
+                }
+                text.push('\n');
+                text
             }
-            Some(LandingWake::Stopped) => NO_WAITABLE_CHILDREN.to_owned(),
-            _ => "The Mutator wrote to this chat, ending the wait.".to_owned(),
-        });
-        if let Some(ChildChange::Report { chat, report }) = &durable.child_change {
-            if store.read_chat_archived(chat)
-                && store.read_child_setting(chat)?.is_some_and(|setting| {
-                    !setting.archive_requested
-                        && !report.is_findings_only()
-                        && !report.is_integrated(&setting)
-                })
-            {
-                changed
-                    .push_str("\nThis child was archived with its latest report still unmerged.");
-            }
-        }
+        };
         Ok((item, format!("Mutator resumed this conversation from its wait for children.\n{}{changed}\n{}\nThe wait ended; call park_until_children again only while children still have work to finish.",
             if durable.restarted { "SeedDesk restarted while the chat waited.\n" } else { "" }, Counts::read(store, &self.own_identity())?.line())))
     }
@@ -357,6 +381,7 @@ impl ChatHostRuntime {
             coordinator: false,
             children: true,
             child_change: None,
+            child_changes: Vec::new(),
             id: uuid::Uuid::new_v4().simple().to_string(),
             model: crate::AgentModel::first_offered(crate::Backend::Codex),
             wake_on: WakeOn::Any,
@@ -374,6 +399,29 @@ impl ChatHostRuntime {
             .set_landing(Some(LandingWait::recovered(durable)))?;
         Ok(())
     }
+}
+
+/// What the coordinator is told of one child's change, with the whole report when it is one.
+fn child_change_text(store: &ChatStore, change: &ChildChange) -> Result<String> {
+    let ChildChange::Report { chat, report } = change else {
+        return Ok(change.text());
+    };
+    let setting = store.read_child_setting(chat)?;
+    let mut text = crate::children_wait::report_text(
+        chat,
+        report,
+        setting.as_ref().is_some_and(|setting| setting.lands_itself),
+    );
+    if store.read_chat_archived(chat)
+        && setting.is_some_and(|setting| {
+            !setting.archive_requested
+                && !report.is_findings_only()
+                && !report.is_integrated(&setting)
+        })
+    {
+        text.push_str("\nThis child was archived with its latest report still unmerged.");
+    }
+    Ok(text)
 }
 
 /// Extracts the specific cause for a child rest from the window's `stopped` reason, enriching a
@@ -492,6 +540,7 @@ mod tests {
             coordinator: false,
             children,
             child_change: None,
+            child_changes: Vec::new(),
             id: id_char.repeat(32),
             model: AgentModel::ClaudeOpus,
             wake_on,
@@ -811,6 +860,225 @@ mod tests {
         );
     }
 
+    /// The children waited for, in the order one wake names them.
+    const FLEET: [&str; 4] = [
+        CHILD,
+        LATER,
+        "3333333333333333333333333333333c",
+        "4444444444444444444444444444444d",
+    ];
+
+    /// One report, one rest, one archive and one takeover, all ready at once.
+    #[track_caller]
+    fn ready_fleet_news(runtime: &mut ChatHostRuntime) {
+        let store = runtime.host.session.ownership.store.clone();
+        for child in &FLEET[1..] {
+            add_child(runtime, child);
+        }
+        store.write_child_report(FLEET[0], &report()).unwrap();
+        runtime
+            .suspension
+            .reports_mut()
+            .receive(&[stopped_record(FLEET[1])]);
+        store.write_chat_archived(FLEET[2], true).unwrap();
+        store.take_over_child(FLEET[3], 1).unwrap();
+    }
+
+    #[track_caller]
+    fn assert_fleet_news_was_handed_once(runtime: &mut ChatHostRuntime) {
+        let store = runtime.host.session.ownership.store.clone();
+        let records = store.read_chat_queued(&runtime.own_identity()).unwrap();
+        assert_eq!(records.len(), 1);
+        let text = queued(runtime);
+        for fragment in [
+            "4 children have news. All of it follows.",
+            "**1 of 4:** [Child chat](chat:1111111111111111111111111111111a) reported SeedDesk commit",
+            "Added the child wait.",
+            "**2 of 4:** [Child chat](chat:2222222222222222222222222222222b) came to rest",
+            "**3 of 4:** [Child chat](chat:3333333333333333333333333333333c) was archived.",
+            "**4 of 4:** The person took over [child chat](chat:4444444444444444444444444444444d)",
+        ] {
+            assert_eq!(text.matches(fragment).count(), 1, "{fragment}: {text}");
+        }
+        let setting = |child: &str| store.read_child_setting(child).unwrap().unwrap();
+        assert_eq!(setting(FLEET[0]).acknowledged, Some(7));
+        assert!(setting(FLEET[1]).rest_told);
+        assert!(setting(FLEET[2]).archive_told);
+        assert!(setting(FLEET[3]).takeover_told);
+        // Neither ordinary delivery nor another wait repeats any of it.
+        runtime.next_children_poll = seeddesk_core::clock::behaviour();
+        runtime.poll_children();
+        assert!(runtime.ready_child_changes().unwrap().is_empty());
+        assert_eq!(queued(runtime), text);
+    }
+
+    #[test]
+    fn news_already_ready_from_several_children_is_one_wake() {
+        for mixed in [false, true] {
+            let (_temporary, mut runtime) = fixture_for(mixed);
+            ready_fleet_news(&mut runtime);
+            runtime.poll_landing_wait();
+            assert!(runtime.suspension.landing().is_none());
+            assert_fleet_news_was_handed_once(&mut runtime);
+        }
+    }
+
+    #[test]
+    fn one_childs_news_ends_the_wait_at_once_while_others_still_work() {
+        let (_temporary, mut runtime) = fixture();
+        add_child(&runtime, LATER);
+        let store = runtime.host.session.ownership.store.clone();
+        store.write_child_report(CHILD, &report()).unwrap();
+        // The first look after it became ready hands it over; no clock moves in between.
+        runtime.poll_landing_wait();
+        assert!(runtime.suspension.landing().is_none());
+        let text = queued(&runtime);
+        assert!(text.contains(&format!("child-report:{CHILD}:7")), "{text}");
+        assert!(!text.contains("children have news"), "{text}");
+    }
+
+    #[test]
+    fn news_ready_before_the_asking_turn_ends_joins_the_admitted_wake() {
+        let (_temporary, mut runtime) = fixture();
+        add_child(&runtime, LATER);
+        let store = runtime.host.session.ownership.store.clone();
+        let identity = runtime.own_identity();
+        store.write_child_report(CHILD, &report()).unwrap();
+        assert_eq!(
+            request_children_park(&mut runtime).outcome,
+            VmPortalOutcome::Ok
+        );
+        let admitted = store.read_landing_wait(&identity).unwrap().unwrap();
+        assert_eq!(admitted.all_child_changes().count(), 1);
+        store.write_child_report(LATER, &report()).unwrap();
+        runtime.host.session.runner.take();
+        runtime.core.status = ChatStatus::Ready;
+        runtime.poll_landing_wait();
+        assert!(runtime.suspension.landing().is_none());
+        let text = queued(&runtime);
+        assert!(text.contains("2 children have news"), "{text}");
+        assert_eq!(text.matches("Added the child wait.").count(), 2, "{text}");
+        assert_eq!(acknowledged(&store, CHILD), Some(7));
+        assert_eq!(acknowledged(&store, LATER), Some(7));
+    }
+
+    #[test]
+    fn a_restart_at_any_point_of_a_combined_wake_hands_it_once() {
+        let (_temporary, mut runtime) = fixture();
+        let store = runtime.host.session.ownership.store.clone();
+        let identity = runtime.own_identity();
+        ready_fleet_news(&mut runtime);
+        // Stop after the ending was saved and before anything was handed over.
+        runtime.follow_children_wait().unwrap();
+        let saved = store.read_landing_wait(&identity).unwrap().unwrap();
+        assert_eq!(saved.all_child_changes().count(), 4);
+        assert_eq!(acknowledged(&store, CHILD), None);
+        assert_eq!(queued(&runtime), "[]");
+        // The window's rest report does not survive, and one receipt was already written.
+        saved
+            .all_child_changes()
+            .next()
+            .unwrap()
+            .acknowledge(&store)
+            .unwrap();
+        runtime.suspension =
+            crate::host::runtime::suspension::SuspensionController::recover(&store, &identity);
+        runtime.poll_landing_wait();
+        assert!(runtime.suspension.landing().is_none());
+        assert_fleet_news_was_handed_once(&mut runtime);
+
+        // Stop again after the hand-over, with the saved wait back and newer news ready: the
+        // message already handed stays as it is, and the newer news keeps its own wake.
+        let text = queued(&runtime);
+        let mut newer = report();
+        newer.reported_unix_ms = 8;
+        store.write_child_report(CHILD, &newer).unwrap();
+        install_wait(&mut runtime, saved);
+        runtime.poll_landing_wait();
+        assert!(runtime.suspension.landing().is_none());
+        assert_eq!(queued(&runtime), text);
+        assert_eq!(
+            runtime.ready_child_changes().unwrap(),
+            [ChildChange::Report {
+                chat: CHILD.to_owned(),
+                report: newer,
+            }]
+        );
+    }
+
+    #[test]
+    fn news_beyond_one_wake_stays_unhanded_and_wakes_the_next_park() {
+        let (_temporary, mut runtime) = fixture_with_child(false, false);
+        let store = runtime.host.session.ownership.store.clone();
+        let most = crate::children_wait::MAX_CHILD_CHANGES_PER_WAKE;
+        let children = (0..=most).map(|n| format!("{n:032x}")).collect::<Vec<_>>();
+        for child in &children {
+            add_child(&runtime, child);
+            store.write_child_report(child, &report()).unwrap();
+        }
+        runtime.poll_landing_wait();
+        assert!(runtime.suspension.landing().is_none());
+        assert!(queued(&runtime).contains(&format!("{most} children have news")));
+        for child in &children[..most] {
+            assert_eq!(acknowledged(&store, child), Some(7));
+        }
+        assert_eq!(acknowledged(&store, &children[most]), None);
+        install_wait(
+            &mut runtime,
+            durable_wait("b", true, WakeOn::Any, Vec::new()),
+        );
+        runtime.poll_landing_wait();
+        assert!(runtime.suspension.landing().is_none());
+        assert_eq!(acknowledged(&store, &children[most]), Some(7));
+    }
+
+    #[test]
+    fn a_combined_wake_does_not_repeat_a_report_or_wait_for_a_deleted_child() {
+        let (_temporary, mut runtime) = fixture();
+        let store = runtime.host.session.ownership.store.clone();
+        add_child(&runtime, LATER);
+        for child in [CHILD, LATER] {
+            store.write_child_report(child, &report()).unwrap();
+        }
+        // An ordinary report message was handed, and a crash cut off its receipt.
+        let item = super::super::super::children::report_item(CHILD, &report());
+        let model = runtime.suspension.landing().unwrap().durable.model;
+        runtime
+            .queue_trusted_portal_continuation(model, &item, "The earlier report.", "child report")
+            .unwrap();
+        let mut durable = durable_wait("a", true, WakeOn::Any, Vec::new());
+        durable.set_child_changes(vec![
+            ChildChange::Report {
+                chat: CHILD.to_owned(),
+                report: report(),
+            },
+            ChildChange::Report {
+                chat: LATER.to_owned(),
+                report: report(),
+            },
+            // Saved before its chat was deleted.
+            ChildChange::Archived {
+                chat: FLEET[2].to_owned(),
+            },
+        ]);
+        durable.woke = Some(LandingWake::Landed);
+        install_wait(&mut runtime, durable);
+        runtime.poll_landing_wait();
+        assert!(
+            runtime.suspension.landing().is_none(),
+            "{:?}",
+            runtime.core.status
+        );
+        let text = queued(&runtime);
+        assert_eq!(text.matches("Added the child wait.").count(), 1, "{text}");
+        assert!(
+            text.contains("that report is already in this conversation"),
+            "{text}"
+        );
+        assert_eq!(acknowledged(&store, CHILD), Some(7));
+        assert_eq!(acknowledged(&store, LATER), Some(7));
+    }
+
     #[test]
     fn a_report_between_parks_uses_the_same_handed_receipt() {
         let (_temporary, mut runtime) = fixture();
@@ -825,7 +1093,7 @@ mod tests {
         runtime.poll_children();
         let handed = queued(&runtime);
         assert!(handed.contains("Added the child wait."));
-        assert!(runtime.next_child_change().unwrap().is_none());
+        assert!(runtime.ready_child_changes().unwrap().is_empty());
         add_child(&runtime, LATER);
         park(&mut runtime);
         runtime.poll_landing_wait();

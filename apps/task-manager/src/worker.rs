@@ -1,14 +1,13 @@
 //! A window's two sleeping lanes: the reader, which alone touches the state
 //! directory and `/proc`, and the authenticated scheduling lane, which asks
-//! SeedDesk about cores, changes priorities and suspensions, and ends whole
-//! branches of processes. Each has its
+//! SeedDesk about cores, changes priorities and suspensions, and ends
+//! processes, one or a whole branch. Each has its
 //! own thread and its own admission, so a read stalled on slow storage never
 //! holds back a scheduling action. Only the event loop owns UI state; every
 //! external read and exchange happens here.
 
-use crate::app::{
-    BranchEnd, DiskChoice, History, NetworkHistory, PriorityChange, Scheduling, SuspensionChange,
-};
+use crate::app::{BranchEnd, PriorityChange, ProcessEnd, Scheduling, SuspensionChange};
+use crate::preferences::{self, Preferences};
 use crate::{disks, install, machines, priority, record, remote, stalls, system};
 use seeddesk_app_window::shell::calloop::channel;
 use std::collections::{BTreeMap, VecDeque};
@@ -27,6 +26,8 @@ pub struct Outside {
     pub load: fn() -> Vec<String>,
     pub save: fn(&[String]) -> Result<(), String>,
     pub suggest: fn(&[String]) -> Vec<String>,
+    /// How an earlier window was left showing its list and its graphs.
+    pub preferences: fn() -> Preferences,
     /// Put the installer in place and answer where its script is.
     pub prepare: fn() -> Result<std::path::PathBuf, String>,
     /// Open SeedTerm with one line typed in.
@@ -54,6 +55,7 @@ impl Outside {
             load: machines::load,
             save: machines::save,
             suggest: machines::suggestions,
+            preferences: preferences::load,
             prepare: install::prepare,
             open_terminal: install::open_seedterm,
             update: |script, alias| {
@@ -77,6 +79,7 @@ impl Outside {
             load: Vec::new,
             save: |_| Ok(()),
             suggest: |_| Vec::new(),
+            preferences: Preferences::default,
             prepare: || Ok(std::path::PathBuf::from("/nowhere/install.sh")),
             open_terminal: |_| Ok(()),
             update: |_, _| None,
@@ -84,7 +87,14 @@ impl Outside {
     }
 }
 
-const RECONNECT: Duration = Duration::from_secs(10);
+/// How long to wait before each attempt to reach a machine again after one
+/// that may pass by itself; the last wait repeats.
+const RECONNECT: [Duration; 4] = [
+    Duration::from_secs(5),
+    Duration::from_secs(15),
+    Duration::from_secs(30),
+    Duration::from_secs(60),
+];
 
 pub const STOPPED: &str =
     "Task Manager stopped reading this computer. Close and open the window again to restart it.";
@@ -101,14 +111,18 @@ pub enum Lane {
 pub struct SampleRequest {
     pub epoch: u64,
     pub history_base: u64,
-    pub disk_revision: u64,
-    pub disk: DiskChoice,
     /// The machine to read: this one, or another by its SSH alias.
     pub machine: Option<String>,
     pub machines: MachinesRequest,
     /// Open SeedTerm with the history service's installer typed in for this
     /// machine. Asked once: it opens a terminal.
     pub install: Option<String>,
+    /// Connect to the machine shown again now, if its connection ended.
+    /// Asked once, by the person.
+    pub retry: bool,
+    /// Read what an earlier window kept of how it was shown. Asked again
+    /// until an answer brings it.
+    pub preferences: bool,
 }
 
 /// What the window asks of the machine list along with a reading. Each is
@@ -139,56 +153,23 @@ pub struct RemoteView {
     pub updating: bool,
 }
 
-#[derive(Default)]
-pub struct Graphs {
-    pub cpu: History,
-    pub memory: History,
-    pub gpu: History,
-    pub vram: History,
-    pub network: NetworkHistory,
-    pub pressure: History,
-}
-
-impl Graphs {
-    pub(crate) fn push(&mut self, sample: &record::Sample) {
-        for (history, value) in [
-            (&mut self.cpu, sample.cpu),
-            (&mut self.gpu, sample.gpu),
-            (&mut self.vram, sample.vram),
-            (&mut self.pressure, sample.pressure),
-        ] {
-            if let Some(value) = value {
-                history.push(value);
-            }
-        }
-        self.memory.push(sample.memory);
-        self.network.push_reading(sample.received, sample.sent);
-    }
-
-    pub(crate) fn of<'a>(samples: impl IntoIterator<Item = &'a record::Sample>) -> Self {
-        let mut graphs = Self::default();
-        for sample in samples {
-            graphs.push(sample);
-        }
-        graphs
-    }
-}
-
 pub struct Snapshot {
     pub request: SampleRequest,
     pub machine: Option<system::Machine>,
+    /// When the newest reading there is was taken. One that stands here
+    /// without a `machine` is the one shown already: the recorder has gone
+    /// quiet, and nothing newer has come from it.
     pub taken: Option<u64>,
     pub table_available: bool,
     pub history: record::HistoryChange,
-    pub prepared: Option<Graphs>,
     pub busiest: Option<usize>,
-    pub disk_history: History,
     pub table: system::ProcessTable,
     pub stalls: Option<Vec<stalls::Row>>,
     pub fault: Option<String>,
     pub remote: Option<RemoteView>,
     pub machines: MachinesAnswer,
     pub installer: Option<Result<(), String>>,
+    pub preferences: Option<Preferences>,
 }
 
 /// Another machine, while a window shows it: the connection, and every
@@ -200,6 +181,8 @@ struct Watch {
     latest: Option<(system::Machine, u64)>,
     table: Option<system::ProcessTable>,
     retry: Option<Instant>,
+    /// How many connections in a row ended before a reading came.
+    failures: usize,
     service: Option<remote::Service>,
     /// Active history-service update and whether an update was already attempted on this
     /// connection.
@@ -220,6 +203,7 @@ impl Watch {
             latest: None,
             table: None,
             retry: None,
+            failures: 0,
             service: None,
             updating: None,
             update_tried: false,
@@ -251,17 +235,36 @@ impl Watch {
         }
     }
 
-    fn read(&mut self, connect: fn(&str) -> remote::Feed, now: Instant) -> record::HistoryChange {
-        if let remote::Status::Ended(_) = self.feed.status() {
-            match self.retry {
-                None => self.retry = Some(now + RECONNECT),
-                Some(retry) if now >= retry => {
-                    self.feed = connect(self.feed.alias());
-                    self.retry = None;
-                }
-                Some(_) => {}
+    /// Connect again where the connection ended: at once when the person
+    /// `asked`, and otherwise after a growing wait, as long as another attempt
+    /// can go differently.
+    fn reconnect(&mut self, connect: fn(&str) -> remote::Feed, now: Instant, asked: bool) {
+        let remote::Status::Ended(failure) = self.feed.status() else {
+            return;
+        };
+        if asked {
+            self.failures = 0;
+        } else {
+            if failure.permanent {
+                return;
             }
+            let wait = RECONNECT[self.failures.min(RECONNECT.len() - 1)];
+            if now < *self.retry.get_or_insert(now + wait) {
+                return;
+            }
+            self.failures += 1;
         }
+        self.retry = None;
+        self.feed = connect(self.feed.alias());
+    }
+
+    fn read(
+        &mut self,
+        connect: fn(&str) -> remote::Feed,
+        now: Instant,
+        asked: bool,
+    ) -> record::HistoryChange {
+        self.reconnect(connect, now, asked);
         let base = self.revision;
         self.revision = self.revision.wrapping_add(1);
         let mut change = record::HistoryChange {
@@ -275,6 +278,7 @@ impl Watch {
             match arrival {
                 remote::Arrival::Moment(update) => {
                     let update = *update;
+                    self.failures = 0;
                     self.samples.push_back(update.sample.clone());
                     change.appended.push(update.sample);
                     if self.samples.len() > record::RETAINED_SAMPLES {
@@ -283,16 +287,11 @@ impl Watch {
                     self.latest = Some((update.machine, update.taken));
                     self.table = Some(update.table);
                 }
-                // The machine's own history comes first; anything this
-                // window measured since, after a connection that ended and
-                // began again, follows it.
+                // The machine's own history covers what this window missed
+                // while a connection was down, and overlaps what it measured
+                // before and since.
                 remote::Arrival::Past(past) => {
-                    let mut samples = past.into_iter().collect::<VecDeque<_>>();
-                    samples.extend(self.samples.drain(..));
-                    while samples.len() > record::RETAINED_SAMPLES {
-                        samples.pop_front();
-                    }
-                    self.samples = samples;
+                    self.samples = merged(self.samples.drain(..), past);
                     change.reset = true;
                 }
                 remote::Arrival::Service(service) => {
@@ -309,6 +308,23 @@ impl Watch {
     }
 }
 
+/// Two runs of readings as one, oldest first, with one reading for each
+/// second. Where both have the second, the one in `newer` stays.
+fn merged(
+    older: impl IntoIterator<Item = Arc<record::Sample>>,
+    newer: impl IntoIterator<Item = Arc<record::Sample>>,
+) -> VecDeque<Arc<record::Sample>> {
+    let mut by_time: BTreeMap<u64, Arc<record::Sample>> = older
+        .into_iter()
+        .chain(newer)
+        .map(|sample| (sample.taken, sample))
+        .collect();
+    while by_time.len() > record::RETAINED_SAMPLES {
+        by_time.pop_first();
+    }
+    by_time.into_values().collect()
+}
+
 pub struct Reader {
     monitor: system::Monitor,
     record: record::Record,
@@ -318,7 +334,18 @@ pub struct Reader {
     /// The machine the previous reading was of: a reading of another one
     /// starts every graph again.
     shown: Option<Option<String>>,
+    /// The last reading of this machine that was passed on, while this
+    /// machine is the one shown.
+    last: Option<LastReading>,
+    /// The disk "Most busy" drew last, by name.
+    busiest: Option<String>,
     outside: Outside,
+}
+
+#[derive(Clone, Copy)]
+struct LastReading {
+    taken: u64,
+    processors: usize,
 }
 
 impl Reader {
@@ -334,6 +361,8 @@ impl Reader {
             history: record::HistoryReader::default(),
             watch: None,
             shown: None,
+            last: None,
+            busiest: None,
             outside: Outside::real(),
         }
     }
@@ -346,9 +375,14 @@ impl Reader {
 
     pub fn sample(&mut self, request: SampleRequest) -> Snapshot {
         let machines = self.machines(&request.machines);
+        let kept = request.preferences.then(self.outside.preferences);
         let request_install = request.install.clone();
         let switched = self.shown.as_ref() != Some(&request.machine);
         self.shown = Some(request.machine.clone());
+        if switched {
+            self.last = None;
+            self.busiest = None;
+        }
         let mut snapshot = match request.machine.clone() {
             None => {
                 self.watch = None;
@@ -356,7 +390,13 @@ impl Reader {
             }
             Some(alias) => self.sample_remote(request, &alias, switched),
         };
+        if let Some(machine) = &snapshot.machine {
+            self.busiest = snapshot
+                .busiest
+                .and_then(|index| Some(machine.disks.get(index)?.name.clone()));
+        }
         snapshot.machines = machines;
+        snapshot.preferences = kept;
         snapshot.installer = request_install.map(|alias| self.open_installer(&alias));
         snapshot
     }
@@ -392,11 +432,15 @@ impl Reader {
             Some(watch) if watch.feed.alias() == alias => watch,
             slot => slot.insert(Watch::new((outside.connect)(alias))),
         };
-        let history = watch.read(outside.connect, Instant::now());
+        let history = watch.read(outside.connect, Instant::now(), request.retry);
         watch.keep_current(&outside);
         let status = watch.feed.status();
+        // A connection that has gone quiet still shows its last reading, and
+        // the window says how old it is. One that ended has nothing to show
+        // for long.
         let fresh = watch.latest.as_ref().filter(|(_, taken)| {
-            record::now_seconds().saturating_sub(*taken) <= STALE_REMOTE_SECONDS
+            status == remote::Status::Live
+                || record::now_seconds().saturating_sub(*taken) <= STALE_REMOTE_SECONDS
         });
         let taken = fresh.map(|(_, taken)| *taken);
         let machine = fresh.map(|(machine, _)| machine.clone());
@@ -408,7 +452,16 @@ impl Reader {
             updating: watch.updating.is_some() || watch.awaiting_report,
         });
         let samples = &watch.samples;
-        let mut snapshot = finish(request, switched, machine, taken, history, samples, table);
+        let mut snapshot = finish(
+            request,
+            switched,
+            machine,
+            taken,
+            history,
+            samples,
+            self.busiest.as_deref(),
+            table,
+        );
         snapshot.table_available = true;
         snapshot.remote = remote;
         snapshot
@@ -418,19 +471,32 @@ impl Reader {
         let published = self
             .record
             .read_current()
-            .filter(|value| !value.stale_at(record::now_seconds()));
+            .filter(|value| !value.stale_at(record::Moment::now()));
         let mut fault = None;
-        let taken = published.as_ref().map(|value| value.taken);
-        let machine = published.map(|value| value.machine);
+        let machine = published.map(|value| {
+            self.last = Some(LastReading {
+                taken: value.taken,
+                processors: value.machine.processors(),
+            });
+            value.machine
+        });
         let history = if machine.is_some() {
             self.record.read_appended(&mut self.history)
         } else {
             fault = self.record.ensure_running().err();
-            self.history.read(None)
+            if self.last.is_some() {
+                // A machine that slept, or a recorder that stalled, has still
+                // recorded what is on the screen.
+                self.history.unchanged()
+            } else {
+                // What an earlier session left behind is not this one's.
+                self.history.read(None)
+            }
         };
+        let taken = self.last.map(|last| last.taken);
         let table = self
             .monitor
-            .refresh(machine.as_ref().map_or(0, system::Machine::processors));
+            .refresh(self.last.map_or(0, |last| last.processors));
         let mut snapshot = finish(
             request,
             switched,
@@ -438,6 +504,7 @@ impl Reader {
             taken,
             history,
             &self.history.samples,
+            self.busiest.as_deref(),
             table,
         );
         snapshot.table_available = self.monitor.available();
@@ -449,6 +516,7 @@ impl Reader {
 
 const STALE_REMOTE_SECONDS: u64 = 5;
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn finish(
     request: SampleRequest,
     switched: bool,
@@ -456,6 +524,7 @@ pub(crate) fn finish(
     taken: Option<u64>,
     mut history: record::HistoryChange,
     samples: &VecDeque<Arc<record::Sample>>,
+    drawn: Option<&str>,
     table: system::ProcessTable,
 ) -> Snapshot {
     // A discarded update cannot be followed by a delta based on it.
@@ -464,39 +533,23 @@ pub(crate) fn finish(
         history.appended = samples.iter().cloned().collect();
         history.evicted.clear();
     }
-    let prepared = history
-        .reset
-        .then(|| Graphs::of(samples.iter().map(Arc::as_ref)));
     let busiest = machine
         .as_ref()
-        .and_then(|machine| disks::busiest(&machine.disks, samples.iter().map(Arc::as_ref)));
-    let shown = machine.as_ref().and_then(|machine| match &request.disk {
-        DiskChoice::MostBusy => machine.disks.get(busiest?),
-        DiskChoice::Disk(name) => machine.disks.iter().find(|disk| &disk.name == name),
-    });
-    let mut disk_history = History::new();
-    if let Some(disk) = shown {
-        for sample in samples {
-            if let Some(busy) = crate::app::shown_disk_busy(sample, &disk.name) {
-                disk_history.push(busy);
-            }
-        }
-    }
+        .and_then(|machine| disks::busiest(&machine.disks, samples.iter().map(Arc::as_ref), drawn));
     Snapshot {
         request,
         machine,
         taken,
         table_available: false,
         history,
-        prepared,
         busiest,
-        disk_history,
         table,
         stalls: None,
         fault: None,
         remote: None,
         machines: MachinesAnswer::default(),
         installer: None,
+        preferences: None,
     }
 }
 
@@ -515,6 +568,10 @@ pub enum Job {
         operation: u64,
         change: SuspensionChange,
     },
+    End {
+        operation: u64,
+        change: ProcessEnd,
+    },
     EndBranch {
         operation: u64,
         change: BranchEnd,
@@ -528,6 +585,7 @@ impl Job {
             Self::Cores { .. }
             | Self::Change { .. }
             | Self::Suspend { .. }
+            | Self::End { .. }
             | Self::EndBranch { .. } => Lane::Control,
         }
     }
@@ -546,6 +604,10 @@ pub enum Control {
     Suspend {
         operation: u64,
         change: SuspensionChange,
+    },
+    End {
+        operation: u64,
+        change: ProcessEnd,
     },
     EndBranch {
         operation: u64,
@@ -571,6 +633,11 @@ pub enum Answer {
         change: SuspensionChange,
         outcome: Result<(), crate::locale::Error>,
     },
+    End {
+        operation: u64,
+        change: ProcessEnd,
+        outcome: Result<(), crate::locale::Error>,
+    },
     EndBranch {
         operation: u64,
         change: BranchEnd,
@@ -588,6 +655,7 @@ impl Answer {
             Self::Cores { .. }
             | Self::Change { .. }
             | Self::Suspend { .. }
+            | Self::End { .. }
             | Self::EndBranch { .. } => Lane::Control,
             Self::Stopped(lane) => *lane,
         }
@@ -595,12 +663,13 @@ impl Answer {
 }
 
 /// One unfinished read, one latest menu query, the newest not-yet-started
-/// choice for each process, and one branch to end. Each lane has at most one
+/// choice and the newest end for each process, and one branch to end. Each lane has at most one
 /// sent job and one reply.
 #[derive(Default)]
 pub struct Mailbox {
     sample: Option<SampleRequest>,
     cores: Option<(u64, i32, u64)>,
+    ends: BTreeMap<(i32, u64), (u64, ProcessEnd)>,
     branch_end: Option<(u64, BranchEnd)>,
     changes: BTreeMap<(i32, u64), (u64, PriorityChange)>,
     suspensions: BTreeMap<(i32, u64), (u64, SuspensionChange)>,
@@ -618,6 +687,10 @@ impl Mailbox {
                 self.suspensions
                     .insert(change.target.identity(), (operation, change));
             }
+            Job::End { operation, change } => {
+                self.ends
+                    .insert((change.pid, change.start_ticks), (operation, change));
+            }
             Job::EndBranch { operation, change } => self.branch_end = Some((operation, change)),
         }
     }
@@ -627,6 +700,9 @@ impl Mailbox {
     pub fn take_control(&mut self) -> Option<Control> {
         if let Some((_, (operation, change))) = self.suspensions.pop_first() {
             return Some(Control::Suspend { operation, change });
+        }
+        if let Some((_, (operation, change))) = self.ends.pop_first() {
+            return Some(Control::End { operation, change });
         }
         if let Some((operation, change)) = self.branch_end.take() {
             return Some(Control::EndBranch { operation, change });
@@ -645,6 +721,7 @@ impl Mailbox {
                 self.cores = None;
                 self.changes.clear();
                 self.suspensions.clear();
+                self.ends.clear();
                 self.branch_end = None;
             }
         }
@@ -748,6 +825,14 @@ fn control_job(_: &mut (), job: Control) -> Answer {
             let outcome =
                 crate::ending::suspend(change.target.pid, change.target.start_ticks, change.action);
             Answer::Suspend {
+                operation,
+                change,
+                outcome,
+            }
+        }
+        Control::End { operation, change } => {
+            let outcome = crate::ending::end(change.pid, change.start_ticks, change.ending);
+            Answer::End {
                 operation,
                 change,
                 outcome,
@@ -986,6 +1071,7 @@ mod tests {
     use super::*;
     use crate::priority::{Cores, Priority};
     use crate::test_support::unmeasured_reader;
+    use seeddesk_app_storage::test_support::Directory;
 
     #[test]
     fn suspension_mailbox_prioritizes_exact_process_actions_without_losing_the_sample() {
@@ -1113,7 +1199,18 @@ mod tests {
                 operation: epoch,
                 change: change(Scheduling::Priority(Priority::Normal)),
             });
+            mailbox.offer(Job::End {
+                operation: epoch,
+                change: end(1),
+            });
         }
+        assert!(
+            matches!(
+                mailbox.take_control(),
+                Some(Control::End { operation: 99, .. })
+            ),
+            "ending comes before a priority"
+        );
         assert!(matches!(
             mailbox.take_control(),
             Some(Control::Change { operation: 99, .. })
@@ -1158,7 +1255,6 @@ mod tests {
         );
         assert!(first.history.reset);
         assert_eq!(first.history.appended.len(), 2);
-        assert!(first.prepared.is_some());
         assert!(first.table_available);
         assert!(first.table.rows.iter().any(|row| row.process.pid == 42));
         assert_eq!(first.busiest, Some(0));
@@ -1259,6 +1355,211 @@ mod tests {
         assert_eq!(asked().len(), 1);
     }
 
+    fn sample_at(taken: u64, memory: f64) -> Arc<record::Sample> {
+        Arc::new(record::Sample {
+            taken,
+            memory,
+            ..record::Sample::default()
+        })
+    }
+
+    #[test]
+    fn a_reconnect_fills_the_gap_in_order_with_one_reading_a_second() {
+        fn past_of(alias: &str) -> remote::Feed {
+            let history = [12, 13, 14, 15]
+                .map(|taken| {
+                    format!(
+                        "H {}",
+                        crate::history::write_sample(&record::Sample {
+                            taken,
+                            memory: 0.75,
+                            ..record::Sample::default()
+                        })
+                    )
+                })
+                .concat();
+            remote::Feed::measured(alias, format!("P 4096\n{history}I\n").as_bytes())
+        }
+        let mut watch = Watch::new(past_of("builder"));
+        // Measured before the connection ended, and once after it.
+        watch.samples = [10, 11, 12, 16].map(|taken| sample_at(taken, 0.25)).into();
+        let change = watch.read(past_of, Instant::now(), false);
+        assert!(change.reset);
+        assert_eq!(
+            change
+                .appended
+                .iter()
+                .map(|sample| (sample.taken, sample.memory))
+                .collect::<Vec<_>>(),
+            [
+                (10, 0.25),
+                (11, 0.25),
+                (12, 0.75),
+                (13, 0.75),
+                (14, 0.75),
+                (15, 0.75),
+                (16, 0.25)
+            ]
+        );
+        assert_eq!(watch.samples.len(), 7);
+    }
+
+    #[test]
+    fn merged_history_keeps_its_newest_readings() {
+        let kept = record::RETAINED_SAMPLES as u64;
+        let merged = merged(
+            (kept..kept + 10).map(|taken| sample_at(taken, 0.5)),
+            (0..kept).map(|taken| sample_at(taken, 0.5)),
+        );
+        assert_eq!(merged.len(), record::RETAINED_SAMPLES);
+        assert_eq!(merged.front().unwrap().taken, 10);
+        assert_eq!(merged.back().unwrap().taken, kept + 9);
+    }
+
+    thread_local! {
+        static CONNECTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        static REFUSES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    fn failing(alias: &str) -> remote::Feed {
+        CONNECTIONS.with(|made| made.set(made.get() + 1));
+        remote::Feed::failed(
+            alias,
+            if REFUSES.with(std::cell::Cell::get) {
+                remote::Failure::permanent("SSH could not find a machine by that name.")
+            } else {
+                remote::Failure::transient("That machine did not answer.")
+            },
+        )
+    }
+
+    #[test]
+    fn a_passing_failure_is_tried_again_after_a_growing_wait() {
+        CONNECTIONS.with(|made| made.set(0));
+        REFUSES.with(|refuses| refuses.set(false));
+        let mut now = Instant::now();
+        let mut watch = Watch::new(failing("builder"));
+        for wait in [5, 15, 30, 60, 60] {
+            let made = CONNECTIONS.with(std::cell::Cell::get);
+            watch.read(failing, now, false);
+            now += Duration::from_secs(wait - 1);
+            watch.read(failing, now, false);
+            assert_eq!(CONNECTIONS.with(std::cell::Cell::get), made, "{wait}");
+            now += Duration::from_secs(1);
+            watch.read(failing, now, false);
+            assert_eq!(CONNECTIONS.with(std::cell::Cell::get), made + 1, "{wait}");
+        }
+        // A reading that arrives starts the waits again.
+        watch.feed = measured_builder("builder");
+        watch.read(failing, now, false);
+        assert_eq!(watch.failures, 0);
+    }
+
+    #[test]
+    fn a_lasting_failure_is_tried_again_only_when_the_person_asks() {
+        CONNECTIONS.with(|made| made.set(0));
+        REFUSES.with(|refuses| refuses.set(true));
+        let mut now = Instant::now();
+        let mut watch = Watch::new(failing("builder"));
+        for _ in 0..100 {
+            watch.read(failing, now, false);
+            now += Duration::from_secs(60);
+        }
+        assert_eq!(CONNECTIONS.with(std::cell::Cell::get), 1);
+        watch.read(failing, now, true);
+        assert_eq!(CONNECTIONS.with(std::cell::Cell::get), 2);
+        watch.read(failing, now, false);
+        assert_eq!(CONNECTIONS.with(std::cell::Cell::get), 2);
+        // Asking while a connection stands changes nothing.
+        watch.feed = measured_builder("builder");
+        watch.read(failing, now, true);
+        assert_eq!(CONNECTIONS.with(std::cell::Cell::get), 2);
+    }
+
+    #[test]
+    fn a_connection_gone_quiet_keeps_its_last_reading_and_an_ended_one_does_not() {
+        let mut reader = unmeasured_reader().with_stand_ins(Outside {
+            connect: measured_builder,
+            ..Outside::stand_ins()
+        });
+        let mut asked_for = request(1);
+        asked_for.machine = Some("builder".to_owned());
+        reader.sample(asked_for.clone());
+        let old = record::now_seconds() - 30;
+        let watch = reader.watch.as_mut().expect("connected");
+        watch.latest.as_mut().expect("a reading").1 = old;
+        let quiet = reader.sample(asked_for.clone());
+        assert_eq!(quiet.taken, Some(old));
+        assert_eq!(
+            quiet.machine.and_then(|machine| machine.cpu_load),
+            Some(0.25)
+        );
+        reader.watch.as_mut().expect("connected").feed = remote::Feed::failed(
+            "builder",
+            remote::Failure::transient("The connection to that machine ended."),
+        );
+        let ended = reader.sample(asked_for);
+        assert!(ended.machine.is_none());
+        assert_eq!(ended.taken, None);
+    }
+
+    #[test]
+    fn a_recorder_gone_quiet_leaves_the_history_and_says_when_it_was_last_heard() {
+        let scratch = Directory::new("quiet-recorder");
+        let directory = || scratch.path.as_path().to_owned();
+        let machine = system::Machine {
+            cpu_load: Some(0.25),
+            core_load: vec![Some(0.25); 2],
+            ..system::Machine::default()
+        };
+        let now = record::Moment::now();
+        let long_ago = record::Moment {
+            wall: now.wall - 60,
+            // Later than now: from before the machine started again.
+            monotonic_ms: u64::MAX,
+        };
+        let mut log = record::Log::new(directory());
+        let mut publish = |taken| log.publish(machine.clone(), &[], &[], false, taken);
+        let mut reader = Reader::with_sources(
+            system::Monitor::new(),
+            record::Record::at(directory(), None),
+            stalls::Record::unmeasured(),
+        )
+        .with_stand_ins(Outside::stand_ins());
+
+        // What another session left is not shown as this one's.
+        publish(long_ago);
+        let mut asked = request(1);
+        let first = reader.sample(asked.clone());
+        assert!(first.machine.is_none() && first.taken.is_none());
+        assert!(first.history.appended.is_empty());
+
+        publish(now);
+        asked.history_base = first.history.revision;
+        let heard = reader.sample(asked.clone());
+        assert_eq!(heard.machine.as_ref(), Some(&machine));
+        assert_eq!(heard.history.appended.len(), 2);
+
+        publish(long_ago);
+        for _ in 0..crate::app::MISSING_READINGS + 2 {
+            asked.history_base += 1;
+            let quiet = reader.sample(asked.clone());
+            assert!(quiet.machine.is_none());
+            assert_eq!(quiet.taken, Some(now.wall));
+            assert!(!quiet.history.reset);
+            assert!(quiet.history.appended.is_empty() && quiet.history.evicted.is_empty());
+            assert!(quiet.fault.is_some(), "and it was asked to start again");
+        }
+        assert_eq!(reader.history.samples.len(), 2);
+
+        publish(record::Moment::now());
+        asked.history_base += 1;
+        let again = reader.sample(asked);
+        assert!(again.machine.is_some());
+        assert!(!again.history.reset, "what was kept goes on");
+        assert_eq!(again.history.appended.len(), 2);
+    }
+
     #[test]
     fn an_older_service_that_is_stopped_is_left_stopped_for_the_person_to_restart() {
         let mut reader = unmeasured_reader().with_stand_ins(Outside {
@@ -1353,11 +1654,11 @@ mod tests {
         SampleRequest {
             epoch,
             history_base: 0,
-            disk_revision: 0,
-            disk: DiskChoice::MostBusy,
             machine: None,
             machines: MachinesRequest::default(),
             install: None,
+            retry: false,
+            preferences: false,
         }
     }
 
@@ -1509,6 +1810,51 @@ mod tests {
             assert!(client.mailbox.take_control().is_none());
         }
     }
+    fn end(pid: i32) -> ProcessEnd {
+        ProcessEnd {
+            pid,
+            start_ticks: 30,
+            name: "fixture".into(),
+            ending: crate::ending::Ending::Asked,
+        }
+    }
+
+    #[test]
+    fn ending_one_process_is_carried_out_on_the_scheduling_lane() {
+        let job = Job::End {
+            operation: 4,
+            change: end(1),
+        };
+        assert_eq!(job.lane(), Lane::Control);
+        // The machine's first process is refused before anything is read or
+        // sent.
+        let answer = control_job(
+            &mut (),
+            Control::End {
+                operation: 4,
+                change: end(1),
+            },
+        );
+        assert_eq!(answer.lane(), Lane::Control);
+        let Answer::End {
+            operation: 4,
+            change,
+            outcome: Err(reason),
+        } = answer
+        else {
+            panic!("the same operation is answered");
+        };
+        assert_eq!(change, end(1));
+        assert!(reason.contains("first process cannot be ended"), "{reason}");
+        let mut mailbox = Mailbox::default();
+        mailbox.offer(Job::End {
+            operation: 5,
+            change: end(2),
+        });
+        mailbox.discard(Lane::Control);
+        assert!(mailbox.take_control().is_none());
+    }
+
     #[test]
     fn answers_name_the_lane_they_release() {
         assert_eq!(Answer::Stopped(Lane::Control).lane(), Lane::Control);

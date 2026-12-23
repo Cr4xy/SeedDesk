@@ -50,7 +50,7 @@ allow for [automatic repair chats](#automatic-repair-chats).
 
 Providers bill in **tokens**, small chunks of text. Suppose an agent reads
 100,000 new tokens and writes 10,000. Using SeedDesk's example rates for
-Claude Opus 5.5 ($4 per million tokens read and $20 per million written),
+Claude Opus 5.6 ($4 per million tokens read and $20 per million written),
 that comes to 40 US cents to read and 20 to write. That's 60 cents
 before any retries. Cached text costs less, faster modes can cost
 more, and a subscription may cover the work.

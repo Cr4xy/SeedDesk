@@ -66,35 +66,33 @@ fn the_empty_chat_template_control_never_returns_partial_geometry() {
 
 #[test]
 fn a_block_with_no_room_for_a_control_stands_none() {
+    let style = code_bar_style(&test_font());
+    let fence = markdown::CodeFence {
+        language: None,
+        bar: style.bar,
+        control: style.control,
+    };
     let narrow = Area {
         x: 40,
         y: 100,
-        width: code_copy_width() + CODE_COPY_INSET * 2 - 1,
-        height: 200,
+        width: fence.control + CODE_COPY_INSET * 2 - 1,
+        height: fence.bar,
     };
     assert_eq!(
-        code_copy_area(narrow),
+        code_copy_area(narrow, &fence),
         None,
         "a control wider than the block it belongs to would cover the whole of it"
     );
-    let one_line = Area {
-        x: 40,
-        y: 100,
+    let bar = Area {
         width: 400,
-        height: message_line_height(),
+        ..narrow
     };
-    let area = code_copy_area(one_line).expect("one line of code is still a block to copy");
+    let area = code_copy_area(bar, &fence).expect("one line of code is still a block to copy");
     assert!(
-        area.y >= one_line.y && area.y + area.height <= one_line.y + one_line.height,
-        "and its control stays inside the one row it has"
-    );
-    assert_eq!(
-        code_copy_area(Area {
-            height: code_copy_height() - 1,
-            ..one_line
-        }),
-        None,
-        "a block scrolled down to less than the control is left alone"
+        area.y > bar.y
+            && area.y + area.height < bar.y + bar.height
+            && area.x + area.width < bar.x + bar.width,
+        "and its control stays inside the bar"
     );
 }
 

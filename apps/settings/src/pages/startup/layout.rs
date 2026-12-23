@@ -238,15 +238,9 @@ pub fn extent(app: &App, pane: ScrollPane) -> Extent {
             list_viewport(app).height,
         ),
         ScrollPane::Detail => {
-            let bottom = match (app.confirm.is_some(), app.choice_note().is_some()) {
-                (false, false) => 522,
-                (false, true) => 582,
-                (true, false) => 632,
-                (true, true) => 678,
-            };
             let viewport = detail_viewport(app);
             let ordinary = if app.selected_background.is_none() {
-                metric(bottom - 64) - viewport.y
+                entry_bottom(app.confirm.is_some(), app.choice_note().is_some()) - viewport.y
             } else {
                 0
             };
@@ -268,6 +262,19 @@ pub fn choice_note_area(app: &App) -> Option<Rect> {
         if app.confirm.is_some() { 638 } else { 528 },
         40,
     ))
+}
+
+/// What an entry's own details reach down to, unscrolled: its controls, the confirmation's words
+/// and the note about its choice, whichever of them are shown.
+fn entry_bottom(confirming: bool, noted: bool) -> i32 {
+    metric(
+        match (confirming, noted) {
+            (false, false) => 522,
+            (false, true) => 582,
+            (true, false) => 632,
+            (true, true) => 678,
+        } - 64,
+    )
 }
 
 pub fn detail_area(app: &App, y: i32, height: i32) -> Rect {
@@ -352,14 +359,14 @@ pub fn background_detail(app: &App) -> BackgroundDetail {
         return detail;
     };
     let viewport = detail_viewport(app);
-    let origin = if app.selected_background.is_some() {
-        metric(16)
-    } else if app.confirm.is_some() {
-        metric(540)
+    let top = if app.selected_background.is_some() {
+        viewport.y + metric(16)
     } else {
-        metric(430)
+        // Room for the note is kept whether there is one or not: a save that is answered must not
+        // move these buttons.
+        entry_bottom(app.confirm.is_some(), true) + metric(10)
     };
-    let mut y = viewport.y + origin - app.detail_scroll.pixels();
+    let mut y = top - app.detail_scroll.pixels();
     let mut paragraph = |words: &str| {
         for line in
             seeddesk_app_drawing::text::wrap(&app.text, words, viewport.width, text_pixels(13.0))

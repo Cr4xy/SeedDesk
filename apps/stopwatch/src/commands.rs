@@ -31,41 +31,58 @@ impl App {
                     .toolbar();
                 if c.primary {
                     entry = entry
-                        .shortcut(Shortcut::named(Key::Enter).any_modifiers())
-                        .shortcut(Shortcut::letter(' ').any_modifiers());
+                        .shortcut(Shortcut::named(Key::Enter))
+                        .shortcut(Shortcut::letter(' '));
                 }
                 if self.tab == Tab::Stopwatch {
                     match c.action {
-                        Action::Lap => {
-                            entry = entry.shortcut(Shortcut::letter('l').any_modifiers())
-                        }
-                        Action::Reset => {
-                            entry = entry.shortcut(Shortcut::letter('r').any_modifiers())
-                        }
+                        Action::Lap => entry = entry.shortcut(Shortcut::letter('l')),
+                        Action::Reset => entry = entry.shortcut(Shortcut::letter('r')),
                         _ => {}
                     }
+                } else if c.action == Action::Add {
+                    entry = entry.shortcut(Shortcut::letter('n').ctrl());
                 }
                 entry
             })
             .collect();
         commands.push(
             Command::new(100, self.tab.other().label(), Common::ChevronRight)
-                .shortcut(Shortcut::named(Key::Tab).any_modifiers()),
+                .shortcut(Shortcut::named(Key::Tab)),
         );
-        commands.extend(crate::desktop::commands(&self.session).commands);
+        let mut desktop = crate::desktop::commands(&self.session).commands;
+        if let Some(chime) = desktop.iter_mut().find(|entry| entry.action == 101) {
+            *chime = chime.clone().shortcut(Shortcut::letter('m').ctrl());
+        }
+        commands.extend(desktop);
         commands
             .iter_mut()
             .find(|entry| entry.action == 304)
             .unwrap()
             .enabled = self.clock_ringing();
+        if self.tab == Tab::Stopwatch {
+            commands.push(
+                Command::new(313, crate::locale::text("Copy laps"), Common::Copy)
+                    .enabled(!self.session.stopwatch.laps.is_empty())
+                    .shortcut(Shortcut::letter('c').ctrl().shift()),
+            );
+        }
         if self.tab == Tab::Countdown {
+            commands.push(
+                Command::new(
+                    311,
+                    crate::locale::text("Rename countdown"),
+                    Common::Command(CommandIcon::Text),
+                )
+                .shortcut(Shortcut::named(Key::F2)),
+            );
             let mut picker = Command::new(
                 307,
                 crate::locale::text("Choose countdown length"),
                 Common::Command(CommandIcon::Clock),
             );
             if self.focus == Some(Focus::Length) {
-                picker = picker.shortcut(Shortcut::named(Key::Down).alt().any_modifiers());
+                picker = picker.shortcut(Shortcut::named(Key::Down).alt());
             }
             commands.push(picker);
             for (i, (name, _)) in PRESETS.iter().enumerate() {
@@ -140,11 +157,19 @@ impl App {
             Some(Focus::Length) => {
                 context.push(
                     Command::new(
+                        312,
+                        crate::locale::text("Edit countdown name"),
+                        Common::Command(CommandIcon::Text),
+                    )
+                    .shortcut(Shortcut::named(Key::Tab).shift()),
+                );
+                context.push(
+                    Command::new(
                         306,
                         crate::locale::text("Finish length and switch tab"),
                         Common::ChevronRight,
                     )
-                    .shortcut(Shortcut::named(Key::Tab).any_modifiers()),
+                    .shortcut(Shortcut::named(Key::Tab)),
                 );
                 context.push(
                     Command::new(
@@ -152,7 +177,7 @@ impl App {
                         crate::locale::text("Start countdown with this length"),
                         Common::Command(seeddesk_app_drawing::icon::CommandIcon::Play),
                     )
-                    .shortcut(Shortcut::named(Key::Enter).any_modifiers()),
+                    .shortcut(Shortcut::named(Key::Enter)),
                 );
                 context.push(
                     Command::new(
@@ -160,7 +185,7 @@ impl App {
                         crate::locale::text("Restore countdown length"),
                         Common::Close,
                     )
-                    .shortcut(Shortcut::named(Key::Escape).any_modifiers()),
+                    .shortcut(Shortcut::named(Key::Escape)),
                 );
             }
             Some(Focus::Name) => {
@@ -170,7 +195,7 @@ impl App {
                         crate::locale::text("Edit countdown length"),
                         Common::Command(seeddesk_app_drawing::icon::CommandIcon::Clock),
                     )
-                    .shortcut(Shortcut::named(Key::Tab).any_modifiers()),
+                    .shortcut(Shortcut::named(Key::Tab)),
                 );
                 context.push(
                     Command::new(
@@ -178,8 +203,8 @@ impl App {
                         crate::locale::text("Finish renaming countdown"),
                         Common::Command(seeddesk_app_drawing::icon::CommandIcon::Check),
                     )
-                    .shortcut(Shortcut::named(Key::Enter).any_modifiers())
-                    .shortcut(Shortcut::named(Key::Escape).any_modifiers()),
+                    .shortcut(Shortcut::named(Key::Enter))
+                    .shortcut(Shortcut::named(Key::Escape)),
                 );
             }
             None => {
@@ -189,7 +214,7 @@ impl App {
                         crate::locale::text("Clear status message"),
                         Common::Close,
                     )
-                    .shortcut(Shortcut::named(Key::Escape).any_modifiers()),
+                    .shortcut(Shortcut::named(Key::Escape)),
                 );
             }
         }
@@ -248,10 +273,7 @@ impl App {
         match action {
             308 => self.retry_clock(),
             307 => self.open_picker(),
-            300 => {
-                self.focus = None;
-                self.start_countdown()
-            }
+            300 => self.confirm_length_field(),
             301 => {
                 self.blur();
                 true
@@ -275,6 +297,12 @@ impl App {
                 self.show(self.tab.other());
                 true
             }
+            311 | 312 => {
+                self.focus = Some(Focus::Name);
+                self.name_field.select_all();
+                true
+            }
+            313 => self.copy_laps(),
             100 => self.show(self.tab.other()),
             101 => self.toggle_chime(),
             200..=205 => self.run_countdown(PRESETS[(action - 200) as usize].1),

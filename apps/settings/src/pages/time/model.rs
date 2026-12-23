@@ -10,6 +10,14 @@ use seeddesk_control_ui::{Action, Model, Row, View};
 use seeddesk_locale::{Civil, Preferences};
 #[cfg(not(test))]
 use seeddesk_locale::{Reply, Request};
+use std::time::Duration;
+
+/// How often the clock on the page moves.
+const TICK: Duration = Duration::from_secs(2);
+/// How many of those moves pass between two readings of the time service.
+const TICKS_PER_READING: u32 = 15;
+/// How often a time service that did not answer is asked again.
+const RETRY: Duration = Duration::from_secs(10);
 
 #[cfg(test)]
 type LookupProvider = fn(&str) -> Result<timezone::Snapshot, crate::service_locale::DeferredText>;
@@ -22,6 +30,15 @@ pub struct Settings {
     #[cfg(test)]
     pub(crate) service_path: Option<std::path::PathBuf>,
     status: Option<Status>,
+    /// The connection the last reading was answered on, for the next one.
+    connection: Option<TimeService>,
+    #[cfg(test)]
+    pub(crate) connected: std::cell::Cell<u32>,
+    /// Moves of the clock left before the time service is read again.
+    ticks: u32,
+    /// The machine's clock: the one the time service reports, without asking it.
+    now: fn() -> Option<i64>,
+    shown: timezone::Shown,
     zones: Vec<String>,
     selected: String,
     /// A separately labelled read-only snapshot; selecting or applying a zone
@@ -33,6 +50,8 @@ pub struct Settings {
     manual: String,
     pending: Option<(Civil, String, i64, i64)>,
     error: Option<crate::service_locale::DeferredText>,
+    /// `error` says the settings could not be read, so reading them ends it.
+    unread: bool,
 }
 impl Settings {
     pub fn new() -> Self {
@@ -42,6 +61,12 @@ impl Settings {
             #[cfg(test)]
             service_path: None,
             status: None,
+            connection: None,
+            #[cfg(test)]
+            connected: std::cell::Cell::new(0),
+            ticks: 0,
+            now: timezone::now,
+            shown: timezone::Shown::default(),
             zones: Vec::new(),
             selected: String::new(),
             lookup: None,
@@ -51,9 +76,12 @@ impl Settings {
             manual: String::new(),
             pending: None,
             error: None,
+            unread: false,
         }
     }
     fn service(&self) -> Result<TimeService, crate::service_locale::DeferredText> {
+        #[cfg(test)]
+        self.connected.set(self.connected.get() + 1);
         #[cfg(test)]
         if let Some(path) = &self.service_path {
             return TimeService::connect(path);
@@ -86,9 +114,41 @@ impl Settings {
     pub(crate) fn picker_words(&self) -> Words {
         Words::for_preferences(&self.display_preferences())
     }
-    fn observe(&mut self) -> Result<(), crate::service_locale::DeferredText> {
+    /// The machine's settings now, and the connection that told them. A kept connection that does
+    /// not answer any more is replaced by a new one.
+    fn read_service(
+        &mut self,
+    ) -> Result<(TimeService, Status), crate::service_locale::DeferredText> {
+        if let Some(mut service) = self.connection.take() {
+            if let Ok(status) = service.status() {
+                return Ok((service, status));
+            }
+        }
         let mut service = self.service()?;
         let status = service.status()?;
+        Ok((service, status))
+    }
+    /// Read the settings, or say why they cannot be. Success ends an earlier failure to read them,
+    /// and nothing else that was said.
+    fn read(&mut self) {
+        self.ticks = TICKS_PER_READING;
+        match self.observe() {
+            Ok(()) => {
+                if std::mem::take(&mut self.unread) {
+                    self.error = None;
+                }
+            }
+            Err(error) => {
+                self.status = None;
+                if self.error.is_none() || self.unread {
+                    self.error = Some(error);
+                    self.unread = true;
+                }
+            }
+        }
+    }
+    fn observe(&mut self) -> Result<(), crate::service_locale::DeferredText> {
+        let (mut service, status) = self.read_service()?;
         if self.zones.is_empty() {
             self.zones = service.zones()?;
         }
@@ -103,6 +163,7 @@ impl Settings {
             self.pending = None;
         }
         self.status = Some(status);
+        self.connection = Some(service);
         Ok(())
     }
     fn lookup_zone(&mut self) -> Result<(), crate::service_locale::DeferredText> {
@@ -125,7 +186,7 @@ impl Settings {
             }
             _ => {}
         }
-        let mut service = self.service()?;
+        let (mut service, current) = self.read_service()?;
         match id {
             "apply-zone" => {
                 if !self.zones.contains(&self.selected) {
@@ -141,13 +202,11 @@ impl Settings {
                 // external change must not turn an old Enable click into
                 // Disable when the service is read again.
                 let enabled = id == "enable-ntp";
-                let current = service.status()?;
                 if current.ntp != enabled {
                     service.ntp(enabled)?;
                 }
             }
             id if id.starts_with("set-time:") => {
-                let current = service.status()?;
                 if current.timezone != id["set-time:".len()..] {
                     return Err(crate::service_locale::deferred(
                         "The time settings changed. Refresh and enter the date and time again.",
@@ -175,7 +234,6 @@ impl Settings {
                 let (civil, zone, earlier, later) = self.pending.clone().ok_or_else(|| {
                     crate::service_locale::deferred("Enter a valid date and time.", &[])
                 })?;
-                let current = service.status()?;
                 if current.ntp || current.timezone != zone {
                     self.pending = None;
                     return Err(crate::service_locale::deferred(
@@ -199,6 +257,7 @@ impl Settings {
         // Read back after the service replies; never install requested values
         // as if they were the machine's authoritative state.
         self.status = Some(service.status()?);
+        self.connection = Some(service);
         Ok(())
     }
 }
@@ -208,10 +267,13 @@ impl Model for Settings {
             "scope",
             self.tr("These settings affect the whole machine, including other desktops."),
         )];
+        rows.push(Row::heading(
+            "clock-heading",
+            self.tr("Clock and synchronization"),
+        ));
         if let Some(status) = &self.status {
-            let current = i64::try_from(status.microseconds)
-                .ok()
-                .and_then(|t| timezone::at(&status.timezone, t).ok())
+            let current = (self.now)()
+                .and_then(|t| self.shown.at(&status.timezone, t).ok())
                 .map(|c| {
                     format!(
                         "{} {}",
@@ -238,10 +300,6 @@ impl Model for Settings {
                         None,
                     )
                     .unwrap_or_default(),
-            ));
-            rows.push(Row::text(
-                "current-zone",
-                self.message("System time zone: {zone}", &[("zone", &status.timezone)]),
             ));
             rows.push(
                 Row::button(
@@ -281,6 +339,13 @@ impl Model for Settings {
                 self.tr("The time service is unavailable. Refresh to try again."),
             ));
         }
+        rows.push(Row::heading("zone-heading", self.tr("Time zone")));
+        if let Some(status) = &self.status {
+            rows.push(Row::text(
+                "current-zone",
+                self.message("System time zone: {zone}", &[("zone", &status.timezone)]),
+            ));
+        }
         rows.push(Row::field(
             "search",
             self.tr("Search time zones"),
@@ -294,32 +359,50 @@ impl Model for Settings {
         } else {
             search.sorted(&self.zones, |zone| [zone.as_str()])
         };
+        let none = found.is_empty();
         for zone in found.into_iter().take(4) {
-            rows.push(Row::choice(
-                format!("zone:{zone}"),
-                zone.clone(),
-                *zone == self.selected,
-                true,
+            rows.push(
+                Row::choice(
+                    format!("zone:{zone}"),
+                    zone.clone(),
+                    *zone == self.selected,
+                    true,
+                )
+                .in_group("time-zones"),
+            );
+        }
+        if !search.is_empty() && !self.zones.is_empty() {
+            rows.push(Row::text(
+                "search-help",
+                self.tr(if none {
+                    "No time zones match."
+                } else {
+                    "Showing up to four matches. Refine your search to find another zone."
+                }),
             ));
         }
-        rows.push(Row::text(
-            "search-help",
-            self.tr("Showing up to four matches. Refine your search to find another zone."),
-        ));
         rows.push(Row::button(
             "apply-zone",
             self.message("Apply time zone: {zone}", &[("zone", &self.selected)]),
-            self.status.is_some() && !self.selected.is_empty(),
+            !self.selected.is_empty()
+                && self
+                    .status
+                    .as_ref()
+                    .is_some_and(|status| status.timezone != self.selected),
+        ));
+        rows.push(Row::heading(
+            "manual-heading",
+            self.tr("Manual date and time"),
         ));
         rows.push(
             Row::picker(
                 "manual",
-                self.tr("Manual date and time"),
+                self.tr("Date and time"),
                 &self.manual,
                 Kind::DateTime { seconds: true },
             )
             .week_starting(Weekday::from_index(usize::from(
-                self.preferences.first_day(),
+                self.display_preferences().first_day(),
             )))
             .saying(self.picker_words()),
         );
@@ -355,7 +438,7 @@ impl Model for Settings {
                     "Earlier occurrence ({offset})",
                     &[(
                         "offset",
-                        &timezone::offset_label(zone, *earlier).unwrap_or_default(),
+                        &self.shown.offset_label(zone, *earlier).unwrap_or_default(),
                     )],
                 ),
                 true,
@@ -366,7 +449,7 @@ impl Model for Settings {
                     "Later occurrence ({offset})",
                     &[(
                         "offset",
-                        &timezone::offset_label(zone, *later).unwrap_or_default(),
+                        &self.shown.offset_label(zone, *later).unwrap_or_default(),
                     )],
                 ),
                 true,
@@ -430,7 +513,9 @@ impl Model for Settings {
             rows.push(Row::text("lookup-empty", self.tr("Nothing looked up yet.")));
         }
         View {
-            title: self.tr("Time Control"),
+            title: crate::localization::CATALOG
+                .static_text(self.display_preferences().language, "Date & Time")
+                .to_owned(),
             rows,
             notice: self
                 .error
@@ -464,16 +549,22 @@ impl Model for Settings {
                     }
                     return;
                 }
-                let result = if id == "refresh" {
-                    self.observe()
+                self.unread = false;
+                self.error = None;
+                if id == "refresh" {
+                    self.read();
                 } else {
-                    self.change(&id)
-                };
-                self.error = result.err();
+                    self.error = self.change(&id).err();
+                }
             }
         }
     }
     fn refresh(&mut self) {
+        // Only the clock moves between two readings.
+        if self.status.is_some() && self.ticks > 0 {
+            self.ticks -= 1;
+            return;
+        }
         #[cfg(not(test))]
         if let Ok(body) = serde_json::to_vec(&Request {
             service: "locale".into(),
@@ -493,12 +584,10 @@ impl Model for Settings {
                 }
             }
         }
-        if let Err(error) = self.observe() {
-            self.status = None;
-            if self.error.is_none() {
-                self.error = Some(error);
-            }
-        }
+        self.read();
+    }
+    fn refresh_within(&self) -> Option<Duration> {
+        Some(if self.status.is_some() { TICK } else { RETRY })
     }
 }
 
@@ -576,6 +665,88 @@ mod presentation_tests {
         assert!(settings.error.is_none());
         assert_eq!(settings.selected, "UTC");
         assert_eq!(settings.status.as_ref().unwrap().timezone, "Europe/Berlin");
+    }
+
+    #[test]
+    fn the_page_is_called_date_and_time_and_its_clock_and_week_follow_the_person() {
+        let mut settings = Settings::new();
+        assert_eq!(settings.view().title, "Date & Time");
+        settings.presentation_at_read = Some(Preferences::default());
+        settings.status = Some(Status {
+            timezone: "Fixture/Zone".into(),
+            can_ntp: true,
+            ntp: true,
+            synchronized: true,
+            microseconds: 0,
+        });
+        settings.shown.keep("Fixture/Zone", "JST-9");
+        let clock = |settings: &Settings| {
+            let view = settings.view();
+            let row = view.rows.iter().find(|row| row.id == "current-time");
+            row.unwrap().label.clone()
+        };
+        settings.now = || Some(0);
+        assert!(
+            clock(&settings).contains("09:00:00"),
+            "{}",
+            clock(&settings)
+        );
+        settings.now = || Some(2_000_000);
+        assert!(
+            clock(&settings).contains("09:00:02"),
+            "{}",
+            clock(&settings)
+        );
+
+        let wednesday = Preferences {
+            first_weekday: Some(seeddesk_locale::FirstWeekday::Wednesday),
+            ..Preferences::default()
+        };
+        seeddesk_app_services::regional::with_preferences(&wednesday, || {
+            let view = settings.view();
+            let seeddesk_control_ui::RowKind::Picker(picker) = &view
+                .rows
+                .iter()
+                .find(|row| row.id == "manual")
+                .unwrap()
+                .kind
+            else {
+                panic!("the manual time has a picker");
+            };
+            assert_eq!(picker.first_weekday, Some(Weekday::Wednesday));
+        });
+    }
+
+    #[test]
+    fn a_search_says_how_it_went_and_the_zone_in_use_cannot_be_applied() {
+        let mut settings = Settings::new();
+        settings.zones = vec!["Asia/Tokyo".into(), "UTC".into()];
+        settings.status = Some(Status {
+            timezone: "UTC".into(),
+            can_ntp: true,
+            ntp: true,
+            synchronized: true,
+            microseconds: 0,
+        });
+        settings.selected = "UTC".into();
+        let row = |settings: &Settings, id: &str| {
+            settings.view().rows.into_iter().find(|row| row.id == id)
+        };
+        assert!(row(&settings, "search-help").is_none(), "nothing is typed");
+        assert!(!row(&settings, "apply-zone").unwrap().enabled);
+        for (typed, said) in [
+            ("tokyo", "Showing up to four"),
+            ("zzz", "No time zones match."),
+        ] {
+            settings.action(Action::Edit {
+                id: "search".into(),
+                value: typed.into(),
+            });
+            let help = row(&settings, "search-help").unwrap().label;
+            assert!(help.starts_with(said), "{help}");
+        }
+        activate(&mut settings, "zone:Asia/Tokyo");
+        assert!(row(&settings, "apply-zone").unwrap().enabled);
     }
 
     #[test]

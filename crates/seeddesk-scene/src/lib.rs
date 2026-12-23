@@ -16,6 +16,7 @@ pub mod nodes;
 pub mod ring;
 pub mod tree;
 
+use bytemuck::{Pod, Zeroable};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 pub use animation::{
@@ -25,12 +26,11 @@ pub use animation::{
 };
 pub use damage::{visual_bounds, DamageTracker};
 pub use nodes::{
-    sdf_box_distance, BoxFill, BoxShadow, ClipShape, ContourBand, CornerSpec, FillRule,
-    ImageSampling, LightSource, MagneticDipole, MaterialInput, MaterialRef, NodeKind,
-    PositionedGlyph, ResourceId, SceneBudget, SceneNode, ShaderId, ShownLine, SolidRun,
-    SourceLocation, StrokeCap, StrokeJoin, SurfaceId, TileCacheHint, VectorFill, VectorStroke,
-    Vertex3D, MAX_CONTOUR_CHART_BANDS, MAX_CONTOUR_CHART_WALLS, MAX_MAGNETIC_DIPOLES,
-    MAX_OPTICS_WALLS, MAX_SOLID_RUNS_PER_NODE, MAX_WAVE_FIELD_WALLS, SCOOP_ENCODING_OFFSET,
+    sdf_box_distance, BoxFill, BoxShadow, ClipShape, CornerSpec, FillRule, ImageSampling,
+    LightSource, MaterialInput, MaterialRef, NodeKind, PositionedGlyph, ResourceId, SceneBudget,
+    SceneNode, ShaderId, ShownLine, SolidRun, SourceLocation, StrokeCap, StrokeJoin,
+    SurfaceEffectPass, SurfaceId, TileCacheHint, VectorFill, VectorStroke, Vertex3D,
+    MAX_SOLID_RUNS_PER_NODE, SCOOP_ENCODING_OFFSET,
 };
 pub use ring::{decode_batch, encode_batch, SceneDelta, SceneDeltaBatch};
 pub use tree::{bind_animation, SceneTree};
@@ -93,7 +93,8 @@ pub struct NodeId(pub u64);
 pub struct SceneId(pub u64);
 
 /// A straight-alpha colour in linear light, each channel in `0.0..=1.0`.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Pod, Zeroable)]
 pub struct ColorRgba(pub [f32; 4]);
 
 impl ColorRgba {
@@ -129,7 +130,8 @@ impl ColorRgba {
 }
 
 /// A rectangle in logical scene units.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Pod, Zeroable)]
 pub struct RectF {
     pub x: f32,
     pub y: f32,

@@ -2,7 +2,7 @@
 use super::{Controller, Effect, Event, Selection, VERSION};
 use crate::{
     app::{App, FileManagerNavigation},
-    file_properties,
+    explorer_locale as ui,
     status_line::Words,
 };
 use std::path::PathBuf;
@@ -12,12 +12,11 @@ pub struct Update {
     pub changed: bool,
     pub acknowledge: Option<u64>,
     pub activation_token: Option<String>,
-    pub properties: Option<file_properties::Request>,
-    pub cancel_properties: Option<u64>,
 }
 
-/// The later properties view reads this model; it never reads a filesystem on
-/// the window thread. A window owns one host, and closes it with the window.
+/// Carries another program's requests into the shared browser, whose own
+/// Properties dialog shows what is asked about; this only keeps whose request
+/// it answers. A window owns one host, and closes it with the window.
 #[derive(Default)]
 pub struct Host {
     intents: Controller,
@@ -29,8 +28,8 @@ pub struct Host {
     latest: u64,
     startup: String,
     properties_token: Option<String>,
-    properties_request: Option<file_properties::Request>,
-    properties: file_properties::Controller,
+    /// The request the open Properties dialog answers.
+    properties: Option<u64>,
 }
 
 impl Host {
@@ -63,12 +62,9 @@ impl Host {
                     self.arriving = None;
                     update.changed = true;
                 }
-                if self
-                    .properties_request
-                    .as_ref()
-                    .is_some_and(|request| request.lifetime == correlation)
-                {
-                    update.cancel_properties = self.retire_properties();
+                if self.properties == Some(correlation) {
+                    self.retire_properties();
+                    app.withdraw_file_manager_properties(correlation);
                     update.changed = true;
                 }
             }
@@ -130,9 +126,7 @@ impl Host {
                         self.listing = None;
                         if let Some(reason) = targets.error {
                             app.clear_selection();
-                            app.notice.say(Words::trouble(format!(
-                                "The requested items could not be revealed: {reason}"
-                            )));
+                            app.notice.say(Words::trouble(not_revealed(&reason)));
                         } else if targets.clear_automatic_selection {
                             app.reveal_listing_paths(targets.paths, cleanup.into_shared());
                         }
@@ -154,6 +148,10 @@ impl Host {
 
     fn synchronize(&mut self, app: &App) -> Update {
         let update = Update::default();
+        // The person closed the dialog, or something that mattered more took its place.
+        if self.properties.is_some() && app.file_manager_properties() != self.properties {
+            self.retire_properties();
+        }
         if self
             .revision
             .is_some_and(|revision| revision != app.file_manager_revision())
@@ -195,22 +193,21 @@ impl Host {
                     None => {
                         self.intents.cancel(correlation);
                         app.notice
-                            .say(Words::trouble("The requested folder could not be opened."));
+                            .say(Words::trouble(ui::text("file_manager.folder.refused")));
                         update.changed = true;
                     }
                 }
             }
             Effect::Properties(request) => {
-                match self.properties.begin(request.clone()) {
-                    Ok(()) => {
-                        self.properties_request = Some(request.clone());
-                        update.properties = Some(request);
-                        self.properties_token =
-                            (!self.startup.is_empty()).then(|| self.startup.clone());
-                    }
-                    Err(reason) => {
-                        app.notice.say(Words::trouble(reason));
-                    }
+                let lifetime = request.lifetime;
+                if request.valid() && app.show_properties_for_file_manager(lifetime, request.paths)
+                {
+                    self.properties = Some(lifetime);
+                    self.properties_token =
+                        (!self.startup.is_empty()).then(|| self.startup.clone());
+                } else {
+                    app.notice
+                        .say(Words::trouble(ui::text("file_manager.properties.refused")));
                 }
                 update.changed = true;
             }
@@ -219,56 +216,38 @@ impl Host {
     }
 
     fn deferred(&self, app: &App) -> bool {
-        app.file_manager_deferred() || self.properties_request.is_some()
+        app.file_manager_deferred() || self.properties.is_some()
     }
 
-    /// Call only after the readonly view actually opens. Taking the token
-    /// redeems it once; duplicates, deferred requests and late view callbacks
+    /// Call only once the dialog was drawn. Taking the token redeems it once; duplicates, deferred requests and late view callbacks
     /// never acquire a token for a different request.
     pub fn properties_shown(&mut self, lifetime: u64) -> Option<String> {
-        if self.properties_request.as_ref()?.lifetime != lifetime {
+        if self.properties? != lifetime {
             return None;
         }
         self.properties_token.take()
     }
 
-    pub fn properties_request(&self) -> Option<&file_properties::Request> {
-        self.properties_request.as_ref()
-    }
-    pub fn properties(&self) -> Option<&file_properties::Completion> {
-        self.properties.completion()
-    }
-    pub fn properties_completed(&mut self, completion: file_properties::Completion) -> bool {
-        self.properties.apply(completion)
+    /// The request the open dialog answers; a later one waits until it is closed.
+    pub fn properties_request(&self) -> Option<u64> {
+        self.properties
     }
 
-    /// The Properties view calls this on close; a deferred replacement waits for
-    /// this exact lifetime to close. The caller also cancels the worker with this ID.
-    pub fn close_properties(&mut self, lifetime: u64) -> bool {
-        if !self
-            .properties_request
-            .as_ref()
-            .is_some_and(|r| r.lifetime == lifetime)
-        {
-            return false;
-        }
-        self.retire_properties();
-        true
-    }
-
-    fn retire_properties(&mut self) -> Option<u64> {
-        let request = self.properties_request.take()?;
+    fn retire_properties(&mut self) {
+        self.properties = None;
         self.properties_token = None;
-        self.properties.cancel(request.lifetime);
-        Some(request.lifetime)
     }
 
-    pub fn close(&mut self) -> Option<u64> {
+    pub fn close(&mut self) {
         self.intents.manual_change();
         self.listing = None;
         self.revision = None;
-        self.retire_properties()
+        self.retire_properties();
     }
+}
+
+fn not_revealed(reason: &str) -> String {
+    ui::detail("file_manager.items.refused", reason)
 }
 
 fn apply_selection(app: &mut App, paths: &[std::path::PathBuf], selection: Selection) {
@@ -281,13 +260,12 @@ fn apply_selection(app: &mut App, paths: &[std::path::PathBuf], selection: Selec
         app.select_file_manager_paths(&selected);
     }
     if let Some(reason) = selection.error {
-        app.notice.say(Words::trouble(format!(
-            "The requested items could not be revealed: {reason}"
-        )));
+        app.notice.say(Words::trouble(not_revealed(&reason)));
     } else if !selection.missing.is_empty() {
-        app.notice.say(Words::trouble(format!(
-            "{} requested items are missing or could not be read in this folder.",
-            selection.missing.len()
+        app.notice.say(Words::trouble(ui::plural(
+            "file_manager.items.missing",
+            selection.missing.len(),
+            &[("count", &crate::regional::integer(selection.missing.len()))],
         )));
     }
 }

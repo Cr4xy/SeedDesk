@@ -565,14 +565,33 @@ mod tests {
     }
 
     fn window(scratch: &Directory) -> (TestWindow<crate::Explorer>, FileWork) {
-        let mut window = TestWindow::open(
+        holding_work(TestWindow::open(
             seeddesk_app_ui::this_application!(),
             shell::Window::new(crate::TITLE, 720, 480),
             |desk, id| {
                 crate::Explorer::fixture_open(desk, id, scratch.path.clone(), scratch.path.clone())
                     .unwrap()
             },
-        );
+        ))
+    }
+
+    /// The window that answers another program's file question.
+    fn answering_window(scratch: &Directory) -> (TestWindow<crate::Explorer>, FileWork) {
+        let mut answering = crate::chooser_window::answering_for_test(&scratch.path);
+        answering.resized(900, 640);
+        holding_work(TestWindow::open(
+            seeddesk_app_ui::this_application!(),
+            shell::Window::new("Open", 900, 640),
+            |desk, id| {
+                crate::Explorer::start(desk, id, crate::Browser::Answering(Box::new(answering)))
+                    .unwrap()
+            },
+        ))
+    }
+
+    fn holding_work(
+        mut window: TestWindow<crate::Explorer>,
+    ) -> (TestWindow<crate::Explorer>, FileWork) {
         let (commands, requests) = std::sync::mpsc::channel();
         let original_commands = window.with(|explorer, _| {
             explorer.file_lists.hold_for_test();
@@ -626,6 +645,16 @@ mod tests {
 
     #[test]
     fn a_prepared_copy_path_menu_keeps_its_pointer_intent_through_encoding() {
+        prepared_copy_path(window);
+    }
+
+    #[test]
+    fn a_file_question_copies_a_prepared_path_from_its_menu_too() {
+        prepared_copy_path(answering_window);
+    }
+
+    #[track_caller]
+    fn prepared_copy_path(open: fn(&Directory) -> (TestWindow<crate::Explorer>, FileWork)) {
         use seeddesk_app_file_browser::listing_model::{Configuration, Handle, Query};
         use seeddesk_app_file_browser::listing_worker::{Replies, Reply as ListingReply, Response};
         let scratch = Directory::new("explorer-prepared-copy-path");
@@ -649,7 +678,7 @@ mod tests {
         })
         .join()
         .unwrap();
-        let (mut window, work) = window(&scratch);
+        let (mut window, work) = open(&scratch);
         window.with(|explorer, desk| {
             explorer.app.reload();
             let identity = explorer.app.listing_identity().unwrap();
@@ -725,6 +754,97 @@ mod tests {
         let expected =
             drag::try_path_text(&[scratch.join("alpha.txt"), scratch.join("omega.txt")]).unwrap();
         assert_eq!(window.copied_text().as_deref(), Some(expected.as_str()));
+    }
+
+    #[track_caller]
+    fn choose_in_menu(
+        window: &mut TestWindow<crate::Explorer>,
+        at: seeddesk_app_file_browser::geom::Rect,
+        action: seeddesk_app_file_browser::app::ContextMenuAction,
+    ) {
+        window
+            .hover(at)
+            .press(crate::BTN_RIGHT)
+            .release(crate::BTN_RIGHT);
+        let layout = seeddesk_app_file_browser::layout::compute(&window.app().app);
+        let menu = layout.context_menu.expect("a menu");
+        let area = menu
+            .choices()
+            .into_iter()
+            .find(|(_, row, _)| *row == action)
+            .expect("the row is offered")
+            .0;
+        window.click_in(area);
+    }
+
+    /// The whole way round through the real clipboard, by the pointer alone:
+    /// cut or copy from an entry's menu, then paste from the folder's.
+    #[test]
+    fn menus_cut_copy_and_paste_through_the_desktop_clipboard_in_both_windows() {
+        use seeddesk_app_file_browser::app::ContextMenuAction as Row;
+        for open in [window, answering_window] {
+            for (row, cut) in [(Row::Copy, false), (Row::Cut, true)] {
+                let scratch = Directory::new("explorer-menu-clipboard");
+                scratch.write("notes.txt", b"keep");
+                let (mut window, work) = open(&scratch);
+                window.with(|explorer, _| {
+                    explorer.app.reload();
+                    crate::finish_fixture_listing(&mut explorer.app);
+                });
+                let body = seeddesk_app_file_browser::layout::compute(&window.app().app).list;
+                choose_in_menu(&mut window, body.rows[0].0, row);
+                let clip = Clip {
+                    paths: vec![scratch.join("notes.txt")],
+                    cut,
+                };
+                for (format, bytes) in drag::clipboard_payloads(&clip) {
+                    assert_eq!(window.copied(format), Some(bytes), "{format}");
+                }
+
+                let empty = seeddesk_app_file_browser::geom::Rect::new(
+                    body.body.right() - 12,
+                    body.body.bottom() - 12,
+                    2,
+                    2,
+                );
+                choose_in_menu(&mut window, empty, Row::Paste);
+                window.settle_transfers();
+                let asked = work
+                    .requests
+                    .try_iter()
+                    .find_map(|request| match request {
+                        crate::Request::FileOperation(operation) => Some(format!("{operation:?}")),
+                        _ => None,
+                    })
+                    .expect("the paste asks for file work");
+                assert!(asked.contains(if cut { "Move" } else { "Copy" }), "{asked}");
+                assert!(asked.contains("notes.txt"), "{asked}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_mouses_side_buttons_go_back_and_forward_in_both_windows() {
+        for open in [window, answering_window] {
+            let scratch = Directory::new("explorer-side-buttons");
+            let below = scratch.join("below");
+            std::fs::create_dir(&below).unwrap();
+            let (mut window, work) = open(&scratch);
+            navigate(&mut window, &work, &below);
+            let list = seeddesk_app_file_browser::layout::compute(&window.app().app)
+                .list
+                .area;
+            window.hover(list);
+            for (button, expected) in [
+                (crate::BTN_SIDE, &scratch.path),
+                (crate::BTN_EXTRA, &below),
+                (crate::BTN_EXTRA, &below),
+                (crate::BTN_SIDE, &scratch.path),
+            ] {
+                window.press(button).release(button);
+                assert_eq!(window.app().app.directory, *expected);
+            }
+        }
     }
 
     /// Paste with an input that asked for it, as Ctrl+V in the list does.

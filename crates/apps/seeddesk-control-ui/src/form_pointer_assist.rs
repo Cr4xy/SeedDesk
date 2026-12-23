@@ -53,7 +53,7 @@ impl App {
                 let row = &self.view.rows[index];
                 (!row.personal
                     && (row.kind.pressable() || matches!(row.kind, RowKind::Dropdown(_))))
-                .then(|| (row.clone(), rectangle, self.enabled(row)))
+                .then(|| (row.clone(), self.visible_rect(rectangle), self.enabled(row)))
             })
             .collect::<Vec<_>>();
         let unchanged = current.len() == cache.rows.len()

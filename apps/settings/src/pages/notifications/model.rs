@@ -16,7 +16,11 @@ pub enum Problem {
 pub struct Controller {
     relay: Relay,
     snapshot: Option<Snapshot>,
+    /// What the last reading of the desktop said is wrong.
     problem: Option<Problem>,
+    /// Why the last thing the person asked for was not done. Reading again
+    /// leaves it standing until they act again.
+    refused: Option<Problem>,
     stale: bool,
     offset: usize,
     previous_offsets: Vec<usize>,
@@ -32,6 +36,7 @@ impl Controller {
             relay,
             snapshot: None,
             problem: None,
+            refused: None,
             stale: true,
             offset: 0,
             previous_offsets: Vec::new(),
@@ -41,8 +46,17 @@ impl Controller {
     pub fn snapshot(&self) -> Option<&Snapshot> {
         self.snapshot.as_ref()
     }
+    #[cfg(test)]
     pub fn problem(&self) -> Option<&Problem> {
-        self.problem.as_ref()
+        self.problems().next()
+    }
+    /// Everything there is to say is wrong, each thing once.
+    pub fn problems(&self) -> impl Iterator<Item = &Problem> {
+        let read = self
+            .problem
+            .as_ref()
+            .filter(|problem| self.refused.as_ref() != Some(problem));
+        self.refused.as_ref().into_iter().chain(read)
     }
     pub fn stale(&self) -> bool {
         self.stale
@@ -52,6 +66,11 @@ impl Controller {
         self.perform(Operation::Query);
     }
 
+    /// The person does something new: what came of the last thing is read.
+    pub fn acted(&mut self) {
+        self.refused = None;
+    }
+
     pub fn set_mode(&mut self, source: &str, mode: Mode) {
         if self.stale
             || !self
@@ -59,7 +78,7 @@ impl Controller {
                 .as_ref()
                 .is_some_and(|snapshot| snapshot.rows.iter().any(|row| row.source == source))
         {
-            self.problem = Some(Problem::InvalidSelection);
+            self.refused = Some(Problem::InvalidSelection);
             return;
         }
         self.perform(Operation::Set {
@@ -70,7 +89,7 @@ impl Controller {
 
     pub fn set_do_not_disturb(&mut self, enabled: bool) {
         if self.stale {
-            self.problem = Some(Problem::InvalidSelection);
+            self.refused = Some(Problem::InvalidSelection);
             return;
         }
         self.perform(Operation::SetDnd { enabled });
@@ -139,12 +158,21 @@ impl Controller {
         match answer {
             Ok(snapshot) => {
                 self.problem = snapshot.error.clone().map(Problem::Refused);
+                // The desktop says why it refused a change only in its answer
+                // to that change, never to a later reading.
+                if !query {
+                    self.refused.clone_from(&self.problem);
+                }
                 self.offset = snapshot.offset;
                 self.snapshot = Some(snapshot);
                 self.stale = false;
             }
             Err(problem) => {
-                self.problem = Some(problem);
+                if query {
+                    self.problem = Some(problem);
+                } else {
+                    self.refused = Some(problem);
+                }
                 self.stale = true;
             }
         }

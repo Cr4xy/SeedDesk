@@ -758,3 +758,23 @@ fn forget_asks_before_anything_is_removed() {
         Ok(Order::Ask(Ask::Forget { device, .. })) if device == fixture::MOUSE
     ));
 }
+
+#[test]
+fn a_bluetooth_search_result_opens_the_file_transfers_or_the_devices() {
+    let (mut window, _) = window(false);
+    let shows_files = |window: &mut TestWindow<crate::Settings>| {
+        page(window)
+            .commands()
+            .commands
+            .iter()
+            .any(|command| command.name == crate::localization::text("File transfers"))
+    };
+    let devices = shows_files(&mut window);
+    for setting in ["File transfers", "Send files", "Receive files"] {
+        assert!(page(&mut window).reveal(setting), "{setting}");
+        assert_ne!(shows_files(&mut window), devices, "{setting}");
+        assert!(!page(&mut window).reveal(setting), "they already show");
+        assert!(page(&mut window).reveal("Pair"), "back to the devices");
+        assert_eq!(shows_files(&mut window), devices);
+    }
+}

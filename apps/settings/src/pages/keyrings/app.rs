@@ -5,7 +5,6 @@
 
 use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -612,7 +611,7 @@ impl ItemForm {
             item: item.path.clone(),
             label,
             attributes,
-            secret: secret_written.then(|| self.secret.text().to_owned()),
+            secret: secret_written.then(|| self.secret.text().to_owned().into()),
         };
         Ok((pending, request))
     }
@@ -1016,15 +1015,14 @@ impl App {
                 }
                 self.pending_reveal = None;
                 match result {
-                    Ok(mut secret) if secret.chars().any(char::is_control) => {
+                    Ok(secret) if secret.chars().any(char::is_control) => {
                         // Field::set removes control characters. Never offer a
                         // normalized password as though it were the stored one:
                         // even a one-character edit would overwrite its separators.
-                        super::secrets::wipe_text(&mut secret);
                         self.refuse("This secret contains characters this one-line box cannot preserve. Change it in the application that stored it.");
                     }
                     Ok(secret) => {
-                        self.form.secret.set(secret);
+                        self.form.secret.set(secret.into_text());
                         self.form.secret_known = true;
                         self.form.secret_edited = false;
                         self.form.show_secret(true);
@@ -1775,7 +1773,7 @@ impl App {
         let secret = target == Target::Secret || self.field(target).is_some_and(Field::is_secret);
         match command {
             TextFieldCommand::Copy | TextFieldCommand::Cut if secret => {
-                self.refuse(d("A password cannot be copied out of its box."));
+                self.refuse_copy();
                 true
             }
             // Everything else the clipboard could do is the window's, and this
@@ -1794,6 +1792,10 @@ impl App {
                 false
             }
         }
+    }
+
+    fn refuse_copy(&mut self) {
+        self.refuse(d("A password cannot be copied out of its box."));
     }
 
     fn touched(&mut self, target: Target) {
@@ -1948,7 +1950,7 @@ impl App {
                         collection: keyring.path,
                         label: loc::text(NEW_ITEM_LABEL).to_owned(),
                         attributes: Vec::new(),
-                        secret: String::new(),
+                        secret: Default::default(),
                     });
                 }
             }
@@ -2361,7 +2363,7 @@ const NEW_ITEM_LABEL: &str = "New item";
 #[must_use]
 pub fn described_length(secret: &str) -> String {
     match secret.chars().count() {
-        0 => "empty".to_owned(),
+        0 => loc::text("empty").to_owned(),
         1 => crate::service_locale::plural("secret.character.count", 1, &[("count", "1")]),
         many => crate::service_locale::plural(
             "secret.character.count",
@@ -2391,6 +2393,22 @@ impl seeddesk_app_widgets::field_input::Host for App {
         if let Some(target) = self.focused_target() {
             self.touched(target);
         }
+    }
+    fn refused_sensitive_copy(&mut self) {
+        self.refuse_copy();
+    }
+    fn text_field_paste_failed(
+        &mut self,
+        failure: seeddesk_app_widgets::field_input::PasteFailure,
+    ) {
+        use seeddesk_app_widgets::field_input::PasteFailure;
+        self.refuse(d(match failure {
+            PasteFailure::Unsuitable => "The clipboard does not contain plain text.",
+            PasteFailure::Unreadable => {
+                "The clipboard did not finish sending text. Copy the text and try again."
+            }
+            PasteFailure::TooLong => "That clipboard text is too long for this field.",
+        }));
     }
     fn focus_text_field_at(&mut self, x: f64, y: f64) -> bool {
         let Some(target) = layout::compute(self).target(x, y) else {
@@ -2530,7 +2548,7 @@ impl App {
 
 pub struct KeyringsPage {
     app: App,
-    keyring: Option<Sender<Command>>,
+    keyring: Option<keyring::Commands>,
 }
 
 impl KeyringsPage {
@@ -2615,9 +2633,9 @@ impl Page for KeyringsPage {
     }
     fn preclose(&self) -> crate::page::Preclose<'_> {
         if self.app.saving() {
-            crate::page::Preclose::Saving("the keyring settings")
+            crate::page::Preclose::Saving(loc::text("the keyring settings"))
         } else if self.app.has_unsaved() {
-            crate::page::Preclose::Unsaved("the keyring settings")
+            crate::page::Preclose::Unsaved(loc::text("the keyring settings"))
         } else {
             crate::page::Preclose::Clean
         }
@@ -3267,7 +3285,7 @@ mod tests {
         let reply = Update::Secret {
             id,
             item: MAIL.to_owned(),
-            result: Ok("pw".to_owned()),
+            result: Ok("pw".into()),
         };
         app.apply(reply.clone());
         assert!(app.pending_reveal.is_none() && app.form.revealed);
@@ -3296,7 +3314,7 @@ mod tests {
             app.apply(Update::Secret {
                 id,
                 item,
-                result: Ok("stale".to_owned()),
+                result: Ok("stale".into()),
             });
             assert!(!app.form.secret_known);
             assert_eq!(app.pending_reveal.as_ref().unwrap().0, current);
@@ -3320,7 +3338,7 @@ mod tests {
         app.apply(Update::Secret {
             id,
             item: MAIL.to_owned(),
-            result: Ok("stale".to_owned()),
+            result: Ok("stale".into()),
         });
         assert!(!app.form.secret_known);
         app.reveal();
@@ -3330,7 +3348,7 @@ mod tests {
         app.apply(Update::Secret {
             id,
             item: MAIL.to_owned(),
-            result: Ok("stale".to_owned()),
+            result: Ok("stale".into()),
         });
         assert!(!app.form.secret_known);
     }
@@ -3390,7 +3408,7 @@ mod tests {
         app.apply(Update::Secret {
             id,
             item: item.to_owned(),
-            result: Ok(secret.to_owned()),
+            result: Ok(secret.into()),
         });
     }
 
@@ -3698,7 +3716,7 @@ mod tests {
         app.apply(Update::Secret {
             id: 1,
             item: MAIL.to_owned(),
-            result: Ok("correct horse".to_owned()),
+            result: Ok("correct horse".into()),
         });
         assert!(app.form.secret_known);
         assert!(app.form.revealed);
@@ -3725,7 +3743,7 @@ mod tests {
         app.apply(Update::Secret {
             id: 1,
             item: MAIL.to_owned(),
-            result: Ok("correct horse".to_owned()),
+            result: Ok("correct horse".into()),
         });
         assert!(!app.form.secret_known);
         assert!(app.form.secret.text().is_empty());
@@ -3756,7 +3774,7 @@ mod tests {
         app.apply(Update::Secret {
             id: 1,
             item: MAIL.to_owned(),
-            result: Ok("correct horse".to_owned()),
+            result: Ok("correct horse".into()),
         });
         type_into(&mut app, Target::Secret, "!");
         app.save();
@@ -3767,6 +3785,37 @@ mod tests {
     }
 
     #[test]
+    fn copying_or_cutting_a_secret_through_the_windows_input_says_why_nothing_happened() {
+        use seeddesk_app_widgets::field_input::{Clipboard, Host as _, Input, PasteFailure};
+        use smithay_client_toolkit::seat::keyboard::Keysym;
+        let mut app = filled_item(0);
+        reveal_secret(&mut app, MAIL, "correct horse");
+        app.focus = Focus::Secret;
+        let mut input = Input::new(Clipboard::default());
+        input.focus(&mut app, true);
+        for key in [Keysym::c, Keysym::x] {
+            app.message = Default::default();
+            input.key(&mut app, Keysym::a.raw(), None, CTRL);
+            assert!(input.key(&mut app, key.raw(), None, CTRL));
+            assert_eq!(
+                app.message.text(),
+                "A password cannot be copied out of its box."
+            );
+            assert!(app.message.is_trouble());
+            assert_eq!(app.form.secret.text(), "correct horse");
+        }
+        for failure in [
+            PasteFailure::Unsuitable,
+            PasteFailure::Unreadable,
+            PasteFailure::TooLong,
+        ] {
+            app.message = Default::default();
+            app.text_field_paste_failed(failure);
+            assert!(app.message.is_trouble(), "{failure:?}");
+        }
+    }
+
+    #[test]
     fn revealing_a_secret_does_not_rewrite_it_when_saving_other_fields() {
         let (_keyring, mut worker, mut app, attributes) = form_with_many_attributes();
         let updates = worker.run(Command::Save(SaveRequest {
@@ -3774,7 +3823,7 @@ mod tests {
             item: SERVICE_MAIL.to_owned(),
             label: None,
             attributes: Vec::new(),
-            secret: Some("pw\n".to_owned()),
+            secret: Some("pw\n".into()),
         }));
         assert!(updates
             .iter()
@@ -3816,7 +3865,7 @@ mod tests {
                 [Update::Secret {
                     id: 1,
                     item: SERVICE_MAIL.to_owned(),
-                    result: Ok("pw\n".to_owned()),
+                    result: Ok("pw\n".into()),
                 }],
                 "saving after Show kept the stored secret byte-for-byte"
             );
@@ -3836,7 +3885,7 @@ mod tests {
             app.apply(Update::Secret {
                 id,
                 item: MAIL.to_owned(),
-                result: Ok(format!("password{separator}refresh-token=synthetic")),
+                result: Ok(format!("password{separator}refresh-token=synthetic").into()),
             });
             assert!(!app.form.secret_known);
             assert!(!app.form.revealed);
@@ -3863,7 +3912,7 @@ mod tests {
         app.apply(Update::Secret {
             id: 1,
             item: MAIL.to_owned(),
-            result: Ok("pw".to_owned()),
+            result: Ok("pw".into()),
         });
         type_into(&mut app, Target::Secret, "!");
         assert!(app.form.secret_edited);
@@ -3873,7 +3922,7 @@ mod tests {
         app.apply(Update::Secret {
             id: 2,
             item: MAIL.to_owned(),
-            result: Ok("fresh".to_owned()),
+            result: Ok("fresh".into()),
         });
         assert!(
             app.form.secret_edited,
@@ -4575,6 +4624,25 @@ mod tests {
         assert_eq!(described_length("abc"), "3 characters, hidden");
         // Characters, not bytes: a person counts what they typed.
         assert_eq!(described_length("äöü"), "3 characters, hidden");
+        crate::service_locale::in_language(seeddesk_locale::Language::German, || {
+            assert_eq!(described_length(""), "leer");
+        });
+    }
+
+    #[test]
+    fn the_close_question_names_the_keyrings_in_the_language_shown() {
+        use crate::page::{Page as _, Preclose};
+        let mut app = crate::pages::keyrings::fixture::filled();
+        app.select_item(Some(0));
+        crate::pages::keyrings::fixture::type_into(&mut app, Target::Label, "typed");
+        let page = super::KeyringsPage { app, keyring: None };
+        assert_eq!(page.preclose(), Preclose::Unsaved("the keyring settings"));
+        crate::service_locale::in_language(seeddesk_locale::Language::German, || {
+            assert_eq!(
+                page.preclose(),
+                Preclose::Unsaved("den Schlüsselbundeinstellungen")
+            );
+        });
     }
 
     /// A time is said in this machine's own clock, and one the keyring never
@@ -5190,7 +5258,7 @@ mod submission_tests {
                         crate::page::PageId::Keyrings,
                         Box::new(KeyringsPage {
                             app,
-                            keyring: Some(send),
+                            keyring: Some(send.into()),
                         }),
                     );
                     let mut input = Input::new(Clipboard::default());
@@ -5263,7 +5331,7 @@ mod submission_tests {
         let (send, receive) = std::sync::mpsc::channel();
         let mut page = KeyringsPage {
             app,
-            keyring: Some(send),
+            keyring: Some(send.into()),
         };
         assert!(matches!(page.preclose(), Preclose::Unsaved(_)));
         page.save_before_close();
@@ -5306,7 +5374,7 @@ mod submission_tests {
         drop(receive);
         let mut page = KeyringsPage {
             app,
-            keyring: Some(send),
+            keyring: Some(send.into()),
         };
         page.settle_commands();
         assert!(page.keyring.is_none());

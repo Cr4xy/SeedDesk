@@ -1,6 +1,7 @@
-//! The Security Keys page: how many security keys the person's account has
-//! registered for the lock screen, registering another and removing them
-//! all, as a form over the key file pam_u2f reads (`security_keys::file`).
+//! The Security Keys page: the security keys the person's account has
+//! registered for the lock screen, registering another and removing one or
+//! all of them, as a form over the key file pam_u2f reads
+//! (`security_keys::file`).
 //!
 //! The page reads the file once it is shown and again after everything it
 //! does. Registering runs `pamu2fcfg` on a worker (`security_keys::register`)
@@ -17,10 +18,13 @@ use std::time::Duration;
 
 use seeddesk_control_ui::{Action, Model, Row, View};
 
-use super::security_keys::file::{self, Refusal, Registered};
+use super::security_keys::file::{self, Key, Refusal, Registered};
 use super::security_keys::register::{self, Answer};
 
-use crate::service_locale::{plural, text};
+use crate::service_locale::{format, plural, text};
+
+/// Starts the name of the button that removes the one key the rest of it identifies.
+const REMOVE_KEY: &str = "remove-key:";
 
 /// What the page works on: the key file, the account whose line it changes,
 /// and the program that registers a key. Tests name places of their own.
@@ -51,7 +55,7 @@ impl Job for JoinHandle<Answer> {
         JoinHandle::is_finished(self)
     }
     fn join(self: Box<Self>) -> Answer {
-        (*self).join().unwrap_or(Answer::Failed)
+        (*self).join().unwrap_or(Answer::Failed(String::new()))
     }
 }
 
@@ -63,21 +67,31 @@ struct Running {
     job: Box<dyn Job>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Count {
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Keys {
     Unread,
-    Known(usize),
+    Known(Vec<Key>),
     /// The file could not be read; the notice says why.
     Unknown,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+impl Keys {
+    fn known(&self) -> &[Key] {
+        match self {
+            Self::Known(keys) => keys,
+            Self::Unread | Self::Unknown => &[],
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Notice {
     NoAccount,
     NoFolder,
     File(Refusal),
     Missing,
-    Failed,
+    /// With what `pamu2fcfg` said about it, or nothing.
+    Failed(String),
     TimedOut,
     Unexpected,
     AlreadyRegistered,
@@ -88,9 +102,11 @@ enum Notice {
 pub struct SecurityKeys {
     places: Places,
     start: Start,
-    count: Count,
+    keys: Keys,
     running: Option<Running>,
     notice: Option<Notice>,
+    /// **Remove all security keys** was pressed and waits for its second press.
+    confirming: bool,
 }
 
 impl SecurityKeys {
@@ -111,9 +127,10 @@ impl SecurityKeys {
         Self {
             places,
             start,
-            count: Count::Unread,
+            keys: Keys::Unread,
             running: None,
             notice: None,
+            confirming: false,
         }
     }
 
@@ -121,18 +138,18 @@ impl SecurityKeys {
         Some((self.places.file.as_deref()?, self.places.user.as_deref()?))
     }
 
-    /// Read how many keys the account has. A failure stands in the notice;
+    /// Read which keys the account has. A failure stands in the notice;
     /// any other notice stays.
     fn read(&mut self) {
         let failure = match self.target() {
             None if self.places.user.is_none() => Err(Notice::NoAccount),
             None => Err(Notice::NoFolder),
-            Some((path, user)) => file::count(path, user).map_err(Notice::File),
+            Some((path, user)) => file::keys(path, user).map_err(Notice::File),
         };
         match failure {
-            Ok(count) => self.count = Count::Known(count),
+            Ok(keys) => self.keys = Keys::Known(keys),
             Err(notice) => {
-                self.count = Count::Unknown;
+                self.keys = Keys::Unknown;
                 self.notice = Some(notice);
             }
         }
@@ -143,22 +160,32 @@ impl SecurityKeys {
     }
 
     fn register(&mut self) {
-        if !self.idle() || !matches!(self.count, Count::Known(_)) {
+        if !self.idle() || !matches!(self.keys, Keys::Known(_)) {
             return;
         }
         self.notice = None;
         let cancelled = Arc::new(AtomicBool::new(false));
         match (self.start)(self.places.program.clone(), Arc::clone(&cancelled)) {
             Some(job) => self.running = Some(Running { cancelled, job }),
-            None => self.notice = Some(Notice::Failed),
+            None => self.notice = Some(Notice::Failed(String::new())),
         }
     }
 
-    fn remove(&mut self) {
-        if !self.idle() || !matches!(self.count, Count::Known(1..)) {
+    /// Remove the one key `identity` names, or every key of the account. A button pressed for a
+    /// key the page no longer lists removes nothing.
+    fn remove(&mut self, identity: Option<&str>) {
+        let listed = self
+            .keys
+            .known()
+            .iter()
+            .any(|key| identity.is_none_or(|identity| key.identity() == identity));
+        if !self.idle() || !listed {
             return;
         }
-        let removed = self.target().map(|(path, user)| file::remove(path, user));
+        let removed = self.target().map(|(path, user)| match identity {
+            Some(identity) => file::remove_key(path, user, identity),
+            None => file::remove(path, user),
+        });
         self.notice = match removed {
             Some(Err(refusal)) => Some(Notice::File(refusal)),
             _ => None,
@@ -199,7 +226,7 @@ impl SecurityKeys {
             },
             Answer::Cancelled => None,
             Answer::Missing => Some(Notice::Missing),
-            Answer::Failed => Some(Notice::Failed),
+            Answer::Failed(said) => Some(Notice::Failed(said)),
             Answer::TimedOut => Some(Notice::TimedOut),
             Answer::Unexpected => Some(Notice::Unexpected),
             Answer::Attached(count) => Some(Notice::Attached(count)),
@@ -226,7 +253,7 @@ impl Drop for SecurityKeys {
     }
 }
 
-fn notice_text(notice: Notice) -> String {
+fn notice_text(notice: &Notice) -> String {
     let text = match notice {
         Notice::NoAccount => text("Settings cannot tell which account it is running for."),
         Notice::NoFolder => text("Settings cannot find your configuration folder."),
@@ -246,14 +273,21 @@ fn notice_text(notice: Notice) -> String {
         Notice::Missing => text(
             "Registering a security key needs the pamu2fcfg program. Install it from your system's packages.",
         ),
-        Notice::Failed => text("The security key could not be registered. Press Register a security key, then plug in your key within 15 seconds and touch it."),
-        Notice::TimedOut => text("No security key was touched in time. Try again."),
+        Notice::Failed(said) => {
+            let heading = text("The security key could not be registered. Press Register a security key, plug in your key right away, then touch it. You have 60 seconds in all.");
+            if said.is_empty() {
+                return heading.to_owned();
+            }
+            let said = format("pamu2fcfg said: {detail}", &[("detail", said)]);
+            return [heading, &said].join("\n");
+        }
+        Notice::TimedOut => text("No security key was touched within 60 seconds. Try again."),
         Notice::Unexpected => text("pamu2fcfg answered in a way SeedDesk does not understand."),
         Notice::AlreadyRegistered => text("This security key is already registered."),
         Notice::Attached(count) => {
             return plural(
                 "security.key.attached",
-                count as u64,
+                *count as u64,
                 &[("count", &count.to_string())],
             )
         }
@@ -262,16 +296,16 @@ fn notice_text(notice: Notice) -> String {
     text.to_owned()
 }
 
-fn count_line(count: Count) -> String {
-    match count {
-        Count::Unread => text("Reading the registered security keys…").to_owned(),
-        Count::Known(0) => text("No security key is registered.").to_owned(),
-        Count::Known(count) => plural(
+fn count_line(keys: &Keys) -> String {
+    match keys {
+        Keys::Unread => text("Reading the registered security keys…").to_owned(),
+        Keys::Known(keys) if keys.is_empty() => text("No security key is registered.").to_owned(),
+        Keys::Known(keys) => plural(
             "security.key.count",
-            count as u64,
-            &[("count", &count.to_string())],
+            keys.len() as u64,
+            &[("count", &keys.len().to_string())],
         ),
-        Count::Unknown => {
+        Keys::Unknown => {
             text("Settings cannot tell which security keys are registered.").to_owned()
         }
     }
@@ -290,19 +324,52 @@ impl Model for SecurityKeys {
                 text("Registered security keys unlock the lock screen beside your password. They are kept for your account in ~/.config/Yubico/u2f_keys."),
             ),
             Row::heading("keys", text("Keys")),
-            Row::text("keys:count", count_line(self.count)),
+            Row::text("keys:count", count_line(&self.keys)),
+            Row::text(
+                "unplug",
+                text("Before you press Register a security key, unplug every security key, including ones already registered. Then plug in only the key you want to register."),
+            ),
             Row::button(
                 "register",
                 text("Register a security key"),
-                idle && matches!(self.count, Count::Known(_)),
+                idle && matches!(self.keys, Keys::Known(_)),
             ),
+            Row::button("cancel", text("Cancel"), !idle && !cancelled),
+            Row::button("read-again", text("Read again"), idle),
             Row::button(
                 "remove",
                 text("Remove all security keys"),
-                idle && matches!(self.count, Count::Known(1..)),
+                idle && !self.confirming && !self.keys.known().is_empty(),
             ),
-            Row::button("cancel", text("Cancel"), !idle && !cancelled),
+            // Both stand here from the start, so asking moves nothing.
+            Row::button(
+                "remove:confirm",
+                text("Yes, remove every security key"),
+                idle && self.confirming,
+            )
+            .indented(),
+            Row::button(
+                "remove:keep",
+                text("Keep the security keys"),
+                idle && self.confirming,
+            )
+            .indented(),
         ];
+        // The keys stand below the page's own buttons, so one that was registered or removed moves
+        // none of those.
+        for (index, key) in self.keys.known().iter().enumerate() {
+            let named = |label| {
+                format(
+                    label,
+                    &[("number", &(index + 1).to_string()), ("code", &key.code())],
+                )
+            };
+            rows.push(Row::button(
+                format!("{REMOVE_KEY}{}", key.identity()),
+                named("Remove security key {number} ({code})"),
+                idle,
+            ));
+        }
         // What is under way, below every control, so a line that comes or
         // goes moves none of them.
         if !idle {
@@ -318,7 +385,7 @@ impl Model for SecurityKeys {
         View {
             title: crate::localization::text("Security Keys").into(),
             rows,
-            notice: self.notice.map(notice_text),
+            notice: self.notice.as_ref().map(notice_text),
         }
     }
 
@@ -326,11 +393,19 @@ impl Model for SecurityKeys {
         let Action::Activate { id, .. } = action else {
             return;
         };
+        let confirmed = std::mem::take(&mut self.confirming);
         match id.as_str() {
             "register" => self.register(),
-            "remove" => self.remove(),
+            "remove" => self.confirming = self.idle() && !self.keys.known().is_empty(),
+            "remove:confirm" if confirmed => self.remove(None),
             "cancel" => self.cancel(),
-            _ => {}
+            // Reading says anew whatever still stands in the way.
+            "read-again" if self.idle() => self.notice = None,
+            other => {
+                if let Some(identity) = other.strip_prefix(REMOVE_KEY) {
+                    self.remove(Some(identity));
+                }
+            }
         }
         self.poll();
         if self.idle() {

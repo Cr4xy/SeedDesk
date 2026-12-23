@@ -381,6 +381,14 @@ pub(super) fn lock_after_micros(state: &DesktopState) -> Option<u64> {
     (seconds != 0).then(|| seconds.saturating_mul(MICROS_PER_SECOND))
 }
 
+/// Records how long the desktop waits without input before it locks, and starts that wait anew.
+pub(super) fn choose_lock_after(state: &mut DesktopState, seconds: u64) {
+    update_persistent_state(state, |persistent| {
+        persistent.lock_after_seconds = LockAfterSeconds(seconds);
+    });
+    restart_idle_lock_interval(state);
+}
+
 pub(super) fn automatic_idle_inhibited(state: &DesktopState) -> bool {
     state.power.idle_inhibited
         || !state.idle_inhibitors.is_empty()
@@ -535,7 +543,7 @@ pub(super) fn settle_idle_lock(
             request_wake(state, MIN_DESKTOP_WAKE_MICROS);
             return DesktopAction::None;
         }
-        return lock_desktop(state);
+        return lock_desktop_for(state, LockReason::Idle);
     }
     let remaining = idle.deadline_idle_micros - activity.idle_micros;
     update_idle_lock(state, idle);
@@ -546,9 +554,48 @@ pub(super) fn settle_idle_lock(
     DesktopAction::None
 }
 
+/// Why this desktop locked itself, as the journal names it. The broker names the locks it raises
+/// in the same words: `sleep`, `resume`, `unseen_sleep`, `login_request` and `disturbance`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LockReason {
+    /// The person asked for it.
+    Person,
+    /// Nobody used the machine for the chosen time.
+    Idle,
+    Lid,
+    /// The person, or the idle or lid policy, asked the machine to sleep.
+    Sleep,
+}
+
+impl LockReason {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Person => "person",
+            Self::Idle => "idle",
+            Self::Lid => "lid",
+            Self::Sleep => "sleep",
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static LOGGED_LOCKS: RefCell<Vec<LockReason>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Locks because the person asked for it.
+pub(super) fn lock_desktop(state: &mut DesktopState) -> DesktopAction {
+    lock_desktop_for(state, LockReason::Person)
+}
+
 /// Raises the lock screen and cancels in-flight desktop interactions (pointer grabs, menus/panels,
 /// half-made Super tap) so stale grabs or prompts cannot wait behind the curtain.
-pub(super) fn lock_desktop(state: &mut DesktopState) -> DesktopAction {
+pub(super) fn lock_desktop_for(state: &mut DesktopState, reason: LockReason) -> DesktopAction {
+    if !generation_state(state).locked() {
+        eprintln!("session_locked reason={}", reason.name());
+        #[cfg(test)]
+        LOGGED_LOCKS.with_borrow_mut(|logged| logged.push(reason));
+    }
     // Cancel unlock and polkit before establish_lock_curtain so polkit restores focus first and PAM
     // attempt ID is still known.
     let unlock_action = cancel_lock_attempt(state);

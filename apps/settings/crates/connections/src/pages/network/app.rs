@@ -25,8 +25,8 @@ use super::geom::Rect;
 use super::host::Order;
 use super::layout::{self, Layout};
 use super::model::{
-    Addressing, Device, DevicePresentation as _, Kind, Machine, Network, Reach,
-    ReachPresentation as _, Security, State,
+    Device, DevicePresentation as _, Kind, Machine, Network, Reach, ReachPresentation as _,
+    Security, State,
 };
 use super::paint;
 use super::sheets;
@@ -153,17 +153,17 @@ struct HeldPress {
     wireless: bool,
 }
 
-type NetworkMovedControls = seeddesk_ui::moved_controls::MovedControls<
-    Target,
-    Rect,
-    Option<(String, Addressing, Addressing)>,
->;
+/// What decides where the networks stand: the device they belong to, and how
+/// many rows of facts are over them.
+pub(super) type MovedCause = Option<(String, usize)>;
+
+type NetworkMovedControls = seeddesk_ui::moved_controls::MovedControls<Target, Rect, MovedCause>;
 
 pub struct App {
     pub configuration: super::configuration_app::Configuration,
     pub configuration_ui: Option<super::configuration_ui::Panel>,
     pub moved_controls: std::cell::RefCell<NetworkMovedControls>,
-    pub(super) moved_device: std::cell::RefCell<Option<String>>,
+    pub(super) moved_cause: std::cell::RefCell<MovedCause>,
     pub text: Text,
     pub machine: Machine,
     pub captive: super::captive::Conversation,
@@ -259,9 +259,11 @@ impl App {
         if matches!(action, super::configuration_app::Action::Refresh) {
             self.refresh();
         }
+        let asked = self.configuration_question();
         self.configuration.act(action);
         self.flush_configuration();
         self.configuration_sync();
+        self.configuration_asked(asked);
         self.dirty = true;
     }
     pub fn configuration_language(&mut self, language: seeddesk_locale::Language) {
@@ -306,7 +308,7 @@ impl App {
             sharing: Default::default(),
             stable: StableList::default(),
             moved_controls: Default::default(),
-            moved_device: Default::default(),
+            moved_cause: Default::default(),
             traffic: Traffic::default(),
             dirty: true,
             outbox: Vec::new(),
@@ -367,12 +369,79 @@ impl App {
 
     pub fn absorb(&mut self, machine: Machine, applied: u64, now: Instant) {
         self.observe(&machine, now);
-        if let Some((machine, applied, _)) = self.stable.offer((machine, applied, now)) {
-            self.adopt(machine, applied);
+        match self.offer(machine, applied, now) {
+            Some((machine, applied)) => self.adopt(machine, applied),
+            None => self.refresh_readings(),
         }
     }
 
-    /// Runs immediately on arrival before hover-freeze (self.stable.offer) can defer list updates:
+    /// Hand the lists a new description, and take it back if they may change
+    /// to it now.
+    fn offer(&mut self, machine: Machine, applied: u64, now: Instant) -> Option<(Machine, u64)> {
+        let over = self.holds_still(&machine);
+        // An older description still waiting is replaced by this one.
+        let _ = self.stable.pointer(over);
+        self.stable
+            .offer((machine, applied, now))
+            .map(|(machine, applied, _)| (machine, applied))
+    }
+
+    /// Whether the pointer rests on something showing `next` would move or
+    /// give another meaning: a row of either list, or a control about the
+    /// selected device or beside the Wi-Fi switch once that is gone. Nothing
+    /// else on the page waits for the pointer.
+    fn holds_still(&self, next: &Machine) -> bool {
+        let Some((x, y)) = self.pointer else {
+            return false;
+        };
+        if self.configuration_open() {
+            return false;
+        }
+        let laid = layout::compute(self);
+        match self.target_in(&laid, x, y) {
+            Some(Target::Action(_) | Target::Panel(_)) => self
+                .selected_device()
+                .is_some_and(|shown| !next.devices.iter().any(|d| d.path == shown.path)),
+            Some(Target::Wireless | Target::Open(_)) => {
+                next.has_wireless != self.machine.has_wireless
+            }
+            _ => self.divider_reachable() && laid.on_a_list(x, y),
+        }
+    }
+
+    /// While the lists hold still, what is only read goes on changing: how
+    /// each device is doing, what it carries and how far the machine reaches.
+    /// Rows, their order and everything they would act on wait.
+    fn refresh_readings(&mut self) {
+        let Some((next, _, _)) = self.stable.pending() else {
+            return;
+        };
+        if next.manager_owner != self.machine.manager_owner {
+            return;
+        }
+        self.machine.reach = next.reach;
+        self.machine.captive = next.captive.clone();
+        for shown in &mut self.machine.devices {
+            let Some(next) = next.devices.iter().find(|next| next.path == shown.path) else {
+                continue;
+            };
+            shown.state = next.state;
+            shown.reason = next.reason;
+            shown.speed = next.speed;
+            shown.counters = next.counters;
+            let rows = layout::fact_rows(shown);
+            let before = (shown.ipv4.clone(), shown.ipv6.clone());
+            shown.ipv4.clone_from(&next.ipv4);
+            shown.ipv6.clone_from(&next.ipv6);
+            // A fact more or fewer would move the networks under it.
+            if layout::fact_rows(shown) != rows {
+                (shown.ipv4, shown.ipv6) = before;
+            }
+        }
+        self.dirty = true;
+    }
+
+    /// Runs immediately on arrival before hover-freeze (`App::offer`) can defer list updates:
     /// updates live_owner, active sheets, and connection outcomes, which must never be held stale
     /// while the pointer rests on a row.
     fn observe(&mut self, machine: &Machine, now: Instant) {
@@ -508,7 +577,7 @@ impl App {
             editor.finish(loc::deferred("NetworkManager is unavailable. Close this form and check the saved network before retrying.", &[]));
             editor.blocked = true;
         }
-        if let Some((machine, _, _)) = self.stable.offer((Machine::default(), 0, Instant::now())) {
+        if let Some((machine, _)) = self.offer(Machine::default(), 0, Instant::now()) {
             self.set_machine(machine);
             self.settle_selection();
         }
@@ -1035,19 +1104,22 @@ impl App {
     }
 
     fn forget(&mut self, index: usize) {
-        let Some(profile) = self
+        let Some((name, profile)) = self
             .selected_device()
             .and_then(|device| device.networks.get(index))
-            .and_then(|network| network.saved.as_ref())
-            .map(|saved| Profile {
-                owner: self.machine.manager_owner.clone(),
-                path: saved.path.clone(),
-                uuid: saved.uuid.clone(),
+            .and_then(|network| {
+                let saved = network.saved.as_ref()?;
+                let profile = Profile {
+                    owner: self.machine.manager_owner.clone(),
+                    path: saved.path.clone(),
+                    uuid: saved.uuid.clone(),
+                };
+                Some((network.name.clone(), profile))
             })
         else {
             return;
         };
-        self.ask(Command::Forget { profile });
+        self.ask_forget(name, profile);
     }
 
     fn join_from_sheet(&mut self) {
@@ -1199,6 +1271,34 @@ impl App {
             self.enterprise = None;
             self.dirty = true;
         }
+    }
+
+    /// Show the part of the page a search result is on. A question already
+    /// open over the page — a passphrase, an enterprise network — stays.
+    pub fn reveal_setting(&mut self, setting: &str) -> bool {
+        if self.sheet.is_some() || self.enterprise.is_some() || self.sheets.open.is_some() {
+            return false;
+        }
+        let part = match setting {
+            "Profiles and settings" | "Saved profiles" | "Static IP" | "VPN" => "profiles:heading",
+            "WireGuard" => "new:wireguard",
+            "Hotspot" if self.configuration.devices.is_empty() => "new:heading",
+            "Hotspot" => "new:hotspot:",
+            "Proxy" => "proxy:heading",
+            _ => {
+                let closed = self.configuration_ui.is_some();
+                self.close_configuration();
+                let target = match setting {
+                    "Airplane mode" => Target::Open(super::sheets::Kind::Radios),
+                    "Share Wi-Fi" => Target::Action(Action::Share),
+                    _ => return closed,
+                };
+                self.activate(target);
+                return closed || self.sheets.open.is_some();
+            }
+        };
+        self.open_configuration_at(part);
+        true
     }
 
     pub fn reveal_legacy_draft(&mut self) {
@@ -1612,9 +1712,11 @@ impl App {
     }
 
     fn settle_list(&mut self) {
-        let over = self.pointer.is_some_and(|(x, y)| {
-            x >= 0.0 && y >= 0.0 && x < f64::from(self.width) && y < f64::from(self.height)
-        });
+        // With nothing waiting, the next description decides for itself.
+        let Some((next, _, _)) = self.stable.pending() else {
+            return;
+        };
+        let over = self.holds_still(next);
         if let Some((machine, applied, _)) = self.stable.pointer(over) {
             self.adopt(machine, applied);
         }
@@ -1926,8 +2028,13 @@ impl App {
     }
 
     pub fn draw(&self, canvas: &mut Canvas) {
+        if self.configuration_open() {
+            // It takes the whole page, so what it hides is never drawn: text
+            // under it could otherwise be selected and copied.
+            self.configuration_paint(canvas);
+            return;
+        }
         paint::frame(canvas, self);
-        self.configuration_paint(canvas);
         if let Some(editor) = &self.enterprise {
             let hovered = match self.hovered() {
                 Some(Target::Enterprise(c)) => Some(c),
@@ -2205,7 +2312,7 @@ impl App {
                     }
                     Target::SheetCancel
                     | Target::Enterprise(EnterpriseControl::Cancel)
-                    | Target::Panel(sheets::Control::Close) => {
+                    | Target::Panel(sheets::Control::Close | sheets::Control::Cancel) => {
                         entry = entry.shortcut(Shortcut::named(Key::Escape).any_modifiers())
                     }
                     Target::Forget(index)
@@ -2262,7 +2369,7 @@ mod tests {
     use super::{step, Action, App, Effect, Focus, Key, Target};
     use crate::pages::network::client::{Command, Intent, Joined, Profile};
     use crate::pages::network::model::{Machine, Network, Reach, Security, State};
-    use crate::pages::network::{fixture, inspect, layout, paint, theme};
+    use crate::pages::network::{fixture, inspect, layout, paint, sheets, theme};
     use crate::service_locale as loc;
     use seeddesk_app_widgets::scroll_view::{ScrollView, Wheel};
     use seeddesk_app_widgets::status_line::Tone;
@@ -2331,6 +2438,17 @@ mod tests {
         )
     }
 
+    /// Answers the question a Forget asked, which by itself changes nothing.
+    #[track_caller]
+    fn confirm_forget(app: &mut App) {
+        assert!(app.asked().is_empty(), "nothing is forgotten unasked");
+        let open = app.sheets.open.as_ref().expect("the question");
+        assert_eq!(open.kind, sheets::Kind::Forget);
+        assert_eq!(open.focused, Some(sheets::Control::Cancel));
+        app.activate(Target::Panel(sheets::Control::Forget));
+        assert!(app.sheets.open.is_none());
+    }
+
     #[track_caller]
     fn start_personal_join(app: &mut App, secret: &str) -> u64 {
         app.activate(Target::Network(1));
@@ -2339,6 +2457,211 @@ mod tests {
         let sequence = app.outbox[0].sequence;
         let _ = app.asked();
         sequence
+    }
+
+    /// The machine a moment later: a scan heard one more network and every
+    /// order turned round, and the radio went on carrying and dropped off.
+    fn later() -> Machine {
+        let mut machine = fixture::described();
+        machine.reach = Reach::Limited;
+        let radio = &mut machine.devices[0];
+        radio.state = State::Connecting;
+        radio.counters.received += 5_000_000;
+        radio.networks.reverse();
+        radio.networks.insert(
+            0,
+            Network {
+                path: "/ap/new".into(),
+                name: "Newcomer".into(),
+                raw_name: b"Newcomer".to_vec(),
+                ..Network::default()
+            },
+        );
+        machine.devices.reverse();
+        machine
+    }
+
+    fn names(app: &App) -> Vec<String> {
+        let networks = layout::compute(app).detail.networks.unwrap();
+        networks.rows.into_iter().map(|row| row.name_text).collect()
+    }
+
+    #[test]
+    fn only_a_list_under_the_pointer_holds_the_page_still() {
+        let laid = layout::compute(&window());
+        let scan = &laid.detail.actions[2];
+        assert_eq!(scan.action, Action::Scan);
+        for (what, area) in [
+            ("the button just pressed", scan.area),
+            ("a toolbar button", laid.toolbar.refresh),
+            ("what the machine reaches", laid.toolbar.reach),
+            ("the facts", laid.detail.facts_panel),
+            ("the graph", laid.detail.graph.as_ref().unwrap().area),
+            ("the line at the bottom", laid.status),
+        ] {
+            let mut app = window();
+            let (x, y) = rect_centre(area);
+            app.pointer_moved(x, y);
+            app.pressed(x, y);
+            app.released(x, y);
+            app.sheets.open = None;
+            app.dirty = false;
+            app.describe(later(), u64::MAX);
+            assert!(app.dirty, "{what}");
+            assert_eq!(names(&app)[0], "Newcomer", "{what}");
+            assert_eq!(app.machine, later(), "{what}");
+            let detail = layout::compute(&app).detail;
+            assert!(detail.subtitle_text.contains("Connecting"), "{what}");
+        }
+    }
+
+    #[test]
+    fn a_list_under_the_pointer_keeps_its_rows_while_the_readings_go_on() {
+        let laid = layout::compute(&window());
+        for (what, area) in [
+            (
+                "a network",
+                laid.detail.networks.as_ref().unwrap().rows[1].area,
+            ),
+            ("a device", laid.sidebar.rows[0].area),
+        ] {
+            let mut app = window();
+            let (x, y) = rect_centre(area);
+            app.pointer_moved(x, y);
+            let pointed = app.hovered();
+            assert!(pointed.is_some());
+            let before = layout::compute(&app);
+            let rows = |laid: &layout::Layout| {
+                (
+                    laid.sidebar.rows.iter().map(|r| r.area).collect::<Vec<_>>(),
+                    laid.detail.networks.as_ref().unwrap().rows.clone(),
+                )
+            };
+            let readings = app.traffic.history("wlp2s0").len();
+            app.dirty = false;
+            app.describe(later(), 0);
+            let held = layout::compute(&app);
+            assert_eq!(rows(&held), rows(&before), "{what}");
+            assert_eq!(app.hovered(), pointed, "{what}");
+            assert!(app.dirty, "{what}: the graph is drawn again");
+            assert!(app.traffic.history("wlp2s0").len() > readings);
+            assert_ne!(
+                held.detail.graph.unwrap().received_text,
+                before.detail.graph.unwrap().received_text,
+                "{what}"
+            );
+            assert!(held.detail.subtitle_text.contains("Connecting"), "{what}");
+            assert_eq!(held.toolbar.reach_text, "No internet", "{what}");
+
+            // Leaving the list for the rest of the page is enough.
+            let (x, y) = rect_centre(laid.detail.facts_panel);
+            app.pointer_moved(x, y);
+            assert_eq!(app.machine, later(), "{what}");
+        }
+    }
+
+    #[test]
+    fn an_address_shows_under_a_held_list_only_where_it_moves_nothing() {
+        let mut app = window();
+        let laid = layout::compute(&app);
+        let (x, y) = rect_centre(laid.detail.networks.as_ref().unwrap().rows[1].area);
+        app.pointer_moved(x, y);
+        let mut machine = fixture::described();
+        machine.devices[0].ipv4.gateway = "192.168.1.254".into();
+        app.describe(machine.clone(), 0);
+        assert_eq!(app.machine.devices[0].ipv4.gateway, "192.168.1.254");
+
+        // Enough of them to need rows of their own wait for the pointer.
+        let shown = app.machine.devices[0].clone();
+        app.machine.devices[0].ipv6.gateway.clear();
+        machine.devices[0].ipv4.gateway = "192.168.1.253".into();
+        machine.devices[0].ipv6.gateway = "fe80::1".into();
+        machine.devices[0].driver.clear();
+        app.machine.devices[0].driver.clear();
+        app.machine.devices[0].hardware_address.clear();
+        app.machine.devices[0].mtu = 0;
+        let before = layout::compute(&app).detail.networks.unwrap().list;
+        app.describe(machine, 0);
+        assert_eq!(layout::compute(&app).detail.networks.unwrap().list, before);
+        assert_eq!(app.machine.devices[0].ipv4, shown.ipv4);
+    }
+
+    #[test]
+    fn a_button_never_turns_to_another_device_under_the_pointer() {
+        let mut app = window();
+        let laid = layout::compute(&app);
+        let (x, y) = rect_centre(laid.detail.actions[1].area);
+        app.pointer_moved(x, y);
+        assert_eq!(app.hovered(), Some(Target::Action(Action::Disconnect)));
+        let mut machine = fixture::described();
+        machine.devices.retain(|device| device.path != DEV1);
+        app.describe(machine.clone(), 0);
+        assert_eq!(
+            app.selected_device().map(|device| device.path.as_str()),
+            Some(DEV1),
+            "the button is still about the device that went"
+        );
+        let (x, y) = rect_centre(laid.detail.facts_panel);
+        app.pointer_moved(x, y);
+        assert_eq!(app.machine, machine);
+    }
+
+    #[test]
+    fn the_first_networks_replace_the_words_under_a_resting_pointer() {
+        let mut app = window_with(|machine| machine.devices[0].networks.clear());
+        app.resize(theme::INITIAL_WIDTH, theme::INITIAL_HEIGHT);
+        let (x, y) = rect_centre(layout::compute(&app).detail.networks.unwrap().list);
+        app.pointer_moved(x, y);
+        app.describe(fixture::described(), 0);
+        assert_eq!(names(&app).len(), 3);
+        // From here on there are rows to keep still.
+        app.describe(later(), 0);
+        assert_eq!(names(&app).len(), 3);
+    }
+
+    #[test]
+    fn a_scan_that_fills_the_list_moves_no_button_sideways() {
+        let buttons = |app: &App| {
+            let networks = layout::compute(app).detail.networks.unwrap();
+            let row = &networks.rows[0];
+            (networks.bar.is_shown(), row.area, row.forget)
+        };
+        let mut app = window();
+        let (shown, area, forget) = buttons(&app);
+        assert!(!shown && forget.is_some());
+        app.describe(crowded().machine, 0);
+        assert_eq!(buttons(&app), (true, area, forget));
+    }
+
+    #[test]
+    fn profiles_and_settings_leaves_none_of_the_page_under_it_to_copy() {
+        use seeddesk_app_drawing::shown_text;
+        use seeddesk_settings_ui::test_support::Frame;
+        let shown = |app: &App| -> Vec<String> {
+            let (width, height) = app.size();
+            let (frame, shown) = shown_text::recording(Vec::new(), (1, (width, height)), || {
+                Frame::render(width, height, 1, |canvas| app.draw(canvas))
+            });
+            frame.keep(seeddesk_app_media::frame_png::keep);
+            shown.lines().iter().map(|l| l.text.to_string()).collect()
+        };
+        let mut app = window();
+        let under = ["192.168.1.24/24", "Neighbour", "Devices", "Disconnect"];
+        let before = shown(&app);
+        for words in under {
+            assert!(
+                before.iter().any(|line| line == words),
+                "{words}: {before:?}"
+            );
+        }
+        app.activate(Target::Configure);
+        let over = shown(&app);
+        assert!(!over.is_empty());
+        for words in under {
+            assert!(!over.iter().any(|line| line == words), "{words}: {over:?}");
+        }
+        app.close_configuration();
+        assert_eq!(shown(&app), before);
     }
 
     fn crowded() -> App {
@@ -2858,12 +3181,80 @@ mod tests {
     fn forgetting_a_network_forgets_the_stored_connection_behind_it() {
         let mut app = window();
         app.activate(Target::Forget(0));
+        confirm_forget(&mut app);
         assert_eq!(app.asked(), vec![Command::Forget { profile: kitchen() }]);
         app.activate(Target::Forget(2));
         assert!(
-            app.asked().is_empty(),
+            app.sheets.open.is_none() && app.asked().is_empty(),
             "a network nobody has joined has nothing to forget"
         );
+    }
+
+    #[test]
+    fn forget_asks_first_and_every_way_out_but_its_own_button_keeps_the_network() {
+        for enterprise in [false, true] {
+            let mut app = window_with(|machine| {
+                if enterprise {
+                    let network = &mut machine.devices[0].networks[0];
+                    network.security = Security::Enterprise;
+                    network.saved.as_mut().unwrap().key_management = "wpa-eap".into();
+                }
+            });
+            app.resize(theme::INITIAL_WIDTH, theme::INITIAL_HEIGHT);
+            app.activate(Target::Forget(0));
+            let panel = layout::compute(&app).panel.unwrap();
+            assert_eq!(panel.title, "Forget Kitchen?");
+            let labels: Vec<_> = panel.buttons.iter().map(|button| button.label).collect();
+            assert_eq!(labels, ["Cancel", "Forget"]);
+            let (width, height) = app.size();
+            seeddesk_settings_ui::test_support::Frame::render(width, height, 1, |canvas| {
+                app.draw(canvas);
+            })
+            .keep(seeddesk_app_media::frame_png::keep);
+
+            // Enter answers with the button the question starts on.
+            app.key(Key::Enter, PLAIN, None);
+            assert!(app.sheets.open.is_none());
+            app.activate(Target::Forget(0));
+            app.key(Key::Escape, PLAIN, None);
+            assert!(app.sheets.open.is_none());
+            app.activate(Target::Forget(0));
+            app.page_hidden();
+            assert!(app.sheets.open.is_none());
+            assert!(app.asked().is_empty(), "the network is kept");
+
+            // The button itself, by pointer.
+            app.activate(Target::Forget(0));
+            let panel = layout::compute(&app).panel.unwrap();
+            let (x, y) = rect_centre(panel.frame.buttons[1]);
+            app.pressed(x, y);
+            app.released(x, y);
+            assert_eq!(app.asked(), vec![Command::Forget { profile: kitchen() }]);
+        }
+        loc::in_language(seeddesk_locale::Language::German, || {
+            let mut app = window();
+            app.activate(Target::Forget(0));
+            let panel = layout::compute(&app).panel.unwrap();
+            assert_eq!(panel.title, "Kitchen vergessen?");
+            assert!(panel.message.starts_with("Dadurch wird das gespeicherte"));
+        });
+    }
+
+    #[test]
+    fn a_forget_question_cannot_reach_a_profile_of_a_restarted_manager() {
+        let mut machine = fixture::described();
+        machine.manager_owner = ":1.5".into();
+        let mut app = App::for_test();
+        app.describe(machine.clone(), 0);
+        app.activate(Target::Forget(0));
+        assert!(app.enabled(Target::Panel(sheets::Control::Forget)));
+        machine.manager_owner = ":1.9".into();
+        app.absorb(machine, 0, std::time::Instant::now());
+        assert!(!app.enabled(Target::Panel(sheets::Control::Forget)));
+        app.activate(Target::Panel(sheets::Control::Forget));
+        assert!(app.asked().is_empty());
+        app.activate(Target::Panel(sheets::Control::Cancel));
+        assert!(app.sheets.open.is_none());
     }
 
     #[test]
@@ -2884,10 +3275,12 @@ mod tests {
         assert_eq!(app.target_at(x, y), Some(Target::Forget(0)));
         assert_eq!(app.buttons.armed(), Some(&Target::Forget(0)));
         app.released(x, y);
+        confirm_forget(&mut app);
         assert_eq!(app.asked(), vec![Command::Forget { profile: kitchen() }]);
         app.pointer_left();
         app.pressed(x, y);
         app.released(x, y);
+        confirm_forget(&mut app);
         assert_eq!(
             app.asked(),
             vec![Command::Forget {
@@ -2920,6 +3313,7 @@ mod tests {
                 "disappearance {gone}"
             );
             app.released(x, y);
+            confirm_forget(&mut app);
             assert_eq!(app.asked(), vec![Command::Forget { profile: kitchen() }]);
             app.pointer_left();
         }
@@ -2936,6 +3330,7 @@ mod tests {
         app.absorb(machine, 0, std::time::Instant::now());
         assert_eq!(app.buttons.armed(), Some(&Target::Forget(0)));
         app.released(x, y);
+        confirm_forget(&mut app);
         assert_eq!(app.asked(), vec![Command::Forget { profile: kitchen() }]);
     }
 
@@ -3376,6 +3771,7 @@ mod tests {
         app.pointer_left();
         assert!(app.authoritative());
         app.activate(Target::Forget(0));
+        confirm_forget(&mut app);
         assert_eq!(
             app.asked(),
             vec![Command::Forget {

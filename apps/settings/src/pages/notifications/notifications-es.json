@@ -29,5 +29,6 @@
   "unconfirmed": "El escritorio no respondió a tiempo, así que no se sabe si se aplicó su último cambio. Actualice para ver qué se aplica ahora.",
   "invalid-reply": "No se pudo leer la respuesta del escritorio. Actualice para volver a intentarlo.",
   "invalid-selection": "Esa opción ya no coincide con lo que muestra el escritorio. Actualice y vuelva a elegir.",
-  "desktop-problem": "El escritorio informó de un problema con las opciones de notificación:"
+  "desktop-problem": "El escritorio informó de un problema con las opciones de notificación:",
+  "unsaved-what": "las opciones de notificaciones"
 }

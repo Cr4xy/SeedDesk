@@ -5,6 +5,8 @@
 
 use seeddesk_app_drawing::icon::{CommandIcon, Common, Picture, Sketch};
 
+use crate::tool::Corners;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Icon {
     Select,
@@ -22,6 +24,10 @@ pub enum Icon {
     Glow,
     Spray,
     Text,
+    Callout,
+    Bold,
+    Backed,
+    Corners(Corners),
     Paste,
     Copy,
     Cut,
@@ -43,7 +49,7 @@ pub enum Icon {
 
 impl Icon {
     #[cfg(test)]
-    pub const ALL: [Self; 35] = [
+    pub const ALL: [Self; 41] = [
         Self::Select,
         Self::Brush,
         Self::Eraser,
@@ -62,6 +68,12 @@ impl Icon {
         Self::Glow,
         Self::Spray,
         Self::Text,
+        Self::Callout,
+        Self::Bold,
+        Self::Backed,
+        Self::Corners(Corners::Sharp),
+        Self::Corners(Corners::Slight),
+        Self::Corners(Corners::Round),
         Self::Paste,
         Self::Copy,
         Self::Cut,
@@ -101,9 +113,18 @@ impl Picture for Icon {
             Self::Spray => Common::Command(CommandIcon::Spray).sketch(sketch),
             Self::Text => Common::Command(CommandIcon::Text).sketch(sketch),
             Self::Crop => Common::Command(CommandIcon::Crop).sketch(sketch),
-            Self::Resize => resize(sketch),
-            Self::FlipAcross => flip_across(sketch),
-            Self::FlipDown => flip_down(sketch),
+            Self::Resize => Common::Command(CommandIcon::Resize).sketch(sketch),
+            Self::FlipAcross => Common::Command(CommandIcon::FlipAcross).sketch(sketch),
+            Self::FlipDown => Common::Command(CommandIcon::FlipDown).sketch(sketch),
+            Self::Callout => callout(sketch),
+            Self::Bold => bold(sketch),
+            Self::Backed => {
+                sketch.block((0.08, 0.24), (0.92, 0.76), 0.22);
+                sketch.cut(|sketch| {
+                    sketch.stroke(&[(0.28, 0.50), (0.72, 0.50)], 0.110);
+                });
+            }
+            Self::Corners(corners) => corner(sketch, corners),
             Self::ZoomFit => zoom_fit(sketch),
             Self::Filled => {
                 sketch.fill(&[(0.16, 0.20), (0.84, 0.20), (0.84, 0.80), (0.16, 0.80)]);
@@ -125,35 +146,43 @@ impl Picture for Icon {
     }
 }
 
-fn resize(sketch: &mut Sketch) {
-    sketch.frame((0.10, 0.10), (0.58, 0.58), 0.110);
-    sketch.stroke(&[(0.42, 0.42), (0.85, 0.85)], 0.110);
-    sketch.stroke(&[(0.85, 0.60), (0.87, 0.87), (0.60, 0.85)], 0.110);
+/// A numbered circle pointing at something.
+fn callout(sketch: &mut Sketch) {
+    sketch.disc((0.40, 0.40), 0.29);
+    sketch.stroke(&[(0.58, 0.58), (0.74, 0.74)], 0.100);
+    sketch.head((0.91, 0.91), (1.0, 1.0), 0.24, 0.26);
+    sketch.cut(|sketch| {
+        sketch.stroke(&[(0.33, 0.32), (0.42, 0.25), (0.42, 0.55)], 0.090);
+    });
 }
 
-/// Dash width for the flip axis: thinner than the flanking triangles so it reads as a mirror axis
-/// rather than a third shape.
-const MIRROR_DASH: f64 = 0.064;
-
-fn flip_across(sketch: &mut Sketch) {
-    sketch.fill(&[(0.40, 0.22), (0.40, 0.78), (0.12, 0.78)]);
+fn bold(sketch: &mut Sketch) {
+    const WIDE: f64 = 0.150;
     sketch.stroke(
-        &[(0.60, 0.24), (0.60, 0.76), (0.86, 0.76), (0.60, 0.24)],
-        0.080,
+        &[(0.50, 0.50), (0.30, 0.50), (0.30, 0.20), (0.50, 0.20)],
+        WIDE,
     );
-    for (from, to) in [(0.12, 0.24), (0.44, 0.56), (0.76, 0.88)] {
-        sketch.stroke(&[(0.50, from), (0.50, to)], MIRROR_DASH);
-    }
+    sketch.stroke(&[(0.30, 0.50), (0.30, 0.80), (0.54, 0.80)], WIDE);
+    let (up, down) = (-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2);
+    sketch.arc((0.50, 0.35), 0.15, up, down, WIDE);
+    sketch.arc((0.54, 0.65), 0.15, up, down, WIDE);
 }
 
-fn flip_down(sketch: &mut Sketch) {
-    sketch.fill(&[(0.22, 0.40), (0.78, 0.40), (0.78, 0.12)]);
-    sketch.stroke(
-        &[(0.24, 0.60), (0.76, 0.60), (0.76, 0.86), (0.24, 0.60)],
-        0.080,
-    );
-    for (from, to) in [(0.12, 0.24), (0.44, 0.56), (0.76, 0.88)] {
-        sketch.stroke(&[(from, 0.50), (to, 0.50)], MIRROR_DASH);
+/// One corner of a box, rounded as far as the button it stands on says.
+fn corner(sketch: &mut Sketch, corners: Corners) {
+    const WIDE: f64 = 0.110;
+    let rounding = match corners {
+        Corners::Sharp => 0.0,
+        Corners::Slight => 0.24,
+        Corners::Round => 0.54,
+    };
+    let (near, far) = (0.22, 0.84);
+    let bend = near + rounding;
+    sketch.stroke(&[(near, far), (near, bend)], WIDE);
+    sketch.stroke(&[(bend, near), (far, near)], WIDE);
+    if rounding > 0.0 {
+        let half_turn = std::f64::consts::PI;
+        sketch.arc((bend, bend), rounding, half_turn, half_turn * 1.5, WIDE);
     }
 }
 

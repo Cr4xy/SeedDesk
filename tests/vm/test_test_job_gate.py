@@ -2506,6 +2506,21 @@ class KeepGoingTests(GateTestCase):
         self.assertNotIn("passes", pending)
         self.assertIn("fails", pending)
 
+    def test_two_independent_failures_leave_a_readable_summary_below_the_checkout(self):
+        checkout = self.checkout([job("fails-a", "echo broke-a; exit 3"), job("fails-b", "echo broke-b; exit 4"),
+                                  job("passes", record("passes"))], {"a.txt": ["fails-a", "fails-b", "passes"]})
+        status, lines = self.gate(checkout, full_repository=True, keep_going=True)
+        self.assertEqual(status, test_job_gate.FAILURE_STATUS, lines)
+        [summary] = (checkout.root / ".artifacts/test-jobs/full-repository").glob("*/summary.json")
+        self.assertIn(f"The Full Repository summary is {summary}. This diagnostic accepts nothing.", lines)
+        jobs = {item["job"]: item for item in read_json(summary)["jobs"]}
+        self.assertEqual({name: item["state"] for name, item in jobs.items()},
+                         {"fails-a": "failed", "fails-b": "failed", "passes": "passed"})
+        for name, said in (("fails-a", "broke-a"), ("fails-b", "broke-b")):
+            folder = Path(jobs[name]["record_directory"])
+            self.assertTrue(folder.is_relative_to(summary.parent), folder)
+            self.assertIn(said, (folder / "output.log").read_text())
+
     def test_a_keep_going_run_records_no_proof_unless_asked(self):
         checkout = self.checkout([job("passes", "true")], {"a.txt": ["passes"]})
         self.expect_diagnostic(checkout, 0)
@@ -3134,12 +3149,23 @@ class KeepGoingEntryPointTests(unittest.TestCase):
                                                 "--records-directory", path])
         self.assertFalse((self.root / "make-ran-it").exists(), "handoff expanded RECORDS_DIRECTORY")
 
-    def test_brokered_profile_refuses_the_option_instead_of_silently_dropping_it(self):
-        result = self.run_make("test-all-profile", "KEEP_GOING=1",
-                               extra_env={"SEEDDESK_MUTATOR_WORKTREE": str(self.root)})
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("does not take KEEP_GOING yet", result.stderr)
-        self.assertNotIn("ARGV=", result.stdout)
+    def test_a_chat_hands_both_options_to_its_build_broker_and_no_records_directory(self):
+        client = write_script(self.root / "client", '#!/bin/sh\nexec python3 scripts/record.py "$@"\n')
+        broker = {"SEEDDESK_MUTATOR_WORKTREE": str(self.root), "SEEDDESK_MUTATOR_BUILD_SOCKET": "fixture",
+                  "SEEDDESK_MUTATOR_BUILD_CREDENTIAL": "fixture", "SEEDDESK_MUTATOR_BUILD_CLIENT": str(client)}
+        for given, handed in (((), []), (("PROFILE_MODE=heavy",), ["heavy"]),
+                              (("KEEP_GOING=1",), ["--keep-going"]),
+                              (("PROFILE_MODE=heavy", "KEEP_GOING=1", "VM_KEEP_GOING=1"),
+                               ["heavy", "--keep-going", "--vm-keep-going"])):
+            with self.subTest(given=given):
+                result = self.run_make("test-all-profile", *given, extra_env=broker, unadmitted_through=client)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.argv_of(result), ["--seeddesk-mutator-test-all-profile-client", *handed])
+        refused = self.run_make("test-all-profile", "KEEP_GOING=1", "RECORDS_DIRECTORY=elsewhere",
+                                extra_env=broker, unadmitted_through=client)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("below .artifacts/test-jobs/full-repository/ in this worktree", refused.stderr)
+        self.assertNotIn("ARGV=", refused.stdout)
 
 
 class HandOverTests(GateTestCase):

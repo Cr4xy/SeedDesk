@@ -54,6 +54,9 @@ pub struct Search {
     pub(super) pending_pruned: Vec<PathBuf>,
     pub(super) pending_replace: Vec<(PathBuf, Entry)>,
     pub(super) debounce_until: Option<std::time::Instant>,
+    /// A result was renamed here, so the walker's own findings name a file
+    /// that is gone and a narrower query has to walk again.
+    pub(super) renamed: bool,
 }
 
 impl Search {
@@ -63,6 +66,20 @@ impl Search {
             include_contents: self.include_contents,
             show_hidden: self.show_hidden,
             kinds: self.kinds.clone(),
+        }
+    }
+
+    /// Take files out of the results, including ones not handed on yet.
+    fn drop_found(&mut self, gone: Vec<PathBuf>) {
+        if gone.is_empty() {
+            return;
+        }
+        let gone_now: std::collections::HashSet<&PathBuf> = gone.iter().collect();
+        self.pending_entries
+            .retain(|entry| !gone_now.contains(&entry.path));
+        // Results that replace everything shown hold no earlier file.
+        if !self.pending_reset {
+            self.pending_pruned.extend(gone);
         }
     }
 
@@ -129,6 +146,7 @@ impl App {
         self.note_file_manager_input();
         self.context_menu = None;
         self.folder_keys = false;
+        self.focus_pin(None);
         self.focus = Focus::Filter;
         self.filter.select_all();
         if with_contents && self.can_search_subfolders() && !self.search_contents {
@@ -206,10 +224,16 @@ impl App {
                     }
                     return;
                 }
-                if search.running {
+                // A finished search inside files still holds what it found, so
+                // only those files are read again.
+                let include_contents = search.include_contents;
+                if (search.running || (search.complete && include_contents))
+                    && !(include_contents && search.renamed)
+                {
                     let generation = search.generation;
-                    let include_contents = search.include_contents;
                     search.query = typed;
+                    search.running = true;
+                    search.complete = false;
                     self.requests.push(Request::Search(Command::Refine {
                         generation,
                         query: new_options.query,
@@ -284,6 +308,7 @@ impl App {
             pending_entries: Vec::new(),
             pending_pruned: Vec::new(),
             pending_replace: Vec::new(),
+            renamed: false,
             debounce_until: (!immediate).then(|| self.control_now() + SEARCH_DEBOUNCE),
         });
 
@@ -377,7 +402,7 @@ impl App {
         self.requests.push(Request::Search(Command::Cancel));
         self.stable_rows.reset();
         if self.sort.column == Column::Location {
-            self.sort = files::Sort::default();
+            self.sort = self.sort_of_place();
         }
         Some(search)
     }
@@ -461,12 +486,12 @@ impl App {
             s.received_first = true;
             s.pending_reset = true;
             s.pending_entries = entries;
-            s.pending_pruned = pruned;
+            s.pending_pruned.clear();
             s.pending_replace.clear();
         } else {
             s.pending_entries.extend(entries);
-            s.pending_pruned.extend(pruned);
         }
+        s.drop_found(pruned);
         if s.has_pending_model_work() {
             self.service_listing_model();
             // When tests run without a ListingLane, update the legacy vector
@@ -475,6 +500,7 @@ impl App {
                 self.apply_legacy_search_pending();
             }
         }
+        self.restore_tab_view();
         true
     }
 
@@ -524,7 +550,8 @@ impl App {
         let Some(s) = &mut self.file_search else {
             return;
         };
-        s.pending_pruned.extend(remove);
+        s.drop_found(remove);
+        s.renamed |= !replace.is_empty();
         s.pending_replace.extend(replace);
         if self.uses_listing_model() {
             self.service_listing_model();
@@ -561,6 +588,14 @@ impl App {
     /// the Location column carries the relative folder path separately).
     pub fn entry_display_name(&self, entry: &Entry) -> String {
         entry.name.clone()
+    }
+
+    /// Where the words being searched or filtered for stand in a shown name.
+    pub(crate) fn found_in_name(&self, name: &str) -> Vec<std::ops::Range<usize>> {
+        if self.filter.is_empty() {
+            return Vec::new();
+        }
+        crate::search::Query::new(self.filter.text()).found_in(name)
     }
 
     pub fn search_status_text(&self) -> String {

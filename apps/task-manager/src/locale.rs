@@ -71,7 +71,7 @@ pub fn owned_text(key: &'static str) -> OwnedMessage {
 }
 
 pub fn owned(key: &'static str, args: &[(&str, &str)], count: Option<u64>) -> OwnedMessage {
-    let count_text = count.map(|value| value.to_string());
+    let count_text = count.map(regional::integer);
     let mut arguments = args.to_vec();
     if let Some(value) = count_text.as_deref() {
         if !arguments.iter().any(|(name, _)| *name == "count") {

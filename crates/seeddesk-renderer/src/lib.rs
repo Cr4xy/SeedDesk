@@ -7,6 +7,8 @@ pub mod host_memory;
 pub mod server;
 mod shm_upload;
 pub mod theme_child;
+mod window_chrome;
+mod world_vm;
 
 use std::ffi::OsString;
 use std::io::{self, Write};

@@ -121,6 +121,11 @@ impl AnimatableProperty {
         matches!(self, Self::FillColor | Self::BorderColor)
     }
 
+    #[must_use]
+    pub const fn is_shader_property(self) -> bool {
+        matches!(self, Self::Uniform(_))
+    }
+
     pub(crate) fn validate(self) -> Result<(), SceneError> {
         if let Self::Uniform(index) = self {
             if index >= 16 {
@@ -510,8 +515,28 @@ pub struct FrameEvalContext {
     pub pointer_pos: [f32; 2],
     pub pointer_vel: [f32; 2],
     pub reduce_motion: bool,
+    /// When true (an active theme bundle lacks `read_pointer`), shader-facing
+    /// pointer inputs (`AnimatableProperty::Uniform(_)` and shader/3D nodes'
+    /// live pointer bindings and pointer-bound lights) read `[0.0; 2]`, while
+    /// SeedDesk's own built-in scene pointer flair still reads `pointer_pos`.
+    #[serde(default)]
+    pub blind_shader_pointer: bool,
     pub window_rects: BTreeMap<u64, RectF>,
     pub transition_progress: BTreeMap<u64, f32>,
+    /// Optional per-surface effect-local clock in seconds (`WindowEffect::time_ms / 1000.0`),
+    /// overriding the monotonic shader clock for built-in and custom window effects so transitions
+    /// stay continuous across broker and daemon handoffs.
+    #[serde(default)]
+    pub transition_time_seconds: BTreeMap<u64, f32>,
+    /// Per surface drawn through a window effect, the window's own frame in logical pixels inside
+    /// the effect's pass bounds, which may reach past it by a margin. A surface without one fills
+    /// its pass.
+    #[serde(default)]
+    pub transition_frames: BTreeMap<u64, RectF>,
+    /// Per morphing surface drawn through a window effect, its live visible morph reach `[rx, ry]`
+    /// in `0.0..=1.0`, exposed to shaders in `mp.window_size.zw` (`[1.0, 1.0]` when omitted).
+    #[serde(default)]
+    pub transition_morph_reach: BTreeMap<u64, [f32; 2]>,
 }
 
 pub(crate) struct TrackEval {
@@ -526,16 +551,18 @@ pub(crate) fn evaluate_track(
     ctx: &FrameEvalContext,
     node_world_center: [f32; 2],
 ) -> TrackEval {
-    evaluate_track_at(track, ctx, node_world_center, ctx.pointer_pos)
+    evaluate_track_at(track, ctx, node_world_center, ctx.pointer_pos, false)
 }
 
 /// Like evaluate_track, but PointerX/PointerY read pointer (in the node's translation space)
-/// instead of ctx.pointer_pos (scene space).
+/// instead of ctx.pointer_pos (scene space), and `blind_pointer` zeroes every `LiveSource::Pointer*`
+/// reading for shader-facing properties when the active bundle lacks `read_pointer`.
 pub(crate) fn evaluate_track_at(
     track: &AnimationTrack,
     ctx: &FrameEvalContext,
     node_world_center: [f32; 2],
     pointer: [f32; 2],
+    blind_pointer: bool,
 ) -> TrackEval {
     match track {
         AnimationTrack::Keyframes {
@@ -679,15 +706,20 @@ pub(crate) fn evaluate_track_at(
                     active: false,
                 };
             }
+            let (live_pointer, live_pos, live_vel) = if blind_pointer {
+                ([0.0; 2], [0.0; 2], [0.0; 2])
+            } else {
+                (pointer, ctx.pointer_pos, ctx.pointer_vel)
+            };
             let raw = match *source {
                 LiveSource::TimeSeconds => shader_clock_seconds(ctx.present_time_ns),
-                LiveSource::PointerX => pointer[0],
-                LiveSource::PointerY => pointer[1],
-                LiveSource::PointerVelocityX => ctx.pointer_vel[0],
-                LiveSource::PointerVelocityY => ctx.pointer_vel[1],
-                LiveSource::PointerDistanceToNodeCenter => (ctx.pointer_pos[0]
-                    - node_world_center[0])
-                    .hypot(ctx.pointer_pos[1] - node_world_center[1]),
+                LiveSource::PointerX => live_pointer[0],
+                LiveSource::PointerY => live_pointer[1],
+                LiveSource::PointerVelocityX => live_vel[0],
+                LiveSource::PointerVelocityY => live_vel[1],
+                LiveSource::PointerDistanceToNodeCenter => {
+                    (live_pos[0] - node_world_center[0]).hypot(live_pos[1] - node_world_center[1])
+                }
                 LiveSource::WindowX(id) => ctx.window_rects.get(&id).map_or(0.0, |r| r.x),
                 LiveSource::WindowY(id) => ctx.window_rects.get(&id).map_or(0.0, |r| r.y),
                 LiveSource::WindowWidth(id) => ctx.window_rects.get(&id).map_or(0.0, |r| r.width),
@@ -761,6 +793,8 @@ pub struct EvaluatedNode {
     pub content_fingerprint: u64,
     pub shown_text: Option<ShownTextMeta>,
     pub control_anchor: Option<ControlAnchor>,
+    #[serde(default)]
+    pub surface_effect: Option<Box<crate::SurfaceEffectPass>>,
 }
 
 /// A group's own opacity at or above this is drawn as fully opaque.
@@ -1435,114 +1469,6 @@ impl FingerprintHasher {
                     self.write_bytes(&run.rgba);
                 }
             }
-            NodeKind::WaveField {
-                bounds,
-                base,
-                crest,
-                swell,
-                trough,
-                speed,
-                damping,
-                displacement,
-                walls,
-            } => {
-                self.write_u8(11);
-                self.write_rect(*bounds);
-                self.write_color(*base);
-                self.write_color(*crest);
-                self.write_color(*swell);
-                self.write_color(*trough);
-                self.write_f32(*speed);
-                self.write_f32(*damping);
-                self.write_f32(*displacement);
-                self.write_u32(walls.len() as u32);
-                for wall in walls {
-                    self.write_rect(*wall);
-                }
-            }
-            NodeKind::Optics {
-                bounds,
-                centre,
-                height,
-                apex,
-                rise,
-                red_index,
-                dispersion,
-                bounces,
-                warm,
-                walls,
-            } => {
-                self.write_u8(12);
-                self.write_rect(*bounds);
-                self.write_u32(u32::from(centre[0]));
-                self.write_u32(u32::from(centre[1]));
-                self.write_u32(u32::from(*height));
-                self.write_u8(*apex);
-                self.write_u8(*rise);
-                self.write_u32(u32::from(*red_index));
-                self.write_u32(u32::from(*dispersion));
-                self.write_u8(*bounces);
-                self.write_color(*warm);
-                self.write_u32(walls.len() as u32);
-                for wall in walls {
-                    self.write_rect(*wall);
-                }
-            }
-            NodeKind::ContourChart {
-                bounds,
-                reach,
-                roughness,
-                deep,
-                ink,
-                coast,
-                bands,
-                walls,
-            } => {
-                self.write_u8(13);
-                self.write_rect(*bounds);
-                self.write_f32(*reach);
-                self.write_f32(*roughness);
-                self.write_color(*deep);
-                self.write_color(*ink);
-                self.write_color(*coast);
-                self.write_u32(bands.len() as u32);
-                for band in bands {
-                    self.write_f32(band.level);
-                    self.write_color(band.fill);
-                }
-                self.write_u32(walls.len() as u32);
-                for wall in walls {
-                    self.write_rect(*wall);
-                }
-            }
-            NodeKind::MagneticField {
-                bounds,
-                pitch,
-                core,
-                strength,
-                step,
-                glass,
-                iron,
-                filament,
-                dipoles,
-            } => {
-                self.write_u8(14);
-                self.write_rect(*bounds);
-                self.write_f32(*pitch);
-                self.write_f32(*core);
-                self.write_f32(*strength);
-                self.write_f32(*step);
-                self.write_color(*glass);
-                self.write_color(*iron);
-                self.write_color(*filament);
-                self.write_u32(dipoles.len() as u32);
-                for dipole in dipoles {
-                    self.write_f32(dipole.north[0]);
-                    self.write_f32(dipole.north[1]);
-                    self.write_f32(dipole.south[0]);
-                    self.write_f32(dipole.south[1]);
-                }
-            }
         }
     }
 }
@@ -1794,8 +1720,12 @@ mod tests {
             pointer_pos: [13.0, 14.0],
             pointer_vel: [-5.0, 12.0],
             reduce_motion: false,
+            blind_shader_pointer: false,
             window_rects,
             transition_progress,
+            transition_time_seconds: BTreeMap::new(),
+            transition_frames: BTreeMap::new(),
+            transition_morph_reach: BTreeMap::new(),
         };
         let dist_track = AnimationTrack::Live {
             source: LiveSource::PointerDistanceToNodeCenter,

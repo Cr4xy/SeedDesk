@@ -84,6 +84,10 @@ enum OwnedQuestion {
         what: String,
         then: String,
     },
+    /// The same while only a page is left and the window stays open.
+    SettingsPage {
+        what: String,
+    },
     Recover {
         app: String,
         name: String,
@@ -124,6 +128,9 @@ impl OwnedQuestion {
                 },
                 labels(),
             ),
+            Self::SettingsPage { what } => {
+                (text("Save changes?").into(), leaving_page(what), labels())
+            }
             Self::Recover { app, name, when } => (
                 text("Recover unsaved work?").into(),
                 format_with_detail(
@@ -136,6 +143,20 @@ impl OwnedQuestion {
             ),
         }
     }
+}
+
+/// `what` is an English-only phrase; other languages use a fixed sentence.
+fn leaving_page(what: &str) -> String {
+    use crate::localization::{format_with_detail, text};
+    if crate::regional::preferences().language != crate::regional::Language::English {
+        return text("question.settings.leave").into();
+    }
+    format_with_detail(
+        "question.settings.context",
+        &[("what", what), ("then", "you leave this page")],
+        "question.settings.leave",
+        what,
+    )
 }
 
 impl<A: Copy> Question<A> {
@@ -230,7 +251,11 @@ impl<A: Copy> Question<A> {
         self.replace_words(title, message, &labels)
     }
     pub fn refresh_settings_context(&mut self, what: &str) -> bool {
-        let Some(OwnedQuestion::Settings { what: current, .. }) = &mut self.owned else {
+        let Some(
+            OwnedQuestion::Settings { what: current, .. }
+            | OwnedQuestion::SettingsPage { what: current },
+        ) = &mut self.owned
+        else {
             return false;
         };
         *current = what.into();
@@ -572,6 +597,13 @@ impl Question<Unsaved> {
     pub fn save_settings_closing(what: &str) -> Self {
         Self::save_settings(what, "the window closes")
     }
+
+    /// The same when only the page holding the settings is left: the window, and what its other
+    /// pages hold, stays.
+    #[must_use]
+    pub fn save_settings_leaving(what: &str) -> Self {
+        Self::save_settings_closing(what).owned(OwnedQuestion::SettingsPage { what: what.into() })
+    }
 }
 
 impl Question<Recovered> {
@@ -805,6 +837,48 @@ mod tests {
             .collect();
         assert!(names.contains(&"Save changes?".to_owned()), "{names:?}");
         assert!(names.contains(&"Save".to_owned()), "{names:?}");
+    }
+
+    #[test]
+    fn leaving_a_page_never_says_the_window_closes() {
+        use crate::regional::{with_preferences, Language};
+        let in_language = |language, check: &mut dyn FnMut()| {
+            let preferences = crate::regional::Preferences {
+                language,
+                ..Default::default()
+            };
+            with_preferences(&preferences, check);
+        };
+        let mut question = Question::save_settings_leaving("the network settings");
+        assert_eq!(
+            question.message(),
+            "Changes to the network settings are lost if you leave this page without saving them."
+        );
+        in_language(Language::German, &mut || {
+            let german = "Ihre Änderungen gehen verloren, wenn Sie diese Seite verlassen, ohne \
+                          sie zu speichern.";
+            assert_eq!(
+                Question::save_settings_leaving("the network settings").message(),
+                german
+            );
+            question.refresh_settings_context("the network settings");
+            assert_eq!(question.message(), german);
+            assert_eq!(question.title(), "Änderungen speichern?");
+        });
+        for language in Language::ALL {
+            in_language(language, &mut || {
+                assert_ne!(
+                    Question::save_settings_leaving("the network settings").message(),
+                    Question::save_settings_closing("the network settings").message(),
+                    "{language:?}"
+                );
+            });
+        }
+        question.refresh_settings_context("the sound settings");
+        assert_eq!(
+            question.message(),
+            "Changes to the sound settings are lost if you leave this page without saving them."
+        );
     }
 
     #[test]

@@ -2916,6 +2916,8 @@ fn instruction_handover_and_composer_layout() {
                     advance: &|ch, sz| font.metrics(ch, sz).advance_width,
                     code_advance: &|ch, sz| font.code().metrics(ch, sz).advance_width,
                     line_box: &message_line_box,
+                    fences: Default::default(),
+                    captions: Default::default(),
                 },
             ),
             Vec::new(),

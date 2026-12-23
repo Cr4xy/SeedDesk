@@ -43,7 +43,8 @@ use crate::history::{self as record, Sample};
 use crate::system::{Machine, MachineMonitor, Monitor, ProcessTable};
 
 /// Remote probe run via `sh -s` on stdin so any login shell works using only POSIX commands;
-/// `LC_ALL=C` keeps `grep` from decoding raw bytes as locale characters.
+/// `LC_ALL=C` keeps `grep` from decoding raw bytes as locale characters. Asking the disk service
+/// can take seconds, so the first moment goes out before it.
 pub const SCRIPT: &str = r#"export LC_ALL=C
 service() {
   echo "V $(readlink "$HOME/.local/share/seeddesk-task-manager/task-manager-recorder" 2>/dev/null)"
@@ -66,10 +67,9 @@ drives() {
 grep -a -H '' /etc/passwd 2>/dev/null | head -c 1048576
 echo "P $(getconf PAGESIZE 2>/dev/null)"
 h="${XDG_STATE_HOME:-$HOME/.local/state}/seeddesk-task-manager-recorder/history-v13.log"
-if [ -r "$h" ]; then tail -n 20480 "$h" | sed 's/^/H /'; fi
+if [ -r "$h" ]; then tail -n 10240 "$h" | sed 's/^/H /'; fi
 service
 echo I
-drives
 n=0
 while :; do
   echo T
@@ -82,9 +82,9 @@ while :; do
     /proc/[0-9]*/stat /proc/[0-9]*/cmdline 2>/dev/null
   grep -a -H '^Uid:' /proc/[0-9]*/status 2>/dev/null
   echo E
+  if [ $((n % 300)) -eq 0 ]; then drives; n=0; fi
   n=$((n + 1))
   if [ $((n % 30)) -eq 0 ]; then service; fi
-  if [ $((n % 300)) -eq 0 ]; then drives; n=0; fi
   sleep 1 # sleep: exempt one reading a second is the measurement's own interval
 done
 "#;
@@ -165,7 +165,7 @@ pub enum Event {
     /// connection starts and every half minute after.
     Service(Service),
     /// What the machine's disk service says about its built-in solid-state
-    /// drives: said as the connection starts and every five minutes after,
+    /// drives: said after the first moment and every five minutes after that,
     /// where the machine has UDisks.
     Drives(Vec<crate::storage::SolidStateDrive>),
     Moment(Copy),
@@ -182,6 +182,7 @@ pub struct Parser {
     collecting: bool,
     overflowed: bool,
     past: Vec<Sample>,
+    names: crate::history::Names,
     /// The recorder the service runs, until its state follows.
     installed: Option<Option<String>>,
     /// The disk service's object inventory and attribute answers, until
@@ -232,9 +233,9 @@ impl Parser {
                 if let Some(text) = line.strip_prefix(b"H ") {
                     if !self.described && self.past.len() < MAX_PAST_SAMPLES {
                         self.past.extend(
-                            std::str::from_utf8(text)
-                                .ok()
-                                .and_then(crate::history::parse_sample),
+                            std::str::from_utf8(text).ok().and_then(|line| {
+                                crate::history::parse_sample(line, &mut self.names)
+                            }),
                         );
                     }
                     return None;
@@ -428,6 +429,7 @@ pub struct Measurer {
     /// This machine's instant matching the remote machine's first uptime, so
     /// each later moment stands as far after it as the remote clock says.
     origin: Option<(Instant, f64)>,
+    names: crate::history::Names,
 }
 
 impl Default for Measurer {
@@ -439,6 +441,7 @@ impl Default for Measurer {
             passwd: None,
             drives: None,
             origin: None,
+            names: crate::history::Names::default(),
         }
     }
 }
@@ -492,13 +495,15 @@ impl Measurer {
                 let table = self
                     .processes
                     .refresh_copy(files, now, machine.processors());
-                let sample = Arc::new(record::sample_of(
+                let mut sample = record::sample_of(
                     &machine,
                     &table.rows,
                     &table.recent_network,
                     table.network_recorded,
                     taken,
-                ));
+                );
+                self.names.share(&mut sample);
+                let sample = Arc::new(sample);
                 Some(Arrival::Moment(Box::new(Update {
                     machine,
                     table,
@@ -514,8 +519,38 @@ impl Measurer {
 pub enum Status {
     Connecting,
     Live,
-    /// It ended, and this says why in the person's words.
-    Ended(String),
+    Ended(Failure),
+}
+
+/// Why a connection ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Failure {
+    /// The catalog message saying why, in the person's words.
+    reason: &'static str,
+    /// Whether the same attempt fails again until the person changes
+    /// something. Trying again by itself would only repeat refused logins,
+    /// which some machines answer by blocking this computer.
+    pub permanent: bool,
+}
+
+impl Failure {
+    pub const fn permanent(reason: &'static str) -> Self {
+        Self {
+            reason,
+            permanent: true,
+        }
+    }
+
+    pub const fn transient(reason: &'static str) -> Self {
+        Self {
+            reason,
+            permanent: false,
+        }
+    }
+
+    pub fn words(&self) -> &'static str {
+        crate::locale::text(self.reason)
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -567,9 +602,8 @@ impl Feed {
         ) else {
             let _ = started.kill();
             let _ = started.wait();
-            *lock(&status) = Status::Ended(
-                crate::locale::text("Task Manager could not talk to ssh.").to_owned(),
-            );
+            *lock(&status) =
+                Status::Ended(Failure::transient("Task Manager could not talk to ssh."));
             return feed;
         };
         *lock(&child) = Some(started);
@@ -605,18 +639,19 @@ impl Feed {
                 }
                 let exit = lock(&child).take().and_then(|mut child| child.wait().ok());
                 let complaint = lock(&complaint);
-                *lock(&status) = Status::Ended(ended(
+                let mut status = lock(&status);
+                *status = Status::Ended(ended(
                     &String::from_utf8_lossy(&complaint),
                     exit,
                     quiet.load(Ordering::Acquire),
+                    *status == Status::Live,
                 ));
             });
         if reading.is_err() {
             feed.stop();
-            *lock(&feed.status) = Status::Ended(
-                crate::locale::text("Task Manager could not start reading that machine.")
-                    .to_owned(),
-            );
+            *lock(&feed.status) = Status::Ended(Failure::transient(
+                "Task Manager could not start reading that machine.",
+            ));
         }
         feed
     }
@@ -636,6 +671,13 @@ impl Feed {
     pub fn measured(alias: &str, text: &[u8]) -> Self {
         let (feed, machine) = Self::fed(alias);
         machine.send(text);
+        feed
+    }
+
+    #[cfg(test)]
+    pub fn failed(alias: &str, failure: Failure) -> Self {
+        let feed = Self::stand_in(alias);
+        *lock(&feed.status) = Status::Ended(failure);
         feed
     }
 
@@ -794,33 +836,53 @@ fn end(child: &Mutex<Option<Child>>) {
     }
 }
 
-fn cannot_start(error: &io::Error) -> String {
+fn cannot_start(error: &io::Error) -> Failure {
     if error.kind() == io::ErrorKind::NotFound {
-        crate::locale::text(
+        Failure::permanent(
             "ssh is not installed on this computer, so no other machine can be watched.",
         )
-        .to_owned()
     } else {
-        crate::locale::text("Task Manager could not start ssh.").to_owned()
+        Failure::transient("Task Manager could not start ssh.")
     }
 }
 
-fn ended(complaint: &str, exit: Option<ExitStatus>, quiet: bool) -> String {
+/// Why the connection ended. `lived` says that a reading had arrived through
+/// it: `ssh` had already accepted the machine and the key, so whatever the
+/// machine printed afterwards is no refusal of either.
+fn ended(complaint: &str, exit: Option<ExitStatus>, quiet: bool, lived: bool) -> Failure {
     let said = |words: &[&str]| words.iter().any(|word| complaint.contains(word));
-    let key = if said(&[LOGIN_CHECK_TEXT]) {
-        "That machine's Tailscale SSH waits for you to log in through a browser. Run ssh with its name in a terminal once, open the link it prints, then choose it again."
-    } else if quiet {
-        "That machine stopped sending readings."
-    } else if said(&["Permission denied", "Too many authentication failures"]) {
-        "That machine did not accept this computer's SSH key. Copy a key to it with ssh-copy-id, then choose it again."
-    } else if said(&[
-        "Host key verification failed",
-        "REMOTE HOST IDENTIFICATION HAS CHANGED",
-    ]) {
-        "SSH does not know that machine's host key yet. Connect to it once in a terminal, then choose it again."
-    } else if said(&["Could not resolve hostname", "Name or service not known"]) {
-        "SSH could not find a machine by that name."
-    } else if said(&["Connection refused"]) {
+    if said(&[LOGIN_CHECK_TEXT]) {
+        return Failure::permanent("That machine's Tailscale SSH waits for you to log in through a browser. Run ssh with its name in a terminal once, open the link it prints, then choose it again.");
+    }
+    if quiet {
+        return Failure::transient("That machine stopped sending readings.");
+    }
+    if !lived {
+        // The changed key comes first: ssh ends both complaints with the
+        // same line.
+        if said(&[
+            "REMOTE HOST IDENTIFICATION HAS CHANGED",
+            "has changed and you have requested strict checking",
+        ]) {
+            return Failure::permanent("Warning: that machine's SSH host key has changed. It may have been reinstalled, or another machine may be posing as it. Check the new key in a terminal before you update known_hosts, then choose the machine again.");
+        }
+        if said(&["Host key verification failed"]) {
+            return Failure::permanent("SSH does not know that machine's host key yet. Connect to it once in a terminal, then choose it again.");
+        }
+        if said(&["Permission denied", "Too many authentication failures"]) {
+            return Failure::permanent("That machine did not accept this computer's SSH key. Copy a key to it with ssh-copy-id, then choose it again.");
+        }
+        // A resolver that could not be asked says nothing about the name.
+        if said(&["Temporary failure in name resolution"]) {
+            return Failure::transient(
+                "This computer could not look up that machine's name. Its network may be down.",
+            );
+        }
+        if said(&["Could not resolve hostname", "Name or service not known"]) {
+            return Failure::permanent("SSH could not find a machine by that name.");
+        }
+    }
+    Failure::transient(if said(&["Connection refused"]) {
         "That machine refused the SSH connection."
     } else if said(&["timed out", "No route to host", "Network is unreachable"]) {
         "That machine did not answer."
@@ -828,8 +890,7 @@ fn ended(complaint: &str, exit: Option<ExitStatus>, quiet: bool) -> String {
         "The connection to that machine ended."
     } else {
         "That machine stopped sending readings."
-    };
-    crate::locale::text(key).to_owned()
+    })
 }
 
 #[cfg(test)]
@@ -883,6 +944,20 @@ pub(crate) mod tests {
         assert!(SCRIPT.starts_with("export LC_ALL=C\n"));
         assert!(SCRIPT.contains("grep -a -H ''"));
         assert!(SCRIPT.ends_with("done\n"));
+        assert!(
+            SCRIPT.contains(&format!(
+                "tail -n {} \"$h\"",
+                crate::history::RETAINED_SAMPLES
+            )),
+            "no more history crosses the network than a window keeps"
+        );
+        let first_moment = SCRIPT.find("  echo E\n").expect("a moment ends");
+        let asks_for_drives = SCRIPT.find("then drives;").expect("the drives are read");
+        assert!(
+            first_moment < asks_for_drives,
+            "the first reading waits for no disk service"
+        );
+        assert!(!SCRIPT.contains("\ndrives\n"));
         let command = ssh_command("builder");
         let arguments = command
             .get_args()
@@ -1060,25 +1135,46 @@ pub(crate) mod tests {
 
     #[test]
     fn ssh_s_complaints_become_what_the_person_can_do() {
-        assert!(
-            ended("me@builder: Permission denied (publickey).", None, false)
-                .contains("ssh-copy-id")
-        );
-        assert!(ended("Host key verification failed.", None, false).contains("terminal"));
-        assert!(ended(
-            "ssh: Could not resolve hostname nope: Name or service not known",
-            None,
-            false
-        )
-        .contains("could not find"));
-        assert!(ended("", None, false).contains("ended"));
-        assert!(ended(
-            "# Tailscale SSH requires an additional check.\n# To authenticate, visit: https://x",
-            None,
-            false
-        )
-        .contains("open the link it prints"));
-        assert!(ended("", None, true).contains("stopped sending readings"));
+        let changed = "@@@@@@@@@@@\n@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\n@@@@@@@@@@@\nHost key for builder has changed and you have requested strict checking.\nHost key verification failed.";
+        for (complaint, words, permanent) in [
+            ("me@builder: Permission denied (publickey).", "ssh-copy-id", true),
+            ("Received disconnect: Too many authentication failures", "ssh-copy-id", true),
+            ("No ED25519 host key is known for builder.\nHost key verification failed.", "does not know", true),
+            (changed, "has changed", true),
+            ("ssh: Could not resolve hostname nope: Name or service not known", "could not find", true),
+            ("ssh: Could not resolve hostname nope: Temporary failure in name resolution", "network may be down", false),
+            ("# Tailscale SSH requires an additional check.\n# To authenticate, visit: https://x", "open the link it prints", true),
+            ("ssh: connect to host builder port 22: Connection refused", "refused the SSH", false),
+            ("ssh: connect to host builder port 22: Connection timed out", "did not answer", false),
+            ("ssh: connect to host builder port 22: No route to host", "did not answer", false),
+            ("", "ended", false),
+        ] {
+            let failure = ended(complaint, None, false, false);
+            assert!(failure.words().contains(words), "{complaint}: {failure:?}");
+            assert_eq!(failure.permanent, permanent, "{complaint}");
+        }
+        let failure = ended("", None, true, true);
+        assert!(failure.words().contains("stopped sending readings"));
+        assert!(!failure.permanent);
+        let unknown = ended("Host key verification failed.", None, false, false);
+        let changed = ended(changed, None, false, false);
+        assert_ne!(unknown, changed);
+        assert!(changed.words().contains("posing as it"), "{changed:?}");
+        assert!(changed.words().contains("known_hosts"));
+    }
+
+    #[test]
+    fn a_connection_that_had_delivered_readings_was_not_refused() {
+        for complaint in [
+            "sh: 1: cannot open /root/x: Permission denied",
+            "Host key verification failed.",
+        ] {
+            let failure = ended(complaint, None, false, true);
+            assert_eq!(
+                failure,
+                Failure::transient("The connection to that machine ended.")
+            );
+        }
     }
 
     #[test]
@@ -1097,7 +1193,9 @@ pub(crate) mod tests {
             let _ = feed.updates.recv_timeout(Duration::from_secs(1));
             waited += 1;
         }
-        assert!(matches!(feed.status(), Status::Ended(reason) if reason.contains("log in")));
+        assert!(
+            matches!(feed.status(), Status::Ended(failure) if failure.permanent && failure.words().contains("log in"))
+        );
     }
 
     #[test]
@@ -1218,7 +1316,9 @@ pub(crate) mod tests {
     #[test]
     fn a_missing_ssh_is_said_at_once() {
         let feed = Feed::start("builder", Command::new("/nonexistent/ssh"));
-        assert!(matches!(feed.status(), Status::Ended(reason) if reason.contains("not installed")));
+        assert!(
+            matches!(feed.status(), Status::Ended(failure) if failure.permanent && failure.words().contains("not installed"))
+        );
         assert!(feed.take_arrivals().is_empty());
         assert_eq!(feed.alias(), "builder");
     }

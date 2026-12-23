@@ -20,8 +20,9 @@ use smithay_client_toolkit::seat::keyboard::{KeyEvent, Modifiers};
 use smithay_client_toolkit::seat::pointer::{PointerEventKind, BTN_LEFT};
 
 use super::app::{App, Press};
+use super::layout::Tab;
 use super::{footage, hardware, host};
-use crate::activation::{Show, SECTION_INPUTS, SECTION_OUTPUTS};
+use crate::activation::Show;
 use crate::page::{Page, PageId};
 use crate::pages::Environment;
 
@@ -152,7 +153,7 @@ impl SoundPage {
             let host = Self::bind_channel(environment, told, |page, update| {
                 page.app.describes(update);
             })
-            .then(|| host::start(&updates, host::DRAGGING_LATENCY).ok())
+            .then(|| host::start(&updates).ok())
             .flatten();
             if host.is_none() {
                 eprintln!("settings: the sound server cannot be followed from this window");
@@ -292,39 +293,34 @@ impl SoundPage {
     }
 }
 
-/// Which section of the page a catalog setting is in: what the machine hears
-/// with is the inputs, everything else about sound is the outputs.
-fn section_of(setting: &str) -> Option<&'static str> {
-    const INPUTS: [&str; 3] = ["Inputs", "Microphone", "Device controls"];
-    const OUTPUTS: [&str; 12] = [
-        "Event sounds",
-        "Background sounds",
-        "Typing sounds",
-        "Volume",
-        "Mute",
-        "Outputs",
-        "Speakers",
-        "Headphones",
-        "Balance",
-        "Connector",
-        "Arrangement",
-        "Playing applications",
-    ];
-    if INPUTS.contains(&setting) {
-        Some(SECTION_INPUTS)
-    } else if OUTPUTS.contains(&setting) {
-        Some(SECTION_OUTPUTS)
-    } else {
-        None
-    }
+/// The tab a catalog setting is on. What is said of sound as a whole — its volume, its mute and the
+/// desktop's own sounds — stands with the outputs, where the page opens.
+fn tab_of(setting: &str) -> Option<Tab> {
+    Some(match setting {
+        "Event sounds" | "Background sounds" | "Typing sounds" | "Volume" | "Mute" | "Outputs"
+        | "Speakers" | "Headphones" | "Balance" | "Connector" | "Default device" => Tab::Outputs,
+        "Inputs" | "Microphone" | "Device controls" | "Monitors" => Tab::Inputs,
+        "Playing applications" => Tab::Playback,
+        "Listening" => Tab::Recording,
+        "Arrangement" | "Cards" => Tab::Cards,
+        _ => return None,
+    })
 }
 
 /// One key, as this page understands it, read through the vocabulary every
 /// window shares, so the keypad's movement keys move here as the main
 /// block's do.
 fn press_of(keysym: u32, utf8: Option<&str>, modifiers: TextFieldModifiers) -> Option<Press> {
-    if modifiers.control || modifiers.logo || modifiers.alt {
+    if modifiers.logo || modifiers.alt {
         return None;
+    }
+    if modifiers.control {
+        // Ctrl+Tab walks the tabs as it does on every page that has them.
+        return (Key::from_keysym(keysym) == Some(Key::Tab)).then_some(if modifiers.shift {
+            Press::PreviousTab
+        } else {
+            Press::NextTab
+        });
     }
     let (key, typed) = keys::pressed(keysym, utf8, modifiers)?;
     Some(match key {
@@ -460,13 +456,11 @@ impl Page for SoundPage {
     }
 
     fn reveal(&mut self, setting: &str) -> bool {
-        let Some(section) = section_of(setting) else {
+        let Some(tab) = tab_of(setting) else {
             return false;
         };
-        self.app.show_section(&Show {
-            section: section.to_owned(),
-            device: None,
-        });
+        self.app.show_tab(tab);
+        self.settle();
         true
     }
 
@@ -494,7 +488,7 @@ impl Page for SoundPage {
 
 #[cfg(test)]
 mod tests {
-    use super::{press_of, section_of, Keysym, Press, SECTION_INPUTS, SECTION_OUTPUTS};
+    use super::{press_of, tab_of, Keysym, Press, Tab};
     use crate::page::{entry, PageId};
     use seeddesk_settings_ui::test_support::{CTRL, PLAIN, SHIFT};
 
@@ -667,17 +661,28 @@ mod tests {
     }
 
     #[test]
-    fn every_sound_setting_the_search_finds_opens_its_own_section() {
+    fn every_sound_setting_the_search_finds_opens_the_tab_it_is_on() {
+        use crate::page::Page as _;
         for setting in entry(PageId::Sound).settings {
-            if *setting == "Default device" {
-                // Both sections have one, so the page shows what it shows.
-                assert_eq!(section_of(setting), None);
-                continue;
-            }
-            assert!(section_of(setting).is_some(), "{setting}");
+            assert!(tab_of(setting).is_some(), "{setting}");
         }
-        assert_eq!(section_of("Device controls"), Some(SECTION_INPUTS));
-        assert_eq!(section_of("Balance"), Some(SECTION_OUTPUTS));
+        let mut page = page_of(super::App::new(super::Text::new().unwrap()));
+        for (setting, tab) in [
+            ("Playing applications", Tab::Playback),
+            ("Arrangement", Tab::Cards),
+            ("Cards", Tab::Cards),
+            ("Listening", Tab::Recording),
+            ("Outputs", Tab::Outputs),
+            ("Inputs", Tab::Inputs),
+            ("Speakers", Tab::Outputs),
+            ("Microphone", Tab::Inputs),
+            ("Headphones", Tab::Outputs),
+        ] {
+            assert!(page.reveal(setting), "{setting}");
+            assert_eq!(page.app.tab, tab, "{setting}");
+        }
+        assert!(!page.reveal("Sound"), "no setting of that name");
+        assert_eq!(page.app.tab, Tab::Outputs);
     }
 
     #[test]
@@ -700,6 +705,19 @@ mod tests {
         );
         assert_eq!(press_of(Keysym::r.raw(), Some("\u{12}"), CTRL), None);
         assert_eq!(press_of(Keysym::m.raw(), None, CTRL), None);
+        assert_eq!(
+            press_of(Keysym::Tab.raw(), None, CTRL),
+            Some(Press::NextTab)
+        );
+        let back = seeddesk_ui::TextFieldModifiers {
+            shift: true,
+            ..CTRL
+        };
+        for keysym in [Keysym::Tab, Keysym::ISO_Left_Tab] {
+            assert_eq!(press_of(keysym.raw(), None, back), Some(Press::PreviousTab));
+        }
+        let alt = seeddesk_ui::TextFieldModifiers { alt: true, ..CTRL };
+        assert_eq!(press_of(Keysym::Tab.raw(), None, alt), None);
     }
 
     #[test]

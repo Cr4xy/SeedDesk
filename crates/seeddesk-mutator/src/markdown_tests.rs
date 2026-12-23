@@ -10,6 +10,8 @@ fn laid(source: &str, width: i32) -> Vec<Line> {
         advance: &|_, size| CHARACTER * size / BODY,
         code_advance: &|_, size| CHARACTER * size / BODY,
         line_box: &|size| ((size * 1.375).round() as i32, size.round() as i32),
+        fences: Default::default(),
+        captions: Default::default(),
     };
     layout(source, Room::of(width), &metrics)
 }

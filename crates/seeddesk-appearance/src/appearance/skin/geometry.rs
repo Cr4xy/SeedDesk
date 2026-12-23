@@ -2,6 +2,7 @@
 //! edge sits inside the outline, glow/shadow uses Gaussian sigma = blur/3, and coordinates are
 //! logical pixels with AA width equal to one device pixel.
 
+use super::super::icon_set::ink::{polygon_border_distance, polygon_covers};
 use super::super::theme::Color;
 use super::{Area, Corner, Corners, Fill, Glow, Point, Shaped};
 
@@ -111,6 +112,38 @@ pub fn distance(bounds: Bounds, corners: &Corners, point: Point) -> f32 {
                     .min(outside.0.hypot(outside.1 + scoop))
             }
         }
+    }
+}
+
+/// The whole pixels a polygon reaches inside `[left, top, right, bottom]`, or nothing for one that
+/// is no polygon, lies outside, or has a corner at no real place.
+#[must_use]
+pub fn polygon_bounds(points: &[Point], within: [f32; 4]) -> Option<[i32; 4]> {
+    if points.len() < 3 || points.iter().any(|p| !(p.x.is_finite() && p.y.is_finite())) {
+        return None;
+    }
+    let least = |of: fn(&Point) -> f32| points.iter().map(of).fold(f32::INFINITY, f32::min);
+    let most = |of: fn(&Point) -> f32| points.iter().map(of).fold(f32::NEG_INFINITY, f32::max);
+    let bounds = [
+        least(|p| p.x).max(within[0]).floor() as i32,
+        least(|p| p.y).max(within[1]).floor() as i32,
+        most(|p| p.x).min(within[2]).ceil() as i32,
+        most(|p| p.y).min(within[3]).ceil() as i32,
+    ];
+    (bounds[0] < bounds[2] && bounds[1] < bounds[3]).then_some(bounds)
+}
+
+/// Signed distance from `point` to the outline of a polygon (negative inside by the even-odd rule).
+#[must_use]
+pub fn polygon_distance(corners: &[(f32, f32)], point: Point) -> f32 {
+    if corners.is_empty() {
+        return f32::INFINITY;
+    }
+    let border = polygon_border_distance(corners, point.x, point.y);
+    if polygon_covers(corners, point.x, point.y) {
+        -border
+    } else {
+        border
     }
 }
 

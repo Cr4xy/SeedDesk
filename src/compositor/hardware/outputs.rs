@@ -722,21 +722,11 @@ impl Runtime {
                     revision,
                 );
             }
-            if device.render_daemon().is_some() {
+            if let Some(daemon) = device.render_daemon() {
                 let updates: Vec<(u32, rendering::daemon_host::OutputColorState)> = device
                     .surfaces
                     .iter()
-                    .map(|(crtc, surface)| {
-                        let linear_mode =
-                            rendering::managed::active() || surface.output_color.prepared.is_some();
-                        (
-                            u32::from(*crtc),
-                            output_color_state_from_declaration(
-                                surface.output_color.declaration.as_ref(),
-                                linear_mode,
-                            ),
-                        )
-                    })
+                    .map(|(crtc, surface)| (u32::from(*crtc), daemon_output_color(surface, daemon)))
                     .collect();
                 if let Some(daemon) = device.render_daemon_mut() {
                     for (output_id, color_state) in updates {
@@ -1177,6 +1167,7 @@ impl Runtime {
                 overlay_art: ShellArtState::scene(),
                 unmagnified_art: ShellArtState::unmagnified(),
                 daemon_upload: None,
+                daemon_background: Default::default(),
                 overlay_planes,
                 cursor_planes,
                 scanout: None,
@@ -1186,6 +1177,7 @@ impl Runtime {
                 flip_cadence: FlipCadence::default(),
                 pending_lock_frame: false,
                 daemon_had_particles: false,
+                daemon_owes_frame: false,
             },
         );
         self.disabled_outputs.remove(&output_name);
@@ -1257,6 +1249,9 @@ impl Runtime {
             return;
         };
         daemon.remove_output_swapchain(u32::from(crtc));
+        let world_timer = device
+            .world_wakes
+            .output_gone(u32::from(crtc), crate::clock::behaviour());
         if no_display_left {
             if let Some(token) = device.render_daemon_frame_wake.take() {
                 self.loop_handle.remove(token);
@@ -1270,6 +1265,7 @@ impl Runtime {
                 );
             }
         }
+        self.set_world_timer(node, world_timer);
     }
 
     /// Orders connected displays (independent sources before mirrors, each by DRM device path then
@@ -1376,7 +1372,7 @@ impl Runtime {
 
     /// The connected output the desktop currently marks primary, or the first
     /// output when a transient hardware state has not marked one yet.
-    fn primary_output(&self) -> Option<Output> {
+    pub(super) fn primary_output(&self) -> Option<Output> {
         let keys = self.sorted_surface_keys();
         keys.iter()
             .copied()
@@ -2186,6 +2182,7 @@ impl Runtime {
         // Clear held pointer buttons on suspend: libinput misses releases while inactive, which
         // would otherwise leave stuck buttons across VT switches.
         self.wayland.pressed_pointer_buttons.clear();
+        self.suspend_worlds();
         self.wayland.held_pointer_presses.clear();
         self.wayland.kept_pointer_click = None;
         self.wayland.pressed_pointer_origin = None;
@@ -2316,6 +2313,9 @@ impl Runtime {
             if let Some(token) = device.render_daemon_frame_wake.take() {
                 self.loop_handle.remove(token);
             }
+            if let Some(token) = device.world_wake_timer.take() {
+                self.loop_handle.remove(token);
+            }
             for surface in device.surfaces.values_mut() {
                 surface.reset_jit_vblank();
                 abandon_surface_frame(surface);
@@ -2360,12 +2360,7 @@ impl Runtime {
                     device.raster_textures.gpu.prepare(
                         &mut device.renderer,
                         &self.wayland.desktop_appearance.gpu_scene,
-                        self.wayland
-                            .desktop_appearance
-                            .gpu_scene
-                            .effect
-                            .as_ref()
-                            .map(|effect| effect.source.as_str()),
+                        Some(&self.wayland.desktop_appearance.gpu_scene),
                     )?;
                     self.devices.insert(node, device);
                     self.scan_connectors(node)
@@ -2390,6 +2385,9 @@ impl Runtime {
                             self.loop_handle.remove(wake);
                         }
                         if let Some(token) = device.render_daemon_frame_wake.take() {
+                            self.loop_handle.remove(token);
+                        }
+                        if let Some(token) = device.world_wake_timer.take() {
                             self.loop_handle.remove(token);
                         }
                         for surface in device.surfaces.into_values() {
@@ -2740,6 +2738,9 @@ impl Runtime {
             if let Some(token) = device.render_daemon_frame_wake.take() {
                 self.loop_handle.remove(token);
             }
+            if let Some(token) = device.world_wake_timer.take() {
+                self.loop_handle.remove(token);
+            }
             for surface in device.surfaces.into_values() {
                 if let Some(global) = surface.global {
                     self.wayland.retire_color_tracked_output_global(global);
@@ -2998,7 +2999,7 @@ impl Runtime {
             .render_daemon()
             .and_then(|daemon| daemon.swapchain_generation(u32::from(crtc)));
         // A swapchain KMS refused is never offered again, so its display is
-        // the broker's to draw and the daemon needs none of its buffers.
+        // the broker's to draw, over the daemon's background at most.
         let kms_output = device.surfaces.get(&crtc).is_some_and(|surface| {
             matches!(surface.backing, OutputBacking::Kms { .. })
                 && surface.daemon_scanout().is_none_or(|state| {
@@ -3008,12 +3009,24 @@ impl Runtime {
         render_daemon_drives_output(render_daemon_kms_scanout_wired(), kms_output)
     }
 
+    /// Whether `(node, crtc)` shows what the render daemon draws: its own
+    /// frames, or on a display whose swapchain KMS refused, the background
+    /// behind the broker's.
+    fn render_daemon_draws_for(&self, node: DrmNode, crtc: crtc::Handle) -> bool {
+        self.render_daemon_drives_kms_scanout(node, crtc)
+            || self
+                .devices
+                .get(&node)
+                .and_then(DeviceRuntime::render_daemon)
+                .is_some_and(|daemon| daemon.drew_output(u32::from(crtc)))
+    }
+
     fn any_output_driven_by_daemon(&self, node: DrmNode) -> bool {
         self.devices.get(&node).is_some_and(|device| {
             device
                 .surfaces
                 .keys()
-                .any(|&crtc| self.render_daemon_drives_kms_scanout(node, crtc))
+                .any(|&crtc| self.render_daemon_draws_for(node, crtc))
         })
     }
 
@@ -3137,7 +3150,7 @@ impl Runtime {
         }
         let crtcs: Vec<crtc::Handle> = device.surfaces.keys().copied().collect();
         for crtc in crtcs {
-            if self.render_daemon_drives_kms_scanout(node, crtc) {
+            if self.render_daemon_draws_for(node, crtc) {
                 if let Some(surface) = self.surface_mut(OutputKey::Kms(node, crtc)) {
                     surface.flip.damaged();
                 }
@@ -3259,9 +3272,19 @@ impl Runtime {
         self.maybe_reload_desktop();
     }
 
+    /// [`Self::take_render_daemon_warmup`], after which no timer waits for a world that went with
+    /// its daemon.
+    fn poll_render_daemon_warmup(&mut self, node: DrmNode) -> bool {
+        let changed = self.take_render_daemon_warmup(node);
+        if changed {
+            self.settle_world_wakes(node);
+        }
+        changed
+    }
+
     /// Takes a finished daemon warmup: detaches on initial start failure or gives up renderer on
     /// restart failure, and never retries the failed binary until a generation brings a new one.
-    fn poll_render_daemon_warmup(&mut self, node: DrmNode) -> bool {
+    fn take_render_daemon_warmup(&mut self, node: DrmNode) -> bool {
         let render_mode = self.render_mode.mode().word();
         let Some(device) = self.devices.get_mut(&node) else {
             return false;
@@ -3316,13 +3339,18 @@ impl Runtime {
         changed
     }
 
-    /// Ensures `(node, crtc)` has a 3-slot scanout swapchain and current output
-    /// color transform configured on its device's [`rendering::daemon_host::RenderDaemonHost`].
+    /// Ensures `(node, crtc)` has a 3-slot swapchain of the shape it needs now
+    /// ([`daemon_output_shape`]) and the current output color transform
+    /// configured on its device's [`rendering::daemon_host::RenderDaemonHost`].
     fn sync_render_daemon_output_swapchain(
         &mut self,
         node: DrmNode,
         crtc: crtc::Handle,
     ) -> Result<()> {
+        use rendering::daemon_host::{
+            RenderDaemonHost, SwapchainBacking, OFFSCREEN_SWAPCHAIN_FLAGS, SCANOUT_SWAPCHAIN_FLAGS,
+        };
+        use seeddesk_core::renderer_protocol::TransportKind;
         let output_id = u32::from(crtc);
         let Some(device) = self.devices.get_mut(&node) else {
             return Ok(());
@@ -3330,76 +3358,68 @@ impl Runtime {
         let Some(surface) = device.surfaces.get(&crtc) else {
             return Ok(());
         };
-        let (raw_w, raw_h) = surface.mode.size();
-        let width = u32::from(raw_w).max(1);
-        let height = u32::from(raw_h).max(1);
-        let refresh_mhz = refresh_millihertz(surface.mode);
-        let scale_percent = surface.scale_percent.clamp(1, u32::from(u16::MAX)) as u16;
-        let linear_mode = rendering::managed::active() || surface.output_color.prepared.is_some();
-        let color_state = output_color_state_from_declaration(
-            surface.output_color.declaration.as_ref(),
-            linear_mode,
-        );
-        let scanout_formats =
-            match &surface.backing {
-                OutputBacking::Kms { managed, .. } => Some(managed.with_compositor(|compositor| {
-                    compositor.surface().plane_info().formats.clone()
-                })),
-                #[cfg(test)]
-                OutputBacking::Virtual => None,
-            };
-
-        if !device
+        let Some(daemon) = device
             .render_daemon()
-            .is_some_and(rendering::daemon_host::RenderDaemonHost::is_running)
-        {
+            .filter(|daemon| RenderDaemonHost::is_running(daemon))
+        else {
             return Ok(());
-        }
-        let needs_swapchain = device.render_daemon().is_some_and(|daemon| {
-            !daemon.output_matches(output_id, width, height, refresh_mhz, scale_percent)
-        });
-        let preferred_transport = device
-            .render_daemon()
-            .and_then(|daemon| daemon.active_capabilities().map(|caps| caps.transport))
-            .unwrap_or(seeddesk_core::renderer_protocol::TransportKind::MemfdShm);
+        };
+        let shape = daemon_output_shape(surface);
+        let (width, height) = (shape.width, shape.height);
+        let color_state = daemon_output_color(surface, daemon);
 
-        if needs_swapchain {
-            let backing = if preferred_transport
-                == seeddesk_core::renderer_protocol::TransportKind::DmaBufSyncFile
-            {
-                let require_linear_fallback = is_foreign_render_node(node, device.render_node);
+        if let Some(wanted_transport) = needed_swapchain(surface, daemon, output_id) {
+            let backing = if wanted_transport == TransportKind::DmaBufSyncFile {
+                // What shows the slots decides their layout: the primary
+                // plane, or the broker's own renderer on the same GPU.
+                let (shown_formats, flags): (Vec<_>, _) = match &surface.backing {
+                    OutputBacking::Kms { managed, .. } if shape.scans_out => (
+                        managed.with_compositor(|compositor| {
+                            compositor
+                                .surface()
+                                .plane_info()
+                                .formats
+                                .iter()
+                                .copied()
+                                .collect()
+                        }),
+                        SCANOUT_SWAPCHAIN_FLAGS,
+                    ),
+                    _ => (
+                        device.renderer.dmabuf_formats().iter().copied().collect(),
+                        OFFSCREEN_SWAPCHAIN_FLAGS,
+                    ),
+                };
+                let require_linear_fallback =
+                    shape.scans_out && is_foreign_render_node(node, device.render_node);
                 let candidates = rendering::daemon_host::negotiate_scanout_formats(
-                    scanout_formats
-                        .iter()
-                        .flat_map(|formats| formats.iter().copied()),
-                    device
-                        .render_daemon()
-                        .and_then(rendering::daemon_host::RenderDaemonHost::active_capabilities)
+                    shown_formats,
+                    daemon
+                        .active_capabilities()
                         .map_or(&[][..], |caps| caps.importable_formats.as_slice()),
                     require_linear_fallback,
                 );
                 debug!(
                     event = "render_daemon_scanout_formats_negotiated",
                     output_id,
+                    scans_out = shape.scans_out,
                     require_linear_fallback,
                     ?candidates,
-                    "intersected primary plane scanout formats with renderer import formats"
+                    "intersected the formats a swapchain is shown by with renderer import formats"
                 );
                 let gbm_result = smithay::backend::allocator::gbm::GbmDevice::new(
                     device.render_device_fd.clone(),
                 )
-                .context("open GBM device for render daemon scanout swapchain")
+                .context("open GBM device for render daemon swapchain")
                 .and_then(|gbm| {
-                    let mut allocator = smithay::backend::allocator::gbm::GbmAllocator::new(
-                        gbm,
-                        smithay::backend::allocator::gbm::GbmBufferFlags::SCANOUT
-                            | smithay::backend::allocator::gbm::GbmBufferFlags::RENDERING,
-                    );
-                    rendering::daemon_host::SwapchainBacking::allocate_gbm_dmabuf(
+                    let mut allocator =
+                        smithay::backend::allocator::gbm::GbmAllocator::new(gbm, flags);
+                    SwapchainBacking::allocate_gbm_dmabuf(
                         &mut allocator,
                         width,
                         height,
                         &candidates,
+                        flags,
                     )
                 });
                 match gbm_result {
@@ -3410,30 +3430,22 @@ impl Runtime {
                             output_id,
                             width,
                             height,
+                            scans_out = shape.scans_out,
                             error = %format_args!("{error:#}"),
                             "GBM DMA-BUF swapchain allocation failed; falling back to MemfdShm"
                         );
-                        rendering::daemon_host::SwapchainBacking::allocate_memfd_shm(
-                            width, height, None,
-                        )?
+                        SwapchainBacking::allocate_memfd_shm(width, height, None)?
                     }
                 }
             } else {
-                rendering::daemon_host::SwapchainBacking::allocate_memfd_shm(width, height, None)?
+                SwapchainBacking::allocate_memfd_shm(width, height, None)?
             };
             let transport = backing.transport_kind();
             let linear_fallback = backing.is_linear_fallback();
             if let Some(daemon) = device.render_daemon_mut() {
                 let failures_before = daemon.total_failures();
-                if let Err(error) = daemon.configure_output_swapchain(
-                    output_id,
-                    width,
-                    height,
-                    refresh_mhz,
-                    scale_percent,
-                    backing,
-                ) {
-                    if transport == seeddesk_core::renderer_protocol::TransportKind::DmaBufSyncFile
+                if let Err(error) = daemon.configure_output_swapchain(output_id, shape, backing) {
+                    if transport == TransportKind::DmaBufSyncFile
                         && daemon.total_failures() == failures_before
                         && daemon.is_running()
                     {
@@ -3446,29 +3458,21 @@ impl Runtime {
                             "render daemon declined DMA-BUF swapchain; retrying with MemfdShm"
                         );
                         let shm_backing =
-                            rendering::daemon_host::SwapchainBacking::allocate_memfd_shm(
-                                width, height, None,
-                            )?;
-                        daemon.configure_output_swapchain(
-                            output_id,
-                            width,
-                            height,
-                            refresh_mhz,
-                            scale_percent,
-                            shm_backing,
-                        )?;
+                            SwapchainBacking::allocate_memfd_shm(width, height, None)?;
+                        daemon.configure_output_swapchain(output_id, shape, shm_backing)?;
                     } else {
                         return Err(error);
                     }
                 }
-                if transport == seeddesk_core::renderer_protocol::TransportKind::DmaBufSyncFile {
+                // Only a display that scans the slots out needs them as
+                // framebuffers; the broker's renderer samples the others.
+                if shape.scans_out && transport == TransportKind::DmaBufSyncFile {
                     let scanout_fd = device.manager.device().device_fd().clone();
                     let same_device = scanout_fd.as_fd().as_raw_fd()
                         == device.render_device_fd.as_fd().as_raw_fd();
                     if let Some(daemon) = device.render_daemon_mut() {
                         if daemon.output_swapchain(output_id).is_some_and(|backing| {
-                            backing.transport_kind()
-                                == seeddesk_core::renderer_protocol::TransportKind::DmaBufSyncFile
+                            backing.transport_kind() == TransportKind::DmaBufSyncFile
                         }) {
                             if let Err(error) = daemon.attach_output_framebuffers(
                                 output_id,
@@ -3489,13 +3493,10 @@ impl Runtime {
                 debug!(
                     event = "render_daemon_swapchain_configured",
                     output_id,
-                    width,
-                    height,
-                    refresh_mhz,
-                    scale_percent,
+                    ?shape,
                     ?transport,
                     linear_fallback,
-                    "configured 3-slot scanout swapchain on render daemon"
+                    "configured 3-slot swapchain on render daemon"
                 );
             }
         }
@@ -3778,14 +3779,14 @@ impl Runtime {
                 rendering::daemon_host::RenderDaemonHost::total_failures,
             );
         if current_failures != failures_at_start {
+            self.settle_world_wakes(node);
             self.request_visible_scene_reset();
             self.request_capture_scene_reset();
         }
     }
 
-    /// Forwards retained_scene to node's render daemon for (node, crtc) (re-flipping displayed slot
-    /// when reshows_displayed is set); returns Ok(Err(reason)) when the broker renderer should draw
-    /// instead.
+    /// Forwards retained_scene to node's render daemon for (node, crtc), for `scope`; returns
+    /// Ok(Err(reason)) when the broker renderer should draw instead.
     #[allow(clippy::too_many_arguments)]
     pub(in crate::compositor) fn submit_retained_scene_frame(
         &mut self,
@@ -3795,7 +3796,7 @@ impl Runtime {
         inlays: &[InlaySnapshot],
         client_dnd_icon: Option<&ClientDndIconSnapshot>,
         frame_particles: &[seeddesk_core::renderer_protocol::FrameParticle],
-        reshows_displayed: bool,
+        scope: DaemonFrameScope,
     ) -> Result<
         std::result::Result<(rendering::daemon_host::FrameOutcome, Vec<WlSurface>), BrokerDraw>,
     > {
@@ -3830,18 +3831,27 @@ impl Runtime {
             return Err(error);
         }
         let output_id = u32::from(crtc);
+        // A mirror shows its source's picture, at its source's scale.
         let Some((output_rect, scale_percent)) = self
             .surface(OutputKey::Kms(node, crtc))
-            .map(|surface| (surface.rectangle, surface.scale_percent))
+            .map(SurfaceRuntime::grid)
+            .map(|grid| (grid.rectangle, grid.scale_percent))
         else {
             return Ok(Err(BrokerFrameReason::DisplayGone.into()));
         };
-        let composited = self.daemon_composited_surfaces(windows, inlays, client_dnd_icon);
-        if !self.sync_render_daemon_source_colors(node, &composited) {
+        let whole = scope != DaemonFrameScope::Background;
+        let composited = if whole {
+            self.daemon_composited_surfaces(windows, inlays, client_dnd_icon)
+        } else {
+            Vec::new()
+        };
+        if whole && !self.sync_render_daemon_source_colors(node, &composited) {
             self.request_scene_resets_if_daemon_failed(node, failures_at_start);
             return Ok(Err(BrokerFrameReason::SourceColor.into()));
         }
-        if !self.sync_render_daemon_rasters(node) {
+        // The desktop's images stand in front of its background, which is
+        // drawn without them.
+        if whole && !self.sync_render_daemon_rasters(node) {
             self.request_scene_resets_if_daemon_failed(node, failures_at_start);
             return Ok(Err(BrokerFrameReason::Raster.into()));
         }
@@ -3865,20 +3875,60 @@ impl Runtime {
         else {
             return Ok(Err(BrokerFrameReason::DaemonUnavailable.into()));
         };
-        let frame_surfaces = match plan_daemon_frame(
-            &self.wayland,
-            daemon,
-            &PlacementLookup {
-                output: output_rect,
-                surface_ids: &composited,
-                registered_colors: &registered_colors,
-            },
-            self.wayland.desktop_appearance.scene_plane,
-            windows,
-            inlays,
-            client_dnd_icon,
-        ) {
-            Ok(frame_surfaces) => frame_surfaces,
+        let supports_surface_effects = daemon.supports_surface_effects();
+        let supports_combined_surface_effects = daemon.supports_combined_surface_effects();
+        let moves_window_chrome = daemon.moves_window_chrome();
+        let clips_window_chrome = daemon.clips_window_chrome();
+        let effects_whole_windows = daemon.effects_whole_windows();
+        let max_frame_surfaces_payload_bytes = daemon.max_frame_surfaces_payload_bytes();
+        let planned = whole
+            .then(|| {
+                plan_daemon_frame(
+                    &self.wayland,
+                    daemon,
+                    &PlacementLookup {
+                        output: output_rect,
+                        surface_ids: &composited,
+                        registered_colors: &registered_colors,
+                        supports_surface_effects,
+                        supports_combined_surface_effects,
+                        moves_window_chrome,
+                        clips_window_chrome,
+                        effects_whole_windows,
+                        chrome_windows: &payload.chrome_windows,
+                        max_frame_surfaces_payload_bytes,
+                    },
+                    self.wayland.desktop_appearance.scene_plane,
+                    windows,
+                    inlays,
+                    client_dnd_icon,
+                )
+            })
+            .transpose();
+        // A window without a placement or without a `window_chrome_group` in the
+        // retained scene carries no chrome on the daemon, so fall back cleanly to
+        // `ShellArtPresented` instead of leaving its title bar behind.
+        if let (Ok(Some(frame)), DaemonFrameScope::Whole { presented_at, .. }) = (&planned, scope) {
+            if daemon_frame_has_uncarried_shell_art(
+                &self.wayland.presentation_tracks,
+                &self.wayland.desktop_appearance.gpu_scene,
+                presented_at,
+                Some((&self.wayland.desktop_scene, output_rect)),
+                &frame.placements,
+                moves_window_chrome,
+                clips_window_chrome,
+            ) {
+                return Ok(Err(BrokerFrameReason::ShellArtPresented.into()));
+            }
+        }
+        // A background places no surface: the host takes back those of the
+        // last whole frame before it asks for one.
+        let (frame_surfaces, drawn_surfaces) = match planned {
+            Ok(Some(frame)) => (
+                Some((frame.placements, frame.deform_lattices)),
+                frame.surfaces,
+            ),
+            Ok(None) => (None, Vec::new()),
             Err(draw) => {
                 self.request_scene_resets_if_daemon_failed(node, failures_at_start);
                 return Ok(Err(draw));
@@ -3896,12 +3946,15 @@ impl Runtime {
                         u32::from(seeddesk_core::renderer_protocol::MAX_OUTPUT_SCALE_PERCENT),
                     ) as u16,
                 )?;
-                daemon.set_frame_surfaces(
-                    output_id,
-                    scene_plane_kind,
-                    shell_above_clients,
-                    frame_surfaces.placements,
-                )?;
+                if let Some((placements, deform_lattices)) = frame_surfaces {
+                    daemon.set_frame_surfaces(
+                        output_id,
+                        scene_plane_kind,
+                        shell_above_clients,
+                        placements,
+                        deform_lattices,
+                    )?;
+                }
             }
             Ok(())
         })();
@@ -4044,6 +4097,12 @@ impl Runtime {
             )
         });
 
+        if let Err(error) = self.feed_world(node, crtc) {
+            self.request_scene_resets_if_daemon_failed(node, failures_at_start);
+            return Err(error);
+        }
+        let frame_particle_sprites =
+            custom_sprites_for_frame(frame_particles, &self.wayland.desktop_appearance.gpu_scene);
         let (
             outcome,
             visible_reset_needed,
@@ -4104,8 +4163,16 @@ impl Runtime {
                 } else {
                     let outcome =
                         daemon.submit_frame(rendering::daemon_host::FrameSubmitRequest {
-                            reshows_displayed,
+                            reshows_displayed: matches!(
+                                scope,
+                                DaemonFrameScope::Whole {
+                                    reshows_displayed: true,
+                                    ..
+                                }
+                            ),
                             frame_particles,
+                            frame_particle_sprites: &frame_particle_sprites,
+                            background_only: !whole,
                             ..request
                         })?;
                     let mut visible_reset_needed = false;
@@ -4154,6 +4221,7 @@ impl Runtime {
             }
         };
         if total_failures != failures_at_start {
+            self.settle_world_wakes(node);
             self.request_visible_scene_reset();
             self.request_capture_scene_reset();
         }
@@ -4193,6 +4261,7 @@ impl Runtime {
                 has_active_animations,
                 reused_idle_frame,
                 timings,
+                world,
             } => {
                 debug!(
                     event = "render_daemon_frame_presented",
@@ -4209,11 +4278,13 @@ impl Runtime {
                     memfd_stride,
                     "forwarded retained scene frame to render daemon"
                 );
-                if *has_active_animations || payload.has_active_animations {
-                    if let Some(surface) = self.surface_mut(OutputKey::Kms(node, crtc)) {
-                        surface.flip.damaged();
-                    }
+                if let Some(surface) = self.surface_mut(OutputKey::Kms(node, crtc)) {
+                    surface.follow_daemon_animation(
+                        *has_active_animations,
+                        payload.has_active_animations,
+                    );
                 }
+                self.follow_world(node, crtc, world);
                 if *status != seeddesk_core::renderer_protocol::FrameStatus::Rejected {
                     if let Some(surface) = self.surface_mut(OutputKey::Kms(node, crtc)) {
                         surface.daemon_had_particles = !frame_particles.is_empty();
@@ -4245,9 +4316,10 @@ impl Runtime {
                     total_failures,
                     "the render daemon could not draw this frame; the broker's renderer draws it, the lock screen included, and keeps every Wayland client"
                 );
+                self.settle_world_wakes(node);
             }
         }
-        Ok(Ok((outcome, frame_surfaces.surfaces)))
+        Ok(Ok((outcome, drawn_surfaces)))
     }
 
     /// Forwards `desktop_appearance.gpu_scene.capture_retained_scene` (together with live window
@@ -4370,6 +4442,9 @@ impl Runtime {
             else {
                 return Ok(None);
             };
+            let supports_surface_effects = daemon.supports_surface_effects();
+            let supports_combined_surface_effects = daemon.supports_combined_surface_effects();
+            let max_frame_surfaces_payload_bytes = daemon.max_frame_surfaces_payload_bytes();
             let frame_surfaces = match plan_daemon_frame(
                 &self.wayland,
                 daemon,
@@ -4377,6 +4452,14 @@ impl Runtime {
                     output: output_rect,
                     surface_ids: &composited_surfaces,
                     registered_colors: &registered_colors,
+                    supports_surface_effects,
+                    supports_combined_surface_effects,
+                    // The capture scene stands as composed.
+                    moves_window_chrome: false,
+                    clips_window_chrome: false,
+                    effects_whole_windows: false,
+                    chrome_windows: &[],
+                    max_frame_surfaces_payload_bytes,
                 },
                 capture_scene_plane,
                 windows,
@@ -4406,6 +4489,7 @@ impl Runtime {
                         seeddesk_core::renderer_protocol::ScenePlaneKind::Normal,
                         shell_above_clients,
                         frame_surfaces.placements,
+                        frame_surfaces.deform_lattices,
                     )?;
                 }
                 Ok(())
@@ -5100,6 +5184,9 @@ impl Runtime {
             recorder.increment(Counter::FramesSkipped);
             return Ok(());
         }
+        if let Some(surface) = self.surface_mut(OutputKey::Kms(node, crtc)) {
+            surface.begin_frame();
+        }
         // Only a display that scans out the daemon's swapchain hands it the
         // retained scene; one the broker draws itself would otherwise block on
         // the daemon's reply and then draw the whole frame a second time.
@@ -5261,15 +5348,34 @@ impl Runtime {
         let pointer_particles = self.pointer_particles_on(node, crtc, presented_at);
         let output_scene_particles = particles_for_output(&scene_particles, display);
         let output_pointer_particles = particles_for_output(&pointer_particles, display);
+        let needs_custom_sprites = output_scene_particles
+            .iter()
+            .any(|p| p.custom_sprite_id != 0);
         let daemon_supports_particles = attempt_daemon
             && self
                 .devices
                 .get(&node)
                 .and_then(DeviceRuntime::render_daemon)
-                .is_some_and(rendering::daemon_host::RenderDaemonHost::supports_frame_particles);
+                .is_some_and(|daemon| {
+                    daemon.supports_frame_particles()
+                        && (!needs_custom_sprites || daemon.supports_custom_particle_sprites())
+                });
         let daemon_draws_particles = daemon_supports_particles
             && !(private.on_display
                 && (!output_pointer_particles.is_empty() || !output_scene_particles.is_empty()));
+        let (moves_window_chrome, clips_window_chrome) = self
+            .devices
+            .get(&node)
+            .and_then(DeviceRuntime::render_daemon)
+            .map_or((false, false), |daemon| {
+                (daemon.moves_window_chrome(), daemon.clips_window_chrome())
+            });
+        let retained_scene = self
+            .wayland
+            .desktop_appearance
+            .gpu_scene
+            .retained_scene
+            .as_ref();
         let held_by_broker = drawn_only_by_broker(
             &output_pointer_particles,
             &output_scene_particles,
@@ -5278,6 +5384,15 @@ impl Runtime {
             &self.wayland.presentation_tracks,
             presented_at,
             Some((&self.wayland.desktop_scene, display)),
+            &|window, morph| {
+                daemon_precheck_carries_window_chrome(
+                    retained_scene,
+                    moves_window_chrome,
+                    clips_window_chrome,
+                    window,
+                    morph,
+                )
+            },
         );
         let mut daemon_particles = Vec::new();
         if daemon_draws_particles {
@@ -5347,6 +5462,7 @@ impl Runtime {
                     client_cursor_surface.as_ref(),
                     client_dnd_icon.as_ref(),
                     &daemon_particles,
+                    presented_at,
                 ) {
                     Ok(Ok(())) => true,
                     Ok(Err(draw)) => {
@@ -5366,6 +5482,9 @@ impl Runtime {
                     }
                 };
             if queued {
+                if let Some(surface) = self.surface_mut(OutputKey::Kms(node, crtc)) {
+                    surface.daemon_background.forget();
+                }
                 return Ok(());
             }
         }
@@ -5379,6 +5498,7 @@ impl Runtime {
                 &inlays,
                 client_dnd_icon.as_ref(),
                 &daemon_particles,
+                presented_at,
             ) {
                 Ok(Ok(frame)) => Some(frame),
                 Ok(Err(draw)) => {
@@ -5411,14 +5531,30 @@ impl Runtime {
             None
         } else {
             self.leave_daemon_scanout(node, crtc);
-            if let Some(surface) = self.surface_mut(OutputKey::Kms(node, crtc)) {
-                surface.daemon_had_particles = false;
-            }
             let draw = broker_draw.unwrap_or_else(|| BrokerFrameReason::DaemonUnavailable.into());
             let reason = draw.reason;
+            if let Some(surface) = self.surface_mut(OutputKey::Kms(node, crtc)) {
+                surface.broker_draws_instead(reason);
+            }
             self.note_drawer(node, crtc, Drawer::Broker(draw));
             Some(reason)
         };
+        let background_frame = match broker_reason {
+            Some(reason) if !suppress_effects => {
+                self.daemon_background_frame(node, crtc, &windows, reason)
+            }
+            _ => {
+                if let Some(surface) = self.surface_mut(OutputKey::Kms(node, crtc)) {
+                    surface.daemon_background.forget();
+                }
+                None
+            }
+        };
+        if let Some(reason) = broker_reason.filter(|_| background_frame.is_none()) {
+            let unprotected = self.world_display_unprotected(reason, private);
+            self.output_left_world(node, crtc, unprotected);
+            self.settle_world_wakes(node);
+        }
         let held_desktop = self
             .wayland
             .desktop_appearance
@@ -5554,6 +5690,16 @@ impl Runtime {
             self.wayland.desktop_appearance.lock_screen || self.wayland.desktop_power.lock_required,
         );
         let compose = performance::span(Phase::FrameCompose);
+        let asked_background = background_frame.is_some();
+        let daemon_background = background_frame.and_then(|frame| {
+            let daemon = device.render_daemon.as_ref()?;
+            surface
+                .daemon_background
+                .show(&mut device.renderer, daemon, frame)
+        });
+        if asked_background && daemon_background.is_none() {
+            surface.daemon_background_refused();
+        }
         let elements = if let Some(daemon_frame) = daemon_frame.as_ref() {
             // The daemon drew everything but the pointer.
             let mut occlusion_budget = rendering::MAX_OCCLUDING_RUNS;
@@ -5621,6 +5767,7 @@ impl Runtime {
                             crate::clock::drawing_monotonic(),
                         )
                     }),
+                    daemon_background,
                     windows: &windows,
                     held_desktop: held_desktop.map(|held| HeldFrameComposition {
                         rasters: &held.rasters,
@@ -5828,7 +5975,7 @@ impl Runtime {
         submission.source_domain = device.raster_textures.managed.domain();
         if result.is_empty {
             recorder.increment(Counter::FramesEmpty);
-            surface.flip.rendered(false);
+            surface.frame_rendered(false);
             // No-damage frames queue no flip and get no vblank, which would stall clients waiting
             // on frame callbacks; arm an idle wake for the next refresh (cancelled by any earlier
             // flip so it cannot drain subsequent callbacks).
@@ -5894,7 +6041,7 @@ impl Runtime {
                 nanoseconds,
             );
         }
-        surface.flip.rendered(true);
+        surface.frame_rendered(true);
         self.model.frame_submitted(surface.model_index);
         debug!(event = "frame_submitted", device = ?node, output = %surface.output.name());
         if self.wayland.desktop_appearance.lock_screen {
@@ -5933,9 +6080,10 @@ impl Runtime {
             };
             // A flip of the render daemon's frame carries its own feedback;
             // Smithay's compositor queued nothing for it.
-            let daemon_flip = surface
-                .daemon_scanout_mut()
-                .and_then(|state| state.pending.take());
+            let output_key = performance::normalized_key(&surface.output.name());
+            let daemon_flip = surface.daemon_scanout_mut().and_then(|state| {
+                take_completed_daemon_flip(state, &output_key, performance::recorder())
+            });
             let submission = match daemon_flip {
                 Some(flip) => {
                     daemon_slot = Some(flip.slot);
@@ -5958,7 +6106,6 @@ impl Runtime {
             let cancelled_idle_timer = surface.flip.flip_completed();
             if cancelled_idle_timer {
                 performance::recorder().increment(Counter::IdleFrameCallbackTimersCancelled);
-                let output_key = performance::normalized_key(&surface.output.name());
                 record_output_count(&output_key, "idle_frame_callback_timers_cancelled", 1);
             }
             self.model.page_flip_completed(surface.model_index);
@@ -6012,9 +6159,10 @@ impl Runtime {
             if surface.effect_watchdog.owes_frame_after_flip() {
                 surface.flip.damaged();
             }
-            // A transition still on its way is drawn again at every refresh
-            // until it stands, whether or not anything else changes.
-            if surface.daemon_had_particles
+            // A transition still on its way, or a picture the daemon says
+            // moves by itself, is drawn again at every refresh until it
+            // stands, whether or not anything else changes.
+            if surface.daemon_owes_frame_after_flip()
                 || self.wayland.presentation_tracks.moving(
                     &self.wayland.desktop_appearance.gpu_scene,
                     crate::clock::behaviour(),
@@ -6063,7 +6211,6 @@ impl Runtime {
                 may_render,
             ) {
                 missed_vblanks = interval.missed;
-                let output_key = performance::normalized_key(&surface.output.name());
                 if let Some(periods) = interval.periods {
                     performance::recorder().record_flip_cadence(&output_key, periods);
                     performance::recorder().count(Counter::VblanksMissed, interval.missed);
@@ -7804,7 +7951,7 @@ fn x_server_dmabuf_feedback(
     DmabufFeedbackBuilder::new(offer.render_node, offered).build()
 }
 
-fn surface_tree_back_to_front(root: &WlSurface) -> Vec<WlSurface> {
+pub(super) fn surface_tree_back_to_front(root: &WlSurface) -> Vec<WlSurface> {
     let mut surfaces = Vec::new();
     smithay::wayland::compositor::with_surface_tree_upward(
         root,
@@ -7830,6 +7977,10 @@ struct PlacedTreeSurface {
     /// A buffer transform the daemon's placements cannot express, so a
     /// display showing this surface is drawn by the broker.
     transformed: bool,
+    /// True when `source` crops a strict sub-rectangle of the buffer (for
+    /// example via `wp_viewporter`), which deform/effect shader sampling does
+    /// not yet slice.
+    cropped: bool,
 }
 
 fn placed_surface_tree(root: &WlSurface, origin: (f64, f64)) -> Vec<PlacedTreeSurface> {
@@ -7876,6 +8027,19 @@ fn placed_surface_tree(root: &WlSurface, origin: (f64, f64)) -> Vec<PlacedTreeSu
                     ))
                     .map(|commit| (commit as u64, u64::from(buffer.id().protocol_id())))
             };
+            let source = [
+                (view.src.loc.x * buffer_scale) as f32,
+                (view.src.loc.y * buffer_scale) as f32,
+                (view.src.size.w * buffer_scale) as f32,
+                (view.src.size.h * buffer_scale) as f32,
+            ];
+            let cropped =
+                smithay::backend::renderer::buffer_dimensions(buffer).is_some_and(|dim| {
+                    source[0].abs() > 0.5
+                        || source[1].abs() > 0.5
+                        || (source[2] - dim.w as f32).abs() > 0.5
+                        || (source[3] - dim.h as f32).abs() > 0.5
+                });
             placed.push(PlacedTreeSurface {
                 surface: surface.clone(),
                 location: (
@@ -7883,15 +8047,11 @@ fn placed_surface_tree(root: &WlSurface, origin: (f64, f64)) -> Vec<PlacedTreeSu
                     location.1 + f64::from(view.offset.y),
                 ),
                 size: (f64::from(view.dst.w), f64::from(view.dst.h)),
-                source: [
-                    (view.src.loc.x * buffer_scale) as f32,
-                    (view.src.loc.y * buffer_scale) as f32,
-                    (view.src.size.w * buffer_scale) as f32,
-                    (view.src.size.h * buffer_scale) as f32,
-                ],
+                source,
                 commit_raw,
                 y_inverted,
                 transformed: guard.buffer_transform() != smithay::utils::Transform::Normal,
+                cropped,
             });
         },
         |_, _, _| true,
@@ -7899,22 +8059,173 @@ fn placed_surface_tree(root: &WlSurface, origin: (f64, f64)) -> Vec<PlacedTreeSu
     placed
 }
 
-/// The scale, pivot and move of a window presentation, in logical desktop
-/// units, or why not: the presentation bends the window or runs it through
-/// an effect program, which only the broker's renderer draws.
-fn placement_transform(
-    visual: Option<&crate::desktop_protocol::WindowVisualTransform>,
-) -> std::result::Result<PlacementTransform, BrokerFrameReason> {
-    let Some(value) = visual.filter(|value| !value.is_identity()) else {
-        return Ok(PlacementTransform::IDENTITY);
+/// The theme's own WGSL `window_effect` shader carried by `effect`, as the render daemon takes it,
+/// with the frame it is measured in. `progress_override` supplies decoded morph `shown` progress
+/// (`0.0..=1.0`); surface-local `morph_reach` (`mp.window_size.zw`) is projected per placed
+/// surface in [`push_placement_group`] once desktop-space surface `bounds` are known.
+fn placement_surface_effect(
+    effect: &crate::desktop_protocol::WindowEffect,
+    progress_override: Option<f32>,
+) -> Option<(
+    seeddesk_core::renderer_protocol::SurfaceWindowEffect,
+    [f32; 4],
+)> {
+    let material = effect.material.as_ref()?;
+    let frame = effect.frame.map(|v| v as f32 / 1024.0);
+    if !(frame[2] > 0.0 && frame[3] > 0.0) {
+        return None;
+    }
+    let margin = material.margin.map_or([0.0; 4], |margins| {
+        margins.map(|v| {
+            (v as f32 / 1024.0).clamp(
+                0.0,
+                seeddesk_core::renderer_protocol::MAX_SURFACE_EFFECT_MARGIN,
+            )
+        })
+    });
+    let progress = progress_override
+        .unwrap_or_else(|| f32::from(effect.progress.min(1000)) / 1000.0)
+        .clamp(0.0, 1.0);
+    Some((
+        seeddesk_core::renderer_protocol::SurfaceWindowEffect {
+            shader: seeddesk_core::renderer_protocol::SurfaceWindowEffectShader::Custom(
+                material.shader,
+            ),
+            uniforms: material.uniforms.map(|value| value as f32 / 1024.0),
+            progress,
+            time_ms: Some(effect.time_ms),
+            margin,
+            unscaled_size: None,
+            morph_reach: None,
+            reads_backdrop: material.reads_backdrop,
+            quality_cost: material.quality_cost,
+            frame: None,
+        },
+        frame,
+    ))
+}
+
+fn placement_surface_deform(
+    deform: &crate::desktop_protocol::Deformation,
+    transform: PlacementTransform,
+    unbent_bounds: [f32; 4],
+    bent_bounds: [f32; 4],
+    flat_bounds: [f32; 4],
+) -> Option<(
+    seeddesk_core::renderer_protocol::SurfaceDeformLattice,
+    seeddesk_core::renderer_protocol::SurfaceDeform,
+)> {
+    let first = deform.frames.first()?;
+    let [cols, rows] = deform.lattice;
+    if !(2..=seeddesk_core::renderer_protocol::MAX_SURFACE_DEFORM_SIDE).contains(&cols)
+        || !(2..=seeddesk_core::renderer_protocol::MAX_SURFACE_DEFORM_SIDE).contains(&rows)
+    {
+        return None;
+    }
+    let expected = usize::from(cols) * usize::from(rows);
+    if first.offsets.len() != expected || (!first.shade.is_empty() && first.shade.len() != expected)
+    {
+        return None;
+    }
+    let frame = deform.frame.map(|v| v as f32 / 1024.0);
+    if !(frame.iter().all(|v| v.is_finite()) && frame[2] > 0.0 && frame[3] > 0.0) {
+        return None;
+    }
+    if !(unbent_bounds.iter().all(|v| v.is_finite())
+        && unbent_bounds[2] > 0.0
+        && unbent_bounds[3] > 0.0)
+    {
+        return None;
+    }
+    let scale = [transform.factor[0] as f32, transform.factor[1] as f32];
+    let pivot = [transform.pivot[0] as f32, transform.pivot[1] as f32];
+    let translation = [
+        transform.translation[0] as f32,
+        transform.translation[1] as f32,
+    ];
+    if !(scale.iter().all(|&s| s.is_finite() && s > 0.0)
+        && pivot.iter().all(|v| v.is_finite())
+        && translation.iter().all(|v| v.is_finite()))
+    {
+        return None;
+    }
+    let max_extent = seeddesk_core::renderer_protocol::MAX_SURFACE_DEFORM_EXTENT;
+    let overshoot = if deform.smooth { 1.3 } else { 1.0 };
+    if bent_bounds[0] < flat_bounds[0] - max_extent
+        || bent_bounds[1] < flat_bounds[1] - max_extent
+        || bent_bounds[0] + bent_bounds[2] > flat_bounds[0] + flat_bounds[2] + max_extent
+        || bent_bounds[1] + bent_bounds[3] > flat_bounds[1] + flat_bounds[3] + max_extent
+    {
+        return None;
+    }
+    let mut offsets = Vec::with_capacity(expected);
+    for o in &first.offsets {
+        let dx = o[0] as f32 / 1024.0;
+        let dy = o[1] as f32 / 1024.0;
+        if !(dx.is_finite()
+            && dy.is_finite()
+            && (dx * scale[0]).abs() * overshoot <= max_extent
+            && (dy * scale[1]).abs() * overshoot <= max_extent)
+        {
+            return None;
+        }
+        offsets.push([dx, dy]);
+    }
+    let shade = first
+        .shade
+        .iter()
+        .map(|&s| (f32::from(s) / 1000.0).clamp(-1.0, 1.0))
+        .collect();
+    let lattice = seeddesk_core::renderer_protocol::SurfaceDeformLattice {
+        lattice: deform.lattice,
+        frame,
+        smooth: deform.smooth,
+        offsets,
+        shade,
     };
-    if value.effect.is_some() {
-        return Err(BrokerFrameReason::WindowEffect);
-    }
-    if value.deform.is_some() {
-        return Err(BrokerFrameReason::WindowDeform);
-    }
-    Ok(PlacementTransform {
+    let deform_ref = seeddesk_core::renderer_protocol::SurfaceDeform {
+        lattice_index: 0,
+        unbent_bounds,
+        scale,
+        pivot,
+        translation,
+    };
+    Some((lattice, deform_ref))
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct PlacementPresentation<'a> {
+    transform: PlacementTransform,
+    deform: Option<&'a crate::desktop_protocol::Deformation>,
+    effect: Option<(
+        seeddesk_core::renderer_protocol::SurfaceWindowEffect,
+        [f32; 4],
+    )>,
+    /// Desktop-space logical morph clip `[x, y, width, height]` and whether the morph is holding.
+    morph: Option<([f32; 4], bool)>,
+}
+
+impl PlacementPresentation<'_> {
+    const IDENTITY: Self = Self {
+        transform: PlacementTransform::IDENTITY,
+        deform: None,
+        effect: None,
+        morph: None,
+    };
+}
+
+/// Resolves a window presentation into a daemon-expressible scale/move/opacity plus optional
+/// deformation lattice, native morph crop clip, and theme window-effect shader, or returns the
+/// broker fallback reason when the daemon cannot express it.
+fn placement_transform<'a>(
+    visual: Option<&'a crate::desktop_protocol::WindowVisualTransform>,
+    supports_surface_effects: bool,
+    supports_combined_surface_effects: bool,
+) -> std::result::Result<PlacementPresentation<'a>, BrokerFrameReason> {
+    let Some(value) = visual.filter(|value| !value.is_identity()) else {
+        return Ok(PlacementPresentation::IDENTITY);
+    };
+    let transform = PlacementTransform {
         opacity: f32::from(value.opacity.min(1000)) / 1000.0,
         factor: [
             f64::from(value.scale[0]) / 1000.0,
@@ -7928,6 +8239,63 @@ fn placement_transform(
             f64::from(value.translation[0]) / 1024.0,
             f64::from(value.translation[1]) / 1024.0,
         ],
+    };
+    let (effect, morph) = if let Some(effect) = value.effect.as_ref() {
+        if !(effect.frame[2] > 0 && effect.frame[3] > 0) {
+            return Err(BrokerFrameReason::WindowEffect);
+        }
+        let morph_decoded = effect.morph.map(|crop| {
+            let (holding, shown, cur_reach) = crop.current_reach(effect.progress);
+            let [fx, fy, fw, fh] = effect.frame.map(|v| v as f32 / 1024.0);
+            let morph_clip = transform.bounds(
+                (f64::from(fx), f64::from(fy)),
+                (
+                    f64::from((fw * cur_reach[0]).max(0.0)),
+                    f64::from((fh * cur_reach[1]).max(0.0)),
+                ),
+            );
+            (morph_clip, holding, shown)
+        });
+        let surface_effect = if effect.material.is_some() {
+            let drawn = if value.deform.is_some() {
+                supports_combined_surface_effects
+            } else {
+                supports_surface_effects
+            };
+            let shown = morph_decoded.map(|(_, _, shown)| shown);
+            Some(
+                drawn
+                    .then(|| placement_surface_effect(effect, shown))
+                    .flatten()
+                    .ok_or(BrokerFrameReason::WindowEffect)?,
+            )
+        } else {
+            if morph_decoded.is_none() {
+                return Err(BrokerFrameReason::WindowEffect);
+            }
+            None
+        };
+        (
+            surface_effect,
+            morph_decoded.map(|(clip, holding, _)| (clip, holding)),
+        )
+    } else {
+        (None, None)
+    };
+    let deform = value
+        .deform
+        .as_ref()
+        .map(|deform| {
+            (supports_surface_effects && !deform.frames.is_empty())
+                .then_some(deform)
+                .ok_or(BrokerFrameReason::WindowDeform)
+        })
+        .transpose()?;
+    Ok(PlacementPresentation {
+        transform,
+        deform,
+        effect,
+        morph,
     })
 }
 
@@ -7983,6 +8351,14 @@ fn rect_to_placement(rect: Rect) -> [f32; 4] {
     ]
 }
 
+fn intersect_f32_rects(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    let x0 = a[0].max(b[0]);
+    let y0 = a[1].max(b[1]);
+    let x1 = (a[0] + a[2]).min(b[0] + b[2]);
+    let y1 = (a[1] + a[3]).min(b[1] + b[3]);
+    [x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0)]
+}
+
 struct PlacementGroup<'a> {
     root: &'a WlSurface,
     private_input: bool,
@@ -7990,7 +8366,33 @@ struct PlacementGroup<'a> {
     layer: seeddesk_core::renderer_protocol::CompositedSurfaceLayer,
     above_shell: bool,
     transform: PlacementTransform,
+    deform: Option<&'a crate::desktop_protocol::Deformation>,
+    effect: Option<&'a (
+        seeddesk_core::renderer_protocol::SurfaceWindowEffect,
+        [f32; 4],
+    )>,
     clip: Option<Rect>,
+    morph_clip: Option<[f32; 4]>,
+    /// What `root` alone carries of its window's chrome.
+    chrome: Option<seeddesk_core::renderer_protocol::SurfaceWindowChrome>,
+}
+
+/// The chrome of `window` as `transform` shows it, for the placement of the window's own surface.
+/// `None` where the desktop can have drawn none under a number of its own.
+fn window_chrome(
+    window: &WindowSnapshot,
+    transform: PlacementTransform,
+) -> Option<seeddesk_core::renderer_protocol::SurfaceWindowChrome> {
+    let chrome = seeddesk_core::renderer_protocol::SurfaceWindowChrome {
+        window: window.id,
+        frame: rect_to_placement(window.outer_rectangle),
+        scale: transform.factor.map(|value| value as f32),
+        pivot: transform.pivot.map(|value| value as f32),
+        translation: transform.translation.map(|value| value as f32),
+        clip: None,
+        opacity: None,
+    };
+    chrome.validate().is_ok().then_some(chrome)
 }
 
 fn inlay_group(
@@ -8005,15 +8407,38 @@ fn inlay_group(
         layer,
         above_shell,
         transform: PlacementTransform::IDENTITY,
+        deform: None,
+        effect: None,
         clip: Some(inlay.rectangle),
+        morph_clip: None,
+        chrome: None,
     }
 }
 
 #[derive(Default)]
 struct DaemonFrameSurfaces {
     placements: Vec<seeddesk_core::renderer_protocol::CompositedSurfacePlacement>,
+    deform_lattices: Vec<seeddesk_core::renderer_protocol::SurfaceDeformLattice>,
     /// Every surface placed, which the frame's presentation feedback names.
     surfaces: Vec<WlSurface>,
+}
+
+impl DaemonFrameSurfaces {
+    fn intern_deform_lattice(
+        &mut self,
+        lattice: seeddesk_core::renderer_protocol::SurfaceDeformLattice,
+    ) -> Option<u16> {
+        if let Some(existing) = self.deform_lattices.iter().position(|c| *c == lattice) {
+            return u16::try_from(existing).ok();
+        }
+        if self.deform_lattices.len() >= seeddesk_core::renderer_protocol::MAX_FRAME_DEFORM_LATTICES
+        {
+            return None;
+        }
+        let idx = u16::try_from(self.deform_lattices.len()).ok()?;
+        self.deform_lattices.push(lattice);
+        Some(idx)
+    }
 }
 
 fn shown_refused_buffer<'a>(
@@ -8082,6 +8507,21 @@ impl Runtime {
         Vec<seeddesk_core::renderer_protocol::CompositedSurfacePlacement>,
         BrokerDraw,
     > {
+        self.plan_headless_daemon_frame_with_lattices(daemon, output)
+            .map(|(placements, _)| placements)
+    }
+
+    pub(in crate::compositor) fn plan_headless_daemon_frame_with_lattices(
+        &mut self,
+        daemon: &mut rendering::daemon_host::RenderDaemonHost,
+        output: Rect,
+    ) -> std::result::Result<
+        (
+            Vec<seeddesk_core::renderer_protocol::CompositedSurfacePlacement>,
+            Vec<seeddesk_core::renderer_protocol::SurfaceDeformLattice>,
+        ),
+        BrokerDraw,
+    > {
         let windows = self.wayland.window_snapshots_on(Some(output));
         let inlays = self.wayland.inlay_snapshots();
         let client_dnd_icon = self
@@ -8089,6 +8529,19 @@ impl Runtime {
             .client_dnd_icon_snapshot_at(self.model.pointer());
         let composited =
             self.daemon_composited_surfaces(&windows, &inlays, client_dnd_icon.as_ref());
+        let supports_surface_effects = daemon.supports_surface_effects();
+        let supports_combined_surface_effects = daemon.supports_combined_surface_effects();
+        let moves_window_chrome = daemon.moves_window_chrome();
+        let clips_window_chrome = daemon.clips_window_chrome();
+        let effects_whole_windows = daemon.effects_whole_windows();
+        let chrome_windows = self
+            .wayland
+            .desktop_appearance
+            .gpu_scene
+            .retained_scene
+            .as_ref()
+            .map_or(&[][..], |payload| payload.chrome_windows.as_slice());
+        let max_frame_surfaces_payload_bytes = daemon.max_frame_surfaces_payload_bytes();
         plan_daemon_frame(
             &self.wayland,
             daemon,
@@ -8096,13 +8549,20 @@ impl Runtime {
                 output,
                 surface_ids: &composited,
                 registered_colors: &std::collections::BTreeSet::new(),
+                supports_surface_effects,
+                supports_combined_surface_effects,
+                moves_window_chrome,
+                clips_window_chrome,
+                effects_whole_windows,
+                chrome_windows,
+                max_frame_surfaces_payload_bytes,
             },
             self.wayland.desktop_appearance.scene_plane,
             &windows,
             &inlays,
             client_dnd_icon.as_ref(),
         )
-        .map(|frame| frame.placements)
+        .map(|frame| (frame.placements, frame.deform_lattices))
     }
 }
 
@@ -8134,6 +8594,199 @@ struct PlacementLookup<'a> {
     /// a few dozen, so a scan costs less than hashing protocol objects.
     surface_ids: &'a [(u64, WlSurface)],
     registered_colors: &'a std::collections::BTreeSet<u64>,
+    supports_surface_effects: bool,
+    supports_combined_surface_effects: bool,
+    /// Whether each window's placement names the chrome drawn for it
+    /// ([`RenderDaemonHost::moves_window_chrome`]).
+    ///
+    /// [`RenderDaemonHost::moves_window_chrome`]: rendering::daemon_host::RenderDaemonHost::moves_window_chrome
+    moves_window_chrome: bool,
+    /// Whether the daemon clips/hides carried window chrome for native morph-crop
+    /// ([`RenderDaemonHost::clips_window_chrome`]).
+    clips_window_chrome: bool,
+    /// Whether the daemon runs a window effect over a window's surface and carried chrome
+    /// together ([`RenderDaemonHost::effects_whole_windows`]).
+    ///
+    /// [`RenderDaemonHost::effects_whole_windows`]: rendering::daemon_host::RenderDaemonHost::effects_whole_windows
+    effects_whole_windows: bool,
+    /// Sorted window IDs whose `window_chrome_group` nodes actually exist in the retained scene
+    /// held by the daemon (`RetainedScenePayload::chrome_windows`).
+    chrome_windows: &'a [u64],
+    max_frame_surfaces_payload_bytes: usize,
+}
+
+/// Whether `retained_scene` actually contains `window_chrome_group` nodes for `window`.
+pub(in crate::compositor) fn retained_scene_groups_chrome(
+    retained_scene: Option<&crate::desktop_protocol::RetainedScenePayload>,
+    window: u64,
+) -> bool {
+    retained_scene.is_some_and(|payload| payload.chrome_windows.binary_search(&window).is_ok())
+}
+
+/// Pre-plan decision used by `drawn_only_by_broker`: a moving window's chrome can only be
+/// carried on the daemon if both the daemon supports it AND the daemon's current retained scene
+/// actually holds `window_chrome_group(window)`.
+pub(in crate::compositor) fn daemon_precheck_carries_window_chrome(
+    retained_scene: Option<&crate::desktop_protocol::RetainedScenePayload>,
+    moves_window_chrome: bool,
+    clips_window_chrome: bool,
+    window: u64,
+    morph: bool,
+) -> bool {
+    retained_scene_groups_chrome(retained_scene, window)
+        && if morph {
+            clips_window_chrome
+        } else {
+            moves_window_chrome
+        }
+}
+
+/// Post-plan decision used by `submit_retained_scene_frame`: whether `placements` carries
+/// `window`'s chrome on the daemon (`daemon_frame_surfaces` attaches `placement.chrome` only for
+/// windows present in `RetainedScenePayload::chrome_windows`).
+pub(in crate::compositor) fn daemon_frame_carries_window_chrome(
+    placements: &[seeddesk_core::renderer_protocol::CompositedSurfacePlacement],
+    moves_window_chrome: bool,
+    clips_window_chrome: bool,
+    window: u64,
+    morph: bool,
+) -> bool {
+    placements.iter().any(|placement| {
+        placement.chrome.is_some_and(|chrome| {
+            chrome.window == window
+                && if morph {
+                    clips_window_chrome && chrome.clip.is_some()
+                } else {
+                    moves_window_chrome
+                }
+        })
+    })
+}
+
+/// Whether any visible moving shell-art run in `gpu_scene` is uncarried by `placements`,
+/// requiring fallback to `BrokerFrameReason::ShellArtPresented`.
+pub(in crate::compositor) fn daemon_frame_has_uncarried_shell_art(
+    tracks: &crate::compositor::presentation_tracks::PresentationTracks,
+    gpu_scene: &crate::desktop_protocol::GpuScene,
+    presented_at: std::time::Instant,
+    display_scene: Option<(&[crate::desktop_protocol::SolidSceneElement], Rect)>,
+    placements: &[seeddesk_core::renderer_protocol::CompositedSurfacePlacement],
+    moves_window_chrome: bool,
+    clips_window_chrome: bool,
+) -> bool {
+    tracks.shell_art_presented(gpu_scene, presented_at, display_scene, &|window, morph| {
+        daemon_frame_carries_window_chrome(
+            placements,
+            moves_window_chrome,
+            clips_window_chrome,
+            window,
+            morph,
+        )
+    })
+}
+
+/// Where `group`'s window effect, measured by the desktop over `effect_frame` (its unmoved
+/// `[x, y, width, height]`), is shown when the daemon runs it over the whole window: the root
+/// surface standing at unmoved `unbent` together with the title bar its carried chrome draws.
+/// `None` when the effect is measured over the surface alone: an older daemon, no carried chrome,
+/// a morph (whose chrome the daemon clips apart), or a frame the surface already fills.
+fn whole_window_frame(
+    group: &PlacementGroup<'_>,
+    lookup: &PlacementLookup<'_>,
+    unbent: [f32; 4],
+    effect_frame: [f32; 4],
+) -> Option<[f32; 4]> {
+    (lookup.effects_whole_windows
+        && group.chrome.is_some()
+        && group.morph_clip.is_none()
+        && effect_frame[2] > 0.0
+        && effect_frame[3] > 0.0
+        && !rect_contains_within(unbent, effect_frame, 1.5))
+    .then(|| {
+        group.transform.bounds(
+            (f64::from(effect_frame[0]), f64::from(effect_frame[1])),
+            (f64::from(effect_frame[2]), f64::from(effect_frame[3])),
+        )
+    })
+}
+
+fn union_bounds(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    let x0 = a[0].min(b[0]);
+    let y0 = a[1].min(b[1]);
+    let x1 = (a[0] + a[2]).max(b[0] + b[2]);
+    let y1 = (a[1] + a[3]).max(b[1] + b[3]);
+    [x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0)]
+}
+
+fn expand_bounds(bounds: [f32; 4], margin: [f32; 4]) -> [f32; 4] {
+    [
+        bounds[0] - margin[0],
+        bounds[1] - margin[1],
+        bounds[2] + margin[0] + margin[2],
+        bounds[3] + margin[1] + margin[3],
+    ]
+}
+
+fn rect_contains_within(outer: [f32; 4], inner: [f32; 4], eps: f32) -> bool {
+    outer[0] <= inner[0] + eps
+        && outer[1] <= inner[1] + eps
+        && outer[0] + outer[2] >= inner[0] + inner[2] - eps
+        && outer[1] + outer[3] >= inner[1] + inner[3] - eps
+}
+
+/// Projects desktop-space `morph_clip` into a placed surface's own `bounds`-local `[0..1]`
+/// coordinates (`mp.window_size.zw`). Returns `None` when no morph clip is active or when
+/// `morph_clip` covers all of `bounds` along both axes (`[1.0, 1.0]`), matching non-cropped frames.
+fn surface_morph_reach(morph_clip: Option<[f32; 4]>, bounds: [f32; 4]) -> Option<[f32; 2]> {
+    let morph_clip = morph_clip?;
+    let reach = [
+        if bounds[2] > 0.0 {
+            ((f64::from(morph_clip[0]) + f64::from(morph_clip[2]) - f64::from(bounds[0]))
+                / f64::from(bounds[2]))
+            .clamp(0.0, 1.0) as f32
+        } else {
+            0.0
+        },
+        if bounds[3] > 0.0 {
+            ((f64::from(morph_clip[1]) + f64::from(morph_clip[3]) - f64::from(bounds[1]))
+                / f64::from(bounds[3]))
+            .clamp(0.0, 1.0) as f32
+        } else {
+            0.0
+        },
+    ];
+    (reach[0] < 1.0 || reach[1] < 1.0).then_some(reach)
+}
+
+/// Resolves the morph clip applied to `placement.clip`:
+/// - Omits a redundant clip when `morph_clip` already contains `bounds` within `0.5` logical px
+///   (e.g. `cur_reach == [1.0, 1.0]` or pre-redraw morphs), so effect margins are never cut off.
+/// - When `effect` carries a non-zero pass `margin` (`[left, top, right, bottom]`), expands the
+///   active `morph_clip` outward by `margin` scaled by `scale` so overlay margins remain visible
+///   past the morph boundary while `group.clip` still enforces parent/output clipping.
+/// - Marginless effects and morph-only placements stay strictly cropped to `morph_clip`.
+fn effective_morph_clip(
+    morph_clip: Option<[f32; 4]>,
+    bounds: [f32; 4],
+    effect: Option<&seeddesk_core::renderer_protocol::SurfaceWindowEffect>,
+    scale: [f64; 2],
+) -> Option<[f32; 4]> {
+    let morph_clip = morph_clip?;
+    if rect_contains_within(morph_clip, bounds, 0.5) {
+        return None;
+    }
+    if let Some(effect) = effect {
+        if effect.margin.iter().any(|&m| m > 0.0) {
+            let scaled_margin = [
+                effect.margin[0] * scale[0] as f32,
+                effect.margin[1] * scale[1] as f32,
+                effect.margin[2] * scale[0] as f32,
+                effect.margin[3] * scale[1] as f32,
+            ];
+            return Some(expand_bounds(morph_clip, scaled_margin));
+        }
+    }
+    Some(morph_clip)
 }
 
 fn push_placement_group(
@@ -8141,13 +8794,57 @@ fn push_placement_group(
     lookup: &PlacementLookup<'_>,
     out: &mut DaemonFrameSurfaces,
 ) -> std::result::Result<(), Inexpressible> {
+    let mut effect_applied = false;
     for placed in placed_surface_tree(group.root, group.origin) {
         let bounds = group.transform.bounds(placed.location, placed.size);
-        let visible = group
-            .clip
-            .map_or(placement_intersects(bounds, lookup.output), |clip| {
-                placement_intersects(bounds, clip) && rectangles_intersect(clip, lookup.output)
-            });
+        let unbent = [
+            placed.location.0 as f32,
+            placed.location.1 as f32,
+            placed.size.0 as f32,
+            placed.size.1 as f32,
+        ];
+        let mut check_bounds = bounds;
+        let mut bent_bounds = bounds;
+        if let Some(deform) = group.deform {
+            let bent_scene = deform.bent_bounds(
+                [
+                    placed.location.0 * 1024.0,
+                    placed.location.1 * 1024.0,
+                    placed.size.0 * 1024.0,
+                    placed.size.1 * 1024.0,
+                ],
+                12.0 * 1024.0,
+                4.0 * 1024.0,
+            );
+            bent_bounds = group.transform.bounds(
+                (bent_scene[0] / 1024.0, bent_scene[1] / 1024.0),
+                (bent_scene[2] / 1024.0, bent_scene[3] / 1024.0),
+            );
+            let x0 = check_bounds[0].min(bent_bounds[0]);
+            let y0 = check_bounds[1].min(bent_bounds[1]);
+            let x1 = (check_bounds[0] + check_bounds[2]).max(bent_bounds[0] + bent_bounds[2]);
+            let y1 = (check_bounds[1] + check_bounds[3]).max(bent_bounds[1] + bent_bounds[3]);
+            check_bounds = [x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0)];
+        }
+        if let Some((effect, effect_frame)) = group.effect {
+            if let Some(frame) = whole_window_frame(group, lookup, unbent, *effect_frame) {
+                check_bounds = union_bounds(check_bounds, frame);
+            }
+            let scaled_margin = [
+                effect.margin[0] * group.transform.factor[0] as f32,
+                effect.margin[1] * group.transform.factor[1] as f32,
+                effect.margin[2] * group.transform.factor[0] as f32,
+                effect.margin[3] * group.transform.factor[1] as f32,
+            ];
+            check_bounds = expand_bounds(check_bounds, scaled_margin);
+        }
+        let visible =
+            group
+                .clip
+                .map_or(placement_intersects(check_bounds, lookup.output), |clip| {
+                    placement_intersects(check_bounds, clip)
+                        && rectangles_intersect(clip, lookup.output)
+                });
         if !visible {
             continue;
         }
@@ -8174,21 +8871,93 @@ fn push_placement_group(
                 .description
                 .map(|record| record.identity())
                 .filter(|id| lookup.registered_colors.contains(id));
+        let shows_host_card =
+            group.private_input || wayland_extensions::committed_host_card(&placed.surface);
+        let deform = if shows_host_card {
+            None
+        } else if let Some(deform) = group.deform {
+            if placed.cropped {
+                return Err(Inexpressible::new(
+                    BrokerFrameReason::WindowDeform,
+                    &placed.surface,
+                ));
+            }
+            let (lattice, mut deform_ref) =
+                placement_surface_deform(deform, group.transform, unbent, bent_bounds, bounds)
+                    .ok_or_else(|| {
+                        Inexpressible::new(BrokerFrameReason::WindowDeform, &placed.surface)
+                    })?;
+            deform_ref.lattice_index = out.intern_deform_lattice(lattice).ok_or_else(|| {
+                Inexpressible::new(BrokerFrameReason::WindowDeform, &placed.surface)
+            })?;
+            Some(deform_ref)
+        } else {
+            None
+        };
+        let effect = if shows_host_card {
+            None
+        } else if let Some((surface_effect, effect_frame)) = group.effect {
+            // A single uncropped root surface takes the daemon effect directly (including SSD
+            // windows whose frame includes a title bar and pre-redraw morphs whose buffer is still
+            // at the old content size). Any subsurface or cropped surface still falls back.
+            if effect_applied || placed.cropped || placed.surface != *group.root {
+                return Err(Inexpressible::new(
+                    BrokerFrameReason::WindowEffect,
+                    &placed.surface,
+                ));
+            }
+            effect_applied = true;
+            let mut resolved = surface_effect.clone();
+            if let Some(frame) = whole_window_frame(group, lookup, unbent, *effect_frame) {
+                // The title bar burns, shatters or unrolls with the window: the daemon runs the
+                // effect over the surface and the carried chrome together, measured in the whole
+                // window's frame.
+                resolved.frame = Some(frame);
+                if (frame[2] - effect_frame[2]).abs() > 1e-3
+                    || (frame[3] - effect_frame[3]).abs() > 1e-3
+                {
+                    resolved.unscaled_size = Some([effect_frame[2], effect_frame[3]]);
+                }
+            } else if unbent[2] > 0.0
+                && unbent[3] > 0.0
+                && ((unbent[2] - bounds[2]).abs() > 1e-3 || (unbent[3] - bounds[3]).abs() > 1e-3)
+            {
+                resolved.unscaled_size = Some([unbent[2], unbent[3]]);
+            }
+            resolved.morph_reach = surface_morph_reach(group.morph_clip, bounds);
+            Some(resolved)
+        } else {
+            None
+        };
+        let morph_clip = effective_morph_clip(
+            group.morph_clip,
+            bounds,
+            effect.as_ref(),
+            group.transform.factor,
+        );
+        let clip = match (group.clip.map(rect_to_placement), morph_clip) {
+            (Some(a), Some(b)) => Some(intersect_f32_rects(a, b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        };
         out.placements.push(
             seeddesk_core::renderer_protocol::CompositedSurfacePlacement {
                 surface_id,
                 buffer_id,
                 bounds,
                 source_rect: placed.source,
-                clip: group.clip.map(rect_to_placement),
+                clip,
                 corner_radius: 0.0, // theme-ratchet: content
                 opacity: group.transform.opacity,
                 layer: group.layer,
                 above_shell: group.above_shell,
                 color_description_id,
                 y_inverted: placed.y_inverted,
-                shows_host_card: group.private_input
-                    || wayland_extensions::committed_host_card(&placed.surface),
+                shows_host_card,
+                deform,
+                effect,
+                chrome: group.chrome.filter(|_| placed.surface == *group.root),
             },
         );
         out.surfaces.push(placed.surface);
@@ -8242,7 +9011,7 @@ fn daemon_frame_surfaces(
         }
     }
     let window_count = windows.len();
-    let mut top_transform = None;
+    let mut top_presentation = None;
     for (index, window) in windows.iter().enumerate() {
         // Check the actual surface trees, including protruding subsurfaces
         // and popups. A window's outer rectangle alone is insufficient.
@@ -8272,8 +9041,42 @@ fn daemon_frame_surfaces(
                 continue;
             }
         }
-        let transform = placement_transform(window.visual.as_ref())
-            .map_err(|reason| Inexpressible::new(reason, &window.surface))?;
+        let presentation = placement_transform(
+            window.visual.as_ref(),
+            lookup.supports_surface_effects,
+            lookup.supports_combined_surface_effects,
+        )
+        .map_err(|reason| Inexpressible::new(reason, &window.surface))?;
+        // The broker runs an effect over every surface of its window, popups included, each
+        // measured in the window's frame (`present_window_elements`). A placement's effect is
+        // measured in its own surface, so a popup would stand plain over an effected window:
+        // the broker draws both.
+        if presentation.effect.is_some() && !window.popups.is_empty() {
+            return Err(Inexpressible::new(
+                BrokerFrameReason::WindowEffect,
+                &window.surface,
+            ));
+        }
+        let morph_clip = presentation.morph.map(|(clip, _)| clip);
+        let chrome_grouped = lookup.chrome_windows.binary_search(&window.id).is_ok();
+        let chrome = if chrome_grouped
+            && (lookup.moves_window_chrome
+                || (lookup.clips_window_chrome && presentation.morph.is_some()))
+        {
+            window_chrome(window, presentation.transform).and_then(|mut chrome| {
+                if let (Some((morph_clip, holding)), true) =
+                    (presentation.morph, lookup.clips_window_chrome)
+                {
+                    chrome.clip = Some(chrome.clip.map_or(morph_clip, |existing| {
+                        intersect_f32_rects(existing, morph_clip)
+                    }));
+                    chrome.opacity = holding.then_some(0.0);
+                }
+                chrome.validate().ok().map(|()| chrome)
+            })
+        } else {
+            None
+        };
         push_placement_group(
             &PlacementGroup {
                 root: &window.surface,
@@ -8281,14 +9084,18 @@ fn daemon_frame_surfaces(
                 origin: (f64::from(window.origin.x), f64::from(window.origin.y)),
                 layer: Layer::Window,
                 above_shell: false,
-                transform,
+                transform: presentation.transform,
+                deform: presentation.deform,
+                effect: presentation.effect.as_ref(),
                 clip: None,
+                morph_clip,
+                chrome,
             },
             lookup,
             &mut out,
         )?;
         if index + 1 == window_count {
-            top_transform = Some(transform);
+            top_presentation = Some((presentation.transform, presentation.deform, morph_clip));
             continue;
         }
         for popup in window.popups.iter().rev() {
@@ -8299,8 +9106,12 @@ fn daemon_frame_surfaces(
                     origin: (f64::from(popup.origin.x), f64::from(popup.origin.y)),
                     layer: Layer::Popup,
                     above_shell: false,
-                    transform,
+                    transform: presentation.transform,
+                    deform: presentation.deform,
+                    effect: None,
                     clip: None,
+                    morph_clip,
+                    chrome: None,
                 },
                 lookup,
                 &mut out,
@@ -8321,7 +9132,7 @@ fn daemon_frame_surfaces(
             &mut out,
         )?;
     }
-    if let Some((top, transform)) = windows.last().zip(top_transform) {
+    if let Some((top, (transform, deform, morph_clip))) = windows.last().zip(top_presentation) {
         for popup in top.popups.iter().rev() {
             push_placement_group(
                 &PlacementGroup {
@@ -8331,7 +9142,11 @@ fn daemon_frame_surfaces(
                     layer: Layer::Popup,
                     above_shell: !shell_above_clients,
                     transform,
+                    deform,
+                    effect: None,
                     clip: None,
+                    morph_clip,
+                    chrome: None,
                 },
                 lookup,
                 &mut out,
@@ -8363,11 +9178,57 @@ fn daemon_frame_surfaces(
                 layer: Layer::DragIcon,
                 above_shell: !shell_above_clients,
                 transform: PlacementTransform::IDENTITY,
+                deform: None,
+                effect: None,
                 clip: None,
+                morph_clip: None,
+                chrome: None,
             },
             lookup,
             &mut out,
         )?;
+    }
+    if !out.placements.is_empty()
+        && seeddesk_core::renderer_protocol::frame_surfaces_wire_upper_bound(
+            &out.placements,
+            &out.deform_lattices,
+        ) > lookup.max_frame_surfaces_payload_bytes
+    {
+        let probe = seeddesk_core::renderer_protocol::RendererMessage::SetFrameSurfaces {
+            output_id: u32::MAX,
+            plane: seeddesk_core::renderer_protocol::ScenePlaneKind::Normal,
+            shell_above_clients,
+            surfaces: std::mem::take(&mut out.placements),
+            deform_lattices: std::mem::take(&mut out.deform_lattices),
+        };
+        let fits = seeddesk_core::renderer_protocol::renderer_message_fits_limit(
+            &probe,
+            lookup.max_frame_surfaces_payload_bytes,
+        )
+        .unwrap_or(false);
+        let seeddesk_core::renderer_protocol::RendererMessage::SetFrameSurfaces {
+            surfaces,
+            deform_lattices,
+            ..
+        } = probe
+        else {
+            unreachable!();
+        };
+        out.placements = surfaces;
+        out.deform_lattices = deform_lattices;
+        if !fits {
+            let reason = if !out.deform_lattices.is_empty() {
+                BrokerFrameReason::WindowDeform
+            } else if out.placements.iter().any(|p| p.effect.is_some()) {
+                BrokerFrameReason::WindowEffect
+            } else {
+                BrokerFrameReason::TooManySurfaces
+            };
+            return Err(Inexpressible {
+                reason,
+                surface: None,
+            });
+        }
     }
     Ok(out)
 }
@@ -8424,6 +9285,7 @@ fn particles_for_output(
         let fp = seeddesk_core::renderer_protocol::FrameParticle {
             layer: particle.layer.into(),
             sprite: particle.sprite.number() as u8,
+            custom_sprite_id: particle.custom_sprite.unwrap_or(0),
             centre: [centre[0] as f32, centre[1] as f32],
             axis: [particle.axis[0] as f32, particle.axis[1] as f32],
             extent,
@@ -8442,10 +9304,36 @@ fn particles_for_output(
     out
 }
 
+/// Collects deduplicated custom sprite handles from `scene` referenced by `particles` (O(1) `Arc`
+/// clones; `RenderDaemonHost` copies raw bytes into `SDP2` only when absent or changed on the
+/// active daemon session).
+fn custom_sprites_for_frame(
+    particles: &[seeddesk_core::renderer_protocol::FrameParticle],
+    scene: &crate::desktop_protocol::GpuScene,
+) -> Vec<crate::desktop_protocol::CustomParticleSprite> {
+    let mut needed = std::collections::BTreeSet::new();
+    for p in particles {
+        if p.custom_sprite_id != 0 {
+            needed.insert(p.custom_sprite_id);
+        }
+    }
+    if needed.is_empty() {
+        return Vec::new();
+    }
+    scene
+        .custom_particle_sprites
+        .iter()
+        .filter(|sprite| needed.contains(&sprite.id))
+        .cloned()
+        .collect()
+}
+
 /// Checks features only the broker renderer can draw on this output: particles when the active
 /// daemon cannot render them (older minor or protected pointer particles under an external
-/// repository theme), and shell art moving apart from its retained-scene position on this output.
-fn drawn_only_by_broker(
+/// repository theme), and shell art moving apart from its retained-scene position on this output,
+/// other than the chrome of a window that `carries_chrome` of its own.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::compositor) fn drawn_only_by_broker(
     output_pointer_particles: &[seeddesk_core::renderer_protocol::FrameParticle],
     output_scene_particles: &[seeddesk_core::renderer_protocol::FrameParticle],
     daemon_draws_particles: bool,
@@ -8453,16 +9341,80 @@ fn drawn_only_by_broker(
     tracks: &crate::compositor::presentation_tracks::PresentationTracks,
     at: std::time::Instant,
     view: Option<(&[crate::desktop_protocol::SolidSceneElement], Rect)>,
+    carries_chrome: &dyn Fn(u64, bool) -> bool,
 ) -> Option<BrokerFrameReason> {
     if !daemon_draws_particles && !output_pointer_particles.is_empty() {
         Some(BrokerFrameReason::PointerEffects)
     } else if !daemon_draws_particles && !output_scene_particles.is_empty() {
         Some(BrokerFrameReason::SceneParticles)
-    } else if tracks.shell_art_presented(scene, at, view) {
+    } else if tracks.shell_art_presented(scene, at, view, carries_chrome) {
         Some(BrokerFrameReason::ShellArtPresented)
     } else {
         None
     }
+}
+
+/// Why `window`, shown on `output`, is drawn by the broker alone when no
+/// daemon surface-effect routing applies.
+#[cfg(test)]
+pub(in crate::compositor) fn window_drawn_only_by_broker(
+    window: &WindowSnapshot,
+    output: Rect,
+) -> Option<BrokerFrameReason> {
+    window_drawn_only_by_broker_for_daemon(window, output, false, false)
+}
+
+/// Why `window`, shown on `output`, must fall back to the broker instead of
+/// being composed directly by the render daemon.
+pub(in crate::compositor) fn window_drawn_only_by_broker_for_daemon(
+    window: &WindowSnapshot,
+    output: Rect,
+    supports_surface_effects: bool,
+    supports_combined_surface_effects: bool,
+) -> Option<BrokerFrameReason> {
+    let shown = window
+        .visual
+        .as_ref()
+        .is_some_and(|visual| !visual.is_identity())
+        || rectangles_intersect(window.outer_rectangle, output)
+        || window
+            .popups
+            .iter()
+            .any(|popup| rectangles_intersect(popup.rectangle, output));
+    if !shown {
+        return None;
+    }
+    if window.fitted.is_some() {
+        return Some(BrokerFrameReason::WindowFitted);
+    }
+    // A bend that keeps input may reach only another display, which the frame's plan decides.
+    if window
+        .visual
+        .as_ref()
+        .is_some_and(|visual| visual.takes_input())
+    {
+        return None;
+    }
+    placement_transform(
+        window.visual.as_ref(),
+        supports_surface_effects,
+        supports_combined_surface_effects,
+    )
+    .err()
+}
+
+/// What a frame the daemon draws is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::compositor) enum DaemonFrameScope {
+    Whole {
+        /// The display shows the daemon's last frame, so an unchanged one
+        /// shows its slot again.
+        reshows_displayed: bool,
+        /// When the frame reaches the display, which is what its windows stand for.
+        presented_at: std::time::Instant,
+    },
+    /// The desktop's background alone, behind a frame the broker draws.
+    Background,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -8471,6 +9423,94 @@ enum DaemonPresentation {
     /// The broker copies the daemon's `MemfdShm` slot into a texture and
     /// draws that as its frame (`rendering::daemon_upload`).
     Upload,
+}
+
+/// Why `surface` cannot show the daemon's upright picture as it stands: the
+/// broker turns it, or fits its source's to this display.
+pub(in crate::compositor) fn refitted_reason(
+    surface: &SurfaceRuntime,
+) -> Option<BrokerFrameReason> {
+    if surface.mirror_of.is_some() {
+        Some(BrokerFrameReason::Mirrored)
+    } else if surface.orientation != DisplayOrientation::Landscape {
+        Some(BrokerFrameReason::Rotated)
+    } else {
+        None
+    }
+}
+
+/// What the render daemon draws into for `surface`: the upright grid the
+/// broker composes on, a mirror's being its source's, paced by the display's
+/// own refresh.
+pub(in crate::compositor) fn daemon_output_shape(
+    surface: &SurfaceRuntime,
+) -> rendering::daemon_host::OutputShape {
+    let grid = surface.grid();
+    rendering::daemon_host::OutputShape {
+        width: grid.device_width.max(1) as u32,
+        height: grid.device_height.max(1) as u32,
+        refresh_mhz: refresh_millihertz(surface.mode),
+        scale_percent: grid.scale_percent.clamp(1, u32::from(u16::MAX)) as u16,
+        scans_out: refitted_reason(surface).is_none(),
+    }
+}
+
+/// How `daemon` is to compose and colour `surface`'s frames.
+///
+/// One whose device failed the check of linear FP16 blending composes in
+/// encoded sRGB, the encoding a background's slot holds either way. A daemon
+/// still starting is taken for one that passes.
+pub(in crate::compositor) fn daemon_output_color(
+    surface: &SurfaceRuntime,
+    daemon: &rendering::daemon_host::RenderDaemonHost,
+) -> rendering::daemon_host::OutputColorState {
+    let linear_mode = (rendering::managed::active() || surface.output_color.prepared.is_some())
+        && daemon
+            .active_capabilities()
+            .is_none_or(|caps| caps.fp16_linear_verified);
+    output_color_state_from_declaration(surface.output_color.declaration.as_ref(), linear_mode)
+}
+
+/// The transport of the swapchain `surface` needs from `daemon`, or `None`
+/// while the one it has still serves.
+///
+/// A picture the broker could not sample is copied through shared memory
+/// instead, except on a display that scans its swapchain out, whose whole
+/// frames need the DMA-BUFs.
+pub(in crate::compositor) fn needed_swapchain(
+    surface: &SurfaceRuntime,
+    daemon: &rendering::daemon_host::RenderDaemonHost,
+    output_id: u32,
+) -> Option<seeddesk_core::renderer_protocol::TransportKind> {
+    use seeddesk_core::renderer_protocol::TransportKind;
+    let shape = daemon_output_shape(surface);
+    let copies = !shape.scans_out
+        && surface.daemon_background.refuses(daemon, output_id)
+        && daemon
+            .output_swapchain(output_id)
+            .is_some_and(|backing| backing.transport_kind() == TransportKind::DmaBufSyncFile);
+    if copies {
+        return Some(TransportKind::MemfdShm);
+    }
+    (!daemon.output_matches(output_id, &shape)).then(|| {
+        daemon
+            .active_capabilities()
+            .map_or(TransportKind::MemfdShm, |caps| caps.transport)
+    })
+}
+
+/// Whether `daemon` can draw the background behind the broker's frames on
+/// `surface`. One it drew that the broker could not show ends that until the
+/// swapchain is another.
+pub(in crate::compositor) fn daemon_offers_background(
+    surface: &SurfaceRuntime,
+    daemon: &rendering::daemon_host::RenderDaemonHost,
+    output_id: u32,
+) -> bool {
+    daemon.is_running()
+        && daemon.supports_background_only()
+        && (!surface.daemon_background.refuses(daemon, output_id)
+            || needed_swapchain(surface, daemon, output_id).is_some())
 }
 
 impl Runtime {
@@ -8532,6 +9572,20 @@ impl Runtime {
         if self.wayland.desktop_appearance.zoom_percent.unwrap_or(100) > 100 {
             return Err(BrokerFrameReason::Magnified.into());
         }
+        if legacy_theme_requires_broker(&self.wayland.desktop_appearance, self.effects_disabled) {
+            return Err(BrokerFrameReason::Theme.into());
+        }
+        self.display_presentation(node, crtc, windows)
+    }
+
+    /// [`Self::daemon_presentation`] as far as the display, its daemon and
+    /// `windows` decide it.
+    fn display_presentation(
+        &self,
+        node: DrmNode,
+        crtc: crtc::Handle,
+        windows: &[WindowSnapshot],
+    ) -> std::result::Result<DaemonPresentation, BrokerDraw> {
         let device = self
             .devices
             .get(&node)
@@ -8543,11 +9597,8 @@ impl Runtime {
         if !matches!(surface.backing, OutputBacking::Kms { .. }) {
             return Err(BrokerFrameReason::NotScannedOut.into());
         }
-        if surface.mirror_of.is_some() {
-            return Err(BrokerFrameReason::Mirrored.into());
-        }
-        if surface.orientation != DisplayOrientation::Landscape {
-            return Err(BrokerFrameReason::Rotated.into());
+        if let Some(reason) = refitted_reason(surface) {
+            return Err(reason.into());
         }
         let daemon = device
             .render_daemon()
@@ -8563,30 +9614,20 @@ impl Runtime {
             return Err(BrokerFrameReason::ColorManaged.into());
         }
         let output_id = u32::from(crtc);
-        // The placements carry opacity and a window's scale and move; a bend,
-        // an effect program or a fitted picture is drawn only by the broker.
+        // The placements carry opacity, a window's scale and move, and the
+        // bends and theme shaders this daemon draws; an effect that is only a
+        // program and a fitted picture are drawn only by the broker.
         let output = surface.rectangle;
+        let supports_surface_effects = daemon.supports_surface_effects();
+        let supports_combined_surface_effects = daemon.supports_combined_surface_effects();
         for window in windows {
-            let shown = window
-                .visual
-                .as_ref()
-                .is_some_and(|visual| !visual.is_identity())
-                || rectangles_intersect(window.outer_rectangle, output)
-                || window
-                    .popups
-                    .iter()
-                    .any(|popup| rectangles_intersect(popup.rectangle, output));
-            if !shown {
+            let Some(reason) = window_drawn_only_by_broker_for_daemon(
+                window,
+                output,
+                supports_surface_effects,
+                supports_combined_surface_effects,
+            ) else {
                 continue;
-            }
-            let reason = match window.visual.as_ref() {
-                _ if window.fitted.is_some() => BrokerFrameReason::WindowFitted,
-                Some(visual) if visual.effect.is_some() => BrokerFrameReason::WindowEffect,
-                // A pure drag bend is local. Check its full surface tree
-                // below when collecting the placements for this output.
-                Some(visual) if visual.deform.is_some() && visual.takes_input() => continue,
-                Some(visual) if visual.deform.is_some() => BrokerFrameReason::WindowDeform,
-                _ => continue,
             };
             return Err(BrokerDraw::about(
                 reason,
@@ -8599,12 +9640,16 @@ impl Runtime {
             .active_capabilities()
             .ok_or(BrokerFrameReason::DaemonStarting)?
             .transport;
-        let swapchain_transport = daemon
+        // A swapchain not yet allocated, or left from before the display was
+        // turned or stopped mirroring, is allocated in the daemon's transport
+        // by the submission that follows.
+        let swapchain = daemon
             .output_swapchain(output_id)
-            .map(rendering::daemon_host::SwapchainBacking::transport_kind)
-            // A swapchain not yet allocated is allocated, in the daemon's
-            // transport, by the submission that follows.
-            .unwrap_or(transport);
+            .filter(|_| daemon.output_matches(output_id, &daemon_output_shape(surface)));
+        let swapchain_transport = swapchain.map_or(
+            transport,
+            rendering::daemon_host::SwapchainBacking::transport_kind,
+        );
         if swapchain_transport == seeddesk_core::renderer_protocol::TransportKind::MemfdShm {
             // MemfdShm has no KMS fence and blocks the loop until CPU/readback draw finishes, so
             // auto keeps the broker drawing; color-managed frames also stay on the broker since the
@@ -8634,9 +9679,7 @@ impl Runtime {
         if !daemon_frames_wait_on_glass(legacy, device.syncobj_supported) {
             return Err(BrokerFrameReason::NoFence.into());
         }
-        if daemon.output_swapchain(output_id).is_some()
-            && !daemon.output_uses_dmabuf_framebuffers(output_id)
-        {
+        if swapchain.is_some() && !daemon.output_uses_dmabuf_framebuffers(output_id) {
             return Err(BrokerFrameReason::SwapchainWithoutFramebuffers.into());
         }
         let generation = daemon.swapchain_generation(output_id);
@@ -8930,6 +9973,114 @@ impl Runtime {
         }
     }
 
+    /// Asks the render daemon for the background behind a frame the broker
+    /// draws for `reason`, where the theme's bundle draws there and the
+    /// daemon is at hand (`rendering::daemon_background`). How the display
+    /// itself is driven never matters: the broker samples or copies the
+    /// picture, then turns, fits and colours it with the rest of its frame.
+    fn daemon_background_frame(
+        &mut self,
+        node: DrmNode,
+        crtc: crtc::Handle,
+        windows: &[WindowSnapshot],
+        reason: BrokerFrameReason,
+    ) -> Option<rendering::daemon_background::BackgroundFrame> {
+        let key = OutputKey::Kms(node, crtc);
+        let output_id = u32::from(crtc);
+        let wanted = self.wants_daemon_background(reason);
+        // A display the broker draws for a reason of its own, such as a
+        // swapchain the display refused, never asks the daemon for its whole
+        // frame, so nothing else would start a daemon that went away. Until
+        // the new one is warm the broker draws its own background.
+        if wanted {
+            self.ensure_device_render_daemon(node);
+        }
+        let asks = wanted
+            && self.devices.get(&node).is_some_and(|device| {
+                device
+                    .render_daemon()
+                    .zip(device.surfaces.get(&crtc))
+                    .is_some_and(|(daemon, surface)| {
+                        daemon_offers_background(surface, daemon, output_id)
+                    })
+            })
+            && self.sync_render_daemon_theme_bundle(node)
+            && self
+                .devices
+                .get(&node)
+                .and_then(|device| device.theme_bundle.as_ref())
+                .is_some_and(ResolvedThemeBundle::draws);
+        let surface = self.surface_mut(key)?;
+        if !asks {
+            surface.daemon_background.forget();
+            return None;
+        }
+        surface.daemon_background.ask();
+        let grid = surface.grid();
+        let size = (grid.device_width as u32, grid.device_height as u32);
+        match self.submit_retained_scene_frame(
+            node,
+            crtc,
+            windows,
+            &[],
+            None,
+            &[],
+            DaemonFrameScope::Background,
+        ) {
+            Ok(Ok((outcome, _))) => {
+                rendering::daemon_background::BackgroundFrame::of(outcome, size)
+            }
+            Ok(Err(draw)) => {
+                debug!(
+                    event = "render_daemon_background_absent",
+                    output_id,
+                    reason = draw.reason.key()
+                );
+                None
+            }
+            Err(error) => {
+                warn!(
+                    event = "render_daemon_background_error",
+                    ?node,
+                    ?crtc,
+                    error = %format_args!("{error:#}"),
+                    "the render daemon drew no background; the broker draws its own behind this frame"
+                );
+                None
+            }
+        }
+    }
+
+    /// Whether a frame the broker draws for `reason` wants the daemon's
+    /// background behind it, whether or not a daemon is at hand to draw one.
+    /// High contrast, a locked session and screen effects turned off leave
+    /// the theme's bundle out of the scene, so the daemon has nothing to put
+    /// there that the broker's own background does not.
+    pub(in crate::compositor) fn wants_daemon_background(&self, reason: BrokerFrameReason) -> bool {
+        let appearance = &self.wayland.desktop_appearance;
+        let bundle_left_out = self.effects_disabled
+            || appearance.lock_screen
+            || self.wayland.desktop_power.lock_required
+            || appearance
+                .gpu_scene
+                .theme_hint
+                .as_ref()
+                .is_some_and(|hint| hint.high_contrast);
+        !bundle_left_out
+            && daemon_background_allowed_for_reason(
+                reason,
+                &self.wayland.desktop_appearance,
+                self.effects_disabled,
+            )
+            && !self.holds_desktop()
+            && self
+                .wayland
+                .desktop_appearance
+                .gpu_scene
+                .retained_scene
+                .is_some()
+    }
+
     fn note_drawer(&mut self, node: DrmNode, crtc: crtc::Handle, drawer: Drawer) {
         let Some(surface) = self.surface_mut(OutputKey::Kms(node, crtc)) else {
             return;
@@ -8957,6 +10108,7 @@ impl Runtime {
 
     /// Composes a frame on the render daemon and uploads its MemfdShm slot into a display texture
     /// (copying only damaged rows after a run's first frame).
+    #[allow(clippy::too_many_arguments)]
     fn try_daemon_upload(
         &mut self,
         node: DrmNode,
@@ -8965,6 +10117,7 @@ impl Runtime {
         inlays: &[InlaySnapshot],
         client_dnd_icon: Option<&ClientDndIconSnapshot>,
         frame_particles: &[seeddesk_core::renderer_protocol::FrameParticle],
+        presented_at: std::time::Instant,
     ) -> Result<std::result::Result<rendering::daemon_upload::DaemonFrameElement, BrokerDraw>> {
         let (outcome, _placed_surfaces) = match self.submit_retained_scene_frame(
             node,
@@ -8973,7 +10126,10 @@ impl Runtime {
             inlays,
             client_dnd_icon,
             frame_particles,
-            false,
+            DaemonFrameScope::Whole {
+                reshows_displayed: false,
+                presented_at,
+            },
         )? {
             Ok(submitted) => submitted,
             Err(draw) => return Ok(Err(draw)),
@@ -9058,6 +10214,7 @@ impl Runtime {
         client_cursor_surface: Option<&ClientCursorSurfaceSnapshot>,
         client_dnd_icon: Option<&ClientDndIconSnapshot>,
         frame_particles: &[seeddesk_core::renderer_protocol::FrameParticle],
+        presented_at: std::time::Instant,
     ) -> Result<std::result::Result<(), BrokerDraw>> {
         let recorder = performance::recorder();
         let output_id = u32::from(crtc);
@@ -9103,7 +10260,10 @@ impl Runtime {
             inlays,
             client_dnd_icon,
             frame_particles,
-            was_active,
+            DaemonFrameScope::Whole {
+                reshows_displayed: was_active,
+                presented_at,
+            },
         )? {
             Ok(submitted) => submitted,
             Err(draw) => return Ok(Err(draw)),
@@ -9181,7 +10341,7 @@ impl Runtime {
                 // since its last flip, so that flip charges no effect.
                 surface.effect_watchdog.sampling = false;
                 recorder.increment(Counter::FramesEmpty);
-                surface.flip.rendered(false);
+                surface.frame_rendered(false);
                 // Nothing changed, so no flip is queued; deliver waiting frame
                 // callbacks at the display's next refresh, when a flip would
                 // have answered them.
@@ -9447,7 +10607,7 @@ impl Runtime {
                 nanoseconds,
             );
         }
-        surface.flip.rendered(true);
+        surface.frame_rendered(true);
         let model_index = surface.model_index;
         if let Some(state) = surface.daemon_scanout_mut() {
             state.active = true;
@@ -9513,6 +10673,18 @@ impl DaemonFlipFailure {
             Self::Refused(error) | Self::Transient(error) => error,
         }
     }
+}
+
+/// Takes the render daemon's frame whose page flip the kernel just reported complete and counts
+/// it for its display. A flip of the broker's own frame finds none pending and counts nothing.
+fn take_completed_daemon_flip(
+    state: &mut DaemonScanoutState,
+    output_key: &str,
+    recorder: &performance::Recorder,
+) -> Option<PendingDaemonFlip> {
+    let flip = state.pending.take()?;
+    recorder.record_daemon_page_flip(output_key);
+    Some(flip)
 }
 
 /// Records what a failed daemon frame says about its swapchain: a refusal
@@ -9600,6 +10772,19 @@ fn daemon_queue_failure(error: &smithay::backend::drm::DrmError) -> DaemonFlipFa
     } else {
         DaemonFlipFailure::Transient(error_text)
     }
+}
+
+/// Whether the active desktop appearance declares a legacy broker GLES living background or
+/// full-screen effect (older external themes until Phase 5 removal) that has no Theme Bundle 2.0
+/// daemon shader and therefore must route to the broker's renderer (`BrokerFrameReason::Theme`).
+fn legacy_theme_requires_broker(
+    appearance: &crate::desktop_protocol::DesktopAppearance,
+    effects_disabled: bool,
+) -> bool {
+    !effects_disabled
+        && appearance.scene_plane != ScenePlane::Exclusive
+        && (appearance.gpu_scene.background_program.is_some()
+            || appearance.gpu_scene.effect.is_some())
 }
 
 /// Whether a display's commits hold a render daemon frame off glass until
@@ -9861,6 +11046,7 @@ pub(in crate::compositor) fn render_daemon_frame_request(
         plane: daemon_plane(appearance.scene_plane),
         scene_delta_bytes: &[],
         frame_particles: &[],
+        frame_particle_sprites: &[],
         background_rgba: rgba_f32(appearance.background_rgba),
         pointer_pos: [pointer.x as f32, pointer.y as f32],
         pointer_vel: [0.0, 0.0],
@@ -9868,6 +11054,7 @@ pub(in crate::compositor) fn render_daemon_frame_request(
         high_contrast,
         screen_effects_off,
         host_card_shown: windows.iter().any(|window| window.private_input),
+        background_only: false,
     }
 }
 
@@ -10049,6 +11236,7 @@ pub(in crate::compositor) fn submit_retained_scene_frame_to_host(
         plane,
         scene_delta_bytes: delta_bytes,
         frame_particles: &[],
+        frame_particle_sprites: &[],
         background_rgba: input.background_rgba,
         pointer_pos: input.pointer_pos,
         pointer_vel: input.pointer_vel,
@@ -10056,6 +11244,7 @@ pub(in crate::compositor) fn submit_retained_scene_frame_to_host(
         high_contrast: input.high_contrast,
         screen_effects_off: input.screen_effects_off,
         host_card_shown: input.host_card_shown,
+        background_only: false,
     })?;
     if matches!(
         outcome,
@@ -10285,6 +11474,9 @@ mod daemon_scanout_tests {
                 color_description_id: None,
                 y_inverted: false,
                 shows_host_card: false,
+                deform: None,
+                effect: None,
+                chrome: None,
             };
         let refusal = BufferRefusal {
             reason: BrokerFrameReason::BufferLayout,
@@ -10431,12 +11623,13 @@ mod daemon_scanout_tests {
         let tracks = PresentationTracks::default();
         let resting = GpuScene::default();
         assert_eq!(
-            drawn_only_by_broker(&[], &[], false, &resting, &tracks, at, None),
+            drawn_only_by_broker(&[], &[], false, &resting, &tracks, at, None, &|_, _| false),
             None
         );
 
         let star = Particle {
             sprite: ParticleSprite::Star,
+            custom_sprite: None,
             layer: Default::default(),
             centre: [4096.0, 4096.0],
             length: 1024.0,
@@ -10452,15 +11645,42 @@ mod daemon_scanout_tests {
         assert_eq!(star_on_left.len(), 1);
         assert!(star_on_right.is_empty());
         assert_eq!(
-            drawn_only_by_broker(&star_on_left, &[], false, &resting, &tracks, at, None),
+            drawn_only_by_broker(
+                &star_on_left,
+                &[],
+                false,
+                &resting,
+                &tracks,
+                at,
+                None,
+                &|_, _| false
+            ),
             Some(BrokerFrameReason::PointerEffects)
         );
         assert_eq!(
-            drawn_only_by_broker(&star_on_left, &[], true, &resting, &tracks, at, None),
+            drawn_only_by_broker(
+                &star_on_left,
+                &[],
+                true,
+                &resting,
+                &tracks,
+                at,
+                None,
+                &|_, _| false
+            ),
             None
         );
         assert_eq!(
-            drawn_only_by_broker(&star_on_right, &[], false, &resting, &tracks, at, None),
+            drawn_only_by_broker(
+                &star_on_right,
+                &[],
+                false,
+                &resting,
+                &tracks,
+                at,
+                None,
+                &|_, _| false
+            ),
             None
         );
 
@@ -10470,6 +11690,7 @@ mod daemon_scanout_tests {
                 seed: 1,
                 layer: Default::default(),
                 sprite: ParticleSprite::Spark,
+                custom_sprite: None,
                 spawn: ParticleSpawn::Line {
                     from: [0, 0],
                     to: [0, 4096],
@@ -10510,15 +11731,42 @@ mod daemon_scanout_tests {
         assert!(!sparks_on_left.is_empty());
         assert!(sparks_on_right.is_empty());
         assert_eq!(
-            drawn_only_by_broker(&[], &sparks_on_left, false, &sparks, &tracks, at, None),
+            drawn_only_by_broker(
+                &[],
+                &sparks_on_left,
+                false,
+                &sparks,
+                &tracks,
+                at,
+                None,
+                &|_, _| false
+            ),
             Some(BrokerFrameReason::SceneParticles)
         );
         assert_eq!(
-            drawn_only_by_broker(&[], &sparks_on_left, true, &sparks, &tracks, at, None),
+            drawn_only_by_broker(
+                &[],
+                &sparks_on_left,
+                true,
+                &sparks,
+                &tracks,
+                at,
+                None,
+                &|_, _| false
+            ),
             None
         );
         assert_eq!(
-            drawn_only_by_broker(&[], &sparks_on_right, false, &sparks, &tracks, at, None),
+            drawn_only_by_broker(
+                &[],
+                &sparks_on_right,
+                false,
+                &sparks,
+                &tracks,
+                at,
+                None,
+                &|_, _| false
+            ),
             None
         );
 
@@ -10536,7 +11784,7 @@ mod daemon_scanout_tests {
             ..GpuScene::default()
         };
         assert_eq!(
-            drawn_only_by_broker(&[], &[], true, &flying, &tracks, at, None),
+            drawn_only_by_broker(&[], &[], true, &flying, &tracks, at, None, &|_, _| false),
             Some(BrokerFrameReason::ShellArtPresented)
         );
         let art_left = [crate::desktop_protocol::SolidSceneElement {
@@ -10557,7 +11805,8 @@ mod daemon_scanout_tests {
                 &flying,
                 &tracks,
                 at,
-                Some((&art_left, display(0)))
+                Some((&art_left, display(0))),
+                &|_, _| false
             ),
             Some(BrokerFrameReason::ShellArtPresented)
         );
@@ -10569,7 +11818,8 @@ mod daemon_scanout_tests {
                 &flying,
                 &tracks,
                 at,
-                Some((&art_left, display(1920)))
+                Some((&art_left, display(1920))),
+                &|_, _| false
             ),
             None
         );
@@ -10606,6 +11856,7 @@ mod daemon_scanout_tests {
                 &tracks,
                 at,
                 Some((&art, display(x))),
+                &|_, _| false,
             );
             assert_eq!(reason.is_some(), expected, "display {x}");
         }
@@ -10617,7 +11868,7 @@ mod daemon_scanout_tests {
             ..GpuScene::default()
         };
         assert_eq!(
-            drawn_only_by_broker(&[], &[], true, &landed, &tracks, at, None),
+            drawn_only_by_broker(&[], &[], true, &landed, &tracks, at, None, &|_, _| false),
             None
         );
     }
@@ -10778,11 +12029,11 @@ mod daemon_scanout_tests {
     }
 
     #[test]
-    fn placement_transforms_carry_scale_and_move_but_refuse_bends_and_effects() {
-        let identity = placement_transform(None).unwrap();
-        assert_eq!(identity, PlacementTransform::IDENTITY);
+    fn placement_transforms_route_deform_and_theme_effects_to_daemon_and_refuse_unsupported() {
+        let identity = placement_transform(None, true, true).unwrap();
+        assert_eq!(identity, PlacementPresentation::IDENTITY);
         assert_eq!(
-            identity.bounds((10.0, 20.0), (300.0, 200.0)),
+            identity.transform.bounds((10.0, 20.0), (300.0, 200.0)),
             [10.0, 20.0, 300.0, 200.0]
         );
         let mut visual = crate::desktop_protocol::WindowVisualTransform {
@@ -10795,8 +12046,11 @@ mod daemon_scanout_tests {
             track: None,
             deform: None,
             catch: None,
+            toward: None,
         };
-        let halved = placement_transform(Some(&visual)).unwrap();
+        let halved = placement_transform(Some(&visual), true, true)
+            .unwrap()
+            .transform;
         assert_eq!(halved.opacity, 0.5);
         assert_eq!(
             halved.bounds((100.0, 100.0), (200.0, 100.0)),
@@ -10806,18 +12060,298 @@ mod daemon_scanout_tests {
             halved.bounds((0.0, 0.0), (10.0, 10.0)),
             [60.0, 50.0, 5.0, 5.0]
         );
-        visual.effect = Some(crate::desktop_protocol::WindowEffect {
-            program: 0,
-            parameters: [0; crate::desktop_protocol::WINDOW_EFFECT_PARAMETER_COUNT],
-            more_parameters: [0; crate::desktop_protocol::WINDOW_EFFECT_MORE_PARAMETER_COUNT],
+
+        // An empty WindowEffect (neither material nor morph) is rejected.
+        let empty_effect = crate::desktop_protocol::WindowEffect {
             progress: 500,
-            frame: [0, 0, 200, 100],
-            time_ms: 0,
-            overlay: None,
+            frame: [0, 0, 200 * 1024, 100 * 1024],
+            time_ms: 420,
+            material: None,
+            morph: None,
+        };
+        visual.effect = Some(empty_effect.clone());
+        for supported in [true, false] {
+            assert_eq!(
+                placement_transform(Some(&visual), supported, supported),
+                Err(BrokerFrameReason::WindowEffect)
+            );
+        }
+
+        // Morph-only WindowEffect routes directly to the daemon on every daemon minor with NO
+        // SurfaceWindowEffect and NO BrokerFrameReason::WindowEffect.
+        visual.effect = Some(crate::desktop_protocol::WindowEffect {
+            progress: 250, // holding
+            morph: Some(crate::desktop_protocol::WindowMorphCrop {
+                reach: [512, 1024],
+                stagger: [0, 0],
+            }),
+            ..empty_effect.clone()
+        });
+        for supported in [true, false] {
+            let morph_only = placement_transform(Some(&visual), supported, supported).unwrap();
+            assert!(morph_only.effect.is_none());
+            let (clip, holding) = morph_only.morph.expect("morph clip");
+            assert!(holding);
+            // raw_crop is [0, 0, 100, 100], mapped via scale=0.5 pivot=(100,100) tx=(10,0):
+            // x0 = 100 + (0 - 100)*0.5 + 10 = 60, y0 = 100 + (0 - 100)*0.5 = 50, size = [50, 50].
+            assert_eq!(clip, [60.0, 50.0, 50.0, 50.0]);
+        }
+
+        // Morph + material routes both clip and decoded `shown` progress to the daemon.
+        let mat = crate::desktop_protocol::WindowEffectMaterial {
+            shader: 0x5eb5_0000_0000_0042,
+            uniforms: std::array::from_fn(|slot| slot as i32 * 512),
+            margin: Some([20 * 1024, 191 * 1024, 20 * 1024, 0]),
+            reads_backdrop: true,
+            quality_cost: 64,
+        };
+        visual.effect = Some(crate::desktop_protocol::WindowEffect {
+            progress: 750, // travelling, shown = 0.5
+            material: Some(mat.clone()),
+            morph: Some(crate::desktop_protocol::WindowMorphCrop {
+                reach: [512, 1024],
+                stagger: [0, 0],
+            }),
+            ..empty_effect.clone()
+        });
+        let morph_and_mat = placement_transform(Some(&visual), true, true).unwrap();
+        let (eff_m, _) = morph_and_mat.effect.expect("morph+material shader");
+        assert!((eff_m.progress - 0.5).abs() < 1e-6);
+        // Surface-local `morph_reach` is projected per placed surface in `push_placement_group`
+        // once surface `bounds` are known, never forwarded raw in `effect.frame` coordinates.
+        assert_eq!(eff_m.morph_reach, None);
+        let (clip_m, holding_m) = morph_and_mat.morph.expect("morph+material clip");
+        assert!(!holding_m);
+        // cur_reach_x = mix(0.5, 1.0, 0.5) = 0.75 -> raw_crop w = 150 -> scaled w = 75.
+        assert_eq!(clip_m, [60.0, 50.0, 75.0, 50.0]);
+
+        visual.effect = Some(crate::desktop_protocol::WindowEffect {
+            material: Some(mat),
+            ..empty_effect
         });
         assert_eq!(
-            placement_transform(Some(&visual)),
+            placement_transform(Some(&visual), false, false),
             Err(BrokerFrameReason::WindowEffect)
+        );
+        let routed_effect = placement_transform(Some(&visual), true, true).unwrap();
+        let (eff, eff_frame) = routed_effect.effect.expect("daemon window effect");
+        assert_eq!(eff.morph_reach, None);
+        assert_eq!(
+            eff.shader,
+            seeddesk_core::renderer_protocol::SurfaceWindowEffectShader::Custom(
+                0x5eb5_0000_0000_0042
+            )
+        );
+        // All sixteen uniforms are the theme's, the last four among them.
+        assert_eq!(eff.uniforms, std::array::from_fn(|slot| slot as f32 * 0.5));
+        assert_eq!(eff.margin, [20.0, 191.0, 20.0, 0.0]);
+        assert!(eff.reads_backdrop);
+        assert_eq!(eff.quality_cost, 64);
+        assert!((eff.progress - 0.5).abs() < 1e-6);
+        assert_eq!(eff.time_ms, Some(420));
+        assert_eq!(eff_frame, [0.0, 0.0, 200.0, 100.0]);
+
+        // Pleated lattice deformation routes directly to the daemon when supported, and falls back
+        // on older daemons.
+        let pleat_deform = crate::desktop_protocol::Deformation {
+            lattice: [5, 2],
+            frame: [0, 0, 200 * 1024, 100 * 1024],
+            smooth: false,
+            keeps_input: false,
+            step_micros: 40_000,
+            frames: vec![crate::desktop_protocol::DeformationFrame {
+                offsets: vec![[0, 0]; 10],
+                shade: vec![0, 500, -400, 500, 0, 0, 500, -400, 500, 0],
+            }],
+        };
+        visual.deform = Some(pleat_deform.clone());
+        // A bent window keeps its effect: both go to a daemon that draws them together, and
+        // neither to one that would refuse the pair.
+        let combined = placement_transform(Some(&visual), true, true).unwrap();
+        assert_eq!(combined.deform, Some(&pleat_deform));
+        assert_eq!(combined.effect, Some((eff, eff_frame)));
+        assert_eq!(combined.transform, halved);
+        for supports_surface_effects in [true, false] {
+            assert_eq!(
+                placement_transform(Some(&visual), supports_surface_effects, false),
+                Err(BrokerFrameReason::WindowEffect)
+            );
+        }
+        // Half of a combination the daemon cannot express names that half.
+        let mut broken = visual.clone();
+        broken.deform.as_mut().unwrap().frames.clear();
+        assert_eq!(
+            placement_transform(Some(&broken), true, true),
+            Err(BrokerFrameReason::WindowDeform)
+        );
+        for spoil in [
+            (|effect| effect.material = None) as fn(&mut crate::desktop_protocol::WindowEffect),
+            |effect| effect.frame[2] = 0,
+        ] {
+            let mut broken = visual.clone();
+            spoil(broken.effect.as_mut().unwrap());
+            assert_eq!(
+                placement_transform(Some(&broken), true, true),
+                Err(BrokerFrameReason::WindowEffect)
+            );
+        }
+        visual.effect = None;
+        assert_eq!(
+            placement_transform(Some(&visual), true, false).map(|routed| routed.deform),
+            Ok(Some(&pleat_deform)),
+            "a daemon that cannot combine them still draws a bend alone"
+        );
+        assert_eq!(
+            placement_transform(Some(&visual), false, false),
+            Err(BrokerFrameReason::WindowDeform)
+        );
+        let routed_deform = placement_transform(Some(&visual), true, true).unwrap();
+        assert_eq!(routed_deform.deform, Some(&pleat_deform));
+
+        // Displacements exceeding MAX_SURFACE_DEFORM_EXTENT (8192 px) return None so outputs.rs
+        // falls back cleanly to BrokerFrameReason::WindowDeform instead of snapping unbent.
+        let bounds = [0.0, 0.0, 200.0, 100.0];
+        assert!(placement_surface_deform(
+            &pleat_deform,
+            PlacementTransform::IDENTITY,
+            bounds,
+            bounds,
+            bounds,
+        )
+        .is_some());
+        let mut oversized = pleat_deform;
+        oversized.frames[0].offsets[1] = [9000 * 1024, 0];
+        assert!(placement_surface_deform(
+            &oversized,
+            PlacementTransform::IDENTITY,
+            bounds,
+            bounds,
+            bounds,
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn morph_clip_omits_redundant_crop_and_expands_for_effect_margins() {
+        let bounds = [100.0, 80.0, 400.0, 300.0];
+        let margin_effect = seeddesk_core::renderer_protocol::SurfaceWindowEffect {
+            shader: seeddesk_core::renderer_protocol::SurfaceWindowEffectShader::Custom(42),
+            uniforms: [0.0; 16],
+            progress: 0.5,
+            time_ms: Some(100),
+            margin: [12.0, 24.0, 16.0, 8.0],
+            unscaled_size: None,
+            morph_reach: Some([0.5, 0.75]),
+            reads_backdrop: false,
+            quality_cost: 1,
+            frame: None,
+        };
+        let zero_margin_effect = seeddesk_core::renderer_protocol::SurfaceWindowEffect {
+            margin: [0.0; 4],
+            ..margin_effect.clone()
+        };
+
+        // Containing morph_clip (within 0.5 px) is omitted so effect margins are never cut off.
+        assert_eq!(
+            effective_morph_clip(
+                Some([100.4, 80.4, 399.3, 299.3]),
+                bounds,
+                Some(&margin_effect),
+                [1.0, 1.0]
+            ),
+            None
+        );
+        assert_eq!(
+            effective_morph_clip(Some([90.0, 60.0, 500.0, 400.0]), bounds, None, [1.0, 1.0]),
+            None
+        );
+
+        // Active morph crop with no effect or zero margin stays strictly cropped.
+        let active_crop = [100.0, 80.0, 200.0, 225.0];
+        assert_eq!(
+            effective_morph_clip(Some(active_crop), bounds, None, [1.0, 1.0]),
+            Some(active_crop)
+        );
+        assert_eq!(
+            effective_morph_clip(
+                Some(active_crop),
+                bounds,
+                Some(&zero_margin_effect),
+                [1.0, 1.0]
+            ),
+            Some(active_crop)
+        );
+
+        // Active morph crop with non-zero margin expands outward by scaled [left, top, right, bottom].
+        assert_eq!(
+            effective_morph_clip(Some(active_crop), bounds, Some(&margin_effect), [0.5, 2.0]),
+            Some([94.0, 32.0, 214.0, 289.0])
+        );
+        // Intersecting the expanded clip with an outer group clip still enforces output/parent clipping.
+        let group_clip = [98.0, 40.0, 300.0, 200.0];
+        let expanded =
+            effective_morph_clip(Some(active_crop), bounds, Some(&margin_effect), [0.5, 2.0])
+                .unwrap();
+        assert_eq!(
+            intersect_f32_rects(group_clip, expanded),
+            [98.0, 40.0, 210.0, 200.0]
+        );
+    }
+
+    #[test]
+    fn surface_morph_reach_projects_clip_into_surface_bounds() {
+        // 1. Pre-redraw morph: old 400px client inside 600px outer frame at cur_reach.x = 0.75
+        //    gives morph_clip width 450px, covering 100% of client bounds -> None (no crop).
+        let client = [100.0, 100.0, 400.0, 300.0];
+        let pre_redraw_clip = [100.0, 68.0, 450.0, 432.0];
+        assert_eq!(surface_morph_reach(Some(pre_redraw_clip), client), None);
+        assert_eq!(surface_morph_reach(None, client), None);
+        // Exact full coverage (including fractional coordinates) also returns None.
+        let fractional_client = [100.3, 80.7, 400.0, 300.0];
+        assert_eq!(
+            surface_morph_reach(Some(fractional_client), fractional_client),
+            None
+        );
+
+        // 2. SSD window with 32px titlebar (frame = [100, 68, 400, 332], bounds = [100, 100, 400, 300]):
+        //    at cur_reach = [0.75, 0.5], morph_clip bottom is 68 + 332 * 0.5 = 234 ->
+        //    surface_reach.y = (332 * 0.5 - 32) / 300 = 134 / 300, matching morph_clip bottom exactly.
+        let ssd_clip = [100.0, 68.0, 400.0 * 0.75, 332.0 * 0.5];
+        let [rx, ry] = surface_morph_reach(Some(ssd_clip), client).expect("cropped reach");
+        assert!((rx - 0.75).abs() < 1e-6);
+        let expected_ry = (332.0_f32 * 0.5 - 32.0) / 300.0;
+        assert!((ry - expected_ry).abs() < 1e-6);
+        assert!(((client[0] + client[2] * rx) - (ssd_clip[0] + ssd_clip[2])).abs() < 1e-4);
+        assert!(((client[1] + client[3] * ry) - (ssd_clip[1] + ssd_clip[3])).abs() < 1e-4);
+
+        // 3. SSD window while morph_clip bottom is still inside the 32px titlebar above bounds.y:
+        //    surface_reach.y clamps cleanly to 0.0.
+        let titlebar_only_clip = [100.0, 68.0, 400.0, 20.0];
+        assert_eq!(
+            surface_morph_reach(Some(titlebar_only_clip), client),
+            Some([1.0, 0.0])
+        );
+
+        // 4. Scaled + translated PlacementTransform preserves exact subpixel reach agreement.
+        let scaled = PlacementTransform {
+            opacity: 1.0,
+            factor: [0.5, 0.5],
+            pivot: [100.0, 100.0],
+            translation: [10.0, 0.0],
+        };
+        let scaled_bounds = scaled.bounds((100.0, 100.0), (400.0, 300.0));
+        let scaled_clip = scaled.bounds((100.0, 68.0), (400.0 * 0.75, 332.0 * 0.5));
+        let [srx, sry] =
+            surface_morph_reach(Some(scaled_clip), scaled_bounds).expect("scaled reach");
+        assert!((srx - 0.75).abs() < 1e-6);
+        assert!((sry - expected_ry).abs() < 1e-6);
+        assert!(
+            ((scaled_bounds[0] + scaled_bounds[2] * srx) - (scaled_clip[0] + scaled_clip[2])).abs()
+                < 1e-4
+        );
+        assert!(
+            ((scaled_bounds[1] + scaled_bounds[3] * sry) - (scaled_clip[1] + scaled_clip[3])).abs()
+                < 1e-4
         );
     }
 
@@ -10872,6 +12406,52 @@ mod daemon_scanout_tests {
         state.forget_scanout_proofs();
         assert_eq!(state.failed_generation, None);
         assert_eq!(state.tested_generation, None);
+    }
+
+    #[test]
+    fn only_a_flip_that_showed_the_daemon_s_frame_counts_as_one() {
+        use smithay::output::{Output, PhysicalProperties, Subpixel};
+        let output = Output::new(
+            "DP-2".to_owned(),
+            PhysicalProperties {
+                size: (0, 0).into(),
+                subpixel: Subpixel::Unknown,
+                make: "SeedDesk".to_owned(),
+                model: "test".to_owned(),
+            },
+        );
+        let recorder = performance::Recorder::new();
+        let mut state = DaemonScanoutState::default();
+        let flips = || {
+            recorder
+                .take()
+                .report()
+                .outputs
+                .get("card1_dp_2.daemon_page_flips")
+                .map(|tally| tally.count)
+        };
+
+        // The broker's own frame flips with nothing of the daemon's pending.
+        assert!(take_completed_daemon_flip(&mut state, "card1_dp_2", &recorder).is_none());
+        assert_eq!(flips(), None);
+
+        state.pending = Some(PendingDaemonFlip {
+            slot: 2,
+            submission: rendering::collect_output_presentation(
+                &output,
+                &[],
+                &[],
+                None,
+                None,
+                &RenderElementStates::default(),
+            ),
+        });
+        // Queued is not shown: only the completed flip counts, and only once.
+        assert_eq!(flips(), None);
+        let flip = take_completed_daemon_flip(&mut state, "card1_dp_2", &recorder);
+        assert_eq!(flip.map(|flip| flip.slot), Some(2));
+        assert!(take_completed_daemon_flip(&mut state, "card1_dp_2", &recorder).is_none());
+        assert_eq!(flips(), Some(1));
     }
 
     #[test]
@@ -10963,61 +12543,149 @@ mod theme_bundle_reference_tests {
 
 #[cfg(test)]
 mod daemon_cursor_effect_tests {
-    use super::effect_bends_cursor_geometry;
-    use crate::desktop_protocol::FullScreenEffect;
-    use crate::generation_primitives::builders;
-    use seeddesk_ui::appearance::effect::{self, example, Layer, Value};
-
-    fn layer(name: &str, values: &[(&str, f64)]) -> Layer {
-        let mut layer = example(name).expect("the library has the effect");
-        for (parameter, value) in values {
-            layer
-                .parameters
-                .insert((*parameter).to_owned(), Value::Number(*value));
-        }
-        layer
-    }
-
-    fn sent(layers: &[Layer]) -> FullScreenEffect {
-        let program = effect::program(layers, false)
-            .expect("the layers make a program")
-            .expect("a layer is drawn");
-        builders::full_screen_effect(program.source, program.parameters)
+    /// A full-screen effect moves what the cursor plane points at only where it bulges the
+    /// picture by a curvature above nothing, or where the curvature cannot be read.
+    #[test]
+    fn only_a_curved_bulge_bends_what_the_daemon_cursor_plane_points_at() {
+        use super::effect_bends_cursor_geometry;
+        use crate::generation_primitives::builders::full_screen_effect;
+        const BULGE: &str = "vec2 crt_bulge(vec2 uv) {\n    vec2 centred = uv - 0.5;\n    \
+            centred *= (1.0 + theme_parameters[0].x * dot(centred, centred));\n    \
+            return centred + 0.5;\n}\n";
+        let mut parameters = [0; 16];
+        assert!(!effect_bends_cursor_geometry(&full_screen_effect(
+            String::from("void main() {}"),
+            parameters
+        )));
+        assert!(!effect_bends_cursor_geometry(&full_screen_effect(
+            BULGE.to_owned(),
+            parameters
+        )));
+        parameters[0] = 205;
+        assert!(effect_bends_cursor_geometry(&full_screen_effect(
+            BULGE.to_owned(),
+            parameters
+        )));
+        let unreadable = BULGE.replace("theme_parameters[", "theme_values[");
+        assert!(effect_bends_cursor_geometry(&full_screen_effect(
+            unreadable, [0; 16]
+        )));
     }
 
     #[test]
-    fn only_a_curved_crt_bends_what_the_daemon_cursor_plane_points_at() {
-        let sci_fi = sent(&[layer(
-            "scanlines",
-            &[("strength", 0.08), ("period", 3.0), ("speed", 0.0)],
-        )]);
-        assert!(!effect_bends_cursor_geometry(&sci_fi));
-        for name in ["scanlines", "vignette", "grain", "aberration", "sweep"] {
-            let flat = sent(&[example(name).expect("the library has the effect")]);
-            assert!(!effect_bends_cursor_geometry(&flat), "{name}");
-        }
-        let flat_glass = sent(&[layer("crt", &[("curvature", 0.0), ("glow", 0.2)])]);
-        assert!(!effect_bends_cursor_geometry(&flat_glass));
+    fn legacy_external_themes_route_to_broker_while_migrated_bundles_stay_on_daemon() {
+        use super::legacy_theme_requires_broker;
+        use crate::desktop_protocol::{DesktopAppearance, ScenePlane};
+        use crate::generation_primitives::builders::{background_program, full_screen_effect};
 
-        assert!(effect_bends_cursor_geometry(&sent(&[
-            example("crt").unwrap()
-        ])));
-        let curved = sent(&[
-            layer("crt", &[("curvature", 0.2), ("glow", 0.0)]),
-            example("scanlines").unwrap(),
-        ]);
-        assert!(effect_bends_cursor_geometry(&curved));
-        let flat_then_lines = sent(&[
-            layer("crt", &[("curvature", 0.0), ("glow", 0.1)]),
-            example("scanlines").unwrap(),
-        ]);
-        assert!(!effect_bends_cursor_geometry(&flat_then_lines));
-        let mut unreadable = sent(&[example("crt").unwrap()]);
-        unreadable.source = unreadable
-            .source
-            .replace("theme_parameters[", "theme_values[");
-        assert!(effect_bends_cursor_geometry(&unreadable));
+        // Migrated Theme Bundle 2.0 themes emit neither legacy `background_program` nor legacy
+        // `effect`, so they stay 100% on daemon frames.
+        let migrated = DesktopAppearance::default();
+        assert!(!legacy_theme_requires_broker(&migrated, false));
+
+        // Legacy external theme declaring a legacy `background_program` routes to the broker GLES
+        // path (`BrokerFrameReason::Theme`) unless effects are disabled or on an exclusive plane.
+        let mut legacy_bg = DesktopAppearance::default();
+        legacy_bg.gpu_scene.background_program = Some(background_program(
+            String::from("void main() {}"),
+            [0; 16],
+            100,
+        ));
+        assert!(legacy_theme_requires_broker(&legacy_bg, false));
+        assert!(!legacy_theme_requires_broker(&legacy_bg, true));
+        legacy_bg.scene_plane = ScenePlane::Exclusive;
+        assert!(!legacy_theme_requires_broker(&legacy_bg, false));
+
+        // Legacy external theme declaring a legacy `effect` also routes to the broker GLES path.
+        let mut legacy_effect = DesktopAppearance::default();
+        legacy_effect.gpu_scene.effect =
+            Some(full_screen_effect(String::from("void main() {}"), [0; 16]));
+        assert!(legacy_theme_requires_broker(&legacy_effect, false));
+        assert!(!legacy_theme_requires_broker(&legacy_effect, true));
     }
+
+    #[test]
+    fn daemon_background_allowed_handles_mixed_bundle_and_legacy_themes() {
+        use super::daemon_background_allowed_for_reason;
+        use crate::desktop_protocol::{DesktopAppearance, ScenePlane};
+        use crate::generation_primitives::builders::{background_program, full_screen_effect};
+        use crate::performance::BrokerFrameReason;
+
+        // Case (a): Mixed bundle desktop layers + legacy `effect` (no `background_program`)
+        // routes to `BrokerFrameReason::Theme`; daemon background stays allowed so bundle
+        // desktop layers still render behind the broker's legacy screen effect.
+        let mut legacy_effect_only = DesktopAppearance::default();
+        legacy_effect_only.gpu_scene.effect =
+            Some(full_screen_effect(String::from("void main() {}"), [0; 16]));
+        assert!(daemon_background_allowed_for_reason(
+            BrokerFrameReason::Theme,
+            &legacy_effect_only,
+            false,
+        ));
+        assert!(!daemon_background_allowed_for_reason(
+            BrokerFrameReason::Theme,
+            &legacy_effect_only,
+            true,
+        ));
+
+        // Case (b): Theme with legacy `background_program` (with or without bundle layers):
+        // daemon background is refused even for `stands_behind` reasons like `Magnified` or
+        // `BrokerNotice` so the broker draws `background_program` instead of replacing it.
+        let mut legacy_bg = DesktopAppearance::default();
+        legacy_bg.gpu_scene.background_program = Some(background_program(
+            String::from("void main() {}"),
+            [0; 16],
+            100,
+        ));
+        for reason in [
+            BrokerFrameReason::Magnified,
+            BrokerFrameReason::BrokerNotice,
+            BrokerFrameReason::NoCursorPlane,
+            BrokerFrameReason::NoFence,
+            BrokerFrameReason::Theme,
+        ] {
+            assert!(
+                !daemon_background_allowed_for_reason(reason, &legacy_bg, false),
+                "legacy background_program must refuse daemon background for {reason:?}"
+            );
+        }
+
+        // Exclusive plane always refuses daemon background.
+        legacy_effect_only.scene_plane = ScenePlane::Exclusive;
+        assert!(!daemon_background_allowed_for_reason(
+            BrokerFrameReason::Theme,
+            &legacy_effect_only,
+            false,
+        ));
+        assert!(!daemon_background_allowed_for_reason(
+            BrokerFrameReason::Magnified,
+            &legacy_effect_only,
+            false,
+        ));
+    }
+}
+
+/// Whether the render daemon may supply its `background_only` layer behind a broker-drawn frame
+/// for `reason`. Refuses on the exclusive plane and whenever a legacy `background_program` is
+/// present (so the broker keeps drawing the legacy wallpaper instead of hiding it under a plain
+/// daemon layer). Allows `BrokerFrameReason::Theme` when `background_program` is absent, meaning
+/// only a legacy full-screen `effect` triggered broker rendering and the theme's bundle desktop
+/// layers still render behind it.
+fn daemon_background_allowed_for_reason(
+    reason: BrokerFrameReason,
+    appearance: &crate::desktop_protocol::DesktopAppearance,
+    effects_disabled: bool,
+) -> bool {
+    if appearance.scene_plane == ScenePlane::Exclusive {
+        return false;
+    }
+    if appearance.gpu_scene.background_program.is_some() {
+        return false;
+    }
+    rendering::daemon_background::stands_behind(reason)
+        || (reason == BrokerFrameReason::Theme
+            && !effects_disabled
+            && appearance.gpu_scene.effect.is_some())
 }
 
 #[cfg(test)]
@@ -11173,8 +12841,12 @@ mod render_daemon_theme_bundle_tests {
                 permissions: ThemeBundlePermissions {
                     read_pointer: true,
                     read_screen: false,
-                    run_module: name == "vitrail",
-                    draw_overlay: name == "vitrail",
+                    // Each bends windows in a module of its own.
+                    run_module: true,
+                    draw_overlay: true,
+                    deform_windows: true,
+                    link_controls: false,
+                    react_to_windows: false,
                 },
             };
             let active = resolve_render_daemon_theme_bundle(
@@ -11238,18 +12910,41 @@ mod render_daemon_theme_bundle_tests {
         );
         assert_eq!(resolve(home.path(), Some(&neon), &listed(None)), original());
         assert_eq!(resolve(home.path(), None, &listed(None)), original());
-        for bundled in ["paper", "conversation-pit"] {
+        assert_eq!(
+            resolve(home.path(), Some(&hint("afterglow", false)), &listed(None)),
+            ("afterglow".to_owned(), None, ThemeBundleTrustMode::BuiltIn),
+            "afterglow ships a built-in Theme Bundle 2.0"
+        );
+        for bending in [
+            "paper",
+            "conversation-pit",
+            "kohaku",
+            "concertina",
+            "sailcloth",
+        ] {
+            let file = seeddesk_ui::appearance::theme::SHIPPED
+                .iter()
+                .find(|theme| theme.name == bending)
+                .unwrap()
+                .file;
             assert_eq!(
-                resolve(home.path(), Some(&hint(bundled, false)), &listed(None)),
-                (bundled.to_owned(), None, ThemeBundleTrustMode::BuiltIn),
-                "{bundled} ships a built-in Theme Bundle 2.0"
+                resolve(home.path(), Some(&hint(bending, false)), &listed(None)),
+                (
+                    bending.to_owned(),
+                    None,
+                    ThemeBundleTrustMode::BuiltInGranted {
+                        manifest_sha256: crate::digest::sha256(file.as_bytes()),
+                        permissions: seeddesk_core::renderer_protocol::ThemeBundlePermissions {
+                            read_pointer: true,
+                            run_module: true,
+                            deform_windows: true,
+                            ..Default::default()
+                        },
+                    }
+                ),
+                "{bending} runs the module that bends its windows, following the pointer"
             );
         }
-        assert_eq!(
-            resolve(home.path(), Some(&hint("kohaku", false)), &listed(None)),
-            original(),
-            "a shipped theme without a bundle clears the renderer bundle"
-        );
         let preview = hint("repository:demo:neon", true);
         assert_eq!(
             resolve(home.path(), Some(&preview), &listed(None)),
@@ -11501,7 +13196,7 @@ mod render_daemon_theme_bundle_tests {
             &theme_repository_listing(&external, true, Some(&neon))
         ));
         assert_eq!(
-            theme_repository_listing(&codev, true, Some(&hint("paper", false))),
+            theme_repository_listing(&codev, true, Some(&hint("afterglow", false))),
             ThemeRepositoryListing::NotAsset
         );
         assert_eq!(

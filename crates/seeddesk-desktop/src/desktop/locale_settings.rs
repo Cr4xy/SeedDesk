@@ -747,7 +747,7 @@ pub(super) fn time_settings_layout(
         output,
         width,
         height,
-        PanelAlong::End(output.edge.end(output.rectangle) - 8),
+        section_panel_along(output, BarSection::Status, 8),
     );
     let rows = (0..count)
         .map(|row| Rect {

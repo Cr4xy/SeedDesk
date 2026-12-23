@@ -2,7 +2,7 @@
 use crate::store::DiskSignature;
 use seeddesk_app_services::localtime;
 use seeddesk_app_storage::saved::{self, Why};
-use std::{io::ErrorKind, path::Path};
+use std::{io::ErrorKind, os::unix::fs::MetadataExt, path::Path};
 
 #[derive(Debug)]
 pub enum Outcome {
@@ -47,6 +47,39 @@ impl Outcome {
         self
     }
 }
+/// The file on this machine that a path reaches through links, or nothing when they lead to a
+/// server, to something other than a file, or nowhere. Following them may wait on that server for
+/// as long as it likes, so only a worker does.
+pub fn local_target(path: &Path) -> Option<std::path::PathBuf> {
+    if crate::remote::writes_in_place(path) || !path.is_absolute() {
+        return None;
+    }
+    // The first link stands in a folder reached without one, so it says what storage the path
+    // starts out on.
+    let link = path
+        .ancestors()
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .find_map(|part| {
+            std::fs::symlink_metadata(part)
+                .ok()
+                .filter(|found| found.file_type().is_symlink())
+        })?;
+    let target = std::fs::canonicalize(path).ok()?;
+    let found = std::fs::metadata(&target).ok()?;
+    (found.is_file() && !crate::remote::is_remote(&target) && kept_here(found.dev(), link.dev()))
+        .then_some(target)
+}
+
+/// Whether the storage `target` is on is a disk of this machine, or the very one the link is on.
+/// The kernel numbers every network filesystem among the devices without a driver, major number
+/// zero, where nothing tells one from a local filesystem in memory.
+fn kept_here(target: u64, link: u64) -> bool {
+    let major = (target >> 8 & 0xfff) | (target >> 32 & !0xfff);
+    major != 0 || target == link
+}
+
 pub fn probe(
     path: &Path,
     known: Option<DiskSignature>,

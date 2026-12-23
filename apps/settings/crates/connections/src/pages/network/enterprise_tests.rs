@@ -680,3 +680,61 @@ fn every_submission_is_its_own_attempt() {
     assert!(editor.saved.is_none());
     assert!(editor.pending);
 }
+
+#[test]
+fn a_typed_enterprise_password_can_be_looked_at_and_is_covered_again_on_its_own() {
+    use crate::pages::network::{app::Target, enterprise_ui::Control};
+    use seeddesk_app_drawing::shown_text;
+    let mut app = enterprise_window();
+    let editor = app.enterprise.as_mut().unwrap();
+    editor.config.method = Some(Method::Peap);
+    editor.page = 2;
+    editor.fields[3].set("typed-enterprise-secret");
+    let (width, height) = app.size();
+    let window = crate::pages::network::geom::Rect::new(0, 0, width, height);
+    let place = |app: &crate::pages::network::app::App| {
+        let editor = app.enterprise.as_ref().unwrap();
+        let rows = editor.layout(&app.text, window).rows;
+        let row = rows.into_iter().find(|r| r.control == Control::Reveal);
+        let row = row.expect("the button beside the password");
+        (row.area, row.value)
+    };
+    let shown = |app: &crate::pages::network::app::App| {
+        !app.enterprise.as_ref().unwrap().fields[3].is_secret()
+    };
+    assert!(!shown(&app));
+    let (area, face) = place(&app);
+    assert_eq!(face, "Show");
+    let at = (f64::from(area.centre_x()), f64::from(area.centre_y()));
+    app.pressed(at.0, at.1);
+    app.released(at.0, at.1);
+    assert!(shown(&app));
+    assert_eq!(place(&app), (area, "Hide".to_owned()), "nothing moves");
+    let (_, recorded) = shown_text::recording(Vec::new(), (1, (width, height)), || {
+        Frame::render(width, height, 1, |canvas| app.draw(canvas))
+            .keep(seeddesk_app_media::frame_png::keep);
+    });
+    assert!(!recorded
+        .lines()
+        .iter()
+        .any(|line| line.text.contains("typed-enterprise-secret")));
+    let inventory = crate::pages::network::inspect::inventory(&app, 256);
+    let json = serde_json::to_string(&inventory).unwrap();
+    assert!(!json.contains("typed-enterprise-secret"));
+    assert!(json.contains("Hide · Account password"));
+
+    // Leaving the page, and a credential of another kind, cover it again.
+    app.page_hidden();
+    assert!(!shown(&app));
+    assert_eq!(
+        app.enterprise.as_ref().unwrap().fields[3].text(),
+        "typed-enterprise-secret"
+    );
+    app.activate(Target::Enterprise(Control::Reveal));
+    assert!(shown(&app));
+    let editor = app.enterprise.as_mut().unwrap();
+    editor.page = 0;
+    app.activate(Target::Enterprise(Control::Method));
+    assert!(!shown(&app));
+    assert!(app.enterprise.as_ref().unwrap().fields[3].is_empty());
+}

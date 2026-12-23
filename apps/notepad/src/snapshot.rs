@@ -149,8 +149,8 @@ pub struct Pages {
     text: String,
     gaps: Vec<crate::context::Gap>,
     /// Parts the person showed more of, by index, which return as they
-    /// were left.
-    shown: std::collections::HashMap<usize, String>,
+    /// were left: their text, and where in the capture the part ends.
+    shown: std::collections::HashMap<usize, (String, Start)>,
     /// While the task on the worker shows more of the part on screen: how
     /// far down the window the line that opened it stands.
     expanding: Option<usize>,
@@ -428,23 +428,22 @@ impl App {
         let total = pages.total;
         let against = pages.against.clone();
         let whole = pages.whole.clone();
-        // A part the person showed more of returns as they left it; its end
-        // in the capture is where the part after it starts.
-        let shown = pages
-            .shown
-            .get(&index)
-            .cloned()
-            .zip(pages.starts.get(index + 1).copied());
+        // A part the person showed more of returns as they left it.
+        let shown = pages.shown.get(&index).cloned();
         let read = move || match shown {
-            Some((text, end)) => Ok(prepare_page(
-                text,
-                start,
-                end.offset,
-                true,
-                &path,
-                &against,
-                whole.as_deref(),
-            )),
+            Some((text, end)) => {
+                let mut page = prepare_page(
+                    text,
+                    start,
+                    end.offset,
+                    end.offset < total,
+                    &path,
+                    &against,
+                    whole.as_deref(),
+                );
+                page.next = end;
+                Ok(page)
+            }
             None => read_page(&capture, total, start, &path, &against, whole.as_deref()),
         };
         match seeddesk_app_storage::saved::ReadTask::start(read) {
@@ -481,10 +480,21 @@ impl App {
     }
 
     fn section_at_caret(&self) -> Option<usize> {
-        let tab = self.active_tab()?;
-        let numbers = tab.comparison.as_ref()?.numbers.as_ref()?;
-        let caret = tab.document.position_of(tab.document.caret()).line;
+        let numbers = self.active_tab()?.comparison.as_ref()?.numbers.as_ref()?;
+        let caret = self.right_caret_line()?;
         numbers.right_sections.get(caret).copied().flatten()
+    }
+
+    /// The right side's line the caret of the tab in front stands on, or the
+    /// one its row follows while the caret is on the left side.
+    pub(super) fn right_caret_line(&self) -> Option<usize> {
+        let tab = self.active_tab()?;
+        if !self.reference_has_focus() {
+            return Some(tab.document.position_of(tab.document.caret()).line);
+        }
+        let (row, comparison) = self.reference_caret_row()?;
+        let (above, below) = comparison.rows().split_at(row + 1);
+        above.iter().rev().chain(below).find_map(|row| row.right)
     }
 
     /// Expand `more` hidden context lines at right-side `line` while preserving scroll position
@@ -577,8 +587,10 @@ impl App {
             // after it start.
             page.next = next;
             // The file's first line that was hidden stands where the line
-            // that opened it did.
-            page.anchor = anchor.or_else(|| {
+            // that opened it did. Asked for from above every gap, the line
+            // it was asked from stays: nothing was put in before it.
+            let above = (more == More::WholeFile && line < gap.line).then_some(line);
+            page.anchor = anchor.or(above).or_else(|| {
                 let numbers = &page.comparison.numbers;
                 (0..numbers.right.len()).find(|at| {
                     numbers.right_sections[*at] == Some(gap.section)
@@ -606,9 +618,8 @@ impl App {
     pub fn gap_at_caret(&self) -> Option<usize> {
         let tab = self.active_tab()?;
         let pages = tab.diff_pages.as_ref()?;
-        let numbers = tab.comparison.as_ref()?.numbers.as_ref()?;
-        let caret = tab.document.position_of(tab.document.caret()).line;
-        let section = numbers.right_sections.get(caret).copied().flatten();
+        let caret = self.right_caret_line()?;
+        let section = self.section_at_caret();
         pages
             .gaps()
             .iter()
@@ -765,7 +776,9 @@ impl App {
             pages.current = page_index;
             pages.next = page.next;
             if expanding.is_some() {
-                pages.shown.insert(page_index, page.text.clone());
+                pages
+                    .shown
+                    .insert(page_index, (page.text.clone(), page.next));
             }
             pages.text = page.text;
             pages.gaps = page.gaps;
@@ -778,7 +791,7 @@ impl App {
             // Prepared documents start at revision zero. Geometry and search
             // keys from the preceding part cannot identify this new text.
             tab.rows = crate::wrap::Rows::new();
-            tab.longest_revision = None;
+            tab.longest_version = None;
             tab.measure();
             tab.scroll_row = 0;
             tab.scroll_column = 0;
@@ -1162,7 +1175,10 @@ impl App {
         subtitle: String,
         source: crate::image_diff::Source,
     ) -> Result<(), crate::messages::Notice> {
-        let view = crate::pictures::View::new(source, self.picture_wake.clone());
+        let view = {
+            let wake = self.wake.clone();
+            crate::pictures::View::new(source, std::sync::Arc::new(move || wake.ring()))
+        };
         self.open_temporary_tab(name, subtitle, Document::new("", LineEnding::Lf), |tab| {
             tab.pictures = Some(Box::new(view))
         })
@@ -1220,9 +1236,9 @@ impl App {
 impl Prepared {
     fn into_comparison(self) -> (String, String, Document, Option<Pages>, Comparison) {
         let mut comparison = Comparison::new(self.left, DiskSignature::of(b"", None));
-        comparison.rows = self.rows;
+        let key = (comparison.left.revision(), self.right.revision());
+        comparison.take_rows(self.rows, key);
         comparison.numbers = Some(self.numbers);
-        comparison.measured = Some((self.right.revision(), comparison.left.revision()));
         (self.path, self.against, self.right, self.pages, comparison)
     }
 }
@@ -1805,8 +1821,13 @@ mod tests {
 
     fn sixty_line_comparison() -> Prepared {
         let (shown, whole, _) = sixty_lines();
-        let capture = file_with("np-shown", &shown);
-        let whole = crate::context::WholeFile::index(file_with("np-whole", &whole)).unwrap();
+        paged_comparison(&shown, &whole)
+    }
+
+    /// The first part of `shown` as Changes hands it over, with the same comparison's whole files.
+    fn paged_comparison(shown: &str, whole: &str) -> Prepared {
+        let capture = file_with("np-shown", shown);
+        let whole = crate::context::WholeFile::index(file_with("np-whole", whole)).unwrap();
         let total = shown.len() as u64;
         let page = read_page(
             &capture,
@@ -1865,6 +1886,59 @@ mod tests {
             excerpts(&shown).gaps.is_empty(),
             "without the whole files nothing is offered"
         );
+    }
+
+    #[test]
+    fn the_text_menu_opens_hidden_lines_and_versions_where_it_was_clicked() {
+        use seeddesk_app_window::shell::BTN_RIGHT;
+        let mut window = crate::test_support::open_viewer(None);
+        window
+            .app
+            .open_prepared_item(PreparedItem::Comparison(Box::new(sixty_line_comparison())))
+            .unwrap();
+        window.turn();
+        let choose = |window: &mut seeddesk_app_window::shell::test::TestWindow<crate::Notepad>,
+                      line: i32,
+                      label: &str| {
+            let layout = &window.app().layout;
+            let (x, y) = (
+                f64::from(layout.text.x + 30),
+                f64::from(layout.text.y + line * layout.line_height + layout.line_height / 2),
+            );
+            window.move_to(x, y).press(BTN_RIGHT).release(BTN_RIGHT);
+            let menu = window.app.context_menu.as_ref().expect("a menu");
+            let at = menu
+                .rows
+                .iter()
+                .position(|row| row.item().is_some_and(|item| item.label == label))
+                .expect("the choice is offered");
+            assert!(menu.rows[at].choosable(), "{label}");
+            let area = window.app().layout.menu.as_ref().unwrap().rows[at];
+            window.click_in(area);
+        };
+        // A selection in the first change is kept for Copy, and is not where the lines are asked
+        // for.
+        let first = window.app.tabs[0].document.line_start(5);
+        window.app.tabs[0].document.select_range(first..first + 4);
+        // The thirteenth line is the second hunk's header, with the gap above it.
+        choose(&mut window, 13, "Show more lines");
+        finish_page(&mut window.app);
+        assert_eq!(gaps_of(&window.app), [(4, 1, 6), (42, 44, 60)]);
+        window.turn();
+        choose(&mut window, 13, "Open this version");
+        if let Some(task) = window.app.tabs[0]
+            .diff_pages
+            .as_mut()
+            .and_then(|pages| pages.opening.take())
+        {
+            let result = task.finish();
+            let pages = window.app.tabs[0].diff_pages.as_mut().unwrap();
+            pages.opening = Some(seeddesk_app_storage::saved::ReadTask::ready(result));
+            window.app.poll_diff_pages();
+        }
+        assert_eq!(window.app.tabs.len(), 2);
+        let opened = window.app.tabs[1].document.text();
+        assert!(opened.starts_with("line 1\n") && opened.ends_with("line 60\n"));
     }
 
     #[test]
@@ -1935,6 +2009,112 @@ mod tests {
         assert!(!window
             .app
             .command_enabled(crate::app::Command::ShowMoreLines));
+    }
+
+    #[test]
+    fn the_whole_file_is_shown_from_above_its_only_gap_and_from_either_side() {
+        // The file's first hunk starts at its first line, so the only lines left out are below it.
+        let metadata =
+            "diff --git a/f.rs b/f.rs\nindex 1111111..2222222 100644\n--- a/f.rs\n+++ b/f.rs\n";
+        let rest = |last: usize| {
+            (2..=last)
+                .map(|n| format!(" line {n}\n"))
+                .collect::<String>()
+        };
+        let shown = format!(
+            "{metadata}@@ -1,5 +1,4 @@\n-one old\n-one more\n+line 1\n{}",
+            rest(4)
+        );
+        let whole = format!(
+            "{metadata}@@ -1,61 +1,60 @@\n-one old\n-one more\n+line 1\n{}",
+            rest(60)
+        );
+        for (line, reference) in [(0, false), (5, false), (7, false), (6, true)] {
+            let mut app = App::start(crate::store::Store::unkept()).unwrap();
+            app.open_prepared_item(PreparedItem::Comparison(Box::new(paged_comparison(
+                &shown, &whole,
+            ))))
+            .unwrap();
+            let layout = crate::test_support::measured(&mut app);
+            app.set_viewport(layout.visible_rows(), layout.visible_columns());
+            assert_eq!(gaps_of(&app), [(9, 5, 60)]);
+            if reference {
+                let left = &app.tabs[0].comparison.as_ref().unwrap().left;
+                assert_eq!(left.line(line), "one more");
+                let start = left.line_start(line);
+                assert!(app.select_reference(start..start));
+            } else {
+                let start = app.tabs[0].document.line_start(line);
+                app.tabs[0].document.place_caret(start, false);
+            }
+            let kept = app.right_caret_line().unwrap();
+            let text = app.tabs[0].document.line(kept).to_owned();
+            assert!(!app.command_enabled(crate::app::Command::ShowMoreLines));
+            assert!(app.command_enabled(crate::app::Command::ShowWholeFile));
+            app.run_command(crate::app::Command::ShowWholeFile);
+            assert!(app.tabs[0].diff_pages.as_ref().unwrap().busy(), "{line}");
+            finish_page(&mut app);
+            assert!(gaps_of(&app).is_empty());
+            let document = &app.tabs[0].document;
+            assert!(document.text().ends_with("line 59\nline 60"));
+            let caret = document.position_of(document.caret()).line;
+            assert_eq!(caret, kept, "the caret stays on its line");
+            assert_eq!(document.line(caret), text);
+            assert_eq!(app.scroll_row.offset(), 0, "and the window where it was");
+            assert!(!app.command_enabled(crate::app::Command::ShowWholeFile));
+        }
+    }
+
+    #[test]
+    fn more_lines_shown_in_the_last_part_are_there_when_it_comes_back() {
+        let (shown, whole, _) = sixty_lines();
+        // A new file before it fills the first part, so this file is in the last one.
+        let count = 16_000;
+        let before = format!(
+            "diff --git a/new b/new\nnew file mode 100644\n--- /dev/null\n+++ b/new\n@@ -0,0 +1,{count} @@\n{}",
+            (1..=count)
+                .map(|n| format!("+line {n}\n"))
+                .collect::<String>()
+        );
+        let mut app = App::start(crate::store::Store::unkept()).unwrap();
+        app.open_prepared_item(PreparedItem::Comparison(Box::new(paged_comparison(
+            &format!("{before}{shown}"),
+            &format!("{before}{whole}"),
+        ))))
+        .unwrap();
+        use crate::app::Command;
+        while app.command_enabled(Command::NextDiffPart) {
+            app.run_command(Command::NextDiffPart);
+            finish_page(&mut app);
+        }
+        let last = app.tabs[0].diff_pages.as_ref().unwrap().current;
+        assert!(last > 0);
+        let there_and_back = |app: &mut App| {
+            for command in [Command::PreviousDiffPart, Command::NextDiffPart] {
+                app.run_command(command);
+                finish_page(app);
+            }
+            assert_eq!(app.tabs[0].diff_pages.as_ref().unwrap().current, last);
+            assert!(!app.command_enabled(Command::NextDiffPart));
+        };
+        for hidden in [2, 1, 0] {
+            let gaps = gaps_of(&app);
+            let start = app.tabs[0].document.line_start(gaps[0].0);
+            app.tabs[0].document.place_caret(start, false);
+            app.run_command(if hidden == 0 {
+                Command::ShowWholeFile
+            } else {
+                Command::ShowMoreLines
+            });
+            finish_page(&mut app);
+            let expanded = app.tabs[0].document.text().to_owned();
+            let gaps = gaps_of(&app);
+            assert_eq!(gaps.len(), hidden);
+            there_and_back(&mut app);
+            assert_eq!(app.tabs[0].document.text(), expanded);
+            assert_eq!(gaps_of(&app), gaps, "what is still hidden is still offered");
+        }
+        assert!(app.tabs[0].document.text().ends_with("line 59\nline 60"));
     }
 
     #[test]

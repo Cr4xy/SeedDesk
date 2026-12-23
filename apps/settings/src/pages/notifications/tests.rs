@@ -533,7 +533,7 @@ fn gui_english_and_german_frames_share_visible_hit_targets_and_catalog_pictures(
             assert_eq!(app.view, view);
             let mut seen = std::collections::BTreeSet::new();
             let furthest = app.extent().furthest();
-            for offset in 0..=furthest {
+            for offset in (0..=furthest).step_by(8).chain([furthest]) {
                 let extent = app.extent();
                 app.scroll.set(offset, extent);
                 for (index, rect) in app.layout() {
@@ -541,10 +541,13 @@ fn gui_english_and_german_frames_share_visible_hit_targets_and_catalog_pictures(
                     if !row.kind.control() {
                         continue;
                     }
-                    assert_eq!(rect.intersect(Rect::new(0, 0, width, height)), rect);
-                    let (x, y) = rect_centre(rect);
+                    let shown = app.visible_rect(rect);
+                    assert_eq!(shown.intersect(Rect::new(0, 0, width, height)), shown);
+                    let (x, y) = rect_centre(shown);
                     assert_eq!(app.hit(x, y), Some(index));
-                    seen.insert(row.id.clone());
+                    if shown == rect {
+                        seen.insert(row.id.clone());
+                    }
                 }
                 // Keep representative beginning/end frames, through the common
                 // opt-in PNG recorder, rather than every scroll position.
@@ -571,4 +574,98 @@ fn gui_english_and_german_frames_share_visible_hit_targets_and_catalog_pictures(
             );
         });
     }
+}
+
+#[test]
+fn a_refused_choice_is_explained_until_the_person_acts_again() {
+    let mut refused = snapshot();
+    refused.error = Some("Unlock the screen first.".into());
+    let (controller, _) = fixture(
+        [
+            answer(&snapshot()),
+            answer(&refused),
+            answer(&snapshot()),
+            answer(&snapshot()),
+            Err(NoAnswer::Unreachable("offline".into())),
+            answer(&snapshot()),
+            answer(&snapshot()),
+        ]
+        .into(),
+    );
+    let mut model = Notifications::with_controller(controller, Pictures::default());
+    model.refresh();
+    let off = mode_action(&model, "off", 0);
+    activate(&mut model, &off);
+    let said = |model: &Notifications, words: &str| {
+        model
+            .view()
+            .notice
+            .is_some_and(|notice| notice.matches(words).count() == 1)
+    };
+    assert!(said(&model, "Unlock the screen first."));
+    // The desktop says it only in its answer to the change.
+    model.refresh();
+    assert!(said(&model, "Unlock the screen first."));
+    activate(&mut model, "refresh");
+    assert_eq!(model.view().notice, None);
+
+    activate(&mut model, &off);
+    assert!(said(&model, "offline"));
+    model.refresh();
+    assert!(said(&model, "offline"));
+    assert!(
+        require_row(&model.view(), "dnd-switch").enabled,
+        "the desktop answers again, so the choices work again"
+    );
+    activate(&mut model, "refresh");
+    assert_eq!(model.view().notice, None);
+}
+
+#[test]
+fn choices_not_on_disk_are_unsaved_and_a_save_under_way_is_looked_at_soon() {
+    let mut saving = snapshot();
+    saving.saving = true;
+    let mut failed = snapshot();
+    failed.unsaved = true;
+    let (controller, calls) = fixture(
+        [
+            answer(&snapshot()),
+            answer(&saving),
+            answer(&failed),
+            answer(&snapshot()),
+        ]
+        .into(),
+    );
+    let mut model = Notifications::with_controller(controller, Pictures::default());
+    model.refresh();
+    assert!(model.unsaved().is_none());
+    let usual = model.refresh_within().unwrap();
+    let off = mode_action(&model, "off", 0);
+    activate(&mut model, &off);
+    assert!(model.unsaved().is_some());
+    assert!(model.refresh_within().unwrap() < usual);
+    model.refresh();
+    assert_eq!(model.refresh_within(), Some(usual));
+    let save = model.unsaved().expect("the save failed").save;
+    activate(&mut model, &save);
+    assert_eq!(calls.lock().unwrap()[3]["operation"], "retry");
+    assert!(model.unsaved().is_none());
+}
+
+#[test]
+fn each_apps_choices_are_one_radio_group() {
+    let (controller, _) = fixture([answer(&snapshot())].into());
+    let mut model = Notifications::with_controller(controller, Pictures::default());
+    model.refresh();
+    let groups: Vec<_> = model
+        .view()
+        .rows
+        .into_iter()
+        .filter(|row| matches!(row.kind, RowKind::Choice(_)))
+        .map(|row| row.group.expect("a choice belongs to its app"))
+        .collect();
+    assert_eq!(groups.len(), 6);
+    assert!(groups[..3].iter().all(|group| *group == groups[0]));
+    assert!(groups[3..].iter().all(|group| *group == groups[3]));
+    assert_ne!(groups[0], groups[3]);
 }

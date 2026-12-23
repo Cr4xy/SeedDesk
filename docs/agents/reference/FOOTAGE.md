@@ -1,6 +1,6 @@
 # Scripted footage
 
-Promotional SeedDesk videos come exclusively from the scripted footage recorder, never screen filming. Plain-text demo scripts (written by a person or agent) play inside the headless session (`src/compositor/footage/`): real broker, real desktop generation, and real app processes on a manual clock. The production renderer composes every frame at the script's display size and refresh, writes it losslessly, and records window and control positions in a sidecar so editors can zoom to named controls (e.g., “the Merge button”). For the desktop shell and apps whose clocks and workers are wired to the footage harness (including `calculator`, `mutator`, `task-manager`, `seedterm` with its sealed shell, `hold_while`-wired paths in `notepad`, `file-explorer`, `paint`, and `settings`'s Appearance page, `settings`'s Sound page on its stand-in sound server, and its Installations page on its stand-in saved-build helper), the same script on the same build produces bit-identical frames so footage re-records in minutes when SeedDesk's look changes (other app paths, host state, and unheld workers can still vary; see below).
+Promotional SeedDesk videos come exclusively from the scripted footage recorder, never screen filming. Plain-text demo scripts (written by a person or agent) play inside the headless session (`src/compositor/footage/`): real broker, real desktop generation, and real app processes on a manual clock. The production renderer composes every frame at the script's display size and refresh, writes it losslessly, renders what the desktop sounded into a sound file beside it, and records window and control positions in a sidecar so editors can zoom to named controls (e.g., “the Merge button”). For the desktop shell and apps whose clocks and workers are wired to the footage harness (including `calculator`, `mutator`, `task-manager`, `seedterm` with its sealed shell, `hold_while`-wired paths in `notepad`, `file-explorer`, `paint`, and `settings`'s Appearance page, `settings`'s Sound page on its stand-in sound server, and its Installations page on its stand-in saved-build helper), the same script on the same build produces bit-identical frames so footage re-records in minutes when SeedDesk's look changes (other app paths, host state, and unheld workers can still vary; see below).
 
 ## Recording
 
@@ -18,16 +18,17 @@ With uncommitted changes in the checkout or an asset repository, or when placed 
 
 A recording into `.artifacts/footage/<scene>/<take>/` that arrives whole removes other whole takes in `<scene>/` except the newest, keeping the two newest (`remove_old_takes`). Only whole takes (holding every frame named in the sidecar) are removed; failed, in-progress (recording or copying), and external folders stay. Recordings elsewhere remove nothing. Keep takes you want to preserve outside `.artifacts/`. Recording requests embed the script text, up to 96 KiB compressed (`SEEDDESK_FOOTAGE_SCRIPT`), since checkout snapshots omit external and Git-ignored scripts.
 
-Recording runs in an SDScheduler workspace and returns its folder whole as a result (not evidence) via `footage.py`. Under `make focused`, `EXPORT` must equal `OUT`—`make footage` refuses before building (`OUT must equal EXPORT: …`) since anything outside `EXPORT` is lost with the workspace. The folder returns however the command ends (failed takes return frames recorded up to failure) and replaces any existing worktree folder of that name, so use a new folder per take. Before copying, SDScheduler checks destination free space; if it does not fit, it leaves the folder behind and reports (e.g., `'.artifacts/footage/take-2' needs 1.4 GiB; only 0.9 GiB is free on …`, no space kept in reserve), while the rest of `.artifacts/` returns as bounded evidence. Afterward, `make footage` verifies `footage.mkv` matches the sidecar's frame count (`ffprobe -count_packets`, without decoding) and prints duration, frame rate, frame count, and file size per recording.
+Recording runs in an SDScheduler workspace and returns its folder whole as a result (not evidence) via `footage.py`. Under `make focused`, `EXPORT` must equal `OUT`—`make footage` refuses before building (`OUT must equal EXPORT: …`) since anything outside `EXPORT` is lost with the workspace. The folder returns however the command ends (failed takes return frames recorded up to failure) and replaces any existing worktree folder of that name, so use a new folder per take. Before copying, SDScheduler checks destination free space; if it does not fit, it leaves the folder behind and reports (e.g., `'.artifacts/footage/take-2' needs 1.4 GiB; only 0.9 GiB is free on …`, no space kept in reserve), while the rest of `.artifacts/` returns as bounded evidence. Afterward, `make footage` verifies `footage.mkv` matches the sidecar's frame count (`ffprobe -count_packets`, without decoding) and `footage.wav` is as long as the video, and prints duration, frame rate, frame count, and file size per recording.
 
 Any `EXPORT` command runs on this machine rather than a gate runner server (`requestMustStayLocal`, as for any whole export), avoiding network copies of e.g. 0.5 GiB for 30 s at 2560×1440@60 and waiting for local capacity instead.
 
 | File | What it is |
 | --- | --- |
 | `footage.mkv` | Lossless FFV1 (RGB) Matroska video, all key frames (readable by any ffmpeg importer). |
+| `footage.wav` | What a person at the desktop would have heard: 48 kHz stereo PCM16, exactly as long as the video. See [Sound](#sound). |
 | `footage.json` | Sidecar (below). |
 | `marks/<name>.png` | Full-size frame for each `mark`. |
-| `marks/failed.png` | Screen on line failure; video and sidecar stop at the last kept frame before it, with `"incomplete": true` in the sidecar. |
+| `marks/failed.png` | Screen on line failure; video, sound and sidecar stop at the last kept frame before it, with `"incomplete": true` in the sidecar. |
 | `script.footage` | Recorded script. |
 | `verify/` | With `VERIFY=1`, second recording compared frame-by-frame with the first. |
 
@@ -115,6 +116,7 @@ Appearance lines (`theme`, `text-size`, `high-contrast`, `reduced-motion`, `appe
 | `bluetooth on\|off` | Bluetooth adapter present, on or off (omitting removes the bar's Bluetooth button). After the first action, toggles the adapter (see Actions). |
 | `bar bottom\|left\|top\|right` | Bar display edge (as Settings' display page stores it); default `bottom`. |
 | `internet` | Lets `browser` reach public internet hosts. See [The browser and the internet](#the-browser-and-the-internet). |
+| `theme-artwork full` | Draws the theme's whole background in every frame, theme bundle materials, emblem and ornaments included, as a live display shows it (Sci-Fi, Conversation Pit, Paper, Kintsugi, Vitrail). Without the line those are missing and no render daemon starts. See [The theme's whole background](#the-themes-whole-background). |
 | `pointer hidden\|shown` | `hidden` omits the pointer from composited frames while the sidecar still records its path (for post-production cursors); default `shown`. |
 
 `wifi` and `bluetooth` create a session-private system bus at `/run/dbus/system_bus_socket` inside the seal (`src/compositor/footage/machine.rs`), where the recorder answers as NetworkManager and BlueZ (including bar Bluetooth quick-action toggles). The clock waits until the bar reads them before the first kept frame. Without either line, no bus exists and the bar network button reports no service answers. Bar speaker/mic buttons have no sound server and report none answers; Settings' Sound page shows a stand-in ([Settings' Sound page](#settings-sound-page)).
@@ -130,6 +132,16 @@ Session wall time starts at `2026-01-01 12:00:00 UTC` or `clock`, advancing stri
 ### The keyboard
 
 The session uses the script's layout as its keyboard, and the same xkb keymap maps characters with Shift or AltGr (`keyboard de` types `Größer @` using `ö`, `ß`, and AltGr+Q). A `type` string with a character untypable in one press on the layout (e.g., dead-key `^` on `de`; `de nodeadkeys` supports it) is refused naming the line. The sidecar's `keys` records every key pressed.
+
+### The theme's whole background
+
+The recorder composes frames with the broker's renderer, which cannot draw a Theme Bundle (`RENDER_ENGINE.md` §3.6), so by default Sci-Fi, Conversation Pit, Paper, Kintsugi and Vitrail lack the materials, corner emblem and ornaments a live display has behind its windows, and a theme whose own module draws its background (Drafting Room, Letterpress, Bobbin, Marquetry, Soundboard, Hourglass, Cyanotype, Lantern Theatre, Murmuration, Night Freight, Orangery, Archipelago, Lodestone, Spectrum, Tidepool) shows the plain desktop colour there. With `theme-artwork full` a render daemon draws the desktop's deepest layer for every frame (`SubmitFrame::background_only`) and the broker puts it behind its own, as it does live while a window opens (`src/compositor/footage/theme_artwork.rs`, `headless/background_daemon.rs`). It follows theme changes mid-script: the frame after a `theme` line already has the new theme's background. Themes without a bundle, Original included, are drawn as without the line, frame for frame. The sidecar says `"theme_artwork": "full"`.
+
+The daemon is `seeddesk-renderer`'s test executable in its footage role (`crates/seeddesk-renderer/src/server/footage.rs`), which `build-rust-root-all-features` compiles for every recording anyway, on Mesa's software Vulkan (lavapipe). Unlike the installed daemon it never draws ahead of its inputs: each frame waits for the theme to be prepared and its pipelines to be built, draws what the theme's module makes for that frame, stays at full quality, and is timed by the recording's clock. It has 5 minutes per answer instead of a live display's 250 ms, and a frame it cannot draw fails the recording rather than losing its background. `VERIFY=1` compares such recordings like any other; another Mesa version or processor may round pixels differently.
+
+Try `footage/examples/theme-artwork.footage`.
+
+Still unlike a live display: ornaments stand behind the desktop's icons and bar instead of in front, everything in front of the background blends linearly as in every recording, and captures taken inside the session (a screenshot app) show no bundle.
 
 ### Pictures the graphics card draws
 
@@ -346,6 +358,8 @@ mark restart
   "seeddesk": {"commit": "0123…", "build": "0123…"},
   "video": {"file": "footage.mkv", "codec": "ffv1", "width": 1920, "height": 1080,
             "rate": {"numerator": 60000, "denominator": 1000}, "frames": 600},
+  "audio": {"file": "footage.wav", "codec": "pcm_s16le", "rate": 48000, "channels": 2,
+            "samples": 480000, "sha256": "…"},
   "display": {"logical_width": 1920.0, "logical_height": 1080.0, "scale": 1.0},
   "script": {"file": "script.footage", "sha256": "…"},
   "pointer_hidden": false,
@@ -371,7 +385,8 @@ mark restart
 - `caret`: when the focused window has a visible text caret, `[x, y, width, height]` in video pixels (the text-input cursor rectangle, placed as drawn) so a film can follow typing.
 - `marks`: frames named by script `mark` lines.
 - `presses`: pointer button presses in press order—`button` (`primary`, `secondary`, `middle`), `time` (down) and `released` (up; absent if recording ended first) in seconds from frame 0, and `at` (hot spot then).
-- `sounds`: desktop generation sound requests—`event` (`window_minimise`, `notification`, or key's `typing_enter` when Typing sounds is on), `theme` preference name at that instant, and `time` in seconds from frame 0. The recording itself holds no sound; the background bed, app-played sounds, and events a theme leaves silent are omitted.
+- `sounds`: desktop generation sound requests—`event` (`window_minimise`, `notification`, or key's `typing_enter` when Typing sounds is on), `theme` preference name at that instant, and `time` in seconds from frame 0. The background bed, app-played sounds, what a theme's own module plays, and events a theme leaves silent are omitted.
+- `audio`: the sound file, `samples` per channel (video length to the nearest sample), and `sha256` of the whole file. Absent from recordings made before they had sound.
 - `keys`: keys pressed by the hand, in order—`key` (character, `space`, `enter`, `f4`), held `modifiers` (`shift`, `altgr`, `ctrl`, `alt`, `super`), and `time` down in seconds from frame 0.
 - `pointer_hidden`: `true` when frames were composed without the pointer (`pointer hidden`); `frames[i].pointer` still records its position.
 - `exact`: `false` when frames do not follow from the script alone (shows the browser, reaches the internet, or runs a repository app's background half). `network` is `"internet"` when the browser could reach it, absent otherwise.
@@ -379,11 +394,25 @@ mark restart
 
 Readers should ignore unknown fields; changing an existing field's meaning raises `version`.
 
+## Sound
+
+No sound device takes part. The generation writes down every sound it asks for, whole—definition, seed, pan and instant (`crates/seeddesk-shell-status/src/sound.rs`, `journal`)—and the recorder (`src/compositor/footage/audio.rs`) renders them with the desktop's own code on the recording's clock: `Sound::render_with` for event sounds, `ThemeStream` (which the live theme-audio worker runs too) for keystrokes and the background bed. `footage.wav` starts with frame 0 and ends with the last frame, cutting what still rings there; sounds begun before frame 0 are left out, except a background bed, which is already playing. The machine's volume plays no part: every sound is at its theme's own level, summed as a sound server sums them.
+
+| What is heard | What the script needs |
+| --- | --- |
+| Theme events (opening, closing, minimising a window, notifications …), placed left to right where the theme does | nothing (`appearance event_sounds false` silences them) |
+| Typing sounds, one a key typed into a window | `appearance typing_sounds true` before typing |
+| Background sounds | `appearance ambient_sounds true`; fades in over 3 s, so set it in the scene with `lead-in 4s` to have it full from frame 0 |
+
+Original has no typing or background sounds and keeps window events silent. As on the desktop, at most 16 event sounds ring at once. The background bed's chance events come from a fixed seed: the same script sounds the same every time.
+
+**Not in the file:** what a theme's own module plays (Soundboard's strings), with `theme-artwork full` too, and whatever an application plays itself (Video Editor, Stopwatch, the browser), which also never hushes the background bed as it would on a live desktop. A film adds those on its own.
+
 ## How a recording stays exact
 
-Script time and the session's manual clock are one: frame `n` is composed `n` refresh periods after frame 0, and the hand acts at exact script instants between frames, stamped like human input. `make footage VERIFY=1` records a script twice and names the first differing frame to check new scripts or app adapters. After every press, release, key, typed character, and pointer move, the recorder tells the time again (clock standing still) and waits for every answer so app requests to the desktop (minimising a window, setting a cursor) land at that instant regardless of process speed. `footage_mutator_tests.rs` records Mutator stopped except while queried (`player::Typing::ToStoppedApplications`) and requires identical frames to an ordinary run.
+Script time and the session's manual clock are one: frame `n` is composed `n` refresh periods after frame 0, and the hand acts at exact script instants between frames, stamped like human input. `make footage VERIFY=1` records a script twice and names the first differing frame (or that only the sound differs) to check new scripts or app adapters. After every press, release, key, typed character, and pointer move, the recorder tells the time again (clock standing still) and waits for every answer so app requests to the desktop (minimising a window, setting a cursor) land at that instant regardless of process speed. `footage_mutator_tests.rs` records Mutator stopped except while queried (`player::Typing::ToStoppedApplications`) and requires identical frames to an ordinary run.
 
-Time-only broker visuals (living background, screen effect) use `clock::drawing_monotonic` from session start, and theme particles seed by prior particle count rather than process, staying deterministic. Theme window effects and desktop switches reach the broker as `PresentationTrack`s from adoption time; every kept frame draws them at its own instant for the full theme `motion` duration (Conversation Pit's cube turns 520 ms; Paper's window minimises as a paper plane in 460 ms). The broker stores track and emitter start times by identity in one table, assigned distinct identities by the generation (`window_bend.rs`, `particles.rs`); `window_motion.rs`'s `a_desktop_switch_turns_over_frames_and_its_inventory_is_answered_throughout` verifies the cube frame by frame.
+Time-only visuals (a bundle's living background and screen materials) use `clock::drawing_monotonic` from session start, and theme particles seed by prior particle count rather than process, staying deterministic. Theme window effects and desktop switches reach the broker as `PresentationTrack`s from adoption time; every kept frame draws them at its own instant for the full theme `motion` duration (Conversation Pit's cube turns 520 ms; Paper's window minimises as a paper plane in 460 ms). The broker stores track and emitter start times by identity in one table, assigned distinct identities by the generation (`window_bend.rs`, `particles.rs`); `window_motion.rs`'s `a_desktop_switch_turns_over_frames_and_its_inventory_is_answered_throughout` verifies the cube frame by frame.
 
 The generation's motion clock advances only with handed wake-ups measured from the previous one. While waiting for a far wake-up (e.g., 1 min with Start menu open), the broker first hands time up to any key, click, or other event arriving a refresh or more after the last measurement (`catch_up_desktop_wake` in `src/compositor/runtime/events.rs`), so triggered effects run their full theme time (e.g., opening a window from Start menu after a pause runs full `window_open`), measured frame by frame by `window_motion.rs`'s `a_program_opened_from_the_start_menu_after_a_pause_opens_over_its_theme_s_whole_time`.
 
@@ -397,8 +426,8 @@ Separate app processes cannot read the harness clock; an app's **footage build**
 - App worker threads whose result will be drawn should carry `seeddesk_app_window::footage::Hold` (created in the requesting handler, `finish`ed when publishing, dropped on the loop once consumed or abandoned): while held, the loop pauses post-dispatch progress so the result arrives in the same turn, and the recorder answer waits until every hold drops. Calculator's evaluator carries one (`apps/calculator/src/work.rs`); its card pictures need none (finished during window draw; see [Pictures the graphics card draws](#pictures-the-graphics-card-draws)); `mutator`'s footage role owns headless worker lanes directly. Polling apps call `seeddesk_app_window::footage::hold_while` at poll end while state shows drawable work under way (Notepad, File Explorer, Paint, Settings' Appearance page), holding the answer while the app polls in real time until consumed. Never hold for an app's own timer (runs on recorder clock, so holding stops that clock—File Explorer holds for search subfolder walks, not the post-typing pause) or work awaiting a person (file question, password). Remaining unheld worker threads (other Settings pages, asset-repository apps), real-clock reads, or host sysfs/hardware state can shift a frame across takes; `VERIFY=1` finds the frame and a hold repairs it.
 
 Determinism tests run each recording in its own process/clock and require identical frame digests and sidecars unless noted:
-- `src/compositor/footage/tests.rs`: desktop script twice.
-- `src/compositor/footage_client_tests.rs`: Calculator script twice (plus once with `player::Typing::EachAnswered` giving each key event its own time with identical frames, and switching theme in the same frame as desktop); SeedTerm typing `make build` at its sealed shell twice (plus a failing test typing a command with no scripted output, naming it).
+- `src/compositor/footage/tests.rs`: desktop script twice. `src/compositor/footage/audio_tests.rs` holds the mix: length, instants, speakers, pitch, the bed.
+- `src/compositor/footage_client_tests.rs`: Calculator script twice (plus once with `player::Typing::EachAnswered` giving each key event its own time with identical frames, and switching theme in the same frame as desktop); SeedTerm typing `make build` at its sealed shell twice (plus a failing test typing a command with no scripted output, naming it); Calculator typed into, minimized and brought back once, each key heard at its instant and each of the two window sounds at its instant and pitch in `footage.wav`.
 - `src/compositor/footage_mutator_tests.rs`:
   - Mutator script twice: Opus chat answering with progress line and `reply`, New chat with typed message, offer + Try this version and Approve & merge, theme switch, and title-bar Minimize.
   - Review PR… twice: dialog before press, both review chats listed and Quarantine card after.
@@ -406,7 +435,7 @@ Determinism tests run each recording in its own process/clock and require identi
   - `a_landing_held_for_dependency_approval_records_the_same_twice`: two young releases twice—Approve and Decline buttons, no second Decline after declining, each release gone on approval, landed after last approval.
   - `gates_and_landings_record_the_same_twice`: two chats' gates/landing twice—Try this version after pass, Merge untested, nothing to press once queued, Restart SeedDesk only after landing, Confirm restart after press (each state drawn differently); plus once confirming Restart SeedDesk (must fail saying so).
   - Test Jobs page of a busy pool twice: running/waiting jobs and owners by name, recorded checkout's job/file tab counts, running job's time growing.
-  - Maintainer Mode once: Review PR… in sidebar, attention sign switching to **Chats waiting** between the frames just before and after `ATTENTION_SETTLE`.
+  - Maintainer Mode once: Review PR… in sidebar, attention sign switching to **Chats waiting: 1** between the frames just before and after `ATTENTION_SETTLE`.
 
 ## The Task Manager
 

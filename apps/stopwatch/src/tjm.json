@@ -1,4 +1,14 @@
 {
+  "activation.rs": {
+    "jobs": [
+      "fmt-app-stopwatch",
+      "build-rust-app-stopwatch",
+      "clippy-app-stopwatch",
+      "tests-app-stopwatch",
+      "build-app-stopwatch",
+      "check-app-stopwatch"
+    ]
+  },
   "app.rs": {
     "jobs": [
       "fmt-app-stopwatch",
@@ -148,6 +158,16 @@
     ]
   },
   "sound.rs": {
+    "jobs": [
+      "fmt-app-stopwatch",
+      "build-rust-app-stopwatch",
+      "clippy-app-stopwatch",
+      "tests-app-stopwatch",
+      "build-app-stopwatch",
+      "check-app-stopwatch"
+    ]
+  },
+  "startup_state.rs": {
     "jobs": [
       "fmt-app-stopwatch",
       "build-rust-app-stopwatch",

@@ -22,6 +22,10 @@ pub const STYLE: Style = Style {
     titled: false,
     margin: seeddesk_ui::appearance::theme::settings::SettingsSpacing::ORIGINAL.form_margin,
     radius: seeddesk_ui::appearance::theme::settings::SettingsShape::ORIGINAL.form_radius,
+    track: Some(
+        seeddesk_ui::appearance::theme::settings::SettingsSpacing::ORIGINAL
+            .page_keyboard_scrollbar_width,
+    ),
     palette,
 };
 
@@ -29,6 +33,7 @@ fn style() -> Style {
     Style {
         margin: seeddesk_ui::appearance::theme::with(|t| t.spacing.settings.form_margin),
         radius: seeddesk_ui::appearance::theme::with(|t| t.shape.settings.form_radius),
+        track: Some(crate::theme::spacing(|s| s.page_keyboard_scrollbar_width)),
         ..STYLE
     }
 }
@@ -59,6 +64,20 @@ pub type Overlay = Box<dyn FnMut(&mut Canvas<'_>, &App)>;
 pub struct FormPage {
     app: App,
     overlay: Option<Overlay>,
+    /// The setting a search asked for before the form had read its rows. It is shown as soon as
+    /// they hold it, unless the person has begun using the form meanwhile.
+    pending_reveal: Option<String>,
+}
+
+/// What a catalog setting may be called on a page: as the search showed it, as the service pages
+/// word it, and in English, which is also how a page without its own translation says it.
+fn names_of(setting: &str) -> [&str; 3] {
+    let language = seeddesk_app_services::regional::preferences().language;
+    [
+        crate::localization::CATALOG.text_or_key(language, setting),
+        crate::service_locale::CATALOG.text_or_key(language, setting),
+        setting,
+    ]
 }
 
 impl FormPage {
@@ -71,7 +90,14 @@ impl FormPage {
         Self {
             app: App::new(text, title, model, wake, STYLE).with_theme_style(style),
             overlay: None,
+            pending_reveal: None,
         }
+    }
+
+    fn show_setting(&mut self, setting: &str) -> bool {
+        names_of(setting)
+            .into_iter()
+            .any(|name| self.app.reveal_setting(name))
     }
 
     /// The containing window checks the origin of a personal press in
@@ -89,6 +115,20 @@ impl FormPage {
 impl Page for FormPage {
     fn leaving(&mut self) {
         self.app.keyboard_left();
+    }
+
+    fn shown(&mut self, shown: bool) {
+        if !shown {
+            self.pending_reveal = None;
+        }
+        self.app.set_shown(shown);
+    }
+
+    fn reveal(&mut self, setting: &str) -> bool {
+        let found = self.show_setting(setting);
+        // Reading may still move or add rows, so what was shown before is shown again after it.
+        self.pending_reveal = (!self.app.loaded()).then(|| setting.to_owned());
+        found
     }
 
     fn key_before_commands(
@@ -159,6 +199,7 @@ impl Page for FormPage {
         self.app.command_table()
     }
     fn command(&mut self, _: &mut Input, action: u32) -> bool {
+        self.pending_reveal = None;
         self.app.run_table_command(action)
     }
 
@@ -179,7 +220,13 @@ impl Page for FormPage {
         if let Some(input) = input {
             changed |= input.poll(&mut self.app, now);
         }
-        changed | self.app.poll()
+        changed |= self.app.poll();
+        if self.app.loaded() {
+            if let Some(setting) = self.pending_reveal.take() {
+                changed |= self.show_setting(&setting);
+            }
+        }
+        changed
     }
 
     fn wait(&self) -> Option<Duration> {
@@ -196,11 +243,11 @@ impl Page for FormPage {
     }
 
     fn key(&mut self, input: &mut Input, event: &KeyEvent, modifiers: Modifiers) -> bool {
-        let in_field = self
-            .app
-            .focus
-            .as_ref()
-            .is_some_and(|id| self.app.fields.contains_key(id));
+        self.pending_reveal = None;
+        let typing = self.app.focus.as_ref().is_some_and(|id| {
+            self.app.fields.contains_key(id) || self.app.numbers.contains_key(id)
+        });
+        let held = modifiers.ctrl || modifiers.alt || modifiers.shift || modifiers.logo;
         let field_modifiers = keys::modifiers(modifiers);
         if input.key(
             &mut self.app,
@@ -212,9 +259,9 @@ impl Page for FormPage {
         }
         let typed = keys::typed_text(event.keysym.raw(), event.utf8.as_deref(), field_modifiers);
         let key = match seeddesk_control_ui::key_of(event.keysym, modifiers) {
-            // Space presses the row the keyboard is on, as Enter does; typed
-            // into a field it is a space.
-            _ if event.keysym == Keysym::space && !in_field => Key::Enter,
+            // Space alone presses the row the keyboard is on, as Enter does;
+            // typed into a field or a number it is a space.
+            _ if event.keysym == Keysym::space && !typing && !held => Key::Enter,
             Some(key) => key,
             None => Key::Character,
         };
@@ -240,6 +287,12 @@ impl Page for FormPage {
         (x, y): (f64, f64),
         modifiers: Modifiers,
     ) -> bool {
+        if matches!(
+            kind,
+            PointerEventKind::Press { .. } | PointerEventKind::Axis { .. }
+        ) {
+            self.pending_reveal = None;
+        }
         let text_handled = match kind {
             PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
                 input.motion(&mut self.app, x)
@@ -267,6 +320,11 @@ impl Page for FormPage {
             }
             PointerEventKind::Release { button, .. } if *button == BTN_LEFT => {
                 self.app.release(x, y)
+            }
+            PointerEventKind::Axis { vertical, .. }
+                if vertical.discrete != 0 && self.app.wheel_number(x, y, vertical.discrete) =>
+            {
+                true
             }
             PointerEventKind::Axis { vertical, .. } => self.app.wheel(Wheel::of(vertical)),
             PointerEventKind::Press { .. } | PointerEventKind::Release { .. } => false,

@@ -146,8 +146,6 @@ pub fn dialog_spec<'a>(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Layout {
     pub window: Rect,
-    pub header: Rect,
-    pub title: Rect,
     pub body: Rect,
     pub split: Split,
     pub sidebar: SidebarLayout,
@@ -306,16 +304,12 @@ impl Layout {
 #[must_use]
 pub fn compute(app: &App) -> Layout {
     let window = Rect::new(0, 0, app.width, app.height);
-    let (header, rest) = window.split_top(theme::header_height());
-    let (middle, status) = rest.split_bottom(Style::document().height);
+    let (middle, status) = window.split_bottom(Style::document().height);
     let body = middle.inset(theme::role_padding());
-    let title = header.inset_xy(theme::role_padding(), 0);
     let split = app.column_split.layout(body, 1, &divider_style());
 
     Layout {
         window,
-        header,
-        title,
         body,
         split,
         sidebar: sidebar(app, split.first),
@@ -656,8 +650,6 @@ mod tests {
                 app.resized(width, height);
                 let layout = compute(&app);
                 let mut areas = vec![
-                    layout.header,
-                    layout.title,
                     layout.body,
                     layout.sidebar.area,
                     layout.sidebar.rows_area,
@@ -678,6 +670,14 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_panels_start_at_the_top_under_the_windows_own_header() {
+        let layout = compute(&filled_item(0));
+        assert_eq!(layout.body.y, theme::role_padding());
+        assert_eq!(layout.sidebar.area.y, layout.body.y);
+        assert_eq!(layout.detail.area.y, layout.body.y);
     }
 
     #[test]

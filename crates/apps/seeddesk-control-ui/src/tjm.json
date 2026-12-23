@@ -193,5 +193,25 @@
       "clippy-seeddesk-control-ui"
     ],
     "flake": true
+  },
+  "form_activity_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-control-ui",
+      "@app-test-builds-using-seeddesk-control-ui",
+      "@app-tests-of-seeddesk-control-ui",
+      "py-gate-records",
+      "clippy-seeddesk-control-ui"
+    ],
+    "flake": true
+  },
+  "form_layout_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-control-ui",
+      "@app-test-builds-using-seeddesk-control-ui",
+      "@app-tests-of-seeddesk-control-ui",
+      "py-gate-records",
+      "clippy-seeddesk-control-ui"
+    ],
+    "flake": true
   }
 }

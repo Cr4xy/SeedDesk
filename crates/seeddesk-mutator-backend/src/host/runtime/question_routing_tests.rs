@@ -1112,6 +1112,7 @@ fn park_for_children(runtime: &mut ChatHostRuntime, id: char) -> String {
         coordinator: false,
         children: true,
         child_change: None,
+        child_changes: Vec::new(),
         id: id.to_string().repeat(32),
         model: MODEL_B,
         wake_on: crate::landing_wait::WakeOn::Any,

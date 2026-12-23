@@ -645,7 +645,7 @@ fn inline_confirmation_covers_all_six_modes_stale_serial_and_snapshot_refresh() 
 }
 
 #[test]
-fn error_pending_unverified_and_failed_load_refresh_snapshot_and_scrollable_detail() {
+fn error_pending_unverified_and_failed_load_refresh_snapshot_and_say_the_detail_once() {
     let (mut missing, _) = page_with(Err(Failure::HelperMissing), Ok(StatusMessage::Prepared));
     settle(&mut missing);
     let notice = missing.view().notice.expect("helper missing notice");
@@ -658,7 +658,7 @@ fn error_pending_unverified_and_failed_load_refresh_snapshot_and_scrollable_deta
 
     // Failed Load refreshes the snapshot immediately so a transition into
     // root_state_unverified hides Load buttons and suppresses redundant badges,
-    // while keeping recovery commands available in both notice and scrollable error:detail.
+    // while the notice keeps the recovery commands in view, once, however long the list.
     let mut target = saved_build('e', "2026-11-29T00:00:00Z", "2026-11-29T00:00:00Z");
     target.requires_root_switch = true;
     let initial = Snapshot {
@@ -708,11 +708,11 @@ fn error_pending_unverified_and_failed_load_refresh_snapshot_and_scrollable_deta
             && notice.contains("sudo /usr/lib/seeddesk/root-state-activate v1 aaa"),
         "{notice}"
     );
-    let scrollable_detail = row_label(&page, "error:detail");
-    assert!(
-        scrollable_detail.contains("sudo /usr/lib/seeddesk/root-state-activate v1 aaa"),
-        "{scrollable_detail}"
-    );
+    assert!(!page
+        .view()
+        .rows
+        .iter()
+        .any(|row| row.label.contains("root-state-activate")));
     assert!(row_label(&page, "root:state").contains("damaged or unverified"));
     assert!(!page.view().rows.iter().any(|r| r.id.ends_with(":load")));
     let heading = row_label(
@@ -727,6 +727,32 @@ fn error_pending_unverified_and_failed_load_refresh_snapshot_and_scrollable_deta
         !heading.contains("System package archive unavailable"),
         "{heading}"
     );
+}
+
+#[test]
+fn every_saved_build_is_listed_however_many_there_are() {
+    let saved_builds: Vec<_> = (0..200)
+        .map(|index| {
+            let mut item = saved_build('a', "2026-11-29T04:00:00Z", "2026-11-29T04:30:00Z");
+            item.saved_build_id = format!("{index:064x}");
+            item
+        })
+        .collect();
+    let snapshot = Snapshot {
+        root_state_pending: false,
+        root_state_unverified: false,
+        in_live_session: true,
+        saved_builds,
+    };
+    let (mut page, _) = page_with(Ok(snapshot), Ok(StatusMessage::Prepared));
+    settle(&mut page);
+    let headings = page
+        .view()
+        .rows
+        .iter()
+        .filter(|row| row.id.starts_with("saved_build:") && row.id.ends_with(":heading"))
+        .count();
+    assert_eq!(headings, 200);
 }
 
 #[test]

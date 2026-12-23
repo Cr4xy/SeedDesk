@@ -6,6 +6,9 @@ use seeddesk_app_services::regional;
 use std::ops::Range;
 
 use crate::app::{App, Command, Tab};
+use crate::content_colours::{
+    came_in, came_in_strong, filler_stripe, link, role_faint_text, went_out, went_out_strong, Inks,
+};
 use crate::dialog::{ActionAnswer, Modal};
 use crate::document::TAB_WIDTH;
 use crate::font::Fonts;
@@ -18,6 +21,7 @@ use seeddesk_app_drawing::text::Align;
 use seeddesk_app_widgets::controls::{self, Look};
 use seeddesk_app_widgets::dialog;
 use seeddesk_app_widgets::find_bar;
+use seeddesk_app_widgets::menu;
 use seeddesk_app_widgets::scroll_view::{Extent, ScrollView};
 use seeddesk_app_widgets::split_pane::{Sizes, Split, SplitStyle};
 use seeddesk_app_widgets::status_line::{self, Line, StatusLine, Words};
@@ -35,10 +39,6 @@ use seeddesk_ui::ButtonState;
 const BAR: u32 = seeddesk_app_widgets::tabs::DOCUMENT_GROUND;
 #[cfg(test)]
 pub const EDITOR_BACKGROUND: u32 = theme::FIELD;
-/// Line numbers and comments, a step quieter than muted text.
-pub const FAINT_TEXT: u32 = seeddesk_ui::appearance::theme::widgets::WidgetPalette::ORIGINAL
-    .app_notepad_view_faint_text
-    .argb();
 /// The wash behind a place the search found, which is every match except the
 /// one being shown — that one is selected, and draws as a selection does.
 #[cfg(test)]
@@ -56,14 +56,6 @@ fn bar() -> u32 {
 fn find_match() -> u32 {
     find_bar::role_match()
 }
-/// A line that went out, and the words on it that did.
-pub const WENT_OUT: u32 = 0xff3d_1f25; // theme-ratchet: content
-pub const WENT_OUT_STRONG: u32 = 0xff78_2e39; // theme-ratchet: content
-/// A line that came in, and the words on it that did.
-pub const CAME_IN: u32 = 0xff1b_3a27; // theme-ratchet: content
-pub const CAME_IN_STRONG: u32 = 0xff2a_6a3c; // theme-ratchet: content
-pub const FILLER_STRIPE: u32 = 0xff24_2932; // theme-ratchet: content
-
 /// The space around a rendered page, in logical pixels.
 pub const PAGE_MARGIN: i32 = 24;
 
@@ -72,20 +64,31 @@ pub const PAGE_MARGIN: i32 = 24;
 /// intact.
 pub const MARKED_LINE_BYTES: usize = 16 * 1024;
 
-pub const fn token_colour(token: crate::highlight::Token) -> u32 {
-    use crate::highlight::Token;
-    match token {
-        Token::Key => 0xff7c_c4fa,     // theme-ratchet: content
-        Token::String => 0xffa5_d6a7,  // theme-ratchet: content
-        Token::Number => 0xfff2_b77a,  // theme-ratchet: content
-        Token::Literal => 0xffc7_92ea, // theme-ratchet: content
-        Token::Punctuation => theme::TEXT_MUTED,
-        Token::Comment => FAINT_TEXT,
-        Token::Invalid => theme::TEXT_ERROR,
-        Token::Keyword => 0xffff_8fa3,    // theme-ratchet: content
-        Token::Type => 0xffff_d479,       // theme-ratchet: content
-        Token::Function => 0xff82_aaff,   // theme-ratchet: content
-        Token::Annotation => 0xff80_cbc4, // theme-ratchet: content
+/// The inks one row of text is drawn in: those for what the whole row stands
+/// on, and for the changed words on it, by their places in the line.
+struct RowInks<'a> {
+    row: &'a Inks,
+    strong: &'a Inks,
+    changed: Vec<Range<usize>>,
+}
+
+impl<'a> RowInks<'a> {
+    const fn all(row: &'a Inks) -> Self {
+        Self {
+            row,
+            strong: row,
+            changed: Vec::new(),
+        }
+    }
+
+    fn at(&self, byte: usize) -> &'a Inks {
+        let index = self.changed.partition_point(|part| part.end <= byte);
+        let changed = self.changed.get(index);
+        if changed.is_some_and(|part| part.start <= byte) {
+            self.strong
+        } else {
+            self.row
+        }
     }
 }
 
@@ -131,9 +134,6 @@ pub enum Control {
     ComparisonDivider,
     ModalField,
     ModalAccept,
-    /// **Replace this one**, on the Replace panel while Find shows a match
-    /// inside the place being replaced in.
-    ModalReplaceOne,
     ModalCancel,
     ModalAnswer(Unsaved),
     ActionAnswer(ActionAnswer),
@@ -151,8 +151,13 @@ pub use seeddesk_app_widgets::scrollbar::Scrollbar;
 #[derive(Clone, Debug)]
 pub struct NoticeBand {
     pub rect: Rect,
+    /// Every row of the message, wherever it is scrolled to.
     pub message_rect: Rect,
+    /// What scrolls: the message while its answers fit below it, and everything in a window too
+    /// small for that.
     pub viewport: Rect,
+    /// Where the answers show.
+    pub answers: Rect,
     pub extent: Extent,
     pub scrollbar: Option<Scrollbar>,
     pub message: String,
@@ -193,8 +198,6 @@ pub struct NameLayout {
     pub field: Rect,
     pub accept: Rect,
     pub cancel: Rect,
-    /// **Replace this one**, between the two, when the panel offers it.
-    pub one: Option<Rect>,
 }
 
 #[derive(Clone, Debug)]
@@ -269,18 +272,10 @@ pub struct ModalLayout {
 pub fn modal_answers(modal: &Modal) -> Vec<dialog::Button<'_>> {
     match modal {
         Modal::Name(prompt) => {
-            let mut answers = vec![dialog::Button::plain(crate::messages::text("Cancel"))];
-            if prompt
-                .replace
-                .as_ref()
-                .is_some_and(|ask| ask.current.is_some())
-            {
-                answers.push(dialog::Button::plain(crate::messages::text(
-                    "Replace this one",
-                )));
-            }
-            answers.push(dialog::Button::primary(prompt.accept_label()));
-            answers
+            vec![
+                dialog::Button::plain(crate::messages::text("Cancel")),
+                dialog::Button::primary(prompt.accept_label()),
+            ]
         }
         Modal::Action { question, .. } => question_buttons(question),
         Modal::Confirm(confirm) => question_buttons(&confirm.question),
@@ -301,7 +296,7 @@ pub fn modal_spec<'a>(modal: &'a Modal, answers: &'a [dialog::Button<'a>]) -> di
 
 /// How wide a panel whose answers are `answers` has to be for them to stand
 /// side by side, and never narrower than a question is.
-fn answers_width(answers: &[dialog::Button], text: &seeddesk_app_drawing::text::Text) -> i32 {
+pub fn answers_width(answers: &[dialog::Button], text: &seeddesk_app_drawing::text::Text) -> i32 {
     let style = dialog::DialogStyle::standard();
     let needed = answers
         .iter()
@@ -315,9 +310,18 @@ fn answers_width(answers: &[dialog::Button], text: &seeddesk_app_drawing::text::
     needed.max(dialog::standard_width())
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct SyntaxName {
+    pub rect: Rect,
+    pub name: &'static str,
+}
+
 #[derive(Clone, Debug)]
 pub struct Layout {
     pub editor_font: crate::editor::EditorFont,
+    /// Every command as it stood when this was laid out, which the toolbar is placed, drawn and
+    /// described from.
+    pub commands: std::rc::Rc<seeddesk_app_documents::commands::Table<Command>>,
     pub inactive: Vec<Rect>,
     pub window: Rect,
     pub tabs: TabStrip,
@@ -325,6 +329,9 @@ pub struct Layout {
     pub toolbar: Rect,
     pub tools: Vec<ToolButton>,
     pub caret_readout: Rect,
+    /// Whether pressing the readout asks for a line to go to, which it does
+    /// wherever it says where the caret is.
+    pub readout_goes: bool,
     pub notice: Option<NoticeBand>,
     pub find: Option<find_bar::Placed>,
     pub editor: Rect,
@@ -336,6 +343,9 @@ pub struct Layout {
     /// **Cancel** at the far end of the status line, while a text command
     /// runs on the tab in front.
     pub cancel_tool: Option<Rect>,
+    /// What the text in front is coloured as, at the far end of the status line, where pressing
+    /// it lists the others. Pictures have none.
+    pub syntax: Option<SyntaxName>,
     pub modal: Option<ModalLayout>,
     pub spelling: Option<crate::spelling_panel::Placed>,
     /// One line of editor text, top to top.
@@ -352,6 +362,9 @@ pub struct Layout {
     /// The tooltip naming a tab's file, while it is shown. Unlike everything
     /// else here it is measured in logical pixels, as every shared tooltip is.
     pub tab_tip: Option<tooltip::Tooltip>,
+    /// The menu a right click or the Menu key opened, in logical pixels like
+    /// every shared menu.
+    pub menu: Option<menu::Placed>,
 }
 
 impl Layout {
@@ -384,15 +397,35 @@ pub fn comparison_style() -> SplitStyle {
     }
 }
 
+#[cfg(test)]
+thread_local! { static LAYOUTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+/// How often a window was laid out on this thread since last asked.
+#[cfg(test)]
+pub(crate) fn take_layouts() -> usize {
+    LAYOUTS.with(|made| made.replace(0))
+}
+
 /// Measures the window and breaks the active tab into display rows at the measured text width.
 pub fn layout(app: &mut App, fonts: &mut Fonts) -> Layout {
+    #[cfg(test)]
+    LAYOUTS.with(|made| made.set(made.get() + 1));
+    app.settle_context_menu();
+    app.settle_replace();
     let mut layout = lay_out_bands(app, fonts);
+    let syntax = layout
+        .syntax
+        .map(|syntax| logical(syntax.rect, app.scale.max(1)));
+    layout.menu = app.place_context_menu(&fonts.text, syntax);
     layout.tab_tip = tab_tip(app, &layout, fonts);
     let now = seeddesk_ui::clock::behaviour();
     app.notice_viewport = layout
         .notice
         .as_ref()
         .map_or(Rect::EMPTY, |band| band.viewport);
+    if let Some(panes) = layout.comparison {
+        app.reference_columns =
+            usize::try_from(panes.left_text.width / layout.advance.max(1)).map_or(1, |n| n.max(1));
+    }
     let cause = layout.notice.as_ref().map(|band| {
         (
             band.message.clone(),
@@ -411,7 +444,7 @@ pub fn layout(app: &mut App, fonts: &mut Fonts) -> Layout {
         targets.extend(
             band.buttons
                 .iter()
-                .map(|b| (b.control.clone(), b.rect.intersect(band.viewport))),
+                .map(|b| (b.control.clone(), b.rect.intersect(band.answers))),
         );
     }
     if let Some(band) = layout.find {
@@ -435,6 +468,12 @@ pub fn layout(app: &mut App, fonts: &mut Fonts) -> Layout {
                 *rect,
             ));
         }
+        targets.extend(placed.suggestions.iter().enumerate().map(|(index, rect)| {
+            (
+                Control::Spelling(crate::spelling_panel::Part::Suggestion(index)),
+                *rect,
+            )
+        }));
     }
     targets.extend(
         layout
@@ -453,7 +492,7 @@ fn lay_out_bands(app: &mut App, fonts: &mut Fonts) -> Layout {
     // The window's own words are measured at the screen's scale, as they are
     // drawn; everything they decide is a whole number of logical pixels.
     fonts.text.set_scale(scale);
-    let editor_size = unit(seeddesk_ui::appearance::metric(15));
+    let editor_size = unit(app.editor_text_size());
     let line = unit(chrome_line());
     let editor_metrics = fonts.metrics(editor_size);
     let window = Rect::new(0, 0, app.width.max(1), app.height.max(1));
@@ -502,15 +541,18 @@ fn lay_out_bands(app: &mut App, fonts: &mut Fonts) -> Layout {
     app.tab_geometry = Some(tabs.clone());
     let toolbar_height = line + unit(12);
     let toolbar = Rect::new(0, tab_bar.bottom(), window.width, toolbar_height);
-    let tools = lay_out_tools(app, fonts, &toolbar, scale);
+    let readout_width = unit(readout_width(app, fonts, toolbar.width / scale));
     let caret_readout = Rect::new(
-        (toolbar.right() - unit(148)).max(0),
-        toolbar.y,
-        unit(140).min(toolbar.width),
-        toolbar.height,
+        (toolbar.right() - unit(4) - readout_width).max(0),
+        toolbar.y + unit(4),
+        readout_width,
+        (toolbar.height - unit(8)).max(0),
     );
+    let commands = std::rc::Rc::new(app.command_table());
+    let tools = lay_out_tools(&commands, fonts, toolbar, caret_readout, scale);
+    let readout_goes = app.picture().is_none() && app.active_tab().is_some();
 
-    let (status, cancel_tool) = status_line(app, fonts, window, scale);
+    let (status, cancel_tool, syntax) = status_line(app, fonts, window, scale);
 
     let mut notice = app.active_tab().and_then(|tab| {
         lay_out_notice(
@@ -531,8 +573,11 @@ fn lay_out_bands(app: &mut App, fonts: &mut Fonts) -> Layout {
         app.notice_extent = band.extent;
         app.notice_scroll.clamp(band.extent);
         let offset = app.notice_scroll.offset() as i32;
-        for button in &mut band.buttons {
-            button.rect = button.rect.offset(0, -offset);
+        band.message_rect = band.message_rect.offset(0, -offset);
+        if band.answers == band.viewport {
+            for button in &mut band.buttons {
+                button.rect = button.rect.offset(0, -offset);
+            }
         }
         band.scrollbar = band.extent.scrolls().then(|| {
             app.notice_scroll.bar(
@@ -550,7 +595,8 @@ fn lay_out_bands(app: &mut App, fonts: &mut Fonts) -> Layout {
         .as_ref()
         .map_or(toolbar.bottom(), |band| band.rect.bottom());
     let find = app.find.is_open().then(|| {
-        let rect = Rect::new(0, below_notice, window.width, unit(find_bar::height()));
+        let tall = find_bar::height_for(&fonts.text, window.width / scale, &app.find);
+        let rect = Rect::new(0, below_notice, window.width, unit(tall));
         find_bar::Placed::new(&fonts.text, rect, scale, &app.find)
     });
     let editor_top = find
@@ -658,7 +704,6 @@ fn lay_out_bands(app: &mut App, fonts: &mut Fonts) -> Layout {
             );
 
             let tab_state = app.active_tab();
-            let lines = tab_state.map_or(1, |tab| tab.document.line_count());
             let longest = tab_state.map_or(0, Tab::longest_line);
             let text_full = Rect::new(
                 gutter.right(),
@@ -671,20 +716,18 @@ fn lay_out_bands(app: &mut App, fonts: &mut Fonts) -> Layout {
             let fitting_columns =
                 |width: i32| usize::try_from(width / editor_metrics.advance.max(1)).unwrap_or(0);
 
+            let fit = |width: i32| crate::wrap::Fit {
+                columns: fitting_columns(width),
+                pixels: width,
+                size: editor_size,
+                font: fonts.editor_font(),
+            };
             let mut text = text_full;
             if app.wrapping() {
-                // Wrapped lines never overflow horizontally, and if logical line count already
-                // exceeds viewport rows a vertical bar is guaranteed—checking that first avoids
-                // wrapping a long file twice in one frame.
-                let fits = fitting_rows(text_full.height);
-                if lines > fits
-                    || app.fit_rows_shaped(
-                        fitting_columns(text_full.width),
-                        &fonts.editor_font(),
-                        editor_size,
-                        text_full.width,
-                    ) > fits
-                {
+                // Wrapped lines never overflow horizontally, so the only question is whether the
+                // vertical bar takes room from them. The answer is kept apart from the rows the
+                // text is drawn on, which are narrower once it is yes.
+                if app.overflows(&fit(text_full.width), fitting_rows(text_full.height)) {
                     text = Rect::new(
                         text_full.x,
                         text_full.y,
@@ -693,12 +736,7 @@ fn lay_out_bands(app: &mut App, fonts: &mut Fonts) -> Layout {
                     );
                 }
             } else {
-                let content_rows = app.fit_rows_shaped(
-                    fitting_columns(text_full.width),
-                    &fonts.editor_font(),
-                    editor_size,
-                    text_full.width,
-                );
+                let content_rows = app.lay_out_rows(fit(text_full.width));
                 // Each scrollbar takes room from the text, which can bring the other
                 // one out; measuring twice is what settles that without a loop.
                 for _ in 0..2 {
@@ -715,8 +753,7 @@ fn lay_out_bands(app: &mut App, fonts: &mut Fonts) -> Layout {
 
             let rows = fitting_rows(text.height);
             let columns = fitting_columns(text.width);
-            let content_rows =
-                app.fit_rows_shaped(columns, &fonts.editor_font(), editor_size, text.width);
+            let content_rows = app.lay_out_rows(fit(text.width));
             let vertical = (content_rows > rows).then(|| {
                 app.scroll_row.bar(
                     Rect::new(text.right(), text.y, bar_thickness, text.height),
@@ -805,6 +842,7 @@ fn lay_out_bands(app: &mut App, fonts: &mut Fonts) -> Layout {
 
     Layout {
         editor_font: fonts.editor_font(),
+        commands,
         inactive: Vec::new(),
         window,
         tab_ids: app
@@ -816,6 +854,7 @@ fn lay_out_bands(app: &mut App, fonts: &mut Fonts) -> Layout {
         toolbar,
         tools,
         caret_readout,
+        readout_goes,
         notice,
         find,
         editor,
@@ -825,6 +864,7 @@ fn lay_out_bands(app: &mut App, fonts: &mut Fonts) -> Layout {
         horizontal,
         status,
         cancel_tool,
+        syntax,
         spelling: app.spelling_panel.layout(app, &fonts.text, window, scale),
         modal,
         line_height: editor_metrics.height,
@@ -834,6 +874,7 @@ fn lay_out_bands(app: &mut App, fonts: &mut Fonts) -> Layout {
         page,
         expanders,
         tab_tip: None,
+        menu: None,
     }
 }
 
@@ -862,7 +903,12 @@ fn chrome_width(fonts: &Fonts, text: &str, scale: i32) -> i32 {
 
 pub const STATUS_DEFINITION: WidgetSource = widget_source!(Definition);
 
-fn status_line(app: &App, fonts: &Fonts, window: Rect, scale: i32) -> (StatusLine, Option<Rect>) {
+fn status_line(
+    app: &App,
+    fonts: &Fonts,
+    window: Rect,
+    scale: i32,
+) -> (StatusLine, Option<Rect>, Option<SyntaxName>) {
     let style = status_line::Style::document().at_scale(scale);
     let bar = Rect::new(
         0,
@@ -903,22 +949,44 @@ fn status_line(app: &App, fonts: &Fonts, window: Rect, scale: i32) -> (StatusLin
             line = line.detail(Words::faint(tab.subtitle()));
         }
     }
-    let cancel = app.authoring_pending().then(|| {
-        let width = chrome_width(fonts, crate::messages::text("Cancel"), scale) + 24 * scale;
-        Rect::new(
-            bar.right() - style.padding - width,
+    // The buttons at the far end stand beside each other, the last one first.
+    let mut end = bar.right() - style.padding;
+    let mut place = |width: i32| {
+        let rect = Rect::new(
+            end - width,
             bar.y + 2 * scale,
             width,
             (bar.height - 4 * scale).max(0),
-        )
-    });
-    if let Some(cancel) = cancel {
-        line = line.keep(bar.right() - cancel.x);
+        );
+        end = rect.x - 4 * scale;
+        rect
+    };
+    let syntax = app
+        .active_tab()
+        .filter(|tab| tab.pictures.is_none())
+        .map(|tab| {
+            let name = tab.syntax().name();
+            let words = fonts.text.measure(name, theme::small_text_size()) + 2 * READOUT_INSET;
+            SyntaxName {
+                rect: place((words * scale).min(bar.width * 2 / 5)),
+                name,
+            }
+        });
+    let cancel = app
+        .authoring_pending()
+        .then(|| place(chrome_width(fonts, crate::messages::text("Cancel"), scale) + 24 * scale));
+    if let Some(first) = cancel.or(syntax.map(|syntax| syntax.rect)) {
+        line = line.keep(bar.right() - style.padding - first.x);
     }
-    (status_line::lay_out(&fonts.text, bar, line, &style), cancel)
+    (
+        status_line::lay_out(&fonts.text, bar, line, &style),
+        cancel,
+        syntax,
+    )
 }
 
 pub const CANCEL_TOOL_DRAW: WidgetSource = widget_source!(Draw);
+pub const SYNTAX_DRAW: WidgetSource = widget_source!(Draw);
 
 /// Converts a buffer-pixel rect to logical pixels; lossless for whole-logical-pixel boxes and
 /// floors partially scrolled offsets (e.g. tabs) to their starting logical pixel.
@@ -955,34 +1023,70 @@ pub fn tab_style(scale: i32) -> TabStyle {
     TabStyle::document().scaled(scale)
 }
 
-pub fn command_toolbar_area(toolbar: Rect, scale: i32) -> Rect {
+/// The air at either end of the caret readout and of the syntax's name, inside their buttons.
+const READOUT_INSET: i32 = 4;
+
+/// How wide the caret readout is, in logical pixels, in a toolbar this wide. Its figures count as
+/// wide as each other, so the commands beside it stay put until there is one more of them, and
+/// the commands always keep a good part of a narrow window.
+fn readout_width(app: &App, fonts: &Fonts, toolbar: i32) -> i32 {
+    let widest: String = app
+        .caret_readout()
+        .chars()
+        .map(|c| if c.is_ascii_digit() { '0' } else { c })
+        .collect();
+    let needed = fonts.text.measure(&widest, theme::text_size()) + 2 * READOUT_INSET;
+    needed.max(144).min(toolbar * 3 / 5)
+}
+
+/// Where the commands stand: the toolbar up to the caret readout.
+pub fn command_toolbar_area(toolbar: Rect, caret_readout: Rect, scale: i32) -> Rect {
+    let x = toolbar.x / scale + 8;
     Rect::new(
-        toolbar.x / scale + 8,
+        x,
         toolbar.y / scale + 4,
-        (toolbar.width / scale - 156).max(0),
+        (caret_readout.x / scale - x).max(0),
         (toolbar.height / scale - 8).max(0),
     )
 }
 
-fn lay_out_tools(app: &App, fonts: &Fonts, toolbar: &Rect, scale: i32) -> Vec<ToolButton> {
-    let logical = command_toolbar_area(*toolbar, scale);
-    let table = app.command_table();
+fn lay_out_tools(
+    table: &seeddesk_app_documents::commands::Table<Command>,
+    fonts: &Fonts,
+    toolbar: Rect,
+    caret_readout: Rect,
+    scale: i32,
+) -> Vec<ToolButton> {
+    let logical = command_toolbar_area(toolbar, caret_readout, scale);
     table
         .toolbar(logical, &fonts.toolbar)
         .buttons
         .into_iter()
-        .map(|(command, rect)| ToolButton {
-            command,
-            rect: Rect::new(
-                rect.x * scale,
-                rect.y * scale,
-                rect.width * scale,
-                rect.height * scale,
-            ),
-            label: table.get(command).unwrap().name.clone(),
-            enabled: app.command_available(command),
+        .map(|(command, rect)| {
+            let entry = table.get(command).unwrap();
+            ToolButton {
+                command,
+                rect: Rect::new(
+                    rect.x * scale,
+                    rect.y * scale,
+                    rect.width * scale,
+                    rect.height * scale,
+                ),
+                label: entry.name.clone(),
+                enabled: entry.enabled,
+            }
         })
         .collect()
+}
+
+/// Two things a notice says, one after the other, whether or not the first ends its sentence.
+fn joined(first: &str, second: &str) -> String {
+    let stop = if first.ends_with(['.', '!', '?', '…', '。']) {
+        ""
+    } else {
+        "."
+    };
+    format!("{first}{stop} {second}")
 }
 
 fn content_notice(tab: &Tab) -> Option<(String, Vec<(Control, &'static str)>)> {
@@ -993,11 +1097,11 @@ fn content_notice(tab: &Tab) -> Option<(String, Vec<(Control, &'static str)>)> {
         ContentState::Damaged => Some((crate::messages::text("Damaged text — read only. The original bytes are kept; copy the text or save it as a new note.").into(), vec![(Control::SaveNewNote, crate::messages::text("Save as new note"))])),
         ContentState::Ready => {
             if let Some(failure) = &tab.save_failure {
-                let message = tab.recovery_notice.as_ref().map_or_else(|| failure.render(), |note| format!("{failure}. {note}"));
+                let message = tab.recovery_notice.as_ref().map_or_else(|| failure.render(), |note| joined(&failure.render(), &note.render()));
                 let retry = if tab.failed_save_destination().is_some() { Control::RetryFailedSave } else { Control::Command(Command::Save) };
                 let controls = vec![(retry, crate::messages::text("Retry"))];
                 let message = if let Some(protection) = tab.protection_notice() {
-                    format!("{message}. {protection}")
+                    joined(&message, &protection)
                 } else { message };
                 Some((message, controls))
             } else if let Some(message) = tab.protection_notice() {
@@ -1110,7 +1214,7 @@ fn lay_out_notice(
     {
         tab.recovery_notice
             .as_ref()
-            .map_or(message.clone(), |note| format!("{message}. {note}"))
+            .map_or(message.clone(), |note| joined(&message, &note.render()))
     } else {
         message
     };
@@ -1134,36 +1238,57 @@ fn lay_out_notice(
     } else {
         message
     };
-    let height = unit(chrome_line() + 4);
-    let message_height = unit(chrome_line() + 8);
+    let rows = notice_rows(fonts, &message, (rect.width / scale - 24).max(0));
+    let line = unit(notice_line(fonts));
+    let row_count = i32::try_from(rows.len()).unwrap_or(i32::MAX);
+    let message_height = line.saturating_mul(row_count.max(1)) + unit(8);
     let area = Rect::new(
         rect.x + unit(8),
-        rect.y + message_height,
+        rect.y,
         (rect.width - unit(28)).max(0),
         rect.height,
     );
-    let rows = seeddesk_app_widgets::chip::flow(
+    let mut places = seeddesk_app_widgets::chip::flow(
         area,
         controls
             .iter()
             .map(|(_, label)| chrome_width(fonts, label, scale) + unit(20)),
-        height,
+        unit(chrome_line() + 4),
         unit(6),
     );
-    let content_height = rows.last().map_or(0, |row| row.bottom() - area.y);
+    let answers_height = places.last().map_or(0, |row| row.bottom() - area.y);
+    // The air above and below the answers.
+    let (above, below) = (unit(4), unit(4));
     let rect = Rect {
-        height: (message_height + content_height + unit(8)).min(rect.height),
+        height: (message_height + answers_height + above + below).min(rect.height),
         ..rect
     };
-    let viewport = Rect::new(
-        area.x,
-        area.y,
-        area.width,
-        (rect.bottom() - area.y - unit(4)).max(0),
-    );
+    // The answers stay in sight under a long message, which scrolls above them, as long as that
+    // leaves two rows of it to read.
+    let message_room = rect.height - answers_height - above - below;
+    let pinned = message_room >= message_height.min(2 * line + unit(8));
+    let (viewport, answers, content) = if pinned {
+        let (message, answers) = rect.split_top(message_room);
+        (message, answers, message_height)
+    } else {
+        let inside = Rect {
+            height: (rect.height - below).max(0),
+            ..rect
+        };
+        (inside, inside, message_height + answers_height + above)
+    };
+    let top = if pinned {
+        answers.y
+    } else {
+        rect.y + message_height
+    } + above
+        - rect.y;
+    for place in &mut places {
+        *place = place.offset(0, top);
+    }
     let buttons = controls
         .into_iter()
-        .zip(rows)
+        .zip(places)
         .map(|((control, label), rect)| NoticeButton {
             control,
             label,
@@ -1177,13 +1302,63 @@ fn lay_out_notice(
             rect.x + unit(12),
             rect.y,
             (rect.width - unit(24)).max(0),
-            message_height.min(rect.height),
+            message_height,
         ),
         viewport,
-        extent: Extent::pixels(content_height, viewport.height),
+        answers,
+        extent: Extent::pixels(content, viewport.height),
         scrollbar: None,
         buttons,
     })
+}
+
+/// A notice's message in rows no wider than `width`, in logical pixels. Painting wraps it again,
+/// which is also what makes the rows copy as the sentences they were.
+fn notice_rows(fonts: &Fonts, message: &str, width: i32) -> Vec<String> {
+    seeddesk_app_drawing::text::wrap(&fonts.text, message, width.max(1), theme::text_size())
+}
+
+/// The height of one row of a notice's message, in logical pixels.
+fn notice_line(fonts: &Fonts) -> i32 {
+    chrome_line().max(fonts.text.line_height(theme::text_size()))
+}
+
+/// What the two sides of a comparison are called, where the window draws them and where it
+/// describes them.
+pub struct ComparisonNames {
+    pub left: &'static str,
+    pub right: &'static str,
+    pub header: &'static str,
+    pub left_gutter: &'static str,
+    /// The two sides as the divider between them names them.
+    pub divides: (&'static str, &'static str),
+    /// The right side's text, which is typed into unless the comparison was captured.
+    pub right_text: &'static str,
+}
+
+/// A captured comparison shows a change made elsewhere; any other one holds your own version
+/// beside the file.
+pub fn comparison_names(tab: &Tab) -> ComparisonNames {
+    use crate::messages::text;
+    if tab.snapshot.is_some() {
+        ComparisonNames {
+            left: text("Before — read only"),
+            right: text("After — read only"),
+            header: text("Comparing the versions before and after the change"),
+            left_gutter: text("Line numbers before the change"),
+            divides: (text("the version before"), text("the version after")),
+            right_text: text("After — read only"),
+        }
+    } else {
+        ComparisonNames {
+            left: text("Your version — read only"),
+            right: text("On disk now — edit and save it here"),
+            header: text("Comparing your version with the file on disk"),
+            left_gutter: text("Line numbers of your version"),
+            divides: (text("your version"), text("the file on disk")),
+            right_text: text("Text editing area"),
+        }
+    }
 }
 
 fn comparison_message(comparison: &crate::app::Comparison) -> String {
@@ -1218,7 +1393,6 @@ fn lay_out_modal(modal: &Modal, fonts: &Fonts, window: Rect, scale: i32) -> Moda
             field: device.content,
             cancel: device.buttons[0],
             accept: device.buttons[device.buttons.len() - 1],
-            one: (device.buttons.len() == 3).then(|| device.buttons[1]),
         }),
         Modal::Action { question, .. } => {
             PanelLayout::Action(ConfirmLayout::from_question(question, &device.buttons))
@@ -1254,8 +1428,6 @@ pub fn control_at(layout: &Layout, x: f64, y: f64) -> Option<Control> {
                     Control::ModalField
                 } else if name.accept.holds(x, y) {
                     Control::ModalAccept
-                } else if name.one.is_some_and(|one| one.holds(x, y)) {
-                    Control::ModalReplaceOne
                 } else if name.cancel.holds(x, y) {
                     Control::ModalCancel
                 } else {
@@ -1276,6 +1448,9 @@ pub fn control_at(layout: &Layout, x: f64, y: f64) -> Option<Control> {
     }
     if layout.cancel_tool.is_some_and(|cancel| cancel.holds(x, y)) {
         return Some(Control::Command(Command::CancelTextOperation));
+    }
+    if layout.syntax.is_some_and(|syntax| syntax.rect.holds(x, y)) {
+        return Some(Control::Command(Command::ChooseSyntax));
     }
     if layout.tabs.holds(x, y) {
         return layout.tabs.part_at(x, y).and_then(|part| match part {
@@ -1300,13 +1475,19 @@ pub fn control_at(layout: &Layout, x: f64, y: f64) -> Option<Control> {
     {
         return Some(Control::Command(button.command));
     }
+    if layout.readout_goes && layout.caret_readout.holds(x, y) {
+        return Some(Control::Command(Command::GoToLine));
+    }
     if let Some(notice) = &layout.notice {
         if let Some(button) = notice
             .buttons
             .iter()
-            .find(|button| button.rect.intersect(notice.viewport).holds(x, y))
+            .find(|button| button.rect.intersect(notice.answers).holds(x, y))
         {
             return Some(button.control.clone());
+        }
+        if notice.scrollbar.is_some_and(|bar| bar.track.holds(x, y)) {
+            return Some(Control::NoticeScrollbar);
         }
     }
     if let Some(part) = layout.find.and_then(|band| band.part_at(x, y)) {
@@ -1504,16 +1685,41 @@ fn tab_tip(app: &App, layout: &Layout, fonts: &Fonts) -> Option<tooltip::Tooltip
     ))
 }
 
+/// Who draws the buttons of the toolbar this frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolbarButtons {
+    /// The shell, over the strip this paints, right after it.
+    Shell,
+    /// This: while something stands over the window the shell draws no toolbar.
+    Window,
+}
+
+/// [`paint_with`] for a test that looks at the window without its shell: the toolbar included.
+#[cfg(test)]
+pub fn paint(app: &App, layout: &Layout, fonts: &mut Fonts, canvas: &mut Canvas) {
+    paint_with(app, layout, fonts, canvas, ToolbarButtons::Window);
+}
+
 /// Paints window content on a scale-1 buffer-pixel canvas (chrome draws through a scale-adjusted
 /// view); the shell paints its toolbar next, then `Application::paint_foreground` draws tab
-/// tooltips.
-pub fn paint(app: &App, layout: &Layout, fonts: &mut Fonts, canvas: &mut Canvas) {
+/// tooltips. A canvas limited to damage is painted there alone, and rows outside it are not even
+/// shaped.
+pub fn paint_with(
+    app: &App,
+    layout: &Layout,
+    fonts: &mut Fonts,
+    canvas: &mut Canvas,
+    toolbar: ToolbarButtons,
+) {
     let mut painter = Painter {
         app,
         layout,
         fonts,
         canvas,
         scale: app.scale.max(1),
+        toolbar,
+        #[cfg(test)]
+        rows: 0,
     };
     painter.window();
     if layout.modal.is_none() && layout.spelling.is_none() {
@@ -1523,6 +1729,68 @@ pub fn paint(app: &App, layout: &Layout, fonts: &mut Fonts, canvas: &mut Canvas)
                 .fill_blended(*rect, theme::role_background(), 0.55);
         }
     }
+    #[cfg(test)]
+    ROWS_PAINTED.with(|rows| rows.set(rows.get() + painter.rows));
+}
+
+#[cfg(test)]
+thread_local! { static ROWS_PAINTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+/// How many rows of text were painted on this thread since last asked.
+#[cfg(test)]
+pub(crate) fn take_rows_painted() -> usize {
+    ROWS_PAINTED.with(|rows| rows.replace(0))
+}
+
+/// Where the pointer being over `control` shows, in buffer pixels: empty for what looks the same
+/// either way, and nothing for a control this does not place, whose window is then drawn whole.
+pub fn hover_area(layout: &Layout, control: &Control) -> Option<Rect> {
+    let tab = |id: &String| {
+        let index = layout.tab_ids.iter().position(|(shown, _)| shown == id)?;
+        layout.tabs.slot(index).map(|slot| slot.area)
+    };
+    match control {
+        Control::Tab(id) | Control::CloseTab(id) => tab(id),
+        Control::NewTab => layout.tabs.new_tab,
+        Control::Command(Command::CancelTextOperation) if layout.cancel_tool.is_some() => {
+            layout.cancel_tool
+        }
+        Control::Command(Command::ChooseSyntax) => layout.syntax.map(|syntax| syntax.rect),
+        Control::Command(command) => layout
+            .tools
+            .iter()
+            .find(|tool| tool.command == *command)
+            .map(|tool| tool.rect)
+            .or((*command == Command::GoToLine).then_some(layout.caret_readout)),
+        Control::Find(part) => {
+            let band = layout.find?;
+            band.bar
+                .parts()
+                .into_iter()
+                .find(|(shown, _)| shown == part)
+                .map(|(_, rect)| band.device(rect))
+        }
+        Control::Expander(line) => layout
+            .expanders
+            .iter()
+            .find(|(shown, _)| shown == line)
+            .map(|(_, area)| *area),
+        Control::Editor
+        | Control::Reference
+        | Control::EmptyTabStrip
+        | Control::VerticalScrollbar
+        | Control::HorizontalScrollbar
+        | Control::NoticeScrollbar
+        | Control::ModalPanel
+        | Control::ModalField
+        | Control::Scrim => Some(Rect::EMPTY),
+        control => layout.notice.as_ref().and_then(|notice| {
+            notice
+                .buttons
+                .iter()
+                .find(|button| button.control == *control)
+                .map(|button| button.rect.intersect(notice.answers))
+        }),
+    }
 }
 
 struct Painter<'a, 'canvas> {
@@ -1531,6 +1799,9 @@ struct Painter<'a, 'canvas> {
     fonts: &'a mut Fonts,
     canvas: &'a mut Canvas<'canvas>,
     scale: i32,
+    toolbar: ToolbarButtons,
+    #[cfg(test)]
+    rows: usize,
 }
 
 impl Painter<'_, '_> {
@@ -1594,6 +1865,13 @@ impl Painter<'_, '_> {
             self.editor();
         }
         self.layout.status.paint(self.canvas, &self.fonts.text);
+        if let Some(SyntaxName { rect, name }) = self.layout.syntax {
+            let state = self.state(
+                &Control::Command(Command::ChooseSyntax),
+                self.app.command_available(Command::ChooseSyntax),
+            );
+            self.quiet_words(rect, state, name, theme::small_text_size());
+        }
         if let Some(cancel) = self.layout.cancel_tool {
             let control = Control::Command(Command::CancelTextOperation);
             let state = self.state(
@@ -1616,13 +1894,10 @@ impl Painter<'_, '_> {
         }
         if let Some(placed) = self.layout.spelling.clone() {
             let app = self.app;
-            self.chrome(|canvas, text, _| {
+            self.chrome(|canvas, text, scale| {
                 app.spelling_panel
-                    .paint(app, canvas, text, &placed, |answer| {
-                        app.button_state(
-                            &Control::Spelling(crate::spelling_panel::Part::Answer(answer)),
-                            app.spelling_panel.answer_enabled(answer),
-                        )
+                    .paint(app, canvas, text, &placed, scale, |part, enabled| {
+                        app.button_state(&Control::Spelling(part), enabled)
                     })
             });
             if let Some(field) = placed.field {
@@ -1658,25 +1933,43 @@ impl Painter<'_, '_> {
     fn toolbar(&mut self) {
         let layout = self.layout;
         self.canvas.fill(layout.toolbar, theme::role_chrome());
-        let table = self.app.command_table();
-        let r = layout.toolbar;
-        let (pointer, pressed) = self.app.command_pointer();
-        let scale = self.scale;
-        let Self { canvas, fonts, .. } = &mut *self;
-        let text = &fonts.toolbar;
-        canvas.at_scale(scale, |canvas| {
-            let area = command_toolbar_area(r, scale);
-            table
-                .toolbar(area, text)
-                .paint_pressed(canvas, text, &table, pointer, pressed, false);
-        });
+        if self.toolbar == ToolbarButtons::Window {
+            let table = &layout.commands;
+            let (pointer, pressed) = self.app.command_pointer();
+            let scale = self.scale;
+            let Self { canvas, fonts, .. } = &mut *self;
+            let text = &fonts.toolbar;
+            canvas.at_scale(scale, |canvas| {
+                let area = command_toolbar_area(layout.toolbar, layout.caret_readout, scale);
+                table
+                    .toolbar(area, text)
+                    .paint_pressed(canvas, text, table, pointer, pressed, false);
+            });
+        }
         let readout = self.app.caret_readout();
-        self.words(
-            layout.caret_readout,
-            Align::Right,
-            theme::role_text_muted(),
-            &readout,
-        );
+        let state = if layout.readout_goes {
+            self.state(
+                &Control::Command(Command::GoToLine),
+                self.app.command_available(Command::GoToLine),
+            )
+        } else {
+            ButtonState::Idle
+        };
+        self.quiet_words(layout.caret_readout, state, &readout, theme::text_size());
+    }
+
+    /// Something the window says that is a button all the same, which shows under the pointer.
+    fn quiet_words(&mut self, rect: Rect, state: ButtonState, words: &str, size: f32) {
+        self.chrome(|canvas, text, scale| {
+            let style = controls::ButtonStyle {
+                label_inset: READOUT_INSET,
+                ..controls::ButtonStyle::standard(Look::Plain)
+            };
+            let area = logical(rect, scale);
+            controls::quiet_button(canvas, area, &style, state, |canvas, area, ink| {
+                text.draw_in(canvas, area, Align::Right, words, size, ink);
+            });
+        });
     }
 
     fn notice(&mut self, band: &NoticeBand) {
@@ -1691,14 +1984,25 @@ impl Painter<'_, '_> {
             Rect::new(band.rect.x, band.rect.y, 3 * scale, band.rect.height),
             role_modified(),
         );
-        self.words(
-            band.message_rect,
-            Align::Left,
-            theme::role_text(),
-            &band.message,
-        );
         let (canvas, fonts) = (&mut self.canvas, &self.fonts);
         canvas.clipped(band.viewport, |canvas| {
+            let area = logical(band.message_rect, scale);
+            let line = notice_line(fonts);
+            canvas.at_scale(scale, |canvas| {
+                let top = area.y + 4;
+                for (row, words) in (0..).zip(notice_rows(fonts, &band.message, area.width)) {
+                    fonts.text.draw_in(
+                        canvas,
+                        Rect::new(area.x, top + row * line, area.width, line),
+                        Align::Left,
+                        &words,
+                        theme::text_size(),
+                        theme::role_text(),
+                    );
+                }
+            });
+        });
+        canvas.clipped(band.answers, |canvas| {
             for button in &band.buttons {
                 let state = self.app.button_state(&button.control, true);
                 canvas.at_scale(scale, |canvas| {
@@ -1783,8 +2087,9 @@ impl Painter<'_, '_> {
         let metrics = self.fonts.metrics(layout.editor_size);
         let caret_position = tab.document.position_of(tab.document.caret());
         let selections = tab.document.selections();
-        // Matches found on a rendered page stand in its words, not here.
-        let matches = if app.find.is_open() && !app.find_on_page {
+        // Matches found on a rendered page stand in its words, and those found in the left side of
+        // a comparison stand there, not here.
+        let matches = if app.find.is_open() && !app.find_on_page && !app.find_in_reference {
             app.find.matches()
         } else {
             &[][..]
@@ -1802,12 +2107,17 @@ impl Painter<'_, '_> {
             self.left_side(tab, comparison, panes, syntax);
         }
 
+        let plain = Inks::plain();
+        let washed = comparison.map(|_| (Inks::on(came_in()), Inks::on(came_in_strong())));
         for down in 0..=layout.visible_rows() {
             let index = app.scroll_row.offset() + down;
             if index >= app.composition_row_count(tab.row_count()) {
                 break;
             }
             let top = layout.text.y + i32::try_from(down).unwrap_or(0) * layout.line_height;
+            if !self.repaints_row(top) {
+                continue;
+            }
             let baseline = top + metrics.ascent;
             let Some(source_index) = app.composition_source_row(index) else {
                 if let Some(row) = app.composition_row(layout, index) {
@@ -1877,9 +2187,9 @@ impl Painter<'_, '_> {
                         &row,
                         baseline,
                         colouring,
-                        &overlay.source[origin..end],
-                        origin,
+                        (&overlay.source[origin..end], origin),
                         layout.text,
+                        &RowInks::all(&plain),
                     );
                     self.fill_row_rects(
                         &row,
@@ -1899,30 +2209,38 @@ impl Painter<'_, '_> {
             }
             let line = tab.document.line(row.line);
             let shaped = crate::editor::row_text(app, layout, source_index);
+            let mut inks = RowInks::all(&plain);
 
             if let Some(diff) =
                 comparison.and_then(|comparison| comparison.rows().get(source_index))
             {
-                if diff.changed {
-                    self.wash_row(layout.text, top, CAME_IN);
-                    if let (Some(left_line), Some(shaped)) = (
-                        diff.left.filter(|_| line.len() <= MARKED_LINE_BYTES),
+                if let Some((whole, strong)) = washed.as_ref().filter(|_| diff.changed) {
+                    inks = RowInks {
+                        row: whole,
+                        strong,
+                        changed: Vec::new(),
+                    };
+                    self.wash_row(layout.text, top, came_in());
+                    if let (Some(parts), Some(shaped)) = (
+                        comparison
+                            .filter(|_| line.len() <= MARKED_LINE_BYTES)
+                            .and_then(|comparison| {
+                                comparison.changed_parts(source_index, &tab.document)
+                            }),
                         shaped.as_ref(),
                     ) {
-                        let left =
-                            comparison.map_or("", |comparison| comparison.left.line(left_line));
-                        let (_, came) = crate::diff::changed_parts(left, line);
                         let start = tab.document.line_start(row.line);
-                        for part in came {
+                        for part in &parts.1 {
                             self.fill_row_rects(
                                 shaped,
                                 (start + part.start)..(start + part.end),
                                 layout.text,
                                 Some(top),
                                 layout.line_height,
-                                CAME_IN_STRONG,
+                                came_in_strong(),
                             );
                         }
+                        inks.changed.clone_from(&parts.1);
                     }
                 }
             }
@@ -1950,15 +2268,19 @@ impl Painter<'_, '_> {
                         }
                     }
                 }
-                self.fill_sorted_ranges(shaped, matches, line_start, line_end, top, find_match());
-                self.fill_sorted_ranges(
-                    shaped,
-                    &selections,
-                    line_start,
-                    line_end,
-                    top,
-                    theme::field_selection(),
-                );
+                for (ranges, colour) in [
+                    (matches, find_match()),
+                    (&selections, theme::field_selection()),
+                ] {
+                    self.fill_sorted_ranges(
+                        shaped,
+                        ranges,
+                        line_start..line_end,
+                        layout.text,
+                        top,
+                        colour,
+                    );
+                }
             }
 
             if row.start == 0 {
@@ -1990,9 +2312,9 @@ impl Painter<'_, '_> {
                     &shaped,
                     baseline,
                     colouring,
-                    line,
-                    physical_start,
+                    (line, physical_start),
                     layout.text,
+                    &inks,
                 );
 
                 if let Some(written) = app.link.as_ref().and_then(|link| link.written.clone()) {
@@ -2004,7 +2326,7 @@ impl Painter<'_, '_> {
                             layout.text,
                             Some(baseline + thickness * 2),
                             thickness,
-                            crate::markdown::LINK,
+                            link(),
                         );
                     }
                 }
@@ -2076,6 +2398,19 @@ impl Painter<'_, '_> {
         self.scrollbars();
     }
 
+    /// Whether any of the row at `top` falls in what this frame repaints. Ink may reach over a
+    /// row's own box, so the rows either side of the damage are painted too.
+    fn repaints_row(&mut self, top: i32) -> bool {
+        let reach = self.canvas.reach();
+        let height = self.layout.line_height;
+        let repaints = top - height < reach.bottom() && top + 2 * height > reach.y;
+        #[cfg(test)]
+        {
+            self.rows += usize::from(repaints);
+        }
+        repaints
+    }
+
     fn scrollbars(&mut self) {
         let layout = self.layout;
         let scale = self.scale;
@@ -2115,20 +2450,20 @@ impl Painter<'_, '_> {
         &mut self,
         row: &crate::editor::RowText,
         ranges: &[Range<usize>],
-        start: usize,
-        end: usize,
+        shown: Range<usize>,
+        clip: Rect,
         top: i32,
         colour: u32,
     ) {
-        let from = ranges.partition_point(|range| range.end < start);
+        let from = ranges.partition_point(|range| range.end < shown.start);
         for range in &ranges[from..] {
-            if range.start > end {
+            if range.start > shown.end {
                 break;
             }
             self.fill_row_rects(
                 row,
                 range.clone(),
-                self.layout.text,
+                clip,
                 Some(top),
                 self.layout.line_height,
                 colour,
@@ -2172,7 +2507,7 @@ impl Painter<'_, '_> {
             for y in clip.y..clip.bottom() {
                 let mut x = clip.x - (clip.x + y).rem_euclid(period);
                 while x < clip.right() {
-                    canvas.fill(Rect::new(x, y, stripe, 1), FILLER_STRIPE);
+                    canvas.fill(Rect::new(x, y, stripe, 1), filler_stripe());
                     x += period;
                 }
             }
@@ -2192,36 +2527,39 @@ impl Painter<'_, '_> {
         let layout = self.layout;
         let scale = self.scale;
         let size = layout.editor_size;
+        let names = comparison_names(tab);
+        let matches = if app.find.is_open() && app.find_in_reference {
+            app.find.matches()
+        } else {
+            &[][..]
+        };
         self.canvas.fill(panes.left_gutter, bar());
         self.canvas.fill(panes.header, theme::role_chrome());
         self.words(
             panes.left_label,
             Align::Left,
             theme::role_text_muted(),
-            crate::messages::text(if tab.snapshot.is_some() {
-                "Before — read only"
-            } else {
-                "Your version — read only"
-            }),
+            names.left,
         );
         self.words(
             panes.right_label,
             Align::Left,
             theme::role_text_muted(),
-            crate::messages::text(if tab.snapshot.is_some() {
-                "After — read only"
-            } else {
-                "On disk now — edit and save it here"
-            }),
+            names.right,
         );
         let ascent = self.fonts.metrics(size).ascent;
         let rows = comparison.rows();
+        let plain = Inks::plain();
+        let (washed, strong) = (Inks::on(went_out()), Inks::on(went_out_strong()));
         for down in 0..=layout.visible_rows() {
             let index = app.scroll_row.offset() + down;
             let Some(diff) = rows.get(index) else {
                 break;
             };
             let top = panes.left_text.y + i32::try_from(down).unwrap_or(0) * layout.line_height;
+            if !self.repaints_row(top) {
+                continue;
+            }
             let baseline = top + ascent;
             let Some(line_index) = diff.left else {
                 self.row_stripes(panes.left_gutter, panes.left_text, top);
@@ -2231,23 +2569,41 @@ impl Painter<'_, '_> {
             let Some(shaped) = reference_row(app, layout, index) else {
                 continue;
             };
+            let mut inks = RowInks::all(&plain);
             if diff.changed {
-                self.wash_row(panes.left_text, top, WENT_OUT);
-                if let Some(right_line) = diff.right.filter(|_| line.len() <= MARKED_LINE_BYTES) {
-                    let (out, _) = crate::diff::changed_parts(line, tab.document.line(right_line));
+                inks = RowInks {
+                    row: &washed,
+                    strong: &strong,
+                    changed: Vec::new(),
+                };
+                self.wash_row(panes.left_text, top, went_out());
+                if let Some(parts) = (line.len() <= MARKED_LINE_BYTES)
+                    .then(|| comparison.changed_parts(index, &tab.document))
+                    .flatten()
+                {
                     let origin = comparison.left.line_start(line_index);
-                    for part in out {
+                    for part in &parts.0 {
                         self.fill_row_rects(
                             &shaped,
                             origin + part.start..origin + part.end,
                             panes.left_text,
                             None,
                             layout.line_height,
-                            WENT_OUT_STRONG,
+                            went_out_strong(),
                         );
                     }
+                    inks.changed.clone_from(&parts.0);
                 }
             }
+            let line_start = comparison.left.line_start(line_index);
+            self.fill_sorted_ranges(
+                &shaped,
+                matches,
+                line_start..line_start + line.len(),
+                panes.left_text,
+                top,
+                find_match(),
+            );
             if let Some(selection) = comparison.left.selection() {
                 self.fill_row_rects(
                     &shaped,
@@ -2280,19 +2636,17 @@ impl Painter<'_, '_> {
                 &shaped,
                 baseline,
                 colouring,
-                line,
-                comparison.left.line_start(line_index),
+                (line, comparison.left.line_start(line_index)),
                 panes.left_text,
+                &inks,
             );
             if app.focused
                 && app.modal.is_none()
                 && app.reference_has_focus()
                 && comparison.left.position_of(comparison.left.caret()).line == line_index
             {
-                let x = shaped.caret_x(
-                    comparison.left.caret(),
-                    seeddesk_ui::text_layout::Affinity::Leading,
-                );
+                let caret = comparison.left.caret();
+                let x = shaped.caret_x(caret, crate::editor::editor_affinity(app, caret));
                 self.fill_clipped(
                     panes.left_text,
                     Rect::new(
@@ -2311,9 +2665,9 @@ impl Painter<'_, '_> {
         row: &crate::editor::RowText,
         baseline: i32,
         (syntax, carry): (crate::highlight::Syntax, crate::highlight::Carry),
-        line: &str,
-        line_start: usize,
+        (line, line_start): (&str, usize),
         area: Rect,
+        inks: &RowInks,
     ) {
         let size = self.layout.editor_size;
         let tokens = if syntax.is_coloured() && line.len() <= MARKED_LINE_BYTES {
@@ -2336,10 +2690,11 @@ impl Painter<'_, '_> {
                         .source_byte(glyph.source.start)
                         .saturating_sub(line_start);
                     let index = tokens.partition_point(|(range, _)| range.end <= byte);
-                    tokens
+                    let token = tokens
                         .get(index)
                         .filter(|(range, _)| range.start <= byte)
-                        .map_or(theme::role_text(), |(_, token)| token_colour(*token))
+                        .map(|(_, token)| *token);
+                    inks.at(byte).of(token)
                 },
             );
         });
@@ -2350,14 +2705,7 @@ impl Painter<'_, '_> {
             return;
         };
         let controls = match &modal.inner {
-            PanelLayout::Name(name) => {
-                let mut controls = vec![Control::ModalCancel];
-                if name.one.is_some() {
-                    controls.push(Control::ModalReplaceOne);
-                }
-                controls.push(Control::ModalAccept);
-                controls
-            }
+            PanelLayout::Name(_) => vec![Control::ModalCancel, Control::ModalAccept],
             PanelLayout::Action(confirm) => confirm.controls(Control::ActionAnswer),
             PanelLayout::Confirm(confirm) => confirm.controls(Control::ModalAnswer),
         };
@@ -2388,10 +2736,6 @@ impl Painter<'_, '_> {
 pub fn field_area(area: Rect) -> Rect {
     area.inset_xy(seeddesk_app_widgets::controls::FIELD_TEXT_INSET, 0)
 }
-
-fn role_faint_text() -> u32 {
-    seeddesk_ui::appearance::theme::with(|t| t.palette.widgets.app_notepad_view_faint_text.argb())
-}
 fn role_modified() -> u32 {
     seeddesk_ui::appearance::theme::with(|t| t.palette.widgets.app_notepad_view_modified.argb())
 }
@@ -2399,11 +2743,13 @@ fn role_modified() -> u32 {
 mod tests {
     include!("style_gallery.rs");
     use super::{
-        control_at, expanded_line, layout, offset_at, paint, token_colour, Control, Layout, BAR,
-        CAME_IN, CAME_IN_STRONG, EDITOR_BACKGROUND, FIND_MATCH, WENT_OUT, WENT_OUT_STRONG,
-        WORD_MATCH,
+        control_at, expanded_line, layout, offset_at, paint, Control, Layout, BAR,
+        EDITOR_BACKGROUND, FIND_MATCH, WORD_MATCH,
     };
     use crate::app::{App, Command, Key};
+    use crate::content_colours::{
+        came_in, came_in_strong, token_colour, went_out, went_out_strong,
+    };
     use crate::font::Fonts;
     use crate::test_support::{
         comparing_app, count_pixels, measure, measured, named, open_file, opened_app,
@@ -2759,12 +3105,12 @@ mod tests {
         assert!(measured.window.width == 60 && measured.window.height == 40);
         assert!(measured.editor.height > 0);
 
-        // With no room for the search band's own controls the box shrinks to
-        // nothing rather than pushing them off the window.
+        // With no room for the search band's own controls the box shrinks
+        // rather than pushing them off the window.
         app.run_command(Command::Find);
         let (measured, _) = painted(&mut app, &mut fonts);
         let band = measured.find.expect("the band was still measured");
-        assert_eq!(band.bar.query.area.width, 0);
+        assert!(band.bar.query.area.right() <= band.bar.close.x);
         let close = band.device(band.bar.close);
         assert!(
             close.x >= measured.window.x && close.right() <= measured.window.right(),
@@ -3453,26 +3799,26 @@ mod tests {
                 measured.line_height,
             )
         };
-        assert!(counted(&canvas, row(panes.left_text, 1), WENT_OUT) > 0);
+        assert!(counted(&canvas, row(panes.left_text, 1), went_out()) > 0);
         assert!(
-            counted(&canvas, row(panes.left_text, 1), WENT_OUT_STRONG) > 0,
+            counted(&canvas, row(panes.left_text, 1), went_out_strong()) > 0,
             "\"old\" went out"
         );
-        assert!(counted(&canvas, row(measured.text, 1), CAME_IN) > 0);
+        assert!(counted(&canvas, row(measured.text, 1), came_in()) > 0);
         assert!(
-            counted(&canvas, row(measured.text, 1), CAME_IN_STRONG) > 0,
+            counted(&canvas, row(measured.text, 1), came_in_strong()) > 0,
             "\"new\" came in"
         );
         assert!(
-            counted(&canvas, row(measured.text, 2), CAME_IN) > 0,
+            counted(&canvas, row(measured.text, 2), came_in()) > 0,
             "a whole line came in"
         );
         assert_eq!(
-            counted(&canvas, row(panes.left_text, 0), WENT_OUT),
+            counted(&canvas, row(panes.left_text, 0), went_out()),
             0,
             "the same line is not marked"
         );
-        assert_eq!(counted(&canvas, row(measured.text, 0), CAME_IN), 0);
+        assert_eq!(counted(&canvas, row(measured.text, 0), came_in()), 0);
     }
 
     #[test]
@@ -3485,7 +3831,7 @@ mod tests {
         let mut fonts = Fonts::load().expect("the embedded face is a font");
         let narrow = layout(&mut app, &mut fonts);
         let bar = app.command_table().toolbar(
-            super::command_toolbar_area(narrow.toolbar, app.scale),
+            super::command_toolbar_area(narrow.toolbar, narrow.caret_readout, app.scale),
             &fonts.toolbar,
         );
         assert!(bar.overflow.contains(&Command::RenderMarkdown));
@@ -3526,6 +3872,73 @@ mod tests {
             counted(&canvas, checkbox.rect, theme::button_primary()) > 0,
             "and its box is ticked"
         );
+    }
+
+    fn adopt_theme(guard: &AppearanceGuard, name: &str, high_contrast: bool) {
+        guard.adopt_with(|snapshot| {
+            snapshot.theme = None;
+            snapshot.preferences.theme =
+                seeddesk_ui::appearance::theme::ThemeName::new(name).expect("a theme's name");
+            snapshot.preferences.high_contrast = high_contrast;
+        });
+    }
+
+    /// A light theme draws a comparison and a rendered page in its own washes
+    /// and inks, and a page laid out before the theme changed follows it.
+    #[test]
+    fn a_light_theme_draws_comparisons_and_rendered_pages_in_light_colours() {
+        use crate::content_colours::{code_box, quote_bar, rule, table_head};
+        let guard = AppearanceGuard::new();
+        let mut fonts = Fonts::load().expect("the embedded face is a font");
+        let source = "// Adds one.\nfn add(value: u32) -> u32 {\n    let text = \"old\"; // was\n    value + 1\n}\n";
+        let (mut compared, _compared, _) = comparing_app(
+            "light-comparison",
+            "add.rs",
+            source,
+            &source
+                .replace("\"old\"; // was", "\"new\"; // is now")
+                .replace("}\n", "}\n\n#[test]\nfn added() {}\n"),
+        );
+        window(&mut compared);
+        let (mut page, _page) = opened(
+            "light-page",
+            "page.md",
+            "# Title\n\nText with `code` and [a link](https://example.org).\n\n> Quoted\n\n| Key | `Head` |\n|:--|--:|\n| a | [b](https://example.org) |\n\n```rust\n// A comment\nfn main() { let name = \"text\"; }\n```\n\n---\n",
+        );
+        window(&mut page);
+        page.run_command(Command::RenderMarkdown);
+
+        for (theme, high_contrast) in [("original", false), ("paper", false), ("paper", true)] {
+            adopt_theme(&guard, theme, high_contrast);
+            let fill = |colour| {
+                seeddesk_ui::appearance::presented_argb(colour, seeddesk_ui::appearance::Ink::Fill)
+            };
+            let edge = |colour| {
+                seeddesk_ui::appearance::presented_argb(colour, seeddesk_ui::appearance::Ink::Edge)
+            };
+            let (measured, mut bytes) = painted(&mut compared, &mut fonts);
+            let canvas = Canvas::new(&mut bytes, compared.width, compared.height, 1);
+            let left = measured.comparison.expect("two sides").left_text;
+            for (area, colour) in [
+                (left, went_out()),
+                (left, went_out_strong()),
+                (measured.text, came_in()),
+                (measured.text, came_in_strong()),
+            ] {
+                assert!(counted(&canvas, area, fill(colour)) > 0, "{theme}");
+            }
+            let (measured, mut bytes) = painted(&mut page, &mut fonts);
+            let canvas = Canvas::new(&mut bytes, page.width, page.height, 1);
+            let area = measured.page.expect("the page");
+            for colour in [
+                fill(code_box()),
+                fill(table_head()),
+                edge(quote_bar()),
+                edge(rule()),
+            ] {
+                assert!(counted(&canvas, area, colour) > 0, "{theme}: {colour:08x}");
+            }
+        }
     }
 
     fn hued(canvas: &Canvas, area: Rect, hue: impl Fn(u8, u8, u8) -> bool) -> usize {

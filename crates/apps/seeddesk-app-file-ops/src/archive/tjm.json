@@ -28,5 +28,27 @@
       "clippy-seeddesk-app-file-ops"
     ],
     "flake": true
+  },
+  "zstandard.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-ops",
+      "@app-test-builds-using-seeddesk-app-file-ops",
+      "py-desktop-scenarios",
+      "@app-tests-of-seeddesk-app-file-ops",
+      "@app-payloads-using-seeddesk-app-file-ops",
+      "doctests-seeddesk-app-file-ops",
+      "py-gate-records",
+      "@app-checks-exercising-seeddesk-app-file-ops",
+      "@app-tests-of-seeddesk-app-file-browser",
+      "clippy-seeddesk-app-file-ops"
+    ]
+  },
+  "zstandard_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-ops",
+      "@app-tests-of-seeddesk-app-file-ops",
+      "clippy-seeddesk-app-file-ops"
+    ],
+    "flake": true
   }
 }

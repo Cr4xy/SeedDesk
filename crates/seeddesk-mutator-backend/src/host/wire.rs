@@ -42,7 +42,7 @@ use seeddesk_core::{
 };
 use seeddesk_workflow::merge_manager_protocol::{
     GitOperationKind, ManagerPhase, ManagerSnapshot, ProposalStatus, RepairChatBinding,
-    RepairModel, RepairRepository,
+    RepairModel, RepairRepository, ValidationFailureContext,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -1486,6 +1486,10 @@ pub struct MergeRepairInstruction {
     /// each starts at its `before_oid` and merges its `target_oid`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub repositories: Vec<RepairRepository>,
+    /// What the failed gate reported and which proposals it tested, for a
+    /// validation repair, as the manager recorded them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<Box<ValidationFailureContext>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1530,6 +1534,11 @@ pub fn merge_repair_phase(snapshot: &ManagerSnapshot) -> Option<MergeRepairPhase
             attempt: *attempt,
             notice: notice.clone(),
             repositories: repositories.clone(),
+            failure: snapshot
+                .repairs
+                .iter()
+                .find(|repair| repair.operation_id == *operation_id)
+                .and_then(|repair| repair.failure.clone().map(Box::new)),
         })
     });
     Some(MergeRepairPhase {
@@ -2500,6 +2509,9 @@ fn chat_host_request_fingerprint(request: &ChatHostWireRequest) -> [u8; 32] {
     }
 }
 
+/// Each variant opens with a tag no other variant opens with: a number below 32, or a name that is
+/// no prefix of another. Receipts replay an earlier answer on an equal fingerprint, so a shared tag
+/// would let one command be answered as another. New variants take a name.
 pub fn chat_host_wire_fingerprint(command: &ChatHostWireCommand) -> [u8; 32] {
     let mut hash = Sha256::new();
     hash.update(b"seeddesk-chat-host-wire-command-v1");
@@ -2618,11 +2630,11 @@ pub fn chat_host_wire_fingerprint(command: &ChatHostWireCommand) -> [u8; 32] {
         }
         ChatHostWireCommand::BrowseAsAgent => hash.update([31]),
         ChatHostWireCommand::WithdrawQueued { item } => {
-            hash.update([21]);
+            hash.update(b"withdraw-queued");
             hash_host_command_part(&mut hash, item.as_bytes());
         }
         ChatHostWireCommand::Failure { text } => {
-            hash.update([11]);
+            hash.update(b"failure");
             hash_host_command_part(&mut hash, text.as_bytes());
         }
         ChatHostWireCommand::SystemNote { text } => {
@@ -2740,7 +2752,7 @@ pub fn chat_host_wire_fingerprint(command: &ChatHostWireCommand) -> [u8; 32] {
             prepared_chat_request_id,
             decision,
         } => {
-            hash.update([16]);
+            hash.update(b"prepared-chat-decision");
             match decision {
                 PreparedChatDecisionWire::Create { chat_id } => {
                     hash.update([1]);
@@ -2806,6 +2818,7 @@ pub fn chat_status_wire(status: &ChatStatus) -> String {
         ChatStatus::CapacityLimited => "capacity_limited".to_owned(),
         ChatStatus::TransientError => "transient_error".to_owned(),
         ChatStatus::CredentialLimited => "credential_limited".to_owned(),
+        ChatStatus::ModelAccessLimited => "model_access_limited".to_owned(),
         ChatStatus::TransportProblem(detail) => format!("transport_problem:{detail}"),
         ChatStatus::Failed(detail) => format!("failed:{detail}"),
     }
@@ -2822,6 +2835,7 @@ pub fn chat_status_from_wire(status: &str) -> ChatStatus {
         "capacity_limited" => ChatStatus::CapacityLimited,
         "transient_error" => ChatStatus::TransientError,
         "credential_limited" => ChatStatus::CredentialLimited,
+        "model_access_limited" => ChatStatus::ModelAccessLimited,
         other if other.starts_with("transport_problem:") => ChatStatus::TransportProblem(
             other
                 .strip_prefix("transport_problem:")

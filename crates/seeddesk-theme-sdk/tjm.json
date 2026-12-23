@@ -1,0 +1,20 @@
+{
+  "Cargo.toml": {
+    "jobs": [
+      "fmt-seeddesk-theme-sdk",
+      "build-rust-theme-authoring",
+      "build-rust-theme-sdk-no-default-features",
+      "clippy-seeddesk-theme-sdk",
+      "tests-theme-sdk",
+      "tests-theme-sdk-no-default-features",
+      "clippy-seeddesk-theme-kit",
+      "tests-theme-kit",
+      "clippy-seeddesk-theme-wasm",
+      "tests-theme-wasm",
+      "tests-root-lib-seeddesk-render",
+      "tests-root-nd-lib-seeddesk-render",
+      "py-test-job-coverage",
+      "osv-root"
+    ]
+  }
+}

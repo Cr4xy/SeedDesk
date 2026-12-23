@@ -18,6 +18,26 @@ pub struct Place {
     pub root: PathBuf,
 }
 
+/// Where the logical address of a mount without a readable path begins.
+const ADDRESS: &str = "remote://";
+
+/// A logical address with `.` and `..` taken by their words, never above the
+/// mount it names, or `None` for an ordinary path.
+pub(crate) fn resolve_address(path: &Path) -> Option<PathBuf> {
+    /// The service, the mount and its epoch.
+    const MOUNT: usize = 3;
+    let rest = path.to_str()?.strip_prefix(ADDRESS)?;
+    let mut kept: Vec<&str> = Vec::new();
+    for part in rest.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => kept.truncate(kept.len().saturating_sub(1).max(MOUNT.min(kept.len()))),
+            part => kept.push(part),
+        }
+    }
+    Some(PathBuf::from(format!("{ADDRESS}{}", kept.join("/"))))
+}
+
 impl Place {
     pub fn of(mount: &wire::Mount) -> Self {
         // A backend without an ordinary readable path still has a logical
@@ -25,7 +45,7 @@ impl Place {
         // a file, and is never used for a filesystem mutation.
         let root = mount.actual_root.clone().unwrap_or_else(|| {
             PathBuf::from(format!(
-                "remote://{}/{}/{}",
+                "{ADDRESS}{}/{}/{}",
                 mount.handle.service, mount.handle.id, mount.handle.epoch
             ))
         });
@@ -126,8 +146,8 @@ impl FileRequestPolicy {
         self.roots.is_empty()
     }
 
-    fn projected(&self, path: &Path) -> bool {
-        path.to_str().is_some_and(|p| p.starts_with("remote://"))
+    pub(crate) fn projected(&self, path: &Path) -> bool {
+        path.to_str().is_some_and(|p| p.starts_with(ADDRESS))
             || (self.roots.iter().any(|root| projected_below(root, path))
                 && !self
                     .changeable
@@ -588,7 +608,7 @@ fn operate_with(
         }
         removable::validate_transfer_snapshot(&reply.snapshot)?;
         if reply.snapshot.service != operation.device.service {
-            return Err("That device connection changed. Choose it again.".into());
+            return Err(ui::text("That device connection changed. Choose it again.").into());
         }
         match &operation.intent {
             Intent::Disconnect(handle) => {
@@ -613,17 +633,20 @@ fn operate_with(
             _ => {
                 let handle = mount
                     .as_ref()
-                    .ok_or("The device did not return its connection.")?;
+                    .ok_or(ui::text("The device did not return its connection."))?;
                 let current = reply
                     .snapshot
                     .mounts
                     .iter()
                     .find(|m| &m.handle == handle)
-                    .ok_or("That device disconnected before it could be opened.")?;
+                    .ok_or(ui::text(
+                        "That device disconnected before it could be opened.",
+                    ))?;
                 if current.device.as_ref() != Some(&operation.device) {
-                    return Err(
-                        "The device connection changed before it finished connecting.".into(),
-                    );
+                    return Err(ui::text(
+                        "The device connection changed before it finished connecting.",
+                    )
+                    .into());
                 }
                 match &current.readiness {
                     wire::Readiness::Ready => {
@@ -636,7 +659,7 @@ fn operate_with(
                             _ => false,
                         };
                         if !allowed {
-                            return Err("This device does not offer that way of reading files. Import supported files to a local folder.".into());
+                            return Err(ui::text("This device does not offer that way of reading files. Import supported files to a local folder.").into());
                         }
                         return Ok(Completed {
                             root: Some(place.root),
@@ -655,7 +678,7 @@ fn operate_with(
                     }
                     wire::Readiness::Starting => {
                         if current.challenge.is_some() {
-                            return Err("The device needs permission. Unlock it and allow file transfer, then try again.".into());
+                            return Err(ui::text("The device needs permission. Unlock it and allow file transfer, then try again.").into());
                         }
                     }
                 }
@@ -683,7 +706,7 @@ fn discover_with(
     mut call: impl FnMut(&wire::Request) -> Result<wire::Reply, String>,
 ) -> Result<Discovery, String> {
     if !wire::valid_epoch(service) {
-        return Err("The source list has no current connection.".into());
+        return Err(ui::text("The source list has no current connection.").into());
     }
     let held = match call(&wire::Request::Snapshot) {
         Ok(reply) => reply,
@@ -772,8 +795,9 @@ impl Drop for ScanCustody {
     }
 }
 
-/// Consume one retained enumeration, with a finite bound and exact object
-/// identity on every page. A partial list never becomes a complete folder.
+/// Follow one listing to its end through as many pages as the folder needs,
+/// with the exact object identity on every page. A partial list never becomes
+/// a complete folder.
 pub fn list(
     path: &Path,
     object: &wire::ObjectRef,
@@ -882,9 +906,11 @@ fn list_with(
         }
         let page = reply
             .enumeration
-            .ok_or("The device did not return a folder listing.")?;
+            .ok_or(ui::text("The device did not return a folder listing."))?;
         if page.object != *object || reply.snapshot.service != object.mount.service {
-            return Err("The folder connection changed while it was being listed.".into());
+            return Err(
+                ui::text("The folder connection changed while it was being listed.").into(),
+            );
         }
         match (&completeness, &page.completeness) {
             (wire::Completeness::Failed { .. }, _) => {}
@@ -902,10 +928,10 @@ fn list_with(
                 || wire::validate_relative(&entry.name).is_err()
                 || !names.insert(entry.name.clone())
             {
-                return Err(
-                    "The device returned an ambiguous file name. Refresh the folder to try again."
-                        .into(),
-                );
+                return Err(ui::text(
+                    "The device returned an ambiguous file name. Refresh the folder to try again.",
+                )
+                .into());
             }
             entries.push(crate::files::Entry {
                 path: path.join(&entry.name),
@@ -918,28 +944,22 @@ fn list_with(
                 link: false,
                 size: entry.size.unwrap_or(0),
                 total: None,
-                modified: None,
+                modified: entry.modified,
                 preview_revision: None,
                 executable: false,
                 facts: crate::files::Facts::Known,
             });
-            if entries.len() > wire::MAX_SCAN {
-                return Err(
-                    "This folder has too many files to list here. Choose a smaller folder.".into(),
-                );
-            }
         }
         if let Some(next) = page.cursor {
             if next.offset as usize != entries.len()
                 || next.offset == 0
-                || next.offset as usize > wire::MAX_SCAN
                 || next.handle.service != object.mount.service
                 || next.handle.validate().is_err()
                 || cursor.as_ref().is_some_and(|old: &wire::ListingCursor| {
                     old.handle != next.handle || old.offset >= next.offset
                 })
             {
-                return Err("The device could not continue this folder listing.".into());
+                return Err(ui::text("The device could not continue this folder listing.").into());
             }
             cursor = Some(next);
         } else {
@@ -954,7 +974,7 @@ fn list_with(
 /// A caller-held directory capability, never a service-side path lookup.
 pub fn destination_directory(path: &Path) -> Result<std::fs::File, String> {
     if !path.is_absolute() {
-        return Err("Choose a local folder by its full path.".into());
+        return Err(ui::text("Choose a local folder by its full path.").into());
     }
     rustix::fs::open(
         path,
@@ -965,7 +985,12 @@ pub fn destination_directory(path: &Path) -> Result<std::fs::File, String> {
         rustix::fs::Mode::empty(),
     )
     .map(std::fs::File::from)
-    .map_err(|error| format!("Could not open the destination folder: {error}"))
+    .map_err(|error| {
+        ui::format(
+            "Could not open the destination folder: {error}",
+            &[("error", &error.to_string())],
+        )
+    })
 }
 
 pub fn pull(
@@ -976,7 +1001,7 @@ pub fn pull(
 ) -> Result<wire::Import, String> {
     let parent = destination
         .parent()
-        .ok_or("Choose a local destination folder.")?;
+        .ok_or(ui::text("Choose a local destination folder."))?;
     let directory = destination_directory(parent)?;
     let request = wire::Request::Import {
         object: object.clone(),
@@ -1004,13 +1029,13 @@ pub fn pull(
         let status = reply
             .import
             .take()
-            .ok_or("The device did not return the import's state.")?;
+            .ok_or(ui::text("The device did not return the import's state."))?;
         if status.source != *object
             || status.destination != destination
             || status.handle.service != object.mount.service
             || handle.as_ref().is_some_and(|held| held != &status.handle)
         {
-            return Err("The import returned a different file or connection. Its completion could not be confirmed.".into());
+            return Err(ui::text("The import returned a different file or connection. Its completion could not be confirmed.").into());
         }
         status.handle.validate()?;
         handle = Some(status.handle.clone());

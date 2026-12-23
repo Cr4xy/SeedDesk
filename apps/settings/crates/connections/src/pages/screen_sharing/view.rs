@@ -11,12 +11,17 @@ use super::model::{Controller, Problem};
 
 const REMEMBER_ON: &str = "remember-on";
 const REMEMBER_OFF: &str = "remember-off";
+const REMEMBER_OFF_CONFIRMED: &str = "remember-off:confirm";
+const REMEMBER_KEPT: &str = "remember-off:keep";
 const FORGET: &str = "forget:";
 
 pub(in crate::pages) struct ScreenSharing {
     controller: Controller,
     tokens: BTreeMap<String, u64>,
     next_token: u64,
+    /// Turning remembering off was pressed while programs are remembered, all of which that
+    /// forgets, and waits for its second press.
+    confirming: bool,
 }
 
 impl ScreenSharing {
@@ -29,6 +34,7 @@ impl ScreenSharing {
             controller,
             tokens: BTreeMap::new(),
             next_token: 0,
+            confirming: false,
         };
         model.synchronize_tokens();
         model
@@ -36,6 +42,15 @@ impl ScreenSharing {
 
     fn live(&self) -> bool {
         !self.controller.stale() && self.controller.snapshot().is_some()
+    }
+
+    /// Whether turning remembering off now would forget anything.
+    fn would_forget(&self) -> bool {
+        self.live()
+            && self
+                .controller
+                .snapshot()
+                .is_some_and(|snapshot| snapshot.remember && !snapshot.programs.is_empty())
     }
 
     /// Tokens are never reused during this page's lifetime, so a forgotten
@@ -93,7 +108,7 @@ impl Model for ScreenSharing {
         let remember = snapshot.is_some_and(|snapshot| snapshot.remember);
         let mut rows = vec![
             Row::text("explanation", text("explanation")),
-            Row::heading("remember", text("remember-heading")),
+            Row::group_heading("remember", text("remember-heading")),
             Row::button(
                 "remember-switch",
                 text(if remember {
@@ -101,11 +116,23 @@ impl Model for ScreenSharing {
                 } else {
                     "remember-is-off"
                 }),
-                live,
+                live && !self.confirming,
             )
             .with_action(if remember { REMEMBER_OFF } else { REMEMBER_ON }),
             Row::text("remember-detail", text("remember-detail")),
         ];
+        if snapshot.is_some_and(|snapshot| remember && !snapshot.programs.is_empty()) {
+            // Both stand here before they are needed, so asking moves nothing.
+            rows.extend([
+                Row::button(REMEMBER_KEPT, text("remember-keep"), self.confirming).indented(),
+                Row::button(
+                    REMEMBER_OFF_CONFIRMED,
+                    text("remember-forget-all"),
+                    self.confirming,
+                )
+                .indented(),
+            ]);
+        }
         match snapshot {
             None => rows.push(Row::text(
                 "programs",
@@ -121,16 +148,19 @@ impl Model for ScreenSharing {
                 }
             }
             Some(snapshot) => {
+                rows.push(Row::group_heading("programs", text("programs-heading")));
                 for row in &snapshot.programs {
                     let Some(token) = self.tokens.get(&row.program) else {
                         continue;
                     };
                     let id = format!("program:{token}");
                     rows.push(Row::heading(&id, row.label().to_owned()));
-                    rows.push(Row::text(
-                        &format!("{id}:displays"),
-                        format("displays", &[("displays", &row.displays.join(", "))]),
-                    ));
+                    if !row.displays.is_empty() {
+                        rows.push(Row::text(
+                            &format!("{id}:displays"),
+                            format("displays", &[("displays", &row.displays.join(", "))]),
+                        ));
+                    }
                     rows.push(
                         Row::button(format!("{id}:forget"), text("forget"), live)
                             .with_action(format!("{FORGET}{token}")),
@@ -150,7 +180,10 @@ impl Model for ScreenSharing {
         let Action::Activate { id, .. } = action else {
             return;
         };
+        let confirmed = std::mem::take(&mut self.confirming);
         match id.as_str() {
+            REMEMBER_OFF if self.would_forget() => self.confirming = true,
+            REMEMBER_OFF_CONFIRMED if confirmed => self.controller.set_remember(false),
             REMEMBER_ON => self.controller.set_remember(true),
             REMEMBER_OFF => self.controller.set_remember(false),
             "refresh" => self.controller.refresh(),
@@ -166,5 +199,11 @@ impl Model for ScreenSharing {
     fn refresh(&mut self) {
         self.controller.refresh();
         self.synchronize_tokens();
+        self.confirming &= self.would_forget();
+    }
+
+    /// Read as the page opens or comes back into view, by its own changes and by Refresh.
+    fn refresh_within(&self) -> Option<std::time::Duration> {
+        None
     }
 }

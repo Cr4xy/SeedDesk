@@ -30,7 +30,7 @@ footage = []
 [dependencies]
 seeddesk-gpu = { path = "../../seeddesk-gpu" }
 seeddesk-app-ui = { path = "../seeddesk-app-ui" }
-pollster = "=1.0.2"
+pollster = "=1.0.3"
 wayland-client = { version = "=0.31.15", features = ["system"] }
 wgpu = { version = "=30.0.2", default-features = false, features = [
     "std",

@@ -233,9 +233,19 @@ pub(super) fn bar_rect(output: ShellOutput) -> Rect {
         .strip(output.rectangle, bar_thickness(output.edge))
 }
 
-/// The Menu button, filling the corner the bar starts in. In a column it is
-/// a square carrying its mark alone.
+/// The Menu button, filling the corner the bar starts in, or the one it ends in
+/// for a theme that puts the launcher last ([`bar_section_shifts`]). In a column
+/// it is a square carrying its mark alone.
 pub(super) fn menu_button_rect(output: ShellOutput) -> Rect {
+    moved_along(
+        output.edge,
+        launcher_menu_button(output),
+        bar_section_shift(output, BarSection::Launcher),
+    )
+}
+
+/// The Menu button where Original's order of the bar puts it, at its start.
+pub(super) fn launcher_menu_button(output: ShellOutput) -> Rect {
     let bar = bar_rect(output);
     let length = if output.edge.is_side() {
         bar.width

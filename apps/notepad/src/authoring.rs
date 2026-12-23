@@ -213,6 +213,76 @@ pub fn unindent_lines(
     Ok(plan)
 }
 
+/// Takes `token` (and one space after it) away from every touched line when all of them that hold
+/// text start with it, and otherwise puts `token` and a space before each at the indentation they
+/// share. Blank lines are passed over unless nothing else is touched.
+pub fn toggle_line_comment(
+    text: &str,
+    selections: &[Range<usize>],
+    token: &str,
+) -> Result<EditPlan, AuthoringError> {
+    let mut starts = Vec::new();
+    let mut whole: Option<Range<usize>> = None;
+    for selection in selections {
+        let scope = complete_line_scope(text, selection.clone())?;
+        whole = Some(whole.map_or_else(
+            || scope.clone(),
+            |whole| whole.start.min(scope.start)..whole.end.max(scope.end),
+        ));
+        starts.extend(line_starts(text, scope));
+    }
+    starts.sort_unstable();
+    starts.dedup();
+    let mut plan = EditPlan::empty(whole.unwrap_or(0..0));
+    // Each line as where it starts, its own text and how much of that is indentation.
+    let mut lines: Vec<(usize, &str, usize)> = starts
+        .into_iter()
+        .map(|start| {
+            let line = text[start..].split('\n').next().unwrap_or("");
+            let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
+            (start, line, indent)
+        })
+        .collect();
+    if lines.iter().any(|(_, line, _)| !line.trim().is_empty()) {
+        lines.retain(|(_, line, _)| !line.trim().is_empty());
+    }
+    if lines
+        .iter()
+        .all(|(_, line, indent)| line[*indent..].starts_with(token))
+    {
+        for (start, line, indent) in lines {
+            let at = start + indent;
+            let after = &line[indent + token.len()..];
+            let end = at + token.len() + usize::from(after.starts_with(' '));
+            plan.edits.push(Edit {
+                range: at..end,
+                replacement: String::new(),
+            });
+        }
+    } else {
+        let shared = lines
+            .iter()
+            .map(|(_, line, indent)| &line[..*indent])
+            .reduce(|shared, indent| {
+                let same = shared
+                    .bytes()
+                    .zip(indent.bytes())
+                    .take_while(|(a, b)| a == b)
+                    .count();
+                &shared[..same]
+            })
+            .map_or(0, str::len);
+        for (start, ..) in lines {
+            plan.edits.push(Edit {
+                range: start + shared..start + shared,
+                replacement: format!("{token} "),
+            });
+        }
+    }
+    plan.affected = plan.edits.len();
+    Ok(plan)
+}
+
 /// Sorts touched LF-separated records lexicographically by exact UTF-8 bytes and deduplicates
 /// without trimming, locale, or CR normalization (CRLF != LF; empty records participate).
 /// Preserves whether the block ended with LF even if an unterminated final record moves, emits one
@@ -455,6 +525,36 @@ mod tests {
             unindent_lines("a", 0..1, 0),
             Err(AuthoringError::InvalidTabWidth)
         );
+    }
+
+    #[test]
+    fn toggling_a_line_comment_marks_the_shared_indentation_and_takes_it_back() {
+        for (text, selections, token, expected) in [
+            ("let a;", &[(3, 3)][..], "//", "// let a;"),
+            (
+                "    a\n\n  b\n",
+                &[(0, 10)][..],
+                "//",
+                "  //   a\n\n  // b\n",
+            ),
+            // Tabs and spaces share no indentation, so the mark stands at the edge.
+            ("\ta\n  b", &[(0, 6)][..], "#", "# \ta\n#   b"),
+            // One line without the mark comments them all once more.
+            ("# a\nb", &[(0, 5)][..], "#", "# # a\n# b"),
+            ("-- a\n  --b\n\nc", &[(0, 10)][..], "--", "a\n  b\n\nc"),
+            // Several carets, two of them on one line.
+            ("a\nb\nc", &[(4, 4), (0, 0), (5, 5)][..], "#", "# a\nb\n# c"),
+            // Only a blank line is touched.
+            ("  ", &[(1, 1)][..], "#", "  # "),
+            // A selection that ends at a line's start leaves that line.
+            ("a\nb", &[(0, 2)][..], "#", "# a\nb"),
+        ] {
+            let selections: Vec<_> = selections.iter().map(|(from, to)| *from..*to).collect();
+            let plan = toggle_line_comment(text, &selections, token).unwrap();
+            assert_eq!(applied(text, &plan), expected, "{text:?}");
+            assert_eq!(plan.affected, plan.edits.len());
+        }
+        assert!(toggle_line_comment("a", std::slice::from_ref(&(0..9)), "#").is_err());
     }
 
     #[test]

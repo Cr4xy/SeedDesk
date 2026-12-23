@@ -24,7 +24,7 @@ gets one too, from a copy of the app with the change's diff applied, the
 script is copied into the output directory, and the
 opt-in recorder test `compositor::footage::record_script` runs as the gate
 job `tests-root-footage` runs its module, writing `footage.mkv`,
-`footage.json` and `marks/*.png` there.
+`footage.wav`, `footage.json` and `marks/*.png` there.
 
 The script travels with that request as its text, not its path: what is
 submitted is a snapshot of the checkout, which holds neither a script kept
@@ -42,7 +42,7 @@ Under `make focused` (which sets `SEEDDESK_FOCUSED_EXPORT`, empty without
 `EXPORT`) a recording comes back only from the folder `EXPORT` names, whole and
 however it ends, so the output must be that folder: anything else is refused
 before anything builds. After recording, `footage.mkv` must hold as many frames
-as the sidecar names; the duration, frame rate, frame count and file size end
+as the sidecar names and `footage.wav` must be exactly as long; the duration, frame rate, frame count and file size end
 the output.
 Into `.artifacts/footage/<scene>/<take>/`, a recording that arrived whole then
 removes the whole takes of its scene but the two newest (`remove_old_takes`).
@@ -68,6 +68,7 @@ import sys
 import tempfile
 import time
 import tomllib
+import wave
 import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -77,7 +78,7 @@ import atomic_file  # noqa: E402
 STORE = Path(".artifacts/footage")
 SCRIPT_FILE = "script.footage"
 #: The recording's own files, replaced by each recording in that directory.
-RECORDED = ("footage.mkv", "footage.json", SCRIPT_FILE, "marks", "verify", "repository-apps.json")
+RECORDED = ("footage.mkv", "footage.json", SCRIPT_FILE, "footage.wav", "marks", "verify", "repository-apps.json")
 #: How many whole takes of a scene stay: the one just made and the one before it.
 KEPT_TAKES = 2
 #: The built-in apps the recorder starts, the list its script reader embeds too.
@@ -399,6 +400,19 @@ def count_packets(video: Path) -> int:
         raise FootageError(f"ffprobe counted no frames in {video}: {finished.stdout.strip()!r}") from None
 
 
+def check_audio(output: Path, audio: dict, video: dict) -> None:
+    """The sound file is as long as the video, to the nearest sample: the film cutter lays one beside the other."""
+    try:
+        numerator, denominator = video["rate"]["numerator"], video["rate"]["denominator"]
+        expected = (int(video["frames"]) * audio["rate"] * denominator + numerator // 2) // numerator
+        with wave.open(str(output / audio["file"]), "rb") as sound:
+            held = (sound.getframerate(), sound.getnchannels(), sound.getnframes())
+    except (OSError, EOFError, wave.Error, KeyError, TypeError, ZeroDivisionError) as error:
+        raise FootageError(f"the sound of the recording in {output} cannot be read: {error}") from None
+    if held != (audio["rate"], audio["channels"], expected) or audio["samples"] != expected:
+        raise FootageError(f"{audio['file']} in {output} holds {held[2]} samples, but its video is {expected} long")
+
+
 def size_in_words(size: int) -> str:
     for unit, scale in (("GB", 10**9), ("MB", 10**6), ("kB", 10**3)):
         if size >= scale:
@@ -408,7 +422,8 @@ def size_in_words(size: int) -> str:
 
 def check_recording(output: Path) -> str:
     try:
-        video = json.loads((output / "footage.json").read_text(encoding="utf-8"))["video"]
+        sidecar = json.loads((output / "footage.json").read_text(encoding="utf-8"))
+        video = sidecar["video"]
         frames = int(video["frames"])
         rate = video["rate"]["numerator"] / video["rate"]["denominator"]
         size = (output / video.get("file", "footage.mkv")).stat().st_size
@@ -417,6 +432,9 @@ def check_recording(output: Path) -> str:
     counted = count_packets(output / video.get("file", "footage.mkv"))
     if counted != frames:
         raise FootageError(f"footage.mkv in {output} holds {counted} frames, but its sidecar names {frames}")
+    # A take made before recordings had sound names none and is whole all the same.
+    if "audio" in sidecar:
+        check_audio(output, sidecar["audio"], video)
     return (f"{frames / rate:.3f} s at {rate:g} frames per second, {frames} frames, "
             f"{size_in_words(size)} of video")
 
@@ -843,6 +861,8 @@ def first_difference(first: dict, second: dict) -> str | None:
         return "the frames match but the windows and controls the sidecars name differ"
     if [first.get(name) for name in ("sounds", "keys")] != [second.get(name) for name in ("sounds", "keys")]:
         return "the frames match but the sounds or keys the sidecars name differ"
+    if first.get("audio") != second.get("audio"):
+        return "the frames match but the sound differs"
     return None
 
 
@@ -985,7 +1005,7 @@ def main(argv: list[str] | None = None) -> int:
         finally:
             remove_changes(ROOT, changes)
     print(f"footage: recorded into {output}", flush=True)
-    for name in ("footage.mkv", "footage.json"):
+    for name in ("footage.mkv", "footage.wav", "footage.json"):
         print(f"footage:   {output / name}", flush=True)
     try:
         summaries = [(output, check_recording(output))]

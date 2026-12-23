@@ -1,0 +1,18 @@
+# The desktop changes from Original to Sci-Fi and on to Vitrail, each with its
+# whole background: materials, emblem and ornaments, as a live display has it.
+display 1280x720@30
+theme original
+theme-artwork full
+app notepad
+lead-in 500ms
+mark original
+wait 400ms
+theme sci-fi
+mark scifi
+wait 600ms
+open "Notepad"
+wait 900ms
+mark opened
+theme vitrail
+mark vitrail
+wait 900ms

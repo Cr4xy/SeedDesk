@@ -54,6 +54,8 @@ pub fn definitions() -> Table<u32> {
             .shortcut(Shortcut::named(Named::Tab).ctrl().shift())
             .shortcut(Shortcut::named(Named::PageUp).ctrl())
             .shortcut(Shortcut::named(Named::PageUp).ctrl().shift()),
+        Command::new(11, crate::locale::text("New window"), Common::New)
+            .shortcut(Shortcut::letter('n').ctrl().shift()),
     ])
 }
 pub fn press(key: Key, modifiers: Modifiers, typed: Option<&str>) -> (KeyPress, u32) {

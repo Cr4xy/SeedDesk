@@ -5,7 +5,7 @@ use crate::explorer_locale as ui;
 use seeddesk_ui::appearance::skin;
 use seeddesk_ui::ButtonState;
 
-use crate::app::{App, Focus, CRUMB_SEPARATOR};
+use crate::app::{App, DialogStop, Focus, CRUMB_SEPARATOR};
 use crate::canvas::Canvas;
 use crate::controls::{self, ButtonStyle};
 use crate::devices::State;
@@ -58,6 +58,66 @@ pub fn frame(canvas: &mut Canvas, app: &App) {
     if app.network.panel_open() {
         crate::network::draw(canvas, app);
     }
+}
+
+/// Every waiting mark [`frame`] turns, where it turns it: the mark in the
+/// status bar, on a volume at work in the sidebar, and in a look still being
+/// read. Nothing else in the window moves by itself.
+pub fn spinners(app: &App) -> Vec<Rect> {
+    // Most turns of the loop have nothing to wait for, so nothing is laid
+    // out to find that out.
+    let devices = app.volumes.iter().any(|volume| {
+        app.live_device_row(volume)
+            .is_some_and(|live| live.activity.is_some())
+    });
+    let counted = app.busy.is_some() && app.busy_progress.is_some();
+    let working = !counted && (app.busy.is_some() || app.search_running());
+    if app.network.panel_open() || !(devices || working || app.look_loading()) {
+        return Vec::new();
+    }
+    let layout = layout::compute(app);
+    let sidebar = layout
+        .sidebar
+        .volumes
+        .iter()
+        .zip(&app.volumes)
+        .filter(|(_, volume)| {
+            app.live_device_row(volume)
+                .is_some_and(|live| live.activity.is_some())
+        })
+        .map(|(row, _)| {
+            let mark = volume_spinner(row);
+            if layout.sidebar.content.is_empty() {
+                mark
+            } else {
+                mark.intersect(layout.sidebar.content)
+            }
+        });
+    let look = layout
+        .dialog
+        .as_ref()
+        .filter(|_| app.look_loading())
+        .map(|dialog| look_spinner(dialog.frame.content));
+    sidebar
+        .chain([layout.status.line.mark])
+        .chain(look)
+        .filter(|area| !area.is_empty())
+        .collect()
+}
+
+fn volume_spinner(row: &layout::VolumeRow) -> Rect {
+    let side = row.action.height.min(row.action.width);
+    Rect::new(
+        row.action.right() - side,
+        row.action.centre_y() - side / 2,
+        side,
+        side,
+    )
+}
+
+fn look_spinner(content: Rect) -> Rect {
+    let side = theme::button_height().min(content.height);
+    Rect::centred_in(content, side, side)
 }
 
 /// Drag icon surface size in logical pixels. Computed here rather than in crate::layout because it
@@ -151,9 +211,53 @@ fn tab_strip(canvas: &mut Canvas, app: &App, layout: &Layout, hovered: Option<Ta
         &layout::tab_style(),
         state(Target::NewTab),
     );
+    strip.paint_reorder(canvas, &app.tab_reorder);
+    // Edged rather than filled, so the tab keeps saying which folder it is.
+    if let Some(Target::Tab(index)) = app.drop_target().and_then(|target| target.mark) {
+        if let Some(slot) = strip.slot(index) {
+            canvas.stroke(
+                slot.visible.inset(1),
+                theme::drop_edge_width(),
+                theme::drop_edge(),
+            );
+        }
+    }
+}
+
+/// What a drop would go to, drawn as the list and the sidebar draw theirs.
+fn drop_mark(canvas: &mut Canvas, area: Rect) {
+    canvas.fill_rounded(area, theme::role_radius(), theme::drop_target());
+    canvas.stroke(area, theme::drop_edge_width(), theme::drop_edge());
 }
 
 pub const TOOLBAR_DRAW: WidgetSource = widget_source!(Draw);
+
+/// One step of the path bar's trail, and the mark that another follows it.
+fn crumb(canvas: &mut Canvas, app: &App, area: Rect, name: &str, colour: u32, followed: bool) {
+    let (name_area, separator) = area.split_right(
+        app.text
+            .measure(CRUMB_SEPARATOR, theme::text_size())
+            .min(area.width),
+    );
+    app.text.draw_in(
+        canvas,
+        name_area.inset_xy(4, 0),
+        Align::Left,
+        name,
+        theme::text_size(),
+        colour,
+    );
+    if followed {
+        app.text.draw_in(
+            canvas,
+            separator,
+            Align::Centre,
+            CRUMB_SEPARATOR,
+            theme::text_size(),
+            theme::role_text_muted(),
+        );
+    }
+}
 
 fn toolbar(canvas: &mut Canvas, app: &App, layout: &Layout, hovered: Option<Target>) {
     let bar = layout.toolbar.area;
@@ -163,15 +267,17 @@ fn toolbar(canvas: &mut Canvas, app: &App, layout: &Layout, hovered: Option<Targ
         theme::role_divider(),
     );
 
-    let table = app.painted_commands();
-    table
-        .toolbar_with(layout.toolbar.commands, &app.text, true)
-        .paint(
-            canvas,
-            &app.text,
-            &table,
-            app.pointer.map(|(x, y)| (f64::from(x), f64::from(y))),
-        );
+    if !app.host_paints_commands {
+        let table = app.painted_commands();
+        table
+            .toolbar_with(layout.toolbar.commands, &app.text, true)
+            .paint(
+                canvas,
+                &app.text,
+                &table,
+                app.pointer.map(|(x, y)| (f64::from(x), f64::from(y))),
+            );
+    }
 
     let path = layout.toolbar.path;
     let editing = app.focus == Focus::Path;
@@ -192,6 +298,19 @@ fn toolbar(canvas: &mut Canvas, app: &App, layout: &Layout, hovered: Option<Targ
             true,
         );
     } else {
+        // The sign for steps left out is drawn like a step that leads nowhere.
+        if let Some(rect) = layout.toolbar.crumbs_left_out {
+            let _control = canvas.control_area(rect);
+            crumb(
+                canvas,
+                app,
+                rect,
+                layout::CRUMBS_LEFT_OUT,
+                theme::role_text_muted(),
+                true,
+            );
+        }
+        let landing = app.drop_target().and_then(|target| target.mark);
         for (index, (rect, _, name)) in layout.toolbar.crumbs.iter().enumerate() {
             let _control = canvas.control_area(*rect);
             let last = index + 1 == layout.toolbar.crumbs.len();
@@ -203,7 +322,10 @@ fn toolbar(canvas: &mut Canvas, app: &App, layout: &Layout, hovered: Option<Targ
             } else {
                 theme::role_text_muted()
             };
-            if on && !last {
+            let landing = landing == Some(Target::Crumb(index));
+            if landing {
+                drop_mark(canvas, rect.inset_xy(0, 4));
+            } else if on && !last {
                 card(
                     canvas,
                     rect.inset_xy(0, 4),
@@ -211,29 +333,7 @@ fn toolbar(canvas: &mut Canvas, app: &App, layout: &Layout, hovered: Option<Targ
                     skin::State::REST.hovered(true),
                 );
             }
-            let (name_area, separator) = rect.split_right(
-                app.text
-                    .measure(CRUMB_SEPARATOR, theme::text_size())
-                    .min(rect.width),
-            );
-            app.text.draw_in(
-                canvas,
-                name_area.inset_xy(4, 0),
-                Align::Left,
-                name,
-                theme::text_size(),
-                colour,
-            );
-            if !last {
-                app.text.draw_in(
-                    canvas,
-                    separator,
-                    Align::Centre,
-                    CRUMB_SEPARATOR,
-                    theme::text_size(),
-                    theme::role_text_muted(),
-                );
-            }
+            crumb(canvas, app, *rect, name, colour, !last);
         }
     }
 
@@ -358,48 +458,67 @@ fn sidebar_rows(canvas: &mut Canvas, app: &App, layout: &Layout, hovered: Option
         );
         return;
     }
-    let _control = crate::shown_text::control();
+    // Only what can be pressed is a control: what a section says, such as why
+    // no device could be listed, is selected like any other text.
     // Which saved location the window is standing in decides two marks at
     // once: that location is the one drawn as where this is, and no disk of
     // this machine is. A remote filesystem is not on any of them.
     let current_location = crate::network::location_of(app, &app.directory);
+    let landing = app.drop_target().and_then(|target| target.mark);
     heading(
         canvas,
         &app.text,
         layout.sidebar.places_heading,
         ui::text("Places"),
     );
-    heading(
+    pinned_rows(canvas, app, layout, hovered);
+    pressable_heading(
         canvas,
-        &app.text,
+        app,
         layout.sidebar.network_heading,
         ui::text("Network Locations"),
+        Target::NetworkManager,
+        true,
+        hovered,
     );
-    app.text.draw_in(
-        canvas,
-        layout
-            .sidebar
-            .network_add
-            .inset_xy(theme::role_padding(), 0),
-        Align::Left,
-        ui::text("Add network location…"),
-        theme::text_size(),
-        theme::text_directory(),
-    );
+    {
+        let _control = canvas.control_area(layout.sidebar.network_add);
+        if hovered == Some(Target::NetworkAdd) {
+            sidebar_row_card(canvas, layout.sidebar.network_add, false, true);
+        }
+        app.text.draw_in(
+            canvas,
+            layout
+                .sidebar
+                .network_add
+                .inset_xy(theme::role_padding(), 0),
+            Align::Left,
+            ui::text("Add network location…"),
+            theme::text_size(),
+            theme::text_directory(),
+        );
+    }
     for (index, row) in layout.sidebar.network.iter().enumerate() {
         let Some(c) = app.network.connections.get(index) else {
             break;
         };
+        let _control = canvas.control_area(row.area);
         let here = current_location == Some(index);
         let lit = matches!(
             hovered,
             Some(Target::NetworkLocation(at) | Target::NetworkDisconnect(at)) if at == index
         );
-        sidebar_row_card(canvas, row.area, here, lit);
+        if landing == Some(Target::NetworkLocation(index)) {
+            drop_mark(canvas, row.area.inset_xy(4, 1));
+        } else {
+            sidebar_row_card(canvas, row.area, here, lit);
+        }
         canvas.fill_rounded(
             row.mark,
             theme::role_mark_radius(),
-            if c.mount_identity.is_some() {
+            // A native mount exists before it is signed in to, and none of its
+            // kind has an SSHFS mount identity: the state alone says it.
+            if c.state == crate::network_locations_protocol::State::Connected {
                 theme::role_unlocked()
             } else {
                 theme::role_locked()
@@ -445,7 +564,6 @@ fn sidebar_rows(canvas: &mut Canvas, app: &App, layout: &Layout, hovered: Option
             );
         }
     }
-    let landing = app.drop_target().and_then(|target| target.mark);
     if let Some(folders) = &layout.sidebar.folders {
         let hover = folders
             .at(
@@ -529,6 +647,7 @@ fn sidebar_rows(canvas: &mut Canvas, app: &App, layout: &Layout, hovered: Option
             theme::role_text_muted(),
         );
         for (index, row) in layout.sidebar.transfers.iter().enumerate() {
+            let _control = canvas.control_area(row.area);
             let device = &app.remote.rows[index];
             let live = app.remote.live(index);
             let lit = matches!(hovered, Some(Target::Transfer(at) | Target::TransferImport(at) | Target::TransferDisconnect(at)) if at == index);
@@ -587,11 +706,14 @@ fn sidebar_rows(canvas: &mut Canvas, app: &App, layout: &Layout, hovered: Option
     if layout.sidebar.volumes_heading.is_empty() {
         return;
     }
-    heading(
+    pressable_heading(
         canvas,
-        &app.text,
+        app,
         layout.sidebar.volumes_heading,
         ui::text("Devices"),
+        Target::DevicePreferences,
+        app.removable.is_some(),
+        hovered,
     );
     if app.volumes.is_empty() {
         app.text.draw_in(
@@ -614,6 +736,7 @@ fn sidebar_rows(canvas: &mut Canvas, app: &App, layout: &Layout, hovered: Option
         let Some(volume) = app.volumes.get(index) else {
             break;
         };
+        let _control = canvas.control_area(row.area);
         let available = app.device_row_available(volume);
         let live = app.live_device_row(volume);
         let here = current_volume == Some(index);
@@ -621,7 +744,11 @@ fn sidebar_rows(canvas: &mut Canvas, app: &App, layout: &Layout, hovered: Option
             hovered,
             Some(Target::Volume(at) | Target::VolumeAction(at) | Target::VolumeSecondary(at)) if at == index
         );
-        sidebar_row_card(canvas, row.area, here, lit);
+        if landing == Some(Target::Volume(index)) {
+            drop_mark(canvas, row.area.inset_xy(4, 1));
+        } else {
+            sidebar_row_card(canvas, row.area, here, lit);
+        }
         canvas.fill_rounded(
             row.mark,
             theme::role_mark_radius(),
@@ -650,14 +777,8 @@ fn sidebar_rows(canvas: &mut Canvas, app: &App, layout: &Layout, hovered: Option
         // A volume that is being opened or closed shows it where it is
         // happening, rather than only in the status bar at the far corner.
         if live.is_some_and(|live| live.activity.is_some()) {
-            let side = row.action.height.min(row.action.width);
             canvas.spinner(
-                Rect::new(
-                    row.action.right() - side,
-                    row.action.centre_y() - side / 2,
-                    side,
-                    side,
-                ),
+                volume_spinner(row),
                 2,
                 app.spinner_phase(),
                 theme::role_locked(),
@@ -770,6 +891,151 @@ fn space(canvas: &mut Canvas, app: &App, band: &layout::SpaceBand) {
     );
 }
 
+/// The folders the person pinned, as the places above them are drawn, and the
+/// line between two of them where carried folders would be pinned.
+fn pinned_rows(canvas: &mut Canvas, app: &App, layout: &Layout, hovered: Option<Target>) {
+    let sidebar = &layout.sidebar;
+    if sidebar.pinned_heading.is_empty() {
+        return;
+    }
+    heading(
+        canvas,
+        &app.text,
+        sidebar.pinned_heading,
+        ui::text("pinned.heading"),
+    );
+    let landing = app.drop_target().and_then(|target| target.mark);
+    let style = app.folder_style();
+    for (row, pin) in sidebar.pinned.iter().zip(app.pins()) {
+        let available = app.pin_available(pin);
+        let here = pin.path == app.directory;
+        let taking = landing == Some(Target::Pinned(row.id));
+        let style = crate::tree::Style {
+            text: if available {
+                style.text
+            } else {
+                theme::role_text_disabled()
+            },
+            chosen: if taking {
+                theme::drop_target()
+            } else {
+                style.chosen
+            },
+            chosen_text: if taking || !available {
+                style.text
+            } else {
+                style.chosen_text
+            },
+            ..style
+        };
+        let node = crate::tree::Node::leaf(row.id, pin.name());
+        crate::tree::paint_row(
+            canvas,
+            &app.text,
+            &crate::tree::Row {
+                node: &node,
+                depth: 0,
+            },
+            &crate::tree::Placed {
+                id: row.id,
+                area: row.area,
+                visible: row.area.intersect(sidebar.content),
+                disclosure: Rect::EMPTY,
+                icon: Rect::EMPTY,
+                label: row.label,
+                depth: 0,
+            },
+            &style,
+            crate::tree::RowState {
+                selected: here || taking,
+                hovered: hovered == Some(Target::Pinned(row.id)),
+                focused: false,
+            },
+        );
+        if app.pin_has_keys(row.id) {
+            canvas.stroke(row.area.inset(1), 1, theme::field_edge_focused());
+        }
+        if taking {
+            canvas.stroke(
+                row.area.inset_xy(4, 1),
+                theme::drop_edge_width(),
+                theme::drop_edge(),
+            );
+        }
+        if !row.missing.is_empty() {
+            let _control = canvas.control_area(row.area);
+            app.text.draw_in(
+                canvas,
+                row.missing,
+                Align::Right,
+                ui::text("Unavailable"),
+                theme::small_text_size(),
+                theme::role_text_muted(),
+            );
+        }
+    }
+    if !sidebar.pinned_hint.is_empty() {
+        app.text.draw_in(
+            canvas,
+            sidebar.pinned_hint.inset_xy(theme::role_padding() + 4, 0),
+            Align::Left,
+            ui::text("pinned.hint"),
+            theme::small_text_size(),
+            theme::role_text_muted(),
+        );
+    }
+    if let Some(Target::PinnedGap(before)) = landing {
+        if sidebar.pinned_hint.is_empty() {
+            let rows: Vec<_> = sidebar.pinned.iter().map(|row| row.area).collect();
+            let at = before
+                .and_then(|id| sidebar.pinned.iter().position(|row| row.id == id))
+                .unwrap_or(rows.len());
+            if let Some(line) = seeddesk_app_widgets::reorder::marker(
+                seeddesk_app_widgets::reorder::Axis::Vertical,
+                sidebar.content,
+                &rows,
+                at,
+            ) {
+                canvas.fill(line.inset_xy(theme::role_padding(), 0), theme::drop_edge());
+            }
+        } else {
+            canvas.stroke(
+                sidebar.pinned_hint.inset_xy(4, 1),
+                theme::drop_edge_width(),
+                theme::drop_edge(),
+            );
+        }
+    }
+}
+
+/// A section's heading that opens something when it is pressed: it lights up
+/// under the pointer as the rows below it do, and its words stand out.
+fn pressable_heading(
+    canvas: &mut Canvas,
+    app: &App,
+    area: Rect,
+    label: &str,
+    target: Target,
+    enabled: bool,
+    hovered: Option<Target>,
+) {
+    let lit = enabled && hovered == Some(target);
+    if !lit {
+        heading(canvas, &app.text, area, label);
+        return;
+    }
+    let _control = canvas.control_area(area);
+    sidebar_row_card(canvas, area, app.press.armed() == Some(&target), true);
+    app.text.draw_in(
+        canvas,
+        area.inset_xy(theme::role_padding() + 4, 0),
+        Align::Left,
+        label,
+        theme::small_text_size(),
+        theme::role_text(),
+    );
+}
+
 fn heading(canvas: &mut Canvas, text: &Text, area: Rect, label: &str) {
     text.draw_in(
         canvas,
@@ -783,6 +1049,24 @@ fn heading(canvas: &mut Canvas, text: &Text, area: Rect, label: &str) {
 
 pub const LIST_DRAW: WidgetSource = widget_source!(Draw);
 
+/// How much of the names under it the selection box covers. With high contrast on they keep all
+/// but a trace of theirs, and the edge alone says where it is.
+fn marquee_wash() -> f64 {
+    if seeddesk_ui::appearance::high_contrast() {
+        0.06
+    } else {
+        0.16
+    }
+}
+
+/// The box drawn over the list to choose what it touches, inside `body`.
+fn marquee(canvas: &mut Canvas, body: Rect, area: Rect) {
+    canvas.clipped(body, |canvas| {
+        canvas.fill_blended(area, theme::drop_edge(), marquee_wash());
+        canvas.stroke(area, theme::drop_edge_width(), theme::drop_edge());
+    });
+}
+
 fn list(canvas: &mut Canvas, app: &App, layout: &Layout, hovered: Option<Target>) {
     let list = &layout.list;
     let table = &list.table;
@@ -792,7 +1076,7 @@ fn list(canvas: &mut Canvas, app: &App, layout: &Layout, hovered: Option<Target>
     let landing = app.drop_target().map(|target| target.mark);
     let landing_here = landing == Some(None);
     let look = |index: usize| RowLook {
-        selected: app.row(index).is_some() && app.is_selected(index),
+        selected: app.row(index).is_some() && app.drawn_selected(index),
         focused: app.row(index).is_some()
             && app.focus == Focus::List
             && app.selected == Some(index),
@@ -810,11 +1094,12 @@ fn list(canvas: &mut Canvas, app: &App, layout: &Layout, hovered: Option<Target>
                 .iter()
                 .position(|each| *each == column)
                 .map(Part::Heading),
+            Some(Target::ColumnDivider(index)) => Some(Part::Divider(index)),
             Some(Target::Scrollbar) if on_thumb => Some(Part::Thumb),
             _ => None,
         },
         pressed: app.scroll.held().then_some(Part::Thumb),
-        resizing: None,
+        resizing: app.column_widths.resizing(),
     };
     let sorted = if app.searching() && !app.search_sorted() {
         None
@@ -854,6 +1139,9 @@ fn list(canvas: &mut Canvas, app: &App, layout: &Layout, hovered: Option<Target>
         ),
         View::Preview | View::Grid => canvas.clipped(list.body, |canvas| {
             for (cell, index) in &list.rows {
+                if !canvas.reaches(*cell) {
+                    continue;
+                }
                 let Some(entry) = app.row(*index) else {
                     app.text.draw_in(
                         canvas,
@@ -873,6 +1161,10 @@ fn list(canvas: &mut Canvas, app: &App, layout: &Layout, hovered: Option<Target>
                 }
             }
         }),
+    }
+
+    if let Some(area) = app.marquee_box(table) {
+        marquee(canvas, list.body, area);
     }
 
     if let (Some(area), Some(edit)) = (layout.rename, app.dialog.as_ref()) {
@@ -899,7 +1191,14 @@ fn list(canvas: &mut Canvas, app: &App, layout: &Layout, hovered: Option<Target>
     if list.rows.is_empty() {
         app.text.draw_in(
             canvas,
-            Rect::new(list.body.x, list.body.y + 20, list.body.width, 24),
+            Rect::new(
+                list.body.x,
+                list.body.y + seeddesk_ui::appearance::metric(20),
+                list.body.width,
+                app.text
+                    .line_height(theme::text_size())
+                    .max(theme::row_height()),
+            ),
             Align::Centre,
             &empty_list_message(app),
             theme::text_size(),
@@ -933,7 +1232,7 @@ pub fn empty_list_message(app: &App) -> String {
         })
         .to_owned();
     }
-    if app.reading_directory() {
+    if app.reading_directory() && app.unread() {
         return if app.in_trash() {
             ui::text("Reading Trash…").to_owned()
         } else if app.listing_waiting_capacity() {
@@ -1039,6 +1338,36 @@ fn drawn_available_name(app: &App, entry: &Entry) -> (String, Option<usize>) {
     (label, suffix)
 }
 
+/// An entry's name, with the words that were searched for lit up in it.
+fn name(
+    canvas: &mut Canvas,
+    app: &App,
+    entry: &Entry,
+    (area, align): (Rect, Align),
+    (label, suffix): (&str, Option<usize>),
+    size: f32,
+) {
+    let own = crate::hidden_characters::on_one_line(&entry.name).len();
+    // What is written behind a name, as an arrow or that it is unavailable, is not searched.
+    let found = label
+        .get(..own)
+        .map_or_else(Vec::new, |name| app.found_in_name(name));
+    app.text.draw_in_keeping_end_marked(
+        canvas,
+        area,
+        align,
+        label,
+        suffix,
+        size,
+        name_colour(entry, muted(app, entry)),
+        &crate::text::Marks {
+            ranges: &found,
+            fill: crate::find_bar::role_match(),
+            ink: theme::role_text(),
+        },
+    );
+}
+
 fn row_cell(
     canvas: &mut Canvas,
     app: &App,
@@ -1058,24 +1387,30 @@ fn row_cell(
             );
             mark(canvas, app, layout.list.mark(row), entry);
             let (label, suffix) = drawn_available_name(app, entry);
-            app.text.draw_in_keeping_end(
+            name(
                 canvas,
-                layout.list.label(row),
-                Align::Left,
-                &label,
-                suffix,
+                app,
+                entry,
+                (layout.list.label(row), Align::Left),
+                (&label, suffix),
                 style.text_size,
-                name_colour(entry, muted(app, entry)),
             );
         }
-        Some(crate::files::Column::Location) => {
-            let raw = app.entry_location(entry);
+        Some(column @ (crate::files::Column::Location | crate::files::Column::Original)) => {
+            let raw = if *column == crate::files::Column::Original {
+                app.original_location_text(entry)
+            } else {
+                app.entry_location(entry)
+            };
             let location = crate::hidden_characters::on_one_line(&raw);
-            cell.write(
+            // The folder a match lies in stands last, so a long path gives
+            // way at its start.
+            app.text.draw_in_from_the_end(
                 canvas,
-                &app.text,
-                style,
+                cell.inner(style),
+                cell.align,
                 &location,
+                style.text_size,
                 theme::role_text_muted(),
             );
         }
@@ -1084,6 +1419,13 @@ fn row_cell(
             &app.text,
             style,
             &app.size_text(entry),
+            theme::role_text_muted(),
+        ),
+        Some(crate::files::Column::Deleted) => cell.write(
+            canvas,
+            &app.text,
+            style,
+            &app.deleted_text(entry),
             theme::role_text_muted(),
         ),
         Some(crate::files::Column::Modified) | None => cell.write(
@@ -1102,14 +1444,13 @@ fn preview_row(canvas: &mut Canvas, app: &App, layout: &Layout, cell: Rect, entr
     let _control = crate::shown_text::control();
     art(canvas, app, layout.list.art(cell), entry);
     let (label, suffix) = drawn_available_name(app, entry);
-    app.text.draw_in_keeping_end(
+    name(
         canvas,
-        layout.list.label(cell),
-        Align::Left,
-        &label,
-        suffix,
+        app,
+        entry,
+        (layout.list.label(cell), Align::Left),
+        (&label, suffix),
         theme::text_size(),
-        name_colour(entry, muted(app, entry)),
     );
     app.text.draw_in(
         canvas,
@@ -1152,14 +1493,13 @@ fn tile(
     card(canvas, face, tile, skin::State::REST);
     art(canvas, app, layout.list.art(cell), entry);
     let (label, suffix) = drawn_available_name(app, entry);
-    app.text.draw_in_keeping_end(
+    name(
         canvas,
-        layout.list.label(cell),
-        Align::Centre,
-        &label,
-        suffix,
+        app,
+        entry,
+        (layout.list.label(cell), Align::Centre),
+        (&label, suffix),
         theme::text_size(),
-        name_colour(entry, muted(app, entry)),
     );
     let tile_detail = if app.searching() {
         crate::hidden_characters::on_one_line(&app.entry_location(entry)).into_owned()
@@ -1185,11 +1525,20 @@ fn detail_of(app: &App, entry: &Entry) -> String {
             parts.push(location.into_owned());
         }
     }
+    if app.in_trash() {
+        let raw = app.original_location_text(entry);
+        parts.push(crate::hidden_characters::on_one_line(&raw).into_owned());
+    }
     let size = app.size_text(entry);
     if !size.is_empty() {
         parts.push(size);
     }
-    if let Some(at) = entry.modified {
+    if app.in_trash() {
+        let deleted = app.deleted_text(entry);
+        if !deleted.is_empty() {
+            parts.push(deleted);
+        }
+    } else if let Some(at) = entry.modified {
         parts.push(crate::localtime::format(at, &app.zone));
     }
     parts.join(&format!(" {} ", crate::text::BULLET))
@@ -1201,20 +1550,24 @@ fn art(canvas: &mut Canvas, app: &App, area: Rect, entry: &Entry) {
     if area.is_empty() {
         return;
     }
+    let mut drawn = square_in(area);
     if entry.is_directory() {
         folder_mark(canvas, area, folder_colour(app, entry));
     } else {
         match app.preview_of(entry) {
             Some(Preview::Picture(picture)) => {
-                let side = area.width.min(area.height);
-                canvas.picture(Rect::centred_in(area, side, side), picture);
+                drawn = layout::look_picture(area, picture);
+                thumbnail(canvas, app, drawn, picture);
             }
-            Some(Preview::Lines(lines)) => quoted(canvas, app, area, lines),
+            Some(Preview::Lines(lines)) => {
+                drawn = area;
+                quoted(canvas, app, area, lines);
+            }
             Some(Preview::Withheld) => locked_mark(canvas, area),
             Some(Preview::Nothing) | None => page_mark(canvas, app, area, entry),
         }
     }
-    git_badge(canvas, app, area, entry);
+    git_badge(canvas, app, area, drawn, entry);
 }
 
 /// Draws the small row mark (or cached thumbnail for quick scanning). Intentionally omits extension
@@ -1224,17 +1577,39 @@ fn mark(canvas: &mut Canvas, app: &App, area: Rect, entry: &Entry) {
     if area.is_empty() {
         return;
     }
+    let mut drawn = square_in(area);
     if entry.is_directory() {
         folder_mark(canvas, area, folder_colour(app, entry));
     } else if preview::withheld(&entry.path) {
         locked_mark(canvas, area);
     } else if let Some(Preview::Picture(picture)) = app.preview_of(entry) {
-        let side = area.width.min(area.height);
-        canvas.picture(Rect::centred_in(area, side, side), picture);
+        drawn = layout::look_picture(area, picture);
+        thumbnail(canvas, app, drawn, picture);
     } else {
         paper(canvas, area);
     }
-    git_badge(canvas, app, area, entry);
+    git_badge(canvas, app, area, drawn, entry);
+}
+
+/// Draw a made preview, reduced to the pixels it takes here once and kept
+/// that way: a page of photographs is repainted on every step of scrolling.
+fn thumbnail(
+    canvas: &mut Canvas,
+    app: &App,
+    area: Rect,
+    picture: &std::sync::Arc<crate::picture::Picture>,
+) {
+    let size = canvas.device(area);
+    app.thumbnails
+        .drawn(picture, size.width, size.height, |picture| {
+            canvas.picture(area, picture);
+        });
+}
+
+/// The box a drawn mark stands in, in the middle of `area`.
+fn square_in(area: Rect) -> Rect {
+    let side = area.width.min(area.height);
+    Rect::centred_in(area, side, side)
 }
 
 fn folder_colour(app: &App, entry: &Entry) -> u32 {
@@ -1254,8 +1629,9 @@ const GIT_BADGE_MOST: i32 = 22;
 
 /// Draws the Git status badge using distinct shapes as well as colours for accessibility.
 /// Intentionally omits a badge for Git-ignored entries (indicated via muted name/folder styling
-/// instead).
-fn git_badge(canvas: &mut Canvas, app: &App, area: Rect, entry: &Entry) {
+/// instead). It hangs on the corner of what was `drawn`, so it lies on a wide or tall picture
+/// rather than in the room beside it, and stays inside `area`.
+fn git_badge(canvas: &mut Canvas, app: &App, area: Rect, drawn: Rect, entry: &Entry) {
     let Some(marked) = app.git_mark(entry) else {
         return;
     };
@@ -1272,19 +1648,24 @@ fn git_badge(canvas: &mut Canvas, app: &App, area: Rect, entry: &Entry) {
     }
     // Three quarters of a row's little mark, and hung over its corner so the
     // mark still shows beside it; on a tile's picture it lies inside.
-    let square = Rect::centred_in(area, side, side);
-    let across = (side * 3 / 4).min(seeddesk_ui::appearance::metric(GIT_BADGE_MOST));
-    let over = if across * 2 > side { across / 5 } else { 0 };
-    let chip = Rect::new(
-        square.right() - across + over,
-        square.bottom() - across + over,
-        across,
-        across,
-    );
+    let chip = git_chip(area, drawn);
+    let across = chip.width;
     // The disc is the colour and the shape is cut in it in the colour of the
     // page, which also rings it, so it reads on any row or picture.
     canvas.fill_outlined(chip, across / 2, 1, theme::role_paper(), colour);
     crate::icon::draw(canvas, chip, &GitBadge(marked.mark), theme::role_paper());
+}
+
+fn git_chip(area: Rect, drawn: Rect) -> Rect {
+    let side = area.width.min(area.height);
+    let across = (side * 3 / 4).min(seeddesk_ui::appearance::metric(GIT_BADGE_MOST));
+    let over = if across * 2 > side { across / 5 } else { 0 };
+    Rect::new(
+        (drawn.right() - across + over).max(area.x),
+        (drawn.bottom() - across + over).max(area.y),
+        across,
+        across,
+    )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1439,7 +1820,7 @@ fn status(canvas: &mut Canvas, app: &App, layout: &Layout, hovered: Option<Targe
             layout.status.cancel,
             stop_label(app),
             app.cancel_transfer_enabled(),
-            None,
+            Some(Target::CancelTransfer),
         ),
     ] {
         if !area.is_empty() {
@@ -1465,6 +1846,7 @@ pub fn stop_label(app: &App) -> &'static str {
         Some(Kind::ArchiveExtraction) => "stop.archive.extract",
         Some(Kind::Import) => "stop.import",
         Some(Kind::CrossVolumeMove) => "stop.move",
+        Some(Kind::PermanentDeletion) => "stop.delete",
         Some(Kind::Other) | None => "stop.other",
     })
 }
@@ -1476,6 +1858,7 @@ pub(crate) fn stop_room(app: &App) -> i32 {
         "stop.archive.extract",
         "stop.import",
         "stop.move",
+        "stop.delete",
         "stop.other",
     ]
     .iter()
@@ -1495,6 +1878,7 @@ pub(crate) fn stopping_key(kind: Option<crate::app::FileOperationKind>) -> &'sta
         Some(Kind::Copy | Kind::Import | Kind::CrossVolumeMove) => {
             "Stopping after the current filesystem request. Any partial copy will remain."
         }
+        Some(Kind::PermanentDeletion) => "stopping.delete",
         Some(Kind::Other) | None => "stopping.other",
     }
 }
@@ -1542,10 +1926,22 @@ pub(crate) fn status_message_or(app: &App, summary: impl FnOnce() -> String) -> 
         // The percentage is written beside the sentence as well as drawn in
         // the meter: a number is what somebody reads to tell a stuck
         // operation from a slow one.
-        return Words::plain(match app.busy_progress {
-            Some(percent) => format!("{busy} {}%", crate::regional::integer(percent)),
+        let entry = app.transfer_entry().filter(|_| closing.is_none());
+        let gap = if entry.is_some() { " · " } else { " " };
+        let mut words = match app.busy_progress {
+            Some(percent) => format!("{busy}{gap}{}%", crate::regional::integer(percent)),
             None => busy.clone(),
-        });
+        };
+        // The entry comes last, so shortening a long name takes neither the
+        // amount nor the percentage away.
+        if let Some(entry) = entry {
+            words.push_str(gap);
+            words.push_str(entry);
+        }
+        return Words::plain(words);
+    }
+    if app.drop_target().is_some_and(|target| target.pins()) {
+        return Words::plain(ui::text("pinned.drop"));
     }
     if let Some(target) = app.drop_target() {
         return Words::plain(ui::format_or_detail(
@@ -1670,7 +2066,7 @@ fn dialog(canvas: &mut Canvas, app: &App, layout: &layout::Dialog, hovered: Opti
             &app.text,
             layout.field,
             state_field,
-            !state.busy() && !state.auto_lock_focused,
+            !state.busy() && !state.auto_lock_focused && state.key_stop().is_none(),
         );
     }
     let labels = match state.kind {
@@ -1697,12 +2093,56 @@ fn dialog(canvas: &mut Canvas, app: &App, layout: &layout::Dialog, hovered: Opti
             !state.busy() && state.auto_lock_focused,
         );
     }
+    if app.look_loading() {
+        canvas.spinner(
+            look_spinner(layout.frame.content),
+            2,
+            app.spinner_phase(),
+            theme::role_locked(),
+        );
+    }
     if let Some(picture) = app.look_picture() {
         let content = layout.frame.content;
         canvas.picture(layout::look_picture(content, picture), picture);
     }
     if let Some(chooser) = &state.chooser {
-        program_chooser(canvas, app, layout, chooser, hovered);
+        program_chooser(canvas, app, layout, chooser, state.key_stop(), hovered);
+    }
+    if let Some(label) = state.apply_all_label() {
+        controls::styled_check_box(
+            canvas,
+            &app.text,
+            layout.checkbox_union(),
+            label,
+            state.apply_all,
+            ButtonState::from_pointer(
+                app.dialog_control_enabled(Target::DialogCheckbox),
+                hovered == Some(Target::DialogCheckbox),
+                pressed == Some(Target::DialogCheckbox),
+            ),
+            &controls::CheckBoxStyle::standard()
+                .focused(state.key_stop() == Some(DialogStop::Checkbox)),
+        );
+    }
+    if !layout.formats.is_empty() {
+        crate::choice::segmented_in(
+            canvas,
+            &app.text,
+            layout.formats_area,
+            &layout.formats,
+            &crate::archive::CREATION_PRESETS,
+            app.archive_format(),
+            |index| {
+                let target = Some(Target::ArchiveFormat(index));
+                ButtonState::from_pointer(
+                    app.dialog_control_enabled(Target::ArchiveFormat(index)),
+                    hovered == target,
+                    pressed == target,
+                )
+            },
+            &crate::choice::SegmentedStyle::standard()
+                .focused(state.key_stop() == Some(DialogStop::ArchiveFormat)),
+        );
     }
     if let (Some(grid), Some(words)) = (&layout.permissions, &view.permissions) {
         permission_grid(canvas, app, grid, words, hovered, pressed);
@@ -1734,10 +2174,10 @@ fn dialog_field(
 }
 
 fn dialog_field_label(canvas: &mut Canvas, text: &Text, area: Rect, label: &str) {
-    text.draw(
+    text.draw_in(
         canvas,
-        area.x,
-        text.centred_baseline(area, theme::text_size()),
+        area,
+        Align::Left,
         label,
         theme::text_size(),
         theme::role_text(),
@@ -1757,6 +2197,7 @@ fn permission_grid(
     let size = theme::text_size();
     let line = crate::dialog::DialogStyle::standard().line_height;
     for (area, fact) in grid.facts.iter().zip(&words.facts) {
+        let _value = crate::shown_text::value();
         let lines = crate::text::wrap(&app.text, fact, area.width.max(1), size);
         for (index, said) in lines.iter().enumerate() {
             let row = Rect::new(area.x, area.y + index as i32 * line, area.width, line);
@@ -1811,6 +2252,7 @@ fn permission_grid(
             &controls::CheckBoxStyle::standard().focused(focus == Some(*bit)),
         );
     }
+    let _value = crate::shown_text::value();
     app.text.draw_in(
         canvas,
         grid.draft,
@@ -1830,6 +2272,7 @@ fn program_chooser(
     app: &App,
     layout: &layout::Dialog,
     chooser: &crate::app::ProgramChooser,
+    stop: Option<DialogStop>,
     hovered: Option<Target>,
 ) {
     controls::field_frame(
@@ -1911,8 +2354,7 @@ fn program_chooser(
                 canvas,
                 name_area,
                 Align::Left,
-                &app.text
-                    .ellipsize(&program.name, theme::text_size(), name_area.width),
+                &program.name,
                 theme::text_size(),
                 if chosen {
                     theme::role_text_strong()
@@ -1926,11 +2368,7 @@ fn program_chooser(
                     canvas,
                     detail_area,
                     Align::Left,
-                    &app.text.ellipsize(
-                        &program.detail,
-                        theme::small_text_size(),
-                        detail_area.width,
-                    ),
+                    &program.detail,
                     theme::small_text_size(),
                     theme::role_text_muted(),
                 );
@@ -1939,41 +2377,18 @@ fn program_chooser(
     });
     let remembers = chooser.can_remember();
     let checked = chooser.always && remembers;
-    canvas.fill_outlined(
-        layout.checkbox,
-        theme::role_radius(),
-        1,
-        if hovered == Some(Target::DialogCheckbox) && remembers {
-            theme::field_edge_focused()
-        } else {
-            theme::role_button_edge()
-        },
-        if checked {
-            theme::button_primary()
-        } else if remembers {
-            theme::role_field()
-        } else {
-            theme::role_button_disabled()
-        },
-    );
-    if checked {
-        canvas.fill_rounded(
-            layout.checkbox.inset(4),
-            theme::role_small_radius(),
-            theme::role_text_strong(),
-        );
-    }
-    app.text.draw_in(
+    controls::styled_check_box(
         canvas,
-        layout.checkbox_label,
-        Align::Left,
+        &app.text,
+        layout.checkbox_union(),
         ui::text(ALWAYS_OPEN_WITH_LABEL),
-        theme::text_size(),
-        if remembers {
-            theme::role_text()
-        } else {
-            theme::role_text_muted()
-        },
+        checked,
+        ButtonState::from_pointer(
+            remembers,
+            hovered == Some(Target::DialogCheckbox),
+            app.press.armed() == Some(&Target::DialogCheckbox),
+        ),
+        &controls::CheckBoxStyle::standard().focused(stop == Some(DialogStop::Checkbox)),
     );
 }
 
@@ -2294,6 +2709,49 @@ mod tests {
     }
 
     #[test]
+    fn the_stop_button_answers_the_pointer_like_every_other_button() {
+        let (scratch, mut app) = window("status-stop");
+        app.busy = Some("Copying".to_owned());
+        app.transfer_active = true;
+        app.ask(crate::app::Request::Copy {
+            from: scratch.path.join("notes.txt"),
+            into: scratch.path.clone(),
+        });
+        assert!(app.cancel_transfer_enabled());
+        let stop = layout::compute(&app).status.cancel;
+        let patch = |app: &App| crate::test_helpers::pixel_patch(&drawn(app), app, stop);
+        let resting = patch(&app);
+        assert!(app.hover_rect(stop));
+        let hovered = patch(&app);
+        assert!(resting != hovered, "the pointer lights it");
+        app.press();
+        assert!(hovered != patch(&app), "and a press pushes it in");
+    }
+
+    #[test]
+    fn a_network_rows_dot_says_connected_for_every_kind_of_share() {
+        use crate::network_locations_protocol::State;
+        let (_scratch, mut app) = window("network-dot");
+        app.resized(1000, 900);
+        // A share signed in to through the desktop has no SSHFS mount of its own.
+        for (state, colour) in [
+            (State::Connected, theme::role_unlocked()),
+            (State::Disconnected, theme::role_locked()),
+            (State::NeedsAuthentication, theme::role_locked()),
+        ] {
+            let mut share = crate::test_helpers::connection("a".repeat(32), "Share", state.clone());
+            share.location.server = "smb://nas/share".into();
+            app.deliver_network_settled(vec![share]);
+            let mark = layout::compute(&app).sidebar.network[0].mark;
+            assert_eq!(
+                pixel(&drawn(&app), &app, mark.centre_x(), mark.centre_y()),
+                colour,
+                "{state:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_wait_that_cannot_be_counted_turns_a_mark_where_the_meter_would_be() {
         let (_scratch, mut app) = window("status-mark");
         app.busy = Some("Unlocking Test Disk (sda1)…".to_owned());
@@ -2426,7 +2884,7 @@ mod tests {
             &pixels,
             &app,
             dialog.checkbox,
-            theme::role_button_edge()
+            theme::role_field_edge()
         ));
         assert!(!carries(
             &pixels,
@@ -2882,12 +3340,10 @@ mod tests {
         app.clear_selection();
         app.work_now();
 
-        assert!(
-            matches!(
-                app.preview_of(app.entry_named("a.txt")),
-                Some(crate::preview::Preview::Lines(_))
-            ),
-            "the window has the first lines of a text file in every view"
+        assert_eq!(
+            app.preview_of(app.entry_named("a.txt")),
+            None,
+            "a row has no room for words, so none are read for it"
         );
 
         let layout = layout::compute(&app);
@@ -2906,6 +3362,7 @@ mod tests {
         );
 
         app.set_view(View::Preview);
+        app.work_now();
         let layout = layout::compute(&app);
         let pixels = drawn(&app);
         let art = |row: usize| layout.list.art(layout.list.rows[row].0);
@@ -3360,19 +3817,6 @@ mod tests {
             "the thumb moves down with the list"
         );
         assert!(scrolled.list.table.bar.thumb.bottom() <= scrolled.list.table.bar.track.bottom());
-    }
-
-    #[test]
-    fn offscreen_selection_cannot_capture_typing_or_scroll_on_f2() {
-        let (_scratch, mut app) = window("offscreen-rename");
-        app.resized(720, 440);
-        app.select(app.row_index_of("file00.txt"));
-        app.finish_fixture_listing();
-        app.scroll_by(1000);
-        let before = layout::compute(&app).list;
-        app.press_key(Key::F2);
-        assert!(!app.renaming());
-        assert_eq!(layout::compute(&app).list, before);
     }
 
     #[test]

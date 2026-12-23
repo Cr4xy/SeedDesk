@@ -2232,6 +2232,10 @@ impl Mutator {
     }
 
     pub(super) fn poll_shared_chats(&mut self) {
+        self.change_sidebar_unasked(Self::poll_shared_chat_work);
+    }
+
+    fn poll_shared_chat_work(&mut self) {
         let now = seeddesk_core::clock::behaviour();
         if self.readiness.models || self.readiness.retries {
             self.schedule_requested_host_probes();
@@ -2926,6 +2930,7 @@ impl Mutator {
         if provisional.is_none() && listed.is_some() {
             return false;
         }
+        self.readiness.held.removed_chats.remove(identity);
         self.readiness.sidecars.insert(identity.to_owned());
         self.note_hunt_chat_listed(identity);
 
@@ -3027,7 +3032,10 @@ impl Mutator {
         );
         let expired = provisional
             .into_iter()
-            .filter(|identity| !self.awaited_chats.contains_key(identity))
+            .filter(|identity| {
+                !self.awaited_chats.contains_key(identity)
+                    && !self.readiness.held.removed_chats.contains(identity)
+            })
             .collect::<Vec<_>>();
         if !expired.is_empty() {
             for identity in &expired {
@@ -3276,6 +3284,10 @@ impl Mutator {
     }
 
     pub(super) fn poll_chat_store_observation(&mut self) {
+        self.change_sidebar_unasked(Self::adopt_chat_store_observation);
+    }
+
+    fn adopt_chat_store_observation(&mut self) {
         let _operation = self.operation_span(Operation::ChatDiscovery);
         let Ok(mut result) = self.workers.chat_store_observation_receiver.try_recv() else {
             return;
@@ -4829,8 +4841,9 @@ impl Mutator {
                     result.chat_identity,
                     serde_json::to_string(&format!("{error:#}")).unwrap_or_default()
                 ));
-                self.next_workspace_refresh =
-                    seeddesk_core::clock::behaviour() + WORKSPACE_REFRESH_INTERVAL;
+                self.readiness
+                    .workspace
+                    .failed(seeddesk_core::clock::behaviour());
                 return;
             }
         };
@@ -4849,7 +4862,12 @@ impl Mutator {
             shared.base_advance = base_advance;
             self.frames.invalidate();
         }
+        let mut unfinished =
+            base_advance == BaseAdvance::Unknown || self.readiness.workspace.unwatched;
         if build_proof_available && shared.liveness == SharedLiveness::Dormant {
+            // The host that takes the build over ends this chat's dormancy.
+            // One that could not start leaves the build to be offered again.
+            unfinished |= !self.chats[index].chat.archived;
             match self.adopt_dormant_build(index) {
                 Ok(true) => self.frames.invalidate(),
                 Ok(false) => {}
@@ -4861,6 +4879,13 @@ impl Mutator {
                     ));
                 }
             }
+        }
+        if unfinished {
+            self.readiness
+                .workspace
+                .failed(seeddesk_core::clock::behaviour());
+        } else {
+            self.readiness.workspace.settled();
         }
     }
 
@@ -4889,6 +4914,15 @@ impl Mutator {
         if !self.active_workspace_observation_available() {
             return;
         }
+        self.readiness.workspace.begin(&self.chats[index]);
+        let watched = self.follow_active_workspace(index);
+        self.readiness.workspace.unwatched = watched.is_err();
+        if let Err(error) = watched {
+            let _ = diagnostic_line(format!(
+                "mutator_workspace_watch_failed reason={}\n",
+                serde_json::to_string(&error.to_string()).unwrap_or_default()
+            ));
+        }
         let serial = self.workers.next_workspace_observation_serial;
         self.workers.next_workspace_observation_serial = self
             .workers
@@ -4910,6 +4944,9 @@ impl Mutator {
         match result {
             Ok(()) => self.workers.workspace_observation_pending = Some((serial, identity)),
             Err(error) => {
+                self.readiness
+                    .workspace
+                    .failed(seeddesk_core::clock::behaviour());
                 let _ = diagnostic_line(format!(
                     "mutator_workspace_observation_start_failed reason={}\n",
                     serde_json::to_string(&format!("{error:#}")).unwrap_or_default()
@@ -4931,6 +4968,10 @@ impl Mutator {
     }
 
     pub(super) fn poll_workspaces_and_manager(&mut self) {
+        self.change_sidebar_unasked(Self::poll_workspace_and_manager_work);
+    }
+
+    fn poll_workspace_and_manager_work(&mut self) {
         let now = seeddesk_core::clock::behaviour();
         if self
             .window_control_ready_at
@@ -5008,6 +5049,7 @@ impl Mutator {
                         | ManagerEventKind::ProposalStatusChanged { .. }
                 )
             });
+            self.hold_manager_rows();
             let accepted = self
                 .merge_manager_model
                 .apply_feed_and_take_snapshot(message);
@@ -5021,9 +5063,7 @@ impl Mutator {
                 self.queue_manager_storage(&snapshot);
                 self.adopt_concluded_merge_repairs(&snapshot);
             }
-            self.manager_scroll = self
-                .manager_scroll
-                .min(self.merge_manager_model.entries.len().saturating_sub(1));
+            self.clamp_manager_scroll();
             self.frames.invalidate();
         }
         // A validation (or its Flake Gate stage) the manager just began is
@@ -5076,9 +5116,12 @@ impl Mutator {
         if self.workers.workspace_cleanup_receiver.is_ready() {
             self.poll_workspace_cleanup_results();
         }
-        if self.active_workspace_observation_available()
-            && self.workers.workspace_observation_pending.is_none()
-            && now >= self.next_workspace_refresh
+        if landing_observed {
+            self.readiness.workspace.changed = true;
+        }
+        if self
+            .workspace_observation_due()
+            .is_some_and(|due| now >= due)
         {
             self.next_workspace_refresh = now + WORKSPACE_REFRESH_INTERVAL;
             self.request_active_workspace_observation();
@@ -5743,6 +5786,10 @@ impl Mutator {
                 let control = self.prepared_fleet_control(control)?;
                 (control.drawn, control.shown, control.shown)
             }
+            ClickTarget::EditPrepared(_) | ClickTarget::DeletePrepared(_) => {
+                let control = self.prepared_message_control(target)?;
+                (control.drawn, control.shown, control.shown)
+            }
             // A link is its text alone, lit by its own colour rather than by
             // a box; the inspector's box for it is the pointer's own pixel.
             ClickTarget::TranscriptLink(_) | ClickTarget::SettingsProviderPageLink(_) => {
@@ -5765,6 +5812,8 @@ impl Mutator {
                 | ClickTarget::PlanCardFold
                 | ClickTarget::StopBackgroundTasks
                 | ClickTarget::PreparedFleet(_)
+                | ClickTarget::EditPrepared(_)
+                | ClickTarget::DeletePrepared(_)
         ) && (target == ClickTarget::PlanCardFold
             || self.question_viewport().is_some_and(|layout| layout.plain))
         {

@@ -102,6 +102,7 @@ impl OutputGrid {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ShellFont {
     pub face: Face,
+    pub bundle_face: Option<FaceId>,
     pub size: f32,
     /// The room `push_text` fills below its `y`, in logical pixels. Layout
     /// centers labels against this rather than against a face metric, so a
@@ -113,8 +114,19 @@ impl ShellFont {
     pub fn of(role: FaceRole, style: seeddesk_ui::appearance::theme::TextStyle) -> Self {
         Self {
             face: shell_face(role),
+            bundle_face: seeddesk_ui::appearance::theme::current_bundle_face_id(role),
             size: seeddesk_ui::appearance::text_pixels(style.size),
             line_height: seeddesk_ui::appearance::metric(style.line_height),
+        }
+    }
+
+    /// Effective verified bundled face identity, always suppressed on protected
+    /// surfaces (`TrustedSurface`) even if a `ShellFont` was built earlier.
+    pub(crate) fn effective_bundle_face(self) -> Option<FaceId> {
+        if seeddesk_ui::appearance::TrustedSurface::active() {
+            None
+        } else {
+            self.bundle_face
         }
     }
 }
@@ -241,33 +253,59 @@ pub fn shell_font() -> &'static ShellFace {
     shell_font_for(body_font().face)
 }
 
-fn shell_faces(face: Face) -> Vec<FontFace<'static>> {
-    let selected = &shell_font_for(face).indexed;
+fn with_shell_faces<R>(font: ShellFont, f: impl FnOnce(&[FontFace<'_>]) -> R) -> R {
+    let bundled = font
+        .effective_bundle_face()
+        .and_then(seeddesk_ui::appearance::theme::cached_bundle_face_by_id);
+    let selected = &shell_font_for(font.face).indexed;
     let own = &SHELL_FONT
         .as_ref()
         .expect("the shell font is verified")
         .indexed;
-    let mut faces = vec![selected.clone()];
-    if selected.id != own.id {
+    let mut faces: Vec<FontFace<'_>> = Vec::with_capacity(8);
+    if let Some(bundled_face) = bundled
+        .as_ref()
+        .and_then(seeddesk_ui::text_layout::OwnedFace::face)
+    {
+        faces.push(bundled_face);
+    }
+    if faces.first().map(|face| face.id) != Some(selected.id) {
+        faces.push(selected.clone());
+    }
+    if !faces.iter().any(|face| face.id == own.id) {
         faces.push(own.clone());
     }
     faces.extend(fonts::fallbacks());
-    faces
+    f(&faces)
 }
 
-fn glyph_face(face: Face, id: FaceId) -> Option<&'static FontFace<'static>> {
+fn with_builtin_glyph_face<R>(
+    face: Face,
+    id: FaceId,
+    f: impl FnOnce(&FontFace<'_>) -> R,
+) -> Option<R> {
     let selected = &shell_font_for(face).indexed;
     let own = &SHELL_FONT
         .as_ref()
         .expect("the shell font is verified")
         .indexed;
-    if id == selected.id {
-        Some(selected)
+    let resolved = if id == selected.id {
+        selected
     } else if id == own.id {
-        Some(own)
+        own
     } else {
-        fonts::face(id)
-    }
+        fonts::face(id)?
+    };
+    Some(f(resolved))
+}
+
+/// Distinguishes theme-bundled faces from built-in/system faces in the glyph
+/// cache so a bundled font can never populate or satisfy a built-in /
+/// `TrustedSurface` glyph lookup even under a hypothetical `FaceId` collision.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum GlyphOrigin {
+    BuiltIn,
+    Bundled,
 }
 
 /// One glyph rasterized at one device size. Layout supplies its pen position;
@@ -284,11 +322,11 @@ pub struct ShellGlyph {
     pub color: Option<Vec<u8>>,
 }
 
-/// Caches rasterized glyphs by face and device size because scene refreshes run on every pointer
-/// motion; distinct sizes remain few (text roles times connected display scales).
+/// Caches rasterized glyphs by origin, face and device size because scene refreshes run on every
+/// pointer motion; distinct sizes remain few (text roles times connected display scales).
 #[derive(Default)]
 pub struct GlyphCache {
-    entries: HashMap<(FaceId, u32, u16), Rc<ShellGlyph>>,
+    entries: HashMap<(GlyphOrigin, FaceId, u32, u16), Rc<ShellGlyph>>,
     bytes: usize,
 }
 
@@ -313,7 +351,7 @@ pub struct TextRaster {
 }
 
 /// Keep logical size and scale separate; rounding device size can reuse wrong pixels.
-pub type TextRasterKey = (Face, u32, u32, [u8; 4]);
+pub type TextRasterKey = (Face, Option<FaceId>, u32, u32, [u8; 4]);
 
 #[derive(Default)]
 pub struct TextRasterCache {
@@ -364,12 +402,15 @@ pub const MAX_CACHED_TEXT_RASTER_BYTES: usize = 32 * 1024 * 1024;
 /// re-measure in the same composition.
 pub const MAX_CACHED_TEXT_WIDTHS: usize = 4096;
 
+/// Face identity and quantized pixel size bucket for [`TextWidthCache`].
+pub type TextWidthFaceKey = (Face, Option<FaceId>, u32);
+
 /// Keyed by the face as well as the size, because the faces the shell sets
 /// text in write the same words at the same size to different widths and
 /// nothing but this key stands between a swapped face and a stale answer.
 #[derive(Default)]
 pub struct TextWidthCache {
-    pub entries: HashMap<(Face, u32), HashMap<String, Arc<LineLayout>>>,
+    pub entries: HashMap<TextWidthFaceKey, HashMap<String, Arc<LineLayout>>>,
     pub bytes: usize,
     pub count: usize,
 }
@@ -391,7 +432,7 @@ thread_local! {
 /// The immutable logical line shared by measurement, painting and editors.
 /// Source bytes and cluster indices remain unchanged by visual reordering.
 pub fn shell_line(font: ShellFont, text: &str) -> Arc<LineLayout> {
-    let key = (font.face, font.size.to_bits());
+    let key = (font.face, font.effective_bundle_face(), font.size.to_bits());
     if let Some(line) = TEXT_WIDTHS.with(|cache| {
         cache
             .borrow()
@@ -451,7 +492,7 @@ impl ShellTextRow {
     }
 }
 
-type RowKey = (Face, u32, i32, usize, Option<usize>);
+type RowKey = (Face, Option<FaceId>, u32, i32, usize, Option<usize>);
 #[derive(Default)]
 struct RowCache {
     entries: HashMap<RowKey, HashMap<String, Arc<Vec<ShellTextRow>>>>,
@@ -511,7 +552,7 @@ pub fn shell_text_rows_keeping_end(
 
 fn row_keeping_end(
     font: ShellFont,
-    faces: &[FontFace<'static>],
+    faces: &[FontFace<'_>],
     text: &str,
     source: std::ops::Range<usize>,
     width: i32,
@@ -572,7 +613,14 @@ fn text_rows(
     lines: usize,
     keep_end: Option<usize>,
 ) -> Arc<Vec<ShellTextRow>> {
-    let key = (font.face, font.size.to_bits(), width, lines, keep_end);
+    let key = (
+        font.face,
+        font.effective_bundle_face(),
+        font.size.to_bits(),
+        width,
+        lines,
+        keep_end,
+    );
     if let Some(rows) = TEXT_ROWS.with(|cache| {
         cache
             .borrow()
@@ -584,76 +632,78 @@ fn text_rows(
     }
     let mut rows = Vec::new();
     if width > 0 && lines > 0 && !text.is_empty() {
-        let faces = shell_faces(font.face);
-        let source_text: Arc<str> = Arc::from(text);
-        let paragraph = text_layout::Paragraph::new(Arc::clone(&source_text), Direction::Auto);
-        let ranges = paragraph.wrap_ranges(width as f32, |range| {
-            paragraph
-                .shape_range(range, &faces, font.size, shell_language())
-                .map_or(f32::NAN, |line| line.width.round())
-        });
-        for (index, mut source) in ranges.into_iter().take(lines).enumerate() {
-            let marked = index + 1 == lines && source.end < text.len();
-            let line = if let Some(end) = keep_end.filter(|_| marked) {
-                let Some((head, line, display)) =
-                    row_keeping_end(font, &faces, text, source.clone(), width, end)
-                else {
-                    break;
-                };
-                source.end = head;
-                (line, display)
-            } else if marked {
-                let mut fitted = None;
-                let end =
-                    text_layout::fitting_prefix(&text[source.clone()], width as f32, |part| {
-                        let end = source.start + part.len();
-                        let display: Arc<str> =
-                            Arc::from(format!("{}{LABEL_CUT_MARK}", &text[..end]));
-                        let paragraph =
-                            text_layout::Paragraph::new(Arc::clone(&display), Direction::Auto);
-                        let Some(line) = paragraph.shape_range(
-                            source.start..paragraph.text().len(),
-                            &faces,
-                            font.size,
-                            shell_language(),
-                        ) else {
-                            return f32::NAN;
-                        };
-                        let measured = line.width.round();
-                        if measured <= width as f32 {
-                            fitted = Some((end, line, display));
-                        }
-                        measured
-                    });
-                if end == 0 {
-                    break;
-                }
-                source.end = source.start + end;
-                let Some((end, line, display)) = fitted.filter(|(end, _, _)| *end == source.end)
-                else {
-                    break;
-                };
-                debug_assert_eq!(end, source.end);
-                (line, display)
-            } else {
-                let Some(line) =
-                    paragraph.shape_range(source.clone(), &faces, font.size, shell_language())
-                else {
-                    break;
-                };
-                if line.width.round() > width as f32 {
-                    break;
-                }
-                (line, Arc::clone(&source_text))
-            };
-            let (line, shaped) = line;
-            rows.push(ShellTextRow {
-                source,
-                line: Arc::new(line),
-                marked,
-                text: shaped,
+        with_shell_faces(font, |faces| {
+            let source_text: Arc<str> = Arc::from(text);
+            let paragraph = text_layout::Paragraph::new(Arc::clone(&source_text), Direction::Auto);
+            let ranges = paragraph.wrap_ranges(width as f32, |range| {
+                paragraph
+                    .shape_range(range, faces, font.size, shell_language())
+                    .map_or(f32::NAN, |line| line.width.round())
             });
-        }
+            for (index, mut source) in ranges.into_iter().take(lines).enumerate() {
+                let marked = index + 1 == lines && source.end < text.len();
+                let line = if let Some(end) = keep_end.filter(|_| marked) {
+                    let Some((head, line, display)) =
+                        row_keeping_end(font, faces, text, source.clone(), width, end)
+                    else {
+                        break;
+                    };
+                    source.end = head;
+                    (line, display)
+                } else if marked {
+                    let mut fitted = None;
+                    let end =
+                        text_layout::fitting_prefix(&text[source.clone()], width as f32, |part| {
+                            let end = source.start + part.len();
+                            let display: Arc<str> =
+                                Arc::from(format!("{}{LABEL_CUT_MARK}", &text[..end]));
+                            let paragraph =
+                                text_layout::Paragraph::new(Arc::clone(&display), Direction::Auto);
+                            let Some(line) = paragraph.shape_range(
+                                source.start..paragraph.text().len(),
+                                faces,
+                                font.size,
+                                shell_language(),
+                            ) else {
+                                return f32::NAN;
+                            };
+                            let measured = line.width.round();
+                            if measured <= width as f32 {
+                                fitted = Some((end, line, display));
+                            }
+                            measured
+                        });
+                    if end == 0 {
+                        break;
+                    }
+                    source.end = source.start + end;
+                    let Some((end, line, display)) =
+                        fitted.filter(|(end, _, _)| *end == source.end)
+                    else {
+                        break;
+                    };
+                    debug_assert_eq!(end, source.end);
+                    (line, display)
+                } else {
+                    let Some(line) =
+                        paragraph.shape_range(source.clone(), faces, font.size, shell_language())
+                    else {
+                        break;
+                    };
+                    if line.width.round() > width as f32 {
+                        break;
+                    }
+                    (line, Arc::clone(&source_text))
+                };
+                let (line, shaped) = line;
+                rows.push(ShellTextRow {
+                    source,
+                    line: Arc::new(line),
+                    marked,
+                    text: shaped,
+                });
+            }
+        });
     }
     let bytes = text
         .len()
@@ -689,13 +739,9 @@ fn text_rows(
 
 /// Sensitive local responses and transient preedit never enter a text cache.
 pub fn uncached_shell_line(font: ShellFont, text: &str) -> LineLayout {
-    text_layout::shape_line(
-        text,
-        &shell_faces(font.face),
-        font.size,
-        Direction::Auto,
-        shell_language(),
-    )
+    with_shell_faces(font, |faces| {
+        text_layout::shape_line(text, faces, font.size, Direction::Auto, shell_language())
+    })
 }
 
 pub fn text_width(font: ShellFont, text: &str) -> i32 {
@@ -705,12 +751,30 @@ pub fn text_width(font: ShellFont, text: &str) -> i32 {
 /// A mask's top is relative to the common baseline; it is never used to
 /// advance the pen. Advances and offsets come exclusively from LineLayout.
 pub fn indexed_glyph(face: Face, id: FaceId, glyph: u16, size: f32) -> Option<Rc<ShellGlyph>> {
-    let key = (id, size.to_bits(), glyph);
+    let bundled = if seeddesk_ui::appearance::TrustedSurface::active() {
+        None
+    } else {
+        seeddesk_ui::appearance::theme::cached_bundle_face_by_id(id)
+    };
+    let origin = if bundled.is_some() {
+        GlyphOrigin::Bundled
+    } else {
+        GlyphOrigin::BuiltIn
+    };
+    let key = (origin, id, size.to_bits(), glyph);
     if let Some(mask) = GLYPHS.with(|cache| cache.borrow().entries.get(&key).cloned()) {
         return Some(mask);
     }
     let _measured = measured(SAMPLE_GLYPH_RASTERIZE);
-    let mut mask = text_layout::raster::rasterize(glyph_face(face, id)?, glyph, size)?;
+    let mut mask = match bundled {
+        Some(bundled) => {
+            let font_face = bundled.face()?;
+            text_layout::raster::rasterize(&font_face, glyph, size)?
+        }
+        None => with_builtin_glyph_face(face, id, |font_face| {
+            text_layout::raster::rasterize(font_face, glyph, size)
+        })??,
+    };
     for sample in &mut mask.mask {
         *sample = quantized_coverage(*sample);
     }
@@ -742,34 +806,41 @@ pub fn indexed_glyph(face: Face, id: FaceId, glyph: u16, size: f32) -> Option<Rc
 /// consume the complete shaped line and its positions.
 #[cfg(any(test, feature = "test-support"))]
 pub fn shell_glyph(face: Face, size: f32, character: char) -> Rc<ShellGlyph> {
-    let faces = shell_faces(face);
-    let indexed = faces
-        .iter()
-        .find(|font| font.glyph_index(character).is_some())
-        .unwrap_or(&faces[0]);
-    let id = indexed.glyph_index(character).unwrap_or(0);
-    let mask = indexed_glyph(face, indexed.id, id, size);
-    let ascent = indexed
-        .line_metrics(size)
-        .map_or(0.0, |metrics| metrics.ascent);
-    Rc::new(mask.map_or(
-        ShellGlyph {
-            left: 0,
-            top: 0,
-            width: 0,
-            height: 0,
-            coverage: Vec::new(),
-            color: None,
-        },
-        |mask| ShellGlyph {
-            left: mask.left,
-            top: ascent.round() as i32 + mask.top,
-            width: mask.width,
-            height: mask.height,
-            coverage: mask.coverage.clone(),
-            color: mask.color.clone(),
-        },
-    ))
+    let font = ShellFont {
+        face,
+        bundle_face: None,
+        size,
+        line_height: 0,
+    };
+    with_shell_faces(font, |faces| {
+        let indexed = faces
+            .iter()
+            .find(|font| font.glyph_index(character).is_some())
+            .unwrap_or(&faces[0]);
+        let id = indexed.glyph_index(character).unwrap_or(0);
+        let mask = indexed_glyph(face, indexed.id, id, size);
+        let ascent = indexed
+            .line_metrics(size)
+            .map_or(0.0, |metrics| metrics.ascent);
+        Rc::new(mask.map_or(
+            ShellGlyph {
+                left: 0,
+                top: 0,
+                width: 0,
+                height: 0,
+                coverage: Vec::new(),
+                color: None,
+            },
+            |mask| ShellGlyph {
+                left: mask.left,
+                top: ascent.round() as i32 + mask.top,
+                width: mask.width,
+                height: mask.height,
+                coverage: mask.coverage.clone(),
+                color: mask.color.clone(),
+            },
+        ))
+    })
 }
 
 /// Positions a logical shaped line on the output's device grid. Both image
@@ -801,7 +872,13 @@ pub fn text_raster(
         return None;
     }
     let rgba = seeddesk_ui::appearance::presented_rgba(rgba, seeddesk_ui::appearance::Ink::Text);
-    let key = (font.face, font.size.to_bits(), grid.scale_percent, rgba);
+    let key = (
+        font.face,
+        font.effective_bundle_face(),
+        font.size.to_bits(),
+        grid.scale_percent,
+        rgba,
+    );
     if let Some(raster) = TEXT_RASTERS.with(|cache| {
         cache
             .borrow()
@@ -841,7 +918,13 @@ pub fn line_raster(
     }
     let rgba = seeddesk_ui::appearance::presented_rgba(rgba, seeddesk_ui::appearance::Ink::Text);
     let key = (
-        (font.face, font.size.to_bits(), grid.scale_percent, rgba),
+        (
+            font.face,
+            font.effective_bundle_face(),
+            font.size.to_bits(),
+            grid.scale_percent,
+            rgba,
+        ),
         Arc::as_ptr(line) as usize,
     );
     if let Some(raster) = TEXT_RASTERS.with(|cache| {
@@ -1046,5 +1129,168 @@ mod tests {
         assert!(shell_line(font, "ffi").glyphs.len() < 3);
         assert_eq!(text_width(font, text), line.width.round() as i32);
         assert!(Arc::ptr_eq(&line, &shell_line(font, text)));
+    }
+
+    #[test]
+    fn shell_text_uses_bundled_font_falls_back_on_bad_bytes_and_isolates_trusted_surfaces() {
+        use seeddesk_ui::appearance::theme::bundle::{
+            BundleAsset, BundleAssetKind, BundleFonts, ThemeBundleSpec, BUNDLE_SCHEMA,
+        };
+        use seeddesk_ui::appearance::theme::{
+            bundle_assets, repository, Published, Theme, ThemeName,
+        };
+        use seeddesk_ui::appearance::{adopt, Accent, Snapshot, TrustedSurface};
+
+        let home = std::env::temp_dir().join(format!(
+            "seeddesk-shell-paint-font-{}-{}",
+            std::process::id(),
+            line!()
+        ));
+        let _ = std::fs::remove_dir_all(&home);
+        let commit = "0123456789abcdef0123456789abcdef01234567";
+        let mut custom_bytes = fonts::orbitron_bytes().to_vec();
+        custom_bytes.extend_from_slice(b"SHLL");
+        let sha = bundle_assets::sha256_hex(&custom_bytes);
+        let repo = "demo";
+        let theme_id = "shellfont";
+        let bundle_root = repository::bundle_dir(&home, repo, theme_id, commit);
+        std::fs::create_dir_all(bundle_root.join("assets")).unwrap();
+        #[allow(clippy::disallowed_methods)]
+        // atomic-write: exempt builds the fixture before anything reads it
+        std::fs::write(bundle_root.join("assets/custom.ttf"), &custom_bytes).unwrap();
+
+        let reference = repository::reference(repo, theme_id).unwrap();
+        let mut theme = Theme::original();
+        theme.name = reference.clone();
+        theme.label = "ShellFont".into();
+        theme.bundle = Some(ThemeBundleSpec {
+            bundle_schema: BUNDLE_SCHEMA,
+            assets: vec![BundleAsset {
+                id: "ui-font".into(),
+                kind: BundleAssetKind::Font,
+                path: "assets/custom.ttf".into(),
+                sha256: sha,
+                max_bytes: custom_bytes.len() as u64,
+            }],
+            materials: Vec::new(),
+            wasm: None,
+            accent: None,
+            background_image: None,
+            fonts: BundleFonts {
+                interface: Some("ui-font".into()),
+                heading: None,
+                display: None,
+                monospace: None,
+            },
+        });
+        let previous_available = repository::available();
+        let previous_home = repository::bundle_home();
+        let mut next = (*previous_available).clone();
+        next.themes.push(repository::AvailableTheme {
+            reference: reference.clone(),
+            repository: Some("demo".into()),
+            commit: Some(commit.into()),
+            preview_owner: None,
+            request: None,
+            theme: Arc::new(theme.clone()),
+        });
+        repository::adopt_available(Arc::new(next));
+        repository::adopt_bundle_home(Some(home.clone()));
+
+        let mut snap = Snapshot::default();
+        snap.preferences.theme = ThemeName::new(&reference).unwrap();
+        snap.theme = Some(Arc::new(Published {
+            accent: Accent::ORIGINAL,
+            theme: theme.clone(),
+        }));
+        adopt(snap.clone());
+
+        let grid = OutputGrid {
+            output: Rect {
+                x: 0,
+                y: 0,
+                width: 800,
+                height: 600,
+            },
+            scale_percent: 100,
+        };
+        let font = body_font();
+        let bundle_id = font.bundle_face.expect("body_font resolves bundled face");
+        let line = shell_line(font, "12345");
+        assert!(line.glyphs.iter().all(|g| g.face == bundle_id));
+        let bundled_raster = text_raster(font, "12345", [255, 255, 255, 255], grid)
+            .expect("bundled font rasterizes");
+
+        // Protected surface (TrustedSurface) MUST ignore bundled fonts even with a pre-built ShellFont.
+        assert!(fonts::is_bundle_face_id(bundle_id));
+        let builtin_face = &shell_font_for(Face::Original).indexed;
+        assert!(!fonts::is_bundle_face_id(builtin_face.id));
+        assert_ne!(bundle_id, builtin_face.id);
+
+        // Even if a forged glyph entry were planted in the bundled partition
+        // under a built-in face's exact FaceId, built-in / TrustedSurface
+        // lookups must never read from the bundled partition.
+        let glyph_a = builtin_face.glyph_index('A').expect("built-in 'A' glyph");
+        let forged = Rc::new(ShellGlyph {
+            left: 77,
+            top: 88,
+            width: 1,
+            height: 1,
+            coverage: vec![0xaa],
+            color: None,
+        });
+        GLYPHS.with(|cache| {
+            cache.borrow_mut().entries.insert(
+                (
+                    GlyphOrigin::Bundled,
+                    builtin_face.id,
+                    16.0_f32.to_bits(),
+                    glyph_a,
+                ),
+                Rc::clone(&forged),
+            );
+        });
+        {
+            let _trusted = TrustedSurface::enter();
+            let trusted_glyph = indexed_glyph(Face::Original, builtin_face.id, glyph_a, 16.0)
+                .expect("built-in glyph");
+            assert!(!Rc::ptr_eq(&trusted_glyph, &forged));
+            assert_ne!(trusted_glyph.left, 77);
+            assert!(body_font().bundle_face.is_none());
+            let trusted_line = shell_line(font, "12345");
+            assert!(trusted_line.glyphs.iter().all(|g| g.face != bundle_id));
+            let trusted_raster = text_raster(font, "12345", [255, 255, 255, 255], grid)
+                .expect("trusted surface rasterizes Original");
+            assert_ne!(bundled_raster.image.id, trusted_raster.image.id);
+        }
+
+        // Corrupt font bytes on disk (SHA mismatch) fall back gracefully to Original without panic.
+        #[allow(clippy::disallowed_methods)]
+        // atomic-write: exempt builds the fixture before anything reads it
+        std::fs::write(bundle_root.join("assets/custom.ttf"), b"not a font").unwrap();
+        let mut bad_theme = theme;
+        bad_theme.bundle.as_mut().unwrap().assets[0].sha256 = "f".repeat(64);
+        let mut bad_avail = (*previous_available).clone();
+        bad_avail.themes.push(repository::AvailableTheme {
+            reference: reference.clone(),
+            repository: Some("demo".into()),
+            commit: Some(commit.into()),
+            preview_owner: None,
+            request: None,
+            theme: Arc::new(bad_theme.clone()),
+        });
+        repository::adopt_available(Arc::new(bad_avail));
+        snap.theme = Some(Arc::new(Published {
+            accent: Accent::ORIGINAL,
+            theme: bad_theme,
+        }));
+        adopt(snap);
+        assert!(body_font().bundle_face.is_none());
+        assert!(text_raster(body_font(), "12345", [255, 255, 255, 255], grid).is_some());
+
+        adopt(Snapshot::default());
+        repository::adopt_bundle_home(previous_home);
+        repository::adopt_available(previous_available);
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

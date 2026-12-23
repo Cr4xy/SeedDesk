@@ -489,7 +489,7 @@ impl std::fmt::Display for Shortfall {
 }
 
 /// Role sandwiched between two pairs (drawn on ground, carrying on it): same-side ends must stand
-/// the product of both needs apart (3:1 * 4.5:1 = 13.5:1), and screen effects take more.
+/// the product of both needs apart (3:1 * 4.5:1 = 13.5:1).
 /// Fix unsolvable chains by splitting the role (like shell.status.warning and
 /// shell.status.on_warning) rather than squeezing ends apart.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -544,13 +544,10 @@ pub fn chains() -> &'static [Chain] {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Bound {
     pub chain: Chain,
-    /// What the two ends reach, one beside the other, as the theme writes
-    /// them and, where it lays a screen effect, through it at its worst: the
-    /// lower.
+    /// What the two ends reach, one beside the other, as the theme writes them.
     pub ends: f64,
-    /// Whether any middle-role colour satisfies both pairs through any screen effect.
-    /// Searched only over greys because uniform-channel effects treat greys identically to any
-    /// colour of equal luminance.
+    /// Whether any middle-role colour satisfies both pairs. Searched only over greys, which
+    /// stand for any colour of equal luminance.
     pub solvable: bool,
 }
 
@@ -587,19 +584,11 @@ impl std::fmt::Display for Bound {
 /// stand apart and whether a colour of the middle role serves both pairs.
 /// High contrast is not asked: it moves every colour toward its own end.
 #[must_use]
-pub fn bound(
-    theme: &Theme,
-    chain: &Chain,
-    effect: Option<&crate::appearance::effect::Reading>,
-) -> Option<Bound> {
-    bound_in(&colours(theme), chain, effect)
+pub fn bound(theme: &Theme, chain: &Chain) -> Option<Bound> {
+    bound_in(&colours(theme), chain)
 }
 
-pub(super) fn bound_in(
-    colours: &BTreeMap<String, Color>,
-    chain: &Chain,
-    effect: Option<&crate::appearance::effect::Reading>,
-) -> Option<Bound> {
+pub(super) fn bound_in(colours: &BTreeMap<String, Color>, chain: &Chain) -> Option<Bound> {
     let colour = |path: &str| colours.get(path).copied();
     let (ground, middle, top) = (
         colour(chain.drawn.ground)?,
@@ -620,10 +609,7 @@ pub(super) fn bound_in(
     if !((low < mid && mid < high) || (low > mid && mid > high)) {
         return None;
     }
-    let through = |ink: [u8; 3], under: [u8; 3]| {
-        let ratio = contrast_ratio(ink, under);
-        effect.map_or(ratio, |effect| ratio.min(effect.worst_ratio(ink, under)))
-    };
+    let through = contrast_ratio;
     let ends = through(top_shown, ground_shown);
     let first = chain.drawn.need.ratio().unwrap_or(1.0);
     let second = chain.carrying.need.ratio().unwrap_or(1.0);
@@ -712,29 +698,24 @@ pub fn high_contrast_problems(resolved: &Theme) -> Vec<String> {
     problems
 }
 
-/// The colour the desktop draws beneath its icons, which a living
-/// background replaces ([`Theme::living_background`]).
+/// The colour the desktop draws beneath its icons.
 pub const DESKTOP_GROUND: &str = "shell.desktop_background";
 
-/// Pairs falling short under high contrast off or on; HC off also measures worst-case through any
-/// screen effect (scanline/vignette/grain/sweep across all moments and still Reading).
-/// HC disables screen effects and living backgrounds; HC off measures desktop-ground pairs against
-/// living_background::extremes.
+/// The display the swatch readability checker measures a theme's screen materials on, in device
+/// pixels: the common one, whose corners a vignette darkens most.
+pub const CHECKED_SIZE: [f32; 2] = [1920.0, 1080.0];
+
+/// How far apart, in device pixels each way, a text's pixel and the ground
+/// beside it may stand: a glyph's width and more, so every row of a period
+/// of scanlines and many cells of grain fall between them.
+pub const CHECKED_REACH: i32 = 8;
+
+/// Pairs falling short under high contrast off or on, as the theme writes its colours. What a
+/// theme bundle's screen materials make of them is measured by rendering them.
 #[must_use]
 pub fn shortfalls(theme: &Theme, high_contrast: bool) -> Vec<Shortfall> {
     let colours = colours(theme);
     let colour = |path: &str| colours.get(path).copied();
-    let effect = theme
-        .effect
-        .as_deref()
-        .filter(|_| !high_contrast)
-        .map(crate::appearance::effect::Reading::of);
-    let living = match (&theme.living_background, colour(DESKTOP_GROUND)) {
-        (Some(background), Some(desktop)) if !high_contrast => {
-            crate::appearance::living_background::extremes(background, desktop)
-        }
-        _ => Vec::new(),
-    };
     let mut found = Vec::new();
     for pair in pairs() {
         let (Some(needed), Some(ink), Some(ground)) =
@@ -748,30 +729,7 @@ pub fn shortfalls(theme: &Theme, high_contrast: bool) -> Vec<Shortfall> {
             continue;
         }
         let under = pair.under.and_then(colour);
-        let ratio = reached(
-            pair,
-            ink,
-            ground,
-            under,
-            theme,
-            high_contrast,
-            effect.as_ref(),
-        );
-        let ratio = living
-            .iter()
-            .filter(|_| pair.ground == DESKTOP_GROUND)
-            .map(|lived| {
-                reached(
-                    pair,
-                    ink,
-                    Color::from_rgb_array(*lived),
-                    under,
-                    theme,
-                    high_contrast,
-                    effect.as_ref(),
-                )
-            })
-            .fold(ratio, f64::min);
+        let ratio = measured(pair, ink, ground, under, theme, high_contrast);
         if ratio + 1e-9 >= needed {
             continue;
         }
@@ -779,15 +737,7 @@ pub fn shortfalls(theme: &Theme, high_contrast: bool) -> Vec<Shortfall> {
         // by its cue, which then has to stand apart from the ground itself.
         if let Some((path, cue)) = pair.cue.and_then(|path| Some((path, colour(path)?))) {
             let edge = Pair::mark(path, pair.ground);
-            let cued = reached(
-                &edge,
-                cue,
-                ground,
-                under,
-                theme,
-                high_contrast,
-                effect.as_ref(),
-            );
+            let cued = measured(&edge, cue, ground, under, theme, high_contrast);
             if cued + 1e-9 >= MARK {
                 continue;
             }
@@ -804,7 +754,7 @@ pub fn shortfalls(theme: &Theme, high_contrast: bool) -> Vec<Shortfall> {
             shortfall.chain = chains()
                 .iter()
                 .filter(|chain| chain.drawn == shortfall.pair || chain.carrying == shortfall.pair)
-                .filter_map(|chain| bound_in(&colours, chain, effect.as_ref()))
+                .filter_map(|chain| bound_in(&colours, chain))
                 .min_by(|one, other| {
                     (one.solvable, one.ends / one.chain.needs())
                         .partial_cmp(&(other.solvable, other.ends / other.chain.needs()))
@@ -820,17 +770,15 @@ pub(super) fn ratio_of(
     colours: &BTreeMap<String, Color>,
     theme: &Theme,
     high_contrast: bool,
-    effect: Option<&crate::appearance::effect::Reading>,
 ) -> Option<f64> {
     let colour = |path: &str| colours.get(path).copied();
-    Some(reached(
+    Some(measured(
         pair,
         colour(pair.ink)?,
         colour(pair.ground)?,
         pair.under.and_then(colour),
         theme,
         high_contrast,
-        effect,
     ))
 }
 
@@ -844,24 +792,6 @@ fn measured(
 ) -> f64 {
     let (drawn, surface) = presented(pair, ink, ground, under, theme, high_contrast);
     contrast_ratio(drawn, surface)
-}
-
-/// The ratio `ink` on `ground` reaches as the pair draws it and, where the
-/// theme lays a screen effect, through `effect` at its worst: the lower.
-fn reached(
-    pair: &Pair,
-    ink: Color,
-    ground: Color,
-    under: Option<Color>,
-    theme: &Theme,
-    high_contrast: bool,
-    effect: Option<&crate::appearance::effect::Reading>,
-) -> f64 {
-    let (drawn, surface) = presented(pair, ink, ground, under, theme, high_contrast);
-    let ratio = contrast_ratio(drawn, surface);
-    effect.map_or(ratio, |effect| {
-        ratio.min(effect.worst_ratio(drawn, surface))
-    })
 }
 
 /// What `ink` and `ground` show as the pair draws them: the ink laid over

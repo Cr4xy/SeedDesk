@@ -92,6 +92,45 @@ class FocusedSourceTests(unittest.TestCase):
         (self.root / "input.rs").unlink()
         self.assertNotEqual(before["fingerprint"], source.checkout(self.root)["fingerprint"])
 
+    def test_a_commit_of_the_same_content_keeps_the_fingerprint(self):
+        # A remote worker checks out a temporary commit of the dirty source.
+        atomic_file.write_text(self.root / "input.rs", "revision B\n")
+        atomic_file.write_text(self.root / "untracked.rs", "additional\n")
+        (self.root / "link").symlink_to("input.rs")
+        dirty = source.checkout(self.root)
+        self.git("add", "untracked.rs")
+        self.assertEqual(source.checkout(self.root), dirty)
+        self.commit("snapshot")
+        snapshot = source.checkout(self.root)
+        self.assertEqual(snapshot["fingerprint"], dirty["fingerprint"])
+        self.assertNotEqual(snapshot["head"], dirty["head"])
+        self.assertEqual((dirty["dirty"], snapshot["dirty"]), (True, False))
+
+    def test_only_files_that_differ_from_head_are_read(self):
+        atomic_file.write_text(self.root / "changed.rs", "untracked\n")
+        with patch.object(source, "worktree_entry", wraps=source.worktree_entry) as read:
+            source.checkout(self.root)
+        self.assertEqual([call.args[0] for call in read.call_args_list], [os.fsencode(self.root / "changed.rs")])
+
+    def test_a_change_while_the_source_is_read_is_refused(self):
+        # Each change lands after the first status, as a concurrent writer's would.
+        original = source.status_of
+        for change in (lambda: atomic_file.write_text(self.root / "input.rs", "changed meanwhile\n"),
+                       lambda: atomic_file.write_text(self.root / "appeared.rs", "new\n"),
+                       lambda: self.commit("moved meanwhile")):
+            calls = []
+
+            def status_then_change(root):
+                answer = original(root)
+                if not calls:
+                    change()
+                calls.append(answer)
+                return answer
+
+            with patch.object(source, "status_of", side_effect=status_then_change):
+                with self.assertRaisesRegex(ValueError, "source changed during collection"):
+                    source.checkout(self.root)
+
     def test_ignored_outputs_do_not_change_receipts_and_unreadable_sources_are_explicit(self):
         before = source.identity(self.root)
         (self.root / ".artifacts").mkdir()

@@ -15,5 +15,8 @@
   "unconfirmed": "Der Desktop hat nicht rechtzeitig geantwortet, daher ist unbekannt, ob Ihre letzte Änderung übernommen wurde. Aktualisieren Sie, um den aktuellen Stand zu sehen.",
   "invalid-reply": "Die Antwort des Desktops konnte nicht gelesen werden. Aktualisieren Sie, um es erneut zu versuchen.",
   "invalid-selection": "Diese Auswahl passt nicht mehr zu dem, was der Desktop anzeigt. Aktualisieren Sie und wählen Sie erneut.",
-  "desktop-problem": "Der Desktop hat ein Problem mit der Bildschirmfreigabe gemeldet:"
+  "desktop-problem": "Der Desktop hat ein Problem mit der Bildschirmfreigabe gemeldet:",
+  "programs-heading": "Gemerkte Programme",
+  "remember-keep": "Weiter merken",
+  "remember-forget-all": "Ja, ausschalten und alle Programme vergessen"
 }

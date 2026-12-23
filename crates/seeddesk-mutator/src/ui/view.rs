@@ -726,7 +726,14 @@ pub(crate) fn render_mutator(
     // Window controls and the attention badge render last above everything, including modal
     // title-bar shades, so controls stay clickable and waiting-for-human alerts stay visible.
     if let Some(sign) = view.attention {
-        render_attention_badge(canvas, pixel_width, view.hovered_attention, sign);
+        render_attention_badge(
+            canvas,
+            font,
+            pixel_width,
+            view.hovered_attention,
+            sign,
+            view.waiting_count,
+        );
     }
     render_window_controls(canvas, pixel_width, view);
     if let Some(button) = view.hovered_button {

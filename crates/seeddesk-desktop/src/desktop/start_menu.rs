@@ -845,7 +845,7 @@ pub(super) fn menu_panel_rect(output: ShellOutput) -> Rect {
         output,
         shell_px(s.start_width).min(area.width),
         shell_px(s.start_height).min(area.height).max(0),
-        PanelAlong::Start(output.edge.start(output.rectangle)),
+        section_panel_along(output, BarSection::Launcher, 0),
     )
 }
 
@@ -1365,7 +1365,7 @@ pub(super) fn side_recording_lines(readout: RecordingReadout, width: i32) -> Vec
     column_lines(detail_font(), &readout.label(), width)
 }
 
-fn bar_end_margin(edge: BarEdge) -> i32 {
+pub(super) fn bar_end_margin(edge: BarEdge) -> i32 {
     if edge.is_side() {
         tray_gap()
     } else {
@@ -1389,7 +1389,47 @@ fn status_area(output: ShellOutput, beside: i32, limit: i32) -> Option<StatusAre
     (edge.start(overflow) >= limit).then_some(StatusArea::Overflow(overflow))
 }
 
+impl BarStatus {
+    /// Every box the status section shows.
+    pub(super) fn boxes(&self) -> impl Iterator<Item = Rect> {
+        [
+            self.recording,
+            self.frame_rate,
+            self.tray,
+            self.status.map(StatusArea::rectangle),
+            self.clock,
+        ]
+        .into_iter()
+        .flatten()
+    }
+
+    fn moved(self, edge: BarEdge, by: i32) -> Self {
+        let move_box = |rectangle: Rect| moved_along(edge, rectangle, by);
+        Self {
+            recording: self.recording.map(move_box),
+            frame_rate: self.frame_rate.map(move_box),
+            tray: self.tray.map(move_box),
+            status: self.status.map(|status| match status {
+                StatusArea::Group(group) => StatusArea::Group(move_box(group)),
+                StatusArea::Overflow(button) => StatusArea::Overflow(move_box(button)),
+            }),
+            clock: self.clock.map(move_box),
+        }
+    }
+}
+
+/// The status section's boxes, moved wherever the theme puts the section along the bar.
 pub(super) fn bar_status(output: ShellOutput) -> BarStatus {
+    bar_status_in(output, bar_layout())
+}
+
+/// The status section's boxes, moved wherever `layout` puts the section along the bar.
+pub(super) fn bar_status_in(output: ShellOutput, layout: BarLayout) -> BarStatus {
+    canonical_bar_status(output).moved(output.edge, bar_section_shifts_in(output, layout)[2])
+}
+
+/// The status section's boxes where Original's order of the bar puts them, at its end.
+pub(super) fn canonical_bar_status(output: ShellOutput) -> BarStatus {
     if !output.bar {
         return BarStatus {
             recording: None,
@@ -1419,7 +1459,7 @@ pub(super) fn bar_status(output: ShellOutput) -> BarStatus {
     // Anchor status group from the bar end before dynamic tray icons and pre-reserve built-in tray
     // + overflow space,
     // so async tray updates never shift a status button under a click.
-    let tray_reserve = if settings_layout(output).is_some() {
+    let tray_reserve = if settings_fit(output) {
         tray_strip_width(built_in_tray_items().len() + 1)
     } else {
         0
@@ -1452,7 +1492,7 @@ pub(super) fn bar_status(output: ShellOutput) -> BarStatus {
     // A tray item that cannot show what it opens is not offered at all. Any
     // output with room for that panel is far wider than the tray strip needs,
     // so the panel — not the bar's width — is what decides the tray.
-    let tray_fits = tray_x >= left_limit && settings_layout(output).is_some();
+    let tray_fits = tray_x >= left_limit && settings_fit(output);
     let recording = if output.recording {
         let end = if tray_fits { tray_x } else { tray_right };
         let length = recording_length(edge);

@@ -3,7 +3,7 @@
 //! `Follower` tracks the active path and generation, turning watcher output into `Changed` or
 //! `Trouble`.
 
-use seeddesk_app_storage::watch::{AsyncWatcher, WatchStatus, Watched};
+use seeddesk_app_storage::watch::{AsyncWatcher, WatchBatch, WatchStatus, Watched, What};
 use std::path::PathBuf;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -68,8 +68,27 @@ impl Follower {
         let Some((watched, generation)) = self.followed else {
             return Vec::new();
         };
+        // Asked after the batch was taken: a watcher that stopped says so in
+        // both, and one that stops later publishes another batch.
+        let status = self.watcher.status(watched);
+        Self::read(batch, watched, generation, status)
+    }
+
+    fn read(
+        batch: WatchBatch,
+        watched: Watched,
+        generation: u64,
+        status: Option<WatchStatus>,
+    ) -> Vec<Heard> {
         let mut heard = Vec::new();
-        let mut changed = batch.changes.iter().any(|change| change.watched == watched);
+        let mut changed = false;
+        let mut overflowed = false;
+        for change in batch.changes {
+            if change.watched == watched {
+                overflowed |= change.what == What::Overflowed;
+                changed = true;
+            }
+        }
         for ack in batch.armed {
             if ack.watched != watched || ack.generation != generation {
                 continue;
@@ -87,6 +106,14 @@ impl Follower {
                 }
             };
             heard.push(Heard::Trouble { generation, reason });
+        }
+        // Being told to read again is also how a watcher that followed the file
+        // and then stopped says its last: nothing more will be heard of it.
+        if let (true, Some(WatchStatus::Unfollowed(reason))) = (overflowed, status) {
+            if heard.is_empty() {
+                heard.push(Heard::Trouble { generation, reason });
+            }
+            return heard;
         }
         if changed {
             heard.push(Heard::Changed { generation });
@@ -123,5 +150,43 @@ mod tests {
         ));
         refused.follow(None, 4);
         assert!(refused.heard().is_empty());
+    }
+
+    #[test]
+    fn a_watcher_that_stops_after_following_is_trouble_and_not_a_change() {
+        use seeddesk_app_storage::watch::{ArmAck, Change};
+        let watcher = AsyncWatcher::with_classifier(|_| false).unwrap();
+        let watched = watcher.file(5, "/pictures/shared.png");
+        let overflowed = |armed| WatchBatch {
+            armed,
+            changes: vec![Change {
+                watched,
+                what: What::Overflowed,
+            }],
+        };
+        let stopped = WatchStatus::Unfollowed("file notifications stopped".into());
+        let trouble = [Heard::Trouble {
+            generation: 5,
+            reason: "file notifications stopped".into(),
+        }];
+        let read =
+            |batch, status: &WatchStatus| Follower::read(batch, watched, 5, Some(status.clone()));
+        assert_eq!(read(overflowed(Vec::new()), &stopped), trouble);
+        // One that never began says it once, though both halves tell of it.
+        let refused = ArmAck {
+            watched,
+            generation: 5,
+            path: "/pictures/shared.png".into(),
+            status: stopped.clone(),
+        };
+        assert_eq!(read(overflowed(vec![refused]), &stopped), trouble);
+        // A burst too long to list, from a watcher still going, is a change.
+        assert_eq!(
+            read(
+                overflowed(Vec::new()),
+                &WatchStatus::Followed { present: true }
+            ),
+            [Heard::Changed { generation: 5 }]
+        );
     }
 }

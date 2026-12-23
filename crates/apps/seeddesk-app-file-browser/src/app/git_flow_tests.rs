@@ -305,3 +305,93 @@ fn trash_is_never_asked_about() {
     let (_, path) = asked(&mut app);
     assert_eq!(path, None);
 }
+
+/// A folder of pictures of every shape, each changed in Git.
+#[track_caller]
+fn changed_pictures(view: View) -> (Directory, App) {
+    let home = Directory::new("git-pictures");
+    let shapes = [
+        ("a-wide.png", 480, 120),
+        ("b-tall.png", 120, 480),
+        ("c-square.png", 300, 300),
+        ("d-icon.png", 16, 16),
+        ("e-camera.png", 600, 400),
+    ];
+    for (name, width, height) in shapes {
+        let blue = [20, 40, 230, 255].repeat((width * height) as usize);
+        home.write(name, crate::png::encode(width, height, &blue).unwrap());
+    }
+    home.write("f-notes.txt", b"some words\nand more of them");
+    let mut app = App::fixture(
+        crate::text::Text::new().unwrap(),
+        home.path.clone(),
+        home.path.clone(),
+    );
+    app.resized(crate::theme::INITIAL_WIDTH, crate::theme::INITIAL_HEIGHT);
+    app.set_view(view);
+    app.clear_selection();
+    app.work_now();
+    let (request, _) = asked(&mut app);
+    let marks: Vec<(&str, Mark, bool)> = shapes
+        .iter()
+        .map(|(name, ..)| (*name, Mark::Changed, false))
+        .chain([("f-notes.txt", Mark::New, false)])
+        .collect();
+    let read = reading(&app, &marks, Some(Status::default()));
+    assert!(answer(&mut app, request, Some(read)));
+    (home, app)
+}
+
+#[test]
+fn a_badge_hangs_on_the_picture_and_nothing_fills_the_room_beside_it() {
+    for view in [View::Grid, View::Preview, View::List] {
+        let (_home, app) = changed_pictures(view);
+        let pixels = render_pixels(&app, true);
+        let width = crate::theme::INITIAL_WIDTH;
+        let pixel = |x: i32, y: i32| pixels[(y * width + x) as usize] & 0x00ff_ffff;
+        let blue = |pixel: u32| pixel & 0xff > 0xc0 && (pixel >> 16) & 0xff < 0x40;
+        let layout = layout::compute(&app);
+        for (cell, index) in &layout.list.rows {
+            let entry = app.row(*index).expect("a row");
+            let Some(Preview::Picture(picture)) = app.preview_of(entry) else {
+                continue;
+            };
+            let area = if view == View::List {
+                layout.list.mark(*cell)
+            } else {
+                layout.list.art(*cell)
+            };
+            let drawn = layout::look_picture(area, picture);
+            assert_eq!(
+                drawn.width >= drawn.height,
+                picture.width() >= picture.height(),
+                "{} keeps its shape",
+                entry.name
+            );
+            let name = &entry.name;
+            assert!(
+                blue(pixel(drawn.x, drawn.y)),
+                "{name} in {view:?} starts in its own corner"
+            );
+            if view == View::List {
+                continue;
+            }
+            assert!(
+                !blue(pixel(drawn.right() - 8, drawn.bottom() - 8)),
+                "the badge of {name} in {view:?} lies on the picture's corner"
+            );
+            for (x, y) in [
+                (area.x, area.bottom() - 1),
+                (area.right() - 1, area.bottom() - 1),
+            ] {
+                if !drawn.holds(f64::from(x), f64::from(y)) {
+                    assert_eq!(
+                        pixel(x, y),
+                        pixel(area.x - 1, area.y + 2),
+                        "nothing is drawn in the room beside {name} in {view:?}"
+                    );
+                }
+            }
+        }
+    }
+}

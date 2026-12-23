@@ -38,7 +38,9 @@ def source(root, directory, profile):
     if (working.is_symlink() or not working.is_dir()
             or not any(working.resolve().is_relative_to(allowed) for allowed in allowed_working_roots)):
         raise ValueError("inspect needs the kept guest within this checkout's artifact root")
-    for name in ("guest.qcow2", ".run.lock", *(["guest.qcow2.vars.fd"] if profile.uefi else [])):
+    # A forked run's last disk is backed by the first one, so both must be regular.
+    disks = dict.fromkeys((execution.GUEST_DISK, execution.last_guest_disk(working).name))
+    for name in (*disks, ".run.lock", *([disk + execution.FIRMWARE_SUFFIX for disk in disks] if profile.uefi else [])):
         if not stat.S_ISREG((working / name).lstat().st_mode):
             raise ValueError("inspect requires a regular kept " + name)
     return working, record
@@ -554,7 +556,7 @@ def run(f, arguments):
             f.log("The source has no final verdict; its kernel lease permits read-only inspection. "
                   "Inspection establishes no result for the interrupted run.")
         overlay = arguments.working_directory / "guest.qcow2"
-        firmware = guest_harness.create_overlay(f, working / "guest.qcow2", overlay, profile)
+        firmware = guest_harness.create_overlay(f, execution.last_guest_disk(working), overlay, profile)
         with f.execution.cache_lock(arguments.cache, "iso-and-key"):
             key = f.ensure_key(arguments.cache)
         machine = f.Machine(overlay, artifacts, arguments.memory_mib, arguments.cpus, arguments.display, firmware=firmware)

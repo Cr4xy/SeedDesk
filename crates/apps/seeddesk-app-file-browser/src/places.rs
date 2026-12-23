@@ -372,7 +372,7 @@ fn read_settings(path: &Path) -> Result<String, String> {
     }
 }
 
-fn probe(path: &Path) -> Result<bool, String> {
+pub(crate) fn probe(path: &Path) -> Result<bool, String> {
     match std::fs::metadata(path) {
         Ok(metadata) => Ok(metadata.is_dir()),
         Err(error)

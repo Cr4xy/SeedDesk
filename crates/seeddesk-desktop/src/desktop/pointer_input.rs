@@ -1,4 +1,5 @@
 use super::*;
+use seeddesk_core::desktop_protocol::DesktopControlTransition;
 
 /// arm_drags is true on real press and false on shell-button release replay so drags are not armed
 /// on release.
@@ -461,7 +462,7 @@ pub(super) fn handle_pointer_press(
             } else {
                 minimize_window(state, window);
                 if focused_window_place(state) != Some(window) {
-                    bar::drive_link(state, index, window, bar::Drive::Hide);
+                    chrome_slots::impulse(state, index, window, DesktopControlTransition::Hide);
                 }
             }
             return DesktopAction::None;
@@ -469,14 +470,14 @@ pub(super) fn handle_pointer_press(
         let restoring = !window_is_shown(state, window);
         reach_window(state, window);
         if focused_window_place(state) == Some(window) {
-            bar::drive_link(
+            chrome_slots::impulse(
                 state,
                 index,
                 window,
                 if restoring {
-                    bar::Drive::Show
+                    DesktopControlTransition::Show
                 } else {
-                    bar::Drive::Switch
+                    DesktopControlTransition::Switch
                 },
             );
         }
@@ -551,22 +552,6 @@ pub(super) fn handle_pointer_press(
             .and_then(desktop_target);
         if let Some(target) = pressed {
             return press_desktop_target(state, &target, armed.as_deref());
-        }
-        let dismissed_overlay = generation.switcher.is_some()
-            || generation.bar_menu.is_some()
-            || status_menu_was_on.is_some()
-            || generation.desktop_menu.is_some()
-            || tray_overflow_was_on.is_some()
-            || warning_window_was_on.is_some()
-            || generation.notification_center.is_some()
-            || settings_page_was.is_some()
-            || generation.time_settings.is_some()
-            || calendar_was_on.is_some()
-            || tray_menu_was_on.is_some()
-            || window_menu_was_on.is_some()
-            || generation.menu_output.is_some();
-        if arm_drags && button == PRIMARY_POINTER_BUTTON && !dismissed_overlay {
-            granular::press_hopper(state);
         }
     }
     if let Some(target) = resize_target.or(target_window) {
@@ -1147,13 +1132,16 @@ pub(super) fn pointer_on_a_window(state: &DesktopState) -> bool {
 
 pub(super) fn topmost_shown_window(state: &DesktopState) -> Option<u64> {
     // The camera inset stands over everything and holds no keyboard, so the
-    // keyboard falls back past it.
+    // keyboard falls back past it, as past a window on its way out.
     state
         .windows
         .iter()
         .rev()
         .find(|window| {
-            window.mapped && window.presentation.shown && !is_camera_inset(state, window.id)
+            window.mapped
+                && window.presentation.shown
+                && !is_camera_inset(state, window.id)
+                && !window_is_leaving(window.id)
         })
         .map(|window| window.id)
 }

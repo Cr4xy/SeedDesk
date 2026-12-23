@@ -19,11 +19,24 @@ pub const PROVIDER_WAIT_HANDED_OVER: &str =
      won't carry on by itself when the provider has room again. Write to it if there is more \
      to do.";
 
+/// What `usage_resume_diagnostic` records while this wait's own provider start is under way.
+const WAITING_FOR_PROVIDER: &str = "waiting_for_provider";
+
+/// A provider ended before it could take a message, as a sign-in refused during session setup
+/// does. Whether its stream reports an end depends on how soon its output closes: nothing polls it
+/// once its termination began.
+fn ended_before_ready(runner: &AgentRunner) -> bool {
+    runner.termination_started()
+        && !runner.client.ready_for_input()
+        && !runner.client.account_recovery_requested()
+}
+
 struct RunningAccount {
     provider: crate::AccountProvider,
     accounts: crate::AccountsStore,
     selected: String,
     managed: bool,
+    refused_model: bool,
     quota_failure: Option<(String, u64)>,
 }
 
@@ -143,12 +156,19 @@ impl ChatHostRuntime {
             || self.pending_prepared_chat.is_some()
             || self.provider_parked()
             || self.host.session.review_waits_for_person
-            || self
-                .host
-                .session
-                .runner
-                .as_ref()
-                .is_some_and(|runner| !runner.stream_ended)
+            // A directly refused request stays in the outbox. Its access
+            // wait alone may restart it, including after a host restart.
+            || self.core.usage_limit.is_some_and(|wait| wait.window == UsageLimitWindowKind::ModelAccess)
+            || self.host.session.runner.as_ref().is_some_and(|runner| {
+                if ended_before_ready(runner) {
+                    // The wait that ended it replaces it once there is capacity; sooner, the
+                    // replacement would only be refused again. A message the person writes
+                    // ends that wait and needs the replacement here.
+                    self.core.usage_limit.is_some()
+                } else {
+                    !runner.stream_ended
+                }
+            })
             || (!self.provider_queue_recovery_needed
                 && self.host.session.durable_pending_message_count() == 0)
         {
@@ -458,7 +478,7 @@ impl ChatHostRuntime {
         }
         match self.ensure_usage_limit_agent_started(wait) {
             Ok(true) => {
-                self.observe_usage_resume_decision("waiting_for_provider");
+                self.observe_usage_resume_decision(WAITING_FOR_PROVIDER);
                 return true;
             }
             Ok(false) => {}
@@ -479,7 +499,7 @@ impl ChatHostRuntime {
             .as_ref()
             .is_some_and(|runner| runner.client.ready_for_input())
         {
-            self.observe_usage_resume_decision("waiting_for_provider");
+            self.observe_usage_resume_decision(WAITING_FOR_PROVIDER);
             return changed;
         }
         match self.ensure_usage_limit_continuation_queued(wait) {
@@ -632,6 +652,10 @@ impl ChatHostRuntime {
                     accounts: context.accounts.clone(),
                     selected: context.selected.id.clone(),
                     managed: context.managed_accounts,
+                    refused_model: context
+                        .selected
+                        .model_refusals
+                        .contains_key(runner.identity.model.context_key()),
                     quota_failure: context.binding.quota_failure.clone(),
                 })
             };
@@ -710,6 +734,7 @@ impl ChatHostRuntime {
         Some(RunningAccount {
             provider,
             managed: accounts.is_configured(),
+            refused_model: false,
             accounts,
             selected,
             quota_failure: None,
@@ -758,7 +783,7 @@ impl ChatHostRuntime {
         }
     }
 
-    /// Selects another enabled account for account-quota or Claude sign-in/account refusals
+    /// Selects another enabled account for model access, quota or sign-in refusals
     /// (provider-wide capacity and Codex refused logins keep their own recovery). Returns
     /// Some(can_continue), or None for a broken sign-in waiting on its own login.
     fn account_capacity(&mut self, wait: UsageLimitWait, now: u64) -> Result<Option<bool>> {
@@ -768,15 +793,35 @@ impl ChatHostRuntime {
         let Some(provider) = wait.model.backend().and_then(crate::AccountProvider::of) else {
             return Ok(None);
         };
+        let access_wait = wait.window == UsageLimitWindowKind::ModelAccess;
         let running = self
             .running_account(provider)
-            .filter(|running| running.managed);
+            .filter(|running| running.managed || access_wait);
         let store = running
             .as_ref()
             .map(|running| Ok(running.accounts.clone()))
             .unwrap_or_else(|| crate::AccountsStore::discover(provider))?;
         if !store.is_configured() {
             return Ok(None);
+        }
+        if access_wait {
+            // The client recorded the denial before it published this wait.
+            // A repeated poll must never reapply it to a repaired login.
+            let accounts = store.read()?;
+            if running.is_some_and(|running| {
+                running.refused_model
+                    || accounts
+                        .account(&running.selected)
+                        .is_none_or(|account| account.is_exhausted(wait.model, now))
+            }) {
+                if let Some(runner) = self.host.session.runner.as_mut() {
+                    runner.terminate(&mut self.core);
+                }
+            }
+            return Ok(Some(
+                accounts.capacity(wait.model, now)
+                    != seeddesk_workflow::provider_usage::ProviderCapacity::Unavailable,
+            ));
         }
         if let Some((account, _)) = running
             .as_ref()
@@ -1087,6 +1132,9 @@ impl ChatHostRuntime {
                         TRANSIENT_ERROR_CONTINUATION.to_owned()
                     }
                     UsageLimitWindowKind::Credential => CREDENTIAL_CONTINUATION.to_owned(),
+                    UsageLimitWindowKind::ModelAccess => {
+                        crate::MODEL_ACCESS_CONTINUATION.to_owned()
+                    }
                     _ => USAGE_LIMIT_CONTINUATION.to_owned(),
                 },
             });
@@ -1130,6 +1178,10 @@ impl ChatHostRuntime {
     /// Defers starting/resuming the exact waiting model until both capacity and merge state allow
     /// retry, keeping dormant reconstructed hosts cheap and preventing a different mixed-chat model
     /// from taking the continuation.
+    ///
+    /// A provider that is alive but never became ready is replaced too: its session setup is what
+    /// was refused, so waiting for it would never end. One this wait already started is left to
+    /// finish starting.
     fn ensure_usage_limit_agent_started(&mut self, wait: UsageLimitWait) -> Result<bool> {
         if let Some(runner) = self.host.session.runner.as_ref() {
             if !runner.stream_ended {
@@ -1139,7 +1191,16 @@ impl ChatHostRuntime {
                     wait.model.full_label(),
                     runner.identity.model.full_label()
                 );
-                return Ok(false);
+                let already_starting = self
+                    .usage_resume_diagnostic
+                    .as_ref()
+                    .is_some_and(|(_, decision, _)| *decision == WAITING_FOR_PROVIDER);
+                let setup_refused = !runner.client.ready_for_input()
+                    && !runner.client.account_recovery_requested()
+                    && !already_starting;
+                if !setup_refused && !ended_before_ready(runner) {
+                    return Ok(false);
+                }
             }
         }
 
@@ -1155,7 +1216,6 @@ impl ChatHostRuntime {
         if !already_stopping || !self.host.session.poll_terminated_runner()? {
             return Ok(true);
         }
-        let predecessor = self.host.session.runner.take();
         let identity = self.host.session.workspace.identity.clone();
         let recorded = match self.core.agent {
             ChatAgent::Single { model } => {
@@ -1178,8 +1238,26 @@ impl ChatHostRuntime {
                 .as_ref()
                 .and_then(|roster| roster.session(wait.model)),
         };
+        // A refusal during setup can precede the first session ID. In a
+        // mixed chat another model can already have answered. Only a
+        // recoverable opening for this model can start it from scratch.
+        let opening = if recorded.is_none() && wait.window == UsageLimitWindowKind::ModelAccess {
+            match chat_host_queue_recovery(
+                &self.host.session.ownership.store,
+                &identity,
+                self.core.agent,
+                self.core.transcript_messages_total,
+            )? {
+                ChatHostQueueRecovery::Mixed(model) => model == wait.model,
+                ChatHostQueueRecovery::SingleAgent => !self.core.has_answered(),
+                ChatHostQueueRecovery::None => false,
+            }
+        } else {
+            false
+        };
         ensure!(
             recorded.is_some()
+                || opening
                 || !self.core.has_agent_input()
                 || self.core.solo_conversation_unopened(),
             "the usage-limited chat records no provider conversation to resume"
@@ -1194,6 +1272,7 @@ impl ChatHostRuntime {
                 .context("a usage-limited single-agent chat resolved to no provider")?,
             ChatAgent::Mixed => AgentIdentity::of_mixed_member(wait.model, &identity)?,
         };
+        let predecessor = self.host.session.runner.take();
         if let Err(error) =
             self.host
                 .session
@@ -1328,6 +1407,139 @@ mod codex_account_tests {
             unreachable!()
         };
         client
+    }
+
+    #[test]
+    fn model_refusal_switches_only_the_rejected_model_and_preserves_the_wait() {
+        let (_temporary, mut runtime, accounts) = fixture();
+        let model = AgentModel::CodexSol;
+        let runner = runtime.host.session.runner.as_mut().unwrap();
+        runner.client.handle_message(json!({"id": crate::THREAD_RESUME_REQUEST_ID, "result": {"thread": {"id": "original"}}}), &mut runtime.core, 871, 1).unwrap();
+        runner.client.submit("Continue", 1).unwrap();
+        let detail = format!(
+            "The '{}' model is not supported when using Codex with a ChatGPT account.",
+            model.id()
+        );
+        let failure = |thread: &str, status: &str| {
+            json!({
+                "method": "turn/completed",
+                "params": {"threadId": thread, "turn": {"id":"turn", "status":status, "error":{"message":detail}}}
+            })
+        };
+        runner
+            .client
+            .handle_message(failure("child", "failed"), &mut runtime.core, 871, 1)
+            .unwrap();
+        assert!(runtime.core.usage_limit.is_none());
+        assert!(accounts.read().unwrap().accounts[0]
+            .model_refusals
+            .is_empty());
+        runner
+            .client
+            .handle_message(failure("original", "failed"), &mut runtime.core, 871, 1)
+            .unwrap();
+        let wait = runtime.core.usage_limit.unwrap();
+        assert_eq!(wait.window, UsageLimitWindowKind::ModelAccess);
+        assert_eq!(wait.model, model);
+        assert_eq!(
+            crate::retained_usage_limit_wait(&runtime.core.messages),
+            Some(wait)
+        );
+        assert_eq!(runtime.core.status, ChatStatus::ModelAccessLimited);
+        let now = wait.observed_unix_ms;
+        assert_eq!(runtime.account_capacity(wait, now).unwrap(), Some(true));
+        assert!(runtime.host.session.runner.as_ref().unwrap().stream_ended);
+        let registry = accounts.read().unwrap();
+        let first = &registry.accounts[0];
+        let other = &registry.accounts[1];
+        assert!(first.failures.is_empty() && first.signed_out.is_none());
+        assert!(first.admits_model(AgentModel::CodexAstra, now));
+        assert_eq!(
+            registry.for_conversation(Some(&first.id), model, now),
+            Some(other)
+        );
+        assert_eq!(registry.select(model, now), Some(other));
+        accounts.note_model_refusal(other, model, now).unwrap();
+        assert_eq!(runtime.account_capacity(wait, now).unwrap(), Some(false));
+        assert!(accounts
+            .read()
+            .unwrap()
+            .for_conversation(Some(&first.id), model, now)
+            .is_none());
+        assert!(!runtime.recover_pending_provider_if_due());
+        let fresh = crate::AccountReading {
+            probe_unix_ms: now + 1,
+            label: "another@example.invalid".into(),
+            identity: Some("changed".into()),
+            windows: first.usage.windows.clone(),
+            limit_resets_available: None,
+            credits_balance: None,
+            codex_capacity: None,
+            model_access: None,
+        };
+        accounts.record_reading(&first.id, Ok(fresh)).unwrap();
+        assert_eq!(runtime.account_capacity(wait, now + 1).unwrap(), Some(true));
+    }
+
+    #[test]
+    fn model_refusal_before_input_acceptance_keeps_the_original_outbox_item() {
+        seeddesk_test_seal::seal_test!();
+        let temporary = tempfile::tempdir().unwrap();
+        let _clock = seeddesk_core::clock::harness::HarnessClock::install(temporary.path());
+        let (_temporary, mut runtime, accounts) = fixture();
+        let runner = runtime.host.session.runner.as_mut().unwrap();
+        runner.client.handle_message(json!({"id": crate::THREAD_RESUME_REQUEST_ID, "result": {"thread": {"id": "original"}}}), &mut runtime.core, 871, 1).unwrap();
+        submit_queued_instruction(&mut runtime, "Keep this exact input");
+        assert!(runtime
+            .host
+            .session
+            .dispatch_waiting_message(&mut runtime.core)
+            .unwrap());
+        let runner = runtime.host.session.runner.as_mut().unwrap();
+        let item = runner
+            .pending
+            .front()
+            .unwrap()
+            .outbox_id()
+            .unwrap()
+            .to_owned();
+        assert!(runner.delivery_in_flight.is_some());
+        let refusal = json!({"id":20, "error":{"message":format!("Your account does not have access to model '{}'.", AgentModel::CodexSol.id())}});
+        runner.pending_event = Some(crate::QueuedAgentEvent::for_test(
+            crate::AgentEvent::Message {
+                bytes: serde_json::to_vec(&refusal).unwrap(),
+                observed_at: seeddesk_core::clock::behaviour(),
+            },
+        ));
+        let mut budget = AgentPollBudget::for_ui_turn();
+        budget.remaining = 1;
+        runtime
+            .host
+            .session
+            .poll_agent(&mut runtime.core, &mut budget, false)
+            .unwrap();
+        let wait = runtime.core.usage_limit.unwrap();
+        assert_eq!(wait.window, UsageLimitWindowKind::ModelAccess);
+        assert!(runtime.host.session.unknown_dispatch_notice().is_none());
+        let runner = runtime.host.session.runner.as_ref().unwrap();
+        assert_eq!(runner.pending.len(), 1);
+        let pending = runner.pending.front().unwrap();
+        assert_eq!(pending.outbox_id(), Some(item.as_str()));
+        assert_eq!(
+            pending.dispatch_state(),
+            crate::ProviderDispatchState::Ready
+        );
+        assert!(runner.delivery_in_flight.is_none());
+        assert!(
+            !accounts.read().unwrap().accounts[0].admits_model(wait.model, wait.observed_unix_ms)
+        );
+        assert_eq!(
+            runtime
+                .account_capacity(wait, wait.observed_unix_ms)
+                .unwrap(),
+            Some(true)
+        );
+        assert!(!runtime.recover_pending_provider_if_due());
     }
 
     #[test]
@@ -1841,6 +2053,19 @@ mod codex_account_tests {
     }
 
     #[test]
+    fn quarantine_model_refusal_never_changes_or_marks_an_account() {
+        let (_temporary, mut runtime, accounts) = review_fixture();
+        let before = accounts.read().unwrap();
+        let runner = runtime.host.session.runner.as_mut().unwrap();
+        runner.client.handle_message(json!({"id":crate::THREAD_RESUME_REQUEST_ID,
+            "error":{"message":format!("Model {} is not available for your account.", AgentModel::CodexSol.id())}
+        }), &mut runtime.core, 872, 1).unwrap();
+        assert!(runtime.core.usage_limit.is_none());
+        assert!(runtime.core.review_turn_failed);
+        assert_eq!(accounts.read().unwrap(), before);
+    }
+
+    #[test]
     fn quarantine_review_codex_refusals_stop_without_marking_accounts() {
         // Usage refusal via turn request error: provider text appears only inside fence.
         let (_temporary, mut runtime, accounts) = review_fixture();
@@ -2179,6 +2404,30 @@ mod claude_account_tests {
             )
             .unwrap();
         runtime.core.usage_limit.expect("the refused turn waits")
+    }
+
+    #[test]
+    fn claude_model_refusal_in_a_mixed_chat_keeps_the_model_and_login() {
+        let (_temporary, mut runtime, accounts) = fixture_for(true);
+        let model = AgentModel::ClaudeOpus;
+        let wait = fail_turn(
+            &mut runtime,
+            &format!("Model {} is not available for your account.", model.id()),
+        );
+        assert_eq!(wait.model, model);
+        assert_eq!(wait.window, UsageLimitWindowKind::ModelAccess);
+        assert_eq!(
+            runtime
+                .account_capacity(wait, wait.observed_unix_ms)
+                .unwrap(),
+            Some(true)
+        );
+        let listed = accounts.read().unwrap();
+        assert!(listed.accounts[0].signed_out.is_none());
+        assert_eq!(
+            listed.select(model, wait.observed_unix_ms).unwrap().id,
+            SECOND
+        );
     }
 
     #[test]
@@ -3306,6 +3555,7 @@ mod claude_account_tests {
 
 #[cfg(test)]
 mod gemini_account_tests {
+    use super::{ended_before_ready, WAITING_FOR_PROVIDER};
     use crate::tests_prelude::*;
 
     const SECOND: &str = "99999999999999999999999999999999";
@@ -3444,6 +3694,32 @@ mod gemini_account_tests {
     }
 
     #[test]
+    fn gemini_model_refusal_from_the_provider_changes_accounts() {
+        let (_temporary, mut runtime, accounts) = fixture();
+        let model = AgentModel::GeminiNeon;
+        let runner = runtime.host.session.runner.as_mut().unwrap();
+        runner.client.submit("Continue", 1).unwrap();
+        runner.client.handle_message(json!({
+            "jsonrpc":"2.0", "id":crate::GEMINI_FIRST_DYNAMIC_REQUEST_ID,
+            "error":{"code":-32000, "message":format!("Your account does not have access to model {}.", model.id())}
+        }), &mut runtime.core, 874, 1).unwrap();
+        let wait = runtime.core.usage_limit.unwrap();
+        assert_eq!(wait.window, UsageLimitWindowKind::ModelAccess);
+        assert_eq!(
+            runtime
+                .account_capacity(wait, wait.observed_unix_ms)
+                .unwrap(),
+            Some(true)
+        );
+        let listed = accounts.read().unwrap();
+        assert_eq!(
+            listed.select(model, wait.observed_unix_ms).unwrap().id,
+            SECOND
+        );
+        assert!(listed.accounts[0].failures.is_empty());
+    }
+
+    #[test]
     fn gemini_quota_banner_hands_over_or_honors_reset_clock_when_all_accounts_spent() {
         let (_temporary, mut runtime, accounts) = fixture();
         let wait = emit_quota_banner_turn(
@@ -3561,6 +3837,163 @@ mod gemini_account_tests {
         assert!(runtime.core.messages.iter().any(|message| message
             .text
             .contains("This chat is trying the provider again.")));
+    }
+
+    /// A provider whose sign-in was refused before it opened its session, in a chat whose only
+    /// account is that one.
+    fn refuse_session_setup(runtime: &mut ChatHostRuntime, accounts: &crate::AccountsStore) {
+        accounts.toggle(SECOND).unwrap();
+        let mut client = GeminiClient::for_session_reopen_test(
+            runtime.host.session.workspace.directory.clone(),
+            "gem-session-1",
+        );
+        let runner = runtime.host.session.runner.as_mut().unwrap();
+        let AgentClient::Gemini(ready) = &mut runner.client else {
+            unreachable!("the fixture runs Gemini");
+        };
+        client.account = ready.account.take();
+        runner.client.stop();
+        runner.client.wait_stopped().unwrap();
+        runner.client = AgentClient::Gemini(client);
+        runner.pending_event = Some(crate::QueuedAgentEvent::for_test(AgentEvent::Message {
+            bytes: serde_json::to_vec(&json!({
+                "jsonrpc": "2.0",
+                "id": crate::GEMINI_SESSION_REQUEST_ID,
+                "error": {"code": -32000, "message": "UNAUTHENTICATED: invalid_grant"}
+            }))
+            .unwrap(),
+            observed_at: seeddesk_core::clock::behaviour(),
+        }));
+        poll_once(runtime);
+        assert_eq!(
+            runtime.core.usage_limit.unwrap().window,
+            UsageLimitWindowKind::Credential
+        );
+        assert_eq!(runtime.core.status, ChatStatus::CredentialLimited);
+    }
+
+    fn assert_replaced_and_end(runtime: &mut ChatHostRuntime) {
+        let runner = runtime.host.session.runner.as_mut().unwrap();
+        assert!(
+            !runner.stream_ended && !runner.termination_started(),
+            "a fresh provider takes the refused one's place"
+        );
+        runner.terminate(&mut runtime.core);
+        runtime.host.session.wait_for_terminated_runner().unwrap();
+    }
+
+    fn check_usage_limit(runtime: &mut ChatHostRuntime) {
+        runtime.next_usage_limit_check = seeddesk_core::clock::behaviour();
+        runtime.poll_usage_limit();
+    }
+
+    fn sign_in_again(
+        clock: &seeddesk_core::clock::harness::HarnessClock,
+        accounts: &crate::AccountsStore,
+    ) {
+        clock.advance(Duration::from_secs(5));
+        accounts
+            .record_reading(
+                crate::DEFAULT_ACCOUNT,
+                Ok(reading("first@example.invalid", 40, 20)),
+            )
+            .unwrap();
+    }
+
+    fn decision(runtime: &ChatHostRuntime) -> &'static str {
+        runtime.usage_resume_diagnostic.unwrap().1
+    }
+
+    /// The refused process is never asked for a session again, so the chat continues only if the
+    /// host replaces it once the sign-in works.
+    #[test]
+    fn gemini_sign_in_refused_at_session_setup_is_replaced_once_it_works() {
+        seeddesk_test_seal::seal_test!();
+        let clock_directory = tempfile::tempdir().unwrap();
+        let clock = seeddesk_core::clock::harness::HarnessClock::install(clock_directory.path());
+        let (_temporary, mut runtime, accounts) = fixture();
+        refuse_session_setup(&mut runtime, &accounts);
+        check_usage_limit(&mut runtime);
+        assert_eq!(decision(&runtime), "out_of_usage");
+        runtime.provider_queue_recovery_needed = true;
+        for stream_ended in [true, false] {
+            let runner = runtime.host.session.runner.as_mut().unwrap();
+            assert!(ended_before_ready(runner));
+            runner.stream_ended = stream_ended;
+            assert!(
+                !runtime.recover_pending_provider_if_due(),
+                "nothing restarts it while its sign-in is still refused"
+            );
+        }
+
+        sign_in_again(clock, &accounts);
+        runtime.host.session.wait_for_terminated_runner().unwrap();
+        check_usage_limit(&mut runtime);
+        assert_eq!(decision(&runtime), WAITING_FOR_PROVIDER);
+        assert_replaced_and_end(&mut runtime);
+    }
+
+    #[test]
+    fn a_message_written_after_a_refused_session_setup_replaces_the_provider() {
+        seeddesk_test_seal::seal_test!();
+        let (_temporary, mut runtime, accounts) = fixture();
+        refuse_session_setup(&mut runtime, &accounts);
+        let reply = runtime.host.apply(
+            &mut runtime.core,
+            HostCommandRequest {
+                personal_takeover: None,
+                request_id: "83838383-7878-4a4a-9b9b-121212121212".into(),
+                deadline_unix_ms: u64::MAX,
+                durable_item: None,
+                command: HostCommand::Submit {
+                    text: "I signed in again".into(),
+                },
+            },
+        );
+        assert!(matches!(reply, HostCommandReply::Applied(ref outcome) if outcome.accepted()));
+        assert!(runtime.core.usage_limit.is_none());
+        runtime.host.session.wait_for_terminated_runner().unwrap();
+        assert!(
+            runtime.recover_pending_provider_if_due(),
+            "the message needs a provider that can take it"
+        );
+        assert_eq!(runtime.host.session.durable_pending_message_count(), 1);
+        assert_replaced_and_end(&mut runtime);
+    }
+
+    /// Alive but never ready when its capacity returns: it is ended and replaced. The replacement
+    /// this wait started is left to finish starting.
+    #[test]
+    fn a_live_provider_that_never_became_ready_is_replaced_when_capacity_returns() {
+        let (_temporary, mut runtime, _accounts) = fixture();
+        let unready = |runtime: &mut ChatHostRuntime| {
+            let client = GeminiClient::for_session_reopen_test(
+                runtime.host.session.workspace.directory.clone(),
+                "gem-session-1",
+            );
+            let runner = runtime.host.session.runner.as_mut().unwrap();
+            runner.client.stop();
+            runner.client.wait_stopped().unwrap();
+            runner.client = AgentClient::Gemini(client);
+            runner.stream_ended = false;
+        };
+        let wait = UsageLimitWait {
+            model: AgentModel::GeminiNeon,
+            window: UsageLimitWindowKind::Credential,
+            observed_unix_ms: now_unix_ms(),
+            message_reset_unix_ms: None,
+        };
+        unready(&mut runtime);
+        runtime.usage_resume_diagnostic = Some((wait, "out_of_usage", true));
+        assert!(runtime.ensure_usage_limit_agent_started(wait).unwrap());
+        let runner = runtime.host.session.runner.as_ref().unwrap();
+        assert!(runner.stream_ended && runner.termination_started());
+
+        unready(&mut runtime);
+        runtime.observe_usage_resume_decision(WAITING_FOR_PROVIDER);
+        assert!(!runtime.ensure_usage_limit_agent_started(wait).unwrap());
+        let runner = runtime.host.session.runner.as_ref().unwrap();
+        assert!(!runner.stream_ended && !runner.termination_started());
     }
 
     fn review_fixture() -> (TempDir, ChatHostRuntime, crate::AccountsStore) {

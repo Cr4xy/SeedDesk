@@ -104,10 +104,14 @@ pub(crate) struct MutatorView<'a> {
     pub(crate) chat_link_drag: Option<ChatLinkDragView>,
     pub(crate) manager_open: bool,
     pub(crate) manager_scroll: usize,
+    /// The release the dependency approval card is scrolled to.
+    pub(crate) dependency_first: usize,
     /// The merge-manager entry opened for reading in full, while one is. Its
     /// pane replaces the list until it is closed.
     pub(crate) manager_detail: Option<&'a ManagerEntryDetail>,
     pub(crate) hovered_manager_event: Option<usize>,
+    /// The rows the manager's list keeps while the pointer is on it.
+    pub(crate) held_manager_rows: Option<&'a HeldManagerRows>,
     pub(crate) merge_manager: &'a MergeManagerModel,
     /// This frame's wall clock, read once so every line drawn from it agrees.
     /// Only a running gate's estimated finish reads it: whether that instant
@@ -230,6 +234,8 @@ pub(crate) struct MutatorView<'a> {
     /// The attention sign stays grey with no waiting chats. A slash means a
     /// five-minute pause; an X means off until enabled.
     pub(crate) attention: Option<AttentionSign>,
+    /// How many chats wait for the person, drawn beside the sign.
+    pub(crate) waiting_count: usize,
     pub(crate) hovered_attention: bool,
     pub(crate) hovered_window_control: Option<WindowControl>,
     /// The button under the pointer, lifted after its normal renderer so all

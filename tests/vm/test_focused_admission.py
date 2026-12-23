@@ -960,6 +960,78 @@ class HeadlessHelperTest(unittest.TestCase):
                          "make focused CMD='python3 -B scripts/headless_test.py time::two -- --nocapture'")
 
 
+class IgnoredInputTest(unittest.TestCase):
+    """A file Git ignores never reaches a worker; an untracked or a tracked one does."""
+
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve()
+        for path, text in ((".gitignore", ".artifacts/\ntarget/\n*.local\n"), ("tools/tracked.sh", "true\n"),
+                           ("forced.local", "true\n"), ("tools/untracked.sh", "true\n"),
+                           (".artifacts/scratch/a.sh", "true\n"), (".artifacts/scratch/b c.json", "{}\n"),
+                           ("target/debug/built", "true\n")):
+            (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+            atomic_file.write_text(self.root / path, text)
+        for arguments in (("init", "-q"), ("add", ".gitignore", "tools/tracked.sh"), ("add", "-f", "forced.local")):
+            subprocess.run(["git", "-C", os.fspath(self.root), *arguments], check=True)
+
+    def judge(self, line: str, **options) -> list[focused_admission.Refusal]:
+        return focused_admission.refusals(self.root, line, **options)
+
+    def test_an_ignored_file_is_refused_however_the_line_names_it(self) -> None:
+        for line in ("sh .artifacts/scratch/a.sh",
+                     ".artifacts/scratch/a.sh --flag",
+                     f"bash {self.root}/.artifacts/scratch/a.sh",
+                     'sh "$PWD/.artifacts/scratch/a.sh"',
+                     "cd .artifacts && RUST_LOG=x sh scratch/a.sh",
+                     "echo start 2>&1 && python3 -B .artifacts/scratch/a.sh",
+                     "python3 tools/tracked.sh --input=.artifacts/scratch/a.sh",
+                     "python3 tools/tracked.sh --input .artifacts/scratch/a.sh --output x",
+                     "cp .artifacts/scratch/a.sh copy.sh"):
+            with self.subTest(line=line):
+                found = self.judge(line)
+                self.assertEqual(len(found), 1, found)
+                self.assertIn(".artifacts/scratch/a.sh is ignored by Git", found[0].reason)
+                self.assertIn("git-ignored files are not sent to a gate runner server", found[0].reason)
+                self.assertIn("untracked file Git does not ignore", found[0].reason)
+        both = self.judge("python3 .artifacts/scratch/a.sh '.artifacts/scratch/b c.json'")
+        self.assertEqual(len(both), 2, both)
+
+    def test_untracked_and_tracked_files_are_admitted(self) -> None:
+        # A tracked file reaches the worker although a pattern names it too.
+        for path in ("tools/untracked.sh", "tools/tracked.sh", "forced.local"):
+            with self.subTest(path=path):
+                self.assertEqual(self.judge(f"sh {path}"), [])
+
+    def test_outputs_files_the_line_makes_and_worker_owned_files_are_admitted(self) -> None:
+        script = ".artifacts/scratch/a.sh"
+        for line in (f"python3 tools/tracked.sh --output {script}",
+                     f"python3 tools/tracked.sh --report-json={script} -o {script}",
+                     f"python3 tools/tracked.sh && sh {script}",
+                     f"echo true > {script} && sh {script}",  # atomic-write: exempt a line only judged, never run
+                     f"cp tools/tracked.sh {script}",
+                     f"rm -f {script}",
+                     f"test -f {script}",
+                     "cat .artifacts/scratch/absent.sh",
+                     "ls .artifacts/scratch",
+                     "target/debug/built",
+                     'sh "$SEEDDESK_DIAGNOSTIC_INPUTS/a.sh"',
+                     "sh /tmp/seeddesk-diagnostic-inputs/a.sh",
+                     f"python3 scripts/quick_check.py {script}",
+                     f"for f in 1; do sh {script}; done"):
+            with self.subTest(line=line):
+                self.assertEqual(self.judge(line), [])
+        self.assertEqual(self.judge(f"cat {script}", export=".artifacts/scratch"), [])
+        self.assertEqual(len(self.judge(f"cat {script}", export=".artifacts/other")), 1)
+
+    def test_git_is_asked_only_about_files_the_line_names_and_its_failure_admits(self) -> None:
+        with mock.patch.object(focused_admission.subprocess, "run", side_effect=AssertionError("asked Git")):
+            self.assertEqual(self.judge("./scripts/cargo.sh test -p x"), [])
+        with mock.patch.object(focused_admission.subprocess, "run", side_effect=OSError):
+            self.assertEqual(self.judge("sh .artifacts/scratch/a.sh"), [])
+
+
 class ExportTest(unittest.TestCase):
     """EXPORT names exactly one folder below .artifacts/, which a chat carries to its broker in the line."""
 
@@ -1083,6 +1155,23 @@ class SubmissionTest(unittest.TestCase):
                                                             "./scripts/cargo.sh test -p shared-dev --lib"]])
                 else:
                     self.assertIn(REQUESTER_REACHED, admitted.stderr)
+
+    def test_make_focused_refuses_an_ignored_script_without_a_pool_request(self) -> None:
+        copy_gate_scripts(self.root, "focused.sh",
+                          stand_ins=("sdscheduler_client.py", "test_job_gate.py", "quick_check.py"))
+        requester_tripwire(self.root)
+        self.write_client()
+        subprocess.run(["git", "init", "-q", os.fspath(self.root)], check=True)
+        atomic_file.write_text(self.root / ".gitignore", ".artifacts/\n")
+        (self.root / ".artifacts").mkdir()
+        atomic_file.write_text(self.root / ".artifacts/a.sh", "true\n")
+        for extra in ({}, self.broker()):
+            with self.subTest(chat=bool(extra)):
+                refused = self.focused("sh .artifacts/a.sh", **extra)
+                self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
+                self.assertIn(".artifacts/a.sh is ignored by Git", refused.stderr)
+                self.assertNotIn(REQUESTER_REACHED, refused.stdout + refused.stderr)
+                self.assertEqual(self.client_calls(), [])
 
     def write_recording_requester(self) -> None:
         atomic_file.write_text(self.root / "scripts/sdscheduler_client.py",

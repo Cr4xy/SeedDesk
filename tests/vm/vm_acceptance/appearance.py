@@ -63,7 +63,7 @@ def _tick(context, window, label, identity, checked):
                        requires=ControlFlags(target, checked=not checked), deadline=deadline)
 
 
-def _page(context, window, wanted, members=("Background", "Colors & text")):
+def _page(context, window, wanted, members=("Themes", "Background", "Colors & text")):
     deadline = context.deadline(30)
     controls = tuple(_appearance_control(context, window, "tab", name, deadline=deadline) for name in members)
     target = controls[members.index(wanted)]
@@ -122,6 +122,7 @@ def appearance_phase(context):
         "publish positive typography DPI and fixed prefer-dark before launch", "inspect owned GTK records")
     _headers(context, readers, AppearancePhase.BEFORE_APPLY)
     control = fixtures.launch(AppearanceApp.CONTROL, deadline=context.deadline(30))
+    _page(context, control, "Background")
 
     _tick(context, control, "Use one background on every screen", "appearance-all-screens",
           checked=True)
@@ -140,6 +141,7 @@ def appearance_phase(context):
     fixtures.frame(AppearanceFrame.APPLY_ALL_SECOND, deadline=context.deadline(30))
 
     control = fixtures.launch(AppearanceApp.CONTROL, deadline=context.deadline(30))
+    _page(context, control, "Background")
     deadline = context.deadline(30)
     screens = fixtures.screen_choice(control, deadline=deadline)
     context.ui.ensure(Press(screens.controls[1]),
@@ -154,6 +156,7 @@ def appearance_phase(context):
     fixtures.frame(AppearanceFrame.INDEPENDENT_SECOND, deadline=context.deadline(30))
 
     control = fixtures.launch(AppearanceApp.CONTROL, deadline=context.deadline(30))
+    _page(context, control, "Background")
     _choose(context, control, "Lock screen", "appearance-scope-lock")
     deadline = context.deadline(30)
     builtin = _appearance_control(context, control, "radio_button", "Reset to default",

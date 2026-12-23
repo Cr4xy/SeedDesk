@@ -4,7 +4,11 @@ use super::*;
 use crate::dbus::{MessageKind, Value};
 use seeddesk_core::clock::Until;
 use tracker_protocol::{byte_string, bytes, invalid};
-pub const ATTRIBUTES: &str = "standard::name,standard::display-name,standard::type,standard::size";
+/// What the entries of one frame may take up written out, which leaves the rest
+/// of a packet to the snapshot and the object named beside them.
+pub const PART_BYTES: usize = MAX_PACKET / 4;
+pub const ATTRIBUTES: &str =
+    "standard::name,standard::display-name,standard::type,standard::size,time::modified";
 pub fn entry(value: &Value) -> Result<Entry, Failure> {
     info(value, true)
 }
@@ -19,6 +23,7 @@ fn info(value: &Value, component: bool) -> Result<Entry, Failure> {
     let mut display = None;
     let mut kind = ObjectKind::Other;
     let mut size = None;
+    let mut modified = None;
     let mut seen = std::collections::BTreeSet::new();
     for attribute in items {
         let Value::Struct(fields) = attribute else {
@@ -28,7 +33,16 @@ fn info(value: &Value, component: bool) -> Result<Entry, Failure> {
         else {
             return Err(invalid());
         };
-        if key.len() > MAX_TEXT || *status > 1 || !seen.insert(key) {
+        if key.len() > MAX_TEXT || !seen.insert(key) {
+            return Err(invalid());
+        }
+        // A date only informs, so one the backend could not read leaves the
+        // entry without a date rather than out of the listing.
+        if key == "time::modified" {
+            modified = (*status <= 1).then(|| seconds(value)).flatten();
+            continue;
+        }
+        if *status > 1 {
             return Err(invalid());
         }
         match (key.as_str(), &**value) {
@@ -66,7 +80,18 @@ fn info(value: &Value, component: bool) -> Result<Entry, Failure> {
         display_name: display.unwrap_or(name),
         kind,
         size,
+        modified,
     })
+}
+/// The date a backend states, or nothing. GIO's attribute status says only
+/// how *setting* an attribute went and is "unset" on every attribute that was
+/// merely read, so an absent date shows in the value's type. Backends write
+/// zero for a date their server or device left out.
+fn seconds(value: &Value) -> Option<i64> {
+    let Value::Uint64(seconds) = value else {
+        return None;
+    };
+    i64::try_from(*seconds).ok().filter(|seconds| *seconds != 0)
 }
 pub fn query(
     native: &Native,
@@ -92,6 +117,70 @@ pub fn query(
     };
     info(value, false)
 }
+/// The entries a listing has ready to hand on, in pieces one frame can carry.
+#[derive(Default)]
+pub struct Parts {
+    entries: Vec<Entry>,
+    bytes: usize,
+    found: bool,
+}
+impl Parts {
+    /// Takes `entries` in, handing on every piece that became full.
+    pub fn add(&mut self, entries: Vec<Entry>, part: &mut impl FnMut(Vec<Entry>)) {
+        for entry in entries {
+            let bytes = entry_bytes(&entry);
+            if self.entries.len() == PAGE_SIZE
+                || !self.entries.is_empty() && self.bytes + bytes > PART_BYTES
+            {
+                self.flush(part);
+            }
+            self.found = true;
+            self.bytes += bytes;
+            self.entries.push(entry);
+        }
+    }
+    pub fn flush(&mut self, part: &mut impl FnMut(Vec<Entry>)) {
+        self.bytes = 0;
+        if !self.entries.is_empty() {
+            part(std::mem::take(&mut self.entries));
+        }
+    }
+}
+/// How long entries already read wait for more to share a piece with. Well
+/// within what a caller waits for its next page, so a slow device's listing
+/// goes on arriving.
+const HOLD_SECONDS: u64 = 2;
+
+/// What one entry takes up in a frame.
+pub fn entry_bytes(entry: &Entry) -> usize {
+    serde_json::to_vec(entry).map_or(PART_BYTES, |body| body.len() + 1)
+}
+fn completeness(failure: Option<Failure>, found: bool) -> Completeness {
+    match failure {
+        None => Completeness::Complete,
+        Some(failure) if !found => Completeness::Failed { failure },
+        Some(failure) => Completeness::Partial {
+            failure: Some(failure),
+        },
+    }
+}
+fn request(lease: &lease_registry::Lease) -> Vec<Value> {
+    vec![
+        byte_string(&lease.base),
+        Value::Str(String::new()),
+        Value::Str(ATTRIBUTES.into()),
+        Value::Uint32(1),
+        Value::Str(String::new()),
+    ]
+}
+fn ending(native: &Native, response: &endpoint::Response) -> Option<Failure> {
+    if response.message.kind == MessageKind::Error {
+        native.api.check_reply(&response.message).err()
+    } else {
+        response.local_failure.clone()
+    }
+}
+/// One whole listing within `bound`, for the probe of a newly opened phone.
 pub fn collect(
     native: &Native,
     lease: lease_registry::Lease,
@@ -100,44 +189,51 @@ pub fn collect(
     let response = native.endpoint.call(
         lease.clone(),
         "Enumerate",
-        vec![
-            byte_string(&lease.base),
-            Value::Str(String::new()),
-            Value::Str(ATTRIBUTES.into()),
-            Value::Uint32(1),
-            Value::Str(String::new()),
-        ],
+        request(&lease),
         endpoint::Kind::Enumeration,
         None,
         bound,
     );
     match response {
         Ok(response) => {
-            let failure = if response.message.kind == MessageKind::Error {
-                native.api.check_reply(&response.message).err()
-            } else {
-                response.local_failure
-            };
-            let complete = match failure {
-                None => Completeness::Complete,
-                Some(failure) if response.entries.is_empty() => Completeness::Failed { failure },
-                Some(failure) => Completeness::Partial {
-                    failure: Some(failure),
-                },
-            };
+            let complete = completeness(ending(native, &response), !response.entries.is_empty());
             (response.entries, complete)
         }
         Err(failure) => (Vec::new(), Completeness::Failed { failure }),
     }
 }
-pub fn enumerate(native: &Native, object: ObjectRef) -> Enumeration {
-    let (entries, completeness) = match native.file(&object) {
-        Ok(lease) => collect(native, lease, endpoint::bound("gvfs.enumerate", 60)),
-        Err(failure) => (Vec::new(), Completeness::Failed { failure }),
+/// Lists `object`, handing on through `part` everything that fills a piece
+/// and answering with the rest and how the listing ended.
+pub fn enumerate(
+    native: &Native,
+    object: ObjectRef,
+    mut part: impl FnMut(Vec<Entry>),
+) -> Enumeration {
+    let mut parts = Parts::default();
+    let response = native.file(&object).and_then(|lease| {
+        let body = request(&lease);
+        native.endpoint.stream(
+            lease,
+            "Enumerate",
+            body,
+            std::time::Duration::from_secs(HOLD_SECONDS),
+            |entries| match entries {
+                Some(entries) => parts.add(entries, &mut part),
+                None => parts.flush(&mut part),
+            },
+        )
+    });
+    let failure = match response {
+        Ok(mut response) => {
+            parts.add(std::mem::take(&mut response.entries), &mut part);
+            ending(native, &response)
+        }
+        Err(failure) => Some(failure),
     };
+    let completeness = completeness(failure, parts.found);
     Enumeration {
         object,
-        entries,
+        entries: parts.entries,
         cursor: None,
         completeness,
     }

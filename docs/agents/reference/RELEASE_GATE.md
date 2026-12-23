@@ -45,6 +45,24 @@ A card keeps one height in every state, so a loop's changes never move a control
 - **Now:** since when it runs, whether the loop goes on or ends after this run, or when the next run starts after failures, with **Run now** to skip that wait.
 - **Failure:** the newest failure on canonical's newest commit, whatever passed since; without one, what the check does. **Ask a chat** there covers every failed run on that commit.
 
+## Hardware evidence
+
+Below the check cards the page shows what this computer itself recorded while SeedDesk was in use. No check uses a real graphics card, so none proves that the render daemon's pictures reach a display or that Xwayland synchronizes with a real driver. The section is passive: it offers no control, starts nothing, writes nothing, and never changes a check's colour, a run or `scripts/release_checks.py`'s answer. `crates/seeddesk-mutator-backend/src/hardware_evidence.rs` reads and judges; `ui/view/release_gate/hardware.rs` words it. It is read again with every page read (3 s) while the page is open; unchanged files are not parsed again. Missing or unreadable records are said to be missing.
+
+**Sources:** `history.previous.jsonl`, `history.jsonl` and `current.json` of the [performance record](PERFORMANCE.md#outputs-and-graphics), and the `summary.json` of the account's broker crash reports (`REPORT_DIRECTORY`). Records from a machine without a graphics card (virtual display drivers) are no evidence.
+
+**Attribution:** it judges the newest build (broker and desktop generation, with its renderer) recorded on a real graphics card, over every retained run of it. Only `interval` is read, never `session`: that sums every build since the broker started and would credit an older build's work to a newer one. An interval counts only if it is not `private`, the same run's preceding snapshot names the same builds, and no `generation_reload` ran in it; a run's first snapshot counts by itself. Intervals of a renderer still running from the build before are left out. The page says how many intervals were left out, and reports a failure in one whose builds cannot be told apart as either build's.
+
+| Area | Works | Problem | No evidence |
+| --- | --- | --- | --- |
+| Screens | `<output>.daemon_page_flips` on a real card | Broker frames for a reason `BrokerFrameReason::is_expected` does not list, or daemon frames drawn and never flipped | Only frames the broker draws by design, or a broker that records no flips |
+| X11 programs | Only `xwayland_dmabuf_commits_explicit` | Any `xwayland_dmabuf_commits_implicit` | Neither |
+| Crashes | Reports readable, none of this build | A crash report of this broker build or of an observed run, one of a later start that recorded nothing, or `daemon_failed`/`device_lost` frames (a renderer writes no crash report) | Reports unreadable |
+
+A problem shows at any uptime: one failing interval outweighs every good one, and the line under the page's title names it too, since the section can stand below the window's edge.
+
+**Canonical moved on:** the newest observed build stays shown, but is green only if broker, desktop and renderer all are canonical's newest commit; otherwise what worked is yellow. A read-only `git diff` from the observed commits to the newest one names how many files changed below `src/compositor/hardware/`, `src/compositor/rendering/`, `crates/seeddesk-renderer/`, `crates/seeddesk-render/`, `crates/seeddesk-gpu/` and `crates/seeddesk-core/src/renderer_protocol*` (tests and `tjm.json` aside), and the page warns that the results prove nothing for the newest commit. A build with uncommitted changes cannot be compared, and the page says so.
+
 ## Where runs are kept, and how a chat reads them
 
 Stored under `<git common dir>/seeddesk/release-checks/` — shown read-only in every chat's agent sandbox, never in brokered builds:

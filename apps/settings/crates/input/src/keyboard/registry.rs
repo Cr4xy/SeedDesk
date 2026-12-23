@@ -67,27 +67,29 @@ impl Choice {
     }
 }
 
-fn read_registry<T>(parse: impl FnOnce(&str) -> Vec<T>) -> Vec<T> {
-    fs::read_to_string(REGISTRY_PATH).map_or_else(|_| Vec::new(), |contents| parse(&contents))
+/// Everything the Layouts tab offers, out of one reading of evdev.lst.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Registry {
+    /// Every layout and variant this machine has, layouts first and each
+    /// layout's variants after it, so a list read top to bottom reads as
+    /// families.
+    pub choices: Vec<Choice>,
+    /// Layout-switching options (grp: only), omitting unrelated XKB options.
+    pub switches: Vec<KeyOption>,
+    /// Compose key options, excluding -altgr third-level variants.
+    pub compose_keys: Vec<KeyOption>,
 }
 
-/// Every layout and variant this machine has, layouts first and each layout's
-/// variants after it, so a list read top to bottom reads as families.
+/// Read the machine's list; empty where it cannot be read.
 #[must_use]
-pub fn choices() -> Vec<Choice> {
-    read_registry(parse)
-}
-
-/// Returns layout-switching options (grp: only) from evdev.lst, omitting unrelated XKB options.
-#[must_use]
-pub fn switches() -> Vec<KeyOption> {
-    read_registry(parse_switches)
-}
-
-/// Returns Compose key options from evdev.lst, excluding -altgr third-level variants.
-#[must_use]
-pub fn compose_keys() -> Vec<KeyOption> {
-    read_registry(parse_compose_keys)
+pub fn read() -> Registry {
+    fs::read_to_string(REGISTRY_PATH)
+        .map(|contents| Registry {
+            choices: parse(&contents),
+            switches: parse_switches(&contents),
+            compose_keys: parse_compose_keys(&contents),
+        })
+        .unwrap_or_default()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -400,7 +402,11 @@ mod tests {
     /// and runtime sessions.
     #[test]
     fn the_machines_own_registry_offers_the_layouts_it_ships() {
-        let choices = choices();
+        let Registry {
+            choices,
+            switches,
+            compose_keys,
+        } = read();
         assert!(
             choices.len() > 100,
             "a machine with X11 keyboard data has hundreds of layouts, not {}",
@@ -412,15 +418,13 @@ mod tests {
             .iter()
             .any(|choice| choice.code() == "de(nodeadkeys)"));
         assert!(
-            switches()
+            switches
                 .iter()
                 .any(|switch| switch.option == "grp:alt_shift_toggle"),
             "and the key that switches between two of them"
         );
         assert!(
-            compose_keys()
-                .iter()
-                .any(|key| key.option == "compose:paus"),
+            compose_keys.iter().any(|key| key.option == "compose:paus"),
             "and the keys Compose can be put on"
         );
     }

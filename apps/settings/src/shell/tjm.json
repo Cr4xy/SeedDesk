@@ -19,6 +19,16 @@
       "check-app-settings"
     ]
   },
+  "history.rs": {
+    "jobs": [
+      "fmt-app-settings",
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings",
+      "build-app-settings",
+      "check-app-settings"
+    ]
+  },
   "inspect.rs": {
     "jobs": [
       "fmt-app-settings",

@@ -7,6 +7,8 @@ pub(super) struct FrontendReadiness {
     #[cfg(test)]
     pub(super) controller_reads: [usize; 3],
     pub(super) controls: Option<super::control_readiness::ControlWatches>,
+    pub(super) workspace: super::control_readiness::WorkspaceReadiness,
+    pub(super) held: super::held_lists::HeldLists,
     pub(super) hunt: bool,
     #[cfg(test)]
     pub(super) tail_reads: usize,
@@ -65,6 +67,8 @@ pub(super) struct FrontendReadiness {
     pub(super) storage_polls: usize,
     #[cfg(test)]
     pub(super) workspace_manager_polls: usize,
+    /// Whether the compositor last said nobody can see this window.
+    pub(super) suspended: bool,
 }
 impl Default for FrontendReadiness {
     fn default() -> Self {
@@ -72,6 +76,8 @@ impl Default for FrontendReadiness {
             #[cfg(test)]
             controller_reads: [0; 3],
             controls: None,
+            workspace: super::control_readiness::WorkspaceReadiness::default(),
+            held: super::held_lists::HeldLists::default(),
             hunt: true,
             #[cfg(test)]
             tail_reads: 0,
@@ -122,6 +128,7 @@ impl Default for FrontendReadiness {
             storage_polls: 0,
             #[cfg(test)]
             workspace_manager_polls: 0,
+            suspended: false,
         }
     }
 }
@@ -578,9 +585,9 @@ impl Mutator {
             || (!self.workers.active_generation.pending
                 && now >= self.workers.active_generation.next_check)
             || self.workers.workspace_cleanup_receiver.is_ready()
-            || (self.active_workspace_observation_available()
-                && self.workers.workspace_observation_pending.is_none()
-                && now >= self.next_workspace_refresh)
+            || self
+                .workspace_observation_due()
+                .is_some_and(|due| now >= due)
     }
 
     pub(super) fn workspace_panels_poll_needed(&self, now: Instant) -> bool {
@@ -620,6 +627,7 @@ impl Mutator {
             || self.release_gate_read_is_ready()
             || self.servers_read.as_ref().is_some_and(Receiver::is_ready)
             || (self.chat_search.is_some()
+                && !self.chat_search_waits()
                 && self
                     .chat_search_index
                     .as_ref()
@@ -706,11 +714,7 @@ impl Mutator {
         if self.merge_manager.lifecycle_pending.is_none() {
             deadlines.extend(self.merge_manager.next_restart_at);
         }
-        if self.active_workspace_observation_available()
-            && self.workers.workspace_observation_pending.is_none()
-        {
-            deadlines.push(self.next_workspace_refresh);
-        }
+        deadlines.extend(self.workspace_observation_due());
         if self.merge_manager_model.progress_refresh_needed() {
             deadlines.push(self.next_gate_progress_refresh);
         }
@@ -741,14 +745,19 @@ impl Mutator {
         deadlines.extend(self.question_moved.borrow().next_deadline());
         deadlines.extend(self.screen_reader_deadline());
         deadlines.extend(self.workers.filesystem.deadline());
-        if self.caret_field_open() {
+        if self.caret_field_open() && !self.readiness.suspended {
             let phase = crate::ui::paint::CARET_BLINK_PHASE;
             let elapsed = now.saturating_duration_since(self.caret_origin);
             let period = phase.as_nanos();
             let remainder = elapsed.as_nanos() % period;
             deadlines.push(now + Duration::from_nanos((period - remainder) as u64));
         }
-        deadlines.extend(self.next_animation_frame(now));
+        // No step of an animation can be drawn before the compositor takes the
+        // frame it already has, or while it shows none. Its frame callback, or
+        // the configure that ends the suspension, wakes the window instead.
+        if !self.readiness.suspended && !self.frames.callback_pending() {
+            deadlines.extend(self.next_animation_frame(now));
+        }
         if let (Some(schedule), Some(held)) = (self.repeat_schedule, self.held_key.as_ref()) {
             deadlines.push(held.pressed + schedule.delay + schedule.interval * held.delivered);
         }

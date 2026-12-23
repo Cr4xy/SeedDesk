@@ -1,4 +1,5 @@
 use super::*;
+use seeddesk_ui::appearance::theme::layout::{Side, TitleAlign, TitleBarLayout, TitleButton};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum TitleControl {
@@ -121,40 +122,161 @@ pub(super) fn window_title_bar(window: &DesktopWindow) -> Option<Rect> {
     })
 }
 
-/// Computes left-to-right boxes for the three title controls, returning none if the bar cannot fit
-/// them beside a title (their actions remain on the window menu, so the title takes priority).
+/// How the active theme arranges a title bar ([`TitleBarLayout`]); Original's on a surface held to
+/// SeedDesk's own appearance, as everything else measured here is.
+pub(super) fn title_bar_layout() -> TitleBarLayout {
+    seeddesk_ui::appearance::theme::with(|theme| theme.layout.title_bar)
+}
+
+impl TitleControl {
+    const fn of(button: TitleButton) -> Self {
+        match button {
+            TitleButton::Minimise => Self::Minimize,
+            TitleButton::Maximise => Self::Maximize,
+            TitleButton::Close => Self::Close,
+        }
+    }
+}
+
+/// Computes left-to-right boxes for the three title controls, in the order and at the end of the
+/// bar the theme's layout names; none if the bar cannot fit them beside a title (their actions
+/// remain on the window menu, so the title takes priority). Painting, hit-testing, hover and the
+/// inventory all take the boxes from here.
 pub(super) fn title_controls(bar: Rect) -> Vec<(TitleControl, Rect)> {
     let row = title_button_width() * i32::try_from(TITLE_CONTROLS.len()).expect("three fits i32");
     if bar.width < row + title_bar_padding() * 2 {
         return Vec::new();
     }
-    let mut x = bar.right() - row;
-    TITLE_CONTROLS
+    let layout = title_bar_layout();
+    let mut x = match layout.buttons_side {
+        Side::Left => bar.x,
+        Side::Right => bar.right() - row,
+    };
+    layout
+        .button_order
         .iter()
-        .map(|control| {
+        .map(|button| {
             let rectangle = Rect {
                 x,
                 width: title_button_width(),
                 ..bar
             };
             x += title_button_width();
-            (*control, rectangle)
+            (TitleControl::of(*button), rectangle)
         })
         .collect()
 }
 
+/// The bar beside its buttons: all of it but the run of `controls`, with no padding taken off. What
+/// a title bar's skin draws its art in.
+fn title_bar_clear(bar: Rect, controls: &[(TitleControl, Rect)]) -> Rect {
+    let Some(start) = controls.iter().map(|(_, rectangle)| rectangle.x).min() else {
+        return bar;
+    };
+    let end = controls
+        .iter()
+        .map(|(_, rectangle)| rectangle.right())
+        .max()
+        .unwrap_or(start);
+    if start <= bar.x {
+        Rect {
+            x: end,
+            width: bar.right() - end,
+            ..bar
+        }
+    } else {
+        Rect {
+            width: start - bar.x,
+            ..bar
+        }
+    }
+}
+
 pub(super) fn title_bar_label(bar: Rect, controls: &[(TitleControl, Rect)]) -> Option<Rect> {
-    let x = bar.x + title_bar_padding();
-    let right = controls
-        .first()
-        .map_or(bar.right() - title_bar_padding(), |(_, first)| {
-            first.x - title_bar_padding()
-        });
+    let clear = title_bar_clear(bar, controls);
+    let x = clear.x + title_bar_padding();
+    let right = clear.right() - title_bar_padding();
     (right > x).then_some(Rect {
         x,
         width: right - x,
         ..bar
     })
+}
+
+/// The room `kept` logical pixels wide a title bar's art keeps clear of the name, at the end of the
+/// bar beside the buttons or at the other one, as the layout says. Measured from the buttons or the
+/// bar's end, as the skin draws it, where the name stops a padding short of it.
+#[cfg(test)]
+pub(super) fn title_art_room(
+    bar: Rect,
+    controls: &[(TitleControl, Rect)],
+    kept: i32,
+) -> Option<Rect> {
+    let clear = title_bar_clear(bar, controls);
+    let width = kept.min(clear.width);
+    (width > 0).then(|| Rect {
+        x: if title_bar_layout().art_at_left() {
+            clear.x
+        } else {
+            clear.right() - width
+        },
+        width,
+        ..clear
+    })
+}
+
+/// The name's strip less the art's room (`kept` wide): what the window's name and a chat badge
+/// share.
+pub(super) fn title_name_strip(
+    bar: Rect,
+    controls: &[(TitleControl, Rect)],
+    kept: i32,
+) -> Option<Rect> {
+    let label = title_bar_label(bar, controls)?;
+    let kept = kept.max(0);
+    let strip = if title_bar_layout().art_at_left() {
+        Rect {
+            x: label.x + kept,
+            width: label.width - kept,
+            ..label
+        }
+    } else {
+        Rect {
+            width: label.width - kept,
+            ..label
+        }
+    };
+    (strip.width > 0).then_some(strip)
+}
+
+/// The part of the name's strip the window's name is written in, leaving the chat badge `badge`
+/// wide (its gap included) its end: the right one, or the left one for a name set to the right.
+pub(super) fn title_text_room(strip: Rect, badge: i32, align: TitleAlign) -> Option<Rect> {
+    let badge = badge.max(0);
+    let room = if align == TitleAlign::Right {
+        Rect {
+            x: strip.x + badge,
+            width: strip.width - badge,
+            ..strip
+        }
+    } else {
+        Rect {
+            width: strip.width - badge,
+            ..strip
+        }
+    };
+    (room.width > 0).then_some(room)
+}
+
+/// Where a name `advance` wide starts in `room`: at its left or right end, or over the middle of the
+/// whole bar as far as it stays inside the room.
+pub(super) fn title_text_x(bar: Rect, room: Rect, advance: i32, align: TitleAlign) -> i32 {
+    let last = (room.right() - advance).max(room.x);
+    match align {
+        TitleAlign::Left => room.x,
+        TitleAlign::Right => last,
+        TitleAlign::Center => (bar.x + (bar.width - advance) / 2).clamp(room.x, last),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -188,20 +310,24 @@ pub(super) fn window_badge(state: &DesktopState, window: &DesktopWindow) -> Opti
     } else {
         0
     };
-    let strip = title_bar_label(bar, &controls)?;
-    let right = strip.right() - kept;
+    let strip = title_name_strip(bar, &controls, kept)?;
     let font = body_font();
     let padding = title_bar_padding();
     let dot_size = (font.line_height / 2).max(4);
     let height = (font.line_height + padding).min(bar.height - 2).max(1);
-    let room = (right - strip.x) / 2 - dot_size - padding * 3;
+    let room = strip.width / 2 - dot_size - padding * 3;
     let text = fitted_text(font, &format!("Chat: {}", input.label), room);
     if text.is_empty() {
         return None;
     }
     let width = dot_size + padding * 3 + text_width(font, &text);
+    // It stands at the end of the strip the name is not set from.
     let rectangle = Rect {
-        x: right - width,
+        x: if title_bar_layout().title_align == TitleAlign::Right {
+            strip.x
+        } else {
+            strip.right() - width
+        },
         y: bar.y + (bar.height - height) / 2,
         width,
         height,

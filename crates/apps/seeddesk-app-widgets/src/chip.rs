@@ -240,7 +240,9 @@ pub fn chip(
         .edge(1, looks::colour(edge))
         .corners(looks::rounded(corner));
     looks::paint(canvas, 1.0, |canvas, theme| {
-        skin::button(canvas, theme, looks::area(area), &look, looks::state(state));
+        let state =
+            looks::state(state).focused(state != ButtonState::Disabled && looks::shows_focus(edge));
+        skin::button(canvas, theme, looks::area(area), &look, state);
     });
     let ink = style.ink(chip.selected, state);
     let (words, cross) = parts(area, chip, style);

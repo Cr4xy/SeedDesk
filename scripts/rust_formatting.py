@@ -121,6 +121,14 @@ def included_sources(
     repository, sources = _repo_inventory(manifest.parent, repo_cache)
     roots = {Path(target["src_path"]).absolute() for target in package["targets"]}
     pending = [(path, True, False) for path in sorted(roots)]
+    # Standalone built-in theme WASM module crate roots (`themes/<name>/wasm-src/lib.rs`)
+    # live inside `seeddesk-appearance` for `seeddesk-theme-wasm`'s build script and are
+    # not Cargo targets of that package; walk them and their `mod` children too so
+    # `make fmt` and the package's formatting job keep every theme module formatted.
+    themes_dir = manifest.parent / "themes"
+    for path in sorted(sources):
+        if path.name == "lib.rs" and path.parent.name == "wasm-src" and path.parent.parent.parent == themes_dir:
+            pending.append((path, True, True))
     seen = set()
     included = set()
     generated = set()
@@ -310,6 +318,10 @@ def format_with_includes(tool: list[str], arguments: list[str]) -> int:
 # `seeddesk-scene` and `seeddesk-render` are the unified render engine's scene
 # vocabulary and tiered renderer; no runtime package links them yet, so they
 # are formatted, linted and tested beside the root package.
+# `seeddesk-theme-sdk` and `seeddesk-theme-kit` are what themes' WebAssembly
+# modules and generators are written with; no runtime package links them, and
+# they are built and tested in checked targets of their own.
+# `seeddesk-theme-wasm` compiles those modules, for the renderer to carry.
 ROOT_WORKSPACE_PACKAGES = (
     "seeddesk",
     "seeddesk-merge-manager",
@@ -326,6 +338,9 @@ ROOT_WORKSPACE_PACKAGES = (
     "seeddesk-scene",
     "seeddesk-render",
     "seeddesk-renderer",
+    "seeddesk-theme-sdk",
+    "seeddesk-theme-kit",
+    "seeddesk-theme-wasm",
     "seeddesk-test-seal",
     "seeddesk-atomic-file",
     "seeddesk-private-text",

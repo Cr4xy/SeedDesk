@@ -201,6 +201,9 @@ pub struct Detail {
     pub actions: Vec<ActionButton>,
     pub facts: Vec<Fact>,
     pub facts_panel: Rect,
+    /// How many rows the facts take, which decides where everything under
+    /// them stands.
+    pub fact_rows: usize,
     pub graph: Option<Graph>,
     pub networks: Option<Networks>,
     pub empty: Rect,
@@ -272,6 +275,23 @@ pub struct Layout {
     pub panel: Option<sheets::Layout>,
 }
 
+impl Layout {
+    /// Whether the pointer at `(x, y)` is on a list whose rows can be
+    /// pressed, its scrollbar included. An empty list says only words, which
+    /// the first rows may replace at once.
+    #[must_use]
+    pub fn on_a_list(&self, x: f64, y: f64) -> bool {
+        let side = &self.sidebar;
+        let networks = self.detail.networks.as_ref();
+        (!side.rows.is_empty() && side.viewport.holds(x, y))
+            || (side.bar.is_shown() && side.bar.track.holds(x, y))
+            || networks.is_some_and(|n| {
+                (!n.rows.is_empty() && n.list.holds(x, y))
+                    || (n.bar.is_shown() && n.bar.track.holds(x, y))
+            })
+    }
+}
+
 #[must_use]
 pub fn compute(app: &App) -> Layout {
     let (width, height) = app.size();
@@ -296,7 +316,7 @@ pub fn compute(app: &App) -> Layout {
     };
     let cause = app
         .selected_device()
-        .map(|d| (d.path.clone(), d.ipv4.clone(), d.ipv6.clone()));
+        .map(|d| (d.path.clone(), layout.detail.fact_rows));
     let mut targets = Vec::new();
     if let Some(networks) = &layout.detail.networks {
         targets.push((
@@ -320,11 +340,13 @@ pub fn compute(app: &App) -> Layout {
     }
     let now = seeddesk_ui::clock::behaviour();
     let mut guard = app.moved_controls.borrow_mut();
-    let device = cause.as_ref().map(|(path, _, _)| path.clone());
-    if *app.moved_device.borrow() != device {
+    // The first device takes the place of words nobody could press. One that
+    // takes another's place without being chosen moves what can be pressed;
+    // choosing one resets the guard itself.
+    if app.moved_cause.borrow().is_none() {
         guard.reset();
     }
-    *app.moved_device.borrow_mut() = device;
+    app.moved_cause.borrow_mut().clone_from(&cause);
     guard.observe(cause, targets, now);
     layout.inactive = guard.inactive_rects(now).copied().collect();
     layout
@@ -493,6 +515,7 @@ fn detail(app: &App, area: Rect) -> Detail {
             actions: Vec::new(),
             facts: Vec::new(),
             facts_panel: Rect::EMPTY,
+            fact_rows: 0,
             graph: None,
             networks: None,
             empty: inner,
@@ -531,7 +554,7 @@ fn detail(app: &App, area: Rect) -> Detail {
         x += width + theme::role_gap();
     }
 
-    let (facts, facts_panel, rest) = facts(device, rest);
+    let (facts, fact_rows, facts_panel, rest) = facts(device, rest);
     let wireless = device.kind == Kind::Wireless;
     // A radio has a list of networks under the graph; a socket has nothing
     // under it, and a graph stretched down the whole pane would be saying more
@@ -557,6 +580,7 @@ fn detail(app: &App, area: Rect) -> Detail {
         actions,
         facts,
         facts_panel,
+        fact_rows,
         graph,
         networks,
         empty: Rect::EMPTY,
@@ -574,9 +598,19 @@ fn detail_subtitle(device: &Device) -> String {
 
 pub const FACTS_DEFINITION: WidgetSource = widget_source!(Definition);
 
-fn facts(device: &Device, area: Rect) -> (Vec<Fact>, Rect, Rect) {
+/// How many rows the facts about this device take.
+#[must_use]
+pub fn fact_rows(device: &Device) -> usize {
+    rows_for(&device_facts(device), &address_facts(device))
+}
+
+fn rows_for<T>(left: &[T], right: &[T]) -> usize {
+    left.len().max(right.len()).max(1)
+}
+
+fn facts(device: &Device, area: Rect) -> (Vec<Fact>, usize, Rect, Rect) {
     let (left, right) = (device_facts(device), address_facts(device));
-    let rows = left.len().max(right.len()).max(1);
+    let rows = rows_for(&left, &right);
     let row_height = 21;
     let (panel, rest) =
         area.split_top(((rows as i32) * row_height + theme::role_gap() * 2).min(area.height));
@@ -602,7 +636,7 @@ fn facts(device: &Device, area: Rect) -> (Vec<Fact>, Rect, Rect) {
             });
         }
     }
-    (placed, panel, rest)
+    (placed, rows, panel, rest)
 }
 
 fn device_facts(device: &Device) -> Vec<(&'static str, String)> {
@@ -613,9 +647,9 @@ fn device_facts(device: &Device) -> Vec<(&'static str, String)> {
             s.to_owned()
         }
     };
-    let mut facts = vec![("Interface", dash(&device.interface))];
+    let mut facts = vec![(loc::text("Interface"), dash(&device.interface))];
     if !device.driver.is_empty() {
-        facts.push(("Driver", device.driver.clone()));
+        facts.push((loc::text("Driver"), device.driver.clone()));
     }
     if !device.hardware_address.is_empty() {
         facts.push((
@@ -778,11 +812,9 @@ fn networks(app: &App, device: &Device, area: Rect) -> Networks {
     let (heading, list) = area.split_top(20);
     let row_h = theme::network_row_height();
     let visible = device.networks.len() as i32 * row_h;
-    let (list_area, track) = if visible > list.height {
-        list.split_right(theme::role_scrollbar_width())
-    } else {
-        (list, Rect::EMPTY)
-    };
+    // Keep the gutter even when no scrollbar is needed: a scan that hears
+    // more networks must not move the buttons on the rows sideways.
+    let (list_area, track) = list.split_right(theme::role_scrollbar_width());
     let extent = Extent::pixels(visible, list_area.height);
     let scroll = i32::try_from(app.scroll.within(extent)).unwrap_or(0);
 
@@ -1195,6 +1227,36 @@ mod tests {
     }
 
     #[test]
+    fn a_device_taking_anothers_place_protects_the_networks_it_brings() {
+        let Some(_environment) =
+            seeddesk_app_storage::test_support::isolated_test("network-device-replaced")
+        else {
+            return;
+        };
+        seeddesk_settings_ui::test_support::install_frozen_clock();
+        let mut machine = fixture::described();
+        let mut other = machine.devices[0].clone();
+        other.path = "/device/other".into();
+        other.networks.truncate(1);
+        // One fact fewer puts its networks higher on the page.
+        other.driver.clear();
+        machine.devices.insert(1, other);
+        let mut app = App::for_test();
+        app.resize(theme::INITIAL_WIDTH, theme::INITIAL_HEIGHT);
+        app.describe(machine.clone(), 0);
+        assert!(compute(&app).inactive.is_empty());
+        machine.devices.remove(0);
+        app.describe(machine.clone(), 0);
+        assert_eq!(app.selected_device().unwrap().path, "/device/other");
+        assert!(!compute(&app).inactive.is_empty());
+        assert!(!app.enabled(Target::Forget(0)));
+        app.moved_controls
+            .get_mut()
+            .expire(seeddesk_ui::clock::behaviour() + seeddesk_ui::appearance::TARGET_SETTLE);
+        assert!(app.enabled(Target::Forget(0)));
+    }
+
+    #[test]
     fn the_facts_say_the_address_the_device_actually_holds() {
         let layout = compute(&window());
         for (name, expected) in [
@@ -1208,6 +1270,12 @@ mod tests {
             assert_eq!(fact(&layout, name).as_deref(), Some(expected));
         }
         assert!(fact(&layout, "Signal").is_some_and(|v| v.contains("82%")));
+        crate::service_locale::in_language(seeddesk_locale::Language::German, || {
+            let layout = compute(&window());
+            assert_eq!(fact(&layout, "Schnittstelle").as_deref(), Some("wlp2s0"));
+            assert!(fact(&layout, "Treiber").is_some());
+            assert!(fact(&layout, "Interface").is_none() && fact(&layout, "Driver").is_none());
+        });
     }
 
     #[test]

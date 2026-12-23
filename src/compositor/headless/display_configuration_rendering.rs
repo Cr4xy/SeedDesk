@@ -17,7 +17,7 @@ const COLORS: [[u8; 4]; 4] = [
     [41, 79, 211, 255],
     [211, 174, 42, 255],
 ];
-const ORIENTATIONS: [DisplayOrientation; 4] = [
+pub(super) const ORIENTATIONS: [DisplayOrientation; 4] = [
     DisplayOrientation::Landscape,
     DisplayOrientation::Portrait,
     DisplayOrientation::Inverted,
@@ -42,7 +42,13 @@ fn paint(session: &mut HeadlessSession, client: &mut Probe, window: usize, stage
 
 // Independent pixel-coordinate table, deliberately not the production
 // DisplayOrientation transform/input-mapping implementation.
-fn native(orientation: DisplayOrientation, width: u32, height: u32, x: u32, y: u32) -> (u32, u32) {
+pub(super) fn native(
+    orientation: DisplayOrientation,
+    width: u32,
+    height: u32,
+    x: u32,
+    y: u32,
+) -> (u32, u32) {
     match orientation {
         DisplayOrientation::Landscape => (x, y),
         DisplayOrientation::Portrait => (width - 1 - y, x),

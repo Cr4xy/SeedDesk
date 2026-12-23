@@ -1,5 +1,6 @@
 use super::super::{layout::inlays::*, style::*, support::*};
 use crate::markdown::Decoration;
+use crate::themed;
 
 /// Everything a conversation line draws behind its own glyphs: the panel a
 /// fenced code block stands on, the bar down a quotation, a thematic break,
@@ -36,7 +37,7 @@ pub(crate) fn draw_line_background(
             font,
             diagram,
             text_left,
-            line_top,
+            line_top + line.head(),
             bubble,
             clip_top,
             clip_bottom,
@@ -144,6 +145,8 @@ pub(crate) fn draw_message_run(
     let text = &line.text[run.range.clone()];
     let color = if run.link.is_some() {
         link_text_color()
+    } else if let Some(fence) = line.fence.as_ref().filter(|_| run.emphasis.code) {
+        diff_text_color(fence.tone, bubble)
     } else if run.emphasis.code {
         code_text_color()
     } else if run.emphasis.quoted {
@@ -217,6 +220,44 @@ pub(crate) fn code_text_color() -> Color {
     } else {
         CODE_TEXT_COLOR
     }
+}
+
+/// The colour of a fenced line: the Changes card's own for what a diff adds
+/// and removes, the comparison window's for where a change stands in its file,
+/// and the ordinary code ink for everything else. Each is taken towards the
+/// message's text only as far as it needs to read on the block's ground, which
+/// a theme declares them against no pair for.
+pub(crate) fn diff_text_color(tone: markdown::DiffTone, bubble: Color) -> Color {
+    let wanted = match tone {
+        markdown::DiffTone::Plain => return code_text_color(),
+        markdown::DiffTone::Added => themed(|palette| palette.review.lines_added),
+        markdown::DiffTone::Removed => themed(|palette| palette.review.lines_removed),
+        markdown::DiffTone::Hunk => themed(|palette| palette.review.hunk),
+    };
+    readable_towards(wanted, message_text_color(), code_fill(bubble))
+}
+
+/// `color`, or the nearest step from it towards `ink` that reads on `ground`
+/// at the contrast ordinary text needs.
+fn readable_towards(color: Color, ink: Color, ground: Color) -> Color {
+    const STEPS: u16 = 16;
+    (0..=STEPS)
+        .map(|step| mixed(color, ink, step * 255 / STEPS))
+        .find(|candidate| {
+            let rgb = |color: &Color| [color.0, color.1, color.2];
+            seeddesk_ui::appearance::contrast_ratio(rgb(candidate), rgb(&ground))
+                >= MINIMUM_TEXT_CONTRAST
+        })
+        .unwrap_or(ink)
+}
+
+/// The contrast ordinary text needs on what stands behind it.
+pub(crate) const MINIMUM_TEXT_CONTRAST: f64 = 4.5;
+
+/// The rule between a fenced block's bar and its code. The bar itself has the
+/// panel's own fill, so the two read as one block on every bubble.
+pub(crate) fn code_bar_rule(bubble: Color) -> Color {
+    mixed(code_fill(bubble), message_text_color(), 48)
 }
 
 /// The fill shared by code spans, fenced blocks and flowcharts. Light

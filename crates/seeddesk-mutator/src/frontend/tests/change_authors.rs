@@ -20,11 +20,15 @@ const SIBLING: &str = "d0000000000000000000000000000140";
 const LEAF: &str = "c0000000000000000000000000000135";
 
 /// A Flagship model, which is trusted with the gate and the VM harness, and
-/// a model that is not, whichever they are today.
+/// a model that is not, whichever they are today. The trusted one is the
+/// Flagship model with the longest name, so a writer chain naming it is sure
+/// to overflow the card where a case shortens it, however short the names of
+/// the other Flagship models are.
 fn trusted_model() -> AgentModel {
     AgentModel::DURABLE
         .into_iter()
-        .find(|model| model.repair_model().is_flagship())
+        .filter(|model| model.repair_model().is_flagship())
+        .max_by_key(|model| model.label().chars().count())
         .expect("the picker's top row offers a model")
 }
 

@@ -1,6 +1,8 @@
-//! Pinned 8-bit quantized ONNX Whisper models (MIT, onnx-community on Hugging Face) with fixed
-//! revision, size, and SHA-256; downloaded only on demand. Each size has a text-only and a
-//! `*_timestamped` variant exposing decoder cross-attention for word timings.
+//! Pinned 8-bit quantized ONNX models on Hugging Face with fixed revision, size, and SHA-256;
+//! downloaded only on demand. Whisper (MIT, onnx-community): each size has a text-only and a
+//! `*_timestamped` variant exposing decoder cross-attention for word timings. wav2vec2
+//! (Apache-2.0, Jonatas Grosman's `wav2vec2-large-xlsr-53-german` and `-english`): one model a
+//! language, writing the letters heard ([`crate::letters`]).
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Size {
@@ -30,6 +32,122 @@ pub struct Model {
     pub encoder: ModelFile,
     pub decoder: ModelFile,
     pub tokenizer: ModelFile,
+}
+
+/// Files published together, which the [`crate::store::Store`] downloads and keeps as one.
+pub trait Published {
+    fn directory(&self) -> &'static str;
+    fn repository(&self) -> &'static str;
+    fn revision(&self) -> &'static str;
+    fn files(&self) -> Vec<ModelFile>;
+
+    fn size(&self) -> u64 {
+        self.files().iter().map(|file| file.size).sum()
+    }
+
+    fn address(&self, file: &ModelFile) -> String {
+        format!(
+            "https://huggingface.co/{}/resolve/{}/{}",
+            self.repository(),
+            self.revision(),
+            file.path
+        )
+    }
+}
+
+/// A language a voice can be heard in letter by letter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Language {
+    German,
+    English,
+}
+
+impl Language {
+    pub const ALL: [Self; 2] = [Self::German, Self::English];
+
+    /// Its code, `de` or `en`.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::German => "de",
+            Self::English => "en",
+        }
+    }
+
+    pub fn of_code(code: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|language| language.code() == code)
+    }
+}
+
+/// The model that writes the letters heard in one language.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LetterModel {
+    pub directory: &'static str,
+    pub repository: &'static str,
+    pub revision: &'static str,
+    pub network: ModelFile,
+    /// Which letter each of its answers stands for.
+    pub names: ModelFile,
+}
+
+impl LetterModel {
+    pub fn of(language: Language) -> Self {
+        match language {
+            Language::German => Self {
+                directory: "letters-de",
+                repository: "XDcobra/wav2vec2-large-xlsr-53-german-ONNX",
+                revision: "1de8b499976baa5439b5c106cbd163d649dbe3fa",
+                network: ModelFile {
+                    name: "letters.onnx",
+                    path: "onnx/model_int8.onnx",
+                    size: 355_013_126,
+                    sha256: "a74afc1e10c281c2a9689c6202bf2929edffba9ebb98b45b36be98202c4e0605",
+                },
+                names: ModelFile {
+                    name: "vocab.json",
+                    path: "vocab.json",
+                    size: 429,
+                    sha256: "6c8ccb57b9bdd9cd6ba17fe4d872f315dabb7356015774eabf155847219f1cee",
+                },
+            },
+            Language::English => Self {
+                directory: "letters-en",
+                repository: "Xenova/wav2vec2-large-xlsr-53-english",
+                revision: "1069a135be5e7a72b173421acc29111b0763adf8",
+                network: ModelFile {
+                    name: "letters.onnx",
+                    path: "onnx/model_quantized.onnx",
+                    size: 317_490_718,
+                    sha256: "86b7d6b8603fd4dec80d92edae4bc71ebab57ef4dd671883ffe20c13eb95444c",
+                },
+                names: ModelFile {
+                    name: "vocab.json",
+                    path: "vocab.json",
+                    size: 369,
+                    sha256: "f7a204596a4f25139bf3e0e3f6d5d205f16cd58fb6aa29e29bb70240a60401e4",
+                },
+            },
+        }
+    }
+}
+
+impl Published for LetterModel {
+    fn directory(&self) -> &'static str {
+        self.directory
+    }
+
+    fn repository(&self) -> &'static str {
+        self.repository
+    }
+
+    fn revision(&self) -> &'static str {
+        self.revision
+    }
+
+    fn files(&self) -> Vec<ModelFile> {
+        vec![self.names, self.network]
+    }
 }
 
 /// The tokenizer is the same file for every multilingual Whisper.
@@ -167,20 +285,37 @@ impl Model {
             },
         }
     }
+}
 
+impl Model {
     pub fn files(&self) -> [ModelFile; 3] {
         [self.tokenizer, self.encoder, self.decoder]
     }
 
     pub fn size(&self) -> u64 {
-        self.files().iter().map(|file| file.size).sum()
+        Published::size(self)
     }
 
     pub fn address(&self, file: &ModelFile) -> String {
-        format!(
-            "https://huggingface.co/{}/resolve/{}/{}",
-            self.repository, self.revision, file.path
-        )
+        Published::address(self, file)
+    }
+}
+
+impl Published for Model {
+    fn directory(&self) -> &'static str {
+        self.directory
+    }
+
+    fn repository(&self) -> &'static str {
+        self.repository
+    }
+
+    fn revision(&self) -> &'static str {
+        self.revision
+    }
+
+    fn files(&self) -> Vec<ModelFile> {
+        self.files().to_vec()
     }
 }
 
@@ -214,5 +349,21 @@ mod tests {
                 assert_eq!(file.sha256.len(), 64);
             }
         }
+    }
+
+    #[test]
+    fn every_letter_model_is_pinned_and_known_by_its_language() {
+        for language in Language::ALL {
+            assert_eq!(Language::of_code(language.code()), Some(language));
+            let model = LetterModel::of(language);
+            assert_eq!(model.revision.len(), 40);
+            assert!(model.directory.ends_with(language.code()));
+            for file in model.files() {
+                assert_eq!(file.sha256.len(), 64);
+                assert!(file.sha256.bytes().all(|byte| byte.is_ascii_hexdigit()));
+                assert!(model.address(&file).contains(model.revision));
+            }
+        }
+        assert_eq!(Language::of_code("fr"), None);
     }
 }

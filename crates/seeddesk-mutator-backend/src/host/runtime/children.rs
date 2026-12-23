@@ -537,7 +537,7 @@ impl ChatHostRuntime {
         // A self-landing child starts at canonical rather than this chat so its diff holds only its
         // own work and gate acceptance covers everything it merges; only a chat with auto-merge
         // active may grant this.
-        let (base_branch, canonical_start) = if request.lands_itself {
+        let (base_branch, default_start) = if request.lands_itself {
             ensure!(
                 crate::parent_chat_of(&workspace.base_branch).is_none(),
                 "This chat's work goes to the chat that started it, so a child of it cannot \
@@ -552,15 +552,21 @@ impl ChatHostRuntime {
             let (_, start, branch) =
                 crate::ChatWorkspace::canonical_base(&workspace.canonical_root)?;
             (branch, Some(start))
-        } else {
-            ensure!(
-                workspace.has_worktree(),
-                "This chat has no SeedDesk worktree for its children to branch from yet: open it \
-                 with open_worktree and commit the work they should start from."
-            );
+        } else if workspace.has_worktree() {
             (workspace.branch.clone(), None)
+        } else {
+            // Without a worktree there is no work of this chat's to start from, so the child
+            // starts where open_worktree would start this chat. Its base stays this chat's
+            // branch, which need not exist yet: that name alone makes it a child whose work
+            // returns here, and until the branch exists it is measured from its start.
+            let start = if workspace.parent_chat().is_some() {
+                workspace.base_oid.clone()
+            } else {
+                crate::ChatWorkspace::canonical_base(&workspace.canonical_root)?.1
+            };
+            (workspace.branch.clone(), Some(start))
         };
-        let start = match (request.start_commit, canonical_start) {
+        let start = match (request.start_commit, default_start) {
             (None, _) if existing.is_some() => existing.as_ref().unwrap().base_oid.clone(),
             (Some(commit), _) => existing_commit(&workspace.canonical_root, commit)?
                 .with_context(|| format!("There is no commit {commit} to start the child on."))?,
@@ -660,8 +666,13 @@ impl ChatHostRuntime {
                  merge while this chat's auto merge mode is in effect; once it landed, take it in \
                  by merging canonical"
             )
-        } else {
+        } else if workspace.has_worktree() {
             format!("this chat's branch {base_branch}")
+        } else {
+            format!(
+                "this chat's branch {base_branch}, which begins when you open this chat's \
+                 SeedDesk worktree with open_worktree; open it before merging the child's work"
+            )
         };
         Ok(VmPortalReply::new(
             VmPortalOutcome::Ok,

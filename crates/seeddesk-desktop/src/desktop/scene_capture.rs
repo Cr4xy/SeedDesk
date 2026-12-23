@@ -1113,7 +1113,8 @@ pub(super) fn push_calendar(
     }
 }
 
-pub(super) fn idle_inhibitor_status(state: &DesktopState) -> (String, &'static str) {
+/// The programs that ask for the screen to stay on, and a running recording, by name.
+pub(super) fn idle_inhibitor_sources(state: &DesktopState) -> Vec<String> {
     let mut sources = BTreeSet::new();
     for application_id in state
         .idle_inhibitors
@@ -1143,7 +1144,11 @@ pub(super) fn idle_inhibitor_status(state: &DesktopState) -> (String, &'static s
     if generation_state(state).recording.is_some() {
         sources.insert(ui_static("screen recording").to_owned());
     }
-    let sources = sources.into_iter().collect::<Vec<_>>();
+    sources.into_iter().collect()
+}
+
+pub(super) fn idle_inhibitor_status(state: &DesktopState) -> (String, &'static str) {
+    let sources = idle_inhibitor_sources(state);
     if sources.is_empty() {
         return (
             ui_static("Keep awake: no application requests").to_owned(),

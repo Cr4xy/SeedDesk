@@ -20,6 +20,8 @@ pub(super) struct Qr {
 struct Witness {
     image: Image,
     shape: Option<Arc<FloodArea>>,
+    /// The piece that floated over it, and where.
+    piece: Option<qr::Piece>,
     epoch: Arc<()>,
     source: qr::Source,
 }
@@ -63,8 +65,8 @@ impl Default for Qr {
 
 impl App {
     /// False while the visible picture/selection is still being decided.
-    /// A Decode request never lands a floating piece, finishes lettering,
-    /// releases a drag, accepts a pending transform or changes document state.
+    /// A piece that floats where it was let go is read lying there; a Decode
+    /// request never lands it, finishes lettering, releases a drag, accepts a pending transform or changes document state.
     pub fn qr_can_decode(&self) -> bool {
         !self.opening()
             && !self.image_work.busy()
@@ -73,12 +75,11 @@ impl App {
             && self.floating_scale.is_none()
             && self.region_cancel.is_none()
             && self.shape_wait.is_none()
-            && self.floating.is_none()
             && self.drag.is_none()
             && self.pen.active.is_none()
             && self.polygon.is_none()
             && self.lettering.is_none()
-            && !self.document.standing()
+            && !self.standing()
     }
 
     fn qr_source(&self) -> qr::Source {
@@ -88,6 +89,14 @@ impl App {
             selection: Arc::as_ptr(&self.qr.epoch) as usize as u64,
             area: self.selection,
         }
+    }
+
+    fn qr_piece(&self) -> Option<qr::Piece> {
+        self.floating.as_ref().map(|floating| qr::Piece {
+            image: floating.image.clone(),
+            x: floating.x,
+            y: floating.y,
+        })
     }
 
     fn qr_source_live(&self) -> bool {
@@ -101,6 +110,14 @@ impl App {
                     && match (&witness.shape, self.chosen_shape()) {
                         (None, None) => true,
                         (Some(old), Some(current)) => std::ptr::eq(Arc::as_ptr(old), current),
+                        _ => false,
+                    }
+                    && match (&witness.piece, &self.floating) {
+                        (None, None) => true,
+                        (Some(old), Some(now)) => {
+                            (old.x, old.y) == (now.x, now.y)
+                                && old.image.storage_identity() == now.image.storage_identity()
+                        }
                         _ => false,
                     }
             })
@@ -117,17 +134,20 @@ impl App {
         paint::qr_provider::validate_dimensions(area.width as usize, area.height as usize)
             .map_err(|_| RequestError::Snapshot(Failure::InvalidSnapshot))?;
         let shape = self.chosen_shape().and(self.shape.clone());
+        let piece = self.qr_piece();
         let snapshot = qr::Snapshot::new(source, self.image.clone(), shape.clone())
-            .map_err(RequestError::Snapshot)?;
+            .map_err(RequestError::Snapshot)?
+            .under(piece.clone());
         self.qr.witness = Some(Witness {
             image: self.image.clone(),
             shape,
+            piece,
             epoch: self.qr.epoch.clone(),
             source,
         });
         self.qr.copy = CopyState::Idle;
         let request = self.qr.review.request(snapshot);
-        self.redraw = true;
+        self.repaint.whole();
         Ok(request)
     }
 
@@ -145,7 +165,7 @@ impl App {
         self.qr.review.cancel();
         self.qr.witness = None;
         self.qr.copy = CopyState::Idle;
-        self.redraw = true;
+        self.repaint.whole();
     }
 
     pub(super) fn qr_source_changed(&mut self) {
@@ -165,12 +185,12 @@ impl App {
     pub(super) fn poll_qr(&mut self) {
         if self.qr.witness.is_some() && !self.qr_source_live() {
             self.qr_source_changed();
-            self.redraw = true;
+            self.repaint.whole();
         }
         let before = self.qr.review.needs_poll();
         let source = self.qr_source();
         self.qr.review.poll(source);
-        self.redraw |= before;
+        self.repaint.whole_if(before);
     }
 
     /// A press must retain Results::copy_target(index). This revalidates the
@@ -181,7 +201,7 @@ impl App {
         }
         self.qr.copy = CopyState::Pending(target.clone());
         self.effects.push(super::Effect::OfferQrCopy(target));
-        self.redraw = true;
+        self.repaint.whole();
         true
     }
 
@@ -205,7 +225,7 @@ impl App {
         } else {
             CopyState::Failed(target)
         };
-        self.redraw = true;
+        self.repaint.whole();
     }
 }
 

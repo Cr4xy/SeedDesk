@@ -214,14 +214,13 @@ impl CodexSessionContext {
                 .map(|_| binding.account.as_str())
                 .or(chosen.as_deref());
             match registry.account(&binding.account) {
-                Some(account) if reload_slot => Some(account)
-                    .filter(|account| account.enabled && account.admits_model(model, now)),
+                Some(account) if reload_slot && account.enabled && account.admits_model(model, now) => Some(account),
                 _ => registry.for_conversation(previous, model, now),
             }
             .with_context(|| if model.codex_access_program().is_some() {
                 format!("This chat needs a Codex account with confirmed Daybreak Blue access to {}. Check the account's access in Settings and try again; this chat will keep its model and Daybreak Blue requirement.", model.id())
             } else {
-                "Add or enable a Codex account in Settings before starting a chat".to_owned()
+                format!("Add or enable a Codex account with access to {} in Settings before starting a chat", model.label())
             })?
             .clone()
         };
@@ -716,6 +715,55 @@ fn find_codex_rollout(home: &Path, thread: &str) -> Result<Option<PathBuf>> {
 mod tests {
     use super::*;
     use crate::tests_prelude::*;
+
+    #[test]
+    fn model_refusal_overrides_login_recovery_but_preserves_the_native_thread() {
+        let (temporary, store) = test_chat_store();
+        let accounts = AccountsStore::at(AccountProvider::Codex, temporary.path().join("codex"));
+        let identity = "55555555555555555555555555555555";
+        let other = "66666666666666666666666666666666";
+        let mut second = ProviderAccount::default_account("Other");
+        second.id = other.into();
+        accounts.register(second).unwrap();
+        let model = AgentModel::CodexAstra63;
+        let prepare = |launch| {
+            CodexSessionContext::prepare_in(
+                accounts.clone(),
+                store.clone(),
+                identity,
+                model,
+                launch,
+            )
+            .unwrap()
+        };
+        let session = AgentSession {
+            schema: CHAT_SIDECAR_SCHEMA,
+            backend: crate::RecordedBackend::Codex,
+            id: "original".into(),
+        };
+        let mut initial = prepare(AgentLaunch::Start);
+        assert_eq!(initial.selected.id, DEFAULT_ACCOUNT);
+        initial.ready(&session.id, None).unwrap();
+        let core = ConversationCore::new(crate::ChatAgent::chosen(model));
+        assert!(initial
+            .request_recovery(CODEX_LOGIN_CHANGED_ERROR, &core)
+            .unwrap());
+        accounts
+            .note_model_refusal(&initial.selected, model, now_unix_ms())
+            .unwrap();
+
+        let mut replacement = prepare(AgentLaunch::Resume(&session));
+        assert_eq!(replacement.selected.id, other);
+        assert_ne!(replacement.home, initial.home);
+        assert_eq!(replacement.history_home, initial.history_home);
+        assert_eq!(replacement.resume_thread().as_deref(), Some("original"));
+        assert!(!replacement.binding.needs_history);
+        replacement.ready(&session.id, None).unwrap();
+        let restarted = prepare(AgentLaunch::Resume(&session));
+        assert_eq!(restarted.selected.id, other);
+        assert_eq!(restarted.history_home, initial.history_home);
+        assert_eq!(restarted.resume_thread().as_deref(), Some("original"));
+    }
 
     #[test]
     fn daybreak_start_resume_and_live_turns_require_the_exact_account_access() {

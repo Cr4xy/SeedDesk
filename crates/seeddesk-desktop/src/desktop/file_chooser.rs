@@ -365,9 +365,11 @@ fn chooser_accept_label(chooser: &PortalFileChooser) -> &str {
         .unwrap_or(match chooser.request.kind {
             portal::FileChooserKind::OpenFile {
                 directory: true, ..
-            } => "Select",
-            portal::FileChooserKind::OpenFile { .. } => "Open",
-            portal::FileChooserKind::SaveFile | portal::FileChooserKind::SaveFiles { .. } => "Save",
+            } => ui_static("Select"),
+            portal::FileChooserKind::OpenFile { .. } => ui_static("Open"),
+            portal::FileChooserKind::SaveFile | portal::FileChooserKind::SaveFiles { .. } => {
+                ui_static("Save")
+            }
         })
 }
 
@@ -583,11 +585,11 @@ pub(super) fn chooser_question(
         portal::FileChooserKind::SaveFiles { .. } => Asking::SaveFiles,
     };
     let title = if request.title.is_empty() {
-        match asking {
+        ui_static(match asking {
             Asking::OpenFile => "Open a file",
             Asking::OpenFolder | Asking::SaveFiles => "Choose a folder",
             Asking::SaveFile => "Save as",
-        }
+        })
         .to_owned()
     } else {
         // The public interface allows a mnemonic in the accept label and in
@@ -616,7 +618,7 @@ pub(super) fn chooser_question(
             FileQuestionAsker::Portal => portal_origin_line(&chooser.origin),
             // The Mutator asks over its own authenticated service rather than
             // through a relaying helper, so there is no other program to name.
-            FileQuestionAsker::Mutator => "Asked for by Mutator.".to_owned(),
+            FileQuestionAsker::Mutator => ui_static("Asked for by Mutator.").to_owned(),
             FileQuestionAsker::DisplayColor => {
                 ui_static("Asked for by Display Settings.").to_owned()
             }
@@ -691,8 +693,13 @@ fn application_asking_line(application_id: &str) -> String {
         .iter()
         .find(|application| application.id == application_id)
         .map_or_else(
-            || "Asked for by an app on this desktop.".to_owned(),
-            |application| format!("Asked for by {}.", application.title),
+            || ui_static("Asked for by an app on this desktop.").to_owned(),
+            |application| {
+                super::locale_settings::ui_format(
+                    "Asked for by {application}.",
+                    &[("application", &application.title)],
+                )
+            },
         )
 }
 

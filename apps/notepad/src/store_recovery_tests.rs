@@ -578,3 +578,33 @@ fn a_store_whose_test_states_no_free_space_takes_no_reading() {
     store.write_content(&note.id, "text").unwrap();
     assert!(store.holds(Path::new("/"), u64::MAX));
 }
+
+#[test]
+fn a_recovered_note_takes_a_short_name_from_its_first_words() {
+    let (mut first, scratch) = open_store("orphan-names");
+    first.adopt().unwrap();
+    first.release();
+    let notes = [
+        ("d-000097", "x".repeat(200_000)),
+        ("d-000098", format!("  {}  \nrest", "ä".repeat(48))),
+        ("d-000099", "short\nrest".to_owned()),
+    ];
+    for (id, text) in &notes {
+        seeddesk_atomic_file::write(scratch.content_path(id), text).unwrap();
+    }
+    let mut store = Store::open(scratch.root.clone()).unwrap();
+    store.adopt().unwrap();
+    let library = store.library().unwrap();
+    let title = |id: &str| {
+        let record = library.iter().find(|record| record.id == id);
+        let record = record.expect("the note is found again");
+        assert!(record.recovered && record.title().contains(&record.name()));
+        record.name()
+    };
+    assert_eq!(title("d-000097"), "x".repeat(48));
+    assert_eq!(title("d-000098"), "ä".repeat(48));
+    assert_eq!(title("d-000099"), "short");
+    for (id, text) in &notes {
+        assert_eq!(store.read_content(id).unwrap().as_deref(), Some(&**text));
+    }
+}

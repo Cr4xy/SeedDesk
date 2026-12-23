@@ -959,11 +959,11 @@ pub fn report_schema() -> Value {
     })
 }
 
-pub const SPAWN_CHILD_DESCRIPTION: &str = "Start a child chat on committed HEAD/start_commit (partition files; optional lands_itself auto-merges from canonical). Reports via report_to_coordinator.";
+pub const SPAWN_CHILD_DESCRIPTION: &str = "Start a child chat on committed HEAD/start_commit; without your own SeedDesk worktree, on canonical's newest commit (root) or your recorded base (child coordinator). Partition files; optional lands_itself auto-merges from canonical. Reports via report_to_coordinator.";
 pub const FLEET_STATUS_DESCRIPTION: &str = "Read unarchived direct children's state, branches, gates, reports, questions, plans, spend and provider usage. Returns archived_count. Use include_archived for archived reports and next_offset for more rows.";
 pub const STOP_CHILD_DESCRIPTION: &str = "Stop one direct child's active turn without archiving.";
 pub const SPAWN_CHILDREN_DESCRIPTION: &str =
-    "Start multiple child chats with shared prefix (needs committed HEAD; idempotent per request).";
+    "Start multiple child chats with shared prefix, from the same start as spawn_child (no SeedDesk worktree needed; commit your own work first; idempotent per request).";
 pub const MESSAGE_CHILDREN_DESCRIPTION: &str = "Message all direct children (or listed chats) with delivery informational/interrupt and optional progress_key.";
 pub const ARCHIVE_CHILD_DESCRIPTION: &str =
     "Archive a direct child (branches/transcripts remain mergeable).";
@@ -1007,6 +1007,26 @@ mod tests {
             assert_eq!(ToolRoles::from_env(&roles.to_env()), roles);
         }
         assert_eq!(ToolRoles::from_env("garbage"), none);
+    }
+
+    /// A coordinator that only steers never has to open a worktree first.
+    #[test]
+    fn the_spawn_tools_say_where_a_child_starts_without_a_worktree() {
+        for start in [
+            "start_commit",
+            "without your own SeedDesk worktree",
+            "canonical's newest commit (root)",
+            "your recorded base (child coordinator)",
+        ] {
+            assert!(SPAWN_CHILD_DESCRIPTION.contains(start), "{start}");
+        }
+        assert!(SPAWN_CHILDREN_DESCRIPTION.contains("no SeedDesk worktree needed"));
+        assert!(!SPAWN_CHILDREN_DESCRIPTION.contains("needs committed HEAD"));
+        let told = crate::agents::COORDINATOR_INSTRUCTIONS;
+        assert!(
+            told.contains("You need no SeedDesk worktree of your own to start children"),
+            "{told}"
+        );
     }
 
     #[test]

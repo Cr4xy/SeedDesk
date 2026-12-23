@@ -49,11 +49,11 @@ pub struct QrPanel {
     pressed: Option<CopyTarget>,
 }
 
-/// The panel as laid out: the shared dialog in logical pixels and in the
-/// window's own, and which answer each button is.
+/// The panel as laid out: the shared dialog in the window's logical pixels,
+/// which painting, pointer input and inspection all use, and which answer each
+/// button is.
 pub struct Placed {
     pub frame: dialog::Placed,
-    pub device: dialog::Placed,
     pub answers: Vec<Answer>,
 }
 
@@ -65,10 +65,13 @@ fn results(state: &State) -> Option<&Results> {
 }
 
 /// Escape bidi overrides and invisible characters to prevent text spoofing or hidden content.
+/// The two characters that end a line in a contact card or a payment end it as one.
 fn visible(text: &str) -> String {
     let mut shown = String::with_capacity(text.len());
-    for character in text.chars() {
+    let mut characters = text.chars().peekable();
+    while let Some(character) = characters.next() {
         match character {
+            '\r' if characters.peek() == Some(&'\n') => {}
             '\n' => shown.push_str("↵\n"),
             '\t' => shown.push('⇥'),
             '\0' => shown.push('␀'),
@@ -82,11 +85,18 @@ fn visible(text: &str) -> String {
 }
 
 impl QrPanel {
+    /// Turn to another code, from its beginning and with Enter giving that code's own answer.
+    fn show(&mut self, index: usize) {
+        self.shown = index;
+        self.scroll.reset();
+        self.focus = None;
+    }
+
     pub fn is_open(state: &State) -> bool {
         !matches!(state, State::Idle | State::Cancelled)
     }
 
-    /// The answers offered now, the one Enter gives last.
+    /// The answers offered now, in the order they stand.
     pub fn answers(&self, state: &State) -> Vec<Answer> {
         match state {
             State::Idle | State::Cancelled => Vec::new(),
@@ -102,6 +112,16 @@ impl QrPanel {
                 }
                 answers
             }
+        }
+    }
+
+    /// The answer Enter gives: the last one, or where that cannot be given, as on the last code
+    /// when it cannot be read, the first, which closes the panel.
+    fn primary(&self, state: &State, answers: &[Answer]) -> usize {
+        let last = answers.len().saturating_sub(1);
+        match answers.get(last) {
+            Some(answer) if self.answer_enabled(state, *answer) => last,
+            _ => 0,
         }
     }
 
@@ -172,7 +192,15 @@ impl QrPanel {
                         Some(text("Copying…"))
                     }
                     CopyState::Copied(target) if Some(target) == copied.as_ref() => {
-                        Some(text("Copied the original text, including the marked characters."))
+                        let marked = matches!(
+                            results.codes().get(index),
+                            Some(Code::Text(content)) if visible(content) != *content
+                        );
+                        Some(text(if marked {
+                            "Copied the original text, including the marked characters."
+                        } else {
+                            "Copied to the clipboard."
+                        }))
                     }
                     CopyState::Failed(target) if Some(target) == copied.as_ref() => Some(text(
                         "The clipboard did not take this text. Copy again to retry; the picture is unchanged.",
@@ -205,31 +233,20 @@ impl QrPanel {
         }
     }
 
-    pub fn layout(&self, app: &App, text: &Text, window: Rect, scale: i32) -> Option<Placed> {
+    pub fn layout(&self, app: &App, text: &Text, window: Rect) -> Option<Placed> {
         if !Self::is_open(app.qr_state()) {
             return None;
         }
         let answers = self.answers(app.qr_state());
-        let buttons = buttons(&answers);
+        let buttons = buttons(&answers, self.primary(app.qr_state(), &answers));
         let (title, message) = self.words(app);
-        let s = scale.max(1);
         let frame = dialog::layout(
-            Rect::new(
-                window.x / s,
-                window.y / s,
-                window.width / s,
-                window.height / s,
-            ),
+            window,
             text,
             &self.dialog_spec(&title, &message, &buttons, true),
             &dialog::DialogStyle::standard(),
         );
-        let device = frame.scaled(scale);
-        Some(Placed {
-            frame,
-            device,
-            answers,
-        })
+        Some(Placed { frame, answers })
     }
 
     pub fn paint(
@@ -240,7 +257,10 @@ impl QrPanel {
         placed: &Placed,
         state: impl Fn(Answer) -> ButtonState,
     ) {
-        let buttons = buttons(&placed.answers);
+        let buttons = buttons(
+            &placed.answers,
+            self.primary(app.qr_state(), &placed.answers),
+        );
         let (title, message) = self.words(app);
         dialog::paint(
             canvas,
@@ -263,10 +283,10 @@ impl QrPanel {
         );
     }
 
-    /// The answer at a point of the window, in its own pixels.
+    /// The answer at a point of the window, in logical pixels.
     pub fn answer_at(placed: &Placed, x: f64, y: f64) -> Option<Answer> {
         placed
-            .device
+            .frame
             .buttons
             .iter()
             .zip(&placed.answers)
@@ -275,13 +295,12 @@ impl QrPanel {
     }
 }
 
-fn buttons(answers: &[Answer]) -> Vec<dialog::Button<'static>> {
-    let last = answers.len().saturating_sub(1);
+fn buttons(answers: &[Answer], primary: usize) -> Vec<dialog::Button<'static>> {
     answers
         .iter()
         .enumerate()
         .map(|(index, answer)| {
-            if index == last {
+            if index == primary {
                 dialog::Button::primary(answer.label())
             } else {
                 dialog::Button::plain(answer.label())
@@ -321,14 +340,12 @@ impl App {
                 self.qr_panel = QrPanel::default();
             }
             Answer::Previous => {
-                self.qr_panel.shown = self.qr_panel.shown.saturating_sub(1);
-                self.qr_panel.scroll.reset();
+                self.qr_panel.show(self.qr_panel.shown.saturating_sub(1));
             }
             Answer::Next => {
                 let count = results(self.qr_state()).map_or(0, |results| results.codes().len());
                 if self.qr_panel.shown + 1 < count {
-                    self.qr_panel.shown += 1;
-                    self.qr_panel.scroll.reset();
+                    self.qr_panel.show(self.qr_panel.shown + 1);
                 }
             }
             Answer::Copy => {
@@ -377,7 +394,10 @@ impl QrPanel {
         let Some(placed) = app.qr_panel_layout(text) else {
             return false;
         };
-        let mut buttons = buttons(&placed.answers);
+        let mut buttons = buttons(
+            &placed.answers,
+            self.primary(app.qr_state(), &placed.answers),
+        );
         for (button, answer) in buttons.iter_mut().zip(&placed.answers) {
             button.enabled = self.answer_enabled(app.qr_state(), *answer);
         }
@@ -386,7 +406,7 @@ impl QrPanel {
         let action = seeddesk_app_drawing::widget_source!(Action);
         dialog::inspect(
             hierarchy,
-            &placed.device,
+            &placed.frame,
             &self.dialog_spec(&title, &message, &buttons, false),
             x,
             y,
@@ -399,8 +419,7 @@ impl QrPanel {
 
 impl App {
     pub fn qr_panel_layout(&self, text: &Text) -> Option<Placed> {
-        self.qr_panel
-            .layout(self, text, self.layout().window, self.scale)
+        self.qr_panel.layout(self, text, self.layout().window)
     }
 
     pub fn paint_qr_panel(&self, text: &Text, canvas: &mut seeddesk_app_drawing::canvas::Canvas) {
@@ -414,7 +433,7 @@ impl App {
     }
 
     pub fn qr_panel_commands(&self) -> seeddesk_app_documents::commands::Table<u32> {
-        use seeddesk_app_documents::commands::{Command, Table};
+        use seeddesk_app_documents::commands::{Command, Shortcut, Table};
         use seeddesk_app_drawing::icon::Common;
         Table::new(
             self.qr_panel
@@ -425,7 +444,7 @@ impl App {
                         .iter()
                         .position(|candidate| *candidate == answer)
                         .unwrap();
-                    Command::new(
+                    let command = Command::new(
                         ANSWER_START + index as u32,
                         answer.label(),
                         if answer == Answer::Copy {
@@ -434,7 +453,14 @@ impl App {
                             Common::Close
                         },
                     )
-                    .enabled(self.qr_panel.answer_enabled(self.qr_state(), answer))
+                    .enabled(self.qr_panel.answer_enabled(self.qr_state(), answer));
+                    if answer == Answer::Copy {
+                        command
+                            .shortcut(Shortcut::letter('c').ctrl())
+                            .shortcut(Shortcut::letter('c').ctrl().shift())
+                    } else {
+                        command
+                    }
                 }),
         )
     }
@@ -454,7 +480,7 @@ impl App {
         }
         self.qr_answer_pressed(answer);
         self.qr_answer(answer);
-        self.redraw = true;
+        self.repaint.whole();
         true
     }
 
@@ -463,13 +489,27 @@ impl App {
             return;
         };
         let press = key.press();
+        // Ctrl+C copies the code on show wherever the keyboard is.
+        let command = self
+            .qr_panel_commands()
+            .matching(&press, key.keysym())
+            .map(|command| command.action);
+        if let Some(command) = command {
+            if !key.repeat {
+                self.qr_panel_command(command);
+            }
+            return;
+        }
         let answer = match press.named {
             Some(Key::Escape) => Some(Answer::Cancel),
             Some(Key::Enter) if !key.repeat => self
                 .qr_panel
                 .focus
                 .and_then(|index| placed.answers.get(index).copied())
-                .or_else(|| placed.answers.last().copied()),
+                .or_else(|| {
+                    let primary = self.qr_panel.primary(self.qr_state(), &placed.answers);
+                    placed.answers.get(primary).copied()
+                }),
             Some(Key::Left) if !key.repeat => Some(Answer::Previous),
             Some(Key::Right) if !key.repeat => Some(Answer::Next),
             Some(Key::Tab) => {
@@ -502,7 +542,7 @@ impl App {
             self.qr_answer_pressed(answer);
             self.qr_answer(answer);
         }
-        self.redraw = true;
+        self.repaint.whole();
     }
 
     pub fn qr_panel_pointer(&mut self, event: &shell::PointerEvent, text: &Text) {
@@ -510,8 +550,6 @@ impl App {
             return;
         };
         let (x, y) = event.position;
-        let logical_x = x / f64::from(self.scale.max(1));
-        let logical_y = y / f64::from(self.scale.max(1));
         let target = QrPanel::answer_at(&placed, x, y)
             .filter(|answer| self.qr_panel.answer_enabled(self.qr_state(), *answer));
         self.qr_panel.scroll.clamp(placed.frame.message_extent);
@@ -520,8 +558,8 @@ impl App {
             PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
                 self.qr_panel.scroll.drag(
                     placed.frame.message_bar,
-                    logical_x,
-                    logical_y,
+                    x,
+                    y,
                     placed.frame.message_extent,
                 );
             }
@@ -542,8 +580,8 @@ impl App {
             PointerEventKind::Press { button, .. } if *button == shell::BTN_LEFT => {
                 self.qr_panel.scroll.press(
                     placed.frame.message_bar,
-                    logical_x,
-                    logical_y,
+                    x,
+                    y,
                     placed.frame.message_extent,
                 );
                 self.qr_panel.buttons.press(target);
@@ -567,6 +605,6 @@ impl App {
             }
             _ => {}
         }
-        self.redraw = true;
+        self.repaint.whole();
     }
 }

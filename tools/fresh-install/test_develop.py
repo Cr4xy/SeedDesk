@@ -983,7 +983,7 @@ class DevelopCommandTests(FreshInstallTestCase):
         old_on_b = disk_b / "working" / "20261128-000004-fedora-develop-old-b"
         live_on_b = disk_b / "working" / "20261128-000005-fedora-develop-live-b"
         for run_dir in (old_legacy, kept_on_a, old_on_a, old_on_b, live_on_b):
-            write_tree(run_dir, {"guest.qcow2": b"disk", "guest.qcow2.vars.fd": b"vars"})
+            write_tree(run_dir, dict.fromkeys(execution.WORKING_DISK_FILES, b"disk"))
         with patch.dict(os.environ, env, clear=True), execution.run_lease(live_on_b):
             fresh_install._prune_sds_cache(cache, keep_runs=(kept_on_a.name,))
         for removed in (old_legacy, old_on_a, old_on_b):

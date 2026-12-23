@@ -28,5 +28,6 @@
   "unconfirmed": "Der Desktop hat nicht rechtzeitig geantwortet. Daher ist unklar, ob Ihre letzte Änderung übernommen wurde. Aktualisieren Sie, um zu sehen, was jetzt gilt.",
   "invalid-reply": "Die Antwort des Desktops konnte nicht gelesen werden. Aktualisieren Sie, um es erneut zu versuchen.",
   "invalid-selection": "Diese Auswahl passt nicht mehr zu dem, was der Desktop anzeigt. Aktualisieren Sie und wählen Sie dann erneut.",
-  "desktop-problem": "Der Desktop meldet ein Problem mit den Benachrichtigungseinstellungen:"
+  "desktop-problem": "Der Desktop meldet ein Problem mit den Benachrichtigungseinstellungen:",
+  "unsaved-what": "die Benachrichtigungseinstellungen"
 }

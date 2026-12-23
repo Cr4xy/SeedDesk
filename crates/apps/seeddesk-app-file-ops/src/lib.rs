@@ -1,14 +1,19 @@
 //! Admitted file mutation mechanisms, publication and recovery.
 pub mod archive;
 pub mod bulk_rename;
+pub mod conflict;
 pub mod cross_volume;
 pub mod deletion;
+mod file_bytes;
 pub mod file_permissions;
 pub mod file_properties;
 pub mod files;
+pub mod moving;
 pub mod recovery;
 pub use seeddesk_app_services::share_write;
 mod space_reserve;
+mod stage;
+pub mod transfer;
 pub mod trash;
 #[cfg(test)]
 mod vm_probe;

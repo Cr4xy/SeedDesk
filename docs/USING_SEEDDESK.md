@@ -20,18 +20,18 @@ of the **Settings** app.
 ### Which Settings?
 
 When a guide says **Settings → Keyboard**, open **Menu**, search for
-`settings` and choose **Keyboard** in the Settings app. Three other
-places also offer *Settings*, and each opens something different.
+`settings` and choose **Keyboard** in the Settings app. Two other places
+also offer *Settings*, and both belong to the Mutator.
 
 | Where you choose Settings | What you can change |
 | --- | --- |
-| Right-click a blank spot on the desktop | [Screens and power](#screens-and-power), handy when a projector is showing the wrong screen. |
 | Right-click the Mutator's button on the bar | [The whole Mutator](MUTATOR.md#before-your-first-chat), including your AI accounts. |
 | Above a conversation in the Mutator | Just that chat, including [which files it can use](MUTATOR.md#use-your-own-drawings). |
 
-The first opens a small window that is also titled **Settings**. When it
-opens, you'll usually see a picture of your screens and buttons for
-**Color** and **Power**. That's how you tell it from the app.
+Projector showing the wrong screen? Right-click a blank spot on the
+desktop and choose **Displays & Power**, a
+[small window for screens and power](#screens-and-power). The Settings
+app's **Displays** page has the same choices with more room.
 
 ## The bar and its menu
 
@@ -103,7 +103,7 @@ a button standing for several windows saves them all, and right-clicking the
 desktop saves every window on it. Each time SeedDesk
 starts, those programs open where they stood, and SeedDesk's own apps bring
 back what they showed, such as open folders, tabs or files. **Settings →
-Window Rules** lists what starts this way.
+Startup Applications → Startup windows** lists what starts this way.
 
 ## Keyboard shortcuts
 
@@ -183,10 +183,10 @@ Notification contents stay hidden on the lock screen.
 ## Locking and unlocking
 
 Press `Super+L` to lock when you walk away. **Lock after** defaults to ten
-minutes, and **Blank on battery** starts at five minutes. Because
-**SeedDesk always locks before blanking the screen**, a laptop on battery
-locks after five minutes unless you raise that timer. Both live in the
-[small desktop settings window](#screens-and-power).
+minutes, and a laptop on battery blanks its screen after five. Because
+**SeedDesk always locks before blanking the screen**, that laptop
+locks after five minutes unless you raise that timer. Both are in
+**Settings → Power & Battery**.
 
 Unlock with your password or enrol a finger in **Settings → Fingerprints**.
 Have a USB security key? Register it in **Settings → Security Keys** and
@@ -195,20 +195,28 @@ touch it when asked. Your password still works if you leave the key at home.
 ## Screens and power
 
 Plugged in a projector? Click the display icon on the bar, or right-click
-the empty desktop and choose **Settings**. Both open the small desktop
-settings window. On its **Displays** page you arrange screens and set
-**Lock after**. The right-click way reopens the window where you last
+the empty desktop and choose **Displays & Power**. This small window is
+the quick way: its **Displays** page arranges your screens or mirrors one on
+all of them. The right-click way reopens the window where you last
 left it, so click **Displays** if you land on another page.
 
-If the screen goes black when you try a new resolution, sit tight —
-SeedDesk gives you 15 seconds to confirm **Keep these settings?** before
-switching back. For a warmer screen in the evening, try **Night Light**
-on the **Color** page. To have it switch on by itself, choose **Custom
-schedule**, set a start and end time, press **Apply** and then **Keep**.
+**Settings → Displays** has the same choices and more words about them: how
+the screens stand beside each other, their resolution, refresh rate, size of
+everything on them, and where the menu bar goes. Choose what you want, then
+press **Apply**.
 
-Click **Power** in that window (or the battery icon on the bar) and open
-**Idle and lid** for **Blank on battery** and lid behaviour. To put the
-computer to sleep right away, choose **Menu → Suspend** — that locks it too.
+If the screen goes black when you try a new resolution, sit tight —
+SeedDesk gives you 15 seconds to press **Keep** before switching back.
+
+For a warmer screen in the evening, open **Settings → Displays → Color &
+Night Light**. Turn **Night Light** on, or choose **On a schedule** and set
+when it starts and ends. If you have an ICC color profile for your monitor,
+you choose it there too.
+
+**Settings → Power & Battery** decides when the screen goes dark, when the
+computer sleeps, what closing the lid does and how far the battery charges.
+The battery icon on the bar opens a smaller version. To put the computer
+to sleep right away, choose **Menu → Suspend** — that locks it too.
 
 ## Languages, keyboards and region
 
@@ -245,8 +253,9 @@ one before it, whatever your keyboard prints on them.
 For larger text, use **Settings → Appearance**.
 
 To reach the bar, menus, notifications and desktop icons from the
-keyboard, press `Super+B`; in the Mutator, `F6` moves keyboard focus
-around its controls. On security and permission cards, hold `Enter` for a
+keyboard, press `Super+B`; in the Mutator, `F6` jumps between the chat
+list, header, conversation and message field, and `Tab` steps through
+their controls. On security and permission cards, hold `Enter` for a
 second to confirm so you can't accept one by accident.
 
 If you can point but have trouble clicking, turn on **dwell clicking**

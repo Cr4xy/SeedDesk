@@ -260,18 +260,18 @@ fn display_button(session: &mut HeadlessSession) -> WidgetInventoryNode {
     panic!("the display button never took a press");
 }
 
-/// Whether the display settings stand open: the Settings panel with its
+/// Whether the display settings stand open: the Displays & Power panel with its
 /// Apply button, which is this desktop's own and carries a label of its own.
 fn settings_open(session: &mut HeadlessSession) -> bool {
     let inventory = session.inventory();
-    let panels = inventory.all(|node| node.role == "panel" && node.label == "Settings");
+    let panels = inventory.all(|node| node.role == "panel" && node.label == "Displays & Power");
     let applies = inventory.all(|node| node.role == "button" && node.label == "Apply");
     match (panels.as_slice(), applies.as_slice()) {
         ([], []) => false,
         ([(panel, _)], [(_, apply)]) => {
             assert!(
                 inventory.descends_from(apply, *panel) && apply.interaction.enabled,
-                "the Settings panel's Apply is not the panel's own, or takes no press"
+                "the Displays & Power panel's Apply is not the panel's own, or takes no press"
             );
             true
         }
@@ -307,6 +307,113 @@ fn the_display_button_opens_the_display_settings_and_puts_them_away_again() {
     assert!(
         !settings_open(&mut session),
         "the display button did not put the display settings away again"
+    );
+}
+
+/// Settings stages an arrangement and colors with the running desktop, whose own question over
+/// every display decides about them, and no other program can.
+#[test]
+fn settings_changes_the_displays_through_the_desktops_own_question() {
+    use super::display_confirmation::{button, close, inventory, keep, trial, trial_dialogs};
+    seeddesk_test_seal::seal_test!();
+    let displays = [
+        VirtualDisplay::new("A", 1280, 800),
+        VirtualDisplay::new("B", 1280, 800),
+    ];
+    let mut session = HeadlessSession::start_with(
+        HeadlessStart::new(&displays)
+            .application(StandIn::seedterm())
+            .application(StandIn::settings())
+            .home_file("not-a-profile.icc", "words"),
+    );
+    let picture = session.directory().join("home/not-a-profile.icc");
+    let [terminal, settings] = ["SeedTerm", "Settings"].map(|name| {
+        session.tap(keys::LEFT_META);
+        session.type_text(name);
+        match session.launch_start_menu_entry(name) {
+            HeadlessLaunch::Started(launch) => launch,
+            other => panic!("the Start menu did not open {name}: {other:?}"),
+        }
+    });
+    let request = |operation: &str, mut rest: Value| {
+        rest["service"] = json!("display_settings");
+        rest["version"] = json!(1);
+        rest["operation"] = json!(operation);
+        rest
+    };
+    let query = request("query", json!({}));
+    let before: Value = session.ask_desktop_service(&settings, &query);
+    assert_eq!(before["displays"][1]["place"]["side"], "right", "{before}");
+    let stage = request(
+        "stage_displays",
+        json!({"display": "B", "edit": {"edit": "place", "side": "below", "beside": "A"}}),
+    );
+    let refused: Value = session.ask_desktop_service(&terminal, &stage);
+    assert_eq!(refused["result"], "refused", "{refused}");
+
+    let staged: Value = session.ask_desktop_service(&settings, &stage);
+    assert_eq!(staged["displays"][1]["y"], 800, "{staged}");
+    let layout = session.layout();
+    let stored = session.stored();
+    let apply = request("apply_displays", json!({"draft": staged["draft"]}));
+    let settled = |session: &mut HeadlessSession| {
+        let mut answer = Value::Null;
+        session.wait_for("the desktop to settle", |session| {
+            answer = session.ask_desktop_service(&settings, &query);
+            answer["settling"] == false
+        });
+        answer
+    };
+    for kept in [false, true] {
+        let answer: Value = session.ask_desktop_service(&settings, &apply);
+        assert_eq!(answer["settling"], true, "{answer}");
+        let question = trial(&mut session);
+        assert_eq!(session.layout()[1].y, 800, "it is tried at once");
+        assert_eq!(session.stored(), stored, "and kept only when answered");
+        if kept {
+            keep(&mut session, &question, false);
+        } else {
+            let shown = inventory(&mut session);
+            let dialog = trial_dialogs(&shown, &question)[0];
+            session.click(centre(&button(&shown, dialog, "Revert")));
+        }
+        let answer = settled(&mut session);
+        assert_eq!(answer["outcome"], if kept { "kept" } else { "reverted" });
+        assert_eq!(session.layout() == layout, !kept);
+        if !kept {
+            close(&mut session, &question, false);
+        }
+    }
+    assert_ne!(session.stored(), stored);
+
+    // Colors are prepared by a renderer before they are tried.
+    session.enable_software_rendering();
+    let warmer = request(
+        "set_color",
+        json!({"mode": "manual", "kelvin": 3000, "start_minute": 1200, "end_minute": 420,
+               "temporary": "follow"}),
+    );
+    let answer: Value = session.ask_desktop_service(&settings, &warmer);
+    assert_eq!(answer["settling"], true, "{answer}");
+    let question = trial(&mut session);
+    keep(&mut session, &question, false);
+    let answer = settled(&mut session);
+    assert_eq!(answer["color"]["mode"], "manual");
+    assert_eq!(answer["color"]["warm"], true);
+
+    // The running desktop reads the file itself, and says what was wrong with it.
+    let import = request(
+        "import_icc",
+        json!({"display": "A", "path": picture.as_os_str().as_encoded_bytes()}),
+    );
+    let answer: Value = session.ask_desktop_service(&settings, &import);
+    assert_eq!(answer["color"]["importing"], "A", "{answer}");
+    let answer = settled(&mut session);
+    assert!(
+        answer["problems"][0]
+            .as_str()
+            .is_some_and(|problem| problem.starts_with("This profile cannot be used.")),
+        "{answer}"
     );
 }
 

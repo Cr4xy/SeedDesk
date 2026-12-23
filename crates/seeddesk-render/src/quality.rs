@@ -207,10 +207,6 @@ pub struct AccessibilityOverrides {
     pub high_contrast: bool,
     pub reduce_motion: bool,
     pub screen_effects_off: bool,
-    /// Local renderer state only. The host verified the bottom layer of
-    /// this ordinary frame before suppressing effects over a protected panel.
-    #[serde(skip)]
-    pub protected_wallpaper: bool,
 }
 
 impl AccessibilityOverrides {
@@ -232,10 +228,6 @@ impl AccessibilityOverrides {
         match kind {
             NodeKind::BackdropBlur { .. } => self.screen_effects_off || self.high_contrast,
             NodeKind::MaterialPass { .. } => self.screen_effects_off || self.high_contrast,
-            NodeKind::WaveField { .. } => !crate::wave_field::wave_field_allowed(self),
-            NodeKind::Optics { .. } => !crate::optics::optics_allowed(self),
-            NodeKind::ContourChart { .. } => !crate::contour_chart::contour_chart_allowed(self),
-            NodeKind::MagneticField { .. } => !crate::magnetic_field::magnetic_field_allowed(self),
             _ => false,
         }
     }
@@ -593,7 +585,6 @@ mod tests {
             high_contrast: false,
             reduce_motion: true,
             screen_effects_off: true,
-            protected_wallpaper: false,
         };
         let eff = overrides.effective_budget(ultra);
         assert!(!eff.allow_backdrop_blur);
@@ -611,7 +602,6 @@ mod tests {
             high_contrast: true,
             reduce_motion: false,
             screen_effects_off: false,
-            protected_wallpaper: false,
         };
         let eff_hc = hc.effective_budget(ultra);
         assert!(!eff_hc.allow_backdrop_blur);

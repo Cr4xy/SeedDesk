@@ -107,6 +107,24 @@ impl Parameters {
     }
 }
 
+/// How an OSC command was terminated so colour queries answer with the same
+/// terminator the caller used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OscTerminator {
+    Bel,
+    St,
+}
+
+impl OscTerminator {
+    #[must_use]
+    pub const fn bytes(self) -> &'static [u8] {
+        match self {
+            Self::Bel => b"\x07",
+            Self::St => b"\x1b\\",
+        }
+    }
+}
+
 pub trait Handler {
     fn print(&mut self, character: char);
     fn execute(&mut self, byte: u8);
@@ -118,7 +136,7 @@ pub trait Handler {
         intermediates: &[u8],
         byte: u8,
     );
-    fn command(&mut self, parts: &[&[u8]]);
+    fn command(&mut self, parts: &[&[u8]], terminator: OscTerminator);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -210,8 +228,9 @@ impl Parser {
                 0x20..=0x2f => self.push_intermediate(byte),
                 0x30..=0x7e => {
                     if !self.overflowed {
-                        let intermediates = self.intermediates[..self.intermediate_count].to_vec();
-                        handler.escape(&intermediates, byte);
+                        let intermediates = self.intermediates;
+                        let count = self.intermediate_count;
+                        handler.escape(&intermediates[..count], byte);
                     }
                     self.ground();
                 }
@@ -292,8 +311,9 @@ impl Parser {
             // state means the string it ended was already dropped.
             b'\\' => self.ground(),
             0x30..=0x7e => {
-                let intermediates = self.intermediates[..self.intermediate_count].to_vec();
-                handler.escape(&intermediates, byte);
+                let intermediates = self.intermediates;
+                let count = self.intermediate_count;
+                handler.escape(&intermediates[..count], byte);
                 self.ground();
             }
             _ => self.ground(),
@@ -341,9 +361,10 @@ impl Parser {
 
     fn finish_control(&mut self, handler: &mut impl Handler, byte: u8) {
         if !self.overflowed {
-            let intermediates = self.intermediates[..self.intermediate_count].to_vec();
+            let intermediates = self.intermediates;
+            let count = self.intermediate_count;
             let parameters = std::mem::take(&mut self.parameters);
-            handler.control(&parameters, self.private, &intermediates, byte);
+            handler.control(&parameters, self.private, &intermediates[..count], byte);
             self.parameters = parameters;
         }
         self.ground();
@@ -351,7 +372,7 @@ impl Parser {
 
     fn command_byte(&mut self, handler: &mut impl Handler, byte: u8) {
         match byte {
-            0x07 => self.finish_command(handler),
+            0x07 => self.finish_command(handler, OscTerminator::Bel),
             _ => {
                 if self.string.len() < MAX_STRING_BYTES {
                     self.string.push(byte);
@@ -362,11 +383,15 @@ impl Parser {
         }
     }
 
-    fn finish_command(&mut self, handler: &mut impl Handler) {
+    fn finish_command(&mut self, handler: &mut impl Handler, terminator: OscTerminator) {
         if !self.string_overflowed {
             let string = std::mem::take(&mut self.string);
-            let parts: Vec<&[u8]> = string.splitn(2, |&byte| byte == b';').collect();
-            handler.command(&parts);
+            let mut split = string.splitn(2, |&byte| byte == b';');
+            match (split.next(), split.next()) {
+                (Some(first), Some(second)) => handler.command(&[first, second], terminator),
+                (Some(first), None) => handler.command(&[first], terminator),
+                _ => handler.command(&[], terminator),
+            }
             self.string = string;
         }
         self.ground();
@@ -385,7 +410,7 @@ impl Parser {
         // ESC ends an active OSC string (typically as ST = ESC \) and dispatches it immediately
         // rather than discarding it.
         if self.state == State::Command {
-            self.finish_command(handler);
+            self.finish_command(handler, OscTerminator::St);
         }
         self.intermediate_count = 0;
         self.overflowed = false;
@@ -626,7 +651,7 @@ mod tests {
                 char::from(byte),
             ));
         }
-        fn command(&mut self, parts: &[&[u8]]) {
+        fn command(&mut self, parts: &[&[u8]], _terminator: super::OscTerminator) {
             let parts: Vec<_> = parts.iter().map(|p| String::from_utf8_lossy(p)).collect();
             self.0.push(format!("osc {}", parts.join("|")));
         }
@@ -739,7 +764,7 @@ mod tests {
             fn control(&mut self, p: &Parameters, _: Option<u8>, _: &[u8], _: u8) {
                 (self.0)(p);
             }
-            fn command(&mut self, _: &[&[u8]]) {}
+            fn command(&mut self, _: &[&[u8]], _: super::OscTerminator) {}
         }
         let mut seen = None;
         let mut capture = Capture(|p: &Parameters| seen = Some((p.get(0, 1), p.get(1, 1))));

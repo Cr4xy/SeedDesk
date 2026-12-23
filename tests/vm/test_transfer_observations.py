@@ -169,6 +169,29 @@ class TransferReceiptContracts(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     listing_page(invalid, object_ref=subject, cursor=cursor, seen={"photo.bin"})
 
+    def test_an_entry_may_state_one_real_modification_date(self):
+        subject, value = self.listing()
+        value["cursor"] = None
+        value["entries"][0]["modified"] = 1_700_000_000
+        entries, _ = listing_page(value, object_ref=subject, cursor=None, seen=set())
+        self.assertEqual(entries[0]["modified"], 1_700_000_000)
+        for date in (None, 0, -1, 2**63, True, "yesterday"):
+            with self.subTest(date=date), self.assertRaises(RuntimeError):
+                invalid = deepcopy(value)
+                invalid["entries"][0]["modified"] = date
+                listing_page(invalid, object_ref=subject, cursor=None, seen=set())
+        value["entries"][0]["created"] = 1
+        with self.assertRaises(RuntimeError):
+            listing_page(value, object_ref=subject, cursor=None, seen=set())
+
+    def test_a_listing_continues_past_any_number_of_entries(self):
+        subject, value = self.listing()
+        seen = {str(index) for index in range(5000)}
+        value["cursor"]["offset"] = 5001
+        previous = dict(value["cursor"], offset=5000)
+        _, cursor = listing_page(value, object_ref=subject, cursor=previous, seen=seen)
+        self.assertEqual(cursor["offset"], 5001)
+
     def test_continuation_without_failure_does_not_certify_the_terminal_page(self):
         subject, value = self.listing()
         value["completeness"] = {"state": "partial", "failure": None}

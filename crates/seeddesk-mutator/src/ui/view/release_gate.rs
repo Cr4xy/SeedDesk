@@ -7,8 +7,11 @@
 //! up passed, down failed, both for a run that did both, a disc for the one under way; a line under
 //! the marks of canonical's newest commit, a divider between any two commits. Runs opens the kept
 //! runs below the card.
+//!
+//! Below the cards stands what real hardware showed ([`hardware`]), which changes none of them.
 
 use super::*;
+use crate::hardware_evidence::HardwareEvidence;
 use crate::release_checks::{
     Colour, HistoryDot, LoopPhase, ReleaseGateView, Run, RunState, Standing, INTERRUPTED_DETAIL,
 };
@@ -20,8 +23,13 @@ use seeddesk_ui::appearance::skin::{Painter, Shaped};
 use seeddesk_ui::appearance::{metric, Ink};
 use std::collections::BTreeMap;
 
+mod hardware;
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+pub(crate) use hardware::observed_hardware;
+use hardware::{evidence_lines, EvidenceLine};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub(crate) enum ReleaseGateAction {
@@ -38,6 +46,37 @@ pub(crate) enum ReleaseGateAction {
     AskFailures(usize),
     /// Ask a chat about one kept run.
     AskChat(usize),
+}
+
+impl ReleaseGateAction {
+    /// The same control on the check or run at `index`.
+    pub(crate) fn at(self, index: usize) -> Self {
+        match self {
+            Self::Start(_) => Self::Start(index),
+            Self::Stop(_) => Self::Stop(index),
+            Self::Loop(_) => Self::Loop(index),
+            Self::RunNow(_) => Self::RunNow(index),
+            Self::Fewer(_) => Self::Fewer(index),
+            Self::More(_) => Self::More(index),
+            Self::Runs(_) => Self::Runs(index),
+            Self::AskFailures(_) => Self::AskFailures(index),
+            Self::AskChat(_) => Self::AskChat(index),
+        }
+    }
+
+    fn index(self) -> usize {
+        match self {
+            Self::Start(index)
+            | Self::Stop(index)
+            | Self::Loop(index)
+            | Self::RunNow(index)
+            | Self::Fewer(index)
+            | Self::More(index)
+            | Self::Runs(index)
+            | Self::AskFailures(index)
+            | Self::AskChat(index) => index,
+        }
+    }
 }
 
 /// What a press asked of a check that its record does not show yet.
@@ -142,6 +181,8 @@ pub(crate) struct ReleaseGateLayout {
     pub(crate) dividers: Vec<Area>,
     /// What each whole strip says, for a reader that cannot see its marks.
     pub(crate) strips: Vec<(Area, String)>,
+    /// The disc of each area of the hardware evidence, in its verdict's colour.
+    pub(crate) evidence: Vec<(Area, Colour)>,
     /// The key to the marks, beside the page's title.
     pub(crate) key: Vec<(Area, ReleaseGateMarkKind)>,
     /// How many blocks one screen shows.
@@ -167,6 +208,28 @@ impl ReleaseGateLayout {
 
     pub(crate) fn run(&self, index: usize) -> Option<&Run> {
         self.runs.get(index)
+    }
+
+    /// The identity of the check, or of the run, that `action` acts on.
+    pub(crate) fn subject(&self, action: ReleaseGateAction) -> Option<&str> {
+        match action {
+            ReleaseGateAction::AskChat(index) => self.run(index).map(|run| run.run_id.as_str()),
+            _ => self.check(action.index()),
+        }
+    }
+
+    /// The control like `action` on `subject`, while the page offers it.
+    pub(crate) fn action_on(
+        &self,
+        action: ReleaseGateAction,
+        subject: &str,
+    ) -> Option<ReleaseGateAction> {
+        self.buttons
+            .iter()
+            .map(|(offered, _, _)| *offered)
+            .find(|offered| {
+                offered.at(0) == action.at(0) && self.subject(*offered) == Some(subject)
+            })
     }
 
     pub(crate) fn mark_at(&self, at: (f64, f64)) -> Option<usize> {
@@ -398,6 +461,8 @@ enum Block<'a> {
     RunsOn(bool),
     Run(&'a Run, bool),
     NoRuns,
+    /// One line of the hardware evidence.
+    Evidence(EvidenceLine),
 }
 
 pub(crate) fn release_gate_layout(
@@ -427,6 +492,7 @@ pub(crate) fn release_gate_layout(
         newest: Vec::new(),
         dividers: Vec::new(),
         strips: Vec::new(),
+        evidence: Vec::new(),
         key: Vec::new(),
         capacity: 1,
         max_scroll: 0,
@@ -453,6 +519,18 @@ pub(crate) fn release_gate_layout(
             panel_format("release_gate.unreadable", &[("reason", problem)]),
             ReleaseGateTone::Attention,
         ),
+        // The evidence stands below the cards, where a short window hides it.
+        (Some(view), None)
+            if view
+                .hardware
+                .as_ref()
+                .is_some_and(HardwareEvidence::has_problem) =>
+        {
+            (
+                panel_text("release_gate.hardware.lead").to_owned(),
+                ReleaseGateTone::Attention,
+            )
+        }
         (Some(view), None) => (
             panel_format(
                 "release_gate.canonical",
@@ -500,6 +578,15 @@ pub(crate) fn release_gate_layout(
             }
         }
     }
+    let inset = metric(16);
+    blocks.extend(
+        evidence_lines(
+            view.hardware.as_ref(),
+            body_room - metric(CARD_TEXT) - inset,
+        )
+        .into_iter()
+        .map(Block::Evidence),
+    );
     let card_height = CardRows::of(
         Area {
             x,
@@ -513,6 +600,7 @@ pub(crate) fn release_gate_layout(
     let gap = metric(12);
     let block_height = |block: &Block<'_>| match block {
         Block::Card(..) => card_height + gap,
+        Block::Evidence(evidence) if evidence.heads_section => line + gap,
         _ => line,
     };
     let body_top = lead.y + lead.height + metric(10);
@@ -534,7 +622,6 @@ pub(crate) fn release_gate_layout(
     layout.max_scroll = max_scroll;
     let scroll = panel.scroll.min(max_scroll);
 
-    let inset = metric(16);
     let mut y = body_top;
     let mut shown = 0;
     for block in blocks.iter().skip(scroll) {
@@ -599,6 +686,15 @@ pub(crate) fn release_gate_layout(
                 }
                 place_run(&mut layout, run, area, inset, line);
             }
+            Block::Evidence(evidence) => {
+                let area = Area {
+                    x,
+                    y: y + height - line,
+                    width: body_room,
+                    height: line,
+                };
+                place_evidence(&mut layout, evidence, area, inset);
+            }
         }
         y += height;
     }
@@ -613,6 +709,39 @@ pub(crate) fn release_gate_layout(
         ..layout.scrollbar
     };
     layout
+}
+
+/// One line of the hardware evidence: an area's heading on a band beside its disc, every other
+/// line in step with it, and the section's own heading where the page's other headings stand.
+fn place_evidence(layout: &mut ReleaseGateLayout, line: &EvidenceLine, area: Area, inset: i32) {
+    if let Some(colour) = line.colour {
+        layout.bands.push(area);
+        let side = metric(14);
+        layout.evidence.push((
+            Area {
+                x: area.x + inset,
+                y: area.y + (area.height - side) / 2,
+                width: side,
+                height: side,
+            },
+            colour,
+        ));
+    }
+    let text_x = area.x
+        + if line.heads_section {
+            inset
+        } else {
+            metric(CARD_TEXT)
+        };
+    layout.texts.push(ReleaseGateText {
+        area: Area {
+            x: text_x,
+            width: (area.x + area.width - text_x).max(1),
+            ..area
+        },
+        text: line.text.clone(),
+        tone: line.tone,
+    });
 }
 
 /// Where a card's rows stand.
@@ -1280,6 +1409,25 @@ fn mark_card(
     (card, lines)
 }
 
+/// A status disc, drawn as an edge so high contrast brightens it; hollow ones show the band behind.
+fn draw_disc(canvas: &mut Canvas<'_>, disc: Area, color: Color, hollow: bool) {
+    canvas.inked(Ink::Edge, |canvas| pill(canvas, disc, color));
+    if hollow {
+        let theme = mutator_theme();
+        let rim = metric(3).max(1);
+        pill(
+            canvas,
+            Area {
+                x: disc.x + rim,
+                y: disc.y + rim,
+                width: disc.width - 2 * rim,
+                height: disc.height - 2 * rim,
+            },
+            theme.color(theme.palette().flake_hunt.heading_band),
+        );
+    }
+}
+
 fn draw_card(canvas: &mut Canvas<'_>, card: &ReleaseGateCard, line: i32) {
     let theme = mutator_theme();
     let palette = theme.palette();
@@ -1306,19 +1454,13 @@ fn draw_card(canvas: &mut Canvas<'_>, card: &ReleaseGateCard, line: i32) {
         &face,
         State::REST,
     );
-    let mark = |canvas: &mut Canvas<'_>, area, color| {
-        canvas.inked(Ink::Edge, |canvas| pill(canvas, area, color));
+    let bar = Area {
+        x: area.x + metric(7),
+        y: area.y + metric(10),
+        width: metric(6),
+        height: area.height - metric(20),
     };
-    mark(
-        canvas,
-        Area {
-            x: area.x + metric(7),
-            y: area.y + metric(10),
-            width: metric(6),
-            height: area.height - metric(20),
-        },
-        colour,
-    );
+    canvas.inked(Ink::Edge, |canvas| pill(canvas, bar, colour));
     let side = metric(14);
     let rows = CardRows::of(area, line);
     let disc = Area {
@@ -1334,20 +1476,7 @@ fn draw_card(canvas: &mut Canvas<'_>, card: &ReleaseGateCard, line: i32) {
         ReleaseGateDisc::Waiting => (running, true),
         ReleaseGateDisc::Never => (colour, true),
     };
-    mark(canvas, disc, color);
-    if hollow {
-        let rim = metric(3).max(1);
-        pill(
-            canvas,
-            Area {
-                x: disc.x + rim,
-                y: disc.y + rim,
-                width: side - 2 * rim,
-                height: side - 2 * rim,
-            },
-            theme.color(palette.flake_hunt.heading_band),
-        );
-    }
+    draw_disc(canvas, disc, color, hollow);
 }
 
 pub(crate) fn render_release_gate(
@@ -1388,6 +1517,9 @@ pub(crate) fn render_release_gate(
     }
     for band in &layout.bands {
         skins::on(canvas).button(*band, &looks::flake_hunt::band(), State::REST);
+    }
+    for (area, colour) in &layout.evidence {
+        draw_disc(canvas, *area, colour_of(*colour), *colour == Colour::Grey);
     }
     for (area, kind) in layout
         .key

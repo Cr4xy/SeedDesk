@@ -391,5 +391,78 @@
       "@app-payloads-using-seeddesk-app-services",
       "@app-checks-exercising-seeddesk-app-services"
     ]
+  },
+  "file_glob.rs": {
+    "jobs": [
+      "fmt-seeddesk-service-wire",
+      "clippy-seeddesk-service-wire",
+      "build-rust-service-wire",
+      "tests-service-wire",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-renderer",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "@app-test-builds-using-seeddesk-ui",
+      "@app-payloads-using-seeddesk-ui",
+      "py-gate-records",
+      "tests-root-actual-clients",
+      "@app-checks-exercising-seeddesk-ui",
+      "theme-ratchet",
+      "build-theme-check",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "@app-test-builds-using-seeddesk-app-services",
+      "@app-tests-of-seeddesk-app-services",
+      "@app-payloads-using-seeddesk-app-services",
+      "@app-checks-exercising-seeddesk-app-services"
+    ]
+  },
+  "mime_database.rs": {
+    "jobs": [
+      "fmt-seeddesk-service-wire",
+      "clippy-seeddesk-service-wire",
+      "build-rust-service-wire",
+      "tests-service-wire",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-renderer",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "@app-test-builds-using-seeddesk-ui",
+      "@app-payloads-using-seeddesk-ui",
+      "py-gate-records",
+      "tests-root-actual-clients",
+      "@app-checks-exercising-seeddesk-ui",
+      "theme-ratchet",
+      "build-theme-check",
+      "build-calculator-footage",
+      "build-seedterm-footage",
+      "@app-test-builds-using-seeddesk-app-services",
+      "@app-tests-of-seeddesk-app-services",
+      "@app-payloads-using-seeddesk-app-services",
+      "@app-checks-exercising-seeddesk-app-services"
+    ]
+  },
+  "mime_database_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-service-wire",
+      "clippy-seeddesk-service-wire",
+      "build-rust-service-wire",
+      "tests-service-wire"
+    ],
+    "flake": true
   }
 }

@@ -128,6 +128,14 @@ fn actual_settings_window_routes_toolbar_pointer_fields_tabs_and_escape_through_
     // Follow the actual observer's Tab-until-visible path, then click the
     // visible part. Tab may have revealed only the preceding control.
     tab_until_visible(&mut window, &address, false);
+    // The body's edge may still cut through it there; the keys reaching it show it whole.
+    for _ in 0..sheet(app(&mut window)).items.len() {
+        let panel = app(&mut window).configuration_ui.as_ref().unwrap();
+        if panel.focused.as_deref() == Some(address.as_str()) {
+            break;
+        }
+        window.key(Keysym::Tab);
+    }
     let laid = sheet(app(&mut window));
     let area = laid.visible(laid.find(&address).unwrap());
     assert_eq!(

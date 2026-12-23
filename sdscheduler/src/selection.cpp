@@ -103,10 +103,12 @@ struct CachedCompilerEntry
 {
     std::string channel;
     bool pinned = false;
+    std::vector<std::string> targets;
     std::string rustupHome;
     std::string pathEnv;
     FileStamp settingsStamp;
     FileStamp toolchainsStamp;
+    std::vector<FileStamp> targetStamps;
     FileStamp sysRustcStamp;
     std::string identity;
 };
@@ -684,6 +686,81 @@ std::string trustedRustupHome()
         return std::string(homeEnv) + "/.rustup";
     }
     return {};
+}
+
+// The targets a `rust-toolchain.toml` pins, sorted: their order changes no build. The list may span lines, and a
+// list scripts/rust_toolchain.py refuses is refused here too.
+std::vector<std::string> pinnedRustTargets(const std::string& document)
+{
+    const auto refuse = [] {
+        throw std::runtime_error("Expected targets in rust-toolchain.toml to be a list of quoted Rust target names");
+    };
+    std::istringstream lines(document);
+    std::optional<std::string> list;
+    bool open = false;
+    for (std::string line; std::getline(lines, line);) {
+        // No target name holds a '#', so one always starts a comment here.
+        line.resize(std::min(line.size(), line.find('#')));
+        if (!open) {
+            const auto equal = line.find('=');
+            if (equal == std::string::npos || trimAscii(std::string_view(line).substr(0, equal)) != "targets") {
+                continue;
+            }
+            if (list) {
+                refuse();
+            }
+            list.emplace();
+            line.erase(0, equal + 1);
+        }
+        *list += line + " ";
+        open = line.find(']') == std::string::npos;
+    }
+    if (!list) {
+        return {};
+    }
+    const auto value = trimAscii(*list);
+    if (value.size() < 2 || value.front() != '[' || value.back() != ']') {
+        refuse();
+    }
+    std::set<std::string> targets;
+    std::istringstream names(value.substr(1, value.size() - 2));
+    for (std::string name; std::getline(names, name, ',');) {
+        name = trimAscii(name);
+        if (name.empty() && names.eof()) {
+            break;
+        }
+        if (name.size() < 3 || (name.front() != '"' && name.front() != '\'') || name.back() != name.front()) {
+            refuse();
+        }
+        name = name.substr(1, name.size() - 2);
+        // rustup takes "all" for every target there is.
+        if (name.size() > 64 || name.front() == '-' || name.front() == '_' || name == "all" ||
+            name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_-") != std::string::npos ||
+            !targets.insert(name).second) {
+            refuse();
+        }
+    }
+    return {targets.begin(), targets.end()};
+}
+
+// `rustup target add` and `remove` change only `lib/rustlib` inside a release's own toolchain directory, whose name
+// ends in the host triple.
+std::vector<FileStamp> rustlibStamps(const std::string& rustupHome, const std::string& channel)
+{
+    std::map<std::string, FileStamp> stamps;
+    std::error_code error;
+    for (std::filesystem::directory_iterator entry(rustupHome + "/toolchains", error), end; !error && entry != end;
+         entry.increment(error)) {
+        if (startsWith(entry->path().filename().string(), channel + "-")) {
+            const auto rustlib = (entry->path() / "lib" / "rustlib").string();
+            stamps.emplace(rustlib, statStamp(rustlib));
+        }
+    }
+    std::vector<FileStamp> ordered;
+    for (const auto& [path, stamp] : stamps) {
+        ordered.push_back(stamp);
+    }
+    return ordered;
 }
 
 LocalEnvCache& localEnvCache()
@@ -2441,6 +2518,7 @@ std::vector<QueueItem> selectJobsImpl(const std::string& baseCommit, const std::
     const auto compilerIdentity = [&](const Tree& tree, bool isHead) {
         std::string channel = "stable";
         bool pinned = false;
+        std::vector<std::string> targets;
         if (const auto pin = tree.documents.find(toolchainFile); pin != tree.documents.end()) {
             std::istringstream lines(pin->second);
             std::string requiredChannel;
@@ -2461,9 +2539,16 @@ std::vector<QueueItem> selectJobsImpl(const std::string& baseCommit, const std::
             }
             channel = std::move(requiredChannel);
             pinned = true;
+            targets = pinnedRustTargets(pin->second);
         }
-        toolchains[&tree] = channel;
-        if (const auto ready = compilers.find(channel); ready != compilers.end()) {
+        std::string targetNames;
+        for (const auto& target : targets) {
+            targetNames += (targetNames.empty() ? "" : ", ") + target;
+        }
+        // What a person and the per-plan memo tell two pins apart by; the release alone without pinned targets.
+        const auto toolchain = targets.empty() ? channel : channel + " with " + targetNames;
+        toolchains[&tree] = toolchain;
+        if (const auto ready = compilers.find(toolchain); ready != compilers.end()) {
             return ready->second;
         }
         const std::string rustupHome = trustedRustupHome();
@@ -2472,16 +2557,19 @@ std::vector<QueueItem> selectJobsImpl(const std::string& baseCommit, const std::
         const auto settingsStamp = rustupHome.empty() ? FileStamp{} : statStamp(rustupHome + "/settings.toml");
         const auto toolchainsStamp = rustupHome.empty() ? FileStamp{} : statStamp(rustupHome + "/toolchains");
         const auto sysRustcStamp = statStamp("/usr/bin/rustc");
+        const auto targetStamps =
+            targets.empty() || rustupHome.empty() ? std::vector<FileStamp>{} : rustlibStamps(rustupHome, channel);
         // A stand-in's answer never serves a real probe, nor a real one a stand-in's.
         const bool standIn = !selectionOptions.rustupForTests.empty();
         if (!standIn && (toolchainsStamp.exists || sysRustcStamp.exists)) {
             auto& cache = localEnvCache();
             const std::lock_guard lock(cache.mutex);
             for (const auto& entry : cache.compilers) {
-                if (entry.channel == channel && entry.pinned == pinned && entry.rustupHome == rustupHome &&
-                    entry.pathEnv == pathEnv && entry.settingsStamp == settingsStamp &&
-                    entry.toolchainsStamp == toolchainsStamp && entry.sysRustcStamp == sysRustcStamp) {
-                    compilers.emplace(channel, entry.identity);
+                if (entry.channel == channel && entry.pinned == pinned && entry.targets == targets &&
+                    entry.rustupHome == rustupHome && entry.pathEnv == pathEnv && entry.settingsStamp == settingsStamp &&
+                    entry.toolchainsStamp == toolchainsStamp && entry.targetStamps == targetStamps &&
+                    entry.sysRustcStamp == sysRustcStamp) {
+                    compilers.emplace(toolchain, entry.identity);
                     return entry.identity;
                 }
             }
@@ -2516,8 +2604,8 @@ std::vector<QueueItem> selectJobsImpl(const std::string& baseCommit, const std::
                     ": the system rustup is not installed at /usr/bin/rustup or /usr/bin/rustup-init. Repair: sudo "
                     "make run-fast, or install the distribution's rustup package.");
             }
-            compilers.emplace(channel, "Rust " + channel + " is not installed");
-            return compilers.at(channel);
+            compilers.emplace(toolchain, "Rust " + channel + " is not installed");
+            return compilers.at(toolchain);
         }
         std::string identity;
         try {
@@ -2565,6 +2653,35 @@ std::vector<QueueItem> selectJobsImpl(const std::string& baseCommit, const std::
                 identity = "Rust " + channel + " is not installed";
             }
         }
+        if (!targets.empty() && identity.find("commit-hash:") != std::string::npos) {
+            std::set<std::string> installed;
+            try {
+                std::istringstream listed(runRustupShell(
+                    joinCommand(rustupCommand({"target", "list", "--installed", "--toolchain", channel}))));
+                for (std::string line; std::getline(listed, line);) {
+                    installed.insert(trimAscii(line));
+                }
+            } catch (const std::runtime_error&) {
+                // An unanswered list shows no target installed.
+            }
+            std::string missing;
+            for (const auto& target : targets) {
+                if (installed.count(target) == 0) {
+                    missing += (missing.empty() ? "" : ", ") + target;
+                }
+            }
+            if (missing.empty()) {
+                identity += "\ntargets: " + targetNames;
+            } else if (isHead) {
+                // Restart SeedDesk shows this sentence: name the repair.
+                throw std::runtime_error("Rust " + channel + " is missing " + missing +
+                                         ", which rust-toolchain.toml pins, for this account. Install it by running "
+                                         "scripts/cargo.sh install-toolchain in the SeedDesk checkout, as yourself "
+                                         "and not with sudo; make run-fast also installs it.");
+            } else {
+                identity = "Rust " + channel + " is not installed with " + missing;
+            }
+        }
         if (!standIn && (toolchainsStamp.exists || sysRustcStamp.exists) &&
             identity.find("commit-hash:") != std::string::npos) {
             auto& cache = localEnvCache();
@@ -2573,9 +2690,10 @@ std::vector<QueueItem> selectJobsImpl(const std::string& baseCommit, const std::
                 cache.compilers.erase(cache.compilers.begin());
             }
             cache.compilers.push_back(
-                {channel, pinned, rustupHome, pathEnv, settingsStamp, toolchainsStamp, sysRustcStamp, identity});
+                {channel, pinned, targets, rustupHome, pathEnv, settingsStamp, toolchainsStamp, targetStamps,
+                 sysRustcStamp, identity});
         }
-        compilers.emplace(channel, identity);
+        compilers.emplace(toolchain, identity);
         return identity;
     };
 

@@ -991,7 +991,7 @@ fn uncertain_create_requires_unambiguous_complete_readable_evidence() {
 #[test]
 fn regular_descriptions_read_unchanged_profiles_once_but_guarded_inventory_is_fresh() {
     let mut f = crate::test_support::Fixture::new();
-    f.client.set_configuration_enabled(true);
+    f.client.set_for_window(true);
     fixture_profile(&mut f);
     let before = f.calls().iter().filter(|c| *c == "GetSettings").count();
     f.client.describe().unwrap();
@@ -1062,7 +1062,7 @@ fn session_descriptions_do_not_read_all_profiles_or_publish_configuration_invent
         before
     );
     assert!(f.client.take_configuration_events().is_empty());
-    f.client.set_configuration_enabled(true);
+    f.client.set_for_window(true);
     f.client.describe().unwrap();
     assert_eq!(
         f.calls().iter().filter(|c| *c == "ListConnections").count(),

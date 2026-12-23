@@ -62,6 +62,25 @@ theme_fns! {
     role_field_padding => page_keyboard_field_padding;
 }
 
+/// What is kept free between a column and its scrollbar.
+pub fn scrollbar_gap() -> i32 {
+    seeddesk_ui::appearance::metric(4)
+}
+
+/// One answer of the layout memory: its ring, and words that wrap rather than being shortened.
+pub fn radio() -> seeddesk_app_widgets::choice::RadioStyle {
+    seeddesk_app_widgets::choice::RadioStyle {
+        label_size: text_size(),
+        ..seeddesk_app_widgets::choice::RadioStyle::standard()
+    }
+}
+pub fn radio_line() -> i32 {
+    seeddesk_ui::appearance::metric(19)
+}
+pub fn radio_gap() -> i32 {
+    seeddesk_ui::appearance::metric(8)
+}
+
 pub fn role_radius() -> i32 {
     shape(|s| s.page_keyboard_radius)
 }

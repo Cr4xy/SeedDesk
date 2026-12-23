@@ -232,6 +232,16 @@
       "reason": "opt-in performance workload"
     },
     {
+      "path": "apps/notepad/src/performance.rs",
+      "function": "lay_out_an_unchanged_medium_wrapped_document_again",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/notepad/src/performance.rs",
+      "function": "redraw_a_side_by_side_comparison",
+      "reason": "opt-in performance workload"
+    },
+    {
       "path": "apps/notepad/src/view.rs",
       "function": "snapshots_for_a_person_to_look_at",
       "reason": "paints pictures for a person to look at"
@@ -249,6 +259,31 @@
     {
       "path": "apps/paint/src/performance.rs",
       "function": "fill_a_large_connected_region",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/paint/src/performance.rs",
+      "function": "redraw_a_large_picture_shown_smaller",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/paint/src/performance.rs",
+      "function": "follow_the_pointer_over_the_picture",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/paint/src/performance.rs",
+      "function": "draw_one_step_of_a_stroke",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/paint/src/performance.rs",
+      "function": "pull_a_box_one_step_further",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/paint/src/performance.rs",
+      "function": "put_one_dot_down",
       "reason": "opt-in performance workload"
     },
     {
@@ -334,6 +369,11 @@
     {
       "path": "apps/task-manager/src/performance.rs",
       "function": "refresh_cycle_with_screen_reader",
+      "reason": "opt-in performance workload"
+    },
+    {
+      "path": "apps/task-manager/src/performance.rs",
+      "function": "performance_refresh_with_hours_of_history",
       "reason": "opt-in performance workload"
     },
     {
@@ -775,6 +815,11 @@
       "path": "crates/seeddesk-private-bus/src/session_bus_lifetime_tests.rs",
       "function": "lifetime_helper",
       "reason": "invoked only within the owned lifetime-test namespace"
+    },
+    {
+      "path": "crates/seeddesk-renderer/src/server/footage.rs",
+      "function": "recorded_daemon",
+      "reason": "subprocess entry: the render daemon a footage recording starts"
     },
     {
       "path": "crates/seeddesk-workflow/tests/performance.rs",

@@ -58,6 +58,11 @@ static CATALOG: Catalog = Catalog::new(
 pub fn text(language: Language, key: &str) -> &'static str {
     CATALOG.static_text(language, key)
 }
+pub fn format(language: Language, key: &str, arguments: &[(&str, &str)]) -> String {
+    CATALOG
+        .format(language, key, arguments, None)
+        .expect("validated tablet message")
+}
 #[cfg(test)]
 mod tests {
     use super::*;

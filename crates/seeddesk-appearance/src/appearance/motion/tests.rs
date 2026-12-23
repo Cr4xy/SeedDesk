@@ -1,9 +1,11 @@
 //! The theme's motion and the faces a surface eases, on a clock the tests
 //! name instant by instant.
 
+use super::super::theme::effect_material::{EffectMaterial, MaterialName};
 use super::super::theme::motion::{
-    travelled, Curve, Easing, Flash, Flourish, Minimise, Morph, Motion, Reveal, Scale, Settle,
-    Step, Steps, SwitchStyle, Transition, MAX_STAGGER, MAX_WINDOW_DURATION_MS, MIN_FLASH_HALF_MS,
+    travelled, Curve, Easing, Flash, Minimise, Morph, Motion, Reveal, Scale, Settle, Step, Steps,
+    SwitchStyle, Transition, MAX_STAGGER, MAX_WINDOW_CLOSE_DURATION_MS, MAX_WINDOW_DURATION_MS,
+    MIN_FLASH_HALF_MS,
 };
 use super::super::theme::{named, Color, Published, Theme, ThemeName, SHIPPED};
 use super::super::{adopt, Preferences, Snapshot};
@@ -237,9 +239,7 @@ fn linear_minimise(duration_ms: u32, scale: f32) -> Minimise {
         scale,
         toward_button: 1.0,
         steps: Steps::NONE,
-        effect: None,
-        flourish: Flourish::None,
-        deform: None,
+        effect_material: None,
     }
 }
 
@@ -284,9 +284,25 @@ fn a_theme_moving_past_what_a_person_can_follow_is_refused() {
                 [0.0, 0.0],
             ))
         }),
+        ("window_close", |m| {
+            m.window_close = Some(Reveal::plain(
+                MAX_WINDOW_CLOSE_DURATION_MS + 1,
+                Easing::Curve(Curve::Linear),
+                0.0,
+                1.0,
+                [0.0, 0.0],
+            ))
+        }),
         ("only a window", |m| {
             let mut reveal = Reveal::plain(200, Easing::Curve(Curve::Linear), 0.0, 1.0, [0.0, 0.0]);
-            reveal.flourish = Flourish::CrtLine;
+            reveal.effect_material = Some(EffectMaterial {
+                id: MaterialName::new("menu-glow").expect("named"),
+                uniforms: None,
+                margin: [0.0; 4],
+                origin_uniform: None,
+                hold_uniform: None,
+                front: None,
+            });
             m.menu_open = Some(reveal);
         }),
         ("keyframes in order", |m| {
@@ -321,20 +337,9 @@ fn a_theme_moving_past_what_a_person_can_follow_is_refused() {
                 ..morph(300)
             })
         }),
-        ("parameter slots", |m| {
-            m.window_maximise = Some(Morph {
-                effect: Some(
-                    serde_json::from_value(json!({ "name": "burn", "parameters": {
-                        "ember": "#ffffff", "scorch": "#000000", "edge": 0.1, "grain": 20 } }))
-                    .expect("a burn"),
-                ),
-                ..morph(300)
-            })
-        }),
         ("window_unminimise", |m| {
             m.window_unminimise = Some(Minimise {
                 steps: Steps::of(&[keyframe(0.6), keyframe(0.3)]).expect("two"),
-                flourish: Flourish::Beam,
                 ..linear_minimise(300, 0.2)
             })
         }),
@@ -368,9 +373,7 @@ fn morph(duration_ms: u32) -> Morph {
         anchor: [0.5, 0.5],
         steps: Steps::NONE,
         stagger: [0.0, 0.0],
-        effect: None,
-        flourish: Flourish::None,
-        deform: None,
+        effect_material: None,
     }
 }
 
@@ -417,7 +420,6 @@ fn minimising_aims_at_the_button_and_its_keyframes_swing_about_that_way() {
             offset: [10.0, 0.0],
         }])
         .expect("one"),
-        flourish: Flourish::Beam,
         ..linear_minimise(300, 0.2)
     };
     let reveal = minimise.reveal([400.0, 200.0]);
@@ -435,7 +437,6 @@ fn minimising_aims_at_the_button_and_its_keyframes_swing_about_that_way() {
         .chain(&drawn.offset)
         .zip([1.0, 1.0, 0.0, 0.0])
         .all(|(value, drawn)| (value - drawn).abs() < 1e-5));
-    assert_eq!(reveal.flourish, Flourish::Beam);
 }
 
 #[test]
@@ -451,14 +452,6 @@ fn every_shipped_theme_moves_within_bounds_and_paper_animates_what_original_leav
     assert!(paper.window_open.is_some() && paper.window_close.is_some());
     assert!(paper.window_minimise.is_some());
     let vitrail = named("vitrail").expect("Vitrail ships").motion;
-    assert_eq!(
-        vitrail.window_minimise.expect("minimise").flourish,
-        Flourish::Cathedral
-    );
-    assert_eq!(
-        vitrail.window_maximise.expect("maximise").flourish,
-        Flourish::Cathedral
-    );
     assert_eq!(
         vitrail.desktop_switch.expect("switch").style,
         SwitchStyle::Triptych
@@ -484,21 +477,24 @@ fn mutate_published(published: &Published, edit: impl FnOnce(&mut Value)) -> Pub
     Published::read(document.to_string().as_bytes()).expect("read")
 }
 
-/// Forward-compat guard: unknown effect parameters are ignored and unknown effect kinds fall back
-/// to this build's transition instead of rejecting the theme.
+/// Backward-compat guard: legacy `motion.*.effect` blocks in older published themes are stripped
+/// cleanly so the rest of the transition (duration and `effect_material`) still reads.
 #[test]
 fn a_published_window_effect_this_build_cannot_draw_whole_is_drawn_as_far_as_it_can() {
     let published = Published {
         accent: crate::appearance::Accent::ORIGINAL,
         theme: named("paper").expect("Paper ships"),
     };
-    let read = mutate_published(&published, |newer| {
-        newer["theme"]["motion"]["window_close"]["effect"]["parameters"]["crackle"] = json!(0.5);
-        newer["theme"]["motion"]["window_close"]["duration_ms"] = json!(500);
-        newer["theme"]["motion"]["window_open"]["effect"] = json!({
+    let read = mutate_published(&published, |older| {
+        older["theme"]["motion"]["window_close"]["effect"] = json!({
+            "name": "burn",
+            "parameters": { "ember": "#ffffff", "scorch": "#000000", "edge": 0.1, "grain": 20 }
+        });
+        older["theme"]["motion"]["window_close"]["duration_ms"] = json!(500);
+        older["theme"]["motion"]["window_open"]["effect"] = json!({
             "name": "melt", "parameters": { "drip": 3 }
         });
-        newer["theme"]["motion"]["window_open"]["duration_ms"] = json!(300);
+        older["theme"]["motion"]["window_open"]["duration_ms"] = json!(300);
     });
     let closing = read
         .theme
@@ -506,22 +502,128 @@ fn a_published_window_effect_this_build_cannot_draw_whole_is_drawn_as_far_as_it_
         .window_close
         .expect("Paper still closes windows");
     assert_eq!(
-        closing.effect,
+        closing.effect_material,
         published
             .theme
             .motion
             .window_close
-            .and_then(|close| close.effect),
-        "the fire is drawn without the parameter this build does not know"
+            .and_then(|close| close.effect_material),
     );
     assert_eq!(
         closing.duration_ms, 500,
         "the rest of the transition is the publisher's"
     );
     assert_eq!(
-        read.theme.motion.window_open, published.theme.motion.window_open,
-        "a transition naming an effect this build lacks keeps this build's own"
+        read.theme.motion.window_open.expect("opens").duration_ms,
+        300,
+        "legacy effect is stripped rather than rejecting the transition"
     );
+}
+
+/// A newer SeedDesk may write an `effect_material` this build cannot read, or one past this
+/// build's bounds: the transition is still the publisher's, without the unreadable material.
+#[test]
+fn a_published_effect_material_this_build_cannot_read_leaves_the_rest_of_its_transition() {
+    let published = Published {
+        accent: crate::appearance::Accent::ORIGINAL,
+        theme: named("paper").expect("Paper ships"),
+    };
+    for newer in [
+        json!({"id": "paper-burn", "glow": 1}),
+        json!({"id": "paper-burn", "front": {"shape": "spiral", "at": [0, 1]}}),
+        json!({"id": "paper-burn", "margin": [0, 400, 0, 0]}),
+    ] {
+        let read = mutate_published(&published, |document| {
+            let close = &mut document["theme"]["motion"]["window_close"];
+            close["effect_material"] = newer.clone();
+            close["duration_ms"] = json!(500);
+        });
+        let closing = read
+            .theme
+            .motion
+            .window_close
+            .expect("Paper still closes windows");
+        assert_eq!(closing.duration_ms, 500, "{newer}");
+        assert_eq!(closing.effect_material, None, "{newer}");
+    }
+}
+
+/// A theme this build does not ship is published naming its window effects, which nothing takes
+/// on trust: where the catalogue is known they are held to the bundle it holds, and dropped where
+/// that names no such effect.
+#[test]
+fn a_repository_theme_s_window_effects_are_held_to_the_catalogue_s_bundle() {
+    use crate::appearance::theme::{repository, BundleMaterialRole};
+    use crate::appearance::Accent;
+    let reference = repository::reference("demo", "paper").expect("a reference");
+    let mut theme = named("paper").expect("Paper ships");
+    theme.name.clone_from(&reference);
+    let theme = theme.resolved(Accent::ORIGINAL);
+    let published = Published {
+        accent: Accent::ORIGINAL,
+        theme: theme.clone(),
+    };
+    let read = Published::read(&published.to_bytes().expect("written")).expect("read");
+    assert_eq!(read.theme.bundle, None);
+    assert_eq!(read.theme.motion, theme.motion);
+    assert!(theme.motion.effect_materials().count() >= 2);
+    let unreadable = mutate_published(&published, |document| {
+        document["theme"]["motion"]["window_close"]["effect_material"]["glow"] = json!(1);
+    });
+    let closing = unreadable.theme.motion.window_close.expect("it closes");
+    assert_eq!(closing.effect_material, None);
+
+    let preferences = Preferences {
+        theme: ThemeName::new(&reference).expect("a name"),
+        ..Preferences::default()
+    };
+    let chosen = |entry: Option<Theme>| {
+        let before = repository::available();
+        let mut offered = (*before).clone();
+        offered
+            .themes
+            .extend(entry.map(|theme| repository::AvailableTheme {
+                reference: reference.clone(),
+                repository: Some("demo".into()),
+                commit: Some("a".repeat(40)),
+                preview_owner: None,
+                request: None,
+                theme: std::sync::Arc::new(theme),
+            }));
+        repository::adopt_available(std::sync::Arc::new(offered));
+        let chosen = Theme::chosen(&preferences, Some(&read));
+        repository::adopt_available(before);
+        chosen
+    };
+    assert_eq!(chosen(None), read.theme, "an app without the catalogue");
+    let shown = chosen(Some(theme.clone()));
+    assert_eq!(shown.bundle, theme.bundle);
+    assert_eq!(shown.motion, theme.motion);
+
+    // The catalogue already holds a later commit than the one published.
+    let closing = theme.motion.window_close.expect("Paper closes windows");
+    let burn = closing.effect_material.expect("through its own shader").id;
+    let mut without = theme.clone();
+    let bundle = without.bundle.as_mut().expect("Paper has a bundle");
+    bundle
+        .materials
+        .retain(|material| material.id != burn.as_str());
+    let mut otherwise = theme.clone();
+    let bundle = otherwise.bundle.as_mut().expect("Paper has a bundle");
+    for material in &mut bundle.materials {
+        if material.id == burn.as_str() {
+            material.role = BundleMaterialRole::SurfaceMaterial;
+        }
+    }
+    let mut unbundled = theme.clone();
+    unbundled.bundle = None;
+    for later in [without, otherwise, unbundled] {
+        let shown = chosen(Some(later.clone()));
+        assert_eq!(shown.bundle, later.bundle);
+        let close = shown.motion.window_close.expect("it still closes");
+        assert_eq!(close.effect_material, None);
+        assert_eq!(close.duration_ms, closing.duration_ms);
+    }
 }
 
 #[test]
@@ -538,6 +640,8 @@ fn a_published_theme_carries_its_motion_and_one_from_before_motion_keeps_the_rea
     };
     let bytes = published.to_bytes().expect("written");
     let read = Published::read(&bytes).expect("read");
+    // Its bundle stays with the desktop; the materials its transitions name are published.
+    assert_eq!(read.theme.bundle, None);
     assert_eq!(read.theme.motion, published.theme.motion);
 
     let read = mutate_published(&published, |over| {
@@ -563,7 +667,7 @@ fn a_published_theme_carries_its_motion_and_one_from_before_motion_keeps_the_rea
     let read = mutate_published(&published, |newer| {
         newer["theme"]["motion"]["window_maximise"] = json!({
             "duration_ms": 300, "easing": "linear", "opacity": 1.0, "scale": 1.0,
-            "offset": [0.0, 0.0], "effect": { "name": "melt", "parameters": {} } });
+            "offset": [0.0, 0.0], "warp": { "name": "melt", "parameters": {} } });
         newer["theme"]["motion"]["window_minimise"]["swirl"] = json!(3);
     });
     assert_eq!(read.theme.motion.window_maximise, None);

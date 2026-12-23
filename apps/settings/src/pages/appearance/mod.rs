@@ -28,6 +28,10 @@ pub mod theme {
         crate::theme::scaled_spacing(|s| s.page_appearance_row_height)
     }
 
+    pub fn scrollbar_width() -> i32 {
+        crate::theme::scaled_spacing(|s| s.page_keyboard_scrollbar_width)
+    }
+
     /// Full-width shared tab strip whose active-tab mark uses the currently previewed accent.
     pub fn tab_strip() -> seeddesk_app_widgets::tabs::TabStyle {
         seeddesk_app_widgets::tabs::TabStyle {

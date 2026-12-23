@@ -2,7 +2,7 @@
 //! name, verified against size and SHA-256 before rename so final paths are verified, and only one
 //! model is kept on disk at a time (completing one removes others).
 
-use crate::models::{Model, ModelFile};
+use crate::models::{ModelFile, Published};
 use seeddesk_app_storage::lock::{HeldLock, LockPurpose};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -66,15 +66,15 @@ impl Store {
         Self { root }
     }
 
-    pub fn directory(&self, model: &Model) -> PathBuf {
-        self.root.join(model.directory)
+    pub fn directory(&self, model: &dyn Published) -> PathBuf {
+        self.root.join(model.directory())
     }
 
-    pub fn path(&self, model: &Model, file: &ModelFile) -> PathBuf {
+    pub fn path(&self, model: &dyn Published, file: &ModelFile) -> PathBuf {
         self.directory(model).join(file.name)
     }
 
-    pub fn complete(&self, model: &Model) -> bool {
+    pub fn complete(&self, model: &dyn Published) -> bool {
         model.files().iter().all(|file| {
             fs::metadata(self.path(model, file)).is_ok_and(|found| found.len() == file.size)
         })
@@ -84,7 +84,7 @@ impl Store {
     /// of the whole model that are here so far and its total.
     pub fn fetch(
         &self,
-        model: &Model,
+        model: &dyn Published,
         fetch: &mut dyn Fetch,
         progress: &mut dyn FnMut(u64, u64),
     ) -> Result<(), ModelProblem> {
@@ -125,7 +125,7 @@ impl Store {
 
     fn fetch_file(
         &self,
-        model: &Model,
+        model: &dyn Published,
         file: &ModelFile,
         partial: &Path,
         fetch: &mut dyn Fetch,
@@ -150,18 +150,18 @@ impl Store {
         Ok(())
     }
 
-    fn keep_only(&self, model: &Model) {
+    fn keep_only(&self, model: &dyn Published) {
         let Ok(entries) = fs::read_dir(&self.root) else {
             return;
         };
         for entry in entries.flatten() {
-            if entry.file_name() != model.directory {
+            if entry.file_name() != model.directory() {
                 let _ = fs::remove_dir_all(entry.path());
             }
         }
     }
 
-    pub fn forget(&self, model: &Model) {
+    pub fn forget(&self, model: &dyn Published) {
         let _ = fs::remove_dir_all(self.directory(model));
     }
 
@@ -221,7 +221,7 @@ impl Fetch for Network {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::models::Size;
+    use crate::models::{Model, Size};
     use std::collections::HashMap;
 
     #[derive(Default)]

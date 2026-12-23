@@ -143,6 +143,14 @@
     ],
     "flake": true
   },
+  "fitted_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-media",
+      "@app-tests-of-seeddesk-app-media",
+      "clippy-seeddesk-app-media"
+    ],
+    "flake": true
+  },
   "gif.rs": {
     "jobs": [
       "fmt-seeddesk-app-media",

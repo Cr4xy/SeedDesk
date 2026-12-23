@@ -280,6 +280,17 @@ fn saving_display_configuration_releases_input_but_retains_pending_work() {
     assert!(display_confirmation_visible(&failed));
 }
 
+/// Turns one connector on or off in the open panel, as its own row does.
+fn set_display_enabled(state: &mut DesktopState, connector: &str, enabled: bool) -> bool {
+    let index = settings_state(state)
+        .unwrap()
+        .connectors
+        .iter()
+        .position(|name| name == connector)
+        .unwrap();
+    edit_open_settings(state, index, DisplayEdit::Enabled(enabled))
+}
+
 #[test]
 fn connected_display_enable_drafts_keep_identity_and_one_usable_output() {
     let mut state = open_settings_panel(two_desk_state());

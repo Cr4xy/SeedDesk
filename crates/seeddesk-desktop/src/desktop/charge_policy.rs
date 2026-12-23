@@ -292,7 +292,7 @@ fn charge_percent(percent: Option<u8>) -> String {
 }
 
 fn charge_outcome_label(outcome: PowerOutcome) -> &'static str {
-    match outcome {
+    ui_static(match outcome {
         PowerOutcome::Accepted => "Confirmed by the power service",
         PowerOutcome::Unavailable => "Charge limiting unavailable",
         PowerOutcome::Inhibited => "Permission to change charge limits was refused",
@@ -301,7 +301,7 @@ fn charge_outcome_label(outcome: PowerOutcome) -> &'static str {
         PowerOutcome::DeviceChanged => {
             "Battery changed; the earlier firmware setting may have changed"
         }
-    }
+    })
 }
 
 pub(super) fn charge_notice(charge: &ChargePolicy) -> Option<String> {
@@ -310,23 +310,25 @@ pub(super) fn charge_notice(charge: &ChargePolicy) -> Option<String> {
         .as_ref()
         .is_some_and(ChargeRequest::unconfirmed)
     {
-        return Some("Charge-limit change was not confirmed. Firmware may have changed. Still waiting for the power service; no retry was sent.".into());
+        return Some(ui_text("Charge-limit change was not confirmed. Firmware may have changed. Still waiting for the power service; no retry was sent."));
     }
     if let Some(refusal) = charge.refusal {
-        return Some(match refusal {
+        return Some(ui_text(match refusal {
             ChargeRefusal::Unavailable => "Charge limiting unavailable. The battery must report support and its current setting in an active session.",
             ChargeRefusal::DeviceChanged => "The selected battery is unavailable or changed. Choose a battery in Power settings.",
-        }.into());
+        }));
     }
     charge
         .last
         .as_ref()
         .filter(|r| charge.pending.is_none() && r.outcome != PowerOutcome::Accepted)
         .map(|r| {
-            format!(
-                "{}. Battery: {}.",
-                charge_outcome_label(r.outcome),
-                r.battery.name
+            ui_format(
+                "{outcome}. Battery: {name}.",
+                &[
+                    ("outcome", charge_outcome_label(r.outcome)),
+                    ("name", &r.battery.name),
+                ],
             )
         })
 }

@@ -316,13 +316,9 @@ fn list(app: &App, area: Rect) -> ListLayout {
     let rows = app.rows();
     let content_height = rows.iter().map(|row| row.height()).sum::<i32>();
     let inner = area.inset(1);
-    let scrolling = content_height > inner.height;
-    let (rows_area, track) = if scrolling {
-        let (rows_area, track) = inner.split_right(theme::role_scrollbar_width());
-        (rows_area, track)
-    } else {
-        (inner, Rect::EMPTY)
-    };
+    // Keep the gutter even when no scrollbar is needed, so a device found by
+    // a search never moves what the rows show sideways.
+    let (rows_area, track) = inner.split_right(theme::role_scrollbar_width());
 
     let mut headings = Vec::new();
     let mut placed = Vec::new();
@@ -453,6 +449,16 @@ mod tests {
     }
 
     #[test]
+    fn devices_a_search_finds_move_nothing_on_a_row_sideways() {
+        let few = compute(&fixture::app()).list;
+        let many = compute(&fixture::crowded(60)).list;
+        assert!(!few.bar.is_shown() && many.bar.is_shown());
+        assert_eq!(few.rows_area, many.rows_area);
+        assert_eq!(few.rows[0].area.width, many.rows[0].area.width);
+        assert_eq!(few.rows[0].signal.x, many.rows[0].signal.x);
+    }
+
+    #[test]
     fn the_words_beside_a_box_to_tick_press_the_box() {
         let layout = compute(&fixture::app());
         assert_eq!(
@@ -500,7 +506,7 @@ mod tests {
     fn the_scrollbar_appears_only_when_there_is_more_than_fits() {
         let app = fixture::app();
         let layout = compute(&app);
-        assert!(layout.list.bar.track.is_empty());
+        assert!(!layout.list.bar.is_shown());
         assert!(layout.list.bar.thumb.is_empty());
 
         let app = fixture::crowded(40);

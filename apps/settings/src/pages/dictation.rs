@@ -6,6 +6,7 @@ use crate::localization::{message, text as t, Failure};
 use seeddesk_app_services::desktop_service::NoAnswer;
 use seeddesk_control_ui::{Action, DropdownOption, Model, Row, View};
 use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const SERVICE: &str = "dictation";
@@ -87,6 +88,37 @@ fn relay(_: &[u8]) -> Result<Vec<u8>, NoAnswer> {
     ))
 }
 
+/// The folder the dictation helper keeps its downloaded models in (`Store::of_account` in
+/// `apps/dictation`).
+#[cfg(not(test))]
+fn account_models() -> Option<PathBuf> {
+    seeddesk_app_storage::homes::Home::Data
+        .of_session()
+        .map(|data| data.join("seeddesk").join("dictation"))
+}
+
+#[cfg(test)]
+fn account_models() -> Option<PathBuf> {
+    None
+}
+
+/// Whether any model, or part of one, takes up disk space in `models`: its directories hold
+/// nothing but their lock files otherwise.
+fn holds_a_model(models: &Path) -> bool {
+    let files = |directory: PathBuf| {
+        std::fs::read_dir(directory)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|file| file.file_name() != ".lock")
+    };
+    std::fs::read_dir(models)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|model| files(model.path()))
+}
+
 const ON: &str = "dictation-on";
 const MODEL: &str = "dictation-model:";
 const LANGUAGE: &str = "dictation-language:";
@@ -124,6 +156,14 @@ pub struct Dictation {
     relay: Relay,
     preferences: Option<Preferences>,
     error: Option<Failure>,
+    /// Where the helper keeps its models, if this session names a data folder.
+    models: Option<PathBuf>,
+    /// Whether `models` held one when last looked at.
+    downloaded: bool,
+    /// The person asked for the model to go, and it was still there when last looked at.
+    removing: bool,
+    /// The model could not be deleted from disk.
+    stuck: bool,
 }
 
 impl Default for Dictation {
@@ -143,7 +183,63 @@ impl Dictation {
             relay,
             preferences: None,
             error: None,
+            models: account_models(),
+            downloaded: false,
+            removing: false,
+            stuck: false,
         }
+    }
+
+    /// Looks whether a model is on disk, finishing a removal the person asked for. The helper
+    /// deletes its models itself as it quits; this deletes what it left, and everything when
+    /// dictation was off already and no helper runs.
+    fn look_at_models(&mut self, finish_removal: bool) {
+        let Some(models) = &self.models else {
+            self.removing = false;
+            return;
+        };
+        self.downloaded = holds_a_model(models);
+        let off = self.preferences.as_ref().is_some_and(|p| !p.enabled);
+        if self.downloaded && self.removing && finish_removal && off {
+            if let Err(error) = std::fs::remove_dir_all(models) {
+                eprintln!("settings: cannot delete the speech model: {error}");
+            }
+            self.downloaded = holds_a_model(models);
+            self.stuck = self.downloaded;
+            self.removing = false;
+        }
+        if !self.downloaded || !off {
+            self.removing = false;
+            self.stuck = false;
+        }
+    }
+
+    /// Deletes the model, turning dictation off first. The desktop can ask only a running helper
+    /// to delete its model, so with dictation off this page does it.
+    fn remove(&mut self) {
+        self.query();
+        if self.error.is_some() {
+            return;
+        }
+        let on = self.preferences.as_ref().is_some_and(|p| p.enabled);
+        if on {
+            self.call(&Request::Remove {
+                service: SERVICE,
+                version: SERVICE_VERSION,
+            });
+            if self.error.is_some() {
+                return;
+            }
+        }
+        self.removing = true;
+        self.look_at_models(!on);
+    }
+
+    fn query(&mut self) {
+        self.call(&Request::Query {
+            service: SERVICE,
+            version: SERVICE_VERSION,
+        });
     }
 
     fn call(&mut self, request: &Request<'_>) {
@@ -153,12 +249,8 @@ impl Dictation {
                 self.preferences = Some(preferences);
                 self.error = None;
             }
-            Err(failure) => {
-                if !changes {
-                    self.preferences = None;
-                }
-                self.error = Some(failure);
-            }
+            // What the desktop last said stays on the page beside the reason it did not answer.
+            Err(failure) => self.error = Some(failure),
         }
     }
 
@@ -277,7 +369,6 @@ impl Model for Dictation {
         });
         let unbound = t("no keys");
         let mut rows = vec![
-            Row::heading("dictation-heading", t("Dictation")),
             Row::text(
                 "dictation-how",
                 message(
@@ -340,30 +431,47 @@ impl Model for Dictation {
         ));
         let words = Self::download_words(&preferences.download);
         let failed = words.as_ref().is_some_and(|(_, failed)| *failed);
-        if let Some((words, false)) = &words {
-            rows.push(Row::text("dictation-state", words.clone()));
-        }
         rows.push(Row::button(RETRY, t("Try again"), loaded && failed));
         rows.push(Row::button(
             REMOVE,
-            t("Turn off and delete the speech model"),
+            if loaded && !preferences.enabled {
+                crate::service_locale::text("Delete the speech model")
+            } else {
+                t("Turn off and delete the speech model")
+            },
             loaded
-                && preferences.enabled
-                && matches!(
-                    preferences.download,
-                    Download::Ready | Download::Failed { .. }
-                ),
+                && !self.removing
+                && if preferences.enabled {
+                    matches!(
+                        preferences.download,
+                        Download::Ready | Download::Failed { .. }
+                    )
+                } else {
+                    self.downloaded
+                },
         ));
         for row in &mut rows[under..] {
             row.indent = 1;
         }
         rows.push(Row::button(REFRESH, t("Refresh"), true));
+        // Below every control, so a line that comes, goes or wraps differently moves none of them.
+        if let Some((words, false)) = &words {
+            rows.push(Row::text("dictation-state", words.clone()));
+        }
         // A failed download is the one thing here asking for attention, so
         // it stands in the notice band; everything else is the page itself.
         let notice = self
             .error
             .as_ref()
             .map(Failure::render)
+            .or_else(|| {
+                self.stuck.then(|| {
+                    crate::service_locale::text(
+                        "The speech model could not be deleted. Press Delete the speech model to try again.",
+                    )
+                    .to_owned()
+                })
+            })
             .or_else(|| words.filter(|(_, failed)| *failed).map(|(words, _)| words));
         View {
             title: t("Dictation").into(),
@@ -389,10 +497,10 @@ impl Model for Dictation {
                 service: SERVICE,
                 version: SERVICE_VERSION,
             }),
-            REMOVE => self.call(&Request::Remove {
-                service: SERVICE,
-                version: SERVICE_VERSION,
-            }),
+            REMOVE => {
+                self.remove();
+                return;
+            }
             other => {
                 if let Some(model) = other.strip_prefix(MODEL) {
                     let model = model.to_owned();
@@ -403,22 +511,22 @@ impl Model for Dictation {
                 }
             }
         }
+        self.look_at_models(false);
     }
 
     fn refresh(&mut self) {
-        self.call(&Request::Query {
-            service: SERVICE,
-            version: SERVICE_VERSION,
-        });
+        self.query();
+        self.look_at_models(true);
     }
 
-    /// A download under way is followed closely enough to see it move.
+    /// A download or removal under way is followed closely enough to see it move; nothing else
+    /// here changes unless the person changes it.
     fn refresh_within(&self) -> Option<Duration> {
-        match self.preferences.as_ref().map(|p| &p.download) {
-            Some(Download::Downloading { .. } | Download::Starting) => Some(Duration::from_secs(1)),
-            // The form's ordinary pace for a model that asks a service.
-            _ => Some(Duration::from_secs(2)),
-        }
+        let downloading = matches!(
+            self.preferences.as_ref().map(|p| &p.download),
+            Some(Download::Downloading { .. } | Download::Starting)
+        );
+        (downloading || self.removing).then_some(Duration::from_secs(1))
     }
 }
 
@@ -460,6 +568,11 @@ mod tests {
         ]);
         page.refresh();
         let view = page.view();
+        assert!(
+            view.rows.iter().all(|row| row.label != view.title),
+            "the window's header names the page already"
+        );
+        crate::test_support::keep_form_at_every_size(&view);
         assert!(row(&view, ON).enabled);
         assert_eq!(
             row(&view, ON).kind,
@@ -480,6 +593,109 @@ mod tests {
             "Downloading the speech model: 40 of 79 MB."
         );
         assert_eq!(page.refresh_within(), Some(Duration::from_secs(1)));
+    }
+
+    fn models(directory: &seeddesk_app_storage::test_support::Directory) -> PathBuf {
+        directory.write("dictation/whisper-base/.lock", "");
+        directory.write("dictation/whisper-base/encoder.onnx", "model");
+        directory.join("dictation")
+    }
+
+    #[test]
+    fn a_model_left_by_dictation_that_is_off_can_be_deleted_without_turning_it_on() {
+        let directory =
+            seeddesk_app_storage::test_support::Directory::new("settings-dictation-off");
+        let off = || reply(false, serde_json::json!({ "state": "off" }));
+        let (mut page, asked) = desktop(vec![off(), off()]);
+        page.models = Some(models(&directory));
+        page.refresh();
+        let view = page.view();
+        assert!(row(&view, REMOVE).enabled);
+        assert_eq!(row(&view, REMOVE).label, "Delete the speech model");
+        assert_eq!(page.refresh_within(), None);
+        press(&mut page, REMOVE);
+        assert!(!directory.join("dictation").exists());
+        assert!(
+            asked
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|request| request["operation"] == "query"),
+            "the desktop has no helper to ask"
+        );
+        let view = page.view();
+        assert_eq!(view.notice, None);
+        assert!(!row(&view, REMOVE).enabled);
+        assert_eq!(page.refresh_within(), None);
+    }
+
+    #[test]
+    fn turning_off_and_deleting_is_followed_until_the_model_is_gone() {
+        let directory = seeddesk_app_storage::test_support::Directory::new("settings-dictation-on");
+        let off = || reply(false, serde_json::json!({ "state": "off" }));
+        let on = || reply(true, serde_json::json!({ "state": "ready" }));
+        let (mut page, asked) = desktop(vec![on(), on(), off(), off()]);
+        page.models = Some(models(&directory));
+        page.refresh();
+        assert_eq!(
+            row(&page.view(), REMOVE).label,
+            "Turn off and delete the speech model"
+        );
+        press(&mut page, REMOVE);
+        assert_eq!(asked.lock().unwrap()[2]["operation"], "remove");
+        assert_eq!(page.refresh_within(), Some(Duration::from_secs(1)));
+        assert!(!row(&page.view(), REMOVE).enabled);
+        // The helper ended without deleting it.
+        page.refresh();
+        assert!(!directory.join("dictation").exists());
+        assert_eq!(page.refresh_within(), None);
+    }
+
+    #[test]
+    fn an_unanswered_look_keeps_what_the_desktop_last_said() {
+        let downloading = serde_json::to_vec(&reply(
+            true,
+            serde_json::json!({ "state": "downloading", "done": 1_000_000, "total": 79_375_095 }),
+        ))
+        .unwrap();
+        let (relay, _) = relay::queued(vec![
+            Ok(downloading),
+            Err(NoAnswer::Unreachable("reloading".into())),
+        ]);
+        let mut page = Dictation::with_relay(relay);
+        page.refresh();
+        page.refresh();
+        let view = page.view();
+        assert!(view.notice.is_some());
+        assert!(row(&view, ON).enabled);
+        assert_eq!(
+            row(&view, ON).kind,
+            seeddesk_control_ui::RowKind::Check(true)
+        );
+        assert!(row(&view, "dictation-how").label.contains("Super+H"));
+        assert_eq!(
+            page.refresh_within(),
+            Some(Duration::from_secs(1)),
+            "the download is still followed"
+        );
+    }
+
+    #[test]
+    fn the_download_line_stands_below_every_control_and_an_idle_page_asks_nothing() {
+        for (enabled, state, shown, pace) in [
+            (false, "off", false, None),
+            (true, "ready", true, None),
+            (true, "starting", true, Some(Duration::from_secs(1))),
+        ] {
+            let (mut page, _) =
+                desktop(vec![reply(enabled, serde_json::json!({ "state": state }))]);
+            page.refresh();
+            let view = page.view();
+            let last = view.rows.last().unwrap();
+            assert_eq!(last.id == "dictation-state", shown, "{state}");
+            assert_eq!(last.id == REFRESH, !shown, "{state}");
+            assert_eq!(page.refresh_within(), pace, "{state}");
+        }
     }
 
     #[test]

@@ -125,6 +125,7 @@
   },
   "release_checks.json": {
     "jobs": [
+      "py-fresh-install-footprint",
       "py-release-checks"
     ]
   }

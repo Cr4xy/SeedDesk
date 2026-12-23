@@ -589,6 +589,8 @@ pub struct Flow {
     number_press: Option<(usize, Part)>,
     orientation_hover: Option<usize>,
     orientation_press: Option<usize>,
+    /// Whether the person said which way the paper lies, which then holds for later documents too.
+    orientation_chosen: bool,
     /// Whether a press began in the pages field, whose caret and selection
     /// the shared field input then owns until it is let go.
     pages_press: bool,
@@ -990,6 +992,9 @@ impl Flow {
             return;
         }
         self.request_pdf_service();
+        if !self.orientation_chosen {
+            self.settings.page.landscape = document.lies_across();
+        }
         self.document = Some(Arc::new(document));
         self.pending_pdf_request = None;
         self.pdf_chooser = None;
@@ -1939,6 +1944,7 @@ impl Flow {
             .position(|r| r.holds(x, y))
     }
     fn orient(&mut self, answer: usize) {
+        self.orientation_chosen = true;
         if self.settings.page.landscape != (answer == 1) {
             self.settings.page.landscape = answer == 1;
             self.preview_dirty = true;
@@ -2439,7 +2445,7 @@ impl Flow {
                     }
                 }
             }
-            Control::Orientation => self.settings.page.landscape = !self.settings.page.landscape,
+            Control::Orientation => self.orient(usize::from(!self.settings.page.landscape)),
             Control::Sides => {
                 if let Some(chosen) = self
                     .settings

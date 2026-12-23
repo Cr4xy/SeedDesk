@@ -109,6 +109,7 @@ use smithay::{
     output::{Mode as OutputMode, Output, PhysicalProperties, Scale as OutputScale},
     reexports::{
         calloop::{
+            self,
             channel::{self, Event as ChannelEvent},
             generic::Generic,
             ping::make_ping,
@@ -447,6 +448,8 @@ mod hardware_seat;
 mod hardware_state;
 #[path = "compositor/hardware/touch.rs"]
 mod hardware_touch;
+#[path = "compositor/hardware/world_input.rs"]
+mod hardware_world_input;
 #[cfg(test)]
 #[path = "compositor/headless/mod.rs"]
 mod headless;
@@ -1150,6 +1153,9 @@ pub struct WaylandState {
     /// on applications' otherwise private session buses.
     desktop_application_session_control: ApplicationSessionControl,
     desktop_power: crate::desktop_protocol::PowerState,
+    /// The newest bar control impulses the generation's answers carried, for every world feed
+    /// to take once each.
+    world_control_impulses: rendering::world_feed::ImpulseLedger,
     desktop_outputs: Vec<Rect>,
     /// The physical displays behind `desktop_outputs`, in the same order.
     desktop_displays: Vec<DesktopDisplay>,
@@ -1376,6 +1382,10 @@ struct Runtime {
     device_paths: HashMap<libc::dev_t, PathBuf>,
     devices: HashMap<DrmNode, DeviceRuntime>,
     effects_disabled: bool,
+    /// The render daemon of a headless session's theme world, whose displays
+    /// no device drives.
+    #[cfg(test)]
+    virtual_world: Option<rendering::daemon_host::RenderDaemonHost>,
     background_steps_armed: bool,
     cursor_sleep_armed: bool,
     cursor_companion_steps_armed: bool,
@@ -2325,6 +2335,8 @@ pub fn run() -> Result<()> {
         device_paths,
         devices,
         effects_disabled: false,
+        #[cfg(test)]
+        virtual_world: None,
         background_steps_armed: false,
         cursor_sleep_armed: false,
         cursor_companion_steps_armed: false,
@@ -2763,7 +2775,14 @@ pub fn run() -> Result<()> {
     // workers and EGL/shader threads have spawned under SCHED_OTHER so none of
     // those background threads inherit SCHED_RR.
     let turn_watch =
-        performance::stall_watch::Watch::start(performance::stall_watch::Site::BrokerAfterDispatch);
+        performance::stall_watch::Watch::start(performance::stall_watch::Site::BrokerLoop)
+            .map(Rc::new);
+    if let Some(watch) = &turn_watch {
+        event_loop
+            .handle()
+            .insert_source(LoopWake(Rc::clone(watch)), |(), (), _| {})
+            .map_err(|error| anyhow!("insert the loop's stall watch: {error}"))?;
+    }
     promote_broker_kms_loop_thread();
     let mut realtime_restorer = RealtimeRestorer::new(event_loop.get_signal());
 
@@ -2773,7 +2792,12 @@ pub fn run() -> Result<()> {
             .into_iter()
             .chain(realtime_restorer.due_in())
             .min();
-        observed_loop_turn(&mut event_loop, &mut runtime, timeout, turn_watch.as_ref())?;
+        observed_loop_turn(
+            &mut event_loop,
+            &mut runtime,
+            timeout,
+            turn_watch.as_deref(),
+        )?;
         // The services' own observations poll power as they arrive; what
         // the broker itself changed this turn is followed here.
         runtime.follow_power_inputs();
@@ -2990,6 +3014,55 @@ fn run_loop_turn(
     observed_loop_turn(event_loop, runtime, timeout, None)
 }
 
+/// Says when the event loop's wait ends, so that the callbacks the loop runs before its dispatch
+/// returns are observed for stalls and its idle sleep is not. It has no descriptor and wakes
+/// nothing.
+struct LoopWake(Rc<performance::stall_watch::Watch>);
+
+impl calloop::EventSource for LoopWake {
+    type Event = ();
+    type Metadata = ();
+    type Ret = ();
+    type Error = std::convert::Infallible;
+    const NEEDS_EXTRA_LIFECYCLE_EVENTS: bool = true;
+
+    fn process_events<F>(
+        &mut self,
+        _: calloop::Readiness,
+        _: calloop::Token,
+        _: F,
+    ) -> std::result::Result<PostAction, Self::Error>
+    where
+        F: FnMut(Self::Event, &mut Self::Metadata) -> Self::Ret,
+    {
+        Ok(PostAction::Continue)
+    }
+
+    fn register(
+        &mut self,
+        _: &mut calloop::Poll,
+        _: &mut calloop::TokenFactory,
+    ) -> calloop::Result<()> {
+        Ok(())
+    }
+
+    fn reregister(
+        &mut self,
+        _: &mut calloop::Poll,
+        _: &mut calloop::TokenFactory,
+    ) -> calloop::Result<()> {
+        Ok(())
+    }
+
+    fn unregister(&mut self, _: &mut calloop::Poll) -> calloop::Result<()> {
+        Ok(())
+    }
+
+    fn before_handle_events(&mut self, _: calloop::EventIterator<'_>) {
+        self.0.woke();
+    }
+}
+
 /// Runs one event-loop turn (poll up to timeout, dispatch ready sources, then ordered per-turn
 /// maintenance); shared between the live loop (Runtime::loop_timeout) and the headless test harness
 /// (zero wait).
@@ -3008,8 +3081,8 @@ fn observed_loop_turn(
             .dispatch(timeout, runtime)
             .context("dispatch compositor event loop")?;
     }
-    // Idle dispatch can legitimately sleep for seconds. Observe only the
-    // work this wake brought, including the gaps between named phases.
+    // Idle dispatch can legitimately sleep for seconds. The watch began when that sleep ended,
+    // so it covers the callbacks above and everything below, gaps between named phases included.
     let _observed = watch.map(performance::stall_watch::Watch::begin);
     // Before anything this wake brought is handed on: a sleep the power
     // service did not see coming still ends locked.

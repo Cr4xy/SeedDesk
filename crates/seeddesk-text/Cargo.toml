@@ -10,7 +10,7 @@ publish = false
 # The input-method transactions and asset names the core shares.
 seeddesk-ui-contract = { path = "../seeddesk-ui-contract" }
 # Shape and rasterize the shared fonts without a native renderer.
-harfrust = "=0.16.0"
+harfrust = "=0.16.1"
 skrifa = { version = "=0.50.0", default-features = false, features = ["std"] }
 unicode-bidi = "=0.3.18"
 unicode-segmentation = "=1.13.3"

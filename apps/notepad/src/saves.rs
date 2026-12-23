@@ -7,11 +7,12 @@ use crate::{
     store::{DiskSignature, SaveClaim},
 };
 use seeddesk_app_documents::document::save_order::Publication;
+use seeddesk_app_storage::owned_work::{self, RunWorkers};
 use seeddesk_app_storage::saved::OperationTask;
 use std::{
     collections::{HashMap, VecDeque},
     path::PathBuf,
-    sync::Arc,
+    sync::{Arc, Mutex, PoisonError},
 };
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -198,10 +199,20 @@ impl Lane {
 pub struct Writes {
     lanes: HashMap<PathBuf, Lane>,
     ready: VecDeque<Answer>,
+    /// Rung whenever a save has ended.
+    wake: crate::wake::Wake,
+    /// What finishes the saves a closed window leaves, waited for once every window is gone.
+    workers: Option<RunWorkers>,
     #[cfg(test)]
     pub manual: bool,
 }
 impl Writes {
+    pub fn new(wake: crate::wake::Wake, workers: Option<&RunWorkers>) -> Self {
+        let mut writes = Self::default();
+        writes.wake = wake;
+        writes.workers = workers.cloned();
+        writes
+    }
     pub fn busy(&self) -> bool {
         !self.lanes.is_empty() || !self.ready.is_empty()
     }
@@ -219,10 +230,12 @@ impl Writes {
         }
         let working = job.clone();
         let (finished, completion) = std::sync::mpsc::channel();
+        let ring = self.wake.ringer();
         match OperationTask::start_typed(
             move || working.execute(),
             move || {
                 let _ = finished.send(());
+                ring();
             },
         ) {
             Ok(task) => {
@@ -288,37 +301,50 @@ impl Writes {
         self.lanes.keys().cloned().collect()
     }
 }
+/// A destination's saves a closing window leaves behind. Dropping it finishes them, in order and
+/// keeping the claim on the tabs they come from, so only a worker drops it.
+struct Unfinished(Option<Lane>);
+impl Drop for Unfinished {
+    fn drop(&mut self) {
+        let Some(mut lane) = self.0.take() else {
+            return;
+        };
+        if let Some(finished) = lane.finished.take() {
+            // OperationTask sends this on completion or unwind.
+            let _ = finished.recv();
+        }
+        let mut written = match lane.task.as_ref() {
+            Some(task) => task.poll().and_then(Result::ok),
+            None => lane.job.execute().ok(),
+        };
+        let mut previous = lane.job;
+        loop {
+            promote(&mut lane.queued, &previous, written.as_ref());
+            let Some(next) = lane.queued.pop_front() else {
+                break;
+            };
+            written = next.execute().ok();
+            previous = next;
+        }
+    }
+}
 impl Drop for Writes {
     fn drop(&mut self) {
-        if self.lanes.is_empty() {
-            return;
-        }
-        // Session-end cleanup retains the claim and finishes admitted work,
-        // without joining a worker on the window thread.
-        let lanes = std::mem::take(&mut self.lanes);
-        for (_, mut lane) in lanes {
-            let _ = std::thread::Builder::new()
-                .name("notepad-save-cleanup".into())
-                .spawn(move || {
-                    if let Some(finished) = lane.finished.take() {
-                        // OperationTask sends this on completion or unwind.
-                        // Only this cleanup worker waits; the window never does.
-                        let _ = finished.recv();
-                    }
-                    let mut written = match lane.task.as_ref() {
-                        Some(task) => task.poll().and_then(Result::ok),
-                        None => lane.job.execute().ok(),
-                    };
-                    let mut previous = lane.job;
-                    loop {
-                        promote(&mut lane.queued, &previous, written.as_ref());
-                        let Some(next) = lane.queued.pop_front() else {
-                            break;
-                        };
-                        written = next.execute().ok();
-                        previous = next;
-                    }
-                });
+        for (_, lane) in std::mem::take(&mut self.lanes) {
+            let unfinished = Arc::new(Mutex::new(Some(Unfinished(Some(lane)))));
+            let take = |from: &Mutex<Option<Unfinished>>| {
+                from.lock().unwrap_or_else(PoisonError::into_inner).take()
+            };
+            let handed = unfinished.clone();
+            let started = self.workers.as_ref().is_some_and(|workers| {
+                workers
+                    .spawn("notepad-save-cleanup", move || drop(take(&handed)))
+                    .is_ok()
+            });
+            if !started {
+                // The process's own cleanup worker never holds up a window either.
+                owned_work::retire(take(&unfinished));
+            }
         }
     }
 }

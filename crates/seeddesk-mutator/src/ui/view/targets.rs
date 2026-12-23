@@ -302,6 +302,10 @@ pub(crate) enum ClickTarget {
     /// before the agent is given it. The block index is resolved again when
     /// the press acts, against the same laid-out conversation.
     DeleteQueued(usize),
+    /// Takes the prepared message laid out as this block back into the
+    /// message field.
+    EditPrepared(usize),
+    DeletePrepared(usize),
     /// Hovered transcript inlay (attached picture or widget badge): takes no press (press sweeps
     /// selection) and re-reads its payload from laid-out conversation when shown.
     TranscriptInlay(TranscriptInlayKey),
@@ -442,7 +446,11 @@ impl ClickTarget {
             | Self::ChangedFilesText
             | Self::MessageField
             | Self::TranscriptLink(_)
-            | Self::TranscriptCode(_)
+            | Self::TranscriptCode(CodeHit {
+                control: false,
+                bar: false,
+                ..
+            })
             | Self::TranscriptInlay(_)
             | Self::Transcript
             | Self::FindField
@@ -466,8 +474,15 @@ impl ClickTarget {
             | Self::ChatSettingsCard
             | Self::HeaderActionsPanel
             | Self::PaneBody
-            | Self::PlanView(crate::PlanViewControl::Card) => TextRole::Plain,
-            Self::Question(_)
+            | Self::PlanView(crate::PlanViewControl::Card)
+            // The language written in a code block's bar, beside its control.
+            | Self::TranscriptCode(CodeHit {
+                control: false,
+                bar: true,
+                ..
+            }) => TextRole::Plain,
+            Self::TranscriptCode(CodeHit { control: true, .. })
+            | Self::Question(_)
             | Self::PointAtWidget
             | Self::HeaderActions
             | Self::TakeOver
@@ -584,6 +599,8 @@ impl ClickTarget {
             | Self::ChatPane(_)
             | Self::PaneOpenMessage { .. }
             | Self::DeleteQueued(_)
+            | Self::EditPrepared(_)
+            | Self::DeletePrepared(_)
             | Self::TranscriptPicture(_)
             | Self::ClosePictureViewer
             | Self::PictureMenu(_)
@@ -777,6 +794,8 @@ impl ClickTarget {
             | Self::OpenTemplatePicker
             | Self::OpenMessage(_)
             | Self::DeleteQueued(_)
+            | Self::EditPrepared(_)
+            | Self::DeletePrepared(_)
             | Self::TranscriptJump(_)
             | Self::TranscriptMark(_) => Pill,
             // Only the control the block stands is a button; the code beside

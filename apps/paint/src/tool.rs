@@ -7,7 +7,6 @@ use crate::geom::Rect;
 use crate::image::{path_bounds, Coverage, Image, Paint, TRANSPARENT};
 use crate::inspect::WidgetSource;
 use crate::smooth::{self, Path};
-use crate::text::Text;
 use seeddesk_app_drawing::widget_source;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -35,6 +34,18 @@ pub struct Settings {
     pub text_size: u32,
     pub edge: Edge,
     pub selecting: Selecting,
+    /// Whether the text tool's letters are bold.
+    #[serde(default)]
+    pub bold: bool,
+    /// Whether the words stand on a rounded box of the other colour, which keeps them readable
+    /// over a busy picture.
+    #[serde(default)]
+    pub backed: bool,
+    #[serde(default)]
+    pub corners: Corners,
+    /// How far across a callout's circle is, in picture pixels.
+    #[serde(default = "usual_callout")]
+    pub callout_size: i32,
 }
 
 impl Default for Settings {
@@ -52,8 +63,16 @@ impl Default for Settings {
             text_size: TEXT_SIZES[2],
             edge: Edge::Hard,
             selecting: Selecting::Box,
+            bold: false,
+            backed: false,
+            corners: Corners::Sharp,
+            callout_size: usual_callout(),
         }
     }
+}
+
+const fn usual_callout() -> i32 {
+    CALLOUT_SIZES[1]
 }
 
 impl Settings {
@@ -144,6 +163,60 @@ impl Dashes {
         Self::Fading,
         Self::Arrow,
     ];
+
+    /// The ways a line with no ends may be laid: nothing of it fades away or points anywhere.
+    pub const ENDLESS: [Self; 3] = [Self::Solid, Self::Dashed, Self::Dotted];
+}
+
+/// How a dragged box's corners are rounded.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+pub enum Corners {
+    #[default]
+    Sharp,
+    Slight,
+    Round,
+}
+
+impl Corners {
+    #[cfg(test)]
+    pub const ALL: [Self; 3] = [Self::Sharp, Self::Slight, Self::Round];
+
+    /// How far from the corner its rounding begins, in picture pixels. A box too small for that
+    /// is rounded as far as it goes.
+    pub const fn rounding(self) -> f64 {
+        match self {
+            Self::Sharp => 0.0,
+            Self::Slight => 8.0,
+            Self::Round => 20.0,
+        }
+    }
+
+    /// The corners the button beside the tools goes on to.
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Sharp => Self::Slight,
+            Self::Slight => Self::Round,
+            Self::Round => Self::Sharp,
+        }
+    }
+
+    pub fn caption(self) -> &'static str {
+        crate::messages::text(match self {
+            Self::Sharp => "Sharp corners",
+            Self::Slight => "Slightly rounded corners",
+            Self::Round => "Round corners",
+        })
+    }
+
+    pub fn drawing_notice(self) -> crate::messages::Notice {
+        crate::messages::plain(match self {
+            Self::Sharp => "Drawing boxes with sharp corners",
+            Self::Slight => "Drawing boxes with slightly rounded corners",
+            Self::Round => "Drawing boxes with round corners",
+        })
+    }
 }
 
 /// Selects either a dragged box or the contiguous region of the clicked colour (including soft
@@ -202,9 +275,13 @@ impl Edge {
             Self::Highlight => "Highlighter",
         })
     }
-    pub fn drawing_notice(self, line: bool) -> crate::messages::Notice {
+    /// What choosing this edge for `tool` says it now does.
+    pub fn drawing_notice(self, tool: Tool) -> crate::messages::Notice {
         crate::messages::notice(
-            match (self, line) {
+            match (self, matches!(tool, Tool::Line)) {
+                (Self::Hard, _) if matches!(tool, Tool::Eraser) => "Rubbing out with hard edges",
+                (Self::Soft, _) if matches!(tool, Tool::Eraser) => "Rubbing out with soft edges",
+                (Self::Hazy, _) if matches!(tool, Tool::Eraser) => "Rubbing out with hazy edges",
                 (Self::Hard, true) => "Drawing lines with hard edges",
                 (Self::Soft, true) => "Drawing lines with soft edges",
                 (Self::Hazy, true) => "Drawing lines with hazy edges",
@@ -463,15 +540,19 @@ fn laid(
     let reach = radius.max(0.5) + feather.max(0.0) + 2.0;
     let mut piece = Vec::new();
     let mut next = 0;
+    let mut laid = Ok(());
     pattern.near(mask.area(), reach, |from, to| {
         let pieces = pattern.pieces_between(from, to);
         for index in next.max(*pieces.start())..=*pieces.end() {
+            if laid.is_err() {
+                return;
+            }
             pattern.piece(index, &mut piece);
-            mask.lay_feathered(&piece, radius, feather);
+            laid = mask.lay_feathered(&piece, radius, feather).map(drop);
         }
         next = next.max(pieces.end() + 1);
     });
-    Ok(mask)
+    laid.map(|()| mask)
 }
 
 /// Arrowhead length before clamping to path length: `3 * width` (floored at `ARROW_HEAD_LEAST`) so
@@ -487,7 +568,7 @@ const ARROW_HEAD_LEAST: f64 = 9.0;
 /// Returns `(head_triangle, stop_distance)` for `path`, or `None` if zero-length: tip is at the
 /// endpoint oriented over the head's length, and `stop_distance` pulls the stroke back so its round
 /// cap stays inside the head.
-fn arrow_head(path: &[(f64, f64)], width: f64) -> Option<([(f64, f64); 3], f64)> {
+pub fn arrow_head(path: &[(f64, f64)], width: f64) -> Option<([(f64, f64); 3], f64)> {
     let (along, total) = lengths_along(path);
     if total <= f64::EPSILON {
         return None;
@@ -543,13 +624,13 @@ fn arrow(
         return Ok(mask);
     }
     if total - short > f64::EPSILON {
-        mask.lay_feathered(&line, radius, feather);
+        mask.lay_feathered(&line, radius, feather)?;
     }
-    mask.lay_convex(&corners);
+    mask.lay_convex(&corners, feather)?;
     Ok(mask)
 }
 
-fn lengths_along(path: &[(f64, f64)]) -> (Vec<f64>, f64) {
+pub fn lengths_along(path: &[(f64, f64)]) -> (Vec<f64>, f64) {
     let mut along = Vec::with_capacity(path.len());
     let mut total = 0.0;
     along.push(total);
@@ -577,7 +658,7 @@ fn point_along(path: &[(f64, f64)], along: &[f64], distance: f64) -> (f64, f64) 
     )
 }
 
-fn stretch_along(
+pub fn stretch_along(
     path: &[(f64, f64)],
     along: &[f64],
     start: f64,
@@ -604,6 +685,9 @@ mod made {
 }
 
 pub const TEXT_SIZES: [u32; 6] = [12, 16, 24, 32, 48, 72];
+
+/// How far across a callout's circle may be, in picture pixels.
+pub const CALLOUT_SIZES: [i32; 4] = [24, 32, 44, 60];
 
 /// Brush/stroke widths in picture pixels, from 1px up to 128px (~1/5 of a default canvas height,
 /// for single-sweep hazy washes).
@@ -643,9 +727,11 @@ pub enum Tool {
     /// way it is pulled.
     Gradient,
     Spray,
-    /// Places typed text at the click point; buffers in-progress input in `crate::app::Lettering`
-    /// until Enter commits it.
+    /// Places typed text at the click point; buffers in-progress input in
+    /// `crate::app::lettering::Lettering` until Enter commits it.
     Text,
+    /// Stamps the next number in a circle, with an arrow from it when the press is dragged on.
+    Callout,
 }
 
 impl Tool {
@@ -653,7 +739,7 @@ impl Tool {
     pub const DEFINITION_SOURCE: WidgetSource = widget_source!(Definition);
 
     /// Every tool, in the order they stand in the window.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::Select,
         Self::Brush,
         Self::Eraser,
@@ -669,6 +755,7 @@ impl Tool {
         Self::Gradient,
         Self::Spray,
         Self::Text,
+        Self::Callout,
     ];
 
     const fn spec(
@@ -697,6 +784,7 @@ impl Tool {
             Self::Gradient => ("Gradient", Icon::Gradient, CommandIcon::Gradient, 'g', "Drag across an area to fill it from the first colour to the second, the way you drag"),
             Self::Spray => ("Spray", Icon::Spray, CommandIcon::Spray, 'a', "Drag to scatter dots round the pointer, twice as far as the size and as thickly as chosen below: stars, snow, dust or freckles"),
             Self::Text => ("Text", Icon::Text, CommandIcon::Text, 'y', "Click where the words should go and type them, as tall as chosen below; Enter puts them down and Escape takes them back"),
+            Self::Callout => ("Callout", Icon::Callout, CommandIcon::Flag, 'n', "Click to stamp the next number in a circle; drag on from it to point an arrow at something"),
         }
     }
 
@@ -724,7 +812,7 @@ impl Tool {
         self.spec().4
     }
 
-    pub const fn uses_size(self) -> bool {
+    pub const fn reads_size(self) -> bool {
         matches!(
             self,
             Self::Brush
@@ -739,6 +827,46 @@ impl Tool {
         )
     }
 
+    /// Whether shapes drawn with this tool may be filled in.
+    pub const fn reads_filled(self) -> bool {
+        matches!(
+            self,
+            Self::Rectangle | Self::Ellipse | Self::Star | Self::Polygon | Self::Curve
+        )
+    }
+
+    /// Whether this tool lays down only the chosen share of a colour. The eraser lays none: it
+    /// always rubs out whole.
+    pub const fn reads_opacity(self) -> bool {
+        !matches!(self, Self::Select | Self::Eraser | Self::Picker)
+    }
+
+    /// Whether the window outlines how far this tool marks round the pointer.
+    pub const fn shows_reach(self) -> bool {
+        matches!(
+            self,
+            Self::Brush | Self::Eraser | Self::Spray | Self::Callout
+        )
+    }
+
+    /// How far round the pointer this tool marks, in picture pixels.
+    pub fn reach(self, settings: Settings) -> f64 {
+        if self.reads_callout_size() {
+            return f64::from(settings.callout_size) / 2.0;
+        }
+        let size = f64::from(self.thickness(settings));
+        if self.scatters() {
+            Spray::reach(size)
+        } else {
+            size / 2.0
+        }
+    }
+
+    /// Whether Shift and a click carry this tool's last stroke straight on to the click.
+    pub const fn joins_strokes(self) -> bool {
+        matches!(self, Self::Brush | Self::Eraser)
+    }
+
     pub const fn scatters(self) -> bool {
         matches!(self, Self::Spray)
     }
@@ -751,18 +879,62 @@ impl Tool {
         matches!(self, Self::Rectangle | Self::Ellipse | Self::Glow)
     }
 
-    /// Whether this tool accepts dash or fade styles; filled polygons and curves still read dashes
-    /// for fading.
+    /// The ways this tool's line may be laid, and none where it draws none. Filled polygons and
+    /// curves still read them for fading.
+    pub const fn dash_styles(self) -> &'static [Dashes] {
+        match self {
+            Self::Line | Self::Polygon | Self::Curve => &Dashes::ALL,
+            Self::Rectangle | Self::Ellipse => &Dashes::ENDLESS,
+            _ => &[],
+        }
+    }
+
     pub const fn reads_dashes(self) -> bool {
-        matches!(self, Self::Line | Self::Polygon | Self::Curve)
+        !self.dash_styles().is_empty()
+    }
+
+    /// How this tool really lays its line under `settings`: the outline of a box or an oval is
+    /// solid while a way only a line with ends can be laid is the one chosen.
+    pub const fn dashes(self, settings: Settings) -> Dashes {
+        match settings.dashes {
+            _ if !self.reads_dashes() => Dashes::Solid,
+            Dashes::Fading | Dashes::Arrow if self.is_shape() && !matches!(self, Self::Line) => {
+                Dashes::Solid
+            }
+            dashes => dashes,
+        }
     }
 
     pub const fn reads_edge(self) -> bool {
-        matches!(self, Self::Brush | Self::Line)
+        matches!(self, Self::Brush | Self::Eraser | Self::Line)
+    }
+
+    /// The edges this tool can draw with: rubbing out has nothing to tint, so a highlighter's is
+    /// no edge of the eraser's.
+    pub const fn edges(self) -> &'static [Edge] {
+        match self {
+            Self::Eraser => &[Edge::Hard, Edge::Soft, Edge::Hazy],
+            _ if self.reads_edge() => &Edge::ALL,
+            _ => &[],
+        }
+    }
+
+    /// The edge this tool really draws with under `settings`: hard where it reads none, and hard
+    /// for an eraser while a highlighter's edge is the one chosen.
+    pub const fn edge(self, settings: Settings) -> Edge {
+        match settings.edge {
+            _ if !self.reads_edge() => Edge::Hard,
+            Edge::Highlight if matches!(self, Self::Eraser) => Edge::Hard,
+            edge => edge,
+        }
     }
 
     pub const fn reads_text_size(self) -> bool {
         matches!(self, Self::Text)
+    }
+
+    pub const fn reads_callout_size(self) -> bool {
+        matches!(self, Self::Callout)
     }
 
     /// Whether this tool draws between where a drag started and where it is
@@ -775,7 +947,7 @@ impl Tool {
     }
 
     fn thickness(self, settings: Settings) -> i32 {
-        if self.uses_size() {
+        if self.reads_size() {
             settings.size.max(1)
         } else {
             1
@@ -784,18 +956,33 @@ impl Tool {
 
     /// Draws one shape from drag start to current position; caller must restore the pre-drag image
     /// beforehand to avoid smearing.
-    /// On allocation failure, returns an error leaving the image unchanged.
+    /// Answers the area it may have changed; on allocation failure, returns an error leaving the
+    /// image unchanged.
     pub fn shape(
         self,
         image: &mut Image,
         start: (i32, i32),
         end: (i32, i32),
         settings: Settings,
-    ) -> Result<(), crate::messages::Notice> {
+    ) -> Result<Rect, crate::messages::Notice> {
         let thickness = f64::from(self.thickness(settings));
         let (colour, paint) = self.ink(settings);
         let area = Rect::covering(start, end);
         let tilt = f64::from(settings.tilt);
+        let rounding = settings.corners.rounding();
+        let dashes = self.dashes(settings);
+        if matches!(self, Self::Rectangle | Self::Ellipse)
+            && !settings.filled
+            && dashes != Dashes::Solid
+        {
+            let outline = if matches!(self, Self::Rectangle) {
+                crate::image::box_outline(area, tilt, rounding)
+            } else {
+                crate::image::oval_outline(area, tilt)
+            };
+            let mask = laid(&outline, true, thickness, 0.0, dashes, image.bounds())?;
+            return image.cover(&mask, colour, paint);
+        }
         match self {
             Self::Line => image.cover(
                 &laid(
@@ -812,6 +999,7 @@ impl Tool {
             Self::Rectangle => image.rectangle(
                 area,
                 tilt,
+                rounding,
                 if settings.filled { 0.0 } else { thickness },
                 colour,
                 paint,
@@ -838,7 +1026,7 @@ impl Tool {
                 paint,
             ),
             Self::Glow => image.glow(area, tilt, colour, paint),
-            _ => Ok(()),
+            _ => Ok(Rect::EMPTY),
         }
     }
 
@@ -852,14 +1040,15 @@ impl Tool {
 
     /// Draws a polygon or smooth curve; caller must restore the pre-drag image first, and filled
     /// fading shapes fade from the first corner (Image::fading_polygon).
-    /// On allocation failure, returns an error leaving the image unchanged.
+    /// Answers the area it may have changed; on allocation failure, returns an error leaving the
+    /// image unchanged.
     pub fn polygon(
         image: &mut Image,
         corners: &[(i32, i32)],
         settings: Settings,
         smooth: bool,
         closed: bool,
-    ) -> Result<(), crate::messages::Notice> {
+    ) -> Result<Rect, crate::messages::Notice> {
         let points: Vec<(f64, f64)> = corners.iter().map(|corner| centre(*corner)).collect();
         let thickness = f64::from(Self::Polygon.thickness(settings));
         if !Self::closes(settings, points.len(), closed) {
@@ -884,7 +1073,7 @@ impl Tool {
             );
         }
         let points = if smooth {
-            smooth_closed(&points)
+            smooth::closed(&points)
         } else {
             points
         };
@@ -916,6 +1105,7 @@ impl Tool {
 
     /// Handles single-click tools (Fill, colour picker); on fill allocation failure, returns an
     /// error leaving the image unchanged.
+    #[cfg(test)]
     pub fn click(
         self,
         image: &mut Image,
@@ -932,47 +1122,22 @@ impl Tool {
         }
     }
 
-    /// Returns (colour, blend_mode); only Eraser uses Paint::Replace so transparency can be
-    /// restored.
-    const fn ink(self, settings: Settings) -> (u32, Paint) {
-        match self {
-            Self::Eraser => (TRANSPARENT, Paint::Replace),
-            _ if self.reads_edge() && matches!(settings.edge, Edge::Highlight) => {
-                (settings.ink(), Paint::Highlight)
-            }
+    /// Whether drawing in these settings would leave every pixel as it is: a
+    /// clear colour laid over the picture, which only the eraser writes in.
+    pub const fn draws_nothing(self, settings: Settings) -> bool {
+        let (colour, paint) = self.ink(settings);
+        !matches!(paint, Paint::Erase) && colour >> 24 == 0
+    }
+
+    /// Returns (colour, blend_mode); only the eraser uses Paint::Erase, at its whole strength
+    /// whatever share of a colour the brush lays, so rubbing out never leaves a faint remnant.
+    pub const fn ink(self, settings: Settings) -> (u32, Paint) {
+        match (self, self.edge(settings)) {
+            (Self::Eraser, _) => (TRANSPARENT, Paint::Erase),
+            (_, Edge::Highlight) => (settings.ink(), Paint::Highlight),
             _ => (settings.ink(), Paint::Over),
         }
     }
-}
-
-/// Draws text baseline-left at `at` into one coverage mask so overlapping translucent glyphs do not
-/// darken.
-/// Uses a fixed built-in font independent of desktop settings; on allocation failure, leaves the
-/// image unchanged.
-pub fn letter(
-    image: &mut Image,
-    text: &Text,
-    at: (i32, i32),
-    words: &str,
-    settings: Settings,
-) -> Result<(), crate::messages::Notice> {
-    if words.is_empty() {
-        return Ok(());
-    }
-    let size = settings.text_size as f32;
-    let reach = settings.text_size as i32 * 2;
-    let area = Rect::new(
-        at.0 - reach,
-        at.1 - reach,
-        text.content_width(words, size) + reach * 2,
-        reach * 2,
-    )
-    .intersect(image.bounds());
-    let mut mask = Coverage::over(area)?;
-    text.lay_content(at.0, at.1, words, size, |x, y, covered| {
-        mask.cover(x, y, covered);
-    });
-    image.cover(&mask, settings.ink(), Paint::Over)
 }
 
 /// Returns clockwise star corners filling `within` (left, top, right, bottom) tip-to-tip from top.
@@ -1012,65 +1177,9 @@ pub fn star_corners(points: u32, within: (f64, f64, f64, f64)) -> Vec<(f64, f64)
         .collect()
 }
 
-/// Caps per-span subdivisions (48) and target max segment length (3.0 px) so smooth curves show no
-/// corners at any size.
-const CURVE_PIECES: usize = 48;
-const CURVE_PIECE_LENGTH: f64 = 3.0;
-
-/// Closed Catmull-Rom spline passing directly through every clicked point without kinks (returns
-/// input as-is when <3 points).
-pub fn smooth_closed(points: &[(f64, f64)]) -> Vec<(f64, f64)> {
-    let count = points.len();
-    if count < 3 {
-        return points.to_vec();
-    }
-    let mut curve = Vec::new();
-    for index in 0..count {
-        let before = points[(index + count - 1) % count];
-        let from = points[index];
-        let to = points[(index + 1) % count];
-        let after = points[(index + 2) % count];
-        // How long the span really is, curving as it does, which is longer
-        // than the straight line between its two points.
-        let mut span = 0.0;
-        let mut last = from;
-        for step in 1..=CURVE_PIECES {
-            let next = catmull_rom(before, from, to, after, step as f64 / CURVE_PIECES as f64);
-            span += (next.0 - last.0).hypot(next.1 - last.1);
-            last = next;
-        }
-        let pieces = ((span / CURVE_PIECE_LENGTH).ceil() as usize).clamp(1, CURVE_PIECES);
-        for piece in 0..pieces {
-            let t = piece as f64 / pieces as f64;
-            curve.push(catmull_rom(before, from, to, after, t));
-        }
-    }
-    curve
-}
-
-fn catmull_rom(
-    before: (f64, f64),
-    from: (f64, f64),
-    to: (f64, f64),
-    after: (f64, f64),
-    t: f64,
-) -> (f64, f64) {
-    let (t2, t3) = (t * t, t * t * t);
-    let along = |a: f64, b: f64, c: f64, d: f64| {
-        0.5 * ((2.0 * b)
-            + (c - a) * t
-            + (2.0 * a - 5.0 * b + 4.0 * c - d) * t2
-            + (3.0 * b - a - 3.0 * c + d) * t3)
-    };
-    (
-        along(before.0, from.0, to.0, after.0),
-        along(before.1, from.1, to.1, after.1),
-    )
-}
-
 /// Pixel-centre offset (+0.5) so 1-px marks land on the targeted pixel instead of splitting across
 /// neighbours.
-fn centre(point: (i32, i32)) -> (f64, f64) {
+pub fn centre(point: (i32, i32)) -> (f64, f64) {
     (f64::from(point.0) + 0.5, f64::from(point.1) + 0.5)
 }
 
@@ -1094,14 +1203,18 @@ pub struct Stroke {
     /// What the last step drew ahead of the settled curve, which the next
     /// step takes back and draws again knowing where the stroke went.
     tip: Rect,
+    /// Everywhere it may have changed the picture so far.
+    drawn: Rect,
     spray: Option<Spray>,
 }
 
 impl Stroke {
-    /// Starts a drag on one pixel; on allocation failure, returns an error with nothing drawn and
-    /// no stroke created.
+    /// Starts a drag on one pixel, with a straight run up to it from `from` where an earlier stroke
+    /// is being carried on; on allocation failure, returns an error with nothing drawn and no
+    /// stroke created.
     pub fn begin(
         image: &mut Image,
+        from: Option<(f64, f64)>,
         at: (i32, i32),
         tool: Tool,
         settings: Settings,
@@ -1111,45 +1224,45 @@ impl Stroke {
             tool,
             settings,
             radius,
-            feather: if tool.reads_edge() {
-                settings.edge.feather(radius)
-            } else {
-                0.0
-            },
+            feather: tool.edge(settings).feather(radius),
             base: image.clone(),
             mask: Coverage::over(image.bounds())?,
-            path: Path::new(centre(at)),
+            path: Path::new(centre(at)).drawn_at(radius),
             tip: Rect::default(),
+            drawn: Rect::default(),
             spray: tool.scatters().then(|| Spray::new(at, settings)),
         };
         let area = match stroke.spray.as_mut() {
-            Some(spray) => spray.burst(&mut stroke.mask),
-            None => stroke
-                .mask
-                .lay_feathered(&[centre(at)], stroke.radius, stroke.feather),
+            Some(spray) => spray.burst(&mut stroke.mask)?,
+            // The run is laid by itself, so that going on from the click bends nothing of it.
+            None => stroke.mask.lay_feathered(
+                &[from.unwrap_or_else(|| centre(at)), centre(at)],
+                stroke.radius,
+                stroke.feather,
+            )?,
         };
         stroke.compose(image, area, None)?;
         Ok(stroke)
     }
 
-    /// Extends the stroke to `at`; on allocation failure, keeps the last completed step, stops
-    /// taking steps, and `into_base` undoes the drag.
+    /// Extends the stroke to `at` and answers the area this may have changed; on allocation
+    /// failure, keeps the last completed step, stops taking steps, and `into_base` undoes the drag.
     pub fn moved_to(
         &mut self,
         image: &mut Image,
         at: (i32, i32),
-    ) -> Result<(), crate::messages::Notice> {
+    ) -> Result<Rect, crate::messages::Notice> {
         if let Some(spray) = self.spray.as_mut() {
-            let area = spray.along(&mut self.mask, centre(at));
+            let area = spray.along(&mut self.mask, centre(at))?;
             return self.compose(image, area, None);
         }
         let Some(step) = self.path.extend(centre(at)) else {
-            return Ok(());
+            return Ok(Rect::EMPTY);
         };
         let tip = Coverage::of_paths(&[step.tip], self.radius, self.feather, self.mask.area())?;
         let settled = self
             .mask
-            .lay_feathered(&step.settled, self.radius, self.feather);
+            .lay_feathered(&step.settled, self.radius, self.feather)?;
         // What has to be made again: whatever the last step drew ahead of the
         // curve and is now taking back, and everything this step draws.
         let area = self.tip.union(settled).union(tip.area());
@@ -1157,20 +1270,34 @@ impl Stroke {
         self.compose(image, area, Some(&tip))
     }
 
-    /// Finalizes the trailing curve span using the true endpoint; on allocation failure, leaves the
-    /// image at the last completed step.
-    pub fn end(&mut self, image: &mut Image) -> Result<(), crate::messages::Notice> {
+    /// Finalizes the trailing curve span using the true endpoint and answers the area this may have
+    /// changed; on allocation failure, leaves the image at the last completed step.
+    pub fn end(&mut self, image: &mut Image) -> Result<Rect, crate::messages::Notice> {
         if self.spray.is_some() {
             // Every dot was laid where the pointer passed; nothing of the
             // spray waits on where it stopped.
-            return Ok(());
+            return Ok(Rect::EMPTY);
         }
         let settled = self
             .mask
-            .lay_feathered(&self.path.finish(), self.radius, self.feather);
+            .lay_feathered(&self.path.finish(), self.radius, self.feather)?;
         let area = self.tip.union(settled);
         self.tip = Rect::default();
         self.compose(image, area, None)
+    }
+
+    /// Everywhere the stroke may have changed the picture so far.
+    pub const fn drawn(&self) -> Rect {
+        self.drawn
+    }
+
+    /// Where the stroke has come to.
+    pub const fn reached(&self) -> (f64, f64) {
+        self.path.reached()
+    }
+
+    pub const fn base(&self) -> &Image {
+        &self.base
     }
 
     pub fn into_base(self) -> Image {
@@ -1178,16 +1305,18 @@ impl Stroke {
     }
 
     fn compose(
-        &self,
+        &mut self,
         image: &mut Image,
         area: Rect,
         tip: Option<&Coverage>,
-    ) -> Result<(), crate::messages::Notice> {
+    ) -> Result<Rect, crate::messages::Notice> {
         let (colour, paint) = self.tool.ink(self.settings);
-        match tip {
+        let area = match tip {
             Some(tip) => image.compose(&self.base, area, &[&self.mask, tip], colour, paint),
             None => image.compose(&self.base, area, &[&self.mask], colour, paint),
-        }
+        }?;
+        self.drawn = self.drawn.union(area);
+        Ok(area)
     }
 }
 
@@ -1210,9 +1339,14 @@ struct Spray {
 }
 
 impl Spray {
+    /// How far from the pointer a spray of `size` throws its dots.
+    fn reach(size: f64) -> f64 {
+        (2.0 * size).max(3.0)
+    }
+
     fn new(at: (i32, i32), settings: Settings) -> Self {
         let size = f64::from(settings.size.max(1));
-        let reach = (2.0 * size).max(3.0);
+        let reach = Self::reach(size);
         // So many dots for every hundred-by-hundred square, over a band as
         // wide as the cloud: how many fall for each pixel the pointer goes.
         let per_pixel = 2.0 * reach * f64::from(settings.spray_amount.max(1)) / 10_000.0;
@@ -1230,28 +1364,32 @@ impl Spray {
 
     /// The dots a press lays where it is, before the pointer has gone
     /// anywhere: the cloud's own share of the amount, and at least one.
-    fn burst(&mut self, mask: &mut Coverage) -> Rect {
+    fn burst(&mut self, mask: &mut Coverage) -> Result<Rect, crate::messages::Notice> {
         let cloud = std::f64::consts::PI * self.reach * self.reach;
         let count = (cloud / (2.0 * self.reach * self.spacing)).round().max(1.0) as u32;
         let around = self.last;
         let mut area = Rect::default();
         for _ in 0..count {
-            area = area.union(self.dot(mask, around));
+            area = area.union(self.dot(mask, around)?);
         }
-        area
+        Ok(area)
     }
 
     /// Places dots at integer multiples of `spacing` from drag start so step granularity never
     /// shifts dot positions.
     /// Off-canvas segments skip rendering in O(1) while advancing the dot counter so later visible
     /// dots stay identical.
-    fn along(&mut self, mask: &mut Coverage, to: (f64, f64)) -> Rect {
+    fn along(
+        &mut self,
+        mask: &mut Coverage,
+        to: (f64, f64),
+    ) -> Result<Rect, crate::messages::Notice> {
         let from = self.last;
         let length = (to.0 - from.0).hypot(to.1 - from.1);
         self.last = to;
         let mut area = Rect::default();
         if length == 0.0 {
-            return area;
+            return Ok(area);
         }
         let end = self.walked + length;
         // How far from the mask a dot's middle can still reach it: the
@@ -1292,7 +1430,7 @@ impl Spray {
                         (to.0 - from.0).mul_add(share, from.0),
                         (to.1 - from.1).mul_add(share, from.1),
                     );
-                    area = area.union(self.dot(mask, around));
+                    area = area.union(self.dot(mask, around)?);
                     self.along += 1;
                 }
                 Some((first, _)) if share < first => {
@@ -1324,7 +1462,7 @@ impl Spray {
             }
         }
         self.walked = end;
-        area
+        Ok(area)
     }
 
     fn skip(&mut self, last: u64) {
@@ -1334,7 +1472,11 @@ impl Spray {
         self.laid += skipped;
     }
 
-    fn dot(&mut self, mask: &mut Coverage, around: (f64, f64)) -> Rect {
+    fn dot(
+        &mut self,
+        mask: &mut Coverage,
+        around: (f64, f64),
+    ) -> Result<Rect, crate::messages::Notice> {
         #[cfg(test)]
         made::DOTS.with(|made| made.set(made.get() + 1));
         // Each dot takes three numbers of the run: which way it falls from
@@ -1398,7 +1540,8 @@ mod tests {
             let bounds = image.bounds();
             let mut settings = settings();
             settings.edge = edge;
-            let mut stroke = Stroke::begin(&mut image, (10, 10), Tool::Brush, settings).unwrap();
+            let mut stroke =
+                Stroke::begin(&mut image, None, (10, 10), Tool::Brush, settings).unwrap();
             for at in [(200, 200), (-200, 200), (-200, -200), (20, 20)] {
                 stroke.moved_to(&mut image, at).unwrap();
                 assert_eq!(stroke.tip.intersect(bounds), stroke.tip, "{at:?}, {edge:?}");
@@ -1409,7 +1552,9 @@ mod tests {
     }
 
     use super::*;
+    use crate::app::lettering::{letter, Block};
     use crate::image::WHITE;
+    use crate::text::Text;
 
     const RED: u32 = 0xffff_0000;
 
@@ -1427,6 +1572,10 @@ mod tests {
             text_size: 24,
             edge: Edge::Hard,
             selecting: Selecting::Box,
+            bold: false,
+            backed: false,
+            corners: Corners::Sharp,
+            callout_size: 32,
         }
     }
 
@@ -1495,7 +1644,7 @@ mod tests {
     }
 
     fn drag(image: &mut Image, tool: Tool, settings: Settings, through: &[(i32, i32)]) {
-        let mut stroke = Stroke::begin(image, through[0], tool, settings).unwrap();
+        let mut stroke = Stroke::begin(image, None, through[0], tool, settings).unwrap();
         for point in &through[1..] {
             stroke.moved_to(image, *point).unwrap();
         }
@@ -1534,7 +1683,7 @@ mod tests {
         };
         assert_eq!(width(1), 1, "the smallest brush marks one pixel");
         assert!(width(8) > width(4) && width(4) > width(2));
-        assert!(Tool::Brush.uses_size());
+        assert!(Tool::Brush.reads_size());
         let mut image = picture();
         drag(
             &mut image,
@@ -1619,7 +1768,7 @@ mod tests {
         );
         assert!(dots.iter().any(|(x, _)| *x < 35));
         assert!(dots.iter().any(|(x, _)| *x > 65));
-        assert!(Tool::Spray.uses_size());
+        assert!(Tool::Spray.reads_size());
         for amount in SPRAY_AMOUNTS {
             assert!(
                 !inked(&sprayed((40, 40), 8, amount, &[(20, 20)])).is_empty(),
@@ -1749,7 +1898,7 @@ mod tests {
         // Only the brush and the line have an edge to choose; every other
         // mark keeps its one softened pixel.
         assert!(Tool::Brush.reads_edge() && Tool::Line.reads_edge());
-        assert!(!Tool::Eraser.reads_edge() && !Tool::Polygon.reads_edge());
+        assert!(Tool::Eraser.reads_edge() && !Tool::Polygon.reads_edge());
     }
 
     #[test]
@@ -1971,7 +2120,7 @@ mod tests {
     #[test]
     fn a_smooth_curve_passes_through_every_point_without_corners() {
         let square = [(10.0, 10.0), (50.0, 10.0), (50.0, 50.0), (10.0, 50.0)];
-        let curve = smooth_closed(&square);
+        let curve = smooth::closed(&square);
         assert!(curve.len() > 40, "only {} pieces", curve.len());
         for point in square {
             assert!(
@@ -1986,12 +2135,15 @@ mod tests {
         for (index, from) in curve.iter().enumerate() {
             let to = curve[(index + 1) % curve.len()];
             let piece = (to.0 - from.0).hypot(to.1 - from.1);
-            assert!(piece <= CURVE_PIECE_LENGTH * 1.25, "a piece {piece} long");
+            assert!(
+                piece <= smooth::CURVE_PIECE_LENGTH * 1.25,
+                "a piece {piece} long"
+            );
         }
         // Round a square it bulges past the straight sides, which is what
         // makes it round.
         assert!(curve.iter().any(|point| point.1 < 10.0));
-        assert_eq!(smooth_closed(&square[..2]), square[..2].to_vec());
+        assert_eq!(smooth::closed(&square[..2]), square[..2].to_vec());
 
         let mut image = picture();
         Tool::polygon(
@@ -2154,6 +2306,33 @@ mod tests {
     }
 
     #[test]
+    fn an_arrows_head_is_as_soft_as_its_line() {
+        let strengths = |edge| {
+            let mut image = Image::new(200, 120, WHITE).unwrap();
+            let settings = Settings {
+                size: 16,
+                dashes: Dashes::Arrow,
+                edge,
+                ..settings()
+            };
+            Tool::Line
+                .shape(&mut image, (20, 60), (180, 60), settings)
+                .unwrap();
+            // Down through the head, half way along it.
+            let column = |y| 255 - ((image.pixel(156, y) >> 8) & 0xff);
+            (20..60).map(column).collect::<Vec<u32>>()
+        };
+        let partly = |column: &[u32]| column.iter().filter(|a| (1..255).contains(*a)).count();
+        assert!(partly(&strengths(Edge::Hard)) <= 2);
+        for (edge, least) in [(Edge::Soft, 3), (Edge::Hazy, 7)] {
+            let column = strengths(edge);
+            assert!(partly(&column) >= least, "{edge:?}: {column:?}");
+            assert!(column.windows(2).all(|two| two[0] <= two[1]), "{column:?}");
+            assert_eq!(column.last(), Some(&255), "and whole along its middle");
+        }
+    }
+
+    #[test]
     fn a_highlighter_stroke_tints_without_hiding_writing_or_darkening_where_it_crosses_itself() {
         const YELLOW: u32 = 0xffff_ff00;
         const BLACK: u32 = 0xff00_0000;
@@ -2167,7 +2346,8 @@ mod tests {
             edge: Edge::Highlight,
             ..settings()
         };
-        let mut stroke = Stroke::begin(&mut image, (4, 20), Tool::Brush, highlighter).unwrap();
+        let mut stroke =
+            Stroke::begin(&mut image, None, (4, 20), Tool::Brush, highlighter).unwrap();
         for at in [(20, 20), (34, 21), (20, 19), (6, 20), (30, 20)] {
             stroke.moved_to(&mut image, at).unwrap();
         }
@@ -2482,18 +2662,15 @@ mod tests {
         let text = Text::new().expect("a font");
         let lettered = |size: u32, opacity: u32, words: &str| {
             let mut image = Image::new(240, 120, WHITE).expect("a picture");
-            letter(
-                &mut image,
-                &text,
-                (20, 90),
-                words,
-                Settings {
-                    text_size: size,
-                    opacity,
-                    ..settings()
-                },
-            )
-            .unwrap();
+            // Where a click has to be for the letters to stand on the ninetieth line.
+            let click = (20, 90 - (size as i32 * 3 + 4) / 8);
+            let block = Block::of(&text, words, click, size, false);
+            let settings = Settings {
+                text_size: size,
+                opacity,
+                ..settings()
+            };
+            letter(&mut image, &text, &block, words, settings, WHITE).unwrap();
             image
         };
         // How far the ink reaches: left, top, right and bottom.
@@ -2612,7 +2789,8 @@ mod tests {
     fn a_drag_keeps_the_picture_it_started_on_for_one_undo() {
         let mut image = picture();
         let before = image.clone();
-        let mut stroke = Stroke::begin(&mut image, (10, 10), Tool::Brush, settings()).unwrap();
+        let mut stroke =
+            Stroke::begin(&mut image, None, (10, 10), Tool::Brush, settings()).unwrap();
         stroke.moved_to(&mut image, (20, 14)).unwrap();
         stroke.moved_to(&mut image, (30, 10)).unwrap();
         stroke.end(&mut image).unwrap();
@@ -2727,14 +2905,14 @@ mod tests {
         let mut every = Spray::new(path[0], settings);
         let mut seen = Coverage::over(clip).unwrap();
         let mut all = Coverage::over(room).unwrap();
-        skipping.burst(&mut seen);
-        every.burst(&mut all);
+        skipping.burst(&mut seen).unwrap();
+        every.burst(&mut all).unwrap();
         let (mut made_skipping, mut made_every) = (0, 0);
         for at in &path[1..] {
             let before = made::DOTS.with(std::cell::Cell::get);
-            skipping.along(&mut seen, centre(*at));
+            skipping.along(&mut seen, centre(*at)).unwrap();
             let between = made::DOTS.with(std::cell::Cell::get);
-            every.along(&mut all, centre(*at));
+            every.along(&mut all, centre(*at)).unwrap();
             made_skipping += between - before;
             made_every += made::DOTS.with(std::cell::Cell::get) - between;
             assert_eq!(
@@ -2759,7 +2937,7 @@ mod tests {
                 let mut image = picture();
                 let before = image.clone();
                 refusal::refuse(storage, 0);
-                assert!(Stroke::begin(&mut image, (10, 10), tool, settings()).is_err());
+                assert!(Stroke::begin(&mut image, None, (10, 10), tool, settings()).is_err());
                 assert!(!refusal::pending(), "{tool:?} never asked for {storage:?}");
                 assert_eq!(image, before);
                 assert_eq!(image.storage_identity(), before.storage_identity());
@@ -2774,7 +2952,7 @@ mod tests {
                 spray_amount: LOTS,
                 ..settings()
             };
-            let mut stroke = Stroke::begin(&mut image, (10, 10), tool, settings).unwrap();
+            let mut stroke = Stroke::begin(&mut image, None, (10, 10), tool, settings).unwrap();
             stroke.moved_to(&mut image, (20, 14)).unwrap();
             stroke.moved_to(&mut image, (25, 12)).unwrap();
             // Held as the history or a recovery copy would hold it.

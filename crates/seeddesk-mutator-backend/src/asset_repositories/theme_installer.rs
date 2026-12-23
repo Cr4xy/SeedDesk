@@ -440,7 +440,12 @@ fn drop_themes_beyond_trust(
         }
         let target = repository::bundle_dir(home, &theme.repository, &theme.id, &theme.commit);
         let trust = listed.trust_of(&theme.id, &theme.commit);
-        let (reason, program) = match bundle::check_materialized(&target, spec, trust) {
+        let (reason, program) = match bundle::check_materialized_for_sounds(
+            &target,
+            spec,
+            Some(&theme.theme.sounds),
+            trust,
+        ) {
             bundle::Materialized::Passes => {
                 dropped.passed.insert(theme.id.clone(), kept);
                 return true;
@@ -455,7 +460,13 @@ fn drop_themes_beyond_trust(
                 approved_module: ModuleDigest::parse(&module.sha256),
                 sighted: false,
             };
-            if bundle::check_materialized(&target, spec, approved) == bundle::Materialized::Passes {
+            if bundle::check_materialized_for_sounds(
+                &target,
+                spec,
+                Some(&theme.theme.sounds),
+                approved,
+            ) == bundle::Materialized::Passes
+            {
                 dropped.passed.insert(theme.id.clone(), waiting);
                 dropped.waiting.push(theme.id.clone());
                 return true;
@@ -1177,7 +1188,7 @@ fn reconcile(
                 let bundled = match &theme.bundle {
                     Some(spec) => Some((
                         spec.clone(),
-                        read_bundle(source, package, spec, offered).map_err(
+                        read_bundle(source, package, spec, &theme.sounds, offered).map_err(
                             |error| match error {
                                 SourceError::Operational(message) => {
                                     retry = true;
@@ -1254,6 +1265,7 @@ fn read_bundle(
     source: &impl ThemeSource,
     package: &assets::Package,
     spec: &seeddesk_ui::appearance::theme::bundle::ThemeBundleSpec,
+    sounds: &seeddesk_ui::appearance::theme::sounds::Sounds,
     offered: Offered,
 ) -> Result<bundle::Files, SourceError> {
     let declared = bundle::declared(spec, offered.trust).map_err(SourceError::Refused)?;
@@ -1265,7 +1277,7 @@ fn read_bundle(
                 .collect::<Vec<_>>(),
         )
         .map_err(SourceError::Operational)?;
-    bundle::collect(spec, offered, |declared| {
+    bundle::collect_for_sounds(spec, Some(sounds), offered, |declared| {
         source.read_bundle_file(package, declared)
     })
 }

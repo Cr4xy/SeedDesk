@@ -2,24 +2,151 @@
 //! the bar and its buttons, a window's title bar and its buttons, and the
 //! ring round the window holding the keyboard.
 //!
-//! Each kind's painter matches the variant the theme chooses against every
-//! variant it carries ([`Kind::variants`]), standard last; a kind that
-//! carries standard alone matches nothing else yet.
+//! Each kind's painter matches the variant its surface resolves ([`Kind::variant_for`]) against
+//! every variant it carries ([`Kind::variants`]), standard last; a kind that carries standard
+//! alone matches nothing else.
 #![allow(clippy::match_single_binding)]
 
 use super::super::high_contrast;
-use super::super::motion::blend;
-use super::super::theme::{Color, FaceRole, TextStyle, Theme};
+use super::super::theme::layout::{ArtSide, Side};
+use super::super::theme::{Color, TextStyle, Theme};
 use super::controls::face;
-use super::covers::corner_brackets;
-use super::vitrail;
-use super::{
-    Align, Area, Corners, Fill, Glow, Icon, Kind, Look, Painter, Part, Shaped, State, Text,
-    BRACKETS, KINTSUGI, READOUT, TAPE, VITRAIL, WALNUT,
-};
+use super::recipe::{self, drawn, Framed, Subject, Titled};
+use super::{Area, Corners, Fill, Icon, Kind, Look, Painter, Part, Shaped, State};
 
 pub fn bar(painter: &mut dyn Painter, theme: &Theme, area: Area, look: &Look) {
-    let variant = Kind::Bar.variant_for(theme, look);
+    let subject = Subject::new(Kind::Bar, std::slice::from_ref(&area), look, State::REST);
+    let mut standard = |painter: &mut dyn Painter| bar_variant(painter, look, area);
+    if !drawn(painter, theme, &subject, Some(&mut standard)) {
+        bar_variant(painter, look, area);
+    }
+}
+
+/// What a bar's painting lays over `slot` beyond its ground, read from a recording of it (`drawn`)
+/// over the bar `area`, whether a built-in skin or a theme's recipe drew it: one layer for each
+/// thing painted there, in the order it was painted, each holding every colour it shows. Whatever
+/// stands in the slot is read against the ground under every one of these layers, as far as each
+/// may cover it. Opaque trim lying wholly within the outer or inner fifth of the bar's depth is left
+/// out, as nothing stands on that.
+///
+/// Nothing is answered where the slot has no opaque ground of its own — a recipe that never draws
+/// the standard bar lays only a clear one — or where a picture or a blur, whose colours are not
+/// known, stands over it.
+#[must_use]
+pub fn bar_surface_over(drawn: &[super::Op], area: Area, slot: Area) -> Option<Vec<Vec<Color>>> {
+    use super::Op;
+    let across = area.width >= area.height;
+    let (low, high) = if across {
+        (area.y, area.bottom())
+    } else {
+        (area.x, area.right())
+    };
+    let trim = (high - low) / 5;
+    // Whether `laid`, opaque, is a trim along one of the bar's long edges.
+    let is_trim = |laid: Area| {
+        let (from, to) = if across {
+            (laid.y, laid.bottom())
+        } else {
+            (laid.x, laid.right())
+        };
+        (from >= low && to <= low + trim) || (from >= high - trim && to <= high)
+    };
+    let meets = |laid: Area| {
+        laid.x < slot.right()
+            && laid.right() > slot.x
+            && laid.y < slot.bottom()
+            && laid.bottom() > slot.y
+    };
+    let bounds = |points: &[super::Point], width: f32| {
+        let reach = width.max(0.0) / 2.0;
+        let (mut left, mut top, mut right, mut bottom) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for point in points {
+            left = left.min(point.x - reach);
+            top = top.min(point.y - reach);
+            right = right.max(point.x + reach);
+            bottom = bottom.max(point.y + reach);
+        }
+        if left > right || top > bottom {
+            return Area::new(0, 0, 0, 0);
+        }
+        let (x, y) = (left.floor() as i32, top.floor() as i32);
+        Area::new(x, y, right.ceil() as i32 - x, bottom.ceil() as i32 - y)
+    };
+    let covers = |laid: Area| {
+        laid.x <= slot.x
+            && laid.right() >= slot.right()
+            && laid.y <= slot.y
+            && laid.bottom() >= slot.bottom()
+    };
+    let mut grounded = false;
+    let mut layers = Vec::new();
+    for op in drawn {
+        let (part, laid, colors) = match op {
+            Op::Backdrop(part, laid, _, blur, color)
+                if *part != Part::Ground && meets(*laid) && *blur > 0.0 && color.alpha() < 255 =>
+            {
+                return None;
+            }
+            Op::Fill(part, laid, color)
+            | Op::Backdrop(part, laid, _, _, color)
+            | Op::Text(part, laid, _, color, _)
+            | Op::Icon(part, laid, _, color) => (*part, *laid, vec![*color]),
+            Op::Shaped(part, shaped) => {
+                let mut colors = match shaped.fill {
+                    Fill::Solid(color) => vec![color],
+                    Fill::Linear { colors, .. } | Fill::Radial { colors, .. } => colors.to_vec(),
+                };
+                colors.extend(shaped.edge.map(|edge| edge.color));
+                let reach = shaped.glow.map_or(0, |glow| {
+                    let offset = glow.offset[0].abs().max(glow.offset[1].abs());
+                    (offset + glow.spread.max(0.0) + glow.blur).ceil() as i32
+                });
+                colors.extend(shaped.glow.map(|glow| glow.color));
+                let laid = Area::new(
+                    shaped.area.x - reach,
+                    shaped.area.y - reach,
+                    shaped.area.width + 2 * reach,
+                    shaped.area.height + 2 * reach,
+                );
+                (*part, laid, colors)
+            }
+            Op::Polygon(part, points, color) => (*part, bounds(points, 0.0), vec![*color]),
+            Op::Stroke(part, from, to, width, color) => {
+                (*part, bounds(&[*from, *to], *width), vec![*color])
+            }
+            Op::Image(part, laid, ..) => {
+                if *part != Part::Ground && meets(*laid) {
+                    return None;
+                }
+                continue;
+            }
+        };
+        if part == Part::Ground {
+            // The face a press lands on: opaque, and under the whole slot.
+            let face = match op {
+                Op::Fill(_, laid, color) => Some((*laid, *color)),
+                Op::Shaped(_, shaped) => shaped.fill.solid().map(|color| (shaped.area, color)),
+                _ => None,
+            };
+            grounded |= face.is_some_and(|(laid, color)| color.alpha() == 255 && covers(laid));
+            continue;
+        }
+        let opaque = colors.iter().all(|color| color.alpha() == 255);
+        if !meets(laid) || (opaque && is_trim(laid)) {
+            continue;
+        }
+        let shown = colors
+            .into_iter()
+            .filter(|color| color.alpha() > 0)
+            .collect::<Vec<_>>();
+        if !shown.is_empty() {
+            layers.push(shown);
+        }
+    }
+    grounded.then_some(layers)
+}
+
+fn bar_variant(painter: &mut dyn Painter, look: &Look, area: Area) {
     let Some(shaped) = look.shaped(area, State::REST) else {
         return;
     };
@@ -38,33 +165,27 @@ pub fn bar(painter: &mut dyn Painter, theme: &Theme, area: Area, look: &Look) {
                 edge.color,
             );
         }
-    } else {
-        return;
-    }
-    if variant == VITRAIL {
-        vitrail::bar_overlay(painter, theme, area, look);
-    } else if variant == super::WOVEN && area.width >= area.height {
-        // The clock uses both lines up to the very edge at 130% text.
-        // End the binding before it, leaving vertical bars plain too.
-        let strip = Area {
-            width: area.width - (area.width / 3).min(144 * painter.unit()),
-            ..area
-        };
-        super::woven::binding(painter, theme, strip, look, false);
     }
 }
 
 pub fn bar_button(painter: &mut dyn Painter, theme: &Theme, area: Area, look: &Look, state: State) {
     let look = &painter.settle(Kind::BarButton, area, look, state);
+    let subject = Subject::new(Kind::BarButton, std::slice::from_ref(&area), look, state);
+    let mut standard =
+        |painter: &mut dyn Painter| bar_button_variant(painter, theme, area, look, state);
+    if !drawn(painter, theme, &subject, Some(&mut standard)) {
+        bar_button_variant(painter, theme, area, look, state);
+    }
+}
+
+fn bar_button_variant(
+    painter: &mut dyn Painter,
+    theme: &Theme,
+    area: Area,
+    look: &Look,
+    state: State,
+) {
     match Kind::BarButton.variant_for(theme, look) {
-        super::WOVEN => {
-            face(painter, area, look, state);
-            super::woven::hem(painter, theme, area, look, state);
-        }
-        VITRAIL => {
-            face(painter, area, look, state);
-            vitrail::bar_button_overlay(painter, theme, area, look, state);
-        }
         _ => face(painter, area, look, state),
     }
 }
@@ -129,8 +250,8 @@ impl TitleLive<'_> {
     };
 }
 
-/// Draws the standard plate, buttons, and line before variant art beneath marks. High contrast
-/// draws the plain bar because grain, tape, and readouts become edges and noise.
+/// Draws the standard plate, buttons, and line before a recipe's art beneath marks. High contrast
+/// draws the plain bar because art and readouts become edges and noise.
 pub fn title_bar_live(
     painter: &mut dyn Painter,
     theme: &Theme,
@@ -140,11 +261,10 @@ pub fn title_bar_live(
     marks: bool,
     live: &TitleLive<'_>,
 ) {
-    let variant = Kind::TitleBar.variant_for(theme, look);
     if !title_plate(painter, theme, area, look, controls) {
         return;
     }
-    // Only Shell window chrome gets variant art; Mutator panels borrow this plate.
+    // Only Shell window chrome gets a recipe's art; Mutator panels borrow this plate.
     if !high_contrast() && look.family == super::Family::Shell {
         let ink = live
             .ink
@@ -152,39 +272,64 @@ pub fn title_bar_live(
             .or(look.edge.map(|edge| edge.color))
             .unwrap_or(look.mark);
         let light = live.light.unwrap_or(ink);
-        let face = look.rest.unwrap_or(Color::TRANSPARENT);
-        let right = controls
-            .iter()
-            .map(|control| control.area.x)
-            .min()
-            .unwrap_or(area.right());
-        let art = TitleArt {
-            area,
-            face,
-            ink,
-            light,
-            edge: look.edge.map(|edge| edge.color),
-            right,
-            marks,
+        // Beside the buttons, whose faces are down already and stay as they are.
+        let (clear, room_at_left) = title_clear(theme, area, controls);
+        let lit = Look {
+            mark: ink,
+            focus: None,
+            ..*look
         };
-        match variant {
-            READOUT => readout(painter, theme, &art, live),
-            TAPE => tape(painter, &art, live),
-            super::SEIGAIHA if !controls.is_empty() => seigaiha(painter, &art, live.focused),
-            WALNUT => walnut(painter, &art, live),
-            KINTSUGI => kintsugi(painter, &art, live),
-            super::WOVEN if marks => {
-                super::woven::binding(painter, theme, area, look, live.focused)
-            }
-            VITRAIL => vitrail_title(painter, theme, &art, look.corners, live),
-            _ => {}
-        }
+        let subject = Subject {
+            accent: Some(light),
+            title: Some(Titled {
+                bar: area,
+                live,
+                buttons: !controls.is_empty(),
+                marks,
+                room_at_left,
+            }),
+            ..Subject::new(
+                Kind::TitleBar,
+                std::slice::from_ref(&clear),
+                &lit,
+                State::REST.focused(live.focused),
+            )
+        };
+        drawn(painter, theme, &subject, None);
     }
     if marks {
         for control in controls {
             title_button_mark(painter, theme, control);
         }
     }
+}
+
+/// The bar less the run of its buttons, at whichever end they stand, and whether the room its art
+/// keeps stands at the left end of that: beside the buttons or away from them, as the theme's
+/// layout says. A bar too narrow for its buttons keeps them on the side they would stand at.
+fn title_clear(theme: &Theme, area: Area, controls: &[TitleControl]) -> (Area, bool) {
+    let layout = theme.layout.title_bar;
+    let start = controls.iter().map(|control| control.area.x).min();
+    let end = controls.iter().map(|control| control.area.right()).max();
+    let (clear, buttons_left) = match start.zip(end) {
+        None => (area, layout.buttons_side == Side::Left),
+        Some((start, end)) if start <= area.x => (
+            Area {
+                x: end,
+                width: area.right().saturating_sub(end).max(0),
+                ..area
+            },
+            true,
+        ),
+        Some((start, _)) => (
+            Area {
+                width: start.saturating_sub(area.x).max(0),
+                ..area
+            },
+            false,
+        ),
+    };
+    (clear, buttons_left == (layout.art_side == ArtSide::Buttons))
 }
 
 fn title_plate(
@@ -246,113 +391,38 @@ fn title_plate(
     true
 }
 
-struct TitleArt {
-    area: Area,
-    face: Color,
-    ink: Color,
-    light: Color,
-    edge: Option<Color>,
-    /// Where the buttons begin: art never reaches under them.
-    right: i32,
-    marks: bool,
-}
-
-const READOUT_LAMP: i32 = 4;
-const READOUT_GAP: i32 = 6;
-const READOUT_BAR: i32 = 2;
-const READOUT_BAR_GAP: i32 = 1;
 /// Threshold above single clock/bar ticks so idle screens stay unlit.
-const READOUT_BUSY: u8 = 16;
+pub(super) const READOUT_BUSY: u8 = 16;
 const READOUT_CODE_CHARS: usize = 5;
-
-const WAVE_STRIP: i32 = 94;
-const WAVE_MIN_WIDTH: i32 = 300;
 
 /// Logical-pixel width reserved beside window controls (0 on narrow bars to keep the name). Static
 /// ornaments never start the readout animation clock.
 #[must_use]
 pub fn title_art_width(theme: &Theme, look: &Look, width: i32) -> i32 {
-    if width >= WAVE_MIN_WIDTH
-        && look.family == super::Family::Shell
-        && Kind::TitleBar.variant_for(theme, look) == super::SEIGAIHA
-        && !high_contrast()
-    {
-        WAVE_STRIP
+    if look.family == super::Family::Shell && Kind::TitleBar.recipe(theme).is_some() {
+        recipe::reserved_width(theme, look, width)
     } else {
         title_readout_width(theme, look)
     }
 }
 
-/// Layers disks masked by plate colour to draw a setting sun and crests inside the strip cleared by
-/// the label and chat badge.
-fn seigaiha(painter: &mut dyn Painter, art: &TitleArt, focused: bool) {
-    let unit = painter.unit();
-    let area = art.area;
-    if !art.marks
-        || area.width < WAVE_MIN_WIDTH * unit
-        || area.height < 26 * unit
-        || art.right - area.x < WAVE_STRIP * unit
-    {
-        return;
-    }
-    let centre = art.right - WAVE_STRIP * unit / 2;
-    let water = area.y + area.height / 2 + 2 * unit;
-    let ink = blend(art.face, art.ink, if focused { 0.91 } else { 0.52 });
-    let sun = if focused {
-        art.light
-    } else {
-        blend(art.face, art.ink, 0.36)
-    };
-    painter.part(Part::State);
-    let mut disk = |x: i32, y: i32, radius: i32, color: Color| {
-        let r = radius * unit;
-        painter.shaped(&Shaped {
-            corners: Corners::all(super::Corner::Round(radius as f32)),
-            ..Shaped::plain(
-                Area::new(centre + x * unit - r, water + y * unit - r, 2 * r, 2 * r),
-                color,
-            )
-        });
-    };
-    disk(9, -7, 7, sun);
-    for (x, y, radius) in [(-9, -2, 11), (-27, 0, 9), (24, 0, 10), (6, 0, 8)] {
-        for inset in [0, 3, 6] {
-            disk(x, y, radius - inset, ink);
-            disk(x, y, radius - inset - 1, art.face);
-        }
-    }
-    painter.fill(
-        Area::new(
-            centre - 38 * unit,
-            water,
-            76 * unit,
-            area.bottom() - water - unit,
-        ),
-        art.face,
-    );
-    painter.part(Part::Edge);
-    painter.fill(Area::new(centre - 42 * unit, water, 84 * unit, unit), ink);
-    painter.fill(
-        Area::new(centre - 14 * unit, water + 2 * unit, 38 * unit, unit),
-        sun,
-    );
-}
-
+/// The widest room a title bar's live readings take; nothing for a bar that shows none, and
+/// always something for one that does, also where they need no room of their own.
 #[must_use]
 pub fn title_readout_width(theme: &Theme, look: &Look) -> i32 {
-    if Kind::TitleBar.variant_for(theme, look) != READOUT
-        || high_contrast()
-        || look.family != super::Family::Shell
-    {
-        return 0;
+    if look.family == super::Family::Shell {
+        if let Some(recipe) = Kind::TitleBar.recipe(theme) {
+            return if recipe.is_live() {
+                recipe::reserved_width(theme, look, i32::MAX).max(1)
+            } else {
+                0
+            };
+        }
     }
-    readout_code_width(theme)
-        + READOUT_LAMP
-        + 3 * READOUT_GAP
-        + MAX_TITLE_ACTIVITY as i32 * (READOUT_BAR + READOUT_BAR_GAP)
+    0
 }
 
-fn readout_style(theme: &Theme) -> TextStyle {
+pub(super) fn readout_style(theme: &Theme) -> TextStyle {
     let detail = theme.typography.shell.detail;
     TextStyle::new(
         (detail.size * 0.85).max(8.0),
@@ -362,505 +432,17 @@ fn readout_style(theme: &Theme) -> TextStyle {
 
 /// How wide a readout's code is: a fixed-width face sets each character in
 /// about six tenths of its size.
-fn readout_code_width(theme: &Theme) -> i32 {
+pub(super) fn readout_code_width(theme: &Theme) -> i32 {
     (readout_style(theme).size * 0.62 * READOUT_CODE_CHARS as f32).ceil() as i32
 }
 
-fn readout(painter: &mut dyn Painter, theme: &Theme, art: &TitleArt, live: &TitleLive<'_>) {
-    let unit = painter.unit();
-    let area = art.area;
-    if let Some(scan) = live.scan.filter(|scan| (0.0..=1.0).contains(scan)) {
-        sweep(painter, art, scan);
-    }
-    if !art.marks {
-        return;
-    }
-    let width = title_readout_width(theme, &Look::new(super::Family::Shell)) * unit;
-    let left = art.right - width;
-    if left <= area.x + area.height * 2 {
-        // A bar too narrow for its name and a readout keeps its name.
-        return;
-    }
-    let quiet = blend(art.face, art.ink, 0.35);
-    let middle = area.y + area.height / 2;
-    let busy = live
-        .activity
-        .last()
-        .is_some_and(|newest| *newest >= READOUT_BUSY);
-    let lamp = READOUT_LAMP * unit;
-    let mut x = left + READOUT_GAP * unit;
-    painter.part(Part::Mark);
-    if busy || live.focused {
-        painter.glow(
-            Area::new(x, middle - lamp / 2, lamp, lamp),
-            Corners::SQUARE,
-            Glow {
-                offset: [0.0, 0.0],
-                blur: 4.0,
-                spread: 0.0,
-                color: blend(Color::TRANSPARENT, art.light, if busy { 0.8 } else { 0.4 }),
-            },
-        );
-    }
-    painter.fill(
-        Area::new(x, middle - lamp / 2, lamp, lamp),
-        if busy { art.light } else { quiet },
-    );
-    x += lamp + READOUT_GAP * unit;
-    if let Some(code) = live.code {
-        let text = format!("{:02X}·{:02X}", (code >> 8) & 0xff, code & 0xff);
-        painter.part(Part::Label);
-        painter.text(
-            Area::new(x, area.y, readout_code_width(theme) * unit, area.height),
-            &Text {
-                text: &text,
-                style: readout_style(theme),
-                color: art.ink,
-                align: Align::Start,
-                face: FaceRole::Monospace,
-            },
-        );
-    }
-    x += (readout_code_width(theme) + READOUT_GAP) * unit;
-    let step = (READOUT_BAR + READOUT_BAR_GAP) * unit;
-    let tallest = (area.height * 2 / 5).max(unit);
-    let base = middle + tallest / 2;
-    painter.part(Part::Mark);
-    painter.fill(
-        Area::new(
-            x,
-            base,
-            MAX_TITLE_ACTIVITY as i32 * step - READOUT_BAR_GAP * unit,
-            unit,
-        ),
-        quiet,
-    );
-    let samples = &live.activity[live.activity.len().saturating_sub(MAX_TITLE_ACTIVITY)..];
-    let first = MAX_TITLE_ACTIVITY - samples.len();
-    for (index, sample) in samples.iter().enumerate() {
-        let height = (i32::from(*sample) * tallest / 255).max(0);
-        if height == 0 {
-            continue;
-        }
-        painter.fill(
-            Area::new(
-                x + (first + index) as i32 * step,
-                base - height,
-                READOUT_BAR * unit,
-                height,
-            ),
-            if live.focused { art.light } else { quiet },
-        );
-    }
-}
-
-const SWEEP_STEPS: i32 = 6;
-
-/// Built from solid translucent strips rather than a gradient for cheaper per-frame animation.
-fn sweep(painter: &mut dyn Painter, art: &TitleArt, scan: f32) {
-    let unit = painter.unit();
-    let area = art.area;
-    let step = (area.height / 4).max(2 * unit) / unit * unit;
-    let band = step * SWEEP_STEPS * 2;
-    let travel = (art.right - area.x + band) as f32;
-    let start = area.x - band + ((scan * travel) as i32) / unit * unit;
-    painter.part(Part::State);
-    for index in 0..SWEEP_STEPS * 2 {
-        let from = start + index * step;
-        let left = from.max(area.x);
-        let right = (from + step).min(art.right);
-        if right <= left {
-            continue;
-        }
-        let rank = if index < SWEEP_STEPS {
-            index + 1
-        } else {
-            SWEEP_STEPS * 2 - index
-        };
-        let share = 0.4 * rank as f32 / SWEEP_STEPS as f32;
-        painter.fill(
-            Area::new(left, area.y, right - left, area.height),
-            blend(Color::TRANSPARENT, art.light, share),
-        );
-    }
-}
-
-const TAPE_INSET: i32 = 6;
-const TAPE_MARGIN: i32 = 3;
-const TAPE_TOOTH: i32 = 3;
-
-fn tape(painter: &mut dyn Painter, art: &TitleArt, live: &TitleLive<'_>) {
-    let unit = painter.unit();
-    let area = art.area;
-    let left = area.x + TAPE_INSET * unit;
-    let right = art.right - TAPE_INSET * unit;
-    let top = area.y + TAPE_MARGIN * unit;
-    let bottom = area.bottom() - TAPE_MARGIN * unit;
-    if right - left < 4 * TAPE_TOOTH * unit || bottom - top < 2 * TAPE_TOOTH * unit {
-        return;
-    }
-    let share = if live.focused { 0.09 } else { 0.05 };
-    let strip = blend(art.face, art.ink, share);
-    let edge = blend(art.face, art.ink, share * 2.0);
-    let fibre = blend(art.face, art.ink, share * 1.4);
-    let body = Area::new(left, top, right - left, bottom - top);
-    painter.part(Part::Ground);
-    painter.fill(body, strip);
-    painter.part(Part::Edge);
-    painter.fill(
-        Area {
-            height: unit,
-            ..body
-        },
-        edge,
-    );
-    painter.fill(
-        Area {
-            y: bottom - unit,
-            height: unit,
-            ..body
-        },
-        edge,
-    );
-    // Fibres: short hairlines along the strip, where the tape's own
-    // position puts them, so they travel with the window.
-    painter.part(Part::State);
-    let length = body.width;
-    for index in 0..4 {
-        let seed = hash(index as u32 * 7 + 3);
-        let y = top
-            + (2 + (seed % 100) as i32 * (body.height - 4 * unit).max(1) / 100 / unit * unit)
-                .min(body.height - 2 * unit);
-        let from = left + ((seed >> 8) % 60) as i32 * length / 100;
-        let span = (length / 5).max(unit);
-        painter.fill(Area::new(from, y, span.min(right - from), unit), fibre);
-    }
-    painter.part(Part::Ground);
-    let tooth = TAPE_TOOTH * unit;
-    let mut y = top;
-    let mut row = 0u32;
-    while y < bottom {
-        let height = tooth.min(bottom - y);
-        let depth = |end: u32| match hash(row * 2 + end) % 3 {
-            0 => tooth,
-            1 => tooth * 2 / 3,
-            _ => tooth / 3,
-        };
-        painter.fill(Area::new(left, y, depth(0), height), art.face);
-        let deep = depth(1);
-        painter.fill(Area::new(right - deep, y, deep, height), art.face);
-        y += tooth;
-        row += 1;
-    }
-}
-
-const WALNUT_TRIM: i32 = 3;
-const WALNUT_GRAIN: i32 = 3;
-
-fn walnut(painter: &mut dyn Painter, art: &TitleArt, live: &TitleLive<'_>) {
-    let unit = painter.unit();
-    let warm = art.edge.unwrap_or(art.light);
-    let area = art.area;
-    let trim = WALNUT_TRIM * unit;
-    let wood = Area {
-        height: area.height - trim,
-        width: art.right - area.x,
-        ..area
-    };
-    if wood.width <= 0 || wood.height <= 0 {
-        return;
-    }
-    // The grain stands on the bar's own rows, so it travels with the
-    // window, and each streak's reach is the bar's to keep.
-    painter.part(Part::State);
-    let step = WALNUT_GRAIN * unit;
-    let mut row = 0u32;
-    let mut y = wood.y + step;
-    while y < wood.bottom() - unit {
-        let seed = hash(row);
-        let from = wood.x + (seed % 40) as i32 * wood.width / 100;
-        let span = (wood.width * (30 + ((seed >> 8) % 70) as i32) / 100).min(wood.right() - from);
-        let tone = if row.is_multiple_of(2) {
-            blend(art.face, art.ink, 0.06)
-        } else {
-            blend(art.face, art.ink, 0.11)
-        };
-        if span > 0 {
-            painter.fill(Area::new(from, y, span, unit), tone);
-        }
-        y += step;
-        row += 1;
-    }
-    let walnut = blend(art.face, art.ink, 0.8);
-    painter.part(Part::Edge);
-    painter.fill(
-        Area {
-            y: area.bottom() - trim,
-            height: trim,
-            ..area
-        },
-        walnut,
-    );
-    if live.focused {
-        let glow = Area {
-            y: area.y + area.height / 3,
-            height: area.height - area.height / 3 - trim,
-            width: art.right - area.x,
-            ..area
-        };
-        if glow.height > 0 && glow.width > 0 {
-            painter.part(Part::State);
-            painter.gradient(
-                glow,
-                Corners::SQUARE,
-                Fill::Linear {
-                    from: [0.5, 0.0],
-                    to: [0.5, 1.0],
-                    colors: [
-                        blend(Color::TRANSPARENT, warm, 0.0),
-                        blend(Color::TRANSPARENT, warm, 0.35),
-                    ],
-                },
-            );
-        }
-        painter.part(Part::Edge);
-        painter.fill(
-            Area {
-                y: area.bottom() - trim,
-                height: unit.max(trim / 2),
-                ..area
-            },
-            warm,
-        );
-    }
-}
-
-const KINTSUGI_SEAM: i32 = 2;
-
-fn kintsugi(painter: &mut dyn Painter, art: &TitleArt, live: &TitleLive<'_>) {
-    let unit = painter.unit();
-    let area = art.area;
-    let body_width = art.right - area.x;
-    if body_width <= 0 || area.height <= 4 * unit {
-        return;
-    }
-    let seam = KINTSUGI_SEAM * unit;
-    let gold = art.light;
-    let bronze = blend(art.face, gold, 0.42);
-    let active_seam = if live.focused { gold } else { bronze };
-
-    let gloss_height = (area.height / 3).max(unit);
-    painter.part(Part::State);
-    painter.gradient(
-        Area {
-            height: gloss_height,
-            width: body_width,
-            ..area
-        },
-        Corners::SQUARE,
-        Fill::Linear {
-            from: [0.5, 0.0],
-            to: [0.5, 1.0],
-            colors: [
-                blend(
-                    Color::TRANSPARENT,
-                    art.ink,
-                    if live.focused { 0.08 } else { 0.04 },
-                ),
-                blend(Color::TRANSPARENT, art.ink, 0.0),
-            ],
-        },
-    );
-
-    if live.focused {
-        let glow_height = (area.height / 2).max(2 * unit);
-        painter.gradient(
-            Area {
-                y: area.bottom() - seam - glow_height,
-                height: glow_height,
-                width: body_width,
-                ..area
-            },
-            Corners::SQUARE,
-            Fill::Linear {
-                from: [0.5, 0.0],
-                to: [0.5, 1.0],
-                colors: [
-                    blend(Color::TRANSPARENT, gold, 0.0),
-                    blend(Color::TRANSPARENT, gold, 0.24),
-                ],
-            },
-        );
-        let crown_inset = (6 * unit).min(body_width / 4);
-        let crown_width = (body_width - 2 * crown_inset).max(0);
-        if crown_width > 0 {
-            painter.part(Part::Edge);
-            painter.fill(
-                Area::new(area.x + crown_inset, area.y, crown_width, unit),
-                blend(art.face, gold, 0.48),
-            );
-        }
-    }
-
-    painter.part(Part::Edge);
-    painter.fill(
-        Area {
-            y: area.bottom() - seam,
-            height: seam,
-            ..area
-        },
-        active_seam,
-    );
-
-    let tick_color = if live.focused {
-        blend(art.face, gold, 0.82)
-    } else {
-        blend(art.face, gold, 0.34)
-    };
-    let max_rise = (area.height / 4).clamp(2 * unit, 6 * unit);
-    let margin = 12 * unit;
-    if body_width > 2 * margin + 12 * unit {
-        let usable = body_width - 2 * margin;
-        for index in 0..4u32 {
-            let seed = hash(index * 19 + 7);
-            let frac = (15 + (index * 23) + (seed % 11)) as i32;
-            let x = area.x + margin + (usable * frac / 100).min(usable - 4 * unit);
-            let rise = (2 * unit + ((seed >> 8) as i32 % 4) * unit).min(max_rise);
-            let step_dir = if seed & 1 == 0 { 1 } else { -1 };
-            let mid = (rise / 2).max(unit);
-            painter.fill(
-                Area::new(x, area.bottom() - seam - mid, unit, mid),
-                tick_color,
-            );
-            let jog_x = (x + step_dir * 2 * unit).clamp(area.x + unit, art.right - 2 * unit);
-            let bridge_x = x.min(jog_x);
-            let bridge_w = (x - jog_x).abs() + unit;
-            painter.fill(
-                Area::new(bridge_x, area.bottom() - seam - mid, bridge_w, unit),
-                tick_color,
-            );
-            let upper = (rise - mid).max(unit);
-            painter.fill(
-                Area::new(jog_x, area.bottom() - seam - mid - upper, unit, upper),
-                tick_color,
-            );
-        }
-    }
-}
-
-fn vitrail_title(
-    painter: &mut dyn Painter,
-    theme: &Theme,
-    art: &TitleArt,
-    corners: Corners,
-    live: &TitleLive<'_>,
-) {
-    let unit = painter.unit();
-    let area = art.area;
-    let body_width = art.right - area.x;
-    if body_width <= 10 * unit || area.height <= 6 * unit {
-        return;
-    }
-    let seam = 2 * unit;
-    let accent = art.light;
-    let gold = theme.palette.shell.status.warning;
-    let amethyst = theme.palette.shell.remote_control;
-    let lead_trim = if live.focused {
-        blend(accent, gold, 0.42)
-    } else {
-        blend(art.face, accent, 0.36)
-    };
-    let (tl, _) = vitrail::edge_insets(corners, unit, true);
-
-    let gloss_h = (area.height / 3).max(unit);
-    let gloss_w = body_width - tl;
-    if gloss_w > 2 * unit {
-        painter.part(Part::State);
-        painter.gradient(
-            Area::new(area.x + tl, area.y + unit, gloss_w, gloss_h),
-            Corners::SQUARE,
-            Fill::Linear {
-                from: [0.5, 0.0],
-                to: [0.5, 1.0],
-                colors: [
-                    blend(
-                        Color::TRANSPARENT,
-                        theme.palette.widgets.shared_bevel_light,
-                        if live.focused { 0.16 } else { 0.08 },
-                    ),
-                    blend(
-                        Color::TRANSPARENT,
-                        theme.palette.widgets.shared_bevel_light,
-                        0.0,
-                    ),
-                ],
-            },
-        );
-    }
-
-    let frieze_inset = (tl + 2 * unit).max(6 * unit);
-    let frieze_w = body_width - frieze_inset - 4 * unit;
-    if frieze_w >= 16 * unit {
-        let frieze_h = (3 * unit).min((area.height - seam) / 4).max(2 * unit);
-        let panes = ((frieze_w / (40 * unit).max(1)) as usize).clamp(5, 12);
-        vitrail::stained_frieze(
-            painter,
-            theme,
-            Area::new(area.x + frieze_inset, area.y + unit, frieze_w, frieze_h),
-            art.face,
-            Some(accent),
-            panes,
-            if live.focused { 0.90 } else { 0.42 },
-        );
-        painter.part(Part::Edge);
-        painter.fill(
-            Area::new(
-                area.x + frieze_inset,
-                area.y + unit + frieze_h,
-                frieze_w,
-                unit,
-            ),
-            blend(art.face, gold, if live.focused { 0.58 } else { 0.24 }),
-        );
-    }
-
-    if live.focused {
-        let glow_h = (area.height - seam - 5 * unit).max(unit);
-        let glow_tint = blend(amethyst, gold, 0.35);
-        painter.part(Part::State);
-        painter.gradient(
-            Area {
-                y: area.bottom() - seam - glow_h,
-                height: glow_h,
-                width: body_width,
-                ..area
-            },
-            Corners::SQUARE,
-            Fill::Linear {
-                from: [0.5, 0.0],
-                to: [0.5, 1.0],
-                colors: [
-                    blend(Color::TRANSPARENT, glow_tint, 0.0),
-                    blend(Color::TRANSPARENT, glow_tint, 0.24),
-                ],
-            },
-        );
-    }
-
-    painter.part(Part::Edge);
-    painter.fill(
-        Area {
-            y: area.bottom() - seam,
-            height: seam,
-            ..area
-        },
-        lead_trim,
-    );
+pub(super) fn readout_code(code: u32) -> String {
+    format!("{:02X}·{:02X}", (code >> 8) & 0xff, code & 0xff)
 }
 
 /// A well-stirred number for `seed`, so art placed by it looks scattered
 /// yet stands the same in every frame.
-const fn hash(seed: u32) -> u32 {
+pub(super) const fn scattered(seed: u32) -> u32 {
     let mut value = seed.wrapping_mul(0x9e37_79b9) ^ 0x85eb_ca6b;
     value ^= value >> 15;
     value = value.wrapping_mul(0x2c1b_3c6d);
@@ -880,52 +462,25 @@ fn title_button_face(painter: &mut dyn Painter, theme: &Theme, control: &TitleCo
         &control.look,
         control.state,
     );
-    face(painter, control.area, &look, control.state);
-    let button_variant = Kind::TitleButton.variant_for(theme, &look);
-    if (control.state.hovered || control.state.pressed) && !high_contrast() {
-        let depth = painter.unit();
-        match button_variant {
-            READOUT => {
-                painter.part(Part::Edge);
-                for band in corner_brackets(control.area.inset(2 * depth), depth) {
-                    if !band.is_empty() {
-                        painter.fill(band, control.look.mark);
-                    }
-                }
-            }
-            KINTSUGI => {
-                let inset = control.area.inset(3 * depth);
-                if inset.width > 0 && inset.height > 2 * depth {
-                    painter.part(Part::Edge);
-                    painter.fill(
-                        Area::new(inset.x, inset.y, inset.width, depth),
-                        control.look.mark,
-                    );
-                    painter.fill(
-                        Area::new(inset.x, inset.bottom() - depth, inset.width, depth),
-                        control.look.mark,
-                    );
-                }
-            }
-            VITRAIL => {
-                let inset = control.area.inset(3 * depth);
-                if inset.width > 6 * depth && inset.height > 6 * depth {
-                    let gold = theme.palette.shell.status.warning;
-                    let scoop = (inset.width.min(inset.height) as f32 / (4.0 * depth as f32))
-                        .clamp(2.0, 5.0);
-                    painter.part(Part::Edge);
-                    painter.shaped(&Shaped {
-                        area: inset,
-                        corners: Corners::all(super::Corner::Scoop(scoop)),
-                        fill: Fill::Solid(Color::TRANSPARENT),
-                        edge: Some(super::Edge::new(1.0, blend(control.look.mark, gold, 0.45))),
-                        glow: None,
-                    });
-                }
-            }
-            _ => {}
-        }
+    let subject = Subject {
+        icon: Some(control.icon),
+        ..Subject::new(
+            Kind::TitleButton,
+            std::slice::from_ref(&control.area),
+            &look,
+            control.state,
+        )
+    };
+    let mut standard = |painter: &mut dyn Painter| {
+        title_button_standard(painter, control, &look);
+    };
+    if !drawn(painter, theme, &subject, Some(&mut standard)) {
+        title_button_standard(painter, control, &look);
     }
+}
+
+fn title_button_standard(painter: &mut dyn Painter, control: &TitleControl, look: &Look) {
+    face(painter, control.area, look, control.state);
 }
 
 fn title_button_mark(painter: &mut dyn Painter, theme: &Theme, control: &TitleControl) {
@@ -946,26 +501,38 @@ pub fn focus_border(
     reach: i32,
     look: &Look,
 ) {
+    if look.rest.is_none() {
+        return;
+    }
+    let bands = focus_bands(window, reach);
+    let subject = Subject {
+        frame: Some(Framed {
+            outer: frame_around(window, reach),
+            depth: reach,
+        }),
+        ..Subject::new(Kind::FocusBorder, &bands, look, State::REST)
+    };
+    let mut standard = |painter: &mut dyn Painter| {
+        focus_border_variant(painter, theme, window, reach, look);
+    };
+    if !drawn(painter, theme, &subject, Some(&mut standard)) {
+        focus_border_variant(painter, theme, window, reach, look);
+    }
+}
+
+fn focus_border_variant(
+    painter: &mut dyn Painter,
+    theme: &Theme,
+    window: Area,
+    reach: i32,
+    look: &Look,
+) {
     let Some(color) = look.rest else {
         return;
     };
-    let variant = Kind::FocusBorder.variant_for(theme, look);
-    let outer = Area {
-        x: window.x - reach,
-        y: window.y - reach,
-        width: window.width + 2 * reach,
-        height: window.height + 2 * reach,
-    };
-    if variant == VITRAIL && !high_contrast() {
-        vitrail::cathedral_frame(painter, theme, window, reach, color, look.glow);
-        return;
-    }
-    let bands = match variant {
-        BRACKETS => corner_brackets(outer, reach).to_vec(),
-        _ => focus_bands(window, reach).to_vec(),
-    };
+    let bands = focus_bands(window, reach);
     painter.part(Part::Edge);
-    if let Some(glow) = look.glow.filter(|_| variant != VITRAIL) {
+    if let Some(glow) = look.glow {
         for band in bands.iter().filter(|band| !band.is_empty()) {
             painter.glow(*band, Corners::SQUARE, glow);
         }
@@ -1002,6 +569,15 @@ pub fn focus_border(
             }
         }
         painter.fill(band, color);
+    }
+}
+
+const fn frame_around(window: Area, reach: i32) -> Area {
+    Area {
+        x: window.x - reach,
+        y: window.y - reach,
+        width: window.width + 2 * reach,
+        height: window.height + 2 * reach,
     }
 }
 

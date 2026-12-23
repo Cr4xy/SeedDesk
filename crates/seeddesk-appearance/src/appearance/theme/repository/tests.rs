@@ -157,21 +157,6 @@ fn shared_source_validation_checks_names_and_reading_with_high_contrast() {
     assert!(validate_theme("other", &write(&sample)).is_err());
     validate_theme("sample", &write(&sample)).unwrap();
 
-    // Heavy scanlines take ordinary pairs below WCAG 2 AA; high contrast
-    // draws no screen effect, so it still reads.
-    let mut faint = sample.clone();
-    faint.effect = Some(
-        serde_json::from_value(serde_json::json!([{
-            "name": "scanlines",
-            "parameters": { "strength": 0.5, "period": 3, "speed": 0 }
-        }]))
-        .unwrap(),
-    );
-    let resolved = faint.clone().resolved(Accent::ORIGINAL);
-    assert!(!readability::shortfalls(&resolved, false).is_empty());
-    assert!(readability::shortfalls(&resolved, true).is_empty());
-    validate_theme("sample", &write(&faint)).unwrap();
-
     let mut close = sample.clone();
     close.palette.shell.status.warning = close.palette.shell.status.error;
     assert!(

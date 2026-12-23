@@ -1,7 +1,7 @@
 use seeddesk_workflow::merge_manager_protocol::{
     ActivityLine, ActivitySource, ActivityStream, CanonicalState, DependencyApprovalQuestion,
     IntegrationState, ManagerPhase, ManagerSnapshot, ProposalRecord, ProposalStatus,
-    RepairChatBinding, RepairRecord, ValidationRecord,
+    RepairChatBinding, RepairRecord, ValidationFailureContext, ValidationRecord,
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -410,6 +410,36 @@ pub fn manager_repair_allocation(repair: &RepairRecord) -> usize {
         .saturating_add(manager_vec_allocation(
             &repair.unknown_usage_terminal_failures,
         ))
+        .saturating_add(
+            repair
+                .failure
+                .as_ref()
+                .map_or(0, manager_failure_context_allocation),
+        )
+}
+
+fn manager_failure_context_allocation(failure: &ValidationFailureContext) -> usize {
+    manager_string_allocation(&failure.diagnostics)
+        .saturating_add(manager_vec_allocation(&failure.failed_jobs))
+        .saturating_add(
+            failure
+                .failed_jobs
+                .iter()
+                .map(manager_string_allocation)
+                .sum::<usize>(),
+        )
+        .saturating_add(manager_vec_allocation(&failure.proposals))
+        .saturating_add(
+            failure
+                .proposals
+                .iter()
+                .map(|proposal| {
+                    manager_string_allocation(&proposal.title)
+                        .saturating_add(manager_string_allocation(&proposal.chat_id))
+                        .saturating_add(manager_string_allocation(&proposal.commit_oid))
+                })
+                .sum::<usize>(),
+        )
 }
 
 pub fn manager_activity_allocation(activity: &ActivityStream) -> usize {

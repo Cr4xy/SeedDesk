@@ -4,6 +4,7 @@
     "crates/seeddesk-mutator-backend/src/fixtures/notepad-close-experiment.json": "MIT",
     "crates/seeddesk-mutator/tests/fixtures/input-method-display.md": "MIT",
     "crates/seeddesk-text/data/emoji/emoji.tsv": "Unicode-3.0",
+    "crates/seeddesk-appearance/data/paper-fire.wav": "CC0-1.0",
     "crates/seeddesk-appearance/data/soft-click.wav": "MIT",
     "crates/seeddesk-text/fonts/Cabin.ttf": "OFL-1.1",
     "crates/seeddesk-text/fonts/DejaVuSans.ttf": "Bitstream-Vera AND LicenseRef-Arev-Fonts",

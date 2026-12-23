@@ -358,9 +358,9 @@ pub fn mounts(machine: &Machine) -> Mounts {
         let Some(device) = source.strip_prefix("/dev/") else {
             continue;
         };
-        // A mount table escapes a space in a path as `\040`, and a mount point
-        // with a space in it is ordinary on a desktop.
-        let point = point.replace("\\040", " ");
+        // A mount table escapes spaces, tabs, newlines, and backslashes in octal (\040, \011,
+        // \012, \134); decode in one pass so an escaped backslash before digits stays literal.
+        let point = unescape_mount_path(point);
         mounts.entry(device.to_owned()).or_default().push((
             point,
             (*kind).to_owned(),
@@ -368,6 +368,31 @@ pub fn mounts(machine: &Machine) -> Mounts {
         ));
     }
     mounts
+}
+
+fn unescape_mount_path(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(slash) = rest.find('\\') {
+        out.push_str(&rest[..slash]);
+        let after = &rest[slash + 1..];
+        let decoded = match after.get(..3) {
+            Some("040") => Some(' '),
+            Some("011") => Some('\t'),
+            Some("012") => Some('\n'),
+            Some("134") => Some('\\'),
+            _ => None,
+        };
+        if let Some(character) = decoded {
+            out.push(character);
+            rest = &after[3..];
+        } else {
+            out.push('\\');
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 pub fn virtual_devices(machine: &Machine, mounts: &Mounts) -> Group {
@@ -650,6 +675,14 @@ mod tests {
             Some("mq-deadline")
         );
         assert_eq!(selected("none").as_deref(), Some("none"));
+    }
+
+    #[test]
+    fn mount_table_unescapes_spaces_tabs_newlines_and_backslashes_in_one_pass() {
+        assert_eq!(
+            super::unescape_mount_path("/mnt/my\\040drive\\011tab\\134040\\012end"),
+            "/mnt/my drive\ttab\\040\nend"
+        );
     }
 
     #[test]

@@ -137,7 +137,7 @@ fn physical(fingerprint: Option<&str>) -> DesktopDisplay {
 }
 
 // Original generated v2 RGB matrix/TRC fixture, with no third-party bytes.
-fn profile_bytes() -> Vec<u8> {
+pub(super) fn profile_bytes() -> Vec<u8> {
     generated_profile(false)
 }
 fn generated_profile(calibrated: bool) -> Vec<u8> {

@@ -17,6 +17,12 @@ struct Work {
     deleting: bool,
     task: OperationTask<Answer, crate::messages::Notice>,
 }
+/// An open note whose newest text the store has yet to take. Its stored bytes are what a
+/// confirmation is for, so they are inspected only once nothing is on its way to replace them.
+struct Settling {
+    id: String,
+    version: crate::document::Version,
+}
 struct Confirmation {
     origin: Origin,
     token: crate::store::DisposalToken,
@@ -24,6 +30,7 @@ struct Confirmation {
 #[derive(Default)]
 pub(super) struct Deletion {
     generation: u64,
+    settling: Option<Settling>,
     work: Option<Work>,
     confirmation: Option<Confirmation>,
 }
@@ -32,6 +39,7 @@ impl App {
     /// Whether this record is eligible for preparation without storage I/O.
     pub fn local_note_deletion_enabled(&self, selected: &Record) -> bool {
         if self.deletion.work.is_some()
+            || self.deletion.settling.is_some()
             || !matches!(selected.backing, Backing::Local { saved: true, .. })
         {
             return false;
@@ -55,7 +63,7 @@ impl App {
     ) -> bool {
         let access: crate::store::DisposalAccess = self.store.disposal_access(self.tab_ids());
         #[cfg(not(test))]
-        let task = OperationTask::start_typed(move || run(access), || {});
+        let task = OperationTask::start_typed(move || run(access), self.wake.ringer());
         #[cfg(test)]
         let task: crate::store::Result<_> = Ok(OperationTask::ready_typed(run(access)));
         match task {
@@ -82,45 +90,70 @@ impl App {
         ));
     }
 
-    /// Prepares a saved local note for destructive confirmation on finite workers without flushing
-    /// the live draft; confirmation fences the exact stored Version so any byte change invalidates
-    /// the token.
+    /// Prepares a saved local note for destructive confirmation on finite workers. An open note's
+    /// unsaved edits reach the store first; confirmation then fences the exact stored Version so
+    /// any byte change invalidates the token.
     pub fn request_local_note_deletion(&mut self, selected: &Record) -> bool {
-        let id = selected.id.as_str();
         if !self.local_note_deletion_enabled(selected) {
             return false;
         }
         self.cancel_local_note_deletion();
-        let (record, version) = if let Some(index) = self.tab_index(id) {
-            let tab = &self.tabs[index];
-            if tab.content_state != ContentState::Ready
-                || tab.comparison.is_some()
-                || self.saves.has_tab(id)
-                || self.authoring.pending_edits(id, tab.authoring_request)
-                || !matches!(tab.record.backing, Backing::Local { saved: true, .. })
-            {
-                return false;
-            }
-            (
-                self.tabs[index].record.clone(),
-                Some(self.tabs[index].document.version()),
-            )
-        } else {
-            if !matches!(selected.backing, Backing::Local { saved: true, .. }) {
-                return false;
-            }
-            (selected.clone(), None)
+        let Some(index) = self.tab_index(&selected.id) else {
+            return self.prepare_deletion(Origin {
+                record: selected.clone(),
+                version: None,
+                generation: self.deletion.generation,
+            });
         };
-        let origin = Origin {
-            record,
-            version,
-            generation: self.deletion.generation,
-        };
+        let tab = &self.tabs[index];
+        if !matches!(tab.record.backing, Backing::Local { saved: true, .. }) {
+            return false;
+        }
+        self.deletion.settling = Some(Settling {
+            id: selected.id.clone(),
+            version: tab.document.version(),
+        });
+        if self.tab_safety(index) != Safety::Safe {
+            self.protect(index, false);
+        }
+        self.prepare_settled_deletion();
+        self.deletion.settling.is_some() || self.deletion.work.is_some()
+    }
+
+    fn prepare_deletion(&mut self, origin: Origin) -> bool {
         let target = origin.record.id.clone();
         self.start_deletion_work(origin, false, move |access| {
             access.prepare(&target).map(Answer::Prepared)
         })
     }
+
+    /// Inspect the note waiting to be deleted once the store has answered for its text. A store
+    /// that refused the text still holds what would be deleted.
+    fn prepare_settled_deletion(&mut self) {
+        let Some(Settling { id, version }) = &self.deletion.settling else {
+            return;
+        };
+        let version = *version;
+        let index = self.tab_index(id);
+        if index.is_some_and(|index| self.tab_safety(index) == Safety::Pending) {
+            return;
+        }
+        self.deletion.settling = None;
+        self.redraw = true;
+        let origin = index.map(|index| Origin {
+            record: self.tabs[index].record.clone(),
+            version: Some(version),
+            generation: self.deletion.generation,
+        });
+        match origin {
+            Some(origin) if self.deletion_origin_current(&origin) => {
+                self.prepare_deletion(origin);
+            }
+            Some(_) => self.report_stale_deletion_preparation(),
+            None => {}
+        }
+    }
+
     /// The complete exact record to name in the confirmation. No note is
     /// removed until confirm_local_note_deletion is deliberately called.
     pub fn local_note_deletion_confirmation(&self) -> Option<&Record> {
@@ -142,10 +175,10 @@ impl App {
             .is_some_and(|work| work.deleting)
     }
     pub fn local_note_deletion_pending(&self) -> bool {
-        self.deletion
-            .work
-            .as_ref()
-            .is_some_and(|work| work.deleting || work.origin.generation == self.deletion.generation)
+        self.deletion.settling.is_some()
+            || self.deletion.work.as_ref().is_some_and(|work| {
+                work.deleting || work.origin.generation == self.deletion.generation
+            })
     }
     /// Only this confirmed target is frozen while actual deletion is pending.
     pub fn local_note_deletion_blocks(&self, id: &str) -> bool {
@@ -179,6 +212,7 @@ impl App {
             return false;
         }
         self.deletion.generation = self.deletion.generation.wrapping_add(1);
+        self.deletion.settling = None;
         self.deletion.confirmation = None;
         self.redraw = true;
         true
@@ -198,6 +232,7 @@ impl App {
         })
     }
     pub(super) fn poll_local_note_deletion(&mut self) {
+        self.prepare_settled_deletion();
         let Some(answer) = self
             .deletion
             .work
@@ -231,6 +266,7 @@ impl App {
             }
             Ok(Answer::Deleted(receipt)) => {
                 self.forget_disposed_claim(work.origin.record.id.clone());
+                self.closed_tabs.forget_note(&work.origin.record.id);
                 if let Some(index) = self.tab_index(&work.origin.record.id) {
                     self.close_tab_view(index, true);
                 }
@@ -241,7 +277,7 @@ impl App {
             Err(error) => {
                 if work.deleting {
                     self.closing_tabs.remove(&work.origin.record.id);
-                    self.closing_window = false;
+                    self.withdraw_close();
                 }
                 self.report_trouble(error);
             }

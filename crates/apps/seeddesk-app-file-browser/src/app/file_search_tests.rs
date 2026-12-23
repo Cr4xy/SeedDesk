@@ -263,7 +263,7 @@ fn actions_open_containing_back_history_empty_right_click_and_in_place_mutations
     assert!(rows.contains(&ContextMenuAction::OpenContaining));
     assert!(rows.contains(&ContextMenuAction::Rename));
     assert!(rows.contains(&ContextMenuAction::Trash));
-    assert!(rows.contains(&ContextMenuAction::Permissions));
+    assert!(rows.contains(&ContextMenuAction::Properties));
     app.context_menu = None;
 
     // Actions -> Open (MenuAbout::Selection) opens the exact raw-byte path.
@@ -526,4 +526,197 @@ fn the_test_window_reaches_unified_search_paints_location_column_and_clears_inli
     window.click_in(clear);
     assert!(!window.app().0.searching());
     assert!(window.app().0.filter.is_empty());
+}
+
+#[test]
+fn the_location_column_is_resized_and_shows_the_end_of_a_long_path() {
+    let (home, mut app) = app();
+    app.resized(1000, 600);
+    let deep = "one-long-folder/another-long-folder/yet-another-long-folder/deepest";
+    std::fs::create_dir_all(home.join(deep)).unwrap();
+    home.write(format!("{deep}/match.txt"), "x");
+    let generation = start_live_search(&mut app, "m");
+    let entry = file_entry(&app.directory, format!("{deep}/match.txt"));
+    batch(&mut app, generation, vec![entry], true, true);
+    drive_listing(&mut app);
+
+    let widths = |app: &App| {
+        let table = app.layout_now().list.table;
+        table
+            .spans
+            .iter()
+            .map(|(_, width)| *width)
+            .collect::<Vec<_>>()
+    };
+    let before = widths(&app);
+    assert!((before[0] - before[1]).abs() <= 1, "{before:?}");
+    // The line between the two columns that shared what was left.
+    let line = app.layout_now().list.table.dividers[0];
+    app.hover_rect(line);
+    app.press();
+    app.pointer_moved(f64::from(line.centre_x() + 60), f64::from(line.centre_y()));
+    app.release(100);
+    assert_eq!(
+        widths(&app),
+        [before[0] + 60, before[1] - 60, before[2], before[3]]
+    );
+
+    let ((), shown) =
+        crate::shown_text::recording(Vec::new(), (1, (app.width, app.height)), || {
+            crate::test_helpers::render_pixels(&app, true);
+        });
+    let line = shown
+        .lines()
+        .iter()
+        .find(|line| line.whole.as_deref() == Some(deep))
+        .expect("the folder is drawn, and copies whole");
+    assert!(
+        line.text.starts_with(crate::text::ELLIPSIS),
+        "{}",
+        line.text
+    );
+    assert!(line.text.ends_with("/deepest"), "{}", line.text);
+}
+
+#[test]
+fn the_words_searched_for_are_lit_up_in_names_in_every_view() {
+    let (home, mut app) = app();
+    app.resized(1000, 600);
+    let long = format!("{} harbour {}.txt", "very".repeat(30), "long".repeat(30));
+    for name in ["Harbour plan.txt", "letter.txt", long.as_str()] {
+        home.write(name, "x");
+    }
+    app.toggle_search_contents();
+    let generation = start_live_search(&mut app, "hárbour");
+    let entries = ["Harbour plan.txt", "letter.txt", long.as_str()]
+        .map(|name| file_entry(&app.directory, name))
+        .into();
+    batch(&mut app, generation, entries, true, true);
+    drive_listing(&mut app);
+
+    let lit = crate::find_bar::role_match();
+    for view in [View::List, View::Preview, View::Grid] {
+        app.set_view(view);
+        drive_listing(&mut app);
+        let (pixels, shown) =
+            crate::shown_text::recording(Vec::new(), (1, (app.width, app.height)), || {
+                crate::test_helpers::render_pixels(&app, true)
+            });
+        let label = |row: usize| app.layout_now().list.label(app.row_rect(row));
+        let count = |area: Rect| {
+            (area.y..area.bottom())
+                .flat_map(|y| (area.x..area.right()).map(move |x| (x, y)))
+                .filter(|(x, y)| pixels[(y * app.width + x) as usize] == lit)
+                .count()
+        };
+        assert!(count(label(0)) > 50, "{view:?}: the word is lit up");
+        assert_eq!(count(label(1)), 0, "{view:?}: found by its text alone");
+        assert_eq!(count(label(2)), 0, "{view:?}: the word gave way");
+        for name in ["Harbour plan.txt", long.as_str()] {
+            assert_eq!(
+                shown
+                    .lines()
+                    .iter()
+                    .filter(|line| &*line.text == name || line.whole.as_deref() == Some(name))
+                    .count(),
+                1,
+                "{view:?}: {name} copies whole, once"
+            );
+        }
+    }
+    // Nothing stays lit once the search is over.
+    app.clear_search();
+    drive_listing(&mut app);
+    let pixels = crate::test_helpers::render_pixels(&app, false);
+    assert!(!pixels.contains(&lit));
+}
+
+#[test]
+fn narrowing_a_finished_search_inside_files_asks_about_its_own_results_alone() {
+    let (_home, mut app) = app();
+    app.toggle_search_contents();
+    let generation = start_live_search(&mut app, "harbour");
+    let entries: Vec<Entry> = ["harbour plan.txt", "letter.txt", "diary.txt"]
+        .map(|name| file_entry(&app.directory, name))
+        .into();
+    let diary = entries[2].path.clone();
+    batch(&mut app, generation, entries, true, true);
+    drive_listing(&mut app);
+    assert_eq!(app.row_count(), 3);
+    assert!(!app.search_running());
+
+    app.focus = Focus::Filter;
+    app.press_char(plain(), " r");
+    drive_listing(&mut app);
+    let asked = app.take_requests();
+    assert!(
+        asked.iter().any(|request| matches!(
+            request,
+            Request::Search(Command::Refine { generation: g, .. }) if *g == generation
+        )),
+        "{asked:?}"
+    );
+    assert!(!asked.iter().any(|request| matches!(
+        request,
+        Request::Search(Command::Start { .. } | Command::Cancel)
+    )));
+    assert!(app.search_running(), "until the files have been read again");
+    assert_eq!(app.row_count(), 3, "nothing flashes away meanwhile");
+
+    let narrowed = |app: &mut App, pruned| {
+        app.worker_event(crate::worker::Event::SearchBatch {
+            generation,
+            entries: Vec::new(),
+            pruned,
+            coverage: Coverage::default(),
+            complete: true,
+            first: false,
+        });
+        drive_listing(app);
+    };
+    narrowed(&mut app, vec![diary]);
+    assert!(!app.search_running());
+    assert_eq!(
+        app.rows()
+            .map(|entry| entry.name.as_str())
+            .collect::<Vec<_>>(),
+        ["harbour plan.txt", "letter.txt"]
+    );
+
+    // A renamed result is unknown to the walker: only a new walk is right.
+    let from = app.row(1).unwrap().path.clone();
+    let renamed = file_entry(&app.directory, "note.txt");
+    app.mutate_search_results(Vec::new(), vec![(from, renamed)]);
+    drive_listing(&mut app);
+    app.press_char(plain(), "e");
+    app.flush_search_debounce();
+    let (newer, _) = app.take_search_start();
+    assert_ne!(newer, generation);
+}
+
+#[test]
+fn files_ruled_out_before_the_first_results_are_shown_never_appear() {
+    let (_home, mut app) = app();
+    app.toggle_search_contents();
+    let generation = start_live_search(&mut app, "harbour");
+    let entries: Vec<Entry> = ["letter.txt", "diary.txt"]
+        .map(|name| file_entry(&app.directory, name))
+        .into();
+    let diary = entries[1].path.clone();
+    batch(&mut app, generation, entries, true, true);
+    app.worker_event(crate::worker::Event::SearchBatch {
+        generation,
+        entries: Vec::new(),
+        pruned: vec![diary],
+        coverage: Coverage::default(),
+        complete: true,
+        first: false,
+    });
+    drive_listing(&mut app);
+    assert_eq!(
+        app.rows()
+            .map(|entry| entry.name.as_str())
+            .collect::<Vec<_>>(),
+        ["letter.txt"]
+    );
 }

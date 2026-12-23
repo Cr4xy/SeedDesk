@@ -66,6 +66,7 @@ pub struct Owner {
     identity: (u64, u64),
     token: String,
     incoming: Vec<Incoming>,
+    wake: crate::wake::Wake,
     #[cfg(test)]
     ready: Vec<Received>,
     source: Option<(
@@ -75,7 +76,7 @@ pub struct Owner {
 }
 struct Incoming {
     stream: UnixStream,
-    task: Option<seeddesk_app_storage::saved::ReadTask<Received>>,
+    task: Option<seeddesk_app_storage::saved::OperationTask<Received>>,
 }
 
 const ELECTION: LockPurpose = LockPurpose::named("notepad_owner_rendezvous");
@@ -157,6 +158,7 @@ pub(crate) fn start_at(
             identity,
             token,
             incoming: Vec::new(),
+            wake: Default::default(),
             #[cfg(test)]
             ready: Vec::new(),
             source: None,
@@ -184,6 +186,11 @@ impl Owner {
             .map_err(|error| io::Error::other(error.error))?;
         self.source = Some((source, paused));
         Ok(())
+    }
+
+    /// What a reader rings once the item it read is ready to be shown.
+    pub fn set_wake(&mut self, wake: crate::wake::Wake) {
+        self.wake = wake;
     }
 
     /// A full inbox waits for its admitted readers instead of spinning on a
@@ -218,23 +225,26 @@ impl Owner {
                 continue;
             };
             let owner = self.owner.clone();
-            let task = seeddesk_app_storage::saved::ReadTask::start(move || {
-                let read = (|| -> Result<Request, Box<dyn std::error::Error>> {
-                    stream.set_read_timeout(Some(Duration::from_secs(30)))?;
-                    let mut bytes = Vec::new();
-                    stream.read_to_end(&mut bytes)?;
-                    let request: Request = serde_json::from_slice(&bytes)?;
-                    if request.owner != owner {
-                        return Err("The request belongs to a different owner.".into());
-                    }
-                    Ok(request)
-                })();
-                // The sender waits only to learn the item was taken, and a
-                // launch that forwarded it stands on the desktop until it has
-                // ended, so the answer goes before the item is prepared.
-                let _ = stream.write_all(&[u8::from(read.is_ok())]);
-                read.map(Received::from).map_err(|error| error.to_string())
-            });
+            let task = seeddesk_app_storage::saved::OperationTask::start(
+                move || {
+                    let read = (|| -> Result<Request, Box<dyn std::error::Error>> {
+                        stream.set_read_timeout(Some(Duration::from_secs(30)))?;
+                        let mut bytes = Vec::new();
+                        stream.read_to_end(&mut bytes)?;
+                        let request: Request = serde_json::from_slice(&bytes)?;
+                        if request.owner != owner {
+                            return Err("The request belongs to a different owner.".into());
+                        }
+                        Ok(request)
+                    })();
+                    // The sender waits only to learn the item was taken, and a
+                    // launch that forwarded it stands on the desktop until it has
+                    // ended, so the answer goes before the item is prepared.
+                    let _ = stream.write_all(&[u8::from(read.is_ok())]);
+                    read.map(Received::from).map_err(|error| error.to_string())
+                },
+                self.wake.ringer(),
+            );
             if let Ok(task) = task {
                 self.incoming.push(Incoming {
                     stream: cancel,
@@ -261,7 +271,7 @@ impl Owner {
     fn finish_incoming(&mut self) -> Vec<Received> {
         self.incoming
             .drain(..)
-            .filter_map(|mut incoming| incoming.task.take().unwrap().finish().ok())
+            .filter_map(|mut incoming| incoming.task.take().unwrap().finish_for_test().ok())
             .collect()
     }
 

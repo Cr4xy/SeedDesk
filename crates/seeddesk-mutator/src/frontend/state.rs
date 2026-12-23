@@ -1029,6 +1029,9 @@ pub(crate) struct Mutator {
     pub(crate) archive_workspaces_only: bool,
     pub(crate) manager_open: bool,
     pub(crate) manager_scroll: usize,
+    /// The release the dependency approval card is scrolled to, and the
+    /// commit it asks about: another question starts at its first release.
+    pub(crate) dependency_scroll: Option<(String, usize)>,
     pub(crate) manager_detail: Option<ManagerEntryDetail>,
     pub(crate) settings_open: bool,
     pub(crate) settings: SettingsPanel,
@@ -1376,6 +1379,9 @@ pub(crate) struct Mutator {
     /// Chats with one accepted URI list still being read. Publication is
     /// tracked separately by `pending_attachment_chats` after the path lands.
     pub(crate) pending_file_drops: BTreeSet<String>,
+    /// The files of each chat's newest drop not attached yet. The chat stays
+    /// in `pending_attachment_chats` until the last of them is.
+    pub(crate) dropped_files: BTreeMap<String, DroppedFiles>,
     /// Auxiliary review/VM-viewer child processes kept solely to reap exits; dropping this window
     /// intentionally leaves open children running.
     pub(crate) auxiliary_children: Vec<Child>,
@@ -1557,12 +1563,30 @@ pub(crate) enum PressPlace {
     Target(Option<PressKey>),
 }
 
-/// Identifies chat rows by stable chat ID rather than list index so concurrent list reordering
-/// under a held button never clicks the wrong chat.
+/// Identifies rows of lists that change on their own by what they stand for rather than list index,
+/// so concurrent list reordering under a held button never clicks the wrong one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum PressKey {
     Target(ClickTarget),
     ChatRow(ChatRowPart, String),
+    /// A Merge Manager entry, by its key.
+    ManagerEvent(u64),
+    /// Part of a search result, by its chat.
+    SearchResult(String, SearchResultPart),
+    /// A Release Gate control, by the check or the run it acts on. The
+    /// action's own index is always zero here.
+    ReleaseGate(crate::ReleaseGateAction, String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SearchResultPart {
+    Heading,
+    /// The row naming the chat's worktree ID or its title.
+    Name,
+    /// A quoted match, by its message and where in it the match begins.
+    Quote(usize, usize),
+    /// A bar of the strip, by the first message it stands for.
+    Strip(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1600,6 +1624,8 @@ impl PressKey {
                     ChatRowPart::Unarchive => ClickTarget::UnarchiveChat(index),
                 })
             }
+            // `Mutator::pressed_target` finds these in the lists they are in.
+            Self::ManagerEvent(_) | Self::SearchResult(..) | Self::ReleaseGate(..) => None,
         }
     }
 }
@@ -1760,7 +1786,54 @@ pub(crate) struct ClipboardPaste {
 pub(crate) struct FileDropTransfer {
     pub(super) chat_identity: String,
     pub(super) offer: DragOffer,
-    pub(super) source: io::Result<PathBuf>,
+    pub(super) sources: io::Result<Vec<PathBuf>>,
+}
+
+/// The files of one drop that are still to be copied into their chat, one
+/// after another, so that each stands in the draft before the next is read.
+#[derive(Debug, Default)]
+pub(crate) struct DroppedFiles {
+    pub(super) waiting: VecDeque<PathBuf>,
+    /// The file the draft worker has now, kept to name it in a refusal.
+    pub(super) staging: Option<PathBuf>,
+    /// The answer every file of the drop goes to, where a question card was
+    /// open when it was dropped.
+    pub(super) answer: Option<super::questions::QuestionAttachment>,
+    /// The files that could not be copied, each with why, told together once
+    /// the drop is through: the window holds one notice at a time.
+    pub(super) refused: Vec<String>,
+}
+
+impl DroppedFiles {
+    pub(super) fn refuse(&mut self, error: &str) {
+        let name = self
+            .staging
+            .as_deref()
+            .and_then(Path::file_name)
+            .unwrap_or_default()
+            .to_string_lossy();
+        self.refused.push(format!("“{name}”: {error}"));
+    }
+
+    /// What to say of the files that were not attached, if any were not.
+    pub(super) fn refusal(&self) -> Option<String> {
+        const NAMED: usize = 3;
+        let count = self.refused.len();
+        let named = self.refused[..count.min(NAMED)].join("; ");
+        Some(match count {
+            0 => return None,
+            1 => format!(
+                "A dropped file was not attached; fix the problem and drop it again. {named}"
+            ),
+            2..=NAMED => format!(
+                "{count} dropped files were not attached; fix the problem and drop them again. {named}"
+            ),
+            _ => format!(
+                "{count} dropped files were not attached; fix the problem and drop them again. {named}; and {} more",
+                count - NAMED
+            ),
+        })
+    }
 }
 
 pub(crate) struct RestoredChatDraft {

@@ -825,7 +825,10 @@ fn sign_in_again(
     if !attempt? {
         return Ok(false);
     }
-    store.update_account(id, |account| account.signed_out = None)?;
+    store.update_account(id, |account| {
+        account.signed_out = None;
+        account.model_refusals.clear();
+    })?;
     store.record_reading(id, client.reading(home))?;
     Ok(true)
 }

@@ -66,7 +66,54 @@ fn find_commands_keep_the_shared_bars_direction_options_and_f3_ownership() {
     for entry in table.commands {
         assert_eq!(find_action(find_id(entry.action)), Some(entry.action));
     }
-    assert_eq!(find_action(FIND_COMMAND_START + 7), None);
+    assert_eq!(find_action(FIND_COMMAND_START + 11), None);
+}
+
+#[test]
+fn replace_commands_stand_in_the_table_while_the_bar_shows_their_row() {
+    use crate::find_bar::{Asked, FindBar, Replacing};
+    let replacing = |bar: &FindBar| {
+        find_commands(bar, "Find")
+            .commands
+            .into_iter()
+            .filter(|entry| matches!(entry.action, Asked::Replacing(_)))
+            .map(|entry| (entry.name.clone(), entry.enabled, entry.action))
+            .collect::<Vec<_>>()
+    };
+    let mut bar = FindBar::new().offering_replace();
+    bar.open(Some("word"));
+    assert!(replacing(&bar).is_empty());
+    bar.open_replace(None);
+    bar.look(1, "word word");
+    bar.settle_from(0);
+    bar.set_replace_ready(true);
+    let found = replacing(&bar);
+    assert_eq!(
+        found
+            .iter()
+            .map(|(name, enabled, _)| (name.as_str(), *enabled))
+            .collect::<Vec<_>>(),
+        [
+            ("Replace", true),
+            ("Replace all", true),
+            ("Replace only in the selection", false),
+            ("Switch between Find and Replace", true),
+        ]
+    );
+    for (_, _, action) in found {
+        assert_eq!(find_action(find_id(action)), Some(action));
+    }
+    let table = find_commands(&bar, "Find");
+    let enter = KeyPress::read(0xff0d, None, TextFieldModifiers::default());
+    assert_eq!(
+        table.matching(&enter, 0xff0d).unwrap().action,
+        Asked::Replacing(Replacing::One)
+    );
+    let tab = KeyPress::read(0xff09, None, MOD_SHIFT);
+    assert_eq!(
+        table.matching(&tab, 0xff09).unwrap().action,
+        Asked::Replacing(Replacing::SwitchBox)
+    );
 }
 
 fn table() -> Table<u32> {

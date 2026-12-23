@@ -305,6 +305,10 @@ fn the_example_scripts_read() {
             "spaceship",
             include_str!("../../../footage/examples/spaceship.footage"),
         ),
+        (
+            "theme-artwork",
+            include_str!("../../../footage/examples/theme-artwork.footage"),
+        ),
     ] {
         let script = script::parse(text).unwrap_or_else(|error| panic!("{name}: {error}"));
         assert!(!script.actions.is_empty(), "{name} does something");
@@ -1156,9 +1160,13 @@ fn built_in_effects_follow_the_recorded_theme_through_the_broker() {
         if permissions.is_some_and(|granted| granted.read_pointer) {
             let access = access.unwrap();
             assert_eq!(access.reference, active.reference);
+            // Each bends windows in its own module, following the hand.
             assert_eq!(
                 access.operations,
-                [crate::desktop_protocol::DesktopThemeOperation::ReadPointer]
+                [
+                    crate::desktop_protocol::DesktopThemeOperation::DeformWindows,
+                    crate::desktop_protocol::DesktopThemeOperation::ReadPointer
+                ]
             );
         } else {
             assert!(access.is_none());
@@ -1166,21 +1174,19 @@ fn built_in_effects_follow_the_recorded_theme_through_the_broker() {
         Ok((active.reference.clone(), permissions))
     })
     .unwrap();
-    let pointer = ThemeBundlePermissions {
-        read_pointer: true,
-        ..Default::default()
-    };
-    let overlay = ThemeBundlePermissions {
+    let module_overlay = ThemeBundlePermissions {
         run_module: true,
+        read_pointer: true,
         draw_overlay: true,
-        ..pointer
+        deform_windows: true,
+        ..Default::default()
     };
     assert_eq!(
         read,
         [
-            ("first".into(), ("sci-fi".into(), Some(pointer))),
-            ("gold".into(), ("kintsugi".into(), Some(pointer))),
-            ("glass".into(), ("vitrail".into(), Some(overlay))),
+            ("first".into(), ("sci-fi".into(), Some(module_overlay))),
+            ("gold".into(), ("kintsugi".into(), Some(module_overlay))),
+            ("glass".into(), ("vitrail".into(), Some(module_overlay))),
             ("last".into(), ("original".into(), None)),
         ]
     );
@@ -1189,13 +1195,19 @@ fn built_in_effects_follow_the_recorded_theme_through_the_broker() {
 #[test]
 fn worker_art_is_present_at_frame_zero_and_each_appearance_change() {
     seeddesk_test_seal::seal_test!();
+    // Kohaku's koi is a picture the desktop's background worker prepares;
+    // Spectrum and Lodestone draw their backgrounds with their own modules,
+    // so the desktop prepares no art for them and drops the art before.
     let text = "display 960x540@60\n\
-                theme spectrum\n\
+                theme kohaku\n\
                 lead-in 0s\n\
+                mark koi\n\
+                wait 100ms\n\
+                theme spectrum\n\
                 mark prism\n\
                 wait 100ms\n\
-                theme soundboard\n\
-                mark strings\n\
+                theme kohaku\n\
+                mark return\n\
                 wait 100ms\n\
                 appearance screen_effects false\n\
                 mark off\n\
@@ -1203,11 +1215,11 @@ fn worker_art_is_present_at_frame_zero_and_each_appearance_change() {
                 appearance screen_effects true\n\
                 mark on\n\
                 wait 100ms\n\
-                theme spectrum\n\
-                mark return\n\
+                theme lodestone\n\
+                mark compasses\n\
                 wait 100ms\n\
-                theme night-freight\n\
-                mark train\n\
+                theme kohaku\n\
+                mark again\n\
                 wait 100ms\n";
     let script = script::parse(text).unwrap();
     let read = player::at_marks(&script, text, |session| {
@@ -1221,11 +1233,9 @@ fn worker_art_is_present_at_frame_zero_and_each_appearance_change() {
         ))
     })
     .unwrap();
-    assert_eq!(read.len(), 6);
-    let (_, (start, prism)) = &read[0];
-    let (_, (_, strings)) = &read[1];
-    assert!(!prism.is_empty() && !strings.is_empty());
-    assert_ne!(prism, strings);
+    assert_eq!(read.len(), 7);
+    let (_, (start, koi)) = &read[0];
+    assert!(!koi.is_empty());
     for (index, (name, (now, images))) in read.iter().enumerate() {
         // Apply follows the frame at the end of each 100 ms wait.
         // At 60 Hz the wait spans six frames and the mark names the
@@ -1237,10 +1247,9 @@ fn worker_art_is_present_at_frame_zero_and_each_appearance_change() {
             "{name}"
         );
         match name.as_str() {
-            "prism" | "return" => assert_eq!(images, prism),
-            "strings" | "on" => assert_eq!(images, strings),
-            "off" => assert!(images.is_empty()),
-            "train" => assert!(!images.is_empty() && images != prism && images != strings),
+            "koi" | "return" | "on" | "again" => assert_eq!(images, koi, "{name}"),
+            // Screen effects off asks for the theme's plain ground.
+            "prism" | "off" | "compasses" => assert!(images.is_empty(), "{name}"),
             _ => panic!("unexpected mark {name}"),
         }
     }
@@ -1259,7 +1268,7 @@ fn background_adoption_waits_for_broker_theme_access_convergence_and_status_chec
     let saved = seeddesk_ui::appearance::Snapshot {
         revision: 2,
         preferences: seeddesk_ui::appearance::Preferences {
-            theme: seeddesk_ui::appearance::theme::ThemeName::new("soundboard").unwrap(),
+            theme: seeddesk_ui::appearance::theme::ThemeName::new("lodestone").unwrap(),
             ..Default::default()
         },
         ..Default::default()
@@ -1356,17 +1365,17 @@ fn background_adoption_waits_for_broker_theme_access_convergence_and_status_chec
         })
     };
     let spectrum = access_for("spectrum");
-    let soundboard = access_for("soundboard");
+    let lodestone = access_for("lodestone");
     let settled = inventory_with("settled", &["Microphone: No sound server is answering"]);
     let preparing = inventory_with("preparing", &["Microphone: No sound server is answering"]);
 
     // Theme adopted during UiInventoryRequested while broker still held the
     // previous theme's access: broker updated access during collection, so
-    // the desktop has not reconciled with `soundboard` access yet.
+    // the desktop has not reconciled with `lodestone` access yet.
     assert!(!player::background_adoption_ready(
         Some(&spectrum),
-        Some(&soundboard),
-        Some(&soundboard),
+        Some(&lodestone),
+        Some(&lodestone),
         true,
         &settled,
         Some(&saved),
@@ -1375,34 +1384,34 @@ fn background_adoption_waits_for_broker_theme_access_convergence_and_status_chec
     assert!(!player::background_adoption_ready(
         Some(&spectrum),
         Some(&spectrum),
-        Some(&soundboard),
+        Some(&lodestone),
         true,
         &settled,
         Some(&saved),
     ));
     // Reconcile is still queued in the broker.
     assert!(!player::background_adoption_ready(
-        Some(&soundboard),
-        Some(&soundboard),
-        Some(&soundboard),
+        Some(&lodestone),
+        Some(&lodestone),
+        Some(&lodestone),
         false,
         &settled,
         Some(&saved),
     ));
     // Access converged, but the background worker is still preparing.
     assert!(!player::background_adoption_ready(
-        Some(&soundboard),
-        Some(&soundboard),
-        Some(&soundboard),
+        Some(&lodestone),
+        Some(&lodestone),
+        Some(&lodestone),
         true,
         &preparing,
         Some(&saved),
     ));
     // Converged access, idle queue, and non-preparing background is ready.
     assert!(player::background_adoption_ready(
-        Some(&soundboard),
-        Some(&soundboard),
-        Some(&soundboard),
+        Some(&lodestone),
+        Some(&lodestone),
+        Some(&lodestone),
         true,
         &settled,
         Some(&saved),
@@ -1539,6 +1548,83 @@ fn the_pointer_is_shown_unless_the_scene_hides_it() {
             ("wait 1s\npointer hidden\n", 3, "before the first action"),
         ],
     );
+}
+
+#[test]
+fn theme_artwork_is_left_out_unless_the_scene_asks_for_all_of_it() {
+    let ordinary = script::parse("display 320x240@30\nwait 1s\n").unwrap();
+    assert!(!ordinary.theme_artwork);
+    let full = script::parse("display 320x240@30\ntheme-artwork full\nwait 1s\n").unwrap();
+    assert!(full.theme_artwork && full.exact());
+    assert_parse_errors_at(
+        "display 320x240@30\n",
+        &[
+            ("theme-artwork some\n", 2, "theme artwork is `full`"),
+            (
+                "wait 1s\ntheme-artwork full\n",
+                3,
+                "before the first action",
+            ),
+        ],
+    );
+}
+
+/// The theme's whole background is in every frame from the first a theme is
+/// shown in, the same in each recording; frames of a theme that brings none,
+/// and everything in front, are those of a recording without it.
+#[test]
+fn full_theme_artwork_follows_the_theme_frame_by_frame_and_repeats_exactly() {
+    seeddesk_test_seal::seal_test!();
+    const SIZE: [usize; 2] = [800, 600];
+    let text = |artwork: &str| {
+        format!(
+            "display 800x600@30\n{artwork}pointer hidden\nlead-in 100ms\n\
+             mark original\nwait 100ms\n\
+             theme sci-fi\nmark scifi\nwait 300ms\n\
+             theme vitrail\nmark vitrail\nwait 200ms\n\
+             theme original\nmark returned\nwait 100ms\n"
+        )
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let record = |take: &str, artwork: &str| {
+        record_in_a_process_of_its_own(directory.path(), take, Some(&text(artwork)))
+    };
+    let plain = record("plain", "");
+    let full = record("full", "theme-artwork full\n");
+    let again = record("again", "theme-artwork full\n");
+    assert_eq!(full["frames"], again["frames"], "two recordings differ");
+    assert_eq!(full["sidecar"], again["sidecar"]);
+    assert_eq!(full["sidecar"]["theme_artwork"], "full");
+    assert!(plain["sidecar"].get("theme_artwork").is_none());
+    assert_eq!(
+        plain["frames"].as_array().unwrap().len(),
+        full["frames"].as_array().unwrap().len()
+    );
+
+    // The emblem: 64 pixels at this size, 40 from both edges.
+    let emblem = |pixels: &[u8]| {
+        (SIZE[1] - 104..SIZE[1] - 40)
+            .flat_map(|y| {
+                let row = (y * SIZE[0] + SIZE[0] - 104) * 4;
+                pixels[row..row + 64 * 4].to_vec()
+            })
+            .collect::<Vec<_>>()
+    };
+    let picture = |take: &str, name: &str| {
+        std::fs::read(directory.path().join(format!("{take}-{name}.rgba"))).unwrap()
+    };
+    for name in ["original", "returned"] {
+        let frame = mark_frame(&full["sidecar"], name);
+        assert_eq!(full["frames"][frame], plain["frames"][frame], "{name}");
+    }
+    for name in ["scifi", "vitrail"] {
+        let changed = emblem(&picture("plain", name))
+            .chunks(4)
+            .zip(emblem(&picture("full", name)).chunks(4))
+            .filter(|(plain, full)| (0..3).any(|c| plain[c].abs_diff(full[c]) > 8))
+            .count();
+        assert!(changed > 400, "{name} shows no emblem: {changed} pixels");
+    }
 }
 
 #[test]
@@ -2750,6 +2836,8 @@ wait 200ms
 
 const HELPER: &str = "compositor::footage::tests::recorded_desktop_helper";
 const HELPER_OUTPUT: &str = "SEEDDESK_FOOTAGE_HELPER_OUTPUT";
+/// The script the helper records instead of [`DESKTOP_ONLY`].
+const HELPER_SCRIPT: &str = "SEEDDESK_FOOTAGE_HELPER_SCRIPT";
 
 /// Records `DESKTOP_ONLY` in a process of its own, as one `make footage`
 /// does, and writes its frame digests and sidecar where the parent asked.
@@ -2766,8 +2854,14 @@ fn recorded_desktop_helper() {
         std::fs::create_dir_all(&path).unwrap();
         path
     });
-    let script = script::parse(DESKTOP_ONLY).unwrap();
-    let recording = player::record(&script, DESKTOP_ONLY, kept.as_deref()).unwrap();
+    let text = std::env::var(HELPER_SCRIPT).unwrap_or_else(|_| DESKTOP_ONLY.to_owned());
+    let script = script::parse(&text).unwrap();
+    let recording = player::record(&script, &text, kept.as_deref()).unwrap();
+    for (name, pixels) in &recording.marked {
+        let take = output.file_stem().unwrap().to_str().unwrap();
+        let picture = output.with_file_name(format!("{take}-{name}.rgba"));
+        seeddesk_atomic_file::write(picture, pixels).unwrap();
+    }
     seeddesk_atomic_file::write(
         &output,
         serde_json::to_vec(&serde_json::json!({
@@ -2779,9 +2873,17 @@ fn recorded_desktop_helper() {
     .unwrap();
 }
 
-fn record_in_a_process_of_its_own(directory: &std::path::Path, take: &str) -> serde_json::Value {
+fn record_in_a_process_of_its_own(
+    directory: &std::path::Path,
+    take: &str,
+    script: Option<&str>,
+) -> serde_json::Value {
     let output = directory.join(format!("{take}.json"));
-    let status = std::process::Command::new(std::env::current_exe().unwrap())
+    let mut helper = std::process::Command::new(std::env::current_exe().unwrap());
+    if let Some(script) = script {
+        helper.env(HELPER_SCRIPT, script);
+    }
+    let status = helper
         .args([
             "--exact",
             HELPER,
@@ -2803,8 +2905,8 @@ fn record_in_a_process_of_its_own(directory: &std::path::Path, take: &str) -> se
 fn a_desktop_recording_is_frame_exact_and_says_where_things_are() {
     seeddesk_test_seal::seal_test!();
     let directory = tempfile::tempdir().unwrap();
-    let first = record_in_a_process_of_its_own(directory.path(), "first");
-    let second = record_in_a_process_of_its_own(directory.path(), "second");
+    let first = record_in_a_process_of_its_own(directory.path(), "first", None);
+    let second = record_in_a_process_of_its_own(directory.path(), "second", None);
     let digests = |take: &serde_json::Value| {
         take["frames"]
             .as_array()

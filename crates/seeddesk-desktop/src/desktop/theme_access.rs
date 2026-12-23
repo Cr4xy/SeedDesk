@@ -1,8 +1,7 @@
 //! Broker decisions for declarative desktop effects. The catalogue can
 //! describe an operation. Only a matching broker observation enables it.
 use super::{
-    generation_state, shown_text, window_extent, DesktopState, DesktopWindow, Rect, ScenePlane,
-    WindowPointerInput,
+    generation_state, shown_text, DesktopState, DesktopWindow, ScenePlane, WindowPointerInput,
 };
 use seeddesk_core::{desktop_protocol::DesktopThemeAccess, digest::sha256};
 use seeddesk_ui::appearance::{self as visual, theme};
@@ -96,16 +95,6 @@ fn matches_active_theme(access: &Arc<DesktopThemeAccess>) -> bool {
     })
 }
 
-/// Passive indicators never relax repository or pointer access. The
-/// operation, identity and complete active recipe are still checked by allows.
-pub(super) fn built_in_window_ground(state: &DesktopState) -> bool {
-    state.theme_access.as_ref().is_some_and(|access| {
-        access.commit.is_none()
-            && access.preview_owner.is_none()
-            && super::backgrounds::ground_operation() == Some(Operation::ReactToWindows)
-    })
-}
-
 /// Check before consuming an input. The composition must also discard
 /// candidate effects if a protected surface is discovered while drawing.
 pub(super) fn allows(state: &DesktopState, operation: Operation) -> bool {
@@ -118,10 +107,7 @@ pub(super) fn allows(state: &DesktopState, operation: Operation) -> bool {
         || visual::reduced_motion()
         || state.appearance.lock_screen
         || state.appearance.scene_plane == ScenePlane::Exclusive
-        || (shown_text::theme_effects_paused(state)
-            && !(operation == Operation::ReactToWindows
-                && shown_text::only_status_shown(state)
-                && built_in_window_ground(state)))
+        || shown_text::theme_effects_paused(state)
     {
         return false;
     }
@@ -132,8 +118,8 @@ pub(super) fn allows(state: &DesktopState, operation: Operation) -> bool {
         && matches_active_theme(access)
 }
 
-/// Shared eligibility for host-drawn title art and background geometry.
-/// Neither path can treat a dialog or a desktop-owned target as an app.
+/// Eligibility for host-drawn title art: it never treats a dialog or a
+/// desktop-owned target as an app.
 pub(super) fn ordinary_window(window: &DesktopWindow) -> bool {
     let p = window.presentation;
     window.mapped
@@ -142,85 +128,6 @@ pub(super) fn ordinary_window(window: &DesktopWindow) -> bool {
         && p.pointer_input == WindowPointerInput::Application
         && window.parent.is_none()
         && !window.client_modal
-}
-
-// Callers check the grant and the final composition's privacy first.
-// Keep window objects here so background effects only receive geometry.
-fn reaction_windows(state: &DesktopState) -> impl Iterator<Item = &DesktopWindow> {
-    state
-        .windows
-        .iter()
-        .filter(|window| ordinary_window(window))
-}
-
-/// Include the title bar to keep printed text clear of the whole window.
-pub(super) fn window_extents(state: &DesktopState) -> impl Iterator<Item = Rect> + '_ {
-    reaction_windows(state).map(window_extent)
-}
-
-/// A host-only continuity key and the one moving extent, after the caller
-/// has checked both the final composition and permission to react.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) struct DragKey {
-    window: u64,
-    drag: Option<seeddesk_core::desktop_protocol::DesktopDragId>,
-    pub index: usize,
-    width: i32,
-    height: i32,
-}
-
-impl DragKey {
-    /// Ignore index so a lower window leaving the stack does not break carry continuity.
-    pub(super) fn same_carry(self, other: Self) -> bool {
-        Self {
-            index: other.index,
-            ..self
-        } == other
-    }
-}
-
-pub(super) fn moving_extent(state: &DesktopState) -> Option<(DragKey, Rect)> {
-    let generation = generation_state(state);
-    let drag = generation.drag.as_ref()?;
-    let (index, window) = reaction_windows(state)
-        .enumerate()
-        .find(|(_, window)| window.id == drag.window)?;
-    let rectangle = window_extent(window);
-    Some((
-        DragKey {
-            window: window.id,
-            drag: drag.drag_id,
-            index,
-            width: rectangle.width,
-            height: rectangle.height,
-        },
-        rectangle,
-    ))
-}
-
-/// A moving boundary is the client rectangle within the display. Skip
-/// the effect if it cannot account for every boundary on this display.
-pub(super) fn clipped_walls(state: &DesktopState, output: Rect, limit: usize) -> Option<Vec<Rect>> {
-    let mut walls = Vec::new();
-    for window in reaction_windows(state) {
-        let r = window.rectangle;
-        let x = output.x.max(r.x);
-        let y = output.y.max(r.y);
-        let width = output.right().min(r.right()) - x;
-        let height = output.bottom().min(r.bottom()) - y;
-        if width > 0 && height > 0 {
-            if walls.len() == limit {
-                return None;
-            }
-            walls.push(Rect {
-                x,
-                y,
-                width,
-                height,
-            });
-        }
-    }
-    Some(walls)
 }
 
 /// Remember the authority behind a composition that a held selection may

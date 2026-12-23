@@ -504,6 +504,31 @@ class StatusTest(unittest.TestCase):
         self.assertIn("nothing is offered for merging", rendered)
         self.assertNotIn("reported work exists", rendered)
 
+    def test_one_wake_with_several_reviews_completes_every_child_it_names(self) -> None:
+        store = self.store
+        parent = store.header(PARENT, 3, opened_worktree=True)
+        store.transcript(PARENT, [parent, user(10, "Coordinate.")])
+        children = {CHAT: parent["base_oid"], "c" * 32: None, "d" * 32: "e" * 40}
+        reviews = []
+        for number, (identity, revision) in enumerate(children.items(), 4):
+            child = store.header(identity, number)
+            child["base_branch"] = parent["branch"]
+            store.transcript(identity, [child, self.child_opening()])
+            named = f"\n\nReviewed revision: {revision}." if revision else ""
+            reviews.append(f"[Child chat](chat:{identity}) completed a findings-only review.{named}"
+                           "\n\nFindings.\n\nVerified: static review.\n\nLeft open: nothing.\n\n"
+                           "Nothing is offered for merging; this report carries no gate acceptance.")
+        store.append(PARENT, instruction(50, "children-wake", "\n\n".join(reviews)))
+        for identity, revision in children.items():
+            with self.subTest(child=identity):
+                state = store.state(identity, 60)
+                report = state.coordinator.report
+                self.assertEqual((report.mode, report.reported_unix_ms), ("findings_only", at(50)))
+                # A review without a revision never takes the next one's.
+                self.assertEqual(report.reviewed_revision, revision)
+                self.assertEqual(state.work.state, "review_completed")
+                self.assertIn("nothing is offered for merging", self.render_text(state))
+
     def test_child_that_lands_itself_keeps_an_ordinary_merge_route(self) -> None:
         store = self.store
         parent = store.header(PARENT, 3, opened_worktree=True)
@@ -1071,14 +1096,13 @@ class StatusTest(unittest.TestCase):
             "--status", "--prepared-by", CHAT, expected=f"No chat visible here was prepared by chat {CHAT}"
         )
 
-    def test_the_status_options_go_together_and_the_transcript_keeps_one_chat(self) -> None:
+    def test_the_status_options_go_together_and_the_transcript_needs_a_chat(self) -> None:
         store = self.store
         store.transcript(CHAT, [store.header(CHAT), user(10)])
         for argv, complaint in (
-            ([CHAT, "--json"], "--json goes with --status, --all or --person-only"),
             ([CHAT, "--commits"], "--commits goes with --status"),
             ([CHAT, "--prepared-by"], "--prepared-by goes with --status"),
-            ([CHAT, CHAT], "name exactly one chat"),
+            ([], "name a chat, or give --all"),
             (["--status"], "name a chat, or give --prepared-by"),
         ):
             with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()) as err:

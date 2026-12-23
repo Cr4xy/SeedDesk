@@ -28,13 +28,14 @@ use crate::effects::{self, BuiltinEffect, FrameInputs};
 use crate::engine::{ExternalSurfaceBuffer, FramePassTimings, SurfaceAlpha};
 use crate::gles3::{config_attributes, context_attributes, load_egl, supports_tier};
 use crate::gpu_common::{
-    cache_scene_vectors, clip_to_viewport, custom_pass_quad, lower_scene, prepare_effect,
-    referenced_surfaces, BatchOp, BlurUniform, PresentUniform, QuadInstance, ResolvedSurface,
-    ScreenUniform, SdfBoxInstance, TextureRef,
+    cache_scene_vectors, clip_to_viewport, custom_pass_quad, lower_scene,
+    prepare_combined_deform_mesh, prepare_effect, referenced_surfaces, BatchOp, BlurUniform,
+    PresentUniform, QuadInstance, ResolvedSurface, ScreenUniform, SdfBoxInstance, TextureRef,
 };
 use crate::group_layers::GroupLayer;
 use crate::pass3d::{
-    self, CustomPassPlan, Pass3dFrame, PingPongPool, RegisteredMaterialShader, ResourceTextureStore,
+    self, CombinedDeformEffectPlan, CustomPassPlan, Pass3dFrame, PingPongFormat, PingPongPool,
+    RegisteredMaterialShader, ResourceTextureStore,
 };
 use crate::pipeline_builder::{
     BackgroundBuilder, PipelineCache, PipelinePreparation, PipelineReadiness, PipelineWaker,
@@ -50,20 +51,6 @@ enum ProgramKey {
     Mesh,
     /// A custom material shader by id and registration generation.
     Material(ShaderId, u64),
-    /// Single-pass Verlet wave-field simulation program.
-    WaveStep,
-    /// Native-resolution cubic B-spline wave-field display program.
-    WaveDisplay,
-    /// Optical-bench spectral ribbon program.
-    OpticsRibbon,
-    /// Optical-bench oriented-capsule stroke program.
-    OpticsStroke,
-    /// Native-resolution analytical nautical contour chart program.
-    ContourChart,
-    /// Native-resolution magnetic iron filings program.
-    MagneticFilings,
-    /// Native-resolution glowing magnetic flux ribbons program.
-    MagneticFlux,
 }
 
 /// What compiling and linking one program needs, owned so it can run on
@@ -79,13 +66,6 @@ impl ProgramJob {
             ProgramKey::Effect(effect) => effect.name(),
             ProgramKey::Mesh => "seeddesk_mesh3d",
             ProgramKey::Material(..) => "seeddesk_custom_material",
-            ProgramKey::WaveStep => "seeddesk_wave_step",
-            ProgramKey::WaveDisplay => "seeddesk_wave_display",
-            ProgramKey::OpticsRibbon => "seeddesk_optics_ribbon",
-            ProgramKey::OpticsStroke => "seeddesk_optics_stroke",
-            ProgramKey::ContourChart => "seeddesk_contour_chart",
-            ProgramKey::MagneticFilings => "seeddesk_magnetic_filings",
-            ProgramKey::MagneticFlux => "seeddesk_magnetic_flux",
         }
     }
 
@@ -99,41 +79,6 @@ impl ProgramJob {
             }
             (ProgramKey::Mesh, _) => {
                 translated = pass3d::compile_mesh_shader()
-                    .map_err(|e| Gles3Error::ShaderValidationFailed(format!("{e:#}")))?;
-                &translated
-            }
-            (ProgramKey::WaveStep, _) => {
-                translated = crate::wave_field::compile_wave_step(None)
-                    .map_err(|e| Gles3Error::ShaderValidationFailed(format!("{e:#}")))?;
-                &translated
-            }
-            (ProgramKey::WaveDisplay, _) => {
-                translated = crate::wave_field::compile_wave_display(None)
-                    .map_err(|e| Gles3Error::ShaderValidationFailed(format!("{e:#}")))?;
-                &translated
-            }
-            (ProgramKey::OpticsRibbon, _) => {
-                translated = crate::optics::compile_optics_ribbon(None)
-                    .map_err(|e| Gles3Error::ShaderValidationFailed(format!("{e:#}")))?;
-                &translated
-            }
-            (ProgramKey::OpticsStroke, _) => {
-                translated = crate::optics::compile_optics_stroke(None)
-                    .map_err(|e| Gles3Error::ShaderValidationFailed(format!("{e:#}")))?;
-                &translated
-            }
-            (ProgramKey::ContourChart, _) => {
-                translated = crate::contour_chart::compile_contour_chart(None)
-                    .map_err(|e| Gles3Error::ShaderValidationFailed(format!("{e:#}")))?;
-                &translated
-            }
-            (ProgramKey::MagneticFilings, _) => {
-                translated = crate::magnetic_field::compile_magnetic_filings(None)
-                    .map_err(|e| Gles3Error::ShaderValidationFailed(format!("{e:#}")))?;
-                &translated
-            }
-            (ProgramKey::MagneticFlux, _) => {
-                translated = crate::magnetic_field::compile_magnetic_flux(None)
                     .map_err(|e| Gles3Error::ShaderValidationFailed(format!("{e:#}")))?;
                 &translated
             }
@@ -334,27 +279,6 @@ struct GlSurfaceUpload {
     texture: glow::Texture,
 }
 
-/// Persistent per-target GLES 3 resources for a [`seeddesk_scene::NodeKind::WaveField`].
-enum WaveFieldGlMode {
-    /// Full GPU simulation into `RGBA32F` FBOs when `EXT_color_buffer_float` / desktop GL 3.3 is available.
-    Gpu {
-        state: [GlRenderTarget; 2],
-        mask: GlRenderTarget,
-        read: usize,
-    },
-    /// Automatic fallback when float FBOs are unsupported: steps [`crate::wave_field::WaveSim`]
-    /// on CPU and uploads `RGBA32F` to GPU for native-resolution display shading.
-    CpuFallback {
-        texture: glow::Texture,
-        sim: crate::wave_field::WaveSim,
-    },
-}
-
-struct WaveFieldGlState {
-    sim_size: [u32; 2],
-    mode: WaveFieldGlMode,
-}
-
 /// Tier 1 direct OpenGL ES 3.0 backend running headless on EGL.
 pub struct Gles3Backend {
     /// Kept first so the background build thread and shared GL context drop before the display.
@@ -375,8 +299,9 @@ pub struct Gles3Backend {
 
     quad_vao: glow::VertexArray,
     sdf_vao: glow::VertexArray,
-    optics_ribbon_vao: glow::VertexArray,
-    optics_stroke_vao: glow::VertexArray,
+    /// Whether this context draws into half-float and into float textures,
+    /// which OpenGL ES 3.0 leaves to extensions.
+    float_targets: [bool; 2],
     empty_vao: glow::VertexArray,
     vbo: glow::Buffer,
     ubo: glow::Buffer,
@@ -387,19 +312,13 @@ pub struct Gles3Backend {
     scale_percent: u16,
     target: Option<GlRenderTarget>,
     resource_textures: BTreeMap<ResourceId, GlResourceTexture>,
-    /// Persistent RGBA8 ping-pong simulation framebuffer textures.
+    /// Persistent ping-pong simulation framebuffer textures, each in its own format.
     ping_pong: PingPongPool<GlRenderTarget>,
-    /// Current render target key for persistent per-target wave fields.
+    /// The render target whose ping-pong simulations the frames advance.
     render_target_key: u64,
-    /// Persistent wave-field simulation targets by render target key.
-    wave_fields: BTreeMap<u64, WaveFieldGlState>,
-    /// Cached ray-traced optical-bench geometry reused across stationary frames.
-    optics_cache: RefCell<crate::optics::OpticsCache>,
-    /// Released ping-pong and wave-field targets not deleted yet: the context could not be
+    /// Released ping-pong targets not deleted yet: the context could not be
     /// made current when they were released.
     unreleased_targets: Vec<GlRenderTarget>,
-    /// Released wave-field fallback textures awaiting a current GL context.
-    unreleased_wave_textures: Vec<glow::Texture>,
     /// The straight-alpha output the present pass writes and readback reads.
     present_target: Option<GlRenderTarget>,
     /// The encode LUT texture of the output transform last presented with
@@ -570,8 +489,7 @@ impl Gles3Backend {
             present_program: glow::Program,
             quad_vao: glow::VertexArray,
             sdf_vao: glow::VertexArray,
-            optics_ribbon_vao: glow::VertexArray,
-            optics_stroke_vao: glow::VertexArray,
+            float_targets: [bool; 2],
             empty_vao: glow::VertexArray,
             vbo: glow::Buffer,
             ubo: glow::Buffer,
@@ -603,16 +521,7 @@ impl Gles3Backend {
                 linked.try_into().expect("four built-in programs linked");
 
             // SAFETY: Context is current; creating GL VAOs, buffers, and 1x1 fallback texture.
-            let (
-                quad_vao,
-                sdf_vao,
-                optics_ribbon_vao,
-                optics_stroke_vao,
-                empty_vao,
-                vbo,
-                ubo,
-                fallback_texture,
-            ) = unsafe {
+            let (quad_vao, sdf_vao, float_targets, empty_vao, vbo, ubo, fallback_texture) = unsafe {
                 let vbo = gl
                     .create_buffer()
                     .map_err(|_| Gles3Error::GlObjectCreationFailed("vbo"))?;
@@ -634,20 +543,10 @@ impl Gles3Backend {
                     std::mem::size_of::<SdfBoxInstance>() as i32,
                     "sdf_vao",
                 )?;
-                let optics_ribbon_vao = create_vertex_vec4_vao(
-                    &gl,
-                    vbo,
-                    2,
-                    std::mem::size_of::<crate::optics::OpticsRibbonVertex>() as i32,
-                    "optics_ribbon_vao",
-                )?;
-                let optics_stroke_vao = create_instanced_vec4_vao(
-                    &gl,
-                    vbo,
-                    3,
-                    std::mem::size_of::<crate::optics::OpticsStrokeInstance>() as i32,
-                    "optics_stroke_vao",
-                )?;
+                let float_targets = [
+                    draws_into(&gl, PingPongFormat::Rgba16f)?,
+                    draws_into(&gl, PingPongFormat::Rgba32f)?,
+                ];
 
                 let empty_vao = gl
                     .create_vertex_array()
@@ -656,12 +555,12 @@ impl Gles3Backend {
                 gl.bind_buffer(glow::ARRAY_BUFFER, None);
 
                 let fallback_texel = [u8::MAX; 4];
-                let fallback_texture = create_gl_texture(&gl, 1, 1, Some(&fallback_texel))?;
+                let fallback_texture =
+                    create_gl_texture(&gl, 1, 1, PingPongFormat::Rgba8, Some(&fallback_texel))?;
                 (
                     quad_vao,
                     sdf_vao,
-                    optics_ribbon_vao,
-                    optics_stroke_vao,
+                    float_targets,
                     empty_vao,
                     vbo,
                     ubo,
@@ -676,8 +575,7 @@ impl Gles3Backend {
                 present_program,
                 quad_vao,
                 sdf_vao,
-                optics_ribbon_vao,
-                optics_stroke_vao,
+                float_targets,
                 empty_vao,
                 vbo,
                 ubo,
@@ -701,8 +599,7 @@ impl Gles3Backend {
                 present_program: objs.present_program,
                 quad_vao: objs.quad_vao,
                 sdf_vao: objs.sdf_vao,
-                optics_ribbon_vao: objs.optics_ribbon_vao,
-                optics_stroke_vao: objs.optics_stroke_vao,
+                float_targets: objs.float_targets,
                 empty_vao: objs.empty_vao,
                 vbo: objs.vbo,
                 ubo: objs.ubo,
@@ -713,10 +610,7 @@ impl Gles3Backend {
                 resource_textures: BTreeMap::new(),
                 ping_pong: PingPongPool::new(),
                 render_target_key: 0,
-                wave_fields: BTreeMap::new(),
-                optics_cache: RefCell::new(crate::optics::OpticsCache::default()),
                 unreleased_targets: Vec::new(),
-                unreleased_wave_textures: Vec::new(),
                 present_target: None,
                 encode_luts: None,
                 surface_uploads: BTreeMap::new(),
@@ -786,7 +680,7 @@ impl Gles3Backend {
                 }
                 let initial = atlas.page_pixels(page_idx).map(|(p, _, _)| p);
                 // SAFETY: Context is current; initial slice matches `pw * ph * 4`.
-                let texture = unsafe { self.new_texture(pw, ph, initial)? };
+                let texture = unsafe { self.new_texture(pw, ph, PingPongFormat::Rgba8, initial)? };
                 self.atlas_pages[page_idx] = Some(GlAtlasPage {
                     generation: gen,
                     width: pw,
@@ -851,7 +745,6 @@ impl Gles3Backend {
             external_surfaces,
             frame,
             &Pass3dFrame::empty(overrides),
-            None,
         )
     }
 
@@ -873,27 +766,6 @@ impl Gles3Backend {
     pub fn forget_render_target(&mut self, key: u64) {
         let pairs = self.ping_pong.forget_target(key);
         self.release_ping_pong_pairs(pairs);
-        self.forget_wave_field(key);
-    }
-
-    /// Drops the persistent wave-field simulation kept for render target `key`.
-    pub fn forget_wave_field(&mut self, key: u64) {
-        if let Some(wf) = self.wave_fields.remove(&key) {
-            self.queue_wave_field_release(wf);
-            self.delete_unreleased_targets();
-        }
-    }
-
-    fn queue_wave_field_release(&mut self, wf: WaveFieldGlState) {
-        match wf.mode {
-            WaveFieldGlMode::Gpu { state, mask, .. } => {
-                self.unreleased_targets.extend(state);
-                self.unreleased_targets.push(mask);
-            }
-            WaveFieldGlMode::CpuFallback { texture, .. } => {
-                self.unreleased_wave_textures.push(texture);
-            }
-        }
     }
 
     fn release_ping_pong_pairs(&mut self, pairs: Vec<[GlRenderTarget; 2]>) {
@@ -904,7 +776,7 @@ impl Gles3Backend {
     /// Deletes the released ping-pong targets, or, when the context cannot
     /// be made current now, says so and keeps them for the next time it is.
     fn delete_unreleased_targets(&mut self) {
-        if self.unreleased_targets.is_empty() && self.unreleased_wave_textures.is_empty() {
+        if self.unreleased_targets.is_empty() {
             return;
         }
         match self.make_current() {
@@ -913,14 +785,10 @@ impl Gles3Backend {
                     // SAFETY: the context is current and the target is owned here.
                     unsafe { delete_render_target(&self.gl, target) };
                 }
-                for tex in self.unreleased_wave_textures.drain(..) {
-                    // SAFETY: the context is current and the texture is owned here.
-                    unsafe { self.gl.delete_texture(tex) };
-                }
             }
             Err(error) => tracing::warn!(
                 error = %error,
-                targets = self.unreleased_targets.len() + self.unreleased_wave_textures.len(),
+                targets = self.unreleased_targets.len(),
                 "released ping-pong targets are deleted once the GL context can be made current"
             ),
         }
@@ -1073,7 +941,6 @@ impl Gles3Backend {
         external_surfaces: &BTreeMap<SurfaceId, ExternalSurfaceBuffer>,
         frame: &FrameInputs,
         pass3d_frame: &Pass3dFrame<'_>,
-        wave_plan: Option<&crate::wave_field::WaveUpdatePlan>,
     ) -> Result<(Vec<u8>, FramePassTimings), Gles3Error> {
         let [width, height] = viewport;
         if width == 0 || height == 0 {
@@ -1084,9 +951,16 @@ impl Gles3Backend {
         let frame_start = Instant::now();
         let mut timings = FramePassTimings::default();
 
-        // Rasterize VectorPath nodes into `atlas` prior to GL texture upload,
-        // through the vector pass every tier shares.
-        let vector_regions = cache_scene_vectors(evaluated, atlas, self.scale_percent);
+        // Nothing this frame places is evicted for what it places later.
+        atlas.begin_frame();
+        // Rasterize background decorative glyphs and VectorPath nodes into
+        // `atlas` prior to GL texture upload so GPU tiers see them on frame 1.
+        let _ = crate::sandbox::text_decor::rasterize_evaluated_background_glyphs(
+            evaluated,
+            atlas,
+            self.scale_percent,
+        );
+        let vector_regions = cache_scene_vectors(evaluated, atlas, self.scale_percent, viewport);
 
         self.sync_atlas(atlas)?;
         self.delete_unreleased_targets();
@@ -1128,20 +1002,8 @@ impl Gles3Backend {
                 BatchOp::Effect { effect, .. } => {
                     self.ensure_program(ProgramKey::Effect(effect), None)?;
                 }
-                BatchOp::WaveField { .. } => {
-                    self.ensure_program(ProgramKey::WaveStep, None)?;
-                    self.ensure_program(ProgramKey::WaveDisplay, None)?;
-                }
-                BatchOp::Optics { .. } => {
-                    self.ensure_program(ProgramKey::OpticsRibbon, None)?;
-                    self.ensure_program(ProgramKey::OpticsStroke, None)?;
-                }
-                BatchOp::ContourChart { .. } => {
-                    self.ensure_program(ProgramKey::ContourChart, None)?;
-                }
-                BatchOp::MagneticField { .. } => {
-                    self.ensure_program(ProgramKey::MagneticFilings, None)?;
-                    self.ensure_program(ProgramKey::MagneticFlux, None)?;
+                BatchOp::CombinedDeformEffect { .. } => {
+                    self.ensure_program(ProgramKey::Effect(BuiltinEffect::Deform), None)?;
                 }
                 _ => {}
             }
@@ -1157,15 +1019,7 @@ impl Gles3Backend {
                         .registry
                         .get(id)
                         .is_some_and(|s| s.generation == generation),
-                    ProgramKey::Effect(_)
-                    | ProgramKey::Mesh
-                    | ProgramKey::WaveStep
-                    | ProgramKey::WaveDisplay
-                    | ProgramKey::OpticsRibbon
-                    | ProgramKey::OpticsStroke
-                    | ProgramKey::ContourChart
-                    | ProgramKey::MagneticFilings
-                    | ProgramKey::MagneticFlux => true,
+                    ProgramKey::Effect(_) | ProgramKey::Mesh => true,
                 },
                 |program| {
                     // SAFETY: the context is current and the program is owned here.
@@ -1180,7 +1034,15 @@ impl Gles3Backend {
                 tracing::warn!(error = %error, "custom material pass skipped");
             }
             if let Some(id) = plan.ping_pong {
-                self.ensure_ping_pong(id, plan.target_size)?;
+                if let Some(format) = self.target_format(plan.format) {
+                    self.ensure_ping_pong(id, plan.target_size, format)?;
+                }
+            }
+        }
+        for plan in &lowered.combined_plans {
+            let key = ProgramKey::Material(plan.shader.shader_id, plan.shader.generation);
+            if let Err(error) = self.ensure_program(key, Some(plan.shader)) {
+                tracing::warn!(error = %error, "combined window effect shader skipped");
             }
         }
         self.sync_resource_textures(pass3d_frame.resources, &lowered.needed_resources)?;
@@ -1188,8 +1050,6 @@ impl Gles3Backend {
         // frame's target come back on every path, a frame failing part of
         // the way through included.
         let mut ping_pong = std::mem::take(&mut self.ping_pong);
-        let mut wave_fields = std::mem::take(&mut self.wave_fields);
-        let mut wave_plan_applied = false;
         let mut layer_parents: Vec<Option<GlRenderTarget>> = Vec::new();
         // A closure called at once stands in for a `try` block here.
         #[allow(clippy::redundant_closure_call)]
@@ -1327,6 +1187,27 @@ impl Gles3Backend {
                                 node, opacity, effect, still, plain, viewport, clip_arr, frame,
                             )?;
                         }
+                        BatchOp::CombinedDeformEffect {
+                            node: node_idx,
+                            plan: plan_idx,
+                            opacity,
+                        } => {
+                            let (target_fbo, _) = self.current_target();
+                            let node = &evaluated.nodes[node_idx];
+                            let clip_arr = clip_to_viewport(node.clip, viewport);
+                            self.draw_combined_deform_effect(
+                                node,
+                                &lowered.combined_plans[plan_idx],
+                                opacity.clamp(0.0, 1.0),
+                                clip_arr,
+                                viewport,
+                                frame,
+                                pass3d_frame,
+                            )?;
+                            self.gl
+                                .bind_framebuffer(glow::FRAMEBUFFER, Some(target_fbo));
+                            self.gl.viewport(0, 0, width as i32, height as i32);
+                        }
                         BatchOp::Mesh {
                             node: node_idx,
                             opacity,
@@ -1364,43 +1245,6 @@ impl Gles3Backend {
                                 .bind_framebuffer(glow::FRAMEBUFFER, Some(target_fbo));
                             self.gl.viewport(0, 0, width as i32, height as i32);
                         }
-                        BatchOp::WaveField {
-                            node: node_idx,
-                            opacity,
-                        } => {
-                            let node = &evaluated.nodes[node_idx];
-                            if let Some(plan) = wave_plan {
-                                self.draw_wave_field(
-                                    node,
-                                    opacity,
-                                    viewport,
-                                    plan,
-                                    &mut wave_fields,
-                                    &mut wave_plan_applied,
-                                )?;
-                            }
-                        }
-                        BatchOp::Optics {
-                            node: node_idx,
-                            opacity,
-                        } => {
-                            let node = &evaluated.nodes[node_idx];
-                            self.draw_optics(node, opacity, viewport, &screen)?;
-                        }
-                        BatchOp::ContourChart {
-                            node: node_idx,
-                            opacity,
-                        } => {
-                            let node = &evaluated.nodes[node_idx];
-                            self.draw_contour_chart(node, opacity, viewport)?;
-                        }
-                        BatchOp::MagneticField {
-                            node: node_idx,
-                            opacity,
-                        } => {
-                            let node = &evaluated.nodes[node_idx];
-                            self.draw_magnetic_field(node, opacity, viewport)?;
-                        }
                     }
                 }
 
@@ -1428,7 +1272,6 @@ impl Gles3Backend {
         })();
         self.close_open_layers(&mut layer_parents);
         self.ping_pong = ping_pong;
-        self.wave_fields = wave_fields;
         let pixels = drawn?;
 
         #[allow(clippy::disallowed_methods)]
@@ -1442,438 +1285,6 @@ impl Gles3Backend {
     pub fn effect_program_count(&self) -> usize {
         self.programs
             .count_matching(|key| matches!(key, ProgramKey::Effect(_)))
-    }
-
-    /// Draws one [`seeddesk_scene::NodeKind::WaveField`] pass into the bound target FBO.
-    fn draw_wave_field(
-        &self,
-        node: &seeddesk_scene::EvaluatedNode,
-        opacity: f32,
-        viewport: [u32; 2],
-        plan: &crate::wave_field::WaveUpdatePlan,
-        wave_fields: &mut BTreeMap<u64, WaveFieldGlState>,
-        wave_plan_applied: &mut bool,
-    ) -> Result<(), Gles3Error> {
-        if node.id != plan.node_id {
-            return Ok(());
-        }
-        let Some(&display_program) = self.programs.get(&ProgramKey::WaveDisplay) else {
-            return Ok(());
-        };
-        let Some(active) = crate::wave_field::active_from_node(node, viewport, opacity) else {
-            return Ok(());
-        };
-        let (target_fbo, _) = self.current_target();
-        let [width, height] = viewport;
-        let [sw, sh] = plan.sim_size;
-
-        let needs_alloc = wave_fields
-            .get(&self.render_target_key)
-            .is_none_or(|wf| wf.sim_size != plan.sim_size);
-        if needs_alloc {
-            if let Some(old) = wave_fields.remove(&self.render_target_key) {
-                // SAFETY: Context is current in `render_to_rgba8_with_pass3d`.
-                unsafe { delete_wave_field_gl_state(&self.gl, old) };
-            }
-            let (wf, created_textures) =
-                // SAFETY: Context is current in `render_to_rgba8_with_pass3d`.
-                unsafe { create_wave_field_gl_state(&self.gl, plan.sim_size, &plan.wall_cells)? };
-            self.texture_allocations
-                .set(self.texture_allocations.get() + created_textures);
-            wave_fields.insert(self.render_target_key, wf);
-        }
-
-        let wf = wave_fields
-            .get_mut(&self.render_target_key)
-            .expect("wave field state allocated");
-
-        let state_tex = match &mut wf.mode {
-            WaveFieldGlMode::Gpu { state, mask, read } => {
-                let Some(&step_program) = self.programs.get(&ProgramKey::WaveStep) else {
-                    return Ok(());
-                };
-                // SAFETY: Context is current; all GL handles belong to `self` or `wf`.
-                unsafe {
-                    let gl = &self.gl;
-                    let rasterize_mask = || {
-                        gl.bind_framebuffer(glow::FRAMEBUFFER, Some(mask.fbo));
-                        gl.viewport(0, 0, sw as i32, sh as i32);
-                        gl.disable(glow::BLEND);
-                        gl.clear_color(0.0, 0.0, 0.0, 0.0);
-                        gl.clear(glow::COLOR_BUFFER_BIT);
-                        if !plan.wall_cells.is_empty() {
-                            let sim_w = sw as f32;
-                            let sim_h = sh as f32;
-                            let quads: Vec<QuadInstance> = plan
-                                .wall_cells
-                                .iter()
-                                .map(|&[l, t, r, b]| QuadInstance {
-                                    rect: [l as f32, t as f32, r as f32, b as f32],
-                                    clip: [0.0, 0.0, sim_w, sim_h],
-                                    color: [1.0, 1.0, 1.0, 1.0],
-                                    source: [0.0; 4],
-                                    options: [0.0, 0.0, 0.0, 0.0],
-                                })
-                                .collect();
-                            let sim_screen = ScreenUniform {
-                                size: [sim_w, sim_h, 0.0, 0.0],
-                            };
-                            draw_quads(
-                                gl,
-                                self.quad_program,
-                                self.quad_vao,
-                                self.vbo,
-                                self.ubo,
-                                &sim_screen,
-                                self.fallback_texture,
-                                &quads,
-                            );
-                        }
-                    };
-                    let run_step = |dst_fbo: glow::Framebuffer, src_tex: glow::Texture| {
-                        gl.bind_framebuffer(glow::FRAMEBUFFER, Some(dst_fbo));
-                        gl.viewport(0, 0, sw as i32, sh as i32);
-                        gl.disable(glow::BLEND);
-                        gl.use_program(Some(step_program));
-                        gl.active_texture(glow::TEXTURE0);
-                        gl.bind_texture(glow::TEXTURE_2D, Some(src_tex));
-                        gl.active_texture(glow::TEXTURE1);
-                        gl.bind_texture(glow::TEXTURE_2D, Some(mask.texture));
-                        gl.bind_vertex_array(Some(self.empty_vao));
-                        gl.draw_arrays(glow::TRIANGLES, 0, 6);
-                    };
-
-                    if !*wave_plan_applied {
-                        *wave_plan_applied = true;
-                        if needs_alloc || plan.init {
-                            rasterize_mask();
-                            let init_u = crate::wave_field::step_uniform(
-                                plan.sim_size,
-                                plan.hz,
-                                &active,
-                                crate::wave_field::STEP_MODE_INIT,
-                            );
-                            upload_ubo(gl, self.ubo, bytemuck::bytes_of(&init_u));
-                            run_step(state[0].fbo, state[1].texture);
-                            *read = 0;
-                        } else {
-                            if plan.reset_before_walls {
-                                let write = 1 - *read;
-                                let clear_u = crate::wave_field::step_uniform(
-                                    plan.sim_size,
-                                    plan.hz,
-                                    &active,
-                                    crate::wave_field::STEP_MODE_CLEAR_WAVES,
-                                );
-                                upload_ubo(gl, self.ubo, bytemuck::bytes_of(&clear_u));
-                                run_step(state[write].fbo, state[*read].texture);
-                                *read = write;
-                            } else if plan.steps_before_walls > 0 {
-                                let adv_u = crate::wave_field::step_uniform(
-                                    plan.sim_size,
-                                    plan.hz,
-                                    &active,
-                                    crate::wave_field::STEP_MODE_ADVANCE,
-                                );
-                                upload_ubo(gl, self.ubo, bytemuck::bytes_of(&adv_u));
-                                for _ in 0..plan.steps_before_walls {
-                                    let write = 1 - *read;
-                                    run_step(state[write].fbo, state[*read].texture);
-                                    *read = write;
-                                }
-                            }
-                            if plan.displace {
-                                rasterize_mask();
-                                let write = 1 - *read;
-                                let disp_u = crate::wave_field::step_uniform(
-                                    plan.sim_size,
-                                    plan.hz,
-                                    &active,
-                                    crate::wave_field::STEP_MODE_DISPLACE,
-                                );
-                                upload_ubo(gl, self.ubo, bytemuck::bytes_of(&disp_u));
-                                run_step(state[write].fbo, state[*read].texture);
-                                *read = write;
-                            }
-                        }
-                        gl.active_texture(glow::TEXTURE1);
-                        gl.bind_texture(glow::TEXTURE_2D, None);
-                        gl.active_texture(glow::TEXTURE0);
-                    }
-                }
-                state[*read].texture
-            }
-            WaveFieldGlMode::CpuFallback { texture, sim } => {
-                if !*wave_plan_applied {
-                    *wave_plan_applied = true;
-                    if !needs_alloc {
-                        sim.apply_plan(plan, &active);
-                    }
-                    // SAFETY: Context is current and `sim.state` matches `sw * sh` `RGBA32F` texels.
-                    unsafe {
-                        let gl = &self.gl;
-                        gl.bind_texture(glow::TEXTURE_2D, Some(*texture));
-                        gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
-                        gl.tex_sub_image_2d(
-                            glow::TEXTURE_2D,
-                            0,
-                            0,
-                            0,
-                            sw as i32,
-                            sh as i32,
-                            glow::RGBA,
-                            glow::FLOAT,
-                            glow::PixelUnpackData::Slice(Some(bytemuck::cast_slice(&sim.state))),
-                        );
-                    }
-                }
-                *texture
-            }
-        };
-
-        let disp_u = crate::wave_field::display_uniform(
-            viewport,
-            false,
-            &active,
-            plan.sim_size,
-            plan.fraction,
-        );
-        // SAFETY: Context is current and `target_fbo`, `display_program`, and `state_tex` are valid.
-        unsafe {
-            let gl = &self.gl;
-            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(target_fbo));
-            gl.viewport(0, 0, width as i32, height as i32);
-            gl.enable(glow::BLEND);
-            gl.blend_func_separate(
-                glow::ONE,
-                glow::ONE_MINUS_SRC_ALPHA,
-                glow::ONE,
-                glow::ONE_MINUS_SRC_ALPHA,
-            );
-            upload_ubo(gl, self.ubo, bytemuck::bytes_of(&disp_u));
-            gl.use_program(Some(display_program));
-            gl.active_texture(glow::TEXTURE0);
-            gl.bind_texture(glow::TEXTURE_2D, Some(state_tex));
-            gl.bind_vertex_array(Some(self.empty_vao));
-            gl.draw_arrays(glow::TRIANGLES, 0, 6);
-            gl.blend_func_separate(
-                glow::SRC_ALPHA,
-                glow::ONE_MINUS_SRC_ALPHA,
-                glow::ONE,
-                glow::ONE_MINUS_SRC_ALPHA,
-            );
-        }
-        Ok(())
-    }
-
-    /// Draws one [`seeddesk_scene::NodeKind::Optics`] node into an `RGBA8`
-    /// scratch target and composites it once onto the active target framebuffer.
-    fn draw_optics(
-        &self,
-        node: &seeddesk_scene::EvaluatedNode,
-        opacity: f32,
-        viewport: [u32; 2],
-        screen: &ScreenUniform,
-    ) -> Result<(), Gles3Error> {
-        let (Some(&ribbon_program), Some(&stroke_program)) = (
-            self.programs.get(&ProgramKey::OpticsRibbon),
-            self.programs.get(&ProgramKey::OpticsStroke),
-        ) else {
-            return Ok(());
-        };
-        let Some(active) = crate::optics::active_from_node(node, viewport, opacity) else {
-            return Ok(());
-        };
-        let geom = self.optics_cache.borrow_mut().get_or_build(&active);
-        if geom.is_empty() {
-            return Ok(());
-        }
-        let [width, height] = viewport;
-        let (target_fbo, _) = self.current_target();
-        // SAFETY: Context is current; `scratch` is returned to the pool before exit.
-        let scratch = unsafe { self.take_scratch(width, height, false)? };
-        let uniform = crate::optics::optics_uniform(viewport, &active);
-        // SAFETY: Context is current; programs, VAOs, buffers, and scratch FBO are valid.
-        unsafe {
-            let gl = &self.gl;
-            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(scratch.fbo));
-            gl.viewport(0, 0, width as i32, height as i32);
-            gl.disable(glow::DEPTH_TEST);
-            gl.disable(glow::CULL_FACE);
-            gl.clear_color(0.0, 0.0, 0.0, 0.0);
-            gl.clear(glow::COLOR_BUFFER_BIT);
-            gl.enable(glow::BLEND);
-            upload_ubo(gl, self.ubo, bytemuck::bytes_of(&uniform));
-            for &batch in &geom.batches {
-                match batch {
-                    crate::optics::OpticsDrawBatch::Ribbons { first, end } => {
-                        let slice = &geom.ribbons[first as usize..end as usize];
-                        let Ok(count) = i32::try_from(slice.len()) else {
-                            continue;
-                        };
-                        if count == 0 {
-                            continue;
-                        }
-                        gl.blend_func_separate(
-                            glow::ONE,
-                            glow::ONE_MINUS_SRC_COLOR,
-                            glow::ONE,
-                            glow::ONE,
-                        );
-                        gl.use_program(Some(ribbon_program));
-                        gl.bind_vertex_array(Some(self.optics_ribbon_vao));
-                        gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.vbo));
-                        gl.buffer_data_u8_slice(
-                            glow::ARRAY_BUFFER,
-                            bytemuck::cast_slice(slice),
-                            glow::STREAM_DRAW,
-                        );
-                        gl.draw_arrays(glow::TRIANGLES, 0, count);
-                    }
-                    crate::optics::OpticsDrawBatch::Strokes { first, end } => {
-                        let slice = &geom.strokes[first as usize..end as usize];
-                        let Ok(count) = i32::try_from(slice.len()) else {
-                            continue;
-                        };
-                        if count == 0 {
-                            continue;
-                        }
-                        gl.blend_func_separate(
-                            glow::ONE,
-                            glow::ONE_MINUS_SRC_ALPHA,
-                            glow::ONE,
-                            glow::ONE_MINUS_SRC_ALPHA,
-                        );
-                        gl.use_program(Some(stroke_program));
-                        gl.bind_vertex_array(Some(self.optics_stroke_vao));
-                        gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.vbo));
-                        gl.buffer_data_u8_slice(
-                            glow::ARRAY_BUFFER,
-                            bytemuck::cast_slice(slice),
-                            glow::STREAM_DRAW,
-                        );
-                        gl.draw_arrays_instanced(glow::TRIANGLES, 0, 6, count);
-                    }
-                }
-            }
-            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(target_fbo));
-            gl.viewport(0, 0, width as i32, height as i32);
-            gl.blend_func_separate(
-                glow::SRC_ALPHA,
-                glow::ONE_MINUS_SRC_ALPHA,
-                glow::ONE,
-                glow::ONE_MINUS_SRC_ALPHA,
-            );
-            let quad = QuadInstance {
-                rect: [0.0, 0.0, width as f32, height as f32],
-                clip: active.clip,
-                color: [1.0, 1.0, 1.0, active.opacity],
-                source: [0.0, 0.0, width as f32, height as f32],
-                options: [1.0, 0.0, 0.0, 1.0],
-            };
-            draw_quads(
-                gl,
-                self.quad_program,
-                self.quad_vao,
-                self.vbo,
-                self.ubo,
-                screen,
-                scratch.texture,
-                std::slice::from_ref(&quad),
-            );
-            self.give_scratch(scratch);
-        }
-        Ok(())
-    }
-
-    /// Draws one [`seeddesk_scene::NodeKind::ContourChart`] pass into the bound target FBO.
-    fn draw_contour_chart(
-        &self,
-        node: &seeddesk_scene::EvaluatedNode,
-        opacity: f32,
-        viewport: [u32; 2],
-    ) -> Result<(), Gles3Error> {
-        let Some(&program) = self.programs.get(&ProgramKey::ContourChart) else {
-            return Ok(());
-        };
-        let Some(active) = crate::contour_chart::active_from_node(node, viewport, opacity) else {
-            return Ok(());
-        };
-        let uniform = crate::contour_chart::chart_uniform(viewport, false, &active);
-        // SAFETY: Context is current and `program`, `self.ubo`, and `self.empty_vao` are valid.
-        unsafe {
-            let gl = &self.gl;
-            gl.enable(glow::BLEND);
-            gl.blend_func_separate(
-                glow::ONE,
-                glow::ONE_MINUS_SRC_ALPHA,
-                glow::ONE,
-                glow::ONE_MINUS_SRC_ALPHA,
-            );
-            upload_ubo(gl, self.ubo, bytemuck::bytes_of(&uniform));
-            gl.use_program(Some(program));
-            gl.bind_vertex_array(Some(self.empty_vao));
-            gl.draw_arrays(glow::TRIANGLES, 0, 6);
-            gl.blend_func_separate(
-                glow::SRC_ALPHA,
-                glow::ONE_MINUS_SRC_ALPHA,
-                glow::ONE,
-                glow::ONE_MINUS_SRC_ALPHA,
-            );
-        }
-        Ok(())
-    }
-
-    /// Draws one [`seeddesk_scene::NodeKind::MagneticField`] (filings + flux ribbons).
-    fn draw_magnetic_field(
-        &self,
-        node: &seeddesk_scene::EvaluatedNode,
-        opacity: f32,
-        viewport: [u32; 2],
-    ) -> Result<(), Gles3Error> {
-        let Some(&filings_program) = self.programs.get(&ProgramKey::MagneticFilings) else {
-            return Ok(());
-        };
-        let Some(active) = crate::magnetic_field::active_from_node(node, viewport, opacity) else {
-            return Ok(());
-        };
-        let filings_u = crate::magnetic_field::filings_uniform(viewport, false, &active);
-        let flux_vertices = crate::magnetic_field::build_flux_ribbons(&active);
-        let flux_program = self.programs.get(&ProgramKey::MagneticFlux).copied();
-        let flux_u = crate::magnetic_field::flux_uniform(viewport, false, &active);
-
-        // SAFETY: Context is current; every GL handle belongs to `self` or is released before return.
-        unsafe {
-            let gl = &self.gl;
-            gl.enable(glow::BLEND);
-            gl.blend_func_separate(
-                glow::ONE,
-                glow::ONE_MINUS_SRC_ALPHA,
-                glow::ONE,
-                glow::ONE_MINUS_SRC_ALPHA,
-            );
-            upload_ubo(gl, self.ubo, bytemuck::bytes_of(&filings_u));
-            gl.use_program(Some(filings_program));
-            gl.bind_vertex_array(Some(self.empty_vao));
-            gl.draw_arrays(glow::TRIANGLES, 0, 6);
-
-            let flux_result =
-                if let (Some(program), false) = (flux_program, flux_vertices.is_empty()) {
-                    upload_ubo(gl, self.ubo, bytemuck::bytes_of(&flux_u));
-                    gl.use_program(Some(program));
-                    draw_flux_triangles(gl, &flux_vertices)
-                } else {
-                    Ok(())
-                };
-            gl.blend_func_separate(
-                glow::SRC_ALPHA,
-                glow::ONE_MINUS_SRC_ALPHA,
-                glow::ONE,
-                glow::ONE_MINUS_SRC_ALPHA,
-            );
-            flux_result?;
-        }
-        Ok(())
     }
 
     /// Draws one built-in effect pass into the bound target framebuffer.
@@ -1892,11 +1303,9 @@ impl Gles3Backend {
         let Some(&program) = self.programs.get(&ProgramKey::Effect(effect)) else {
             return Ok(());
         };
-        let [width, height] = viewport;
         let Some(mut prepared) = prepare_effect(
             node,
             opacity,
-            effect,
             still,
             plain,
             viewport,
@@ -1910,49 +1319,35 @@ impl Gles3Backend {
         let upload = prepared
             .surface
             .and_then(|id| self.surface_uploads.get(&id));
+        let resource = prepared
+            .resource
+            .and_then(|id| self.resource_textures.get(&id));
         if let Some(ext) = upload {
-            prepared.uniforms.source = [ext.width as f32, ext.height as f32, 0.0, 0.0];
+            prepared.uniforms.source[0] = ext.width as f32;
+            prepared.uniforms.source[1] = ext.height as f32;
             prepared.uniforms.flags = [1.0, 0.0, ext.alpha.shader_flag(), 0.0];
+        } else if let Some(res) = resource {
+            prepared.uniforms.source[0] = res.width as f32;
+            prepared.uniforms.source[1] = res.height as f32;
+            prepared.uniforms.flags = [1.0, 0.0, 0.0, 0.0];
         }
         // SAFETY: the context is current and the target framebuffer bound by
         // `render_to_rgba8`; every object created here is deleted before return.
         unsafe {
             let gl = &self.gl;
-            let target_fbo = self.target.as_ref().map(|t| t.fbo);
-            let mut temporary = None;
-            let texture = if effect.reads_backdrop() {
-                let copy_target = self.take_scratch(width, height, false)?;
-                let copy = copy_target.texture;
-                gl.bind_framebuffer(glow::FRAMEBUFFER, target_fbo);
-                gl.viewport(0, 0, width as i32, height as i32);
-                gl.bind_texture(glow::TEXTURE_2D, Some(copy));
-                gl.copy_tex_sub_image_2d(
-                    glow::TEXTURE_2D,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    width as i32,
-                    height as i32,
-                );
-                temporary = Some(copy_target);
-                copy
-            } else if let Some(uploaded) = upload {
+            let texture = if let Some(uploaded) = upload {
                 uploaded.texture
+            } else if let Some(res) = resource {
+                res.texture
             } else {
                 self.fallback_texture
             };
-            if effect.replaces() {
-                gl.disable(glow::BLEND);
-            } else {
-                gl.blend_func_separate(
-                    glow::ONE,
-                    glow::ONE_MINUS_SRC_ALPHA,
-                    glow::ONE,
-                    glow::ONE_MINUS_SRC_ALPHA,
-                );
-            }
+            gl.blend_func_separate(
+                glow::ONE,
+                glow::ONE_MINUS_SRC_ALPHA,
+                glow::ONE,
+                glow::ONE_MINUS_SRC_ALPHA,
+            );
             upload_ubo(gl, self.ubo, bytemuck::bytes_of(&prepared.uniforms));
             gl.use_program(Some(program));
             gl.active_texture(glow::TEXTURE0);
@@ -1971,9 +1366,6 @@ impl Gles3Backend {
                 glow::ONE,
                 glow::ONE_MINUS_SRC_ALPHA,
             );
-            if let Some(copy) = temporary {
-                self.give_scratch(copy);
-            }
             draw_result?;
         }
         Ok(())
@@ -2036,13 +1428,6 @@ impl Gles3Backend {
             self.request_program(ProgramKey::Effect(effect), None);
         }
         self.request_program(ProgramKey::Mesh, None);
-        self.request_program(ProgramKey::WaveStep, None);
-        self.request_program(ProgramKey::WaveDisplay, None);
-        self.request_program(ProgramKey::OpticsRibbon, None);
-        self.request_program(ProgramKey::OpticsStroke, None);
-        self.request_program(ProgramKey::ContourChart, None);
-        self.request_program(ProgramKey::MagneticFilings, None);
-        self.request_program(ProgramKey::MagneticFlux, None);
     }
 
     /// Requests a registered custom material's program ahead of the frame
@@ -2081,6 +1466,28 @@ impl Gles3Backend {
         self.programs.readiness(
             key,
             || make_program_job(key, None),
+            |old| {
+                // SAFETY: the program is owned here and no longer drawn with.
+                unsafe { gl.delete_program(old) };
+            },
+        )
+    }
+
+    /// Whether a frame can draw custom material `shader` in `format` now, requesting its
+    /// program (and a wake once it is built) when it cannot yet.
+    pub(crate) fn material_readiness(
+        &mut self,
+        shader: &RegisteredMaterialShader,
+        format: PingPongFormat,
+    ) -> PipelineReadiness {
+        if self.target_format(format).is_none() {
+            return PipelineReadiness::Unavailable;
+        }
+        let key = ProgramKey::Material(shader.shader_id, shader.generation);
+        let gl = &self.gl;
+        self.programs.readiness(
+            key,
+            || make_program_job(key, Some(Arc::clone(&shader.compiled))),
             |old| {
                 // SAFETY: the program is owned here and no longer drawn with.
                 unsafe { gl.delete_program(old) };
@@ -2134,21 +1541,37 @@ impl Gles3Backend {
         )
     }
 
-    /// Allocates simulation `id`'s two RGBA8 framebuffer textures of `size`,
-    /// cleared to transparent, when it has none of that size.
+    /// The format a simulation asking for `wanted` gets: half floats in place of
+    /// floats this context cannot draw into, and `None` where it draws into
+    /// neither. 8 bits never stand in, since they hold no state below 0 or
+    /// past 1.
+    pub fn target_format(&self, wanted: PingPongFormat) -> Option<PingPongFormat> {
+        let [half, float] = self.float_targets;
+        match wanted {
+            PingPongFormat::Rgba8 => Some(PingPongFormat::Rgba8),
+            PingPongFormat::Rgba32f if float => Some(PingPongFormat::Rgba32f),
+            PingPongFormat::Rgba16f | PingPongFormat::Rgba32f => {
+                half.then_some(PingPongFormat::Rgba16f)
+            }
+        }
+    }
+
+    /// Allocates simulation `id`'s two framebuffer textures of `size` in
+    /// `format`, cleared to transparent, when it has none such.
     fn ensure_ping_pong(
         &mut self,
         id: pass3d::PingPongId,
         size: [u32; 2],
+        format: PingPongFormat,
     ) -> Result<(), Gles3Error> {
-        if self.ping_pong.get_mut(id, size).is_some() {
+        if self.ping_pong.get_mut(id, size, format).is_some() {
             return Ok(());
         }
         // SAFETY: the context is current; the targets are owned by the pool
         // and released through `delete_render_target`.
         unsafe {
             let make = || -> Result<GlRenderTarget, Gles3Error> {
-                let target = self.new_render_target(size[0], size[1], false)?;
+                let target = self.new_render_target(size[0], size[1], false, format)?;
                 self.gl
                     .bind_framebuffer(glow::FRAMEBUFFER, Some(target.fbo));
                 self.gl.clear_color(0.0, 0.0, 0.0, 0.0);
@@ -2165,7 +1588,7 @@ impl Gles3Backend {
             };
             for target in self
                 .ping_pong
-                .insert(id, size, [a, b])
+                .insert(id, size, format, [a, b])
                 .into_iter()
                 .flatten()
             {
@@ -2205,9 +1628,16 @@ impl Gles3Backend {
             {
                 continue;
             }
-            // SAFETY: the context is current; the slice holds width × height × 4 bytes.
-            let gl_texture =
-                unsafe { self.new_texture(texture.width, texture.height, Some(&texture.rgba))? };
+            // SAFETY: the context is current; the slice holds width × height texels of the
+            // format.
+            let gl_texture = unsafe {
+                self.new_texture(
+                    texture.width,
+                    texture.height,
+                    texture.format,
+                    Some(&texture.rgba),
+                )?
+            };
             if let Some(old) = self.resource_textures.insert(
                 *id,
                 GlResourceTexture {
@@ -2321,6 +1751,13 @@ impl Gles3Backend {
         )) else {
             return Ok(());
         };
+        let Some(format) = self.target_format(plan.format) else {
+            tracing::debug!(
+                format = ?plan.format,
+                "a simulation is left out: this OpenGL ES context cannot draw into float textures"
+            );
+            return Ok(());
+        };
         let [width, height] = viewport;
         let size = plan.target_size;
         let target_fbo = self.target.as_ref().map(|t| t.fbo);
@@ -2404,8 +1841,7 @@ impl Gles3Backend {
             };
             if plan.advances(pass3d_frame.overrides, iterations) {
                 let sizes = [bound[0].map(|(_, s)| s), bound[1].map(|(_, s)| s)];
-                let uniforms =
-                    plan.uniforms(frame.seconds, iterations, opacity, pass3d_frame, sizes);
+                let uniforms = plan.uniforms(frame, iterations, opacity, pass3d_frame, sizes);
                 let fbo = match (plan.ping_pong, &scratch) {
                     (Some(id), _) => ping_pong.peek(id).map(|e| e.write_next().fbo),
                     (None, Some(t)) => Some(t.fbo),
@@ -2434,13 +1870,15 @@ impl Gles3Backend {
                     gl.bind_texture(glow::TEXTURE_2D, None);
                     gl.active_texture(glow::TEXTURE0);
                     if let Some(id) = plan.ping_pong {
-                        if let Some(entry) = ping_pong.get_mut(id, size) {
+                        if let Some(entry) = ping_pong.get_mut(id, size, format) {
                             entry.swap();
                         }
                     }
                 }
             }
+            // Float state is no picture: a pass showing it reads it, and the step shows nothing.
             let shown = match (plan.ping_pong, &scratch) {
+                (Some(_), _) if format != PingPongFormat::Rgba8 => None,
                 (Some(id), _) => ping_pong.peek(id).map(|e| e.read_prev().texture),
                 (None, Some(t)) => Some(t.texture),
                 (None, None) => None,
@@ -2464,6 +1902,184 @@ impl Gles3Backend {
                 self.give_scratch(t);
             }
             self.give_scratch_all(temporaries);
+        }
+        Ok(())
+    }
+
+    /// Evaluates a combined `WindowEffect` into a bounded pooled scratch FBO and warps that
+    /// intermediate image through `BuiltinEffect::Deform` onto the current target framebuffer.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_combined_deform_effect(
+        &self,
+        node: &seeddesk_scene::EvaluatedNode,
+        plan: &CombinedDeformEffectPlan<'_>,
+        opacity: f32,
+        clip: [f32; 4],
+        viewport: [u32; 2],
+        frame: &FrameInputs,
+        pass3d_frame: &Pass3dFrame<'_>,
+    ) -> Result<(), Gles3Error> {
+        let Some(&deform_program) = self
+            .programs
+            .get(&ProgramKey::Effect(BuiltinEffect::Deform))
+        else {
+            return Ok(());
+        };
+        let Some(&mat_program) = self.programs.get(&ProgramKey::Material(
+            plan.shader.shader_id,
+            plan.shader.generation,
+        )) else {
+            // Defense-in-depth fallback if the custom shader failed linking synchronously.
+            if let Some(effect) = node.surface_effect.as_deref() {
+                if let Some(deform_only) =
+                    crate::effects::deform::deform_only_stand_in(&node.kind, effect)
+                {
+                    let mut fallback = node.clone();
+                    if let NodeKind::Mesh3D { material, .. } = &deform_only {
+                        if let Some(surface_id) = crate::effects::deform::surface_of(material) {
+                            fallback.clip = crate::effects::morph_stand_in_clip(
+                                node.clip,
+                                effect.window_bounds,
+                                node.world_transform,
+                                surface_id,
+                                &frame.morph_reach,
+                            );
+                        }
+                    }
+                    fallback.kind = deform_only;
+                    fallback.surface_effect = None;
+                    let fallback_clip = clip_to_viewport(fallback.clip, viewport);
+                    return self.draw_effect(
+                        &fallback,
+                        opacity,
+                        BuiltinEffect::Deform,
+                        false,
+                        false,
+                        viewport,
+                        fallback_clip,
+                        frame,
+                    );
+                }
+            }
+            return Ok(());
+        };
+        let Some(prepared) =
+            prepare_combined_deform_mesh(node, plan, opacity, viewport, false, clip)
+        else {
+            return Ok(());
+        };
+        let [width, height] = viewport;
+        let [pw, ph] = plan.target_size;
+        let (target_fbo, target_tex) = self.current_target();
+        // SAFETY: the context is current; every pooled scratch target is returned on all exits.
+        unsafe {
+            let gl = &self.gl;
+            let mut temporaries: Vec<GlRenderTarget> = Vec::new();
+            let mut bound: [Option<(glow::Texture, [f32; 3])>; 2] = [None, None];
+            for (slot, input) in plan.inputs.iter().take(2).enumerate() {
+                let kind = pass3d::input_kind(*input);
+                bound[slot] = match *input {
+                    MaterialInput::Surface(id) => match self.surface_uploads.get(&id) {
+                        Some(ext) if ext.alpha.is_premultiplied() || ext.alpha.is_opaque() => {
+                            let converted = match self.straight_encoded_input(
+                                ext.texture,
+                                [ext.width, ext.height],
+                                ext.alpha.is_opaque(),
+                            ) {
+                                Ok(converted) => converted,
+                                Err(error) => {
+                                    self.give_scratch_all(temporaries);
+                                    return Err(error);
+                                }
+                            };
+                            let texture = converted.texture;
+                            temporaries.push(converted);
+                            Some((texture, [ext.width as f32, ext.height as f32, kind]))
+                        }
+                        Some(ext) => {
+                            Some((ext.texture, [ext.width as f32, ext.height as f32, kind]))
+                        }
+                        None => None,
+                    },
+                    MaterialInput::Backdrop => {
+                        let converted = match self.straight_encoded_input_region(
+                            target_tex,
+                            viewport,
+                            plan.target_origin,
+                            plan.backdrop_inv_scale(),
+                            plan.target_size,
+                            false,
+                        ) {
+                            Ok(converted) => converted,
+                            Err(error) => {
+                                self.give_scratch_all(temporaries);
+                                return Err(error);
+                            }
+                        };
+                        let texture = converted.texture;
+                        temporaries.push(converted);
+                        Some((texture, [pw as f32, ph as f32, kind]))
+                    }
+                    _ => None,
+                };
+            }
+            let effect_target = match self.take_scratch(pw, ph, false) {
+                Ok(target) => target,
+                Err(error) => {
+                    self.give_scratch_all(temporaries);
+                    return Err(error);
+                }
+            };
+            let sizes = [bound[0].map(|(_, s)| s), bound[1].map(|(_, s)| s)];
+            let mat_uniforms = plan.uniforms(frame, pass3d_frame, sizes);
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(effect_target.fbo));
+            gl.viewport(0, 0, pw as i32, ph as i32);
+            gl.clear_color(0.0, 0.0, 0.0, 0.0);
+            gl.clear(glow::COLOR_BUFFER_BIT);
+            gl.disable(glow::BLEND);
+            upload_ubo(gl, self.ubo, bytemuck::bytes_of(&mat_uniforms));
+            gl.use_program(Some(mat_program));
+            for (unit, slot) in [(glow::TEXTURE0, 0), (glow::TEXTURE1, 1)] {
+                gl.active_texture(unit);
+                gl.bind_texture(
+                    glow::TEXTURE_2D,
+                    Some(bound[slot].map_or(self.fallback_texture, |(t, _)| t)),
+                );
+            }
+            gl.active_texture(glow::TEXTURE0);
+            gl.bind_vertex_array(Some(self.empty_vao));
+            gl.draw_arrays(glow::TRIANGLES, 0, 6);
+            gl.active_texture(glow::TEXTURE1);
+            gl.bind_texture(glow::TEXTURE_2D, None);
+            gl.active_texture(glow::TEXTURE0);
+            gl.enable(glow::BLEND);
+
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(target_fbo));
+            gl.viewport(0, 0, width as i32, height as i32);
+            gl.blend_func_separate(
+                glow::ONE,
+                glow::ONE_MINUS_SRC_ALPHA,
+                glow::ONE,
+                glow::ONE_MINUS_SRC_ALPHA,
+            );
+            upload_ubo(gl, self.ubo, bytemuck::bytes_of(&prepared.uniforms));
+            gl.use_program(Some(deform_program));
+            gl.active_texture(glow::TEXTURE0);
+            gl.bind_texture(glow::TEXTURE_2D, Some(effect_target.texture));
+            let draw_result = if let Some((vertices, indices)) = &prepared.mesh {
+                draw_vertex3d_mesh(gl, vertices, indices)
+            } else {
+                Ok(())
+            };
+            gl.blend_func_separate(
+                glow::SRC_ALPHA,
+                glow::ONE_MINUS_SRC_ALPHA,
+                glow::ONE,
+                glow::ONE_MINUS_SRC_ALPHA,
+            );
+            self.give_scratch(effect_target);
+            self.give_scratch_all(temporaries);
+            draw_result?;
         }
         Ok(())
     }
@@ -2518,12 +2134,29 @@ impl Gles3Backend {
         size: [u32; 2],
         opaque: bool,
     ) -> Result<GlRenderTarget, Gles3Error> {
-        let [width, height] = size;
-        let uniform = PresentUniform::straight_encoded_input(size, false, opaque);
         // SAFETY: guaranteed by the caller; every handle belongs to `self`.
         unsafe {
-            let converted = self.take_scratch(width, height, false)?;
-            self.run_present_pass(converted.fbo, source, size, &uniform);
+            self.straight_encoded_input_region(source, size, [0.0, 0.0], [1.0, 1.0], size, opaque)
+        }
+    }
+
+    unsafe fn straight_encoded_input_region(
+        &self,
+        source: glow::Texture,
+        src_size: [u32; 2],
+        src_origin: [f32; 2],
+        inv_scale: [f32; 2],
+        dst_size: [u32; 2],
+        opaque: bool,
+    ) -> Result<GlRenderTarget, Gles3Error> {
+        let [dst_w, dst_h] = dst_size;
+        let uniform = PresentUniform::straight_encoded_input_region(
+            src_size, src_origin, inv_scale, false, opaque,
+        );
+        // SAFETY: guaranteed by the caller; every handle belongs to `self`.
+        unsafe {
+            let converted = self.take_scratch(dst_w, dst_h, false)?;
+            self.run_present_pass(converted.fbo, source, dst_size, &uniform);
             Ok(converted)
         }
     }
@@ -2536,12 +2169,13 @@ impl Gles3Backend {
         &self,
         width: u32,
         height: u32,
+        format: PingPongFormat,
         initial: Option<&[u8]>,
     ) -> Result<glow::Texture, Gles3Error> {
         self.texture_allocations
             .set(self.texture_allocations.get().saturating_add(1));
         // SAFETY: guaranteed by the caller.
-        unsafe { create_gl_texture(&self.gl, width, height, initial) }
+        unsafe { create_gl_texture(&self.gl, width, height, format, initial) }
     }
 
     /// A render target of `width`x`height`, counted in [`Self::texture_allocations`].
@@ -2552,11 +2186,12 @@ impl Gles3Backend {
         width: u32,
         height: u32,
         with_depth: bool,
+        format: PingPongFormat,
     ) -> Result<GlRenderTarget, Gles3Error> {
         self.texture_allocations
             .set(self.texture_allocations.get().saturating_add(1));
         // SAFETY: guaranteed by the caller.
-        unsafe { create_gl_render_target(&self.gl, width, height, with_depth) }
+        unsafe { create_gl_render_target(&self.gl, width, height, with_depth, format) }
     }
 
     /// How many textures this backend has created.
@@ -2591,7 +2226,7 @@ impl Gles3Backend {
         }
         drop(pool);
         // SAFETY: guaranteed by the caller.
-        unsafe { self.new_render_target(width, height, with_depth) }
+        unsafe { self.new_render_target(width, height, with_depth, PingPongFormat::Rgba8) }
     }
 
     /// Returns every target of `targets` to the scratch pool.
@@ -2671,8 +2306,14 @@ impl Gles3Backend {
                 }
                 _ => {
                     // SAFETY: the context is current; the slice holds width × height × 4 bytes.
-                    let texture =
-                        unsafe { self.new_texture(ext.width, ext.height, Some(&ext.rgba))? };
+                    let texture = unsafe {
+                        self.new_texture(
+                            ext.width,
+                            ext.height,
+                            PingPongFormat::Rgba8,
+                            Some(&ext.rgba),
+                        )?
+                    };
                     if let Some(old) = self.surface_uploads.insert(
                         id,
                         GlSurfaceUpload {
@@ -2705,7 +2346,8 @@ impl Gles3Backend {
             if let Some(old) = self.present_target.take() {
                 delete_render_target(&self.gl, old);
             }
-            self.present_target = Some(self.new_render_target(width, height, false)?);
+            self.present_target =
+                Some(self.new_render_target(width, height, false, PingPongFormat::Rgba8)?);
         }
         Ok(())
     }
@@ -2793,7 +2435,8 @@ impl Gles3Backend {
             if let Some(old) = self.target.take() {
                 delete_render_target(&self.gl, old);
             }
-            self.target = Some(self.new_render_target(width, height, true)?);
+            self.target =
+                Some(self.new_render_target(width, height, true, PingPongFormat::Rgba8)?);
         }
         Ok(())
     }
@@ -2832,12 +2475,6 @@ impl Drop for Gles3Backend {
                 for target in self.unreleased_targets.drain(..) {
                     delete_render_target(&self.gl, target);
                 }
-                for tex in self.unreleased_wave_textures.drain(..) {
-                    self.gl.delete_texture(tex);
-                }
-                for (_, wf) in std::mem::take(&mut self.wave_fields) {
-                    delete_wave_field_gl_state(&self.gl, wf);
-                }
                 for (_, resource) in std::mem::take(&mut self.resource_textures) {
                     self.gl.delete_texture(resource.texture);
                 }
@@ -2852,8 +2489,6 @@ impl Drop for Gles3Backend {
                 self.gl.delete_buffer(self.ubo);
                 self.gl.delete_vertex_array(self.quad_vao);
                 self.gl.delete_vertex_array(self.sdf_vao);
-                self.gl.delete_vertex_array(self.optics_ribbon_vao);
-                self.gl.delete_vertex_array(self.optics_stroke_vao);
                 self.gl.delete_vertex_array(self.empty_vao);
                 self.gl.delete_program(self.quad_program);
                 self.gl.delete_program(self.sdf_program);
@@ -2904,33 +2539,6 @@ unsafe fn create_instanced_vec4_vao(
             gl.enable_vertex_attrib_array(loc);
             gl.vertex_attrib_pointer_f32(loc, 4, glow::FLOAT, false, stride, (loc as i32) * 16);
             gl.vertex_attrib_divisor(loc, 1);
-        }
-        Ok(vao)
-    }
-}
-
-/// Creates a VAO binding `attr_count` consecutive per-vertex `vec4` attributes
-/// starting at location 0 from `vbo`.
-///
-/// SAFETY: Caller must have a current GLES 3.0 context and a valid `vbo`.
-unsafe fn create_vertex_vec4_vao(
-    gl: &glow::Context,
-    vbo: glow::Buffer,
-    attr_count: u32,
-    stride: i32,
-    label: &'static str,
-) -> Result<glow::VertexArray, Gles3Error> {
-    // SAFETY: Caller guarantees an active GLES 3.0 context and valid `vbo`.
-    unsafe {
-        let vao = gl
-            .create_vertex_array()
-            .map_err(|_| Gles3Error::GlObjectCreationFailed(label))?;
-        gl.bind_vertex_array(Some(vao));
-        gl.bind_buffer(glow::ARRAY_BUFFER, Some(vbo));
-        for loc in 0..attr_count {
-            gl.enable_vertex_attrib_array(loc);
-            gl.vertex_attrib_pointer_f32(loc, 4, glow::FLOAT, false, stride, (loc as i32) * 16);
-            gl.vertex_attrib_divisor(loc, 0);
         }
         Ok(vao)
     }
@@ -2994,44 +2602,6 @@ unsafe fn draw_vertex3d_mesh(
 }
 
 /// SAFETY: Caller must have a current GLES 3.0 context on the calling thread.
-unsafe fn draw_flux_triangles(
-    gl: &glow::Context,
-    vertices: &[crate::magnetic_field::FluxVertex],
-) -> Result<(), Gles3Error> {
-    // SAFETY: Caller guarantees an active GLES 3.0 context; temporary objects
-    // are deleted on both success and error paths.
-    unsafe {
-        let vao = gl
-            .create_vertex_array()
-            .map_err(|_| Gles3Error::GlObjectCreationFailed("vertex array"))?;
-        let vbo = match gl.create_buffer() {
-            Ok(b) => b,
-            Err(_) => {
-                gl.delete_vertex_array(vao);
-                return Err(Gles3Error::GlObjectCreationFailed("buffer"));
-            }
-        };
-        gl.bind_vertex_array(Some(vao));
-        gl.bind_buffer(glow::ARRAY_BUFFER, Some(vbo));
-        gl.buffer_data_u8_slice(
-            glow::ARRAY_BUFFER,
-            bytemuck::cast_slice(vertices),
-            glow::STREAM_DRAW,
-        );
-        let stride = std::mem::size_of::<crate::magnetic_field::FluxVertex>() as i32;
-        gl.enable_vertex_attrib_array(0);
-        gl.vertex_attrib_pointer_f32(0, 2, glow::FLOAT, false, stride, 0);
-        gl.enable_vertex_attrib_array(1);
-        gl.vertex_attrib_pointer_f32(1, 2, glow::FLOAT, false, stride, 8);
-        gl.draw_arrays(glow::TRIANGLES, 0, vertices.len() as i32);
-        gl.bind_vertex_array(None);
-        gl.delete_buffer(vbo);
-        gl.delete_vertex_array(vao);
-        Ok(())
-    }
-}
-
-/// SAFETY: Caller must have a current GLES 3.0 context on the calling thread.
 unsafe fn upload_ubo(gl: &glow::Context, ubo: glow::Buffer, bytes: &[u8]) {
     // SAFETY: Caller guarantees an active GLES 3.0 context; `ubo` is a valid buffer handle.
     unsafe {
@@ -3082,8 +2652,15 @@ unsafe fn create_gl_texture(
     gl: &glow::Context,
     width: u32,
     height: u32,
+    format: PingPongFormat,
     initial: Option<&[u8]>,
 ) -> Result<glow::Texture, Gles3Error> {
+    let (internal, kind, filter) = match format {
+        PingPongFormat::Rgba8 => (glow::RGBA8, glow::UNSIGNED_BYTE, glow::LINEAR),
+        PingPongFormat::Rgba16f => (glow::RGBA16F, glow::HALF_FLOAT, glow::NEAREST),
+        // OpenGL ES does not filter these: with `LINEAR` every read would be 0.
+        PingPongFormat::Rgba32f => (glow::RGBA32F, glow::FLOAT, glow::NEAREST),
+    };
     // SAFETY: Caller guarantees an active GLES 3.0 context and correctly sized pixel slice.
     unsafe {
         let texture = gl
@@ -3091,16 +2668,8 @@ unsafe fn create_gl_texture(
             .map_err(|_| Gles3Error::GlObjectCreationFailed("texture"))?;
         gl.bind_texture(glow::TEXTURE_2D, Some(texture));
         gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
-        gl.tex_parameter_i32(
-            glow::TEXTURE_2D,
-            glow::TEXTURE_MIN_FILTER,
-            glow::LINEAR as i32,
-        );
-        gl.tex_parameter_i32(
-            glow::TEXTURE_2D,
-            glow::TEXTURE_MAG_FILTER,
-            glow::LINEAR as i32,
-        );
+        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, filter as i32);
+        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, filter as i32);
         gl.tex_parameter_i32(
             glow::TEXTURE_2D,
             glow::TEXTURE_WRAP_S,
@@ -3114,180 +2683,41 @@ unsafe fn create_gl_texture(
         gl.tex_image_2d(
             glow::TEXTURE_2D,
             0,
-            glow::RGBA8 as i32,
+            internal as i32,
             width as i32,
             height as i32,
             0,
             glow::RGBA,
-            glow::UNSIGNED_BYTE,
+            kind,
             glow::PixelUnpackData::Slice(initial),
         );
         Ok(texture)
     }
 }
 
-/// SAFETY: Caller must have a current GLES 3.0 context.
-unsafe fn create_gl_rgba32f_texture(
-    gl: &glow::Context,
-    width: u32,
-    height: u32,
-) -> Result<glow::Texture, Gles3Error> {
-    // SAFETY: Caller guarantees an active GLES 3.0 context.
-    unsafe {
-        let texture = gl
-            .create_texture()
-            .map_err(|_| Gles3Error::GlObjectCreationFailed("wave rgba32f texture"))?;
-        gl.bind_texture(glow::TEXTURE_2D, Some(texture));
-        gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
-        gl.tex_parameter_i32(
-            glow::TEXTURE_2D,
-            glow::TEXTURE_MIN_FILTER,
-            glow::NEAREST as i32,
-        );
-        gl.tex_parameter_i32(
-            glow::TEXTURE_2D,
-            glow::TEXTURE_MAG_FILTER,
-            glow::NEAREST as i32,
-        );
-        gl.tex_parameter_i32(
-            glow::TEXTURE_2D,
-            glow::TEXTURE_WRAP_S,
-            glow::CLAMP_TO_EDGE as i32,
-        );
-        gl.tex_parameter_i32(
-            glow::TEXTURE_2D,
-            glow::TEXTURE_WRAP_T,
-            glow::CLAMP_TO_EDGE as i32,
-        );
-        gl.tex_image_2d(
-            glow::TEXTURE_2D,
-            0,
-            glow::RGBA32F as i32,
-            width as i32,
-            height as i32,
-            0,
-            glow::RGBA,
-            glow::FLOAT,
-            glow::PixelUnpackData::Slice(None),
-        );
-        Ok(texture)
-    }
-}
-
-/// SAFETY: Caller must have a current GLES 3.0 context.
-unsafe fn try_create_gl_rgba32f_target(
-    gl: &glow::Context,
-    width: u32,
-    height: u32,
-) -> Result<Result<GlRenderTarget, glow::Texture>, Gles3Error> {
-    // SAFETY: Caller guarantees an active GLES 3.0 context.
-    unsafe {
-        let texture = create_gl_rgba32f_texture(gl, width, height)?;
-        let fbo = match gl.create_framebuffer() {
-            Ok(fbo) => fbo,
-            Err(_) => {
-                gl.delete_texture(texture);
-                return Err(Gles3Error::GlObjectCreationFailed("wave framebuffer"));
-            }
-        };
-        gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
-        gl.framebuffer_texture_2d(
-            glow::FRAMEBUFFER,
-            glow::COLOR_ATTACHMENT0,
-            glow::TEXTURE_2D,
-            Some(texture),
-            0,
-        );
-        let status = gl.check_framebuffer_status(glow::FRAMEBUFFER);
-        while gl.get_error() != glow::NO_ERROR {}
-        if status == glow::FRAMEBUFFER_COMPLETE {
-            Ok(Ok(GlRenderTarget {
-                width,
-                height,
-                fbo,
-                texture,
-                depth: None,
-            }))
-        } else {
-            gl.delete_framebuffer(fbo);
-            Ok(Err(texture))
-        }
-    }
-}
-
-/// Allocates GPU `RGBA32F` FBOs for wave stepping when supported, or falls back
-/// to a single `RGBA32F` texture fed by CPU [`crate::wave_field::WaveSim`].
+/// Whether the context draws into textures of `format`, found by completing a framebuffer.
 ///
 /// SAFETY: Caller must have a current GLES 3.0 context.
-unsafe fn create_wave_field_gl_state(
-    gl: &glow::Context,
-    sim_size: [u32; 2],
-    wall_cells: &[[u32; 4]],
-) -> Result<(WaveFieldGlState, u64), Gles3Error> {
-    let [w, h] = sim_size;
-    // SAFETY: Caller guarantees an active GLES 3.0 context.
+unsafe fn draws_into(gl: &glow::Context, format: PingPongFormat) -> Result<bool, Gles3Error> {
+    // SAFETY: guaranteed by the caller; the target is deleted here.
     unsafe {
-        match try_create_gl_rgba32f_target(gl, w, h)? {
-            Ok(state0) => match try_create_gl_rgba32f_target(gl, w, h)? {
-                Ok(state1) => match create_gl_render_target(gl, w, h, false) {
-                    Ok(mask) => Ok((
-                        WaveFieldGlState {
-                            sim_size,
-                            mode: WaveFieldGlMode::Gpu {
-                                state: [state0, state1],
-                                mask,
-                                read: 0,
-                            },
-                        },
-                        3,
-                    )),
-                    Err(err) => {
-                        delete_render_target(gl, state0);
-                        delete_render_target(gl, state1);
-                        Err(err)
-                    }
-                },
-                Err(texture) => {
-                    delete_render_target(gl, state0);
-                    let sim = crate::wave_field::WaveSim::new(sim_size, wall_cells);
-                    Ok((
-                        WaveFieldGlState {
-                            sim_size,
-                            mode: WaveFieldGlMode::CpuFallback { texture, sim },
-                        },
-                        1,
-                    ))
-                }
-            },
-            Err(texture) => {
-                let sim = crate::wave_field::WaveSim::new(sim_size, wall_cells);
-                Ok((
-                    WaveFieldGlState {
-                        sim_size,
-                        mode: WaveFieldGlMode::CpuFallback { texture, sim },
-                    },
-                    1,
-                ))
+        let drawn = match create_gl_render_target(gl, 1, 1, false, format) {
+            Ok(target) => {
+                delete_render_target(gl, target);
+                true
+            }
+            Err(Gles3Error::FramebufferIncomplete { .. }) => false,
+            Err(error) => return Err(error),
+        };
+        gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+        // What a context without the format says of it is not a later call's error. A context
+        // holds a few errors at most, but a lost one may report its loss for good.
+        for _ in 0..64 {
+            if gl.get_error() == glow::NO_ERROR {
+                break;
             }
         }
-    }
-}
-
-/// SAFETY: Caller must have a current GLES 3.0 context.
-unsafe fn delete_wave_field_gl_state(gl: &glow::Context, wf: WaveFieldGlState) {
-    // SAFETY: Caller guarantees an active GLES 3.0 context.
-    unsafe {
-        match wf.mode {
-            WaveFieldGlMode::Gpu { state, mask, .. } => {
-                for t in state {
-                    delete_render_target(gl, t);
-                }
-                delete_render_target(gl, mask);
-            }
-            WaveFieldGlMode::CpuFallback { texture, .. } => {
-                gl.delete_texture(texture);
-            }
-        }
+        Ok(drawn)
     }
 }
 
@@ -3297,10 +2727,11 @@ unsafe fn create_gl_render_target(
     width: u32,
     height: u32,
     with_depth: bool,
+    format: PingPongFormat,
 ) -> Result<GlRenderTarget, Gles3Error> {
     // SAFETY: Caller guarantees an active GLES 3.0 context.
     unsafe {
-        let texture = create_gl_texture(gl, width, height, None)?;
+        let texture = create_gl_texture(gl, width, height, format, None)?;
         let fbo = match gl.create_framebuffer() {
             Ok(fbo) => fbo,
             Err(_) => {
@@ -3400,52 +2831,61 @@ fn link_compiled_program(
         .find(|ep| ep.gl_shader_kind == glow::FRAGMENT_SHADER)
         .ok_or_else(|| Gles3Error::ShaderValidationFailed(format!("{label} missing FS")))?;
 
-    // SAFETY: Caller holds an active GLES 3.0 context; shader/program objects are
-    // cleaned up on every failure path.
+    // SAFETY: Caller holds an active GLES 3.0 context.
+    unsafe { link_glsl(gl, label, &vs.source, &fs.source) }
+}
+
+/// Links a program translated from WGSL, every uniform block at binding 0 and
+/// every texture at the unit its WGSL binding names.
+///
+/// # Safety
+/// An OpenGL ES 3.0 context must be current.
+unsafe fn link_glsl(
+    gl: &glow::Context,
+    label: &str,
+    vertex: &str,
+    fragment: &str,
+) -> Result<glow::Program, Gles3Error> {
+    // SAFETY: the caller has a context current; every failure deletes what it
+    // made.
     unsafe {
-        let compile_stage =
-            |kind: u32, src: &str, name: &str| -> Result<glow::Shader, Gles3Error> {
-                let s = gl
-                    .create_shader(kind)
-                    .map_err(|_| Gles3Error::GlObjectCreationFailed("shader"))?;
-                gl.shader_source(s, src);
-                gl.compile_shader(s);
-                if !gl.get_shader_compile_status(s) {
-                    let log = gl.get_shader_info_log(s);
-                    gl.delete_shader(s);
-                    return Err(Gles3Error::ShaderCompileFailed {
-                        name: name.to_owned(),
-                        log,
-                    });
-                }
-                Ok(s)
-            };
-
-        let vs_obj = compile_stage(glow::VERTEX_SHADER, &vs.source, &vs.name)?;
-        let fs_obj = match compile_stage(glow::FRAGMENT_SHADER, &fs.source, &fs.name) {
-            Ok(obj) => obj,
-            Err(err) => {
-                gl.delete_shader(vs_obj);
-                return Err(err);
+        let compile = |kind, source: &str| {
+            let shader = gl
+                .create_shader(kind)
+                .map_err(|_| Gles3Error::GlObjectCreationFailed("shader"))?;
+            gl.shader_source(shader, source);
+            gl.compile_shader(shader);
+            if gl.get_shader_compile_status(shader) {
+                return Ok(shader);
+            }
+            let log = gl.get_shader_info_log(shader);
+            gl.delete_shader(shader);
+            Err(Gles3Error::ShaderCompileFailed {
+                name: label.to_owned(),
+                log,
+            })
+        };
+        let vertex_shader = compile(glow::VERTEX_SHADER, vertex)?;
+        let fragment_shader = match compile(glow::FRAGMENT_SHADER, fragment) {
+            Ok(shader) => shader,
+            Err(error) => {
+                gl.delete_shader(vertex_shader);
+                return Err(error);
             }
         };
-
-        let program = match gl.create_program() {
-            Ok(p) => p,
-            Err(_) => {
-                gl.delete_shader(vs_obj);
-                gl.delete_shader(fs_obj);
-                return Err(Gles3Error::GlObjectCreationFailed("program"));
-            }
+        let Ok(program) = gl.create_program() else {
+            gl.delete_shader(vertex_shader);
+            gl.delete_shader(fragment_shader);
+            return Err(Gles3Error::GlObjectCreationFailed("program"));
         };
-        gl.attach_shader(program, vs_obj);
-        gl.attach_shader(program, fs_obj);
+        for shader in [vertex_shader, fragment_shader] {
+            gl.attach_shader(program, shader);
+        }
         gl.link_program(program);
-        gl.detach_shader(program, vs_obj);
-        gl.detach_shader(program, fs_obj);
-        gl.delete_shader(vs_obj);
-        gl.delete_shader(fs_obj);
-
+        for shader in [vertex_shader, fragment_shader] {
+            gl.detach_shader(program, shader);
+            gl.delete_shader(shader);
+        }
         if !gl.get_program_link_status(program) {
             let log = gl.get_program_info_log(program);
             gl.delete_program(program);
@@ -3454,26 +2894,21 @@ fn link_compiled_program(
                 log,
             });
         }
-
-        // Bind every uniform block declared in the Naga GLSL sources to binding
-        // point 0 (each built-in shader has one uniform struct at @group(0) @binding(0))
-        // and bind texture samplers to unit 0.
-        for glsl_src in [&vs.source, &fs.source] {
-            for block_name in extract_glsl_uniform_block_names(glsl_src) {
-                if let Some(block_idx) = gl.get_uniform_block_index(program, block_name) {
-                    gl.uniform_block_binding(program, block_idx, 0);
-                }
+        for name in uniform_blocks(vertex).chain(uniform_blocks(fragment)) {
+            if let Some(index) = gl.get_uniform_block_index(program, name) {
+                gl.uniform_block_binding(program, index, 0);
             }
         }
         gl.use_program(Some(program));
-        let uniforms = gl.get_active_uniforms(program);
-        for u_idx in 0..uniforms {
-            if let Some(active) = gl.get_active_uniform(program, u_idx) {
-                if active.utype == glow::SAMPLER_2D {
-                    if let Some(loc) = gl.get_uniform_location(program, &active.name) {
-                        gl.uniform_1_i32(Some(&loc), sampler_unit_of(&active.name));
-                    }
-                }
+        for index in 0..gl.get_active_uniforms(program) {
+            let Some(active) = gl.get_active_uniform(program, index) else {
+                continue;
+            };
+            if active.utype != glow::SAMPLER_2D {
+                continue;
+            }
+            if let Some(location) = gl.get_uniform_location(program, &active.name) {
+                gl.uniform_1_i32(Some(&location), sampler_unit(&active.name));
             }
         }
         gl.use_program(None);
@@ -3481,10 +2916,9 @@ fn link_compiled_program(
     }
 }
 
-/// Maps Naga's GLSL texture global name (`_group_G_binding_B_stage`) to texture unit `B`, so a
-/// second texture at binding 1 reads unit 1.
-/// Built-in shaders bind one texture at binding 0, unit 0.
-fn sampler_unit_of(name: &str) -> i32 {
+/// The texture unit of naga's name for a texture (`_group_G_binding_B_stage`):
+/// its WGSL binding.
+fn sampler_unit(name: &str) -> i32 {
     name.split("_binding_")
         .nth(1)
         .and_then(|rest| {
@@ -3496,26 +2930,16 @@ fn sampler_unit_of(name: &str) -> i32 {
         .unwrap_or(0)
 }
 
-fn extract_glsl_uniform_block_names(source: &str) -> Vec<&str> {
-    let mut names = Vec::new();
-    for line in source.lines() {
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed.split("uniform ").nth(1) {
-            if let Some(before_brace) = rest.split('{').next() {
-                if rest.contains('{') {
-                    let ident = before_brace.trim();
-                    if !ident.is_empty()
-                        && ident
-                            .bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
-                    {
-                        names.push(ident);
-                    }
-                }
-            }
-        }
-    }
-    names
+fn uniform_blocks(source: &str) -> impl Iterator<Item = &str> {
+    source.lines().filter_map(|line| {
+        let (name, _) = line.trim().split_once("uniform ")?.1.split_once('{')?;
+        let name = name.trim();
+        (!name.is_empty()
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_'))
+        .then_some(name)
+    })
 }
 
 #[cfg(test)]

@@ -2,6 +2,7 @@
 //! not extension).
 //! Encodes PNG only to match SeedDesk clipboard/screen-capture expectations and preserve alpha.
 
+use crate::exports::Encoding;
 use crate::image::{Image, MAX_DIMENSION};
 use crate::messages::{self, Notice};
 use seeddesk_app_media::{picture, png};
@@ -23,6 +24,7 @@ const LIMITS: png::Limits = png::Limits {
 };
 
 /// Read a regular file, streaming the first animation frame.
+#[cfg(test)]
 pub fn read(path: &Path) -> Result<Image, Notice> {
     read_at(path, path, &|| false).unwrap_or_else(|| unreachable!("this read is never cancelled"))
 }
@@ -111,7 +113,7 @@ pub fn encode(image: &Image) -> Result<Vec<u8>, Notice> {
         u32::try_from(image.width()).map_err(|_| messages::plain("that picture is too wide"))?;
     let height =
         u32::try_from(image.height()).map_err(|_| messages::plain("that picture is too tall"))?;
-    png::write(width, height, &image.to_rgba()?).map_err(|unwritable| match unwritable {
+    png::write_argb(width, height, image.argb()).map_err(|unwritable| match unwritable {
         png::Unwritable::NeedsMemory(shortfall) => crate::image::needs_memory(&shortfall),
         png::Unwritable::Other(error) => {
             messages::detail("The picture could not be encoded as PNG.", &[], error)
@@ -119,22 +121,29 @@ pub fn encode(image: &Image) -> Result<Vec<u8>, Notice> {
     })
 }
 
-/// Explicit lossy export; transparency is composited on white and PNG Save
-/// remains lossless. JPEG's own dimension representation is the only size cap.
-pub fn encode_jpeg(image: &Image, quality: u8) -> Result<Vec<u8>, Notice> {
-    if u16::try_from(image.width()).is_err() || u16::try_from(image.height()).is_err() {
-        return Err(unsupported(
-            "JPEG dimensions cannot exceed 65535 pixels on either side.".to_owned(),
-        ));
+/// Why a picture of this size cannot be a JPEG at all, whose format has no room for longer edges.
+pub fn jpeg_refusal(width: i32, height: i32) -> Option<Notice> {
+    (u16::try_from(width).is_err() || u16::try_from(height).is_err()).then(|| {
+        unsupported("JPEG dimensions cannot exceed 65535 pixels on either side.".to_owned())
+    })
+}
+
+/// An explicit lossy copy, transparency laid over its background. Saving stays PNG and lossless.
+pub fn encode_jpeg(image: &Image, encoding: Encoding) -> Result<Vec<u8>, Notice> {
+    if let Some(refusal) = jpeg_refusal(image.width(), image.height()) {
+        return Err(refusal);
     }
-    picture::jpeg::encode_with_background(
+    picture::jpeg::write_with_background(
         image.width() as u32,
         image.height() as u32,
         image.argb(),
-        quality.clamp(1, 100),
-        [255; 3],
+        encoding.quality.clamp(1, 100),
+        encoding.background,
     )
-    .map_err(unsupported)
+    .map_err(|unwritable| match unwritable {
+        png::Unwritable::NeedsMemory(shortfall) => crate::image::needs_memory(&shortfall),
+        png::Unwritable::Other(error) => unsupported(error),
+    })
 }
 
 #[cfg(test)]
@@ -145,6 +154,10 @@ mod tests {
 
     const RED: u32 = 0xffff_0000;
     const HALF_BLUE: u32 = 0x8000_00ff;
+    const PLAIN: Encoding = Encoding {
+        quality: 85,
+        background: [255; 3],
+    };
 
     fn drawn() -> Image {
         let mut image = Image::new(37, 23, crate::image::WHITE).expect("a picture");
@@ -185,6 +198,53 @@ mod tests {
         let file = encode(&image).expect("a picture encodes");
         let read = decode(&file).expect("and reads back");
         assert_eq!(read, image, "every pixel, alpha included");
+    }
+
+    #[test]
+    fn encoding_holds_no_second_copy_of_the_pixels_and_names_a_shortage_of_memory() {
+        use seeddesk_app_media::picture::memory::{largest_attempt, with_free};
+        // Smooth enough that the file itself stays far smaller than the picture.
+        let image = Image::new(1_000, 1_000, RED).unwrap();
+        let pixels = image.argb().len() as u64 * 4;
+        with_free(Some(1 << 30), || {
+            encode(&image).unwrap();
+            assert!(largest_attempt() < pixels, "{}", largest_attempt());
+        });
+        with_free(Some(1 << 30), || {
+            encode_jpeg(&image, PLAIN).unwrap();
+            assert!(largest_attempt() < pixels, "{}", largest_attempt());
+        });
+        for refused in [
+            with_free(Some(0), || encode(&image)),
+            with_free(Some(0), || encode_jpeg(&image, PLAIN)),
+        ] {
+            let trouble = refused.expect_err("no memory is free");
+            assert!(trouble.contains("needs about"), "{trouble}");
+        }
+    }
+
+    #[test]
+    fn a_jpeg_lays_transparency_over_the_colour_asked_for() {
+        let clear = Image::new(16, 16, crate::image::TRANSPARENT).unwrap();
+        for (background, shown) in [([255; 3], crate::image::WHITE), ([0, 0, 255], 0xff00_00ff)] {
+            let file = encode_jpeg(
+                &clear,
+                Encoding {
+                    quality: 95,
+                    background,
+                },
+            )
+            .unwrap();
+            let read = decode(&file).unwrap().pixel(8, 8);
+            for shift in [0, 8, 16] {
+                let channel = |colour: u32| (colour >> shift & 0xff) as i32;
+                assert!((channel(read) - channel(shown)).abs() <= 2, "{read:#x}");
+            }
+        }
+        let wide = Image::new(65_536, 1, RED).unwrap();
+        assert!(encode_jpeg(&wide, PLAIN)
+            .expect_err("no JPEG is that wide")
+            .contains("65535"));
     }
 
     #[test]

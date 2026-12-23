@@ -1398,3 +1398,34 @@ fn taking_a_redraw_request_leaves_nothing_owed() {
     assert_eq!(request.take(), RedrawRequest::Everything);
     assert_eq!(request.take(), RedrawRequest::Nothing);
 }
+
+/// The callbacks an event loop runs before its dispatch returns are where the desktop can stand
+/// still unseen. A watch begun after the dispatch sees none of them, and one begun before it
+/// would count the loop's idle sleep.
+#[test]
+fn the_loops_stall_watch_covers_its_callbacks_and_not_its_wait() {
+    use performance::stall_watch::{self, Site, Step, Watch};
+    let watch = Rc::new(Watch::start(Site::BrokerLoop).expect("the observer starts"));
+    let mut events = EventLoop::<Vec<Option<&'static str>>>::try_new().unwrap();
+    events
+        .handle()
+        .insert_source(LoopWake(Rc::clone(&watch)), |(), (), _| {})
+        .unwrap();
+    let (ping, source) = make_ping().unwrap();
+    let seen = Rc::clone(&watch);
+    events
+        .handle()
+        .insert_source(source, move |(), (), looks| {
+            looks.push(seen.observing());
+            let _step = stall_watch::step(Step::XServerReady);
+            looks.push(seen.observing());
+        })
+        .unwrap();
+    assert_eq!(watch.observing(), None);
+    ping.ping();
+    let mut looks = Vec::new();
+    events.dispatch(Some(Duration::ZERO), &mut looks).unwrap();
+    assert_eq!(looks, [Some("unnamed"), Some("x_server_ready")]);
+    drop(watch.begin());
+    assert_eq!(watch.observing(), None, "the loop goes back to waiting");
+}

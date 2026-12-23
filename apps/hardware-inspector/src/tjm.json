@@ -1,4 +1,14 @@
 {
+  "activation.rs": {
+    "jobs": [
+      "fmt-app-hardware-inspector",
+      "build-rust-app-hardware-inspector",
+      "clippy-app-hardware-inspector",
+      "tests-app-hardware-inspector",
+      "build-app-hardware-inspector",
+      "check-app-hardware-inspector"
+    ]
+  },
   "app.rs": {
     "jobs": [
       "fmt-app-hardware-inspector",

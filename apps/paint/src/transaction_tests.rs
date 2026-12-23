@@ -2,7 +2,7 @@
 use super::tests::app;
 use super::*;
 use crate::test_support::{
-    chose_file, finish_scripted_save, hold_work, offered_clipboard_image, publish_external,
+    chose_file, finish_scripted_save, hold_work, named, offered_clipboard_image, publish_external,
     HeldWork, BLUE, RED,
 };
 use seeddesk_app_storage::test_support::Directory;
@@ -187,11 +187,8 @@ fn late_cut_cannot_erase_a_later_edit_and_copy_is_an_immediate_snapshot() {
     app.touched();
     app.clipboard_offered(id, true);
     assert_eq!(app.image.pixel(0, 0), BLUE);
-    let bytes = match &app.effects[0] {
-        Effect::OfferClipboard(_, bytes) => bytes,
-        _ => unreachable!(),
-    };
-    assert_eq!(formats::decode(bytes).unwrap().pixel(0, 0), RED);
+    assert_eq!(app.effects[1], Effect::OfferClipboard(id));
+    assert_eq!(offered_clipboard_image(&app).pixel(0, 0), RED);
 }
 
 #[test]
@@ -291,48 +288,87 @@ fn turns_requested_during_resize_finish_in_order_before_save() {
 }
 
 #[test]
-fn jpeg_export_finishes_admitted_transform_and_keeps_png_document_unsaved() {
+fn an_export_asked_for_during_a_transform_opens_on_the_picture_it_makes() {
     let directory = Directory::new("paint-export-after-resize");
     let path = directory.join("adapted.jpg");
     let mut app = app();
     picture(&mut app);
     let requests = hold(&mut app);
     app.resize_to(6, 4);
-    app.export_jpeg(path.clone(), 85);
-    assert!(app.jpeg_export.busy());
-    assert!(!path.exists());
+    app.run(Command::ExportJpeg);
+    assert!(app.dialog.is_none());
     finish(&requests, &mut app, Image::new(6, 4, image::WHITE).unwrap());
-    assert!(
-        matches!(app.jpeg_export.state, crate::exports::State::Written(ref exported) if exported == &path)
-    );
-    assert_eq!(
-        (
-            formats::read(&path).unwrap().width(),
-            formats::read(&path).unwrap().height()
-        ),
-        (6, 4)
-    );
+    assert_eq!(app.dialog.take().map(|d| d.panel), Some(Panel::Export));
+    app.export_for_test(&path, 85);
+    app.tick(0);
+    assert!(app.jpeg_export.wrote(&path));
+    let written = formats::read(&path).unwrap();
+    assert_eq!((written.width(), written.height()), (6, 4));
     assert!(app.document.path().is_none());
     assert!(app.has_unsaved_work());
 }
 
 #[test]
-fn cancelling_a_transform_refuses_its_queued_export_without_writing_old_pixels() {
-    let directory = Directory::new("paint-export-cancelled-transform");
-    let path = directory.join("adapted.jpg");
-    let mut app = app();
-    picture(&mut app);
-    let requests = hold(&mut app);
-    app.resize_to(6, 4);
-    app.export_jpeg(path.clone(), 85);
-    app.run(Command::Undo);
-    finish(&requests, &mut app, Image::new(6, 4, BLUE).unwrap());
-    assert!(matches!(
-        app.jpeg_export.state,
-        crate::exports::State::Failed(_, _)
-    ));
-    assert!(!app.jpeg_export.busy());
-    assert!(!path.exists());
+fn giving_a_transform_up_gives_up_the_export_and_the_print_waiting_for_it() {
+    for command in [Command::ExportJpeg, Command::Print] {
+        let mut app = app();
+        picture(&mut app);
+        let requests = hold(&mut app);
+        app.resize_to(6, 4);
+        app.run(command);
+        app.run(Command::Undo);
+        finish(&requests, &mut app, Image::new(6, 4, BLUE).unwrap());
+        assert!(app.dialog.is_none() && !app.print.active());
+        assert!(!app.jpeg_export.busy());
+        assert_eq!(app.jpeg_export.failures().count(), 0);
+        // Asked for again, it goes ahead at once.
+        app.run(command);
+        assert!(app.dialog.is_some() || app.print.active());
+        app.print.dismiss();
+    }
+}
+
+#[test]
+fn print_and_export_wait_for_a_fill_and_for_a_piece_let_go_at_a_new_size() {
+    for command in [Command::ExportJpeg, Command::Print] {
+        let shown = |app: &App| app.dialog.is_some() || app.print.active();
+        let mut app = app();
+        picture(&mut app);
+        let held = hold_work(&mut app.region_work);
+        app.settings.colour = BLUE;
+        app.begin_region();
+        let area = app.region_area.clone();
+        app.queue_region(
+            app.image.clone(),
+            RegionOperation::Fill {
+                point: (0, 0),
+                colour: BLUE,
+                tolerance: 0,
+            },
+            area,
+        );
+        app.run(command);
+        app.run(command);
+        assert!(!shown(&app), "the fill is not in the picture yet");
+        let (job, reply) = held.borrow_mut().remove(0);
+        reply.send(work_region(job)).unwrap();
+        app.tick(0);
+        assert!(shown(&app));
+        assert_eq!(app.image.pixel(0, 0), BLUE);
+        app.dialog = None;
+        app.print.dismiss();
+
+        let requests = hold(&mut app);
+        let piece = Image::new(1, 1, RED).unwrap();
+        app.floating = Some(crate::test_support::plain_floating(piece.clone(), 0, 0));
+        assert!(app.scale_floating(&piece, Rect::new(0, 0, 1, 1), Rect::new(0, 0, 2, 2), true));
+        app.run(command);
+        assert!(!shown(&app), "the piece is still being made larger");
+        finish(&requests, &mut app, Image::new(2, 2, RED).unwrap());
+        assert!(shown(&app));
+        assert!(app.floating.is_some(), "and it is still not put down");
+        app.print.dismiss();
+    }
 }
 
 #[test]
@@ -368,20 +404,23 @@ fn jpeg_destination_cancel_writes_nothing_and_answer_keeps_document_identity() {
     let mut app = app();
     picture(&mut app);
     let image = app.image.clone();
-    app.ask_jpeg_export(85);
-    assert!(app.choosing());
+    let choose = |app: &mut App| {
+        app.run(Command::ExportJpeg);
+        assert!(app.dialog.is_some() && !app.choosing());
+        app.key(&named(Key::Enter));
+        assert!(app.dialog.is_none() && app.choosing());
+    };
+    choose(&mut app);
     assert!(file_question::stand_in::answer_waiting(Answer::Cancelled));
     app.tick(0);
     assert!(!app.choosing());
-    assert_eq!(app.jpeg_export.state, crate::exports::State::Idle);
+    assert!(!app.jpeg_export.busy() && app.jpeg_export.outcomes().count() == 0);
     assert!(!path.exists());
-    app.ask_jpeg_export(85);
+    choose(&mut app);
     assert!(file_question::stand_in::answer_waiting(chose_file(&path)));
     app.tick(0);
     app.tick(0);
-    assert!(
-        matches!(app.jpeg_export.state, crate::exports::State::Written(ref exported) if exported == &path)
-    );
+    assert!(app.jpeg_export.wrote(&path));
     assert_eq!(app.image, image);
     assert!(app.document.path().is_none());
 }
@@ -398,11 +437,7 @@ fn successful_cut_uses_its_captured_shape_mask_after_selection_changes() {
     let original = app.image.clone();
     app.run(Command::Cut);
     let id = app.copy_id;
-    let bytes = match &app.effects[0] {
-        Effect::OfferClipboard(_, bytes) => bytes,
-        _ => unreachable!(),
-    };
-    let snapshot = formats::decode(bytes).unwrap();
+    let snapshot = offered_clipboard_image(&app);
     assert_eq!(snapshot.pixel(0, 0), RED);
     assert_eq!(snapshot.pixel(1, 1), image::TRANSPARENT);
     app.selection = Some(Rect::new(1, 1, 1, 1));
@@ -420,8 +455,8 @@ fn an_earlier_export_failure_stays_actionable_after_later_success_and_close() {
     let mut app = app();
     picture(&mut app);
     let held = app.jpeg_export.withhold_for_test();
-    app.export_jpeg("first.jpg".into(), 85);
-    app.export_jpeg("latest.jpg".into(), 85);
+    app.export_for_test("first.jpg", 85);
+    app.export_for_test("latest.jpg", 85);
     app.request_close();
     assert!(app.close_after_export);
     held.borrow_mut()
@@ -439,10 +474,7 @@ fn an_earlier_export_failure_stays_actionable_after_later_success_and_close() {
     assert_eq!(held.borrow()[0].0, PathBuf::from("latest.jpg"));
     held.borrow_mut().remove(0).1.send(Ok(())).unwrap();
     app.tick(0);
-    assert_eq!(
-        app.jpeg_export.state,
-        crate::exports::State::Written("latest.jpg".into())
-    );
+    assert!(app.jpeg_export.wrote("latest.jpg".as_ref()));
     assert_eq!(app.jpeg_export.failures().count(), 1);
     assert_eq!(app.jpeg_export.outcomes().count(), 2);
     assert!(app.jpeg_export.outcomes().any(|outcome| outcome.path
@@ -469,7 +501,7 @@ fn export_retry_binds_failure_identity_and_refuses_changed_picture_input() {
     let mut app = app();
     picture(&mut app);
     let held = app.jpeg_export.withhold_for_test();
-    app.export_jpeg("retry.jpg".into(), 91);
+    app.export_for_test("retry.jpg", 91);
     held.borrow_mut()
         .remove(0)
         .1
@@ -490,7 +522,7 @@ fn export_retry_binds_failure_identity_and_refuses_changed_picture_input() {
     app.tick(0);
     assert_eq!(app.jpeg_export.failures().count(), 0);
     assert!(!app.retry_jpeg_export(failure.id));
-    app.export_jpeg("changed.jpg".into(), 91);
+    app.export_for_test("changed.jpg", 91);
     held.borrow_mut()
         .remove(0)
         .1

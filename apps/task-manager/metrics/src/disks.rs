@@ -37,7 +37,7 @@
 //! model the drive reports are kept; no path, serial, or identity beyond those.
 
 use std::cmp::Ordering;
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -201,15 +201,12 @@ pub fn natural_order(left: &str, right: &str) -> Ordering {
                     .iter()
                     .take_while(|byte| byte.is_ascii_digit())
                     .count();
-                let trim = |digits: &[u8]| {
-                    let zeros = digits.iter().take_while(|byte| **byte == b'0').count();
-                    digits[zeros..].to_vec()
-                };
-                let (a_value, b_value) = (trim(&left[..left_digits]), trim(&right[..right_digits]));
+                let a_value = without_leading_zeros(&left[..left_digits]);
+                let b_value = without_leading_zeros(&right[..right_digits]);
                 let order = a_value
                     .len()
                     .cmp(&b_value.len())
-                    .then_with(|| a_value.cmp(&b_value))
+                    .then_with(|| a_value.cmp(b_value))
                     .then_with(|| left_digits.cmp(&right_digits));
                 if order != Ordering::Equal {
                     return order;
@@ -228,6 +225,11 @@ pub fn natural_order(left: &str, right: &str) -> Ordering {
     }
 }
 
+fn without_leading_zeros(digits: &[u8]) -> &[u8] {
+    let zeros = digits.iter().take_while(|byte| **byte == b'0').count();
+    &digits[zeros..]
+}
+
 /// What sysfs says about one whole disk, before any counter is read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Identity {
@@ -242,42 +244,81 @@ struct Identity {
 /// `device` link; this is a second line for a tree that does.
 const VIRTUAL_PREFIXES: [&str; 6] = ["loop", "ram", "zram", "dm-", "md", "nbd"];
 
-/// The whole disks under `sys_root/block` that have hardware behind them, in
-/// the order they are numbered.
-fn physical_disks(files: &Files, sys_root: &Path) -> Vec<Identity> {
-    let Some(entries) = files.entries(&sys_root.join("block")) else {
-        return Vec::new();
-    };
-    let mut disks = entries
-        .into_iter()
-        .filter(|name| valid_name(name))
-        .filter(|name| {
-            !VIRTUAL_PREFIXES
-                .iter()
-                .any(|prefix| name.starts_with(prefix))
-        })
-        .filter_map(|name| identity(files, &sys_root.join("block").join(&name), name))
-        .collect::<Vec<_>>();
-    disks.sort_by(|left, right| natural_order(&left.name, &right.name));
-    disks.truncate(MAX_DISKS);
-    disks
+/// How many readings what sysfs says of a disk is kept for. A drive swapped or
+/// resized under one name changes no name in the list, so it is read again once
+/// a minute as well.
+const KEPT_READINGS: usize = 60;
+
+/// The names below `/sys/block`, and what sysfs said of each: five files a
+/// disk that say the same every second.
+#[derive(Default)]
+struct KnownDisks {
+    names: Vec<String>,
+    said: HashMap<String, Option<Identity>>,
+    readings: usize,
 }
 
-fn identity(files: &Files, device: &Path, name: String) -> Option<Identity> {
+impl KnownDisks {
+    /// The whole disks under `sys_root/block` that have hardware behind them,
+    /// in the order they are numbered.
+    fn physical(&mut self, files: &Files, sys_root: &Path) -> Vec<Identity> {
+        let block = sys_root.join("block");
+        let mut names = files.entries(&block).unwrap_or_default();
+        names.retain(|name| {
+            valid_name(name)
+                && !VIRTUAL_PREFIXES
+                    .iter()
+                    .any(|prefix| name.starts_with(prefix))
+        });
+        names.sort_by(|left, right| natural_order(left, right));
+        if names != self.names || self.readings >= KEPT_READINGS {
+            self.said.clear();
+            self.readings = 0;
+            self.names = names;
+        }
+        self.readings += 1;
+        let mut disks = Vec::new();
+        for name in &self.names {
+            let identity = match self.said.get(name) {
+                Some(said) => said.clone(),
+                None => {
+                    let (identity, lasting) = identity(files, &block.join(name), name);
+                    if lasting {
+                        self.said.insert(name.clone(), identity.clone());
+                    }
+                    identity
+                }
+            };
+            disks.extend(identity);
+            if disks.len() == MAX_DISKS {
+                break;
+            }
+        }
+        disks
+    }
+}
+
+/// What sysfs says of one device, or nothing when it is no physical disk, and
+/// whether that stays true for as long as the device is there. A card reader
+/// is a disk only while a card is in it, so what it says never lasts; neither
+/// does anything in another machine's files, which are in memory already.
+fn identity(files: &Files, device: &Path, name: &str) -> (Option<Identity>, bool) {
+    let here = !files.copied();
     // Hardware behind it. Every virtual block device lacks this link.
     if !files.exists(&device.join("device")) {
-        return None;
+        return (None, here);
     }
     // A path to an NVMe namespace that multipathing hides behind another.
     if read_trimmed(files, &device.join("hidden")).is_some_and(|hidden| hidden == "1") {
-        return None;
+        return (None, here);
     }
-    let sectors = read_trimmed(files, &device.join("size"))?
-        .parse::<u64>()
-        .ok()?;
+    let sectors = read_trimmed(files, &device.join("size"))
+        .and_then(|sectors| sectors.parse::<u64>().ok())
+        .unwrap_or(0);
     if sectors == 0 {
-        return None;
+        return (None, false);
     }
+    let removable = read_trimmed(files, &device.join("removable")).is_some_and(|says| says == "1");
     let model = read_trimmed(files, &device.join("device/model"))
         .or_else(|| read_trimmed(files, &device.join("device/name")))
         .and_then(|model| clean_model(&model));
@@ -286,12 +327,13 @@ fn identity(files: &Files, device: &Path, name: String) -> Option<Identity> {
         Some("0") => Some(false),
         _ => None,
     };
-    Some(Identity {
-        name,
+    let identity = Identity {
+        name: name.to_owned(),
         model,
         size: sectors.saturating_mul(SECTOR_BYTES),
         rotational,
-    })
+    };
+    (Some(identity), here && !removable)
 }
 
 fn read_trimmed(files: &Files, path: &Path) -> Option<String> {
@@ -325,6 +367,7 @@ fn clean_model(model: &str) -> Option<String> {
 #[derive(Default)]
 pub struct DiskMonitor {
     previous: Option<(Instant, HashMap<String, DiskCounters>)>,
+    known: KnownDisks,
 }
 
 impl DiskMonitor {
@@ -357,7 +400,9 @@ impl DiskMonitor {
             .previous
             .as_ref()
             .map(|(earlier, _)| now.saturating_duration_since(*earlier));
-        let disks = physical_disks(files, sys_root)
+        let disks = self
+            .known
+            .physical(files, sys_root)
             .into_iter()
             .map(|identity| {
                 let current = counters.get(&identity.name).copied();
@@ -402,9 +447,9 @@ fn activity(
         // look fractionally more than fully busy; it was fully busy.
         .map(|ticks| (ticks as f64 / milliseconds).clamp(0.0, 1.0));
     let rate = |current: u64, earlier: u64| {
-        current
-            .checked_sub(earlier)
-            .and_then(|sectors| crate::system::per_second(sectors * SECTOR_BYTES, elapsed))
+        current.checked_sub(earlier).and_then(|sectors| {
+            crate::system::per_second(sectors.saturating_mul(SECTOR_BYTES), elapsed)
+        })
     };
     (
         busy,
@@ -433,62 +478,43 @@ impl From<&Disk> for DiskSample {
     }
 }
 
-/// Returns the index in disks for "Most busy" by walking retained history forward and switching
-/// only when another disk leads by >BUSIEST_MARGIN over BUSIEST_WINDOW (ties at start favor lower
-/// index; absent disks excluded). Being purely a function of history ensures a newly opened window
-/// matches one open all day.
+/// Which of `disks` "Most busy" draws: the one with the most busy time over the
+/// last [`BUSIEST_WINDOW`] readings of `history`, the lower-numbered one where
+/// several are equal. `drawn` names the disk it was until now, which stays until
+/// another leads it by more than [`BUSIEST_MARGIN`], so that disks taking turns
+/// do not move the graph back and forth. A disk that is gone is never chosen.
 #[must_use]
-pub fn busiest<'a>(disks: &[Disk], history: impl IntoIterator<Item = &'a Sample>) -> Option<usize> {
-    if disks.is_empty() {
-        return None;
-    }
-    let index = disks
-        .iter()
-        .enumerate()
-        .map(|(index, disk)| (disk.name.as_str(), index))
-        .collect::<HashMap<_, _>>();
-    let mut sums = vec![0_i64; disks.len()];
-    let mut window: VecDeque<Vec<(usize, i64)>> = VecDeque::with_capacity(BUSIEST_WINDOW + 1);
-    let mut current: Option<usize> = None;
-    for sample in history {
-        let row = sample
-            .disks
-            .iter()
-            .filter_map(|disk| {
-                let busy = disk.busy?;
-                let position = *index.get(disk.name.as_str())?;
-                Some((
-                    position,
-                    (busy.clamp(0.0, 1.0) * BUSY_SCALE as f64).round() as i64,
-                ))
-            })
-            .collect::<Vec<_>>();
-        for (position, busy) in &row {
-            sums[*position] += busy;
-        }
-        window.push_back(row);
-        if window.len() > BUSIEST_WINDOW {
-            for (position, busy) in window.pop_front().unwrap_or_default() {
-                sums[position] -= busy;
+pub fn busiest<'a>(
+    disks: &[Disk],
+    history: impl DoubleEndedIterator<Item = &'a Sample>,
+    drawn: Option<&str>,
+) -> Option<usize> {
+    let disks = &disks[..disks.len().min(MAX_DISKS)];
+    let mut sums = [0_i64; MAX_DISKS];
+    for sample in history.rev().take(BUSIEST_WINDOW) {
+        for disk in &sample.disks {
+            let Some(busy) = disk.busy else {
+                continue;
+            };
+            if let Some(position) = disks.iter().position(|each| each.name == disk.name) {
+                sums[position] += (busy.clamp(0.0, 1.0) * BUSY_SCALE as f64).round() as i64;
             }
         }
-        // The busiest, with the lower-numbered disk winning a tie.
-        let best = (0..sums.len())
-            .max_by(|left, right| sums[*left].cmp(&sums[*right]).then(right.cmp(left)))
-            .unwrap_or(0);
-        current = match current {
-            Some(drawn) if sums[best] <= sums[drawn] + BUSIEST_MARGIN => Some(drawn),
-            _ => Some(best),
-        };
     }
-    current.or(Some(0))
+    let best = (0..disks.len())
+        .max_by(|left, right| sums[*left].cmp(&sums[*right]).then(right.cmp(left)))?;
+    let drawn = drawn.and_then(|name| disks.iter().position(|disk| disk.name == name));
+    Some(match drawn {
+        Some(drawn) if sums[best] <= sums[drawn] + BUSIEST_MARGIN => drawn,
+        _ => best,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        busiest, natural_order, parse_diskstats, parse_io_pressure, valid_name, Disk, DiskCounters,
-        DiskMonitor, DiskSample, BUSIEST_WINDOW,
+        activity, busiest, natural_order, parse_diskstats, parse_io_pressure, valid_name, Disk,
+        DiskCounters, DiskMonitor, DiskSample, BUSIEST_WINDOW, KEPT_READINGS,
     };
     use crate::history::Sample;
     use seeddesk_app_storage::test_support::Directory;
@@ -759,6 +785,9 @@ mod tests {
         assert_eq!(natural_order("sda", "sdb"), Ordering::Less);
         assert_eq!(natural_order("sdz", "sdaa"), Ordering::Greater);
         assert_eq!(natural_order("vda", "vda"), Ordering::Equal);
+        assert_eq!(natural_order("sd007", "sd7"), Ordering::Greater);
+        assert_eq!(natural_order("sd007", "sd8"), Ordering::Less);
+        assert_eq!(natural_order("sd0", "sd00"), Ordering::Less);
         assert!(valid_name("nvme0n1") && valid_name("mmcblk0"));
         assert!(!valid_name("") && !valid_name("../sda") && !valid_name("sd a"));
         assert!(!valid_name("a:b"), "a colon would split a history token");
@@ -768,8 +797,12 @@ mod tests {
     #[test]
     fn most_busy_is_the_disk_with_the_most_busy_time_over_the_last_minute() {
         let disks = named(&["nvme0n1", "nvme1n1", "sda"]);
-        assert_eq!(busiest(&[], &[sample(&[("sda", 1.0)])]), None);
-        assert_eq!(busiest(&disks, &[]), Some(0), "no history is Disk 1");
+        assert_eq!(busiest(&[], [sample(&[("sda", 1.0)])].iter(), None), None);
+        assert_eq!(
+            busiest(&disks, [].iter(), None),
+            Some(0),
+            "no history is Disk 1"
+        );
 
         let mut history = vec![sample(&[("nvme0n1", 0.1), ("nvme1n1", 0.0), ("sda", 1.0)]); 600];
         history.extend(vec![
@@ -780,37 +813,59 @@ mod tests {
             ]);
             BUSIEST_WINDOW
         ]);
-        assert_eq!(busiest(&disks, &history), Some(1));
+        assert_eq!(busiest(&disks, history.iter(), None), Some(1));
+        assert_eq!(
+            busiest(&disks, history.iter(), Some("sda")),
+            Some(1),
+            "what was busy before the last minute does not count"
+        );
 
         // A disk that is no longer present is never chosen, however busy.
         let without_second = named(&["nvme0n1", "sda"]);
-        assert_eq!(busiest(&without_second, &history), Some(0));
+        assert_eq!(
+            busiest(&without_second, history.iter(), Some("nvme1n1")),
+            Some(0)
+        );
     }
 
     #[test]
     fn most_busy_breaks_a_tie_by_disk_number_and_keeps_it_when_idle() {
         let disks = named(&["nvme0n1", "nvme1n1"]);
         let idle = vec![sample(&[("nvme0n1", 0.0), ("nvme1n1", 0.0)]); 200];
-        assert_eq!(busiest(&disks, &idle), Some(0));
+        assert_eq!(busiest(&disks, idle.iter(), None), Some(0));
         let level = vec![sample(&[("nvme0n1", 0.5), ("nvme1n1", 0.5)]); 200];
-        assert_eq!(busiest(&disks, &level), Some(0));
+        assert_eq!(busiest(&disks, level.iter(), None), Some(0));
 
         // Once the second disk has been drawn, falling level with it — or
         // both going idle — does not move the graph back.
-        let mut history = vec![sample(&[("nvme0n1", 0.0), ("nvme1n1", 1.0)]); 120];
-        history.extend(vec![sample(&[("nvme0n1", 0.0), ("nvme1n1", 0.0)]); 600]);
-        assert_eq!(busiest(&disks, &history), Some(1));
-        history.extend(vec![sample(&[("nvme0n1", 0.4), ("nvme1n1", 0.4)]); 600]);
-        assert_eq!(busiest(&disks, &history), Some(1));
+        for history in [&idle, &level] {
+            assert_eq!(busiest(&disks, history.iter(), Some("nvme1n1")), Some(1));
+        }
+    }
+
+    /// What "Most busy" draws after each reading, each following the last.
+    fn followed(disks: &[Disk], history: &[Sample]) -> Vec<usize> {
+        let mut drawn = None;
+        (1..=history.len())
+            .map(|end| {
+                let index = busiest(
+                    disks,
+                    history[..end].iter(),
+                    drawn.map(|index: usize| disks[index].name.as_str()),
+                )
+                .expect("there are disks");
+                drawn = Some(index);
+                index
+            })
+            .collect()
     }
 
     #[test]
     fn most_busy_does_not_flicker_between_disks_taking_turns() {
         let disks = named(&["nvme0n1", "nvme1n1"]);
         // Each disk is fully busy for three seconds while the other rests,
-        // turn and turn about. Every one-minute total is within the margin,
-        // so every prefix of this history resolves to the same disk.
-        let history = (0..900)
+        // turn and turn about. Every one-minute total is within the margin.
+        let mut history = (0..900)
             .map(|second| {
                 if (second / 3) % 2 == 0 {
                     sample(&[("nvme0n1", 1.0), ("nvme1n1", 0.0)])
@@ -819,25 +874,75 @@ mod tests {
                 }
             })
             .collect::<Vec<_>>();
-        let answers = (1..=history.len())
-            .map(|end| busiest(&disks, &history[..end]))
-            .collect::<Vec<_>>();
         assert!(
-            answers.iter().all(|answer| *answer == Some(0)),
+            followed(&disks, &history).iter().all(|index| *index == 0),
             "the graph moved between two disks taking turns"
         );
 
         // A disk that pulls clearly ahead is followed, and within a minute.
-        let mut history = history;
         let before = history.len();
         history.extend(vec![
             sample(&[("nvme0n1", 0.0), ("nvme1n1", 1.0)]);
             BUSIEST_WINDOW
         ]);
-        let moved = (before..=history.len())
-            .find(|end| busiest(&disks, &history[..*end]) == Some(1))
+        let moved = followed(&disks, &history)
+            .iter()
+            .position(|index| *index == 1)
             .expect("the clearly busier disk is followed");
-        assert!(moved - before <= BUSIEST_WINDOW);
+        assert!(moved >= before && moved - before < BUSIEST_WINDOW);
+    }
+
+    #[test]
+    fn a_counter_that_jumps_by_more_than_a_number_holds_is_not_an_overflow() {
+        let (_, read, written) = activity(
+            DiskCounters {
+                sectors_read: u64::MAX,
+                sectors_written: 2,
+                io_ticks: 0,
+            },
+            DiskCounters::default(),
+            Duration::from_secs(1),
+        );
+        assert!(read.is_none_or(|rate| rate >= u64::MAX / 2));
+        assert_eq!(written, Some(1024));
+    }
+
+    #[test]
+    fn what_a_disk_is_is_read_once_and_again_when_the_disks_change() {
+        let scratch = Directory::new("known-disks");
+        let sys = scratch.join("sys");
+        disk(&scratch, "nvme0n1", Some("First"), 4096, 0);
+        disk(&scratch, "sdb", Some("Card reader"), 0, 1);
+        scratch.write("sys/block/sdb/removable", "1\n");
+        let mut monitor = DiskMonitor::new();
+        let now = Instant::now();
+        let mut models = || {
+            monitor
+                .refresh(scratch.path.as_path(), &sys, now)
+                .into_iter()
+                .filter_map(|disk| disk.model)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(models(), ["First"], "an empty reader is no disk");
+        disk(&scratch, "nvme0n1", Some("Second"), 4096, 0);
+        assert_eq!(models(), ["First"], "nothing was read again");
+
+        // A card put in changes no name in the list, and neither does one
+        // taken out.
+        disk(&scratch, "sdb", Some("Card reader"), 2048, 1);
+        assert_eq!(models(), ["First", "Card reader"]);
+        disk(&scratch, "sdb", Some("Card reader"), 0, 1);
+        assert_eq!(models(), ["First"]);
+
+        disk(&scratch, "sdc", Some("Plugged in"), 2048, 1);
+        assert_eq!(models(), ["Second", "Plugged in"]);
+
+        disk(&scratch, "nvme0n1", Some("Third"), 4096, 0);
+        let readings = (1..=KEPT_READINGS)
+            .take_while(|_| models()[0] == "Second")
+            .count();
+        assert_eq!(readings, KEPT_READINGS - 1, "and once a minute");
+        assert_eq!(models()[0], "Third");
     }
 
     #[test]

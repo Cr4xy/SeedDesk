@@ -464,6 +464,32 @@ fn network_open_uses_the_exact_shared_root_lease_and_refuses_missing_current_nat
 }
 
 #[test]
+fn a_connected_share_opens_on_the_press_and_one_not_yet_known_is_asked_about_at_once() {
+    for known in [true, false] {
+        let (scratch, mut app) = window();
+        let root = scratch.path.join("mapped");
+        let mount = ready_mount(&root);
+        if known {
+            common(&mut app, vec![mount.clone()]);
+        }
+        let mut c = connection();
+        c.state = State::Connected;
+        c.native.as_mut().unwrap().mount = Some(mount);
+        observe(&mut app.network, c);
+        app.take_requests();
+        app.activate(crate::layout::Target::NetworkLocation(0), false);
+        let requests = app.take_requests();
+        assert_eq!(app.directory == root, known);
+        assert_eq!(
+            requests
+                .iter()
+                .any(|request| matches!(request, crate::app::Request::Network(Request::List))),
+            !known
+        );
+    }
+}
+
+#[test]
 fn native_connect_receipt_rejects_an_old_connected_attempt_and_plain_poll_authority() {
     let (scratch, mut app) = window();
     let root = scratch.path.join("mapped");

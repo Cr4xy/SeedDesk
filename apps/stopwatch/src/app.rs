@@ -63,8 +63,7 @@ pub const AGAIN: &str = "Again";
 pub const EXTEND: &str = "+1 min";
 pub const CLEAR: &str = "Clear";
 pub const ADD: &str = "Add";
-pub const CHIME_ON: &str = "Chime on";
-pub const CHIME_OFF: &str = "Chime off";
+pub const CHIME: &str = "Chime";
 pub const STOPWATCH_TAB: &str = "Stopwatch";
 pub const COUNTDOWN_TAB: &str = "Countdown";
 pub const SET_LABEL: &str = "Set";
@@ -234,6 +233,7 @@ pub struct App {
     pub grid_scroll: ScrollView,
     pub pointer: Option<(f64, f64)>,
     pub buttons: ButtonInteraction<Target>,
+    pub retry_moved: seeddesk_ui::moved_controls::MovedControls<Target, Rect, bool>,
     stable: StableList<u64, HeldPress>,
     timer_ids: Vec<u64>,
     frozen_controls: Option<FrozenControls>,
@@ -247,6 +247,14 @@ pub struct App {
     /// A countdown's face being dragged onto another's, where letting go
     /// swaps the two countdowns' places.
     pub face_drag: Reorder,
+    /// Tab-separated laps queued for the shell to place on the desktop clipboard.
+    pending_copy: Option<String>,
+    /// True once the initial tab has been chosen (explicitly, by startup state,
+    /// or by the first connected clock snapshot) so later snapshots never jump tabs.
+    tab_chosen: bool,
+    /// True once an explicit `app_activation` section request chose a tab, so a
+    /// late startup-state restore does not override it.
+    activated_tab: bool,
 }
 
 impl App {
@@ -285,6 +293,7 @@ impl App {
             grid_scroll: ScrollView::new(),
             pointer: None,
             buttons: ButtonInteraction::new(),
+            retry_moved: seeddesk_ui::moved_controls::MovedControls::default(),
             stable: StableList::default(),
             timer_ids: (0..count).collect(),
             frozen_controls: None,
@@ -299,6 +308,9 @@ impl App {
                 theme::laps_sizes,
             ),
             face_drag: Reorder::default(),
+            pending_copy: None,
+            tab_chosen: false,
+            activated_tab: false,
         };
         app.lap_cache
             .borrow_mut()
@@ -331,6 +343,33 @@ impl App {
         self.width = width.max(1);
         self.height = height.max(1);
         self.clamp_scroll();
+        self.sync_retry_moved();
+    }
+
+    pub fn retry_pointer_enabled(&self) -> bool {
+        self.retry_available() && self.retry_moved.enabled(&Target::Retry, self.input_now)
+    }
+
+    pub(crate) fn sync_retry_moved(&mut self) {
+        let visible = self.retry_visible();
+        let retry = if visible {
+            layout::compute(self).retry
+        } else {
+            Rect::EMPTY
+        };
+        self.retry_moved.observe(
+            visible,
+            (visible && !retry.is_empty()).then_some((Target::Retry, retry)),
+            self.input_now,
+        );
+    }
+
+    pub fn moved_wait(&self, now: std::time::Instant) -> Option<std::time::Duration> {
+        self.retry_moved.wait(now)
+    }
+
+    pub fn expire_moved(&mut self, now: std::time::Instant) -> bool {
+        self.retry_moved.expire(now)
     }
 
     /// One countdown on the list, by where it stands. A place past the end
@@ -434,10 +473,18 @@ impl App {
 
     #[must_use]
     pub fn face_text_of(&self, index: usize) -> String {
+        if self.tab == Tab::Stopwatch {
+            let watch = &self.session.stopwatch;
+            let elapsed = watch.elapsed_at(self.now);
+            if !watch.is_running() && !watch.is_clear() {
+                return crate::paint::with_hundredths(elapsed);
+            }
+            return format::clock(elapsed);
+        }
         let clock = format::clock(self.face_millis_of(index));
         // A countdown that has run out counts how long ago that was, and the
         // sign is what says the figure changed direction.
-        if self.tab == Tab::Countdown && self.countdown_of(index).is_ringing() {
+        if self.countdown_of(index).is_ringing() {
             format!("+{clock}")
         } else {
             clock
@@ -670,7 +717,7 @@ impl App {
                     Control {
                         action: Action::Reset,
                         label: RESET,
-                        enabled: !watch.is_clear(),
+                        enabled: !watch.is_running() && !watch.is_clear(),
                         primary: false,
                     },
                 ]
@@ -714,7 +761,7 @@ impl App {
 
     #[must_use]
     pub fn chime_label(&self) -> &'static str {
-        crate::desktop::chime_label(&self.session)
+        crate::desktop::chime_label()
     }
 
     #[must_use]
@@ -833,6 +880,49 @@ impl App {
         self.start_resolved(self.start_total())
     }
 
+    /// Confirms Enter in the countdown length field: starts Idle, sets a new
+    /// duration when edited on Running/Held (or blurs untouched so Enter never
+    /// restarts a live countdown by accident), and restarts Ringing with the
+    /// typed duration.
+    pub(crate) fn confirm_length_field(&mut self) -> bool {
+        match self.countdown() {
+            Countdown::Idle => {
+                self.focus = None;
+                self.start_countdown()
+            }
+            Countdown::Ringing(_) => match self.start_total() {
+                Ok(total) => {
+                    self.focus = None;
+                    self.run_countdown(total)
+                }
+                Err(reason) => {
+                    self.complain_owned(crate::locale::owned(reason, &[], None));
+                    true
+                }
+            },
+            Countdown::Running(_) | Countdown::Held(_) => {
+                let unchanged = self.view.as_ref().map_or_else(
+                    || self.field.text() == format::editable_duration(self.picked_timer().length()),
+                    |view| self.field.text() == view.duration_base,
+                );
+                if unchanged {
+                    self.focus = None;
+                    return true;
+                }
+                match self.start_total() {
+                    Ok(total) => {
+                        self.focus = None;
+                        self.run_countdown(total)
+                    }
+                    Err(reason) => {
+                        self.complain_owned(crate::locale::owned(reason, &[], None));
+                        true
+                    }
+                }
+            }
+        }
+    }
+
     pub fn run_countdown(&mut self, total: Millis) -> bool {
         self.discard_automatic_selection();
         self.current_timer_id().is_some_and(|timer| {
@@ -845,6 +935,7 @@ impl App {
     }
 
     pub fn show(&mut self, tab: Tab) -> bool {
+        self.tab_chosen = true;
         self.discard_automatic_selection();
         if self.tab == tab {
             return false;
@@ -858,6 +949,63 @@ impl App {
         self.clamp_scroll();
         self.reveal_picked();
         true
+    }
+
+    pub fn activate_tab(&mut self, tab: Tab) -> bool {
+        self.activated_tab = true;
+        self.show(tab)
+    }
+
+    pub(crate) fn restore_startup_tab(&mut self, tab: Tab) -> bool {
+        if self.activated_tab {
+            return false;
+        }
+        self.show(tab)
+    }
+
+    /// Formats recorded laps chronologically (`1..=N`) as tab-separated values
+    /// with a fixed `.` decimal mark so spreadsheets parse them cleanly in every locale.
+    #[must_use]
+    pub fn laps_tsv(&self) -> String {
+        let mut out = format!(
+            "{}\t{}\t{}\n",
+            crate::locale::text(LAP_HEADING),
+            crate::locale::text(SPLIT_HEADING),
+            crate::locale::text(TOTAL_HEADING),
+        );
+        let mut previous = 0;
+        for (index, &total) in self.session.stopwatch.laps.iter().enumerate() {
+            let split = total.saturating_sub(previous);
+            previous = total;
+            let lap = index + 1;
+            out.push_str(&format!(
+                "{lap}\t{}.{}\t{}.{}\n",
+                format::clock(split),
+                format::hundredths(split),
+                format::clock(total),
+                format::hundredths(total),
+            ));
+        }
+        out
+    }
+
+    pub fn copy_laps(&mut self) -> bool {
+        if self.tab != Tab::Stopwatch || self.session.stopwatch.laps.is_empty() {
+            return false;
+        }
+        self.pending_copy = Some(self.laps_tsv());
+        let count = u64::try_from(self.session.stopwatch.laps.len()).unwrap_or(u64::MAX);
+        crate::locale::say(
+            &mut self.said,
+            crate::locale::owned("copied.laps", &[], Some(count)),
+            status_line::Tone::Quiet,
+            String::new(),
+        );
+        true
+    }
+
+    pub fn take_copy(&mut self) -> Option<String> {
+        self.pending_copy.take()
     }
 
     /// Swallows the silencing press/key so swatting an alarm does not also trigger the underlying
@@ -886,7 +1034,7 @@ impl App {
     #[must_use]
     pub fn target_at(&self, x: f64, y: f64) -> Option<Target> {
         let layout = layout::compute(self);
-        if layout.retry.holds(x, y) {
+        if !layout.retry.is_empty() && layout.retry.holds(x, y) && self.retry_pointer_enabled() {
             return Some(Target::Retry);
         }
         if let Some(Part::Tab(index)) = layout.tabs.strip.part_at(x, y) {
@@ -953,7 +1101,7 @@ impl App {
         let enabled = match target {
             Target::Chime | Target::Preset(_) | Target::Remove(_) => self.clock_controls_ready(),
             Target::Tile(_) | Target::PickLength => true,
-            Target::Retry => self.retry_available(),
+            Target::Retry => self.retry_pointer_enabled(),
             Target::Control(index) => self.controls().get(index).is_some_and(|item| item.enabled),
             Target::Tab(_)
             | Target::Field
@@ -1021,6 +1169,13 @@ impl App {
     pub fn press(&mut self) -> bool {
         #[cfg(test)]
         crate::fixture::connect(self);
+        self.tab_chosen = true;
+        if self.pointer.is_some_and(|(x, y)| {
+            self.retry_moved
+                .blocked_at(self.input_now, |rect| rect.holds(x, y))
+        }) {
+            return false;
+        }
         let target = self.hovered();
         let timer = match target {
             Some(Target::Tile(index) | Target::Remove(index)) => self.timer_ids.get(index).copied(),
@@ -1149,7 +1304,7 @@ impl App {
             return false;
         }
         match target {
-            Target::Retry => self.retry_clock(),
+            Target::Retry => self.retry_pointer_enabled() && self.retry_clock(),
             Target::Tab(tab) => self.show(tab),
             Target::Chime => self.toggle_chime(),
             Target::Control(_) => {
@@ -1417,6 +1572,7 @@ impl App {
     }
 
     fn key_inner(&mut self, key: Key, modifiers: TextFieldModifiers, typed: Option<&str>) -> bool {
+        self.tab_chosen = true;
         if self.hushed() {
             return true;
         }
@@ -1446,15 +1602,19 @@ impl App {
             Key::Enter => false,
             Key::Character if typed == Some(" ") => false,
             Key::Escape => false,
-            Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Home | Key::End => {
-                self.step(key)
-            }
-            Key::Character => self.shortcut(typed),
+            Key::Left
+            | Key::Right
+            | Key::Up
+            | Key::Down
+            | Key::PageUp
+            | Key::PageDown
+            | Key::Home
+            | Key::End => self.step(key),
+            Key::Character if !modifiers.control && !modifiers.alt => self.shortcut(typed),
+            Key::Character => false,
             // The window has no menu for the Menu key to open.
             Key::Backspace
             | Key::Delete
-            | Key::Left
-            | Key::Right
             | Key::F2
             | Key::F5
             | Key::F6
@@ -1466,21 +1626,43 @@ impl App {
         }
     }
 
-    /// Handles navigation keys per tab: scrolls laps on Stopwatch, or moves countdown selection on
-    /// Countdown.
+    /// Handles navigation keys per tab: scrolls laps on Stopwatch, or moves countdown selection in
+    /// 2D grid order on Countdown (keeping Up/Down linear when all faces sit in a single row).
     fn step(&mut self, key: Key) -> bool {
         match self.tab {
             Tab::Stopwatch => {
                 let extent = self.lap_extent();
                 self.scroll.key(key, 1, extent).unwrap_or(false)
             }
-            Tab::Countdown => self.pick_by(match key {
-                Key::Up | Key::PageUp => -1,
-                Key::Down | Key::PageDown => 1,
-                Key::Home => isize::MIN / 2,
-                Key::End => isize::MAX / 2,
-                _ => return false,
-            }),
+            Tab::Countdown => {
+                let count = self.session.countdowns.len();
+                let columns = layout::compute(self).grid_columns.max(1);
+                let rows = count.div_ceil(columns);
+                let vertical = if rows > 1 {
+                    isize::try_from(columns).unwrap_or(1)
+                } else {
+                    1
+                };
+                match key {
+                    Key::Left => self.pick_by(-1),
+                    Key::Right => self.pick_by(1),
+                    Key::Up | Key::PageUp => {
+                        if rows > 1 && self.picked < columns {
+                            return false;
+                        }
+                        self.pick_by(-vertical)
+                    }
+                    Key::Down | Key::PageDown => {
+                        if rows > 1 && self.picked / columns + 1 >= rows {
+                            return false;
+                        }
+                        self.pick_by(vertical)
+                    }
+                    Key::Home => self.pick_by(isize::MIN / 2),
+                    Key::End => self.pick_by(isize::MAX / 2),
+                    _ => false,
+                }
+            }
         }
     }
 
@@ -1490,10 +1672,11 @@ impl App {
         };
         match self.tab {
             Tab::Stopwatch => false,
-            // On Countdown, any printable keystroke focuses the length field and forwards that
-            // keystroke into it.
+            // On Countdown, only digits and `.` start typing directly into the
+            // length field (every valid duration begins with one), so stray
+            // letters like `l` never wipe the displayed duration.
             Tab::Countdown => {
-                if typed.chars().all(char::is_control) {
+                if typed.is_empty() || !typed.chars().all(|c| c.is_ascii_digit() || c == '.') {
                     return false;
                 }
                 self.focus = Some(Focus::Length);
@@ -1537,6 +1720,11 @@ impl App {
             return words;
         }
         self.said.or_else(|| {
+            if self.picker.is_open() {
+                return Words::quiet(crate::locale::text(
+                    "Arrows or wheel adjust · Enter applies · Esc cancels",
+                ));
+            }
             let table = self.command_table();
             let key = |action, wanted| {
                 table
@@ -1597,8 +1785,13 @@ impl App {
                         &[("space", &(space).to_string())],
                     ),
                     Countdown::Ringing(_) => {
-                        crate::locale::text("Again runs it once more · Clear takes it away")
-                            .to_owned()
+                        if self.clock_ringing() {
+                            crate::locale::text("Alarm ringing · Press any key to silence")
+                                .to_owned()
+                        } else {
+                            crate::locale::text("Again runs it once more · Clear resets it")
+                                .to_owned()
+                        }
                     }
                 },
             })
@@ -2017,7 +2210,11 @@ mod tests {
 
         app.act(Action::StartStop);
         assert_eq!(labels(&app), vec![STOP, LAP, RESET]);
-        assert!(app.controls().iter().all(|control| control.enabled));
+        assert_eq!(
+            app.controls().iter().map(|c| c.enabled).collect::<Vec<_>>(),
+            vec![true, true, false],
+            "reset stays disabled while the stopwatch is running"
+        );
 
         app.now = 5 * SECOND;
         app.act(Action::StartStop);
@@ -2025,6 +2222,11 @@ mod tests {
             labels(&app),
             vec![GO_ON, LAP, RESET],
             "a stopped clock with time on it goes on rather than starting"
+        );
+        assert_eq!(
+            app.controls().iter().map(|c| c.enabled).collect::<Vec<_>>(),
+            vec![true, false, true],
+            "once stopped, reset becomes available again"
         );
     }
 
@@ -2035,10 +2237,16 @@ mod tests {
         app.act(Action::StartStop);
         app.now = 4_500;
         assert_eq!(app.face_millis(), 3_500);
+        assert_eq!(app.face_text(), "00:03", "whole seconds while running");
         app.act(Action::StartStop);
         app.now = 60_000;
         assert_eq!(app.face_millis(), 3_500, "and stops when it is stopped");
-        assert_eq!(app.face_text(), "00:03", "to the second, and no finer");
+        assert_eq!(
+            app.face_text(),
+            "00:03.50",
+            "hundredths appear once stopped"
+        );
+        assert_eq!(app.status().text, "Stopped at 00:03.50.");
     }
 
     #[test]
@@ -2433,6 +2641,12 @@ mod tests {
         press_space(&mut app);
         assert!(app.key(Key::Character, plain(), Some("L")));
         assert_eq!(app.session.stopwatch.laps.len(), 1);
+        assert!(
+            !app.key(Key::Character, plain(), Some("r")),
+            "R does not reset while the stopwatch is still running"
+        );
+        assert!(!app.session.stopwatch.is_clear());
+        assert!(press_space(&mut app));
         assert!(app.key(Key::Character, plain(), Some("r")));
         assert!(app.session.stopwatch.is_clear());
     }
@@ -3259,6 +3473,214 @@ mod tests {
         assert!(!app.act(Action::Lap));
         app.act(Action::Reset);
         assert!(app.session.stopwatch.laps.is_empty());
+    }
+
+    #[test]
+    fn enter_in_length_field_behaves_across_all_countdown_states() {
+        let mut app = fixture::app("enter-length-states");
+        app.show(Tab::Countdown);
+
+        // Idle + edited: starts with the new duration and blurs.
+        app.focus = Some(Focus::Length);
+        app.field.set("90s");
+        assert!(app.key(Key::Enter, plain(), None));
+        assert_eq!(app.focus, None);
+        assert_eq!(app.countdown().total(), 90 * SECOND);
+
+        // Running + untouched: blurs without restarting or changing deadline.
+        let before = app.countdown();
+        app.now = 10 * SECOND;
+        app.focus = Some(Focus::Length);
+        assert!(app.key(Key::Enter, plain(), None));
+        assert_eq!(app.focus, None);
+        assert_eq!(
+            app.countdown(),
+            before,
+            "Enter on an untouched running length field must not restart the countdown"
+        );
+
+        // Running + invalid: keeps focus, complains, and keeps running timer intact.
+        app.focus = Some(Focus::Length);
+        app.field.set("oops");
+        assert!(app.key(Key::Enter, plain(), None));
+        assert_eq!(app.focus, Some(Focus::Length));
+        assert!(app.status().is_trouble());
+        assert_eq!(app.countdown(), before);
+
+        // Running + edited: restarts immediately with the typed duration.
+        app.field.set("2m");
+        assert!(app.key(Key::Enter, plain(), None));
+        assert_eq!(app.focus, None);
+        assert_eq!(app.countdown().total(), 2 * MINUTE);
+
+        // Held + untouched: blurs without resuming; Held + edited: starts new duration.
+        app.act(Action::Countdown);
+        assert!(app.countdown().is_held());
+        let held = app.countdown();
+        app.focus = Some(Focus::Length);
+        assert!(app.key(Key::Enter, plain(), None));
+        assert_eq!(app.focus, None);
+        assert_eq!(app.countdown(), held);
+        app.focus = Some(Focus::Length);
+        app.field.set("3m");
+        assert!(app.key(Key::Enter, plain(), None));
+        assert_eq!(app.focus, None);
+        assert_eq!(app.countdown().total(), 3 * MINUTE);
+
+        // Ringing + untouched restarts with typed/remembered duration; Ringing + edited sets new.
+        assert!(app.toggle_chime());
+        let expire_one = app.now + 3 * MINUTE;
+        crate::fixture::advance(&mut app, expire_one);
+        assert!(app.countdown().is_ringing());
+        app.focus = Some(Focus::Length);
+        assert!(app.key(Key::Enter, plain(), None));
+        assert_eq!(app.focus, None);
+        assert_eq!(app.countdown().total(), 3 * MINUTE);
+        let expire_two = app.now + 3 * MINUTE;
+        crate::fixture::advance(&mut app, expire_two);
+        app.focus = Some(Focus::Length);
+        app.field.set("45s");
+        assert!(app.key(Key::Enter, plain(), None));
+        assert_eq!(app.focus, None);
+        assert_eq!(app.countdown().total(), 45 * SECOND);
+    }
+
+    #[test]
+    fn keyboard_shortcuts_grid_arrows_and_countdown_digit_filtering() {
+        let ctrl = TextFieldModifiers {
+            control: true,
+            ..plain()
+        };
+        let shift = TextFieldModifiers {
+            shift: true,
+            ..plain()
+        };
+
+        // Ctrl+R does not reset a stopped stopwatch; plain r still resets.
+        let mut app = fixture::app("keyboard-shortcuts");
+        app.act(Action::StartStop);
+        app.now = 2_340;
+        app.act(Action::Lap);
+        assert_eq!(app.status().text, "Lap 1 at 00:02.34.");
+        app.act(Action::StartStop);
+        assert!(!app.key(Key::Character, ctrl, Some("r")));
+        assert!(!app.session.stopwatch.is_clear());
+        assert!(app.key(Key::Character, plain(), Some("r")));
+        assert!(app.session.stopwatch.is_clear());
+
+        // Ctrl+M toggles chime.
+        assert!(!app.session.muted);
+        assert!(app.key(Key::Character, ctrl, Some("m")));
+        assert!(app.session.muted);
+        assert!(app.key(Key::Character, ctrl, Some("m")));
+        assert!(!app.session.muted);
+
+        // Switch to Countdown; stray letters and Ctrl+digit do not wipe the length field.
+        app.show(Tab::Countdown);
+        let original = app.field.text().to_owned();
+        assert!(!app.key(Key::Character, plain(), Some("l")));
+        assert!(!app.key(Key::Character, plain(), Some("a")));
+        assert!(!app.key(Key::Character, ctrl, Some("5")));
+        assert_eq!(app.focus, None);
+        assert_eq!(app.field.text(), original);
+
+        // Leading `.` or digit still enters the length field.
+        assert!(app.key(Key::Character, plain(), Some(".")));
+        assert_eq!(app.focus, Some(Focus::Length));
+        assert_eq!(app.field.text(), ".");
+
+        // Shift+Tab in Length moves focus back to Name.
+        assert!(app.key(Key::Tab, shift, None));
+        assert_eq!(app.focus, Some(Focus::Name));
+        assert!(app.key(Key::Escape, plain(), None));
+        assert_eq!(app.focus, None);
+
+        // F2 focuses Name.
+        assert!(app.key(Key::F2, plain(), None));
+        assert_eq!(app.focus, Some(Focus::Name));
+        assert!(app.key(Key::Escape, plain(), None));
+
+        // Ctrl+N adds a countdown; build a 6-tile (3x2) grid and test 2D arrow navigation.
+        assert!(app.key(Key::Character, ctrl, Some("n")));
+        assert_eq!(app.session.countdowns.len(), 2);
+        for _ in 2..6 {
+            app.add_countdown();
+        }
+        app.focus = None;
+        app.resized(820, 620);
+        assert_eq!(crate::layout::compute(&app).grid_columns, 3);
+        app.pick(0);
+        assert!(app.key(Key::Right, plain(), None));
+        assert_eq!(app.picked, 1);
+        assert!(app.key(Key::Down, plain(), None));
+        assert_eq!(app.picked, 4, "Down jumps by one full row (3 columns)");
+        assert!(!app.key(Key::Down, plain(), None), "bottom row stops");
+        assert!(app.key(Key::Left, plain(), None));
+        assert_eq!(app.picked, 3);
+        assert!(app.key(Key::Up, plain(), None));
+        assert_eq!(app.picked, 0);
+        assert!(!app.key(Key::Up, plain(), None), "top row stops");
+    }
+
+    #[test]
+    fn picker_hint_and_ringing_vs_silenced_status_lines() {
+        let mut app = fixture::app("status-hints");
+        app.show(Tab::Countdown);
+        assert!(app.open_picker());
+        assert_eq!(
+            app.status().text,
+            "Arrows or wheel adjust · Enter applies · Esc cancels"
+        );
+        assert!(app.key(Key::Escape, plain(), None));
+
+        app.run_countdown(MINUTE);
+        crate::fixture::advance(&mut app, MINUTE);
+        app.said.clear();
+        crate::fixture::ring(&mut app);
+        assert_eq!(
+            app.status().text,
+            "Alarm ringing · Press any key to silence"
+        );
+
+        app.hushed();
+        app.said.clear();
+        assert_eq!(
+            app.status().text,
+            "Again runs it once more · Clear resets it"
+        );
+    }
+
+    #[test]
+    fn large_text_at_minimum_size_keeps_setter_fields_usable_and_ticks_visible() {
+        use seeddesk_ui::appearance;
+        let _guard = AppearanceGuard::with(|a| {
+            a.preferences.text_size = appearance::TextSize::from_percent(130)
+        });
+        let mut app = fixture::app("large-text-layout");
+        app.show(Tab::Countdown);
+        let default_layout = crate::layout::compute(&app);
+        assert!(
+            default_layout.faces[0].ticks,
+            "dial ticks remain visible at 820x620 even at 130% text size"
+        );
+
+        app.resized(520, 400);
+        let compact = crate::layout::compute(&app);
+        let setter = compact.setter().unwrap();
+        assert!(
+            setter.name_field().width >= 110,
+            "name field stays usable: {:?}",
+            setter.name_field()
+        );
+        assert!(
+            setter.field().width >= 120,
+            "length field stays usable: {:?}",
+            setter.field()
+        );
+        assert!(
+            setter.name_field().right() <= setter.field().x,
+            "name and length fields do not overlap"
+        );
     }
 }
 

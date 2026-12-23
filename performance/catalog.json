@@ -226,7 +226,7 @@
       "test": "desktop::tests::performance_menu_transition",
       "component": "desktop",
       "units": "windows",
-      "description": "Compose every composition the generation makes for the Start menu opening and closing \u2014 the ones that start and end its track, and every frame of a flourish drawn afresh \u2014 under Paper's motion (SEEDDESK_MOTION_THEME names another shipped theme, SEEDDESK_MOTION_SCALE_PERCENT the display scale up to 200, SEEDDESK_MOTION_TEXT_SIZE=largest the largest text) beside many windows, with each frame's requested solids, how many of them boxes drawn on the processor laid down, and the detail rungs it gave up; excludes broker and GPU",
+      "description": "Compose every composition the generation makes for the Start menu opening and closing \u2014 the ones that start and end its track \u2014 under Paper's motion (SEEDDESK_MOTION_THEME names another shipped theme, SEEDDESK_MOTION_SCALE_PERCENT the display scale up to 200, SEEDDESK_MOTION_TEXT_SIZE=largest the largest text) beside many windows, with each frame's requested solids, how many of them boxes drawn on the processor laid down, and the detail rungs it gave up; excludes broker and GPU",
       "sources": [
         "crates/seeddesk-desktop/src/desktop/shell_motion.rs",
         "crates/seeddesk-desktop/src/desktop/scene.rs",
@@ -246,7 +246,7 @@
       "test": "desktop::tests::performance_window_transition",
       "component": "desktop",
       "units": "windows",
-      "description": "Compose every composition the generation makes for a window opening \u2014 and, untimed, maximising, going back, minimising and coming back \u2014 the ones that start and end its track, and every frame of a flourish drawn afresh \u2014 under Paper's motion (SEEDDESK_MOTION_THEME names another shipped theme, SEEDDESK_MOTION_SCALE_PERCENT the display scale up to 200, SEEDDESK_MOTION_TEXT_SIZE=largest the largest text) beside many windows, with each frame's requested solids, how many of them boxes drawn on the processor laid down, and the detail rungs it gave up; excludes broker and GPU",
+      "description": "Compose every composition the generation makes for a window opening \u2014 and, untimed, maximising, going back, minimising and coming back \u2014 the ones that start and end its track \u2014 under Paper's motion (SEEDDESK_MOTION_THEME names another shipped theme, SEEDDESK_MOTION_SCALE_PERCENT the display scale up to 200, SEEDDESK_MOTION_TEXT_SIZE=largest the largest text) beside many windows, with each frame's requested solids, how many of them boxes drawn on the processor laid down, and the detail rungs it gave up; excludes broker and GPU",
       "sources": [
         "crates/seeddesk-desktop/src/desktop/shell_motion.rs",
         "crates/seeddesk-desktop/src/desktop/scene.rs",
@@ -265,11 +265,9 @@
       "test": "desktop::tests::performance_window_drag",
       "component": "desktop",
       "units": "windows",
-      "description": "Replay a sustained title-bar drag through the real generation input path across three mixed-scale, mixed-refresh displays (175% 165 Hz, 200% 144 Hz, 100% 60 Hz): pull on one display, cross a mixed-scale seam, reverse, pause while held, release and settle to idle under Kintsugi (SEEDDESK_MOTION_THEME selects another shipped theme such as original, sailcloth or concertina; explicit fixture permissions are granted for themes needing DeformWindows, ReadPointer and ReactToWindows) beside many windows; reports generation CPU, serialized deformation JSON bytes and settle wake counts separately and excludes GPU, transport and scanout time",
+      "description": "Replay a sustained title-bar drag through the real generation input path across three mixed-scale, mixed-refresh displays (175% 165 Hz, 200% 144 Hz, 100% 60 Hz): pull on one display, cross a mixed-scale seam, reverse, pause while held, release and settle to idle under Kintsugi (SEEDDESK_MOTION_THEME selects another shipped theme such as original, sailcloth or concertina) beside many windows; reports generation CPU, serialized deformation JSON bytes and settle wake counts separately and excludes GPU, transport and scanout time",
       "sources": [
         "crates/seeddesk-desktop/src/desktop/window_bend.rs",
-        "crates/seeddesk-desktop/src/desktop/window_bend/fabric.rs",
-        "crates/seeddesk-desktop/src/desktop/window_bend/concertina.rs",
         "crates/seeddesk-desktop/src/desktop/window_interaction.rs",
         "crates/seeddesk-desktop/src/desktop/pointer_input.rs",
         "crates/seeddesk-desktop/src/desktop/scene.rs"
@@ -1164,9 +1162,9 @@
       "sources": [
         "crates/seeddesk-appearance/src/appearance/theme/sounds.rs",
         "crates/seeddesk-appearance/src/appearance/theme/sound_synthesis.rs",
-        "crates/seeddesk-appearance/themes/paper.json",
-        "crates/seeddesk-appearance/themes/sci-fi.json",
-        "crates/seeddesk-appearance/themes/conversation-pit.json"
+        "crates/seeddesk-appearance/themes/paper/theme.json",
+        "crates/seeddesk-appearance/themes/sci-fi/theme.json",
+        "crates/seeddesk-appearance/themes/conversation-pit/theme.json"
       ],
       "tags": [
         "sound",
@@ -1186,9 +1184,9 @@
       "sources": [
         "crates/seeddesk-appearance/src/appearance/theme/sound_ambient.rs",
         "crates/seeddesk-appearance/src/appearance/theme/sound_synthesis.rs",
-        "crates/seeddesk-appearance/themes/paper.json",
-        "crates/seeddesk-appearance/themes/sci-fi.json",
-        "crates/seeddesk-appearance/themes/conversation-pit.json"
+        "crates/seeddesk-appearance/themes/paper/theme.json",
+        "crates/seeddesk-appearance/themes/sci-fi/theme.json",
+        "crates/seeddesk-appearance/themes/conversation-pit/theme.json"
       ],
       "tags": [
         "sound",

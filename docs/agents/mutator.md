@@ -32,7 +32,7 @@ Uses the durable `message_chat` path: informational by default (read at next tur
 
 ## Reading another chat
 
-`python3 scripts/chat_transcript.py <identity>` (unique prefix ≥8 chars) reads durable messages, answers, wakes, system lines, and failures with local times (`--answers-only --last 1` prints final/last report; `--since`, `--notices`, `--progress` adjust selection). Extend this reader rather than writing another (`flake_claims.py` builds on it). Read “Reading another chat's conversation” in [MUTATOR_WORKSPACES.md](reference/MUTATOR_WORKSPACES.md).
+`python3 scripts/chat_transcript.py <identity>` (unique prefix ≥8 chars) reads durable messages, answers, wakes, system lines, and failures with local times (`--answers-only --last 1` prints final/last report; `--since`, `--grep REGEX`, `--notices`, `--progress` adjust selection, `--max-chars N` and `--json` the output; several chats may be named). Extend this reader rather than writing another (`flake_claims.py` builds on it). Read “Reading another chat's conversation” in [MUTATOR_WORKSPACES.md](reference/MUTATOR_WORKSPACES.md).
 
 Before **any state claim** (opening, agent, work, gate, offer, question holder), run `python3 scripts/chat_transcript.py --status <identity>` (`--status --prepared-by` for your preparations); preparation results and old answers are not current state. Coordinators use `fleet_status({})` for unarchived direct children (`archived_count` counts archived; `include_archived: true` appends archived reports after unarchived rows; pass returned `next_offset` as `offset` with the same archive setting for more rows). See [fleet observations](reference/MUTATOR_WORKSPACES.md#coordinator-chats). Never run Git by hand in another chat's folder (its repositories can name programs Git starts); use `--status` or the sibling survey, or read the chat's branch in the SeedDesk checkout.
 
@@ -76,7 +76,23 @@ After an accepted park saves state, **write status and end the turn**; Mutator r
 - **Timed wait (`park_for`)**: prefer an event wait whenever one exists (`inspect_gate` with `park: true`, `park_until_landed`, `park_until_restarted`, `park_until_release_check`, `scripts/wait_until.py`); timed waits wake early or late. Use `park_for` only for waiting on time itself (e.g., evidence other chats' gates accumulate over hours or an external schedule), with whole `minutes` (≤ 1 day) and required one-line `reason` stating the wake action. Never ask the person to come back and prompt you instead. See [Park for a fixed time](reference/MUTATOR_GATE_RELIABILITY.md#park-for-a-fixed-time).
 - **Prepared chats**: never advise a prepared chat to park on another wait while its accepted work still needs the person's press; it hands over, ends idle, and restart-waits only once landed.
 - **Keep Going**: while on for the chat, its goal has no end and `mark_done` is refused. Mutator reminds the agent whenever it rests (parking is not resting). Commit and gate each improvement; once `make check` accepts it, call `submit_accepted_work` and keep working rather than waiting for a press. Use `leave_keep_going` with a reason only when something truly blocks all further progress—never to end ordinary work. See [Keep Going](reference/MUTATOR_WORKSPACES.md#keep-going).
-- **`mark_done`**: when work is committed, gated, handed to a press, or landed, with nothing left and final report ready, call `mark_done` with `done: true` **as the last tool operation**, then report. Partial landing is not task completion; never mark a question, required decision, park, or unfinished work done. New input clears the mark (re-mark after handling, or pass `done: false` if more work appears within the same turn). Flags are hollow while submitted work awaits press/landing and filled once all landed (or nothing to land).
+- **`mark_done`**: when work is committed, gated, handed to a press, or landed, with nothing left and final report ready, call `mark_done` with `done: true` **as the last tool operation**, then report. [When a task is done](#when-a-task-is-done) says what counts as finished. New input clears the mark (re-mark after handling, or pass `done: false` if more work appears within the same turn). Flags are hollow while submitted work awaits press/landing and filled once all landed (or nothing to land).
+
+### When a task is done
+
+Call `mark_done` only if no work or decision would be lost were the person to see just the flag, never read the report and never write to you again. A Try, Merge or Approve press still to come does not count: the hollow flag shows it.
+
+The host refuses the mark for obstacles it can see, such as uncommitted changes or an unanswered card. The rest is your judgement. The task is **not** done while any of these holds:
+
+- **Something to discuss:** you have an open question, or a point you think the person should discuss with you. A final report that asks the person something never goes with the mark, including an offer such as "Shall I implement this?".
+- **An open work package:** every work package of divided work must be delivered or explicitly declined by the person. Silence is not declining. One handed to another chat with the person's agreement counts as settled.
+- **A quietly reduced request:** you left out, simplified or postponed part of the request without the person's agreement. Mentioning it in the report is not agreement.
+- **Only an intermediate result:** the person wanted a solution and has a diagnosis, a plan, a partial fix or a partial landing. When they asked only for an analysis, the analysis completes the task.
+- **An unconfirmed effect:** the fix rests on a guess, or the person must try something whose outcome decides whether you continue.
+- **Blocked or given up:** a failing gate, missing access or a known defect in your own work stops you. "Nothing more I can do" is not "finished".
+- **A later step of yours:** after a landing, a restart, a park or another chat's answer you still have to measure, clean up or begin the next stage.
+
+An optional idea outside the request, mentioned without needing an answer, does not prevent the mark. For a coordinator's child, its coordinator may agree or decline in the person's place.
 
 ## Investigating a gate
 

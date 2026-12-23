@@ -29,9 +29,9 @@ pub(crate) const MAX_PASTES_PER_LOOP: usize = 4;
 /// the peer closes it.
 pub(crate) const MAX_PENDING_FILE_DROPS: usize = 4;
 /// A URI list contains paths rather than file contents. This is ample room for
-/// one maximum-length local pathname plus comments while keeping a hostile
-/// drag source from retaining an arbitrary message in the result channel.
-pub(crate) const MAX_FILE_DROP_URI_LIST_BYTES: u64 = 64 * 1024;
+/// a selection of thousands of files while keeping a hostile drag source from
+/// retaining an arbitrary message in the result channel.
+pub(crate) const MAX_FILE_DROP_URI_LIST_BYTES: u64 = 4 * 1024 * 1024;
 pub(crate) const FILE_DROP_MIME_TYPE: &str = "text/uri-list";
 pub(crate) const MAX_SHARED_TAILS_PER_POLL: usize = 4;
 /// Caps queued change notices per early-read lane so a pathological directory cannot retain an

@@ -899,7 +899,6 @@
   "The last official update check failed: {detail}": "Ostatnie sprawdzenie oficjalnych aktualizacji nie powiodło się: {detail}",
   "The last status was reported by the app. It does not show process health or whether the app is still running.": "Ostatni stan zgłosiła aplikacja. Nie pokazuje on kondycji procesu ani tego, czy aplikacja nadal działa.",
   "The last successful check found no incoming official SeedDesk commits.": "Ostatnie udane sprawdzenie nie znalazło nowych oficjalnych commitów SeedDesk.",
-  "The last successful check found {count} incoming official SeedDesk commits. Open Warnings to review and integrate them.": "Ostatnie udane sprawdzenie znalazło nowe oficjalne commity SeedDesk: {count}. Otwórz Ostrzeżenia, aby je przejrzeć i zintegrować.",
   "The list already holds the {count} repositories SeedDesk keeps. Remove one first.": "Lista zawiera już maksymalną liczbę repozytoriów, jaką przechowuje SeedDesk ({count}). Najpierw usuń jedno z nich.",
   "The list of repositories cannot be used: {error}. Correct or remove {value} to change the list here.": "Nie można użyć listy repozytoriów: {error}. Popraw lub usuń {value}, aby zmienić tutaj listę.",
   "The machine gave no reason.": "Komputer nie podał przyczyny.",
@@ -1082,7 +1081,6 @@
   "This window has reached its request limit. Close and reopen the app.": "To okno osiągnęło limit żądań. Zamknij aplikację i otwórz ją ponownie.",
   "Throughput": "Przepustowość",
   "Time": "Godzina",
-  "Time Control": "Zarządzanie czasem",
   "Time: {time}": "Godzina: {time}",
   "Trust device": "Zaufaj urządzeniu",
   "Trust source": "Źródło zaufania",
@@ -1159,7 +1157,6 @@
   "You cancelled the pairing.": "Anulowano parowanie.",
   "Your default printer and preferences were saved.": "Drukarka domyślna i preferencje zostały zapisane.",
   "Your jobs": "Twoje zadania",
-  "Your keyrings": "Twoje bazy kluczy",
   "Your print preferences were not saved. {reason} They are still shown here; press {retry} to try again.": "Preferencje drukowania nie zostały zapisane. {reason} Nadal są tu pokazane; naciśnij {retry}, aby spróbować ponownie.",
   "Your print preferences were not saved: {value}. They are still shown here; press {retry} to try again.": "Preferencje drukowania nie zostały zapisane: {value}. Nadal są tu pokazane; naciśnij {retry}, aby spróbować ponownie.",
   "Your print preferences were saved.": "Preferencje drukowania zostały zapisane.",
@@ -1528,5 +1525,17 @@
   "The device did not take the change.": "Urządzenie nie przyjęło zmiany.",
   "repository.profile.channel_peer": "{name} dzieli kanał „{channel}” z aplikacjami, które mają dostęp do sieci, więc dane mogą wydostać się przez nie: {apps}.",
   "repository.profile.control_desktop_warning": "Ostrzeżenie: aplikacja {name} prosi o Sterowanie pulpitem, co daje jej bez pytania pełny dostęp w Twoich aplikacjach. Przyznaj to tylko aplikacji, której ufasz tak bardzo jak sobie.",
-  "repository.profile.control_network": "Ustawienie sieci aplikacji {name} nie obowiązuje: dzięki uprawnieniu Sterowanie pulpitem może ona wysyłać dane przez Twoje inne aplikacje."
+  "repository.profile.control_network": "Ustawienie sieci aplikacji {name} nie obowiązuje: dzięki uprawnieniu Sterowanie pulpitem może ona wysyłać dane przez Twoje inne aplikacje.",
+  "SeedDesk found no graphics adapter on this computer, so this choice changes nothing here.": "SeedDesk nie znalazł na tym komputerze żadnej karty graficznej, więc ten wybór niczego tu nie zmienia.",
+  "The saved graphics preference could not be read, so SeedDesk uses the fastest adapter. Choose an adapter to save it again.": "Nie udało się odczytać zapisanego ustawienia grafiki, więc SeedDesk używa najszybszej karty. Wybierz kartę, aby zapisać je ponownie.",
+  "Clock and synchronization": "Zegar i synchronizacja",
+  "Date and time": "Data i godzina",
+  "Time zone": "Strefa czasowa",
+  "Regional formats": "Formaty regionalne",
+  "official.incoming": {
+    "one": "Ostatnie udane sprawdzenie znalazło {count} nowy oficjalny commit SeedDesk. Otwórz Ostrzeżenia, aby go przejrzeć i zintegrować.",
+    "few": "Ostatnie udane sprawdzenie znalazło nowe oficjalne commity SeedDesk: {count}. Otwórz Ostrzeżenia, aby je przejrzeć i zintegrować.",
+    "many": "Ostatnie udane sprawdzenie znalazło nowe oficjalne commity SeedDesk: {count}. Otwórz Ostrzeżenia, aby je przejrzeć i zintegrować.",
+    "other": "Ostatnie udane sprawdzenie znalazło nowe oficjalne commity SeedDesk: {count}. Otwórz Ostrzeżenia, aby je przejrzeć i zintegrować."
+  }
 }

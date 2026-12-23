@@ -1,6 +1,8 @@
 //! Shared find bar and list-filter box in logical pixels (buffer-pixel callers use Canvas::at_scale
 //! and pass logical points to Layout::part_at) using crate::search::fold; mail/terminal windows
 //! bind Ctrl+Shift+F (and terminals own F3 and use Reading::Upwards).
+//! A bar that is [`FindBar::offering_replace`] carries a second row to replace what it finds, and
+//! folds onto more rows in a narrow window. The window makes the edits; the bar says what was asked.
 
 mod occurrences;
 
@@ -47,6 +49,8 @@ const ENTER: u32 = 0xff0d;
 const KEYPAD_ENTER: u32 = 0xff8d;
 const ESCAPE: u32 = 0xff1b;
 const TAB: u32 = 0xff09;
+/// What Shift+Tab is called.
+const BACK_TAB: u32 = 0xfe20;
 const UP: [u32; 2] = [0xff52, 0xff97];
 const DOWN: [u32; 2] = [0xff54, 0xff99];
 
@@ -118,6 +122,45 @@ pub enum Asked {
     Close,
     /// Hand the keys back to what the bar stands over, leaving it open.
     Leave,
+    /// Something of the Replace row, which only a bar offering it ever asks.
+    Replacing(Replacing),
+}
+
+/// What the Replace row asks of its window, which owns the text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Replacing {
+    /// Replace the match that is shown and go on to the next one.
+    One,
+    All,
+    /// Replace only inside what was selected, or everywhere again.
+    Scope,
+    /// Move the keys between the two boxes.
+    SwitchBox,
+}
+
+/// The bar's boxes that are typed into.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Entry {
+    Query,
+    Replacement,
+}
+
+impl Entry {
+    #[must_use]
+    pub const fn other(self) -> Self {
+        match self {
+            Self::Query => Self::Replacement,
+            Self::Replacement => Self::Query,
+        }
+    }
+
+    #[must_use]
+    pub const fn part(self) -> Part {
+        match self {
+            Self::Query => Part::Query,
+            Self::Replacement => Part::Replacement,
+        }
+    }
 }
 
 /// The question one list of places is the answer to. Asking it again with
@@ -160,6 +203,16 @@ impl Request {
             .expect("uncancelled match")
     }
     pub fn run_cancellable(self, text: &str, cancelled: impl Fn() -> bool) -> Option<SearchResult> {
+        self.run_within(text, 0..text.len(), cancelled)
+    }
+    /// Look only inside `scope`. The places found are counted from the start of `text`, and a
+    /// whole word is one by what stands beside it in `text`, outside the scope too.
+    pub fn run_within(
+        self,
+        text: &str,
+        scope: Range<usize>,
+        cancelled: impl Fn() -> bool,
+    ) -> Option<SearchResult> {
         // The cap applies while scanning: a text full of occurrences never
         // holds more of them than the bar keeps.
         let keep = match (self.limit, self.reading) {
@@ -168,7 +221,7 @@ impl Request {
             (Some(most), Reading::Upwards) => occurrences::Keep::Last(most),
         };
         let (matches, capped) =
-            occurrences::cancellable(text, &self.query, self.options, keep, &cancelled)?;
+            occurrences::cancellable(text, scope, &self.query, self.options, keep, &cancelled)?;
         Some(SearchResult {
             asked: self.asked,
             query: self.query,
@@ -177,6 +230,18 @@ impl Request {
             capped,
         })
     }
+}
+
+/// The Replace row of a bar that offers one.
+#[derive(Clone, Debug, Default)]
+struct Replacement {
+    field: Field,
+    open: bool,
+    /// The keys are in its box rather than in the one that is searched for.
+    keys: bool,
+    ready: bool,
+    scope_available: bool,
+    limited: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -198,6 +263,7 @@ pub struct FindBar {
     step_available: Option<bool>,
     results_current: bool,
     reserve_pending_readout: bool,
+    replacement: Option<Box<Replacement>>,
 }
 
 impl Default for FindBar {
@@ -226,7 +292,16 @@ impl FindBar {
             step_available: None,
             results_current: true,
             reserve_pending_readout: false,
+            replacement: None,
         }
+    }
+
+    /// The same bar for a window whose text can be changed: [`FindBar::open_replace`] shows a row
+    /// to replace what is found. Such a bar takes [`height_for`] rather than [`height`].
+    #[must_use]
+    pub fn offering_replace(mut self) -> Self {
+        self.replacement = Some(Box::default());
+        self
     }
 
     #[must_use]
@@ -312,17 +387,100 @@ impl FindBar {
         self.query.select_all();
         self.open = true;
         self.keys = true;
+        if let Some(replacement) = &mut self.replacement {
+            replacement.keys = false;
+        }
+    }
+
+    /// [`FindBar::open`] with the Replace row. The keys go to the box still to be filled in: what
+    /// to look for while that is empty, and otherwise what to put in its place.
+    pub fn open_replace(&mut self, seed: Option<&str>) {
+        self.open(seed);
+        let Some(replacement) = &mut self.replacement else {
+            return;
+        };
+        replacement.open = true;
+        replacement.field.select_all();
+        replacement.keys = !self.query.is_empty();
     }
 
     /// Put the bar away. What was typed stays for the next time it opens.
     pub fn close(&mut self) {
         self.open = false;
         self.keys = false;
+        if let Some(replacement) = &mut self.replacement {
+            replacement.open = false;
+            replacement.keys = false;
+            replacement.limited = false;
+        }
         self.forget();
     }
 
     pub fn give_keys(&mut self, keys: bool) {
         self.keys = keys && self.open;
+    }
+
+    /// Give the keys to one of the boxes, if it shows.
+    pub fn give_keys_to(&mut self, entry: Entry) {
+        self.keys = self.open;
+        let shown = self.replace_is_open();
+        if let Some(replacement) = &mut self.replacement {
+            replacement.keys = shown && entry == Entry::Replacement;
+        }
+    }
+
+    /// The box that has the keys.
+    #[must_use]
+    pub fn typing(&self) -> Option<Entry> {
+        self.has_keys().then(|| {
+            if self.replacement.as_ref().is_some_and(|row| row.keys) {
+                Entry::Replacement
+            } else {
+                Entry::Query
+            }
+        })
+    }
+
+    #[must_use]
+    pub fn typed_field(&self) -> Option<&Field> {
+        match self.typing()? {
+            Entry::Query => Some(&self.query),
+            Entry::Replacement => self.replacement.as_ref().map(|row| &row.field),
+        }
+    }
+
+    pub fn typed_field_mut(&mut self) -> Option<&mut Field> {
+        match self.typing()? {
+            Entry::Query => Some(&mut self.query),
+            Entry::Replacement => self.replacement.as_mut().map(|row| &mut row.field),
+        }
+    }
+
+    #[must_use]
+    pub fn replace_is_open(&self) -> bool {
+        self.open && self.replacement.as_ref().is_some_and(|row| row.open)
+    }
+
+    /// What to put in the place of what is found, exactly as typed.
+    #[must_use]
+    pub fn replacement(&self) -> &str {
+        self.replacement.as_ref().map_or("", |row| row.field.text())
+    }
+
+    /// Whether the text in front can be changed, which the window says.
+    pub fn set_replace_ready(&mut self, ready: bool) {
+        if let Some(replacement) = &mut self.replacement {
+            replacement.ready = ready;
+        }
+    }
+
+    /// Whether replacing is `limited` to what was selected, and whether the window has a
+    /// selection that it could be limited to.
+    pub fn set_replace_scope(&mut self, available: bool, limited: bool) {
+        if let Some(replacement) = &mut self.replacement {
+            replacement.scope_available = available;
+            replacement.limited = limited;
+        }
     }
 
     pub fn toggle(&mut self, toggle: Toggle) {
@@ -517,6 +675,12 @@ impl FindBar {
     /// Tab.
     #[must_use]
     pub fn asked(&self, keysym: u32, modifiers: TextFieldModifiers) -> Option<Asked> {
+        let replacing = self.replace_is_open() && self.has_keys();
+        let enter = matches!(keysym, ENTER | KEYPAD_ENTER);
+        if replacing && enter && modifiers.control && modifiers.alt {
+            return (!modifiers.shift && !modifiers.logo)
+                .then_some(Asked::Replacing(Replacing::All));
+        }
         if modifiers.alt || modifiers.logo {
             return None;
         }
@@ -535,6 +699,10 @@ impl FindBar {
             F3 if !self.f3_while_open => Some(Asked::Open),
             ESCAPE if self.open => Some(Asked::Close),
             _ if !self.has_keys() => None,
+            TAB | BACK_TAB if replacing => Some(Asked::Replacing(Replacing::SwitchBox)),
+            _ if enter && !modifiers.shift && self.typing() == Some(Entry::Replacement) => {
+                Some(Asked::Replacing(Replacing::One))
+            }
             ENTER | KEYPAD_ENTER => Some(Asked::Step(onward)),
             key if UP.contains(&key) && !modifiers.shift => Some(Asked::Step(Toward::Earlier)),
             key if DOWN.contains(&key) && !modifiers.shift => Some(Asked::Step(Toward::Later)),
@@ -557,6 +725,15 @@ impl FindBar {
             }
             Asked::Close => self.close(),
             Asked::Leave => self.give_keys(false),
+            Asked::Replacing(Replacing::SwitchBox) => {
+                if let Some(entry) = self.typing() {
+                    self.give_keys_to(entry.other());
+                    if let Some(field) = self.typed_field_mut() {
+                        field.select_all();
+                    }
+                }
+            }
+            Asked::Replacing(Replacing::One | Replacing::All | Replacing::Scope) => {}
         }
     }
 
@@ -571,6 +748,9 @@ impl FindBar {
             Part::MatchCase => Some(Asked::Toggle(Toggle::MatchCase)),
             Part::WholeWord => Some(Asked::Toggle(Toggle::WholeWord)),
             Part::Close => Some(Asked::Close),
+            Part::ReplaceOne if self.enabled(part) => Some(Asked::Replacing(Replacing::One)),
+            Part::ReplaceAll if self.enabled(part) => Some(Asked::Replacing(Replacing::All)),
+            Part::ReplaceScope if self.enabled(part) => Some(Asked::Replacing(Replacing::Scope)),
             _ => None,
         }
     }
@@ -584,15 +764,33 @@ impl FindBar {
             Part::MatchCase => self.offers.match_case,
             Part::WholeWord => self.offers.whole_word,
             Part::Query | Part::Close => true,
+            Part::Replacement => self.replace_is_open(),
+            // Only a match that is there to be seen is replaced.
+            Part::ReplaceOne => self.can_replace() && self.current().is_some(),
+            Part::ReplaceAll => self.can_replace() && !self.matches.is_empty(),
+            Part::ReplaceScope => {
+                self.replace_is_open()
+                    && self
+                        .replacement
+                        .as_ref()
+                        .is_some_and(|row| row.limited || (row.ready && row.scope_available))
+            }
             Part::Readout | Part::Band => false,
         }
     }
 
+    fn can_replace(&self) -> bool {
+        self.replace_is_open()
+            && self.results_current
+            && self.replacement.as_ref().is_some_and(|row| row.ready)
+    }
+
     #[must_use]
-    pub const fn checked(&self, part: Part) -> Option<bool> {
+    pub fn checked(&self, part: Part) -> Option<bool> {
         match part {
             Part::MatchCase => Some(self.options.match_case),
             Part::WholeWord => Some(self.options.whole_word),
+            Part::ReplaceScope => self.replacement.as_ref().map(|row| row.limited),
             _ => None,
         }
     }
@@ -846,6 +1044,23 @@ pub fn height() -> i32 {
     metric(36)
 }
 
+/// How tall `bar` stands in a window `width` logical pixels wide: [`height`] for an ordinary bar,
+/// and as many rows as its controls need for one [`FindBar::offering_replace`].
+#[must_use]
+pub fn height_for(text: &Text, width: i32, bar: &FindBar) -> i32 {
+    if bar.replacement.is_none() {
+        return height();
+    }
+    let layout = lay_out_rows(text, Rect::new(0, 0, width, height()), bar);
+    let lowest = layout
+        .parts()
+        .into_iter()
+        .map(|(_, area)| area.bottom())
+        .max()
+        .unwrap_or(0);
+    (lowest + metric(5)).max(height())
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Part {
     Query,
@@ -855,8 +1070,25 @@ pub enum Part {
     MatchCase,
     WholeWord,
     Close,
+    /// The box for what to put in the place of a match.
+    Replacement,
+    ReplaceOne,
+    ReplaceAll,
+    /// Whether only what was selected is replaced in.
+    ReplaceScope,
     /// The bar between its controls.
     Band,
+}
+
+/// Where the Replace row's controls stand.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ReplaceLayout {
+    pub area: Rect,
+    /// Where its line of text is drawn and a press is read against.
+    pub text: Rect,
+    pub one: Rect,
+    pub all: Rect,
+    pub scope: Rect,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -869,15 +1101,40 @@ pub struct Layout {
     pub match_case: Option<Rect>,
     pub whole_word: Option<Rect>,
     pub close: Rect,
+    pub replace: Option<ReplaceLayout>,
 }
 
 impl Layout {
+    /// Where the text of one of the boxes is drawn, which the window's text input reads.
+    #[must_use]
+    pub fn entry_text(&self, entry: Entry) -> Option<Rect> {
+        match entry {
+            Entry::Query => Some(self.query.text),
+            Entry::Replacement => self.replace.map(|replace| replace.text),
+        }
+    }
+
+    /// The box a press at a point goes into.
+    #[must_use]
+    pub fn entry_at(&self, x: f64, y: f64) -> Option<Entry> {
+        match self.part_at(x, y)? {
+            Part::Query => Some(Entry::Query),
+            Part::Replacement => Some(Entry::Replacement),
+            _ => None,
+        }
+    }
+
     #[must_use]
     pub fn part_at(&self, x: f64, y: f64) -> Option<Part> {
         if !self.area.holds(x, y) {
             return None;
         }
+        let replace = self.replace;
         let parts = [
+            (replace.map(|row| row.scope), Part::ReplaceScope),
+            (replace.map(|row| row.all), Part::ReplaceAll),
+            (replace.map(|row| row.one), Part::ReplaceOne),
+            (replace.map(|row| row.area), Part::Replacement),
             (Some(self.close), Part::Close),
             (self.whole_word, Part::WholeWord),
             (self.match_case, Part::MatchCase),
@@ -906,6 +1163,14 @@ impl Layout {
         parts.extend(self.match_case.map(|area| (Part::MatchCase, area)));
         parts.extend(self.whole_word.map(|area| (Part::WholeWord, area)));
         parts.push((Part::Close, self.close));
+        if let Some(replace) = self.replace {
+            parts.extend([
+                (Part::Replacement, replace.area),
+                (Part::ReplaceOne, replace.one),
+                (Part::ReplaceAll, replace.all),
+                (Part::ReplaceScope, replace.scope),
+            ]);
+        }
         parts
             .into_iter()
             .filter(|(_, area)| !area.is_empty())
@@ -970,15 +1235,152 @@ fn metric(value: i32) -> i32 {
 
 const MATCH_CASE: &str = "Match case";
 const WHOLE_WORD: &str = "Whole word";
+const REPLACE_WITH: &str = "Replace with…";
+const REPLACE_ONE: &str = "Replace";
+const REPLACE_ALL: &str = "Replace all";
+const REPLACE_SCOPE: &str = "In selection";
+/// The narrowest a box beside other controls gets before they move to a row of their own.
+const LEAST_BOX: i32 = 160;
 
 fn previous_results(count: usize) -> String {
     crate::localization::plural("find.previous", count as u64, &[])
 }
 
-/// Lays out bar parts right-to-left, reserving fixed readout width so 9->10 does not shift the
-/// input box; narrow bars drop the input box first and keep the close button.
+/// Lays out the bar in `area`: on one row, or on the rows [`height_for`] counted for a bar
+/// [`FindBar::offering_replace`].
 #[must_use]
 pub fn lay_out(text: &Text, area: Rect, bar: &FindBar) -> Layout {
+    if bar.replacement.is_some() {
+        lay_out_rows(text, area, bar)
+    } else {
+        lay_out_row(text, area, bar)
+    }
+}
+
+/// How wide the readout has to be for what it says, and for what it says while a search runs.
+fn readout_width(text: &Text, bar: &FindBar) -> i32 {
+    let size = theme::text_size();
+    let mut width = text
+        .measure(crate::localization::text("No matches"), size)
+        .max(text.measure(&bar.readout(), size));
+    if bar.replacement.is_some() {
+        // Such a bar's window drops old matches when it asks again, so no count of them is shown.
+        width = width.max(text.measure(crate::localization::text("Searching…"), size));
+    } else if bar.reserve_pending_readout {
+        // A limited asynchronous owner can publish any count through its limit.
+        // Reserve both snapshot and current readings before output changes either.
+        let most = bar.limit.unwrap_or(bar.matches.len());
+        let number: String = crate::regional::integer(most)
+            .chars()
+            .map(|c| if c.is_numeric() { '8' } else { c })
+            .collect();
+        for reading in [
+            crate::localization::text("Searching…").to_owned(),
+            crate::localization::format("find.previous.reserved", &[("number", &number)]),
+            crate::localization::format("find.position.reserved", &[("number", &number)]),
+        ] {
+            width = width.max(text.measure(&reading, size));
+        }
+    }
+    width + metric(8)
+}
+
+/// Places controls one after another from the left, going on below where a row is full.
+struct Flow {
+    left: i32,
+    right: i32,
+    control: i32,
+    x: i32,
+    y: i32,
+}
+
+impl Flow {
+    fn next_row(&mut self) {
+        self.x = self.left;
+        self.y += self.control + metric(6);
+    }
+
+    fn place(&mut self, width: i32) -> Rect {
+        let width = width.min(self.right - self.left).max(0);
+        if self.x > self.left && self.x + width > self.right {
+            self.next_row();
+        }
+        let placed = Rect::new(self.x, self.y, width, self.control);
+        self.x = placed.right() + metric(6);
+        placed
+    }
+
+    /// The rest of the row, or all of the next one where less than `least` is left.
+    fn rest(&mut self, least: i32) -> Rect {
+        if self.x > self.left && self.x + least > self.right {
+            self.next_row();
+        }
+        let placed = Rect::new(self.x, self.y, (self.right - self.x).max(0), self.control);
+        self.x = self.right;
+        placed
+    }
+}
+
+/// [`lay_out_row`] while the box keeps room to type in beside everything else. A narrower bar
+/// keeps the box beside the cross and moves the rest below them. The Replace row does the same.
+fn lay_out_rows(text: &Text, area: Rect, bar: &FindBar) -> Layout {
+    let size = theme::text_size();
+    let label = |label: &str| text.measure(crate::localization::text(label), size) + metric(20);
+    let least = metric(LEAST_BOX);
+    let mut layout = lay_out_row(text, Rect::new(area.x, area.y, area.width, height()), bar);
+    let mut flow = Flow {
+        left: area.x + metric(8),
+        right: area.right() - metric(8),
+        control: layout.close.height,
+        x: area.x + metric(8),
+        y: layout.close.y,
+    };
+    if layout.query.area.width < least {
+        let query = Rect::new(
+            flow.left,
+            flow.y,
+            (layout.close.x - metric(6) - flow.left).max(0),
+            flow.control,
+        );
+        layout.query = lay_out_box(query, false);
+        flow.next_row();
+        let steps = flow.place(flow.control * 2 + metric(2));
+        layout.earlier = Rect::new(steps.x, steps.y, flow.control, flow.control);
+        layout.later = Rect::new(
+            steps.right() - flow.control,
+            steps.y,
+            flow.control,
+            flow.control,
+        );
+        layout.match_case = bar.offers.match_case.then(|| flow.place(label(MATCH_CASE)));
+        layout.whole_word = bar.offers.whole_word.then(|| flow.place(label(WHOLE_WORD)));
+        layout.readout = flow.rest(readout_width(text, bar));
+    }
+    if bar.replacement.as_ref().is_some_and(|row| row.open) {
+        flow.next_row();
+        let [one, all, scope] = [REPLACE_ONE, REPLACE_ALL, REPLACE_SCOPE].map(label);
+        let buttons = one + all + scope + 3 * metric(6);
+        let beside = flow.right - flow.left - buttons;
+        let box_area = if beside >= least {
+            flow.place(beside.min(layout.query.area.width))
+        } else {
+            flow.rest(0)
+        };
+        layout.replace = Some(ReplaceLayout {
+            area: box_area,
+            text: box_area.inset_xy(controls::FIELD_TEXT_INSET, 0),
+            one: flow.place(one),
+            all: flow.place(all),
+            scope: flow.place(scope),
+        });
+    }
+    layout.area = area;
+    layout
+}
+
+/// Lays out bar parts right-to-left, reserving fixed readout width so 9->10 does not shift the
+/// input box; narrow bars drop the input box first and keep the close button.
+fn lay_out_row(text: &Text, area: Rect, bar: &FindBar) -> Layout {
     let size = theme::text_size();
     let control = (area.height - metric(10)).max(0);
     let top = area.y + (area.height - control) / 2;
@@ -997,27 +1399,7 @@ pub fn lay_out(text: &Text, area: Rect, bar: &FindBar) -> Layout {
     let match_case = option(crate::localization::text(MATCH_CASE), bar.offers.match_case);
     let later = at(right, control);
     let earlier = at(later.x - metric(2), control);
-    let mut readout_width = text
-        .measure(crate::localization::text("No matches"), size)
-        .max(text.measure(&bar.readout(), size));
-    if bar.reserve_pending_readout {
-        // A limited asynchronous owner can publish any count through its limit.
-        // Reserve both snapshot and current readings before output changes either.
-        let most = bar.limit.unwrap_or(bar.matches.len());
-        let number: String = crate::regional::integer(most)
-            .chars()
-            .map(|c| if c.is_numeric() { '8' } else { c })
-            .collect();
-        for reading in [
-            crate::localization::text("Searching…").to_owned(),
-            crate::localization::format("find.previous.reserved", &[("number", &number)]),
-            crate::localization::format("find.position.reserved", &[("number", &number)]),
-        ] {
-            readout_width = readout_width.max(text.measure(&reading, size));
-        }
-    }
-    readout_width += metric(8);
-    let readout = at(earlier.x - gap, readout_width);
+    let readout = at(earlier.x - gap, readout_width(text, bar));
     let left = area.x + metric(8);
     let query = Rect::new(left, top, (readout.x - gap - left).max(0), control);
     Layout {
@@ -1029,6 +1411,7 @@ pub fn lay_out(text: &Text, area: Rect, bar: &FindBar) -> Layout {
         match_case,
         whole_word,
         close,
+        replace: None,
     }
 }
 
@@ -1066,7 +1449,7 @@ pub fn paint(
         text,
         &layout.query,
         &bar.query,
-        bar.has_keys(),
+        bar.typing() == Some(Entry::Query),
         crate::localization::text("Find"),
         &style.field,
         ButtonState::Idle,
@@ -1129,6 +1512,31 @@ pub fn paint(
             icon::draw(canvas, mark, &Common::Close, ink);
         },
     );
+    if let (Some(placed), Some(row)) = (&layout.replace, &bar.replacement) {
+        controls::styled_field_box(
+            canvas,
+            text,
+            placed.area,
+            placed.text,
+            &row.field,
+            bar.typing() == Some(Entry::Replacement),
+            crate::localization::text(REPLACE_WITH),
+            &style.field,
+        );
+        for (part, area, label, style) in [
+            (Part::ReplaceOne, placed.one, REPLACE_ONE, plain),
+            (Part::ReplaceAll, placed.all, REPLACE_ALL, plain),
+            (
+                Part::ReplaceScope,
+                placed.scope,
+                REPLACE_SCOPE,
+                ButtonStyle::choice(row.limited),
+            ),
+        ] {
+            let label = crate::localization::text(label);
+            controls::button(canvas, text, area, label, &style, state(part));
+        }
+    }
 }
 
 /// What a window says about its find bar in a **Point at...** answer.
@@ -1238,6 +1646,43 @@ pub fn inspect(
             "button",
             layout.close,
         ),
+        Part::Replacement | Part::ReplaceOne | Part::ReplaceAll | Part::ReplaceScope => {
+            if let Some(row) = &layout.replace {
+                let (label, role, area) = match part {
+                    Part::Replacement if bar.replacement().is_empty() => (
+                        crate::localization::text("Replace with: nothing typed yet").to_owned(),
+                        "text-field",
+                        row.area,
+                    ),
+                    Part::Replacement => (
+                        crate::localization::format_with_detail(
+                            "find.replacement",
+                            &[("replacement", bar.replacement())],
+                            REPLACE_WITH,
+                            bar.replacement(),
+                        ),
+                        "text-field",
+                        row.area,
+                    ),
+                    Part::ReplaceOne => (
+                        crate::localization::text(REPLACE_ONE).to_owned(),
+                        "button",
+                        row.one,
+                    ),
+                    Part::ReplaceAll => (
+                        crate::localization::text(REPLACE_ALL).to_owned(),
+                        "button",
+                        row.all,
+                    ),
+                    _ => (
+                        crate::localization::text(REPLACE_SCOPE).to_owned(),
+                        "checkbox",
+                        row.scope,
+                    ),
+                };
+                push(nodes, label, role, area);
+            }
+        }
         Part::Band => {}
     }
     true
@@ -1254,9 +1699,9 @@ pub fn role_match_current() -> u32 {
 #[cfg(test)]
 mod tests {
     use super::{
-        filter_key, inspect, inspect_box, lay_out, lay_out_box, paint, paint_box, seed, Asked as A,
-        BoxPart, BoxWords, Described, Filtering as F, FindBar, Offers, Part as P, Reading, Style,
-        Toggle as Tg, Toward as T, MATCH_CASE,
+        filter_key, height, height_for, inspect, inspect_box, lay_out, lay_out_box, paint,
+        paint_box, seed, Asked as A, BoxPart, BoxWords, Described, Entry, Filtering as F, FindBar,
+        Offers, Part as P, Reading, Replacing as R, Style, Toggle as Tg, Toward as T, MATCH_CASE,
     };
     use crate::controls::FieldStyle;
     use crate::field::Field;
@@ -1421,6 +1866,283 @@ mod tests {
             (0x61, PLAIN, true, false, None),
         ] {
             assert_eq!(filter_key(k, m, foc, emp), exp, "{k:#x}");
+        }
+    }
+
+    /// A bar that finds and replaces, with its matches found and the first one shown.
+    fn replacing(query: &str, with: &str, haystack: &str) -> FindBar {
+        let mut bar = FindBar::new().offering(Offers::BOTH).offering_replace();
+        bar.open_replace(Some(query));
+        if let Some(row) = &mut bar.replacement {
+            row.field.set(with);
+        }
+        bar.look("text", haystack);
+        bar.settle_from(0);
+        bar.set_replace_ready(true);
+        bar
+    }
+    fn rows_layout(text: &Text, bar: &FindBar, width: i32) -> super::Layout {
+        lay_out(
+            text,
+            Rect::new(0, 0, width, height_for(text, width, bar)),
+            bar,
+        )
+    }
+    const REPLACE_PARTS: [P; 4] = [
+        P::Replacement,
+        P::ReplaceOne,
+        P::ReplaceAll,
+        P::ReplaceScope,
+    ];
+
+    #[test]
+    fn the_replace_row_opens_on_the_box_still_to_be_filled_in_and_remembers_it() {
+        let mut bar = FindBar::new().offering_replace();
+        bar.open(None);
+        assert!(!bar.replace_is_open() && bar.typing() == Some(Entry::Query));
+        bar.open_replace(None);
+        assert!(bar.replace_is_open());
+        assert_eq!(bar.typing(), Some(Entry::Query), "there is nothing to find");
+        bar.typed_field_mut().unwrap().insert("cat");
+        assert_eq!((bar.query(), bar.replacement()), ("cat", ""));
+
+        for (key, modifiers) in [(TAB, PLAIN), (TAB, SHIFT), (0xfe20, SHIFT)] {
+            let before = bar.typing().unwrap();
+            let asked = bar.asked(key, modifiers).unwrap();
+            assert_eq!(asked, A::Replacing(R::SwitchBox));
+            bar.answer(asked);
+            assert_eq!(bar.typing(), Some(before.other()), "{key:#x}");
+        }
+        assert_eq!(bar.typing(), Some(Entry::Replacement));
+        bar.typed_field_mut().unwrap().insert("dog");
+        assert_eq!((bar.query(), bar.replacement()), ("cat", "dog"));
+
+        bar.set_replace_scope(true, true);
+        bar.close();
+        assert!(!bar.replace_is_open() && bar.typing().is_none());
+        assert_eq!(bar.checked(P::ReplaceScope), Some(false));
+        bar.open(None);
+        assert!(!bar.replace_is_open(), "Find opens by itself");
+        bar.open_replace(None);
+        assert_eq!(bar.typing(), Some(Entry::Replacement));
+        assert_eq!(bar.typed_field().unwrap().selected(), "dog");
+        bar.open(None);
+        assert!(bar.replace_is_open() && bar.typing() == Some(Entry::Query));
+        bar.give_keys_to(Entry::Replacement);
+        bar.give_keys(false);
+        assert!(bar.typing().is_none() && bar.typed_field_mut().is_none());
+
+        // A bar that offers no Replace row never has one, whatever it is asked.
+        let mut plain = searching("cat", "cat");
+        plain.open_replace(None);
+        plain.give_keys_to(Entry::Replacement);
+        assert!(!plain.replace_is_open() && plain.typing() == Some(Entry::Query));
+        assert_eq!(plain.asked(TAB, PLAIN), Some(A::Leave));
+        assert_eq!(plain.asked(TAB, SHIFT), None);
+        assert!(REPLACE_PARTS.iter().all(|part| !plain.enabled(*part)));
+    }
+
+    #[test]
+    fn replacing_is_asked_for_only_where_there_is_a_match_to_replace() {
+        const CTRL_ALT: TextFieldModifiers = TextFieldModifiers { alt: true, ..CTRL };
+        let mut bar = replacing("a", "b", "a a");
+        for (key, modifiers, asked) in [
+            (ENTER, PLAIN, Some(A::Replacing(R::One))),
+            (0xff8d, PLAIN, Some(A::Replacing(R::One))),
+            (ENTER, SHIFT, Some(A::Step(T::Earlier))),
+            (ENTER, CTRL_ALT, Some(A::Replacing(R::All))),
+            (F3, PLAIN, Some(A::Step(T::Later))),
+            (DOWN, PLAIN, Some(A::Step(T::Later))),
+            (ESC, PLAIN, Some(A::Close)),
+        ] {
+            assert_eq!(bar.asked(key, modifiers), asked, "{key:#x}");
+        }
+        bar.give_keys_to(Entry::Query);
+        assert_eq!(bar.asked(ENTER, PLAIN), Some(A::Step(T::Later)));
+        bar.give_keys(false);
+        assert_eq!(bar.asked(ENTER, CTRL_ALT), None);
+
+        let pressed = |bar: &FindBar| {
+            [P::ReplaceOne, P::ReplaceAll, P::ReplaceScope].map(|part| bar.pressed(part).is_some())
+        };
+        assert_eq!(pressed(&bar), [true, true, false]);
+        bar.set_replace_scope(true, false);
+        assert_eq!(
+            bar.pressed(P::ReplaceScope),
+            Some(A::Replacing(R::Scope)),
+            "there is a selection to keep to"
+        );
+        // Nothing is replaced in a text that cannot be changed, and a limit can be lifted still.
+        bar.set_replace_ready(false);
+        assert_eq!(pressed(&bar), [false, false, false]);
+        bar.set_replace_scope(false, true);
+        assert_eq!(pressed(&bar), [false, false, true]);
+        bar.set_replace_ready(true);
+        bar.set_results_current(false);
+        assert_eq!(pressed(&bar), [false, false, true], "an answer is awaited");
+        assert_eq!(pressed(&replacing("z", "b", "a a")), [false, false, false]);
+        assert_eq!(bar.pressed(P::Replacement), None);
+    }
+
+    #[test]
+    fn the_replace_row_keeps_every_control_inside_at_every_width_and_text_size() {
+        use seeddesk_ui::appearance;
+        struct Restore(appearance::Snapshot);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                appearance::adopt(self.0.clone());
+            }
+        }
+        let before = Restore(appearance::current());
+        for size in appearance::TextSize::CHECKED {
+            let mut snapshot = before.0.clone();
+            snapshot.preferences.text_size = size;
+            appearance::adopt(snapshot);
+            let text = Text::new().expect("font");
+            for language in [
+                crate::regional::Language::English,
+                crate::regional::Language::German,
+            ] {
+                let preferences = crate::regional::Preferences {
+                    language,
+                    ..Default::default()
+                };
+                crate::regional::with_preferences(&preferences, || {
+                    for width in [420, 600, 960, 1600] {
+                        let bar = replacing("a", "b", &"a ".repeat(1200));
+                        let l = rows_layout(&text, &bar, width);
+                        let parts = l.parts();
+                        assert_eq!(parts.len(), 11, "{width}: nothing is dropped");
+                        for (n, (part, area)) in parts.iter().enumerate() {
+                            let inside = area.x >= 0
+                                && area.right() <= width
+                                && area.y >= 0
+                                && area.bottom() <= l.area.bottom();
+                            assert!(inside, "{part:?} {area:?} at {width}");
+                            let (x, y) = area.middle();
+                            assert_eq!(l.part_at(x, y), Some(*part), "{part:?} at {width}");
+                            for (other, beside) in &parts[n + 1..] {
+                                assert!(
+                                    area.intersect(*beside).is_empty(),
+                                    "{part:?} {area:?} covers {other:?} {beside:?} at {width}"
+                                );
+                            }
+                        }
+                        let replace = l.replace.unwrap();
+                        for area in [l.query.area, replace.area] {
+                            assert!(area.width >= super::metric(super::LEAST_BOX), "{width}");
+                        }
+                        let says = text.measure(&bar.readout(), theme::text_size());
+                        assert!(l.readout.width >= says, "{width}");
+                        assert_eq!(l.entry_text(Entry::Replacement), Some(replace.text));
+                        let (x, y) = replace.area.middle();
+                        assert_eq!(l.entry_at(x, y), Some(Entry::Replacement));
+                    }
+                });
+            }
+        }
+    }
+
+    #[test]
+    fn a_wide_bar_lines_both_boxes_up_and_an_ordinary_one_keeps_its_single_row() {
+        let text = Text::new().expect("font");
+        let bar = replacing("a", "b", "a b a");
+        let l = rows_layout(&text, &bar, 1200);
+        let replace = l.replace.unwrap();
+        assert_eq!(
+            (replace.area.x, replace.area.width),
+            (l.query.area.x, l.query.area.width)
+        );
+        assert!(replace.area.y >= l.query.area.bottom());
+        assert!(height_for(&text, 420, &bar) > height_for(&text, 1200, &bar));
+
+        // Without the row the bar is as tall and laid out as any other.
+        let mut closed = bar.clone();
+        closed.close();
+        closed.open(Some("a"));
+        closed.look("text", "a b a");
+        let ordinary = searching("a", "a b a");
+        assert_eq!(height_for(&text, 1200, &closed), height());
+        assert_eq!(height_for(&text, 420, &ordinary), height());
+        assert_eq!(
+            rows_layout(&text, &closed, 1200),
+            rows_layout(&text, &ordinary, 1200)
+        );
+
+        // Where its buttons stand does not follow what is found or whether it can be replaced.
+        let mut none = replacing("zebra", "b", "a b a");
+        let waiting = rows_layout(&text, &none, 1200);
+        none.set_results_current(false);
+        none.set_replace_scope(true, true);
+        none.set_replace_ready(false);
+        assert_eq!(rows_layout(&text, &none, 1200), waiting);
+    }
+
+    #[test]
+    fn the_replace_row_is_painted_and_described() {
+        let desc = Described {
+            label: "Find in this file",
+            placed: PLACED,
+            action: ACTION,
+        };
+        let shown = |bar: &FindBar, width: i32| {
+            let tall = height_for(&Text::new().expect("font"), width, bar);
+            let mut placed = None;
+            let frame = TestFrame::paint_text(width, tall, None, |canvas, text| {
+                let l = lay_out(text, Rect::new(0, 0, width, tall), bar);
+                paint(canvas, text, &l, bar, &Style::standard(), |_| {
+                    ButtonState::Idle
+                });
+                placed = Some(l);
+            })
+            .keep();
+            (frame, placed.unwrap())
+        };
+        let described = |bar: &FindBar, l: &super::Layout, part: P| {
+            let area = l.parts().into_iter().find(|(p, _)| *p == part).unwrap().1;
+            let (x, y) = area.middle();
+            let mut nodes = Hierarchy::new();
+            assert!(inspect(&mut nodes, l, bar, &desc, x, y));
+            let node = nodes.finish(x, y).unwrap().nodes.pop().unwrap();
+            (node.label, node.role, node.interactive)
+        };
+        for width in [960, 420] {
+            let mut bar = replacing("cat", "", "cat cat");
+            let (hint, l) = shown(&bar, width);
+            let row = l.replace.unwrap();
+            assert!(hint.inked(row.text, theme::role_field()) > 0, "its hint");
+            assert_eq!(
+                described(&bar, &l, P::Replacement),
+                (
+                    "Replace with: nothing typed yet".to_owned(),
+                    "text-field",
+                    true
+                )
+            );
+            bar.typed_field_mut().unwrap().insert("dog");
+            let (idle, l) = shown(&bar, width);
+            for (part, label, role, enabled) in [
+                (P::Replacement, "Replace with: dog", "text-field", true),
+                (P::ReplaceOne, "Replace", "button", true),
+                (P::ReplaceAll, "Replace all", "button", true),
+                (P::ReplaceScope, "In selection", "checkbox", false),
+                (P::Query, "Find: cat", "text-field", true),
+                (P::Close, "Stop searching", "button", true),
+            ] {
+                assert_eq!(
+                    described(&bar, &l, part),
+                    (label.to_owned(), role, enabled),
+                    "{width}"
+                );
+            }
+            bar.set_replace_scope(true, true);
+            let (limited, _) = shown(&bar, width);
+            let corner = (row.scope.x + 4, row.scope.y + row.scope.height / 2);
+            assert_ne!(
+                idle.pixel(corner.0, corner.1),
+                limited.pixel(corner.0, corner.1)
+            );
+            assert_eq!(bar.checked(P::ReplaceScope), Some(true));
         }
     }
 

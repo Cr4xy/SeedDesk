@@ -164,7 +164,7 @@ fn attaching_browser_facets_preserves_the_collected_host_root_modal_and_work() {
         ));
         let before = answer.nodes.clone();
         let total = answer.nodes_total;
-        super::inspect::attach_panel_identity(&chooser, &mut answer);
+        super::inspect::attach_panel_inventory(&chooser, &mut answer);
         crate::inspect::attach_browser_inventory(&chooser.browser, &mut answer);
         assert_browser_values(&answer, ContentState::Ready);
         assert_eq!(
@@ -179,7 +179,7 @@ fn attaching_browser_facets_preserves_the_collected_host_root_modal_and_work() {
             assert_eq!(after.interaction, before.interaction);
         }
         let attached = serde_json::to_value(&answer).unwrap();
-        super::inspect::attach_panel_identity(&chooser, &mut answer);
+        super::inspect::attach_panel_inventory(&chooser, &mut answer);
         crate::inspect::attach_browser_inventory(&chooser.browser, &mut answer);
         assert_eq!(
             serde_json::to_value(&answer).unwrap(),

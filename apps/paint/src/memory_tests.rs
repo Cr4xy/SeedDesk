@@ -278,44 +278,23 @@ fn a_save_while_the_carried_piece_cannot_be_put_down_fails_and_writes_no_hole() 
 }
 
 #[test]
-fn an_export_while_the_carried_piece_cannot_be_put_down_fails_and_the_window_can_close() {
-    use seeddesk_app_documents::commands::DOCUMENT_COMMAND_START;
+fn a_copy_there_is_no_memory_for_is_refused_before_anything_is_asked_or_put_down() {
     use seeddesk_app_media::picture::memory::with_free;
     let mut app = app();
-    let held = app.jpeg_export.withhold_for_test();
     let _picture = carried_square(&mut app);
     let before = state(&app);
-    with_free(Some(TOO_LITTLE), || {
-        app.export_jpeg("carried.jpg".into(), 85);
-    });
-    assert!(held.borrow().is_empty());
+    with_free(Some(TOO_LITTLE), || app.run(Command::ExportJpeg));
+    assert!(app.dialog.is_none());
     assert_eq!(state(&app), before);
-    assert!(!app.jpeg_export.busy());
-    let failure = app.jpeg_export.failures().next().unwrap().clone();
-    assert_eq!(failure.path, PathBuf::from("carried.jpg"));
+    assert!(app.status.is_trouble());
     assert!(
-        failure.reason.to_string().contains("needs about"),
-        "{}",
-        failure.reason
-    );
-    assert_eq!(
-        app.jpeg_export.state,
-        crate::exports::State::Failed(failure.path.clone(), failure.reason.clone())
-    );
-    app.tick(0);
-    assert!(app.status.is_trouble(), "{}", app.status.text());
-    assert!(
-        app.status.text().contains("carried.jpg"),
+        app.status.text().contains("needs about"),
         "{}",
         app.status.text()
     );
-    app.request_close();
-    assert!(!app.close_after_export);
-    assert!(app.jpeg_export.acknowledge_failure(failure.id));
-    app.request_close();
-    assert!(!app.close_after_export);
-    assert!(app.run_window_command(DOCUMENT_COMMAND_START));
-    assert!(app.effects.contains(&Effect::Exit));
+    app.run(Command::ExportJpeg);
+    assert!(app.dialog.is_some(), "there is room again");
+    assert_eq!(state(&app), before);
 }
 
 /// A GIF of a few dozen bytes stating a 65535 by 65535 screen.

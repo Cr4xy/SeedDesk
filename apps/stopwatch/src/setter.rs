@@ -4,7 +4,7 @@
 use seeddesk_app_drawing::geom::Rect;
 use seeddesk_app_drawing::widget::WidgetSource;
 use seeddesk_app_drawing::widget_source;
-use seeddesk_app_layout::{Host, Insets, Tree};
+use seeddesk_app_layout::{Host, Insets, Length, Tree};
 use seeddesk_app_widgets::date_picker;
 use seeddesk_app_widgets::field::Field;
 use seeddesk_app_widgets::scroll_view::Extent;
@@ -31,14 +31,14 @@ pub struct Setter {
 impl Setter {
     #[must_use]
     pub fn new(app: &App, area: Rect) -> Self {
-        let mut tree = describe(app);
+        let mut tree = describe(app, area.width);
         tree.place(&app.text, area, &Face::at_rest(app));
         Self { area, tree }
     }
 
     #[must_use]
     pub fn height(app: &App, width: i32) -> i32 {
-        describe(app).natural_size(&app.text, width).1
+        describe(app, width).natural_size(&app.text, width).1
     }
 
     fn at(&self, target: Target) -> Rect {
@@ -114,37 +114,49 @@ impl Setter {
     }
 }
 
-fn describe(app: &App) -> Tree<Target> {
+fn describe(app: &App, width: i32) -> Tree<Target> {
     let gap = theme::role_gap();
+    let pad = theme::role_padding();
+    let label_size = theme::text_size();
+    let name_label_w = app.text.measure(text(app::NAME_LABEL), label_size);
+    let set_label_w = app.text.measure(text(app::SET_LABEL), label_size);
+    let min_hint_w = app
+        .text
+        .measure("5m · 90s · 1:30", theme::small_text_size());
+    let inner = width - pad * 2;
+    let show_hint = inner >= name_label_w + set_label_w + 150 + 150 + gap * 4 + min_hint_w;
     let mut tree = Tree::new();
-    tree.padding(Insets::xy(theme::role_padding(), gap), |inside| {
+    tree.padding(Insets::xy(pad, gap), |inside| {
         inside.column(gap, |column| {
             column
                 .row(gap, |line| {
                     line.label(text(app::NAME_LABEL))
                         .role("heading")
                         .colour(theme::role_text_muted())
-                        .min_width(theme::name_label_width())
                         .id(NAME_LABEL_ID)
                         .sources(&[DEFINITION]);
                     line.field(Target::NameField)
-                        .fixed_width(theme::name_field_width())
+                        .width(Length::Fill(5))
+                        .min_width(110)
+                        .max_width(theme::name_field_width())
                         .sources(&[DEFINITION, app::NAMING_ACTION]);
-                    line.spacer().fixed_width(gap);
                     line.label(text(app::SET_LABEL))
                         .role("heading")
                         .colour(theme::role_text_muted())
-                        .min_width(theme::field_label_width())
                         .sources(&[DEFINITION]);
                     line.field(Target::Field)
-                        .fixed_width(theme::field_width())
+                        .width(Length::Fill(5))
+                        .min_width(120)
+                        .max_width(theme::field_width())
                         .picker(Target::PickLength, format::LENGTH)
                         .sources(&[DEFINITION, app::TYPING_ACTION]);
-                    line.label(text(format::DURATION_HINT))
-                        .size(theme::small_text_size())
-                        .colour(theme::role_text_muted())
-                        .fill_width()
-                        .sources(&[DEFINITION]);
+                    if show_hint {
+                        line.label(text(format::DURATION_HINT))
+                            .size(theme::small_text_size())
+                            .colour(theme::role_text_muted())
+                            .width(Length::Fill(1))
+                            .sources(&[DEFINITION]);
+                    }
                 })
                 .fixed_height(theme::field_height());
             column

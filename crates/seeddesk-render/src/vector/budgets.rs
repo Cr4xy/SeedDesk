@@ -7,9 +7,10 @@ use seeddesk_scene::Vertex3D;
 
 pub use seeddesk_appearance::appearance::theme::bundle::AssetDecodeBudgets;
 pub use seeddesk_appearance::appearance::theme::bundle_assets::{
-    validate_audio_header, validate_font_header, validate_image_header, validate_wasm_header,
-    AssetCheckError, AudioFormat, AudioHeaderInfo, BundleBudgetTracker, CheckedBundleAsset,
-    ImageFormat, ImageHeaderInfo, SvgValidationSummary,
+    validate_audio_header, validate_background_image_png, validate_bundle_font,
+    validate_font_header, validate_image_header, validate_sample_audio_wav, validate_text_asset,
+    validate_wasm_header, validate_wav_audio, AssetCheckError, AudioFormat, AudioHeaderInfo,
+    BundleBudgetTracker, CheckedBundleAsset, ImageFormat, ImageHeaderInfo, SvgValidationSummary,
 };
 
 /// Validates an SVG without building a tree: checks size, UTF-8, nesting depth, absence of entity

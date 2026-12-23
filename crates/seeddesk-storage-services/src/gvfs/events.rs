@@ -101,6 +101,12 @@ pub enum Event {
         #[serde(default)]
         receipt: Option<super::unmount_receipt::NativeResult>,
     },
+    /// More of a listing still being read, ahead of its `Enumerated`.
+    EnumeratedPart {
+        ticket: u64,
+        entries: Vec<Entry>,
+    },
+    /// The end of a listing, with the entries no part carried yet.
     Enumerated {
         ticket: u64,
         enumeration: Enumeration,

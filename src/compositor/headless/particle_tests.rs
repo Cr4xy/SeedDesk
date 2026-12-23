@@ -2,8 +2,8 @@
 //! generation's CPU reference sprite for sprite.
 use super::*;
 use crate::desktop_protocol::{
-    GpuScene, ParticleColouring, ParticleEmitter, ParticleLayer, ParticleSpawn, ParticleSprite,
-    SceneRect,
+    CustomParticleSprite, GpuScene, ParticleColouring, ParticleEmitter, ParticleLayer,
+    ParticleSpawn, ParticleSprite, SceneRect,
 };
 use crate::generation_primitives::reference;
 const OUTPUT: &str = "Virtual-1";
@@ -27,6 +27,7 @@ fn one(id: u64, sprite: ParticleSprite, at: [i32; 2], size: u32, glow: u16) -> P
         seed: id * 31,
         layer: ParticleLayer::Windows,
         sprite,
+        custom_sprite: None,
         spawn: ParticleSpawn::Point { at },
         carrier: None,
         delay_micros: 0,
@@ -320,4 +321,256 @@ fn built_in_particles_render_while_repository_theme_suppresses_theme_particles()
         before.pixel(600, 500),
         "lock screen must suppress built-in particles too"
     );
+}
+
+fn declarative_test_sprites() -> Vec<CustomParticleSprite> {
+    use seeddesk_ui::appearance::theme::particles::{CustomSprite, SpriteShape, SpriteTone};
+
+    let diamond = CustomSprite {
+        tumble_shade: true,
+        shapes: vec![
+            SpriteShape::Polygon {
+                points: vec![[0.0, -0.96], [0.76, 0.0], [0.0, 0.96], [-0.76, 0.0]],
+                tone: SpriteTone::Own,
+                opacity: 1.0,
+                cut: false,
+            },
+            SpriteShape::Polygon {
+                points: vec![[0.0, -0.92], [0.0, 0.0], [-0.72, 0.0]],
+                tone: SpriteTone::Highlight,
+                opacity: 0.45,
+                cut: false,
+            },
+            SpriteShape::Polygon {
+                points: vec![[0.0, 0.0], [0.72, 0.0], [0.0, 0.92]],
+                tone: SpriteTone::Shade,
+                opacity: 0.9,
+                cut: false,
+            },
+            SpriteShape::Circle {
+                center: [-0.14, -0.22],
+                radius: 0.18,
+                tone: SpriteTone::Highlight,
+                opacity: 0.72,
+                cut: false,
+            },
+            SpriteShape::Stroke {
+                points: vec![[0.0, -0.92], [0.72, 0.0], [0.0, 0.92], [-0.72, 0.0]],
+                width: 0.10,
+                closed: true,
+                tone: SpriteTone::Rim,
+                opacity: 0.85,
+                cut: false,
+            },
+        ],
+    };
+
+    let medallion = CustomSprite {
+        tumble_shade: false,
+        shapes: vec![
+            SpriteShape::Circle {
+                center: [0.0, 0.0],
+                radius: 0.88,
+                tone: SpriteTone::Own,
+                opacity: 1.0,
+                cut: false,
+            },
+            SpriteShape::Ring {
+                center: [0.0, 0.0],
+                radius: 0.80,
+                width: 0.14,
+                tone: SpriteTone::Rim,
+                opacity: 0.8,
+                cut: false,
+            },
+            SpriteShape::Circle {
+                center: [0.0, 0.0],
+                radius: 0.34,
+                tone: SpriteTone::Own,
+                opacity: 1.0,
+                cut: true,
+            },
+        ],
+    };
+
+    let svg_chevron = CustomSprite {
+        tumble_shade: true,
+        shapes: vec![
+            SpriteShape::Path {
+                d: "M 0 -0.9 L 0.85 0.1 h -0.35 v 0.75 H -0.5 V 0.1 l -0.35 0 Z".into(),
+                stroke_width: None,
+                tone: SpriteTone::Own,
+                opacity: 1.0,
+                cut: false,
+            },
+            SpriteShape::Path {
+                d: "m -0.45 0.0 l 0.45 -0.45 l 0.45 0.45".into(),
+                stroke_width: Some(0.12),
+                tone: SpriteTone::Highlight,
+                opacity: 0.8,
+                cut: false,
+            },
+        ],
+    };
+
+    [diamond, medallion, svg_chevron]
+        .into_iter()
+        .map(|spec| {
+            let raster = spec.rasterize().expect("fixture sprite rasterizes");
+            CustomParticleSprite {
+                id: raster.id,
+                width: raster.width,
+                height: raster.height,
+                tumble_shade: raster.tumble_shade,
+                rgba: std::sync::Arc::from(raster.rgba),
+            }
+        })
+        .collect()
+}
+
+/// Custom vector/SVG particle sprites drawn through Broker GLES match the CPU reference within
+/// <= 2 LSB across rotation, stretch, tumble (front/back), opacity, halo glow, cutouts, and
+/// multiple tints; invalid custom sprite declarations refuse atomically.
+#[test]
+fn custom_particle_sprites_match_cpu_reference_and_reject_invalid_payloads() {
+    seeddesk_test_seal::seal_test!();
+    let mut session = start();
+    let before = session.render_output(OUTPUT);
+    let sprites = declarative_test_sprites();
+    let (diamond_id, medallion_id, chevron_id) = (sprites[0].id, sprites[1].id, sprites[2].id);
+
+    let make = |id: u64,
+                custom_id: u64,
+                at: [i32; 2],
+                size: u32,
+                glow: u16,
+                flutter: u32,
+                colour: [u8; 4]| {
+        let mut e = one(id, ParticleSprite::Dot, at, size, glow);
+        e.custom_sprite = Some(custom_id);
+        e.flutter_millihertz = flutter;
+        e.colours = vec![colour];
+        e
+    };
+
+    let mut stretched_chevron = make(
+        104,
+        chevron_id,
+        [520 * PX, 320 * PX],
+        28 * PX as u32,
+        650,
+        400,
+        [70, 210, 175, 220],
+    );
+    stretched_chevron.speed = [320 * PX as u32, 320 * PX as u32];
+    stretched_chevron.direction = 35_000;
+    stretched_chevron.align = true;
+    stretched_chevron.stretch_ms = 120;
+
+    let emitters = vec![
+        // Faceted diamond with tumble + gold tint (no halo)
+        make(
+            101,
+            diamond_id,
+            [140 * PX, 180 * PX],
+            48 * PX as u32,
+            0,
+            600,
+            [245, 175, 55, 240],
+        ),
+        // Faceted diamond with crimson tint + halo + partial opacity
+        make(
+            102,
+            diamond_id,
+            [300 * PX, 180 * PX],
+            36 * PX as u32,
+            750,
+            750,
+            [225, 65, 95, 180],
+        ),
+        // Cutout medallion with cobalt tint + halo
+        make(
+            103,
+            medallion_id,
+            [460 * PX, 180 * PX],
+            44 * PX as u32,
+            500,
+            0,
+            [75, 145, 250, 235],
+        ),
+        // Rotated & stretched SVG chevron with emerald tint + tumble + halo
+        stretched_chevron,
+    ];
+
+    let scene = GpuScene {
+        particles: emitters,
+        custom_particle_sprites: sprites.clone(),
+        ..GpuScene::default()
+    };
+    adopt(&mut session, scene.clone()).unwrap();
+    let shown = session.render_output(OUTPUT);
+    assert_ne!(shown.pixels, before.pixels);
+
+    let particles = scene
+        .particles
+        .iter()
+        .rev()
+        .flat_map(|emitter| emitter.particles_at(0))
+        .collect::<Vec<_>>();
+    assert_eq!(particles.len(), 4);
+
+    let mut expected = before.pixels.clone();
+    reference::particles::draw_particles_linear_with_sprites(
+        &mut reference::RgbaCanvas {
+            pixels: &mut expected,
+            size: [800, 600],
+            viewport: viewport(),
+            scale_percent: 100,
+        },
+        &particles,
+        &scene.custom_particle_sprites,
+    )
+    .unwrap();
+
+    let worst = shown
+        .pixels
+        .iter()
+        .zip(&expected)
+        .enumerate()
+        .max_by_key(|(_, (a, b))| a.abs_diff(**b))
+        .map(|(index, (a, b))| (index / 4 % 800, index / 4 / 800, a.abs_diff(*b)))
+        .unwrap();
+    assert!(
+        worst.2 <= 2,
+        "GPU/reference custom particle sprite mismatch exceeds 2 LSB at {worst:?}"
+    );
+
+    // Invalid custom sprite payloads refuse atomically without altering the standing scene.
+    let standing = session.runtime.wayland.desktop_appearance.clone();
+    // Dangling sprite id
+    assert!(adopt(
+        &mut session,
+        GpuScene {
+            particles: scene.particles.clone(),
+            custom_particle_sprites: Vec::new(),
+            ..GpuScene::default()
+        },
+    )
+    .is_err());
+    assert_eq!(session.runtime.wayland.desktop_appearance, standing);
+
+    // Non-transparent border texel
+    let mut bad_border = sprites[0].clone();
+    let mut bytes = bad_border.rgba.to_vec();
+    bytes[3] = 255;
+    bad_border.rgba = std::sync::Arc::from(bytes);
+    assert!(adopt(
+        &mut session,
+        GpuScene {
+            custom_particle_sprites: vec![bad_border],
+            ..GpuScene::default()
+        },
+    )
+    .is_err());
+    assert_eq!(session.runtime.wayland.desktop_appearance, standing);
 }

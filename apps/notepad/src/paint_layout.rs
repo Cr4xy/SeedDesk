@@ -2,7 +2,7 @@
 //! coalesced worker; painting never builds or searches a large glyph index.
 use seeddesk_ui::text_layout::{
     visibility::{Builder, GlyphBoundsIndex, Rect},
-    FaceId, FontFace, LineLayout,
+    FaceId, LineLayout, OwnedFace,
 };
 use std::{
     collections::{HashMap, VecDeque},
@@ -50,7 +50,7 @@ struct Request {
     id: u64,
     line: Arc<LineLayout>,
     view: View,
-    faces: Vec<FontFace<'static>>,
+    faces: Vec<OwnedFace>,
 }
 struct Reply {
     key: Key,
@@ -80,6 +80,10 @@ struct Entry {
     seen: u64,
 }
 impl Entry {
+    /// Whether the worker prepares this row, and keeps an index of it.
+    fn large(&self) -> bool {
+        self.line.glyphs.len() > SMALL
+    }
     fn bytes(&self) -> usize {
         line_bytes(&self.line)
             + self
@@ -102,6 +106,7 @@ struct Mailbox {
     current: HashMap<Key, u64>,
     requests: VecDeque<Request>,
     replies: VecDeque<Reply>,
+    wake: crate::wake::Wake,
 }
 impl Mailbox {
     fn prune_stale(&mut self) {
@@ -150,7 +155,8 @@ impl Engine {
             self.rows.push_back(row);
             return Ok(index);
         }
-        let faces: HashMap<FaceId, _> = request.faces.iter().map(|face| (face.id, face)).collect();
+        let faces: HashMap<FaceId, _> =
+            request.faces.iter().map(|face| (face.id(), face)).collect();
         let mut metrics = HashMap::new();
         let mut builder = Builder::new(request.line.clone());
         let mut next = 0;
@@ -278,8 +284,12 @@ pub(crate) struct Owner {
     in_frame: bool,
     small: Engine,
     failed: bool,
+    /// A row the worker keeps an index of left the window since it was last told.
+    retired: bool,
     #[cfg(test)]
     manual: Engine,
+    #[cfg(test)]
+    prunes: usize,
 }
 impl Owner {
     pub fn new() -> Result<Self, String> {
@@ -325,6 +335,9 @@ impl Owner {
                                     && state.current.get(&reply.key) == Some(&reply.id)
                                 {
                                     state.replies.push_back(reply);
+                                    let wake = state.wake.clone();
+                                    drop(state);
+                                    wake.ring();
                                 }
                             }
                         }
@@ -341,19 +354,48 @@ impl Owner {
             in_frame: false,
             small: Engine::default(),
             failed: false,
+            retired: false,
             #[cfg(test)]
             manual: Engine::default(),
+            #[cfg(test)]
+            prunes: 0,
         })
     }
-    pub fn begin_frame(&mut self) {
-        self.frame = self.frame.wrapping_add(1);
+    /// What the worker rings once a row it was asked for is ready.
+    pub fn set_wake(&self, wake: crate::wake::Wake) {
+        self.shared.0.lock().unwrap().wake = wake;
+    }
+    /// A frame that repaints only a part of the window says nothing about the rows elsewhere in
+    /// it, so it belongs to the last whole frame and retires nothing.
+    pub fn begin_frame(&mut self, whole: bool) {
+        if whole {
+            self.frame = self.frame.wrapping_add(1);
+        }
         self.in_frame = true;
     }
-    pub fn end_frame(&mut self) {
-        self.entries.retain(|entry| entry.seen == self.frame);
+    pub fn end_frame(&mut self, whole: bool) {
+        self.in_frame = false;
+        if !whole {
+            return;
+        }
+        let (frame, mut retired) = (self.frame, self.retired);
+        self.entries.retain(|entry| {
+            let kept = entry.seen == frame;
+            retired |= !kept && entry.large();
+            kept
+        });
         self.small
             .rows
             .retain(|(key, _)| self.entries.iter().any(|entry| entry.key == *key));
+        // The worker holds nothing of the ordinary rows, so a window of those alone never
+        // takes its lock or wakes it.
+        if !std::mem::take(&mut self.retired) && !retired {
+            return;
+        }
+        #[cfg(test)]
+        {
+            self.prunes += 1;
+        }
         let mut state = self.shared.0.lock().unwrap();
         state
             .current
@@ -361,7 +403,6 @@ impl Owner {
         state.prune_stale();
         state.prune = true;
         self.shared.1.notify_one();
-        self.in_frame = false;
     }
     fn query_small(&mut self, index: &Arc<GlyphBoundsIndex>, view: View) -> Arc<[usize]> {
         self.small.query(index, view, &|| true).unwrap_or_else(|_| {
@@ -378,7 +419,7 @@ impl Owner {
         bold: bool,
         slanted: bool,
         view: View,
-        faces: impl FnOnce() -> Vec<FontFace<'static>>,
+        faces: impl FnOnce() -> Vec<OwnedFace>,
     ) -> Option<Arc<[usize]>> {
         let key = Key {
             line: Arc::as_ptr(line) as usize,
@@ -432,30 +473,37 @@ impl Owner {
             seen: self.frame,
         };
         let bytes = entry.bytes();
-        {
-            let mut state = self.shared.0.lock().unwrap();
-            while !self.entries.is_empty()
-                && (self.entries.len() >= HISTORY_ROWS
-                    || self
-                        .entries
-                        .iter()
-                        .map(Entry::bytes)
-                        .sum::<usize>()
-                        .saturating_add(bytes)
-                        > HISTORY_BYTES)
-            {
-                let Some(at) = self
+        let mut evicted = Vec::new();
+        while !self.entries.is_empty()
+            && (self.entries.len() >= HISTORY_ROWS
+                || self
                     .entries
                     .iter()
-                    .position(|entry| !self.in_frame || entry.seen != self.frame)
-                else {
-                    break;
-                };
-                let old = self.entries.remove(at).unwrap();
-                state.current.remove(&old.key);
+                    .map(Entry::bytes)
+                    .sum::<usize>()
+                    .saturating_add(bytes)
+                    > HISTORY_BYTES)
+        {
+            let Some(at) = self
+                .entries
+                .iter()
+                .position(|entry| !self.in_frame || entry.seen != self.frame)
+            else {
+                break;
+            };
+            let old = self.entries.remove(at).unwrap();
+            if old.large() {
+                evicted.push(old.key);
+            }
+        }
+        self.retired |= !evicted.is_empty();
+        if entry.large() || !evicted.is_empty() {
+            let mut state = self.shared.0.lock().unwrap();
+            for old in evicted {
+                state.current.remove(&old);
             }
             state.prune_stale();
-            if line.glyphs.len() > SMALL {
+            if entry.large() {
                 state.current.insert(key, request.id);
                 state.requests.retain(|old| old.key != key);
                 state.requests.push_back(request);
@@ -469,6 +517,9 @@ impl Owner {
         self.entries.iter().any(|entry| entry.indices.is_none())
     }
     pub fn poll(&mut self) -> bool {
+        if !self.pending() {
+            return false;
+        }
         let replies: Vec<_> = self.shared.0.lock().unwrap().replies.drain(..).collect();
         let mut changed = false;
         for reply in replies {
@@ -511,6 +562,11 @@ impl Owner {
             }
         }
         self.poll();
+    }
+    /// How often the worker was told that rows it indexed are gone.
+    #[cfg(test)]
+    pub fn prunes(&self) -> usize {
+        self.prunes
     }
     #[cfg(test)]
     pub fn counts(&self) -> (usize, usize) {

@@ -70,6 +70,9 @@ pub mod flake_gate;
 pub mod flake_hunt;
 pub mod gate;
 pub mod guardian;
+/// What this computer's own displays and programs showed, beside the Release
+/// Gate's checks, which run without a graphics card.
+pub mod hardware_evidence;
 pub mod harness_wishlist;
 pub mod host;
 /// How contended this machine is, and how much longer than written every
@@ -94,6 +97,7 @@ pub mod release_check_wait;
 pub mod release_checks;
 pub mod remote_runs;
 pub mod restart_wait;
+mod rust_toolchain_sync;
 /// `make sandbox-sweep`: every Test Job, kept going, in a chat gate's sandbox.
 pub mod sandbox_sweep;
 /// A chat whose first turn is a program rather than a model.
@@ -138,7 +142,6 @@ pub use seeddesk_mutator_paint::{
     picture_thumbnail, short_oid, themed, wishlist_referenced_id, Area, CivilTime,
     ClipboardImageKind, Color, DrawnPicture, Thumbnail, WISHLIST_REFERENCE_PREFIX,
 };
-pub use seeddesk_mutator_test_jobs::{gate_runners, test_jobs};
 pub use seeddesk_workflow::provider_usage::UsageWindow;
 pub use std::sync::atomic::AtomicI32;
 

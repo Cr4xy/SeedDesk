@@ -5,7 +5,7 @@
 use crate::grid::Line;
 use crate::screen::Screen;
 use seeddesk_app_widgets::find_bar::{
-    FindBar, Options, Part, Reading, Request, SearchResult as Found, Toward,
+    FindBar, Offers, Options, Part, Reading, Request, SearchResult as Found, Toward,
 };
 use seeddesk_app_window::shell::calloop::channel;
 use seeddesk_ui::stable_list::StableList;
@@ -135,6 +135,7 @@ impl Default for Search {
     fn default() -> Self {
         Self {
             bar: FindBar::new()
+                .offering(Offers::BOTH)
                 .opened_with_shift()
                 .f3_only_while_open()
                 .reading(Reading::Upwards)
@@ -183,7 +184,8 @@ impl Search {
         self.running = None;
         self.worker = None;
         self.failed = true;
-        self.trouble = Some("SeedTerm could not finish searching the scrollback.".into());
+        self.trouble =
+            Some(crate::locale::text("SeedTerm could not finish searching the scrollback.").into());
     }
     pub fn pointer(&mut self, over: bool) -> bool {
         if let Some(ready) = self.availability.pointer(over) {
@@ -268,9 +270,16 @@ impl Search {
         {
             self.scans += 1;
         }
+        // While an alternate screen is showing, hide primary scrollback just as
+        // `terminal_text` does so Find only matches visible alternate content.
+        let begin = if screen.modes.alternate {
+            screen.maximum_view()
+        } else {
+            0
+        };
         let snapshot = Snapshot {
             key: key.clone(),
-            lines: (0..screen.total_rows())
+            lines: (begin..screen.total_rows())
                 .filter_map(|row| {
                     screen
                         .line(row)
@@ -317,8 +326,10 @@ impl Search {
                     }
                     Err(error) => {
                         self.failed = true;
-                        self.trouble =
-                            Some(format!("SeedTerm could not search the scrollback: {error}"));
+                        self.trouble = Some(format!(
+                            "{} {error}",
+                            crate::locale::text("SeedTerm could not search the scrollback.")
+                        ));
                         return None;
                     }
                 }
@@ -333,8 +344,10 @@ impl Search {
                 Ok(()) => self.running = Some(key),
                 Err(error) => {
                     self.failed = true;
-                    self.trouble =
-                        Some(format!("SeedTerm could not search the scrollback: {error}"))
+                    self.trouble = Some(format!(
+                        "{} {error}",
+                        crate::locale::text("SeedTerm could not search the scrollback.")
+                    ));
                 }
             }
             None
@@ -782,6 +795,35 @@ mod tests {
         );
         assert!(!search.look(2, &screen), "unchanged corpus");
         assert_eq!(search.bar.matches().len(), 2);
+    }
+
+    #[test]
+    fn match_case_whole_word_and_alternate_screen_exclusion() {
+        let screen = screen(30, b"make Make remake\r\n");
+        let mut search = Search::default();
+        search.bar.open(Some("make"));
+        search.look(1, &screen);
+        assert_eq!(search.hits.len(), 3);
+        search
+            .bar
+            .toggle(seeddesk_app_widgets::find_bar::Toggle::MatchCase);
+        search.look(1, &screen);
+        assert_eq!(search.hits.len(), 2);
+        search
+            .bar
+            .toggle(seeddesk_app_widgets::find_bar::Toggle::WholeWord);
+        search.look(1, &screen);
+        assert_eq!(search.hits.len(), 1);
+        assert_eq!((search.hits[0].start, search.hits[0].end), (0, 4));
+
+        // Primary scrollback stays hidden while alternate screen is active.
+        let mut alt = screen;
+        alt.feed(b"primary_secret\r\n\r\n\r\n\r\n\r\n\x1b[?1049halt_only");
+        assert!(alt.maximum_view() > 0);
+        let secret = searched(&alt, "primary_secret");
+        assert!(secret.hits.is_empty());
+        let visible = searched(&alt, "alt_only");
+        assert_eq!(visible.hits.len(), 1);
     }
 
     #[test]

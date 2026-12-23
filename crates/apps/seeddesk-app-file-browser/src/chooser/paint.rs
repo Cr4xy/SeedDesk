@@ -7,6 +7,7 @@ use crate::canvas::Canvas;
 use crate::choice::{self, SegmentedStyle};
 use crate::chooser::layout::Layout;
 use crate::chooser::{Chooser, Target};
+use crate::combobox;
 use crate::geom::Rect;
 use crate::paint::{self, Look};
 use crate::text::Align;
@@ -19,6 +20,32 @@ pub const PANEL_DRAW: WidgetSource = widget_source!(Draw);
 /// Caller paints its own window first, then calls this; the scrim dims rather than replaces what is
 /// behind so the question stays visually tied to it.
 pub fn frame(canvas: &mut Canvas, chooser: &Chooser) {
+    panel(canvas, chooser);
+    in_front(canvas, chooser);
+}
+
+/// What stands over the panel: the open list of filters, or a question. A
+/// host adding its own rows to the panel paints them before this.
+pub fn in_front(canvas: &mut Canvas, chooser: &Chooser) {
+    let layout = chooser.layout();
+    if let Some(list) = &layout.filter_options {
+        combobox::options(
+            canvas,
+            &chooser.browser.text,
+            list,
+            |index| {
+                let filter = chooser.filters().get(index)?;
+                Some(filter.label.as_str())
+            },
+            chooser.filter_list.highlighted(),
+            chooser.active_filter(),
+        );
+    }
+    replacement(canvas, chooser, layout);
+}
+
+/// Everything of [`frame`] that nothing else stands behind.
+pub fn panel(canvas: &mut Canvas, chooser: &Chooser) {
     let layout = chooser.layout();
     if chooser.fills_the_window() {
         // The question's bands above and below the browser are bars of File
@@ -37,6 +64,8 @@ pub fn frame(canvas: &mut Canvas, chooser: &Chooser) {
         }
     } else {
         canvas.fill_blended(layout.scrim, theme::role_scrim(), theme::role_scrim_alpha());
+        // What the panel dims is behind it: a press there selects nothing.
+        canvas.cover(layout.scrim);
         canvas.fill_outlined(
             layout.panel,
             theme::role_dialog_radius(),
@@ -67,12 +96,54 @@ pub fn frame(canvas: &mut Canvas, chooser: &Chooser) {
     name(canvas, chooser, layout);
     answer(canvas, chooser, layout);
     footer(canvas, chooser, layout);
-    replacement(canvas, chooser, layout);
+}
+
+/// Every waiting mark [`frame`] turns: the browser's, and the one on the
+/// answer while the question is being answered.
+pub fn spinners(chooser: &Chooser) -> Vec<Rect> {
+    let layout = chooser.layout();
+    let mut marks = Vec::new();
+    if chooser.showing_place().is_none() && !layout.browser.is_empty() {
+        marks = paint::spinners(&chooser.browser);
+        for mark in &mut marks {
+            *mark = mark.intersect(layout.browser);
+        }
+    }
+    if chooser.confirm_busy() {
+        marks.push(confirm_spinner(layout.confirm));
+    }
+    marks.retain(|mark| !mark.is_empty());
+    marks
+}
+
+/// How much of the verb's button its waiting mark takes.
+pub(super) fn waiting_side() -> i32 {
+    seeddesk_ui::appearance::metric(12)
+}
+
+/// Where the verb stands beside the mark.
+pub(super) fn confirm_words(confirm: Rect) -> Rect {
+    Rect::new(
+        confirm.x,
+        confirm.y,
+        (confirm_spinner(confirm).x - confirm.x).max(0),
+        confirm.height,
+    )
+}
+
+fn confirm_spinner(confirm: Rect) -> Rect {
+    let side = waiting_side();
+    Rect::new(
+        confirm.right() - side - theme::role_gap() / 2,
+        confirm.centre_y() - side / 2,
+        side,
+        side,
+    )
 }
 
 /// The heading, which states the one kind of file when there is only one to
 /// state rather than offering a choice nobody can make differently.
-fn title_of(chooser: &Chooser) -> String {
+pub(super) fn title_of(chooser: &Chooser) -> String {
     let purpose = chooser.heading();
     match chooser.filters() {
         [only] if !only.offers_everything() => crate::localization::format_with_detail(
@@ -206,7 +277,12 @@ fn items(canvas: &mut Canvas, chooser: &Chooser, layout: &Layout) {
             theme::role_text_muted()
         };
         let row_label = chooser.item_label(*index).expect("laid-out place item");
-        let (label, detail) = inner.split_left(inner.width * 2 / 3);
+        let (label, rest) = inner.split_left(if item.detail.is_empty() {
+            inner.width
+        } else {
+            inner.width * 2 / 3
+        });
+        let (_, detail) = rest.split_left(theme::role_gap());
         text.draw_in(
             canvas,
             label,
@@ -241,7 +317,15 @@ fn name(canvas: &mut Canvas, chooser: &Chooser, layout: &Layout) {
         theme::text_size(),
         theme::role_text_muted(),
     );
-    crate::controls::field(canvas, text, layout.name, &chooser.name, chooser.naming());
+    crate::controls::field_box(
+        canvas,
+        text,
+        layout.name,
+        crate::controls::field_text_area(layout.name),
+        &chooser.name,
+        chooser.name_has_keys(),
+        "",
+    );
 }
 
 pub const ANSWER_DRAW: WidgetSource = widget_source!(Draw);
@@ -320,6 +404,26 @@ fn footer(canvas: &mut Canvas, chooser: &Chooser, layout: &Layout) {
         );
     }
 
+    if !layout.filter_box.is_empty() {
+        combobox::field(
+            canvas,
+            text,
+            layout.filter_box,
+            chooser
+                .filters()
+                .get(chooser.active_filter())
+                .map_or("", |filter| filter.label.as_str()),
+            combobox::Look {
+                enabled: true,
+                hovered: hovered == Some(Target::FilterBox),
+                pressed: pressed == Some(Target::FilterBox),
+                open: layout.filter_options.is_some(),
+                focused: chooser.filter_has_keys(),
+            },
+            &crate::controls::FieldStyle::standard(),
+        );
+    }
+
     paint::button(
         canvas,
         text,
@@ -332,30 +436,42 @@ fn footer(canvas: &mut Canvas, chooser: &Chooser, layout: &Layout) {
     );
     // The verb is only offered when there is something for it to act on, so
     // pressing it is never the way to find out that nothing was chosen.
-    paint::button(
-        canvas,
-        text,
-        layout.confirm,
-        chooser.verb(),
-        Look::Primary,
-        chooser.confirm_enabled(),
-        hovered == Some(Target::Confirm),
-        pressed == Some(Target::Confirm),
-    );
-    if chooser.confirm_busy() {
-        let side = seeddesk_ui::appearance::metric(12);
-        canvas.spinner(
-            Rect::new(
-                layout.confirm.right() - side - theme::role_gap() / 2,
-                layout.confirm.centre_y() - side / 2,
-                side,
-                side,
-            ),
-            2,
-            chooser.browser.spinner_phase(),
-            theme::role_text_muted(),
+    if !chooser.confirm_busy() {
+        paint::button(
+            canvas,
+            text,
+            layout.confirm,
+            chooser.verb(),
+            Look::Primary,
+            chooser.confirm_enabled(),
+            hovered == Some(Target::Confirm),
+            pressed == Some(Target::Confirm),
         );
+        return;
     }
+    let style = crate::controls::ButtonStyle::standard(Look::Primary);
+    crate::controls::marked_button(
+        canvas,
+        layout.confirm,
+        &style,
+        ButtonState::Disabled,
+        |canvas, _, ink| {
+            text.draw_in(
+                canvas,
+                confirm_words(layout.confirm),
+                Align::Centre,
+                chooser.verb(),
+                style.label_size,
+                ink,
+            );
+        },
+    );
+    canvas.spinner(
+        confirm_spinner(layout.confirm),
+        2,
+        chooser.browser.spinner_phase(),
+        theme::role_text_muted(),
+    );
 }
 
 pub const REPLACEMENT_DRAW: WidgetSource = widget_source!(Draw);

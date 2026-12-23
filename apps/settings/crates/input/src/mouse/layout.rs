@@ -11,16 +11,28 @@ use seeddesk_app_drawing::widget_source;
 use seeddesk_app_widgets::chart::axis::Span;
 use seeddesk_app_widgets::chart::series::{Look, Series};
 use seeddesk_app_widgets::chart::{Axis, Chart, Ticks};
+use seeddesk_app_widgets::choice;
+use seeddesk_app_widgets::controls::Look as ButtonLook;
 use seeddesk_app_widgets::scroll_view::Extent;
+use seeddesk_app_widgets::scrollbar::Scrollbar;
 use seeddesk_app_widgets::slider::{self, Slider, SliderStyle};
 use seeddesk_app_widgets::split_pane::{Split, SplitStyle};
 use seeddesk_app_widgets::status_line::Style;
 
 pub const DEFINITION: WidgetSource = widget_source!(Definition);
 pub const RAIL_SPLIT: WidgetSource = widget_source!(Definition);
-/// Header button widths sized for their longest text labels rather than square icon buttons.
+/// The narrowest the header's buttons are drawn, however short their labels.
 const REFRESH_WIDTH: i32 = 96;
 const RESET_WIDTH: i32 = 148;
+/// Everything the header's buttons may say, the busy words included: each button is as wide as its
+/// longest label, so it never changes size under the pointer while the desktop answers.
+pub const REFRESH_LABELS: [&str; 2] = ["Refresh", "Refreshing…"];
+pub const ACTION_LABELS: [&str; 4] = [
+    "Reset this device",
+    "Resetting device…",
+    "Forget device history",
+    "Forgetting device history…",
+];
 pub const HIT_TEST: WidgetSource = widget_source!(HitTest);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -46,6 +58,7 @@ pub struct RailLayout {
     pub rows: Vec<DeviceRow>,
     pub note: Rect,
     pub extent: Extent,
+    pub bar: Scrollbar,
 }
 
 fn rail_capacity(rows_area: Rect) -> usize {
@@ -97,6 +110,17 @@ impl ChoiceCard {
 pub struct SwitchLayout {
     pub switch: Switch,
     pub card: ChoiceCard,
+}
+
+/// How far each turn of the wheel scrolls: one row of answers, the last of which is the default.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct WheelLayout {
+    pub area: Rect,
+    pub reading: Rect,
+    pub explanation: Rect,
+    pub row: Rect,
+    pub answers: [Rect; model::WHEEL_ANSWERS],
+    pub dot: Rect,
 }
 
 /// Minimal vertical padding (4px) so all settings fit in the default window height without
@@ -202,6 +226,8 @@ pub struct Layout {
     pub speed: SpeedLayout,
     pub acceleration: AccelerationLayout,
     pub switches: Vec<SwitchLayout>,
+    /// Only for a device whose wheel can be changed.
+    pub wheel: Option<WheelLayout>,
     pub practice: PracticeLayout,
     pub note: Rect,
     pub note_detail: Rect,
@@ -209,6 +235,7 @@ pub struct Layout {
     /// text sizes stay reachable instead of clipping off the bottom.
     pub settings: Rect,
     pub settings_extent: Extent,
+    pub settings_bar: Scrollbar,
     pub status: Rect,
 }
 
@@ -260,9 +287,18 @@ impl Layout {
                 .copied()
                 .unwrap_or(Rect::EMPTY)
                 .intersect(self.settings),
-            Target::Track | Target::Pad | Target::WheelAmount(_) | Target::ResetWheelAmount => {
-                Rect::EMPTY
-            }
+            Target::WheelAmount(_) | Target::ResetWheelAmount => self
+                .wheel
+                .and_then(|wheel| {
+                    (0..model::WHEEL_ANSWERS)
+                        .find(|answer| wheel_target(*answer) == target)
+                        .map(|answer| wheel.answers[answer])
+                })
+                .unwrap_or(Rect::EMPTY)
+                .intersect(self.settings),
+            Target::RailScrollbar => self.rail.bar.track,
+            Target::SettingsScrollbar => self.settings_bar.track,
+            Target::Track | Target::Pad => Rect::EMPTY,
         }
     }
 
@@ -283,6 +319,12 @@ impl Layout {
             if area.holds(x, y) {
                 return Some(target);
             }
+        }
+        if self.rail.bar.press(x, y).is_some() {
+            return Some(Target::RailScrollbar);
+        }
+        if self.settings_bar.press(x, y).is_some() {
+            return Some(Target::SettingsScrollbar);
         }
         if let Some(row) = self.rail.rows.iter().find(|row| row.area.holds(x, y)) {
             return Some(Target::Device(row.device));
@@ -314,6 +356,12 @@ impl Layout {
                 return Some(Target::Answer(switch, answer));
             }
         }
+        if let Some(answer) = self
+            .wheel
+            .and_then(|wheel| choice::hit(&wheel.answers, x, y))
+        {
+            return Some(wheel_target(answer));
+        }
         self.practice.pad.holds(x, y).then_some(Target::Pad)
     }
 
@@ -335,7 +383,12 @@ impl Layout {
     #[must_use]
     pub fn enabled(&self, app: &App, target: Target) -> bool {
         match target {
-            Target::Refresh | Target::Filter | Target::Device(_) | Target::Pad => true,
+            Target::Refresh
+            | Target::Filter
+            | Target::Device(_)
+            | Target::Pad
+            | Target::RailScrollbar
+            | Target::SettingsScrollbar => true,
             Target::Reset => app.changeable() && app.overridden(),
             Target::ForgetHistory => app.offers_forget_history(),
             Target::Step(notches) => app.changeable() && app.can_step(notches),
@@ -346,6 +399,64 @@ impl Layout {
             Target::Enabled(_) => app.offers_enabled(),
             Target::WheelAmount(_) | Target::ResetWheelAmount => app.offers_wheel_scroll_factor(),
         }
+    }
+}
+
+/// What pressing one answer of the wheel's row asks for.
+#[must_use]
+pub fn wheel_target(answer: usize) -> Target {
+    model::WHEEL_PERCENTS
+        .get(answer)
+        .map_or(Target::ResetWheelAmount, |percent| {
+            Target::WheelAmount(*percent)
+        })
+}
+
+/// The scrollbar beside `area`, standing in the middle of the padding right of it.
+fn bar_beside(area: Rect) -> Rect {
+    let width = theme::scrollbar_width();
+    Rect::new(
+        area.right() + (theme::padding() - width) / 2,
+        area.y,
+        width,
+        area.height,
+    )
+}
+
+/// How wide a header button has to be for the longest of `labels` in the current language.
+fn button_width(app: &App, labels: &[&'static str], least: i32) -> i32 {
+    let style = crate::theme::button(ButtonLook::Plain, theme::text_size());
+    let words = labels
+        .iter()
+        .map(|label| app.text.measure(t(label), style.label_size))
+        .max()
+        .unwrap_or(0);
+    theme::metric(least).max(words + 2 * style.label_inset.max(theme::metric(10)))
+}
+
+fn wheel_in(app: &App, area: Rect) -> WheelLayout {
+    let inner = area.inset(theme::switch_padding());
+    let (words, row) = inner.split_bottom(theme::button_height());
+    let (title, rest) = words.split_top(theme::card_heading());
+    let (explanation, _) = rest.split_top(theme::switch_explanation());
+    let (reading, dot) = title_with_dot(title, 10);
+    let labels = std::array::from_fn::<_, { model::WHEEL_ANSWERS }, _>(model::wheel_answer);
+    let width = choice::segmented_width(
+        &app.text,
+        &labels.each_ref().map(String::as_str),
+        &theme::segmented(),
+    )
+    .max(theme::segment_width() * model::WHEEL_ANSWERS as i32)
+    .min(row.width);
+    let row = Rect { width, ..row };
+    let placed = choice::segments(row, model::WHEEL_ANSWERS);
+    WheelLayout {
+        area,
+        reading,
+        explanation,
+        row,
+        answers: std::array::from_fn(|answer| placed[answer]),
+        dot,
     }
 }
 
@@ -434,9 +545,10 @@ pub fn compute(app: &App) -> Layout {
     let (body, status) = rest.split_bottom(Style::document().height);
 
     let inner = header.inset_xy(theme::padding(), 8);
-    let (naming, buttons) =
-        inner.split_right(theme::metric(REFRESH_WIDTH) + theme::gap() + theme::metric(RESET_WIDTH));
-    let (refresh, reset) = split_gap_left(buttons, theme::metric(REFRESH_WIDTH), theme::gap());
+    let refresh_width = button_width(app, &REFRESH_LABELS, REFRESH_WIDTH);
+    let action_width = button_width(app, &ACTION_LABELS, RESET_WIDTH);
+    let (naming, buttons) = inner.split_right(refresh_width + theme::gap() + action_width);
+    let (refresh, reset) = split_gap_left(buttons, refresh_width, theme::gap());
     let refresh = Rect::centred_in(refresh, refresh.width, theme::button_height());
     let reset = Rect::centred_in(reset, reset.width, theme::button_height());
     let naming = trim_right(naming, theme::gap());
@@ -492,6 +604,7 @@ pub fn compute(app: &App) -> Layout {
         note: Rect::new(rows_area.x, rows_area.y, rows_area.width, 56),
         rows,
         extent,
+        bar: app.rail_scroll.bar(bar_beside(rows_area), extent),
     };
 
     // Settings lay out at natural height and scroll via offset; at default text and window size
@@ -501,7 +614,15 @@ pub fn compute(app: &App) -> Layout {
         theme::speed_card_height() + theme::gap() + theme::acceleration_card_height();
     let switches_height = theme::switch_height() * Switch::ROWS.len() as i32
         + theme::switch_gap() * (Switch::ROWS.len() as i32 - 1);
-    let wanted = touchpad_height() + theme::gap() + cards_height.max(switches_height);
+    let columns_height = cards_height.max(switches_height);
+    // A card that only some devices have comes after the ones they all have, so choosing another
+    // device moves none of those.
+    let wheel_room = if app.offers_wheel_scroll_factor() {
+        theme::gap() + theme::switch_height()
+    } else {
+        0
+    };
+    let wanted = touchpad_height() + theme::gap() + columns_height + wheel_room;
     let practice_height =
         (viewport.height - wanted - theme::gap()).max(theme::practice_min_height());
     let natural = wanted + theme::gap() + practice_height;
@@ -511,6 +632,8 @@ pub fn compute(app: &App) -> Layout {
     let (top, practice_area) = split_gap_top(inner, wanted, theme::gap());
     let (touchpad_area, top) = split_gap_top(top, touchpad_height(), theme::gap());
     let touchpad = touchpad_in(touchpad_area);
+    let (top, wheel_area) = top.split_top(columns_height);
+    let wheel = (wheel_room > 0).then(|| wheel_in(app, wheel_area.split_top(theme::gap()).1));
 
     let (left, right) = split_gap_left(top, (top.width - theme::gap()) / 2, theme::gap());
 
@@ -661,11 +784,15 @@ pub fn compute(app: &App) -> Layout {
         speed,
         acceleration,
         switches,
+        wheel,
         practice,
         note,
         note_detail,
         settings: viewport,
         settings_extent,
+        settings_bar: app
+            .settings_scroll
+            .bar(bar_beside(viewport), settings_extent),
         status,
     }
 }
@@ -852,6 +979,7 @@ mod tests {
                     .flat_map(|switch| (0..2).map(|answer| switch.label(answer)))
                     .chain(["Pointer speed: slower".to_owned()])
                     .chain(["Pointer speed: faster".to_owned()])
+                    .chain((0..model::WHEEL_ANSWERS).map(model::wheel_label))
                     .collect::<BTreeSet<_>>();
 
                 for _ in 0..64 {
@@ -863,6 +991,12 @@ mod tests {
                             if whole(*area) {
                                 missing.remove(&switch.label(answer));
                             }
+                        }
+                    }
+                    let wheel = layout.wheel.expect("the mouse offers a wheel amount");
+                    for (answer, area) in wheel.answers.iter().enumerate() {
+                        if whole(*area) {
+                            missing.remove(&model::wheel_label(answer));
                         }
                     }
                     if whole(layout.speed.slower) {
@@ -883,6 +1017,82 @@ mod tests {
                     theme::MINIMUM_HEIGHT
                 );
             }
+        }
+    }
+
+    #[test]
+    fn the_wheel_row_is_pressed_where_it_is_drawn_and_moves_no_other_card() {
+        let mut devices = fixture::two_devices();
+        devices.devices[1].defaults.wheel_scroll_factor = None;
+        devices.devices[1].current.wheel_scroll_factor = None;
+        let mut app = fixture::app(devices);
+        let offered = compute(&app);
+        let wheel = offered.wheel.expect("the mouse offers a wheel amount");
+        for (answer, area) in wheel.answers.iter().enumerate() {
+            let (x, y) = holds(*area);
+            assert_eq!(offered.target(x, y), Some(wheel_target(answer)));
+            assert_eq!(offered.hover_area(wheel_target(answer)), *area);
+        }
+        for card in [offered.acceleration.card.area, offered.practice.area] {
+            assert!(wheel.area.intersect(card).is_empty());
+        }
+        app.select(2);
+        let without = compute(&app);
+        assert_eq!(without.wheel, None);
+        assert_eq!(without.touchpad, offered.touchpad);
+        assert_eq!(without.speed.area, offered.speed.area);
+        assert_eq!(without.acceleration.card, offered.acceleration.card);
+        assert_eq!(without.switches, offered.switches);
+    }
+
+    /// The buttons hold their longest words in both reviewed languages, busy or not, and stay
+    /// where they are while those words change.
+    #[test]
+    fn the_headers_buttons_are_as_wide_as_everything_they_may_say() {
+        use seeddesk_settings_ui::test_support::with_language;
+        for language in [
+            seeddesk_locale::Language::English,
+            seeddesk_locale::Language::German,
+        ] {
+            with_language(language, || {
+                let mut app = fixture::app(fixture::two_devices());
+                app.resized(850, 622);
+                let layout = compute(&app);
+                for (area, labels) in [
+                    (layout.refresh, REFRESH_LABELS.as_slice()),
+                    (layout.reset, ACTION_LABELS.as_slice()),
+                ] {
+                    for label in labels {
+                        let words = app.text.measure(t(label), theme::text_size());
+                        assert!(words < area.width, "{} in {area:?}", t(label));
+                    }
+                }
+                assert!(layout.header.intersect(layout.reset) == layout.reset);
+                assert!(layout.title.right() < layout.refresh.x);
+                assert!(layout.title.width > layout.header.width / 4);
+            });
+        }
+    }
+
+    #[test]
+    fn the_scrollbars_stand_in_room_that_is_always_free() {
+        let mut app = fixture::app(fixture::two_devices());
+        let roomy = compute(&app);
+        assert!(!roomy.settings_bar.is_shown() && !roomy.rail.bar.is_shown());
+        app = fixture::app(fixture::many_devices(40));
+        app.resized(850, 622);
+        let tight = compute(&app);
+        assert!(tight.settings_bar.is_shown() && tight.rail.bar.is_shown());
+        for layout in [&roomy, &tight] {
+            assert!(layout.settings_bar.track.x > layout.settings.right());
+            assert!(layout.settings_bar.track.right() < layout.window.right());
+            assert!(layout.rail.bar.track.x > layout.rail.rows_area.right());
+            assert!(layout
+                .rail
+                .bar
+                .track
+                .intersect(layout.split.grip)
+                .is_empty());
         }
     }
 

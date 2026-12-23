@@ -1,7 +1,5 @@
 {
   "excluded": [
-    "crates/seeddesk-appearance/src/appearance/effect.rs",
-    "crates/seeddesk-appearance/src/appearance/effect/",
     "crates/seeddesk-appearance/src/appearance/icon_set.rs",
     "crates/seeddesk-appearance/src/appearance/icon_set/",
     "crates/seeddesk-appearance/src/appearance/skin.rs",
@@ -303,6 +301,18 @@
       "radii": 0
     },
     "crates/seeddesk-text": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-theme-kit": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-theme-sdk": {
+      "colours": 0,
+      "radii": 0
+    },
+    "crates/seeddesk-theme-wasm": {
       "colours": 0,
       "radii": 0
     },

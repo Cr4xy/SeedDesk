@@ -71,6 +71,29 @@ const MAX_LOGGED_DROPPED_OPENAI_HEADERS: usize = 64;
 
 const MAX_CURL_STDERR_BYTES: usize = 4 * 1024;
 
+/// When curl itself gives a transfer up, in whole seconds. The gateway waits for curl's output or
+/// the connection's cancellation, so curl ending is what bounds a silent upstream.
+#[derive(Clone, Copy, Debug)]
+struct CurlLimits {
+    /// Nothing moved in either direction for this long.
+    stalled: u32,
+    /// The whole transfer, however steadily bytes arrive.
+    total: u32,
+}
+
+/// A model may think for minutes before its first byte and stream for long after it, so these end
+/// only an answer that has stopped for good.
+const MODEL_REQUEST_LIMITS: CurlLimits = CurlLimits {
+    stalled: 15 * 60,
+    total: 4 * 60 * 60,
+};
+
+/// The organisation check answers with one small document.
+const ACCOUNTS_CHECK_LIMITS: CurlLimits = CurlLimits {
+    stalled: 15,
+    total: 60,
+};
+
 /// Lead time before token expiry at which a Quarantine start triggers a host
 /// renewal reading (10 minutes).
 pub const QUARANTINE_TOKEN_RENEWAL_LEAD_MS: u64 = 10 * 60 * 1000;
@@ -1070,19 +1093,20 @@ impl QuarantineGateway {
         method_clean: &str,
         path_clean: &str,
     ) -> std::result::Result<(), WorkspaceCheckError> {
-        let mut state = self
+        // Copied out, so the lock is never held while the check below talks to the network.
+        // Requests that arrive before the first answer each ask for themselves.
+        let known = *self
             .codex_workspace_check
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        match *state {
+        match known {
             WorkspaceCheckState::Allowed => return Ok(()),
             WorkspaceCheckState::BoundRefused => return Err(WorkspaceCheckError::Bound),
             WorkspaceCheckState::Unchecked => {}
         }
 
         let MatchedSignIn::CodexChatGpt { token, account_id } = matched else {
-            *state = WorkspaceCheckState::Allowed;
-            return Ok(());
+            return self.settle_codex_workspace_check(WorkspaceCheckState::Allowed);
         };
         let Some(account_id) = account_id.as_deref() else {
             return Err(WorkspaceCheckError::MissingAccountId);
@@ -1129,16 +1153,33 @@ impl QuarantineGateway {
                 }
                 match evaluate_codex_accounts_check(&body, account_id) {
                     AccountsCheckVerdict::Allowed => {
-                        *state = WorkspaceCheckState::Allowed;
-                        Ok(())
+                        self.settle_codex_workspace_check(WorkspaceCheckState::Allowed)
                     }
                     AccountsCheckVerdict::Bound => {
-                        *state = WorkspaceCheckState::BoundRefused;
-                        Err(WorkspaceCheckError::Bound)
+                        self.settle_codex_workspace_check(WorkspaceCheckState::BoundRefused)
                     }
                     AccountsCheckVerdict::Unreadable => Err(WorkspaceCheckError::Unreadable),
                 }
             }
+        }
+    }
+
+    /// Records one answer and says what it means for the request that asked. A refusal stands
+    /// whatever a check running beside it found.
+    fn settle_codex_workspace_check(
+        &self,
+        answer: WorkspaceCheckState,
+    ) -> std::result::Result<(), WorkspaceCheckError> {
+        let mut state = self
+            .codex_workspace_check
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if *state != WorkspaceCheckState::BoundRefused {
+            *state = answer;
+        }
+        match *state {
+            WorkspaceCheckState::BoundRefused => Err(WorkspaceCheckError::Bound),
+            WorkspaceCheckState::Allowed | WorkspaceCheckState::Unchecked => Ok(()),
         }
     }
 
@@ -1159,6 +1200,7 @@ impl QuarantineGateway {
             target,
             headers,
             body,
+            MODEL_REQUEST_LIMITS,
             #[cfg(test)]
             Some(&self.observed_curl_argvs),
         ) else {
@@ -2109,6 +2151,7 @@ fn build_curl_command<'a>(
     headers_slot: Slot,
     resp_head_slot: Slot,
     has_body: bool,
+    limits: CurlLimits,
 ) -> ChildCommand<'a> {
     let mut launch = ChildCommand::new(Program::path("/usr/bin/curl"));
     launch.args([
@@ -2123,7 +2166,12 @@ fn build_curl_command<'a>(
         "0",
         "--connect-timeout",
         "10",
+        "--speed-limit",
+        "1",
     ]);
+    launch
+        .args(["--speed-time", limits.stalled.to_string().as_str()])
+        .args(["--max-time", limits.total.to_string().as_str()]);
     if target.allow_plain_http {
         launch.args(["--proto", "=http"]);
     } else {
@@ -2218,6 +2266,7 @@ fn spawn_curl_process(
     target: &CurlTarget,
     headers: &[(String, String)],
     body: Option<&[u8]>,
+    limits: CurlLimits,
     #[cfg(test)] observed_argvs: Option<&ObservedCurlArgvs>,
 ) -> Result<CurlProcess> {
     let headers_slot = SlotRange::BOUND_FILES.slot(0)?;
@@ -2229,8 +2278,14 @@ fn spawn_curl_process(
         make_cloexec_pipe().context("create curl response-header pipe")?;
     set_fd_nonblocking(resp_head_read.as_raw_fd())?;
 
-    let mut launch =
-        build_curl_command(method, target, headers_slot, resp_head_slot, body.is_some());
+    let mut launch = build_curl_command(
+        method,
+        target,
+        headers_slot,
+        resp_head_slot,
+        body.is_some(),
+        limits,
+    );
     launch
         .inherit(headers_read.as_fd(), headers_slot)
         .inherit(resp_head_write.as_fd(), resp_head_slot);
@@ -2332,6 +2387,7 @@ fn run_curl_buffered(
         target,
         headers,
         None,
+        ACCOUNTS_CHECK_LIMITS,
         #[cfg(test)]
         observed_argvs,
     ) else {
@@ -3518,6 +3574,107 @@ mod tests {
         assert_eq!(check_calls.load(Ordering::SeqCst), calls_before);
     }
 
+    /// A check the network never answers holds up only the request that asked: the next one finds
+    /// the state unlocked, asks for itself and is served.
+    #[test]
+    fn an_unanswered_organisation_check_does_not_hold_up_other_requests() {
+        let (asked_tx, asked_rx) = mpsc::channel::<()>();
+        let asked_tx = Mutex::new(asked_tx);
+        let (answer_tx, answer_rx) = mpsc::channel::<()>();
+        let held = Mutex::new(Some(answer_rx));
+        let chatgpt = MockUpstream::start(move |req, stream| {
+            let body: &[u8] = if req.target == "/backend-api/wham/accounts/check" {
+                let first = held.lock().unwrap().take();
+                if let Some(answer) = first {
+                    asked_tx.lock().unwrap().send(()).unwrap();
+                    let _ = answer.recv();
+                }
+                br#"{"accounts":[{"id":"acct-1","workspace_backend_origin":"NO_CONSTRAINT","account_routing_override":"NO_CONSTRAINT"}]}"#
+            } else {
+                b"ok"
+            };
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len());
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(body);
+        });
+        let accepted = Arc::new(AcceptedSignIns::new());
+        accepted.record_from_credential_bytes(
+            MirroredFile::CodexAuth,
+            br#"{"tokens":{"access_token":"tok","account_id":"acct-1"}}"#,
+        );
+        let (_dir, proxy, _) = start_test_proxy(
+            Backend::Codex,
+            accepted,
+            BTreeMap::from([("chatgpt.com".to_owned(), chatgpt.addr)]),
+        );
+        let request = b"POST /v1/responses HTTP/1.1\r\nHost: 127.0.0.1:3128\r\nAuthorization: Bearer tok\r\nChatGPT-Account-ID: acct-1\r\nContent-Length: 2\r\n\r\n{}";
+        let served =
+            |response: &[u8]| String::from_utf8_lossy(response).starts_with("HTTP/1.1 200 ");
+
+        let mut waiting = UnixStream::connect(proxy.socket_path()).unwrap();
+        waiting.write_all(request).unwrap();
+        asked_rx.recv().unwrap();
+        assert!(served(&send_raw(proxy.socket_path(), request)));
+
+        answer_tx.send(()).unwrap();
+        let mut response = Vec::new();
+        waiting.read_to_end(&mut response).unwrap();
+        assert!(served(&response));
+    }
+
+    #[test]
+    fn a_refusing_organisation_answer_outlives_a_permitting_one_beside_it() {
+        let gateway = QuarantineGateway::for_test_loopback(
+            Backend::Codex,
+            QUARANTINE_GATEWAY_PORT,
+            Arc::new(AcceptedSignIns::new()),
+            BTreeMap::new(),
+        );
+        assert!(gateway
+            .settle_codex_workspace_check(WorkspaceCheckState::Allowed)
+            .is_ok());
+        for answer in [
+            WorkspaceCheckState::BoundRefused,
+            WorkspaceCheckState::Allowed,
+        ] {
+            assert!(matches!(
+                gateway.settle_codex_workspace_check(answer),
+                Err(WorkspaceCheckError::Bound)
+            ));
+        }
+    }
+
+    /// An upstream that accepts a request and then says nothing ends curl by itself, with nobody
+    /// hanging up.
+    #[test]
+    fn curl_gives_up_on_an_upstream_that_fell_silent() {
+        let (silent_tx, silent_rx) = mpsc::channel::<()>();
+        let silent = Mutex::new(silent_rx);
+        let upstream = MockUpstream::start(move |_, stream| {
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nhello");
+            let _ = silent.lock().unwrap().recv();
+        });
+        let target = CurlTarget {
+            url: format!("http://{}/", upstream.addr),
+            resolve_arg: None,
+            allow_plain_http: true,
+        };
+        let mut process = spawn_curl_process(
+            "GET",
+            &target,
+            &[],
+            None,
+            CurlLimits {
+                stalled: 1,
+                total: MODEL_REQUEST_LIMITS.total,
+            },
+            None,
+        )
+        .unwrap();
+        assert!(!process.wait_success());
+        drop(silent_tx);
+    }
+
     #[test]
     fn body_rules_enforce_local_tools_no_urls_outside_text_and_unique_keys() {
         let claude_ok = br#"{
@@ -3722,6 +3879,17 @@ mod tests {
                     .any(|w| w[0] == std::ffi::OsStr::new("-H") && w[1] == expected_header_arg),
                 "{label}: curl must read headers from its inherited descriptor slot: {args:?}"
             );
+            for (option, value) in [
+                ("--speed-limit", "1".to_owned()),
+                ("--speed-time", MODEL_REQUEST_LIMITS.stalled.to_string()),
+                ("--max-time", MODEL_REQUEST_LIMITS.total.to_string()),
+            ] {
+                assert!(
+                    args.windows(2)
+                        .any(|w| w[0] == *option && w[1] == *value.as_str()),
+                    "{label}: curl must end a model request that stopped: {args:?}"
+                );
+            }
             for secret in forbidden {
                 assert!(
                     args.iter().all(|a| !a.to_string_lossy().contains(secret)),

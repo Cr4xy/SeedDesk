@@ -1,9 +1,8 @@
 //! Checks app-specific colour pairs via crate::theme::own_role under every shipped theme and
 //! Original's mapped values (since SeedDesk's surface checker misses wrong role mappings that only
-//! fail off Original), measuring through any screen effect at worst ratio. Asset-repo themes are
-//! checked only under high contrast, leaving ordinary contrast to the theme.
+//! fail off Original). Asset-repo themes are checked only under high contrast, leaving ordinary
+//! contrast to the theme.
 
-use seeddesk_ui::appearance::effect::Reading;
 use seeddesk_ui::appearance::theme::readability::{DISPLAY, MARK, TEXT};
 use seeddesk_ui::appearance::theme::{self, Color, Published, Theme, ThemeName, SHIPPED};
 use seeddesk_ui::appearance::{self, contrast_ratio, Accent, Snapshot};
@@ -144,11 +143,8 @@ pub fn shortfalls_under(
     let mut found = Vec::new();
     for snapshot in themes {
         appearance::adopt(snapshot);
-        let (name, effect) =
-            theme::with(|theme| (theme.name.clone(), theme.effect.as_deref().map(Reading::of)));
         let mut reads = Reads {
-            theme: name,
-            effect,
+            theme: theme::with(|theme| theme.name.clone()),
             shortfalls: Vec::new(),
         };
         declare(&mut reads);
@@ -159,7 +155,6 @@ pub fn shortfalls_under(
 
 pub struct Reads {
     theme: String,
-    effect: Option<Reading>,
     shortfalls: Vec<String>,
 }
 
@@ -181,9 +176,8 @@ impl Reads {
         self.reaches(what, ink, ground, MARK);
     }
 
-    /// `ink` laid on `ground` reaching `need`, without and through the
-    /// theme's effect. A see-through ink is measured laid over the ground; a
-    /// see-through ground has to be laid over what it stands on first.
+    /// `ink` laid on `ground` reaching `need`. A see-through ink is measured laid over the
+    /// ground; a see-through ground has to be laid over what it stands on first.
     pub fn reaches(&mut self, what: &str, ink: u32, ground: u32, need: f64) {
         let theme = &self.theme;
         let surface = Color::from_argb(ground);
@@ -195,18 +189,10 @@ impl Reads {
         }
         let surface = surface.rgb_channels();
         let drawn = Color::from_argb(ink).over(surface);
-        let plain = contrast_ratio(drawn, surface);
-        let through = self.effect.as_ref().map_or(plain, |effect| {
-            plain.min(effect.worst_ratio(drawn, surface))
-        });
-        if through + 1e-9 < need {
-            let effect = if through < plain {
-                format!(" through its effect ({plain:.2}:1 without)")
-            } else {
-                String::new()
-            };
+        let reached = contrast_ratio(drawn, surface);
+        if reached + 1e-9 < need {
             self.shortfalls.push(format!(
-                "{theme}: {what}: {ink:08x} on {ground:08x} reads {through:.2}:1{effect} where it needs {need}:1"
+                "{theme}: {what}: {ink:08x} on {ground:08x} reads {reached:.2}:1 where it needs {need}:1"
             ));
         }
     }
@@ -275,32 +261,6 @@ mod tests {
             !found
                 .iter()
                 .any(|shortfall| shortfall.starts_with("original: ")),
-            "{found:?}"
-        );
-    }
-
-    #[test]
-    fn a_theme_s_effect_takes_a_pair_below_what_it_reads_without_one() {
-        let scanlined = |strength: f64| {
-            let mut theme = Theme::original();
-            "scanlined".clone_into(&mut theme.name);
-            theme.effect = Some(
-                serde_json::from_value(serde_json::json!([{
-                    "name": "scanlines",
-                    "parameters": { "strength": strength, "period": 3, "speed": 0 }
-                }]))
-                .expect("a scanlines layer"),
-            );
-            named("scanlined", Some(theme))
-        };
-        // Dark words on a light violet, at 4.55:1 without an effect.
-        let declare = |reads: &mut Reads| reads.text("a key's name", 0xff23_2731, 0xff9a_7fd8);
-        assert!(shortfalls_under([scanlined(0.0)], declare).is_empty());
-        let found = shortfalls_under([scanlined(0.08)], declare);
-        assert_eq!(found.len(), 1, "{found:?}");
-        assert!(
-            found[0].starts_with("scanlined: a key's name: ff232731 on ff9a7fd8 reads ")
-                && found[0].contains(" through its effect (4.55:1 without)"),
             "{found:?}"
         );
     }

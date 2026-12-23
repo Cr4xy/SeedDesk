@@ -8,9 +8,10 @@ use crate::pages::appearance::{
 use seeddesk_app_drawing::widget_source;
 use seeddesk_app_widgets::choice;
 use seeddesk_app_widgets::scroll_view::Extent;
+use seeddesk_app_widgets::scrollbar::Scrollbar;
 use seeddesk_app_widgets::status_line::{self, Line, StatusLine, Style, Words};
 use seeddesk_app_widgets::tabs::{self, Part, TabStrip};
-use seeddesk_ui::appearance::{metric, service::Output, Background, Placement, TextSize};
+use seeddesk_ui::appearance::{metric, service::Output, Background, Placement};
 
 pub const DEFINITION: crate::pages::appearance::widget::WidgetSource = widget_source!(Definition);
 
@@ -19,6 +20,11 @@ pub struct Control {
     pub action: Action,
     pub label: String,
     pub area: Rect,
+    /// The part of `area` in view, which is what can be pressed, described and pointed at: a
+    /// control crossing either end of the page's body reaches no further than the body.
+    pub shown: Rect,
+    /// Whether it scrolls with the page rather than standing with the tabs or Apply.
+    pub scrolls: bool,
     pub field: bool,
 }
 
@@ -28,6 +34,8 @@ impl Control {
             action,
             label: label.into(),
             area,
+            shown: area,
+            scrolls: false,
             field: action.is_field(),
         }
     }
@@ -64,6 +72,9 @@ pub struct Layout {
     /// How tall the page's rows are and how much of them the body shows, in
     /// the pixels the page scrolls by.
     pub extent: Extent,
+    /// The scrollbar beside the page's rows, or beside a notice being read. Its gutter is kept
+    /// free whether or not there is anything to scroll.
+    pub bar: Scrollbar,
     /// The line along the bottom, saying what still needs attention, with
     /// the room at its far end where the button reading a notice in full
     /// stands. Nothing while the notice is being read.
@@ -78,7 +89,7 @@ impl Layout {
         self.controls
             .iter()
             .rev()
-            .find(|control| control.area.holds(x, y))
+            .find(|control| control.shown.holds(x, y))
             .map(|control| control.action)
     }
 }
@@ -99,7 +110,7 @@ pub(super) const PREVIEW_TOP_INSET: i32 = 8;
 
 impl Rows {
     fn visible(&self, area: Rect) -> bool {
-        area.y >= self.body.y && area.bottom() <= self.body.bottom()
+        !area.intersect(self.body).is_empty()
     }
     fn take(&mut self, height: i32) -> Rect {
         let area = Rect::new(self.body.x, self.y, self.body.width, height);
@@ -126,7 +137,11 @@ impl Rows {
     }
     fn push(&mut self, action: Action, label: impl Into<String>, area: Rect) {
         if self.all || self.visible(area) {
-            self.controls.push(Control::new(action, label, area));
+            self.controls.push(Control {
+                shown: area.intersect(self.body),
+                scrolls: true,
+                ..Control::new(action, label, area)
+            });
         }
     }
     fn push_row(&mut self, action: Action, label: impl Into<String>) {
@@ -171,69 +186,17 @@ impl Rows {
         self.push(Action::Theme(sample.reference), label, area);
     }
 
-    /// Keep the selected swatch in view when the whole catalogue would
-    /// push the font controls off the page. A single-column window needs
-    /// the full width for names and sources, so it keeps scrolling as usual.
-    fn theme_choices(&mut self, app: &App, room: i32, row_height: i32) {
+    /// Every theme as a card of one height, as many beside each other as leave each the room its
+    /// name and source need.
+    fn theme_choices(&mut self, app: &App) {
+        const CARD: i32 = 210;
         let samples = app.theme_samples();
-        let has_source = |row: &[ThemeSample]| row.iter().any(|s| s.source.is_some());
-        let minimum = if has_source(&samples) {
-            TextSize::LARGEST.metric(210)
-        } else {
-            210
-        };
-        let columns = ((self.body.width + self.gap) / (minimum + self.gap)).max(1) as usize;
-        // Keep swatch height fixed at LARGEST so wheel-stepping text size doesn't shift the size
-        // field past the pointer.
-        let button =
-            seeddesk_ui::appearance::theme::with(|t| t.spacing.widgets.shared_button_height);
-        let swatch = row_height.max(TextSize::LARGEST.metric(button));
-        let source = 2 * TextSize::LARGEST.metric(row_height);
-        let slot = |row: &[ThemeSample]| if has_source(row) { source } else { swatch };
-        let take_row = |rows: &mut Self, samples: &[ThemeSample]| {
-            let row = rows.take(slot(samples));
-            if has_source(samples) {
-                Rect::centred_in(row, row.width, 2 * rows.height)
-            } else {
-                control_in(row)
-            }
-        };
-        let grid_height: i32 = samples
-            .chunks(columns)
-            .map(|row| slot(row) + self.gap)
-            .sum();
-        if columns > 1 && grid_height > room {
-            if !app.themes_expanded {
-                let capacity = columns - 1;
-                let selected = samples
-                    .iter()
-                    .position(|s| s.reference.as_str() == app.draft.theme.as_str())
-                    .unwrap_or(0);
-                let first = selected / capacity * capacity;
-                let count = capacity.min(samples.len() - first);
-                let row = take_row(self, &samples);
-                let areas = segments(row, count + 1, self.gap);
-                self.push(
-                    Action::ToggleThemeList,
-                    t("Show all themes"),
-                    control_in(areas[0]),
-                );
-                // Keep the full command list in catalogue order. Only the
-                // current group receives rectangles for painting and input.
-                for (index, sample) in samples.iter().enumerate() {
-                    if (first..first + count).contains(&index) {
-                        self.theme_card(sample, areas[1 + index - first]);
-                    } else if self.all {
-                        self.theme_card(sample, Rect::EMPTY);
-                    }
-                }
-                return;
-            }
-            self.push_row(Action::ToggleThemeList, t("Show fewer themes"));
-        }
+        let columns = ((self.body.width + self.gap) / (metric(CARD) + self.gap)).max(1);
+        let columns = usize::try_from(columns).unwrap_or(1);
         for chunk in samples.chunks(columns) {
-            let row = take_row(self, chunk);
-            for (sample, area) in chunk.iter().zip(segments(row, chunk.len(), self.gap)) {
+            let row = self.take(2 * self.height);
+            // A last row that is not full keeps the width of the cards above it.
+            for (sample, area) in chunk.iter().zip(segments(row, columns, self.gap)) {
                 self.theme_card(sample, area);
             }
         }
@@ -340,14 +303,21 @@ fn compute_with(app: &App, all: bool) -> Layout {
     let footer_height = |row: i32| row * 2 + gap * 3;
     let body_height = |row: i32| (height - row - gap * 2 - footer_height(row)).max(1);
     let footer = footer_height(h);
-    let body = Rect::new(pad, h + gap * 2, (width - pad * 2).max(1), body_height(h));
+    // The scrollbar stands at the window's edge, in a gutter the rows never reach into.
+    let track_width = theme::scrollbar_width();
+    let gutter = pad.max(track_width + metric(4));
+    let track_beside =
+        |body: Rect| Rect::new(width - track_width, body.y, track_width, body.height);
+    let body_width = (width - pad - gutter).max(1);
+    let body = Rect::new(pad, h + gap * 2, body_width, body_height(h));
     if app.notice_details {
         let area = Rect::new(
             pad,
             h + gap * 2,
-            (width - pad * 2).max(1),
+            body_width,
             (height - 2 * h - gap * 4).max(1),
         );
+        let extent = notice_text(app, area).extent;
         return Layout {
             window: Rect::new(0, 0, width, height),
             tabs: tabs::lay_out(
@@ -363,7 +333,8 @@ fn compute_with(app: &App, all: bool) -> Layout {
             screens: ScreenMap::default(),
             picker: None,
             preview: Rect::EMPTY,
-            extent: Extent::default(),
+            extent,
+            bar: app.notice_scroll.bar(track_beside(area), extent),
             controls: vec![Control::new(
                 Action::CloseNotice,
                 t("Close details"),
@@ -478,9 +449,8 @@ fn compute_with(app: &App, all: bool) -> Layout {
                 }
             }
         }
-        Page::Appearance => {
-            let review = app.requests_permissions();
-            if review {
+        Page::Themes => {
+            if app.requests_permissions() {
                 rows.push_row(
                     Action::ThemePermissions,
                     t("Theme effects need permissions · Review"),
@@ -488,34 +458,16 @@ fn compute_with(app: &App, all: bool) -> Layout {
             } else {
                 rows.heading(t("Theme"));
             }
-            let unavailable = app.unavailable_theme().is_some();
-            if unavailable {
+            if app.unavailable_theme().is_some() {
                 rows.heading(t("Original is shown · selected theme unavailable"));
                 rows.heading(t("Your selection is kept until the theme returns"));
             }
             if app.catalogue_error.is_some() {
                 rows.heading(t("Theme list unavailable · last valid themes remain"));
             }
-            // Fit catalogue grid at TextSize::LARGEST so text-size edits don't reflow rows under
-            // the pointer.
-            let below_plane = |row: i32, heading: i32| {
-                let controls = 4 * (row + gap) + 2 * heading;
-                let first_sample = PREVIEW_TOP_INSET + row;
-                gap + controls + gap + first_sample
-            };
-            let row = crate::theme::spacing(|s| s.page_appearance_row_height);
-            let tallest = TextSize::LARGEST.metric(row);
-            let heading = TextSize::LARGEST.metric(HEADING) + gap / 4;
-            // Theme and primary colour headings, plus any catalogue notices.
-            let headings =
-                2 + 2 * i32::from(unavailable) + i32::from(app.catalogue_error.is_some());
-            let grid_room = body_height(tallest)
-                - if review { tallest + gap - heading } else { 0 }
-                - headings * heading
-                - below_plane(tallest, heading)
-                - MIN_PICKER_HEIGHT;
-            rows.theme_choices(app, grid_room, row);
-
+            rows.theme_choices(app);
+        }
+        Page::Colors => {
             match app.theme_keeping_its_own_accent() {
                 Some(theme_name) => rows.heading(&crate::localization::message_with_detail(
                     "theme-accent",
@@ -528,9 +480,9 @@ fn compute_with(app: &App, all: bool) -> Layout {
             // The colour square gives up what the rows under it need, so the
             // text size and the fonts are on the screen at the size the
             // window opens at, whatever the text size.
-            let room = body.bottom()
-                - (rows.y + app.scroll.pixels())
-                - below_plane(h, heading_height + gap / 4);
+            let below =
+                gap + 4 * (h + gap) + 2 * (heading_height + gap / 4) + gap + PREVIEW_TOP_INSET + h;
+            let room = body.bottom() - (rows.y + app.scroll.pixels()) - below;
             let reset = if app.draft.accent.is_original() {
                 t("✓ Reset to default")
             } else {
@@ -577,10 +529,10 @@ fn compute_with(app: &App, all: bool) -> Layout {
     rows.space(gap);
     let preview_height = match app.page {
         Page::Background => metric(220),
-        Page::Appearance => h * 8,
+        Page::Themes | Page::Colors => h * 8,
     };
     let preview = Rect::new(body.x, rows.y, body.width, preview_height);
-    if app.page == Page::Appearance {
+    if app.page.shows_samples() {
         let left = preview.x + 10;
         let top = preview.y + PREVIEW_TOP_INSET;
         let inner = preview.width - 20;
@@ -669,6 +621,7 @@ fn compute_with(app: &App, all: bool) -> Layout {
         preview,
         controls,
         extent,
+        bar: app.scroll.bar(track_beside(body), extent),
         status,
     }
 }

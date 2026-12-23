@@ -50,7 +50,38 @@ fn angle(turn: f64) -> f64 {
 }
 
 pub fn track(canvas: &mut Canvas, area: Rect, thickness: i32, colour: u32) {
-    arc(canvas, area, thickness, 0.0, 1.0, colour);
+    if !seeddesk_ui::appearance::high_contrast() {
+        arc(canvas, area, thickness, 0.0, 1.0, colour);
+        return;
+    }
+    // Under high contrast, draw the unfilled track as a dark/light surface fill
+    // framed by crisp 1px inner and outer edge rings so the empty track stays
+    // clearly distinct from the solid filled progress arc.
+    let Some(ring) = Ring::fitted(canvas, area, thickness) else {
+        return;
+    };
+    canvas.inked(seeddesk_ui::appearance::Ink::Fill, |canvas| {
+        arc(canvas, area, thickness, 0.0, 1.0, colour);
+    });
+    let side = f64::from(ring.square.width.max(1));
+    let edge = (1.0 / side).min(ring.width / 2.0);
+    let from = angle(0.0);
+    let to = from + TAU;
+    let outer_radius = ring.radius + ring.width / 2.0 - edge / 2.0;
+    let inner_radius = (ring.radius - ring.width / 2.0 + edge / 2.0).max(0.0);
+    let mut outline = Sketch::new();
+    outline.band((0.5, 0.5), outer_radius, from, to, edge);
+    if inner_radius > edge / 2.0 && ring.width > edge * 2.0 {
+        outline.band((0.5, 0.5), inner_radius, from, to, edge);
+    }
+    canvas.inked(seeddesk_ui::appearance::Ink::Edge, |canvas| {
+        icon::draw_once(
+            canvas,
+            ring.square,
+            &outline,
+            crate::theme::role_dial_tick_strong(),
+        );
+    });
 }
 
 /// Draws `sweep` turns clockwise from `start` turns (sweep <= 0 draws nothing; >= 1 draws a full

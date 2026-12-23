@@ -243,7 +243,7 @@ fn side_desktop_selector(output: ShellOutput, desktops: usize) -> Option<Rect> {
     let bar = bar_rect(output);
     let columns = side_desktop_columns();
     let rows = (i32::try_from(desktops).expect("a desktop count fits i32") + columns - 1) / columns;
-    let y = menu_button_rect(output).bottom() + shell_px(s.desktop_selector_gap);
+    let y = launcher_menu_button(output).bottom() + shell_px(s.desktop_selector_gap);
     let height = side_desktop_button_height() * rows + shell_px(s.desktop_button_gap) * (rows - 1);
     (y + height <= bar.bottom()).then_some(Rect {
         x: bar.x + margin,
@@ -285,7 +285,16 @@ fn side_desktop_buttons(selector: Rect, desktops: usize) -> Vec<(usize, Rect)> {
         .collect()
 }
 
+/// The desktop switcher beside the Menu button, moved with it wherever the theme puts the
+/// launcher.
 pub(super) fn virtual_desktop_selector(output: ShellOutput, desktops: usize) -> Option<Rect> {
+    let by = bar_section_shift(output, BarSection::Launcher);
+    canonical_desktop_selector(output, desktops)
+        .map(|selector| moved_along(output.edge, selector, by))
+}
+
+/// The desktop switcher where Original's order of the bar puts it.
+fn canonical_desktop_selector(output: ShellOutput, desktops: usize) -> Option<Rect> {
     let desktops = desktops.clamp(1, VIRTUAL_DESKTOP_COUNT);
     if output.edge.is_side() {
         return side_desktop_selector(output, desktops);
@@ -293,7 +302,7 @@ pub(super) fn virtual_desktop_selector(output: ShellOutput, desktops: usize) -> 
     let s = shell_spacing();
     let margin = shell_px(s.desktop_button_margin);
     let bar = bar_rect(output);
-    let x = menu_button_rect(output).right() + shell_px(s.desktop_selector_gap);
+    let x = launcher_menu_button(output).right() + shell_px(s.desktop_selector_gap);
     let width = shell_px(s.desktop_button_width) * i32::try_from(desktops).unwrap()
         + shell_px(s.desktop_button_gap) * i32::try_from(desktops - 1).unwrap();
     (x + width <= bar.right()).then_some(Rect {
@@ -368,10 +377,12 @@ pub(super) fn virtual_desktop_button_label(generation: &GenerationState, desktop
     }
 }
 
+/// Where the launcher ends in Original's order of the bar, which the rest of it is first laid out
+/// against.
 pub(super) fn virtual_desktop_controls_end(output: ShellOutput) -> i32 {
     output.edge.end(
-        virtual_desktop_selector(output, output.desktops)
-            .unwrap_or_else(|| menu_button_rect(output)),
+        canonical_desktop_selector(output, output.desktops)
+            .unwrap_or_else(|| launcher_menu_button(output)),
     )
 }
 

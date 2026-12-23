@@ -3,9 +3,10 @@
 //! [`Sound`]s seamlessly.
 
 use super::synthesis::{filter_valid, pan_gains, rise, FilterState, Noise, Random};
-use super::{between, Filter, RenderOptions, Sound, Waveform};
+use super::{between, Filter, RenderOptions, SampleBank, Sound, Waveform, MAX_MILLISECONDS};
 use serde::{Deserialize, Serialize};
 use std::f64::consts::{PI, TAU};
+use std::sync::Arc;
 
 #[cfg(test)]
 #[path = "sound_ambient_tests.rs"]
@@ -183,13 +184,17 @@ impl Typing {
     }
 }
 
-/// Mixed into the stream: synthesized at the stream's rate, or silent.
+/// Mixed into the stream: synthesized at the stream's rate, verified bundle
+/// audio sample (resampled to [`RATE`]), or silent.
 fn streamable(sound: &Sound, silent: bool) -> Result<(), String> {
     sound.validate()?;
     match sound {
         Sound::Silent if silent => Ok(()),
         Sound::Synthesized(synth) if synth.rate == RATE => Ok(()),
-        _ => Err("use a sound synthesized at 48,000 samples per second".into()),
+        Sound::Sample { .. } => Ok(()),
+        _ => Err(
+            "use a sound synthesized at 48,000 samples per second or a bundle audio sample".into(),
+        ),
     }
 }
 
@@ -255,8 +260,10 @@ impl Ambient {
             let mut longest = 0;
             for sound in &layer.sounds {
                 streamable(sound, false)?;
-                if let Sound::Synthesized(synth) = sound {
-                    longest = longest.max(synth.milliseconds);
+                match sound {
+                    Sound::Synthesized(synth) => longest = longest.max(synth.milliseconds),
+                    Sound::Sample { .. } => longest = longest.max(MAX_MILLISECONDS),
+                    _ => {}
                 }
             }
             load += f64::from(longest) / 1_000.0 / layer.interval_seconds[0];
@@ -583,6 +590,7 @@ pub struct Generator {
     random: Random,
     beds: Vec<BedState>,
     layers: Vec<LayerState>,
+    samples: Arc<SampleBank>,
     voices: Vec<Voice>,
     keystrokes: Vec<Voice>,
     level: f64,
@@ -595,6 +603,16 @@ impl Generator {
     /// A generator for a validated bed, or for keystrokes alone. The bed
     /// starts silent; ask for it with [`Generator::fade_to`].
     pub fn new(ambient: Option<&Ambient>, seed: u64) -> Result<Self, String> {
+        Self::new_with_samples(ambient, Arc::default(), seed)
+    }
+
+    /// Like [`Self::new`], supplying pre-decoded bundle audio samples loaded
+    /// off the audio render thread.
+    pub fn new_with_samples(
+        ambient: Option<&Ambient>,
+        samples: Arc<SampleBank>,
+        seed: u64,
+    ) -> Result<Self, String> {
         if let Some(ambient) = ambient {
             ambient.validate()?;
         }
@@ -625,6 +643,7 @@ impl Generator {
             random,
             beds,
             layers,
+            samples,
             voices: Vec::new(),
             keystrokes: Vec::new(),
             level: 0.0,
@@ -632,6 +651,12 @@ impl Generator {
             step: 0.0,
             countdown: 0,
         })
+    }
+
+    /// Replaces the pre-decoded bundle sample bank without disturbing an
+    /// active bed or doing filesystem work.
+    pub fn set_samples(&mut self, samples: Arc<SampleBank>) {
+        self.samples = samples;
     }
 
     /// Moves the bed's level linearly to `level` (0–1) over `seconds`; zero
@@ -669,7 +694,9 @@ impl Generator {
         if streamable(sound, true).is_err() {
             return false;
         }
-        let Ok(Some(rendered)) = sound.render_with(RenderOptions { seed, pan: 0.0 }) else {
+        let Ok(Some(rendered)) =
+            sound.render_with_samples(RenderOptions { seed, pan: 0.0 }, Some(&self.samples))
+        else {
             return false;
         };
         if self.keystrokes.len() >= MAX_KEYSTROKES {
@@ -700,8 +727,8 @@ impl Generator {
         if self.voices.len() >= MAX_VOICES {
             return;
         }
-        if let Ok(Some(rendered)) =
-            layer.layer.sounds[choice].render_with(RenderOptions { seed, pan })
+        if let Ok(Some(rendered)) = layer.layer.sounds[choice]
+            .render_with_samples(RenderOptions { seed, pan }, Some(&self.samples))
         {
             self.voices.push(Voice::new(rendered, gain, pan));
         }

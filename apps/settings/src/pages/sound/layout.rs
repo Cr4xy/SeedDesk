@@ -1212,8 +1212,10 @@ impl<'t> Column<'t> {
         let items = chips
             .into_iter()
             .map(|(label, target, chosen, enabled)| {
-                let label = text.ellipsize(&label, style.label_size, theme::chip_max_width());
-                let width = chip::width(text, &Chip::new(&label), &style);
+                // Only the width is of the shortened label: the chip keeps
+                // the whole one, which the drawing shortens and a copy takes.
+                let shown = text.ellipsize(&label, style.label_size, theme::chip_max_width());
+                let width = chip::width(text, &Chip::new(&shown), &style);
                 (
                     width,
                     Piece::Chip {
@@ -1329,6 +1331,17 @@ fn plural_count(key: &'static str, count: usize) -> String {
     }
 }
 
+/// What a device is doing just now, in a word, where the server says.
+fn run_state(kind: DeviceKind, state: RunState) -> Option<&'static str> {
+    match (state, kind) {
+        (RunState::Running, DeviceKind::Output) => Some(locale::text("Playing")),
+        (RunState::Running, DeviceKind::Input) => Some(locale::text("Listening")),
+        (RunState::Suspended, _) => Some(locale::text("Off")),
+        (RunState::Idle, _) => Some(locale::text("Idle")),
+        (RunState::Unknown, _) => None,
+    }
+}
+
 fn device_entry(
     view: &View<'_>,
     text: &Text,
@@ -1354,8 +1367,8 @@ fn device_entry(
     if device.muted {
         badges.push((locale::text("Muted").to_owned(), theme::role_text_warning()));
     }
-    if device.state != RunState::Unknown {
-        badges.push((device.state.label().to_owned(), theme::role_text_muted()));
+    if let Some(state) = run_state(kind, device.state) {
+        badges.push((state.to_owned(), theme::role_text_muted()));
     }
     // Show active stream count directly on the device badge so users arriving from the status bar's
     // mic indicator see recording activity without switching tabs.
@@ -1450,6 +1463,9 @@ fn device_entry(
             mono_choice(&mut column, view, text, device);
             speaker_test(&mut column, view, text, device);
         }
+        // A monitor hears what an output plays; there is no microphone in it
+        // to test.
+        DeviceKind::Input if device.is_monitor() => {}
         DeviceKind::Input => microphone_test(&mut column, view, text, device),
     }
 
@@ -2567,6 +2583,108 @@ mod tests {
                 "Front right"
             ]
         );
+    }
+
+    #[test]
+    fn an_input_listens_where_an_output_plays() {
+        use super::{run_state, RunState};
+        use seeddesk_locale::Language;
+        let said = |language| {
+            seeddesk_settings_ui::test_support::with_language(language, || {
+                [
+                    (DeviceKind::Output, RunState::Running),
+                    (DeviceKind::Input, RunState::Running),
+                    (DeviceKind::Input, RunState::Suspended),
+                    (DeviceKind::Output, RunState::Idle),
+                    (DeviceKind::Input, RunState::Unknown),
+                ]
+                .map(|(kind, state)| run_state(kind, state))
+            })
+        };
+        assert_eq!(
+            said(Language::English),
+            [
+                Some("Playing"),
+                Some("Listening"),
+                Some("Off"),
+                Some("Idle"),
+                None
+            ]
+        );
+        let german = said(Language::German);
+        assert!(german[..4].iter().all(Option::is_some));
+        assert_eq!(german[3], Some("Inaktiv"));
+        assert_ne!(german, said(Language::English));
+    }
+
+    #[test]
+    fn a_monitor_offers_no_microphone_test() {
+        let world = machine();
+        let layout = placed(&world, Tab::Inputs, true);
+        let mut seen = [0, 0];
+        for input in &world.inputs {
+            let entry = layout
+                .entries
+                .iter()
+                .find(|entry| {
+                    entry.pieces.iter().any(|placed| {
+                        matches!(&placed.piece, Piece::Title(title) if title == input.label())
+                    })
+                })
+                .expect("every input has a panel");
+            let tested = entry.pieces.iter().any(|placed| {
+                matches!(placed.piece.target(), Some(Target::TestMicrophone(index)) if *index == input.index)
+            });
+            assert_eq!(tested, !input.is_monitor(), "{}", input.label());
+            seen[usize::from(input.is_monitor())] += 1;
+        }
+        assert!(seen.iter().all(|count| *count > 0), "{seen:?}");
+    }
+
+    /// A connector's name too long for its chip is shortened by the drawing
+    /// alone: the chip keeps it, and so does a copy.
+    #[test]
+    fn a_long_connector_name_is_shown_shortened_and_copied_whole() {
+        let long = "Digital output on the back of the rack behind the far desk (HDMI)";
+        let mut world = machine();
+        world.outputs[0].ports[0].description = long.to_owned();
+        world.outputs[0].ports[0].availability = super::Availability::Unknown;
+        let layout = placed(&world, Tab::Outputs, false);
+        let (area, label) = layout.entries[0]
+            .pieces
+            .iter()
+            .find_map(|placed| match &placed.piece {
+                Piece::Chip {
+                    label,
+                    target: Target::Port { .. },
+                    ..
+                } if label == long => Some((placed.area, label.clone())),
+                _ => None,
+            })
+            .expect("the chip keeps the whole name");
+        let text = Text::new().unwrap();
+        assert!(area.width < text.measure(long, super::theme::chip().label_size));
+
+        let size = (area.right() + 10, area.bottom() + 10);
+        let ((), shown) =
+            seeddesk_app_drawing::shown_text::recording(Vec::new(), (1, size), || {
+                seeddesk_settings_ui::test_support::Frame::render(size.0, size.1, 1, |canvas| {
+                    super::chip::chip(
+                        canvas,
+                        &text,
+                        area,
+                        &super::Chip::new(&label),
+                        seeddesk_ui::ButtonState::Idle,
+                        seeddesk_ui::ButtonState::Idle,
+                        &super::theme::chip(),
+                    );
+                });
+            });
+        let [line] = shown.lines() else {
+            panic!("one line: {:?}", shown.lines());
+        };
+        assert_ne!(&*line.text, long);
+        assert_eq!(line.whole.as_deref(), Some(long));
     }
 
     #[test]

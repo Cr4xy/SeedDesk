@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+import wave
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -21,6 +22,18 @@ spec.loader.exec_module(footage)
 
 VIDEO = {"file": "footage.mkv", "codec": "ffv1", "width": 640, "height": 480,
          "rate": {"numerator": 60000, "denominator": 1000}, "frames": 120}
+#: As long as VIDEO: two seconds.
+AUDIO = {"file": "footage.wav", "codec": "pcm_s16le", "rate": 48000, "channels": 2, "samples": 96000, "sha256": "…"}
+
+
+def write_sound(directory: Path, samples: int = 96000) -> None:
+    held = io.BytesIO()
+    with wave.Wave_write(held) as sound:
+        sound.setnchannels(2)
+        sound.setsampwidth(2)
+        sound.setframerate(48000)
+        sound.writeframes(bytes(4 * samples))
+    atomic_file.write_bytes(directory / "footage.wav", held.getvalue())
 
 
 def recorded_by(output: Path):
@@ -31,9 +44,11 @@ def recorded_by(output: Path):
         if "--frame-directory" in command and added.get("SEEDDESK_TEST_JOB_ONLY") != footage.CHECK_TEST:
             directory = Path(command[command.index("--frame-directory") + 1])
             atomic_file.write_text(directory / "footage.json",
-                                   json.dumps({"video": VIDEO, "marks": [], "layouts": [], "frames": []}),
+                                   json.dumps({"video": VIDEO, "audio": AUDIO, "marks": [], "layouts": [],
+                                               "frames": []}),
                                    encoding="utf-8")
             atomic_file.write_bytes(directory / "footage.mkv", b"v" * 2_500_000)
+            write_sound(directory)
         return 0
 
     return ran, run
@@ -721,10 +736,12 @@ class Footage(unittest.TestCase):
             (output / "marks").mkdir(parents=True)
             atomic_file.write_bytes(output / "marks" / "old.png", b"old")
             atomic_file.write_bytes(output / "footage.mkv", b"old")
+            atomic_file.write_bytes(output / "footage.wav", b"old")
             atomic_file.write_text(output / "notes.txt", "the person's", encoding="utf-8")
             footage.prepare(script.read_bytes(), output)
             self.assertFalse((output / "marks").exists())
             self.assertFalse((output / "footage.mkv").exists())
+            self.assertFalse((output / "footage.wav").exists())
             self.assertEqual((output / "notes.txt").read_text(encoding="utf-8"), "the person's")
             self.assertEqual((output / "script.footage").read_text(encoding="utf-8"), "display 640x480@30\n")
 
@@ -746,6 +763,9 @@ class Footage(unittest.TestCase):
             recording("ab"), recording("ab", ({"windows": [{"id": 1}], "controls": []},))))
         self.assertIn("sounds or keys", footage.first_difference(
             recording("ab"), {**recording("ab"), "sounds": [{"event": "window_minimise", "time": 0.5}]}))
+        self.assertEqual(footage.first_difference({**recording("ab"), "audio": AUDIO},
+                                                  {**recording("ab"), "audio": AUDIO | {"sha256": "other"}}),
+                         "the frames match but the sound differs")
 
     def test_verify_records_a_second_time_beside_the_first(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -953,6 +973,22 @@ class Footage(unittest.TestCase):
                     contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(error):
                 self.assertEqual(footage.main(["--script", str(script), "--recording"]), 1)
             self.assertIn("holds 119 frames, but its sidecar names 120", error.getvalue())
+
+    def test_a_sound_file_that_is_not_as_long_as_the_video_fails_the_recording(self):
+        with tempfile.TemporaryDirectory() as temporary, \
+                patch.object(footage, "count_packets", lambda _video: 120):
+            take = self._take(Path(temporary), "take-1", 1)
+            self.assertTrue(footage.arrived_whole(take), "a take from before recordings had sound")
+            sidecar = {"video": VIDEO, "audio": AUDIO, "marks": [], "layouts": [], "frames": []}
+            atomic_file.write_text(take / "footage.json", json.dumps(sidecar), encoding="utf-8")
+            with self.assertRaisesRegex(footage.FootageError, "sound of the recording .* cannot be read"):
+                footage.check_recording(take)
+            write_sound(take, 95_999)
+            with self.assertRaisesRegex(footage.FootageError, "holds 95999 samples, but its video is 96000 long"):
+                footage.check_recording(take)
+            write_sound(take)
+            self.assertIn("2.000 s", footage.check_recording(take))
+            self.assertTrue(footage.arrived_whole(take))
 
     def test_the_frames_are_counted_by_ffprobe_without_decoding(self):
         calls = []

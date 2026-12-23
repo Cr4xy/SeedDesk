@@ -70,12 +70,11 @@ use seeddesk_app_ui::inventory::{Inventory, InventoryAnswer};
 use seeddesk_app_ui::paste::PendingPaste;
 use seeddesk_app_window::hosted_content::Loan;
 use seeddesk_app_window::shell::calloop::generic::Generic;
-use seeddesk_app_window::shell::calloop::timer::{TimeoutAction, Timer};
 use seeddesk_app_window::shell::calloop::{Interest, Mode, PostAction, RegistrationToken};
 use seeddesk_app_window::shell::{
     self, Application, CursorShape, Desk, DndAction, Drag, DragEnd, DropCompletion, DropTaking,
-    DropWish, Frame, FrameTrigger, Keysym, Launches, Modifiers, NoFields, PointerEvent,
-    PointerEventKind, Shell, WindowId, BTN_LEFT, BTN_MIDDLE,
+    DropWish, Frame, FrameTrigger, Keysym, Launches, Modifiers, NoFields, Pinch, PointerEvent,
+    PointerEventKind, Shell, WindowId, BTN_LEFT, BTN_MIDDLE, BTN_RIGHT,
 };
 
 use crate::app::{App, Effect, Held, KeySubject, PasteDestination};
@@ -257,8 +256,14 @@ fn faces() -> Result<(Fonts, Text), Box<dyn Error>> {
 struct Pane {
     window: WindowId,
     app: App,
-    /// The timer that ends this window's visual bell.
-    flash: Option<RegistrationToken>,
+    /// Shell-clock deadline that ends this window's visual bell.
+    flash_until: Option<Instant>,
+    /// Appearance `(schema, revision, settling)` last observed from `Desk::appearance()`.
+    appearance_stamp: (u32, u64, bool),
+    /// Last controls revision and text/selection stamp sent with damage, so look-only updates
+    /// (cursor blink, pointer hover, visual bell, tooltips) use `Desk::damage_look`.
+    last_controls_revision: Option<u64>,
+    last_text_stamp: Option<crate::app::TextStateStamp>,
 }
 
 /// In-flight tab drag; the tab stays in its source window throughout and only moves on drop (or
@@ -271,6 +276,13 @@ struct TabDrag {
     landed: bool,
 }
 
+enum FetchError {
+    /// Refusal message sent by the source SeedTerm.
+    Refused(String),
+    /// Local transport or decoding error detail.
+    Failed(String),
+}
+
 enum Handoff {
     /// The tab this process was sending is the other SeedTerm's now, with
     /// the loan this one keeps for its shell, or, on any error, still this
@@ -281,7 +293,7 @@ enum Handoff {
     },
     Fetched {
         key: u64,
-        outcome: Result<Box<Landing>, String>,
+        outcome: Result<Box<Landing>, FetchError>,
     },
 }
 
@@ -371,6 +383,8 @@ struct Terminal {
     tabs_opened: Rc<Cell<u64>>,
     drag: Option<TabDrag>,
     handoffs: Option<Handoffs>,
+    /// The window and active tab awaiting a dropped `text/uri-list` payload.
+    file_drop: Option<(WindowId, u64)>,
     next_blink: Option<Instant>,
     restoring: Option<startup_state::Restoring>,
 }
@@ -402,6 +416,7 @@ impl Terminal {
                     })
                     .ok()
             }),
+            file_drop: None,
             next_blink: None,
             restoring: None,
         }
@@ -447,7 +462,10 @@ impl Terminal {
                 Rc::clone(&self.tabs_opened),
                 self.start_pool.clone(),
             ),
-            flash: None,
+            flash_until: None,
+            appearance_stamp: (0, 0, false),
+            last_controls_revision: None,
+            last_text_stamp: None,
         });
         self.panes
             .last_mut()
@@ -573,21 +591,17 @@ impl Terminal {
                             .insert_source(source, |_, _, _| Ok(PostAction::Continue))
                         {
                             Ok(token) => self.writes.push((tab.id, token)),
-                            Err(error) => write_errors.push((
-                                index,
-                                format!("A shell's queued input cannot be watched: {error}"),
-                            )),
+                            Err(error) => write_errors.push((index, error.to_string())),
                         }
                     }
-                    Err(error) => write_errors.push((
-                        index,
-                        format!("A shell's queued input cannot be watched: {error}"),
-                    )),
+                    Err(error) => write_errors.push((index, error.to_string())),
                 }
             }
         }
         for (index, error) in write_errors {
-            self.panes[index].app.report(error);
+            self.panes[index]
+                .app
+                .report_localized("A shell's queued input cannot be watched.", Some(error));
         }
 
         let watched: HashSet<u64> = self.shells.iter().map(|(id, _)| *id).collect();
@@ -619,8 +633,10 @@ impl Terminal {
                 Ok(token) => self.shells.push((id, token)),
                 Err(error) => {
                     if let Some(pane) = self.panes.get_mut(index) {
-                        pane.app
-                            .report(format!("A shell cannot be watched: {error}"));
+                        pane.app.report_localized(
+                            "A shell cannot be watched.",
+                            Some(error.to_string()),
+                        );
                     }
                 }
             }
@@ -749,9 +765,10 @@ impl Terminal {
                 Ok(token) => self.searches.push((window, token)),
                 Err(error) => {
                     pane.app.search.worker_failed();
-                    pane.app.report(format!(
-                        "SeedTerm could not receive its Find results: {error}"
-                    ));
+                    pane.app.report_localized(
+                        "SeedTerm could not receive its Find results.",
+                        Some(error.to_string()),
+                    );
                 }
             }
         }
@@ -777,6 +794,65 @@ impl Terminal {
                         self.launches.ask(desk, window, None, (window, address));
                     }
                     Effect::DragTab(tab) => self.carry_tab(desk, index, tab),
+                    Effect::NewWindow => self.open_new_window(desk, index),
+                    Effect::MoveTabToNewWindow(tab) => {
+                        self.move_tab_to_new_window(desk, index, tab)
+                    }
+                }
+            }
+        }
+    }
+
+    fn move_tab_to_new_window(&mut self, desk: &mut Desk<Self>, from: usize, tab_id: u64) {
+        if self
+            .panes
+            .get(from)
+            .is_none_or(|pane| pane.app.tabs.len() < 2)
+        {
+            return;
+        }
+        let Some(tab) = self.panes[from].app.take_tab(tab_id) else {
+            return;
+        };
+        match self.open_window(desk) {
+            Ok(index) => self.panes[index].app.adopt_tab(tab, 0),
+            Err(error) => {
+                self.panes[from].app.adopt_tab(tab, 0);
+                self.panes[from].app.report_localized(
+                    "Another window could not be opened.",
+                    Some(error.to_string()),
+                );
+            }
+        }
+    }
+
+    fn open_new_window(&mut self, desk: &mut Desk<Self>, from: usize) {
+        let source = match self
+            .panes
+            .get(from)
+            .and_then(|pane| pane.app.tab())
+            .map(crate::app::Tab::directory_source)
+            .transpose()
+        {
+            Ok(source) => source.flatten(),
+            Err(_) => None,
+        };
+        match self.open_window(desk) {
+            Ok(index) => {
+                if !self.panes[index].app.open_tab_beside(source) {
+                    self.panes[index].app.exit = true;
+                    if let Some(pane) = self.panes.get_mut(from) {
+                        pane.app
+                            .report_localized("Another window could not be opened.", None);
+                    }
+                }
+            }
+            Err(error) => {
+                if let Some(pane) = self.panes.get_mut(from) {
+                    pane.app.report_localized(
+                        "Another window could not be opened.",
+                        Some(error.to_string()),
+                    );
                 }
             }
         }
@@ -977,9 +1053,10 @@ impl Terminal {
                 if let Some(tab) = pane.app.tabs.iter_mut().find(|tab| tab.id == id) {
                     tab.leaving = false;
                 }
-                pane.app.report(format!(
-                    "The tab could not move to the other SeedTerm: {error}"
-                ));
+                pane.app.report_localized(
+                    "The tab could not move to the other SeedTerm.",
+                    Some(error.to_string()),
+                );
                 continue;
             }
             if let Some(handoffs) = self.handoffs.as_mut() {
@@ -1019,14 +1096,15 @@ impl Terminal {
                     tab.leaving = false;
                 }
                 pane.app.redraw = true;
-                pane.app.report(format!(
-                    "The tab could not move to the other SeedTerm: {error}"
-                ));
+                pane.app.report_localized(
+                    "The tab could not move to the other SeedTerm.",
+                    Some(error.to_string()),
+                );
             }
         }
     }
 
-    fn fetched(&mut self, key: u64, outcome: Result<Box<Landing>, String>) {
+    fn fetched(&mut self, key: u64, outcome: Result<Box<Landing>, FetchError>) {
         let Some(handoffs) = self.handoffs.as_mut() else {
             return;
         };
@@ -1043,10 +1121,19 @@ impl Terminal {
         let Some(pane) = self.pane_mut(fetching.window) else {
             return;
         };
-        let refused = |pane: &mut Pane, completion: DropCompletion, reason: String| {
+        let refused_plain = |pane: &mut Pane, completion: DropCompletion, reason: String| {
             pane.app.tab_carried_away();
             pane.app.redraw = true;
             pane.app.report(reason);
+            completion.finish(false);
+        };
+        let refused_localized = |pane: &mut Pane,
+                                 completion: DropCompletion,
+                                 key: &'static str,
+                                 detail: Option<String>| {
+            pane.app.tab_carried_away();
+            pane.app.redraw = true;
+            pane.app.report_localized(key, detail);
             completion.finish(false);
         };
         let Landing {
@@ -1055,11 +1142,21 @@ impl Terminal {
             receipt,
         } = match outcome {
             Ok(landing) => *landing,
-            Err(reason) => return refused(pane, fetching.completion, reason),
+            Err(FetchError::Refused(reason)) => {
+                return refused_plain(pane, fetching.completion, reason)
+            }
+            Err(FetchError::Failed(detail)) => {
+                return refused_localized(
+                    pane,
+                    fetching.completion,
+                    "The tab could not move here.",
+                    Some(detail),
+                )
+            }
         };
         let id = match pane.app.adopt_carried(tab, shell, fetching.before) {
             Ok(id) => id,
-            Err(reason) => return refused(pane, fetching.completion, reason),
+            Err(reason) => return refused_plain(pane, fetching.completion, reason),
         };
         if let Err(error) = receipt.taken() {
             // Sender stopped waiting and may still own the tab; drop it without hanging its shell.
@@ -1068,10 +1165,11 @@ impl Terminal {
                     pty.let_go(None);
                 }
             }
-            return refused(
+            return refused_localized(
                 pane,
                 fetching.completion,
-                format!("The tab could not move here: its SeedTerm stopped answering ({error})"),
+                "The tab could not move here: its SeedTerm stopped answering.",
+                Some(error.to_string()),
             );
         }
         fetching.completion.finish(true);
@@ -1141,11 +1239,11 @@ impl Terminal {
 
     /// Accepts an incompatible cross-process tab drop only to display why it cannot be transferred
     /// (preventing a silent no-op or unwanted tear-off window).
-    fn refuse_another_seedterms_tab(&mut self, window: WindowId, reason: &str) {
+    fn refuse_another_seedterms_tab(&mut self, window: WindowId, reason_key: &'static str) {
         let Some(pane) = self.pane_mut(window) else {
             return;
         };
-        pane.app.report(reason);
+        pane.app.report_localized(reason_key, None);
     }
 
     fn detach_carried_tab(&mut self, desk: &mut Desk<Self>, drag: &TabDrag) {
@@ -1164,9 +1262,10 @@ impl Terminal {
                 // The tab goes back where it came from rather than being
                 // dropped on the floor with the shell still running in it.
                 self.panes[from].app.adopt_tab(tab, 0);
-                self.panes[from]
-                    .app
-                    .report(format!("Another window could not be opened: {error}"));
+                self.panes[from].app.report_localized(
+                    "Another window could not be opened.",
+                    Some(error.to_string()),
+                );
             }
         }
     }
@@ -1234,25 +1333,14 @@ impl Terminal {
     }
 
     fn flash(&mut self, desk: &mut Desk<Self>, index: usize) {
-        let window = self.panes[index].window;
-        if let Some(token) = self.panes[index].flash.take() {
-            desk.handle().remove(token);
+        if seeddesk_ui::appearance::reduced_motion() {
+            self.panes[index].app.flash = false;
+            self.panes[index].flash_until = None;
+            return;
         }
-        let inserted = desk.handle().insert_source(
-            Timer::from_duration(FLASH),
-            move |_, _, shell: &mut Shell<Self>| {
-                if let Some(pane) = shell.app.pane_mut(window) {
-                    pane.app.flash = false;
-                    pane.app.redraw = true;
-                    pane.flash = None;
-                }
-                TimeoutAction::Drop
-            },
-        );
-        match inserted {
-            Ok(token) => self.panes[index].flash = Some(token),
-            Err(_) => self.panes[index].app.flash = false,
-        }
+        self.panes[index].app.flash = true;
+        self.panes[index].app.redraw = true;
+        self.panes[index].flash_until = Some(desk.now() + FLASH);
     }
 
     /// Put what one window copied on the clipboard, which owns its own copy of
@@ -1277,7 +1365,7 @@ impl Terminal {
         self.pasting_into.request(
             desk.clipboard(),
             if matches!(destination, PasteDestination::FileArguments(_)) {
-                Want::unbounded(&seeddesk_app_ui::file_exchange::PASTED_FILES_MIME_TYPES)
+                seeddesk_app_ui::file_exchange::PASTED_FILES_CONTENT
             } else {
                 Want::LARGE_TEXT
             },
@@ -1308,16 +1396,19 @@ impl Terminal {
             Ok(received) => match destination {
                 PasteDestination::Tab(shown) => app.pasted_bytes(shown, received.bytes),
                 PasteDestination::FileArguments(id) => {
-                    app.insert_file_arguments(id, received.format, received.bytes)
+                    let content = received.into_content();
+                    app.insert_file_arguments(id, content.format, content.content);
                 }
                 PasteDestination::Search(_) => {
                     app.pasted(destination, &received.into_repaired_text())
                 }
             },
             Err(PasteFailure::Unsuitable) => {}
-            Err(PasteFailure::Unreadable) => app.report("The clipboard could not be read."),
+            Err(PasteFailure::Unreadable) => {
+                app.report_localized("The clipboard could not be read.", None);
+            }
             Err(PasteFailure::TooLong) => {
-                app.report("There is not enough memory to paste that much text.");
+                app.report_localized("There is not enough memory to paste that much text.", None);
             }
         }
     }
@@ -1337,6 +1428,18 @@ impl Terminal {
 }
 
 impl Application for Terminal {
+    fn accessibility_controls_revision(&self, window: WindowId) -> Option<u64> {
+        self.pane(window)
+            .map(|pane| pane.app.controls_revision(pane.appearance_stamp))
+    }
+
+    fn focus_geometry(
+        &self,
+        window: WindowId,
+    ) -> Option<seeddesk_ui::accessibility::geometry::FocusGeometry> {
+        self.pane(window)?.app.focus_geometry()
+    }
+
     fn accessibility_enabled(&mut self, enabled: bool) {
         self.reader_enabled = enabled;
         for pane in &mut self.panes {
@@ -1520,6 +1623,9 @@ impl Application for Terminal {
         transaction: &seeddesk_ui::composition::Transaction,
     ) -> bool {
         self.unicode_input.cancel();
+        for pane in &mut self.panes {
+            pane.app.set_unicode_preedit(None);
+        }
         self.pane_mut(window)
             .is_some_and(|pane| pane.app.composition_transaction(transaction))
     }
@@ -1571,7 +1677,14 @@ impl Application for Terminal {
     }
 
     fn appearance_changed(&mut self, desk: &mut Desk<Self>, layout_changed: bool) {
+        let snapshot = desk.appearance().snapshot();
+        let stamp = (
+            snapshot.schema,
+            snapshot.revision,
+            desk.appearance().settling(),
+        );
         for pane in &mut self.panes {
+            pane.appearance_stamp = stamp;
             if layout_changed {
                 pane.app.appearance_changed();
             }
@@ -1596,7 +1709,21 @@ impl Application for Terminal {
         let Some(index) = self.index_of(window) else {
             return false;
         };
+        if key.command_keysym() == Keysym::Menu.raw()
+            && !key.modifiers.control
+            && !key.modifiers.alt
+            && !key.modifiers.logo
+        {
+            return self.panes[index].app.open_keyboard_menu();
+        }
         let interpreted = interpret(Keysym::new(key.command_keysym()), key.utf8(), key.modifiers);
+        if self.panes[index].app.menu.is_some() {
+            return interpreted.as_ref().is_some_and(|(pressed, typed)| {
+                self.panes[index]
+                    .app
+                    .key(*pressed, key.modifiers, typed.as_deref())
+            });
+        }
         if let Some((pressed, typed)) = &interpreted {
             // An entry begun in one tab, or in the search field, is given up
             // once the keys go somewhere else, even if they have come back
@@ -1607,6 +1734,9 @@ impl Application for Terminal {
                 .map(|held| (window, held));
             if self.unicode_input.composing() && self.unicode_subject != subject {
                 self.unicode_input.cancel();
+                for pane in &mut self.panes {
+                    pane.app.set_unicode_preedit(None);
+                }
             }
             match self
                 .unicode_input
@@ -1614,16 +1744,24 @@ impl Application for Terminal {
             {
                 UnicodeInputOutcome::Consumed => {
                     self.unicode_subject = subject;
-                    return false;
+                    let preedit = self.unicode_input.preedit();
+                    return self.panes[index].app.set_unicode_preedit(preedit);
                 }
                 UnicodeInputOutcome::Commit(text) => {
-                    return self.panes[index].app.key(
+                    self.panes[index].app.set_unicode_preedit(None);
+                    let changed = self.panes[index].app.key(
                         Key::Character,
                         KeyModifiers::default(),
                         Some(&text),
-                    )
+                    );
+                    if self.panes[index].app.blinking() {
+                        self.next_blink = Some(desk.now() + BLINK);
+                    }
+                    return changed;
                 }
-                UnicodeInputOutcome::Unhandled => {}
+                UnicodeInputOutcome::Unhandled => {
+                    self.panes[index].app.set_unicode_preedit(None);
+                }
             }
         }
         if desk.fields().key(
@@ -1635,16 +1773,23 @@ impl Application for Terminal {
             desk.redraw_all();
             return true;
         }
-        interpreted.is_some_and(|(pressed, typed)| {
+        let changed = interpreted.as_ref().is_some_and(|(pressed, typed)| {
             self.panes[index]
                 .app
-                .key(pressed, key.modifiers, typed.as_deref())
-        })
+                .key(*pressed, key.modifiers, typed.as_deref())
+        });
+        if interpreted.is_some() && self.panes[index].app.blinking() {
+            self.next_blink = Some(desk.now() + BLINK);
+        }
+        changed
     }
 
     fn keyboard_focus(&mut self, desk: &mut Desk<Self>, window: WindowId, focused: bool) -> bool {
         if !focused {
             self.unicode_input.cancel();
+            for pane in &mut self.panes {
+                pane.app.set_unicode_preedit(None);
+            }
         }
         let Some(pane) = self.pane_mut(window) else {
             return false;
@@ -1664,6 +1809,9 @@ impl Application for Terminal {
 
     fn keyboard_removed(&mut self, _: &mut Desk<Self>) -> bool {
         self.unicode_input.cancel();
+        for pane in &mut self.panes {
+            pane.app.set_unicode_preedit(None);
+        }
         false
     }
 
@@ -1699,9 +1847,12 @@ impl Application for Terminal {
             return true;
         }
 
+        let had_menu = self.panes[index].app.menu.is_some();
+        let mut handled = false;
         match &event.kind {
             PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
                 self.panes[index].app.pointer_moved(x, y);
+                self.panes[index].app.update_tab_hover(desk.now());
             }
             PointerEventKind::Leave { .. } => {
                 self.clicks.clear();
@@ -1716,15 +1867,27 @@ impl Application for Terminal {
                 }
                 self.panes[index].app.pointer_moved(x, y);
                 let clicks = self.clicks.press(*time, x, y, window_scale);
-                self.panes[index].app.press(clicks);
+                let pressed = self.panes[index].app.press(clicks);
+                handled = had_menu && pressed;
             }
             PointerEventKind::Release { button, .. } if *button == BTN_LEFT => {
                 // Finish highlighting; copying needs an explicit command.
-                self.panes[index].app.release();
+                let released = self.panes[index].app.release();
+                handled = had_menu && released;
             }
             PointerEventKind::Press { button, .. } if *button == BTN_MIDDLE => {
                 self.panes[index].app.pointer_moved(x, y);
-                self.panes[index].app.secondary(true);
+                handled = self.panes[index].app.middle_press();
+            }
+            PointerEventKind::Release { button, .. } if *button == BTN_MIDDLE => {
+                handled = self.panes[index].app.middle_release();
+            }
+            PointerEventKind::Press { button, .. } if *button == BTN_RIGHT => {
+                self.panes[index].app.pointer_moved(x, y);
+                handled = self.panes[index].app.right_press();
+            }
+            PointerEventKind::Release { button, .. } if *button == BTN_RIGHT => {
+                handled = self.panes[index].app.right_release();
             }
             PointerEventKind::Axis { vertical, .. } => {
                 self.panes[index].app.scroll_axis(
@@ -1740,7 +1903,12 @@ impl Application for Terminal {
         // for the pointer's shape rather than waiting for the next frame.
         self.panes[index].app.refresh_link();
         self.panes[index].app.settle_subjects();
-        false
+        handled
+    }
+
+    fn pinch(&mut self, _: &mut Desk<Self>, window: WindowId, pinch: &Pinch) -> bool {
+        self.pane_mut(window)
+            .is_some_and(|pane| pane.app.pinch(pinch))
     }
 
     fn cursor(&self, window: WindowId) -> CursorShape {
@@ -1770,15 +1938,54 @@ impl Application for Terminal {
                         .iter()
                         .filter_map(|pane| pane.app.moved_controls.borrow().wait(now)),
                 )
+                .chain(
+                    self.panes
+                        .iter()
+                        .filter_map(|pane| pane.app.sync_output_wait(now)),
+                )
+                .chain(
+                    self.panes
+                        .iter()
+                        .filter_map(|pane| pane.app.drag_scroll_wait(now)),
+                )
+                .chain(
+                    self.panes
+                        .iter()
+                        .filter_map(|pane| pane.app.tab_tooltip_wait(now)),
+                )
+                .chain(self.panes.iter().filter_map(|pane| {
+                    pane.flash_until.map(|at| at.saturating_duration_since(now))
+                }))
                 .chain(self.next_blink.map(|at| at.saturating_duration_since(now)))
                 .min()
         }
     }
 
     fn poll(&mut self, desk: &mut Desk<Self>, now: Instant) {
+        let appearance_snapshot = desk.appearance().snapshot();
+        let appearance_stamp = (
+            appearance_snapshot.schema,
+            appearance_snapshot.revision,
+            desk.appearance().settling(),
+        );
         self.turn_cursors(desk, now);
         for pane in &mut self.panes {
+            pane.appearance_stamp = appearance_stamp;
+            if pane.flash_until.is_some_and(|at| now >= at)
+                || (pane.app.flash && seeddesk_ui::appearance::reduced_motion())
+            {
+                pane.flash_until = None;
+                if pane.app.flash {
+                    pane.app.flash = false;
+                    pane.app.redraw = true;
+                    desk.note(pane.window, FrameTrigger::Clock);
+                }
+            }
+            if pane.app.step_tab_tooltip(now) {
+                desk.note(pane.window, FrameTrigger::Clock);
+            }
             pane.app.redraw |= pane.app.moved_controls.get_mut().expire(now);
+            pane.app.step_drag_scroll(now);
             pane.app.poll_shells();
             pane.app.reconcile_search(None);
             pane.app.settle_subjects();
@@ -1805,14 +2012,39 @@ impl Application for Terminal {
         // pointer, Shift, the view, a resize, a program writing — has now
         // happened, so this is the one place the drawn link is settled.
         for pane in &mut self.panes {
+            pane.app.settle_sync(now);
             pane.app.refresh_link();
+            if pane.app.holding_sync_output(now) {
+                continue;
+            }
             let scale = desk.scale(pane.window).max(1);
-            match pane.app.take_damage() {
+            let damage = pane.app.take_damage();
+            if damage == Damage::Nothing {
+                continue;
+            }
+            let controls = pane.app.controls_revision(pane.appearance_stamp);
+            let text_stamp = pane.app.text_state_stamp();
+            let look_only = pane.last_controls_revision == Some(controls)
+                && pane.last_text_stamp == Some(text_stamp);
+            pane.last_controls_revision = Some(controls);
+            pane.last_text_stamp = Some(text_stamp);
+            match damage {
                 Damage::Nothing => {}
                 Damage::Area(area) => {
-                    desk.damage(pane.window, Damage::Area(in_logical(area, scale)));
+                    let logical = Damage::Area(in_logical(area, scale));
+                    if look_only {
+                        desk.damage_look(pane.window, logical);
+                    } else {
+                        desk.damage(pane.window, logical);
+                    }
                 }
-                Damage::Everything => desk.redraw(pane.window),
+                Damage::Everything => {
+                    if look_only {
+                        desk.damage_look(pane.window, Damage::Everything);
+                    } else {
+                        desk.redraw(pane.window);
+                    }
+                }
             }
         }
     }
@@ -1834,12 +2066,12 @@ impl Application for Terminal {
         // tabs, and the pseudoterminals those shells are talking through, all
         // end with it.
         let pane = self.panes.remove(index);
-        if let Some(token) = pane.flash {
-            desk.handle().remove(token);
-        }
         drop(pane);
         if self.drag.as_ref().is_some_and(|drag| drag.from == window) {
             self.drag = None;
+        }
+        if self.file_drop.is_some_and(|(w, _)| w == window) {
+            self.file_drop = None;
         }
         // A tab on its way here has nowhere left to go: dropping its drop's
         // completion tells the SeedTerm it came from that it never left.
@@ -1913,6 +2145,13 @@ impl Application for Terminal {
             // Accepted only to show a refusal reason on drop, so no drop mark is drawn.
             return Some(DropWish::moving(CARRIED_TAB_MIME));
         }
+        if self.panes[index].app.takes_dropped_files() {
+            if let Some(wish) =
+                DropWish::copy_of(seeddesk_app_ui::file_exchange::FILE_LIST_CONTENT, offered)
+            {
+                return Some(wish);
+            }
+        }
         None
     }
 
@@ -1926,7 +2165,8 @@ impl Application for Terminal {
     }
 
     /// Handles drops on a window: in-process tab drags move the live shell directly and reply
-    /// `Taken` without reading drag bytes; cross-process drags fetch via `HANDOFF_MIME`.
+    /// `Taken` without reading drag bytes; cross-process drags fetch via `HANDOFF_MIME`; file
+    /// drops read `text/uri-list` and quote local paths into the active tab.
     fn drop_here(
         &mut self,
         desk: &mut Desk<Self>,
@@ -1950,6 +2190,7 @@ impl Application for Terminal {
             if let Some(handoffs) = self.handoffs.as_mut() {
                 handoffs.dropping = Some((window, before));
             }
+            self.file_drop = None;
             return DropTaking::Read(HANDOFF_WANT);
         }
         if offered.iter().any(|mime| mime == CARRIED_TAB_MIME) {
@@ -1958,6 +2199,19 @@ impl Application for Terminal {
                 if handoff { NO_RENDEZVOUS } else { OLD_SEEDTERM },
             );
             return DropTaking::Taken;
+        }
+        if seeddesk_app_ui::file_exchange::FILE_LIST_CONTENT
+            .choose(offered)
+            .is_some()
+        {
+            if let Some(index) = self.index_of(window) {
+                if self.panes[index].app.takes_dropped_files() {
+                    if let Some(tab_id) = self.panes[index].app.tab().map(|tab| tab.id) {
+                        self.file_drop = Some((window, tab_id));
+                        return DropTaking::Read(seeddesk_app_ui::file_exchange::FILE_LIST_CONTENT);
+                    }
+                }
+            }
         }
         DropTaking::Refused
     }
@@ -1970,6 +2224,38 @@ impl Application for Terminal {
         dropped: Result<Received, PasteFailure>,
         completion: DropCompletion,
     ) {
+        if let Some((_, tab_id)) = self.file_drop.take().filter(|(w, _)| *w == window) {
+            match dropped {
+                Ok(received) => {
+                    if let Some(pane) = self.pane_mut(window) {
+                        pane.app.close_menu();
+                        let content = received.into_content();
+                        pane.app
+                            .insert_file_arguments(tab_id, content.format, content.content);
+                        desk.redraw(window);
+                        completion.finish(true);
+                    } else {
+                        completion.finish(false);
+                    }
+                }
+                Err(failure) => {
+                    completion.finish(false);
+                    if let Some(pane) = self.pane_mut(window) {
+                        pane.app.report_localized(
+                            match failure {
+                                PasteFailure::TooLong => {
+                                    "There is not enough memory to insert those filenames."
+                                }
+                                _ => "Those dropped files could not be read.",
+                            },
+                            None,
+                        );
+                        desk.redraw(window);
+                    }
+                }
+            }
+            return;
+        }
         let Some(handoffs) = self.handoffs.as_mut() else {
             completion.finish(false);
             return;
@@ -1987,8 +2273,10 @@ impl Application for Terminal {
             completion.finish(false);
             if let Some(pane) = self.pane_mut(window) {
                 pane.app.tab_carried_away();
-                pane.app
-                    .report("The tab could not move here: the drop did not say where it was.");
+                pane.app.report_localized(
+                    "The tab could not move here: the drop did not say where it was.",
+                    None,
+                );
             }
             desk.redraw(window);
             return;
@@ -2004,12 +2292,13 @@ impl Application for Terminal {
                 // happens here rather than on the window's thread.
                 let outcome = tab_handoff::fetch(&rendezvous, &name)
                     .map_err(|error| match tab_handoff::refusal(&error) {
-                        Some(reason) => reason.to_owned(),
-                        None => format!("The tab could not move here: {error}"),
+                        Some(reason) => FetchError::Refused(reason.to_owned()),
+                        None => FetchError::Failed(error.to_string()),
                     })
                     .and_then(|tab_handoff::Arrived { carried, receipt }| {
                         Ok(Box::new(Landing {
-                            tab: crate::app::ArrivedTab::decode(&carried.tab)?,
+                            tab: crate::app::ArrivedTab::decode(&carried.tab)
+                                .map_err(FetchError::Failed)?,
                             shell: carried.shell,
                             receipt,
                         }))
@@ -2028,7 +2317,7 @@ impl Application for Terminal {
                 if let Some(pane) = self.pane_mut(window) {
                     pane.app.tab_carried_away();
                     pane.app
-                        .report(format!("The tab could not move here: {error}"));
+                        .report_localized("The tab could not move here.", Some(error.to_string()));
                 }
                 desk.redraw(window);
             }
@@ -2083,8 +2372,17 @@ impl Application for Terminal {
         window: WindowId,
         max_nodes: u32,
     ) -> impl InventoryAnswer {
-        self.pane(window)
-            .map(|pane| inspect::appearance_inventory(&pane.app, max_nodes, desk.appearance()))
+        let snapshot = desk.appearance().snapshot();
+        let stamp = (
+            snapshot.schema,
+            snapshot.revision,
+            desk.appearance().settling(),
+        );
+        self.pane_mut(window)
+            .map(|pane| {
+                pane.appearance_stamp = stamp;
+                inspect::appearance_inventory(&pane.app, max_nodes, desk.appearance())
+            })
             .filter(Inventory::is_available)
     }
 }
@@ -2697,6 +2995,525 @@ mod tests {
             expected.extend_from_slice("с".as_bytes());
             assert_eq!(terminal.panes[0].app.tabs[0].captured_input(), expected);
         });
+    }
+
+    #[test]
+    fn ctrl_shift_n_opens_a_second_window() {
+        use super::{shell, Application, Modifiers};
+        let mut window = window();
+        let id = window.window();
+        window.with(|terminal, desk| {
+            let event = shell::KeyEvent {
+                time: 1,
+                raw_code: 0,
+                keysym: Keysym::N,
+                utf8: None,
+            };
+            let key = shell::Key {
+                event: &event,
+                command: Some(Keysym::N.raw()),
+                modifiers: KeyModifiers {
+                    control: true,
+                    shift: true,
+                    ..Default::default()
+                },
+                seat: Modifiers {
+                    ctrl: true,
+                    shift: true,
+                    ..Default::default()
+                },
+                repeat: false,
+            };
+            terminal.key(desk, id, &key);
+        });
+        window.turn();
+        assert_eq!(window.app().panes.len(), 2);
+        assert_eq!(window.app().panes[1].app.tabs.len(), 1);
+    }
+
+    #[test]
+    fn unicode_input_shows_preedit_and_clears_on_commit_or_cancel() {
+        use super::{shell, Application, Modifiers};
+        let mut window = window();
+        let id = window.window();
+        let press = |window: &mut seeddesk_app_window::shell::test::TestWindow<super::Terminal>,
+                     keysym: Keysym,
+                     utf8: Option<&str>,
+                     modifiers: KeyModifiers| {
+            window.with(|terminal, desk| {
+                let event = shell::KeyEvent {
+                    time: 1,
+                    raw_code: 0,
+                    keysym,
+                    utf8: utf8.map(str::to_owned),
+                };
+                let key = shell::Key {
+                    event: &event,
+                    command: Some(keysym.raw()),
+                    modifiers,
+                    seat: Modifiers {
+                        ctrl: modifiers.control,
+                        shift: modifiers.shift,
+                        alt: modifiers.alt,
+                        logo: modifiers.logo,
+                        ..Default::default()
+                    },
+                    repeat: false,
+                };
+                terminal.key(desk, id, &key);
+            });
+        };
+        window.with(|terminal, _| terminal.panes[0].app.tabs[0].capture_input());
+        let ctrl_shift = KeyModifiers {
+            control: true,
+            shift: true,
+            ..Default::default()
+        };
+        press(&mut window, Keysym::U, None, ctrl_shift);
+        assert_eq!(
+            window.app().panes[0].app.unicode_preedit.as_deref(),
+            Some("u")
+        );
+        for (sym, ch) in [
+            (Keysym::_2, "2"),
+            (Keysym::_6, "6"),
+            (Keysym::_0, "0"),
+            (Keysym::_3, "3"),
+        ] {
+            press(&mut window, sym, Some(ch), KeyModifiers::default());
+        }
+        assert_eq!(
+            window.app().panes[0].app.unicode_preedit.as_deref(),
+            Some("u2603")
+        );
+        press(
+            &mut window,
+            Keysym::Return,
+            Some("\r"),
+            KeyModifiers::default(),
+        );
+        assert_eq!(window.app().panes[0].app.unicode_preedit, None);
+        assert_eq!(
+            window.app().panes[0].app.tabs[0].captured_input(),
+            "☃".as_bytes()
+        );
+
+        press(&mut window, Keysym::U, None, ctrl_shift);
+        press(&mut window, Keysym::a, Some("a"), KeyModifiers::default());
+        assert_eq!(
+            window.app().panes[0].app.unicode_preedit.as_deref(),
+            Some("ua")
+        );
+        press(&mut window, Keysym::Escape, None, KeyModifiers::default());
+        assert_eq!(window.app().panes[0].app.unicode_preedit, None);
+        assert_eq!(
+            window.app().panes[0].app.tabs[0].captured_input(),
+            "☃".as_bytes()
+        );
+    }
+
+    #[test]
+    fn synchronized_output_defers_damage_until_end_sequence_or_timeout() {
+        let mut window = window();
+        window.turn();
+        let before = window.painted();
+        window.with(|terminal, _| {
+            terminal.panes[0].app.tabs[0]
+                .screen
+                .feed(b"\x1b[?2026hpartial");
+            terminal.panes[0].app.output_changed = true;
+        });
+        window.turn();
+        assert_eq!(
+            window.painted(),
+            before,
+            "partial synchronized frame must not paint before end sequence or timeout"
+        );
+        let now = window.now();
+        assert!(window.app().panes[0].app.holding_sync_output(now));
+        let wait = window.app().panes[0]
+            .app
+            .sync_output_wait(now)
+            .expect("synchronized output arms a safety timeout");
+        assert!(wait <= std::time::Duration::from_millis(150));
+        window.with(|terminal, _| {
+            terminal.panes[0].app.tabs[0]
+                .screen
+                .feed(b" frame\x1b[?2026l");
+            terminal.panes[0].app.output_changed = true;
+        });
+        window.turn();
+        assert!(!window.app().panes[0].app.holding_sync_output(window.now()));
+        assert!(
+            window.painted() > before,
+            "ending synchronized output must flush the deferred frame"
+        );
+
+        // A stalled producer that never sends ?2026l still flushes after the safety timeout.
+        let before_timeout = window.painted();
+        window.with(|terminal, _| {
+            terminal.panes[0].app.tabs[0]
+                .screen
+                .feed(b"\x1b[?2026hstalled");
+            terminal.panes[0].app.output_changed = true;
+        });
+        window.turn();
+        assert_eq!(window.painted(), before_timeout);
+        window.advance(std::time::Duration::from_millis(160));
+        assert!(
+            window.painted() > before_timeout,
+            "synchronized output safety timeout must flush the stalled frame"
+        );
+    }
+
+    #[test]
+    fn dropping_local_files_quotes_paths_into_active_tab_as_copy_not_move() {
+        use super::{DndAction, DropTaking};
+        use seeddesk_app_ui::file_exchange::URI_LIST;
+
+        let mut window = window();
+        window.with(|terminal, _| terminal.panes[0].app.tabs[0].capture_input());
+        window.turn();
+
+        let wish = window
+            .drag_over(80.0, 80.0, &[URI_LIST])
+            .expect("SeedTerm accepts text/uri-list file drops");
+        assert_eq!(wish.format, URI_LIST);
+        assert_eq!(wish.preferred, DndAction::Copy);
+
+        let payload = b"file:///tmp/hello%20world.txt\r\nfile:///tmp/it's.rs\r\n".to_vec();
+        assert!(matches!(
+            window.drop_at(
+                80.0,
+                80.0,
+                vec![(URI_LIST.to_owned(), payload)],
+                DndAction::Copy
+            ),
+            DropTaking::Read(_)
+        ));
+        window.turn();
+        assert_eq!(window.drop_adopted(), Some(true));
+
+        // Wait for the background path-quoting task to finish and flush into captured_input.
+        let fd = window.app().panes[0].app.tabs[0]
+            .pending_fd()
+            .map(|fd| fd.try_clone_to_owned().unwrap());
+        if let Some(fd) = fd {
+            let _ = seeddesk_wait::ready(
+                &fd,
+                seeddesk_wait::Interest::Readable,
+                &seeddesk_wait::Forever,
+            );
+        }
+        window.turn();
+        window.with(|terminal, _| terminal.panes[0].app.flush_shells());
+        assert_eq!(
+            window.app().panes[0].app.tabs[0].captured_input(),
+            b"'/tmp/hello world.txt' '/tmp/it'\\''s.rs'"
+        );
+    }
+
+    #[test]
+    fn menu_key_and_right_click_open_context_menu_and_move_tab_to_new_window() {
+        use super::{shell, Application, Modifiers, BTN_RIGHT};
+        let mut window = window();
+        let id = window.window();
+        window.with(|terminal, _| terminal.panes[0].app.open_detached_tab());
+        window.turn();
+        assert_eq!(window.app().panes[0].app.tabs.len(), 2);
+
+        // Right-clicking tab 1 opens the tab context menu and Move to new window detaches it.
+        let slot = crate::layout::compute(&window.app().panes[0].app)
+            .tabs
+            .slots[1]
+            .area;
+        window
+            .move_to(f64::from(slot.centre_x()), f64::from(slot.centre_y()))
+            .press(BTN_RIGHT)
+            .release(BTN_RIGHT);
+        assert!(window.app().panes[0].app.menu.is_some());
+        let laid = crate::layout::compute(&window.app().panes[0].app)
+            .menu
+            .expect("tab context menu");
+        let move_idx = laid
+            .rows
+            .iter()
+            .position(|row| {
+                row.item()
+                    .is_some_and(|item| item.action == crate::app::MenuAction::MoveTabToNewWindow)
+            })
+            .expect("Move to new window item");
+        let item_rect = laid.device.rows[move_idx];
+        window.click(
+            f64::from(item_rect.centre_x()),
+            f64::from(item_rect.centre_y()),
+        );
+        window.turn();
+        assert_eq!(window.app().panes.len(), 2);
+        assert_eq!(window.app().panes[0].app.tabs.len(), 1);
+        assert_eq!(window.app().panes[1].app.tabs.len(), 1);
+
+        // Menu key toggles the grid context menu on and off.
+        window.with(|terminal, desk| {
+            let event = shell::KeyEvent {
+                time: 1,
+                raw_code: 0,
+                keysym: Keysym::Menu,
+                utf8: None,
+            };
+            let key = shell::Key {
+                event: &event,
+                command: Some(Keysym::Menu.raw()),
+                modifiers: KeyModifiers::default(),
+                seat: Modifiers::default(),
+                repeat: false,
+            };
+            terminal.key(desk, id, &key);
+        });
+        assert!(window.app().panes[0].app.menu.is_some());
+    }
+
+    #[test]
+    fn visual_bell_runs_on_shell_clock_and_respects_reduced_motion() {
+        use super::FLASH;
+        use seeddesk_ui::appearance::{self, Snapshot};
+        use std::time::Duration;
+        let previous = appearance::current();
+        struct Restore(Snapshot);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                appearance::adopt(self.0.clone());
+            }
+        }
+        let _restore = Restore(previous);
+        appearance::adopt(Snapshot::default());
+
+        let mut window = window();
+        window.with(|terminal, _| {
+            terminal.panes[0].app.tabs[0].screen.feed(b"\x07");
+            terminal.panes[0].app.poll_shells();
+        });
+        window.turn();
+        assert!(window.app().panes[0].app.flash);
+        assert!(window.app().panes[0].flash_until.is_some());
+
+        // Still flashing just before FLASH elapses, ended once FLASH arrives.
+        window.advance(FLASH - Duration::from_millis(10));
+        assert!(window.app().panes[0].app.flash);
+        window.advance(Duration::from_millis(15));
+        assert!(!window.app().panes[0].app.flash);
+        assert!(window.app().panes[0].flash_until.is_none());
+
+        // Reduced motion suppresses the flashing overlay while keeping background tab marks.
+        let mut reduced = Snapshot::default();
+        reduced.preferences.reduced_motion = true;
+        appearance::adopt(reduced);
+        window.with(|terminal, _| {
+            let app = &mut terminal.panes[0].app;
+            app.open_detached_tab();
+            app.select_tab(0);
+            app.tabs[0].screen.feed(b"\x07");
+            app.tabs[1].screen.feed(b"\x07");
+            app.poll_shells();
+        });
+        window.turn();
+        assert!(!window.app().panes[0].app.flash);
+        assert!(window.app().panes[0].flash_until.is_none());
+        assert!(window.app().panes[0].app.tabs[1].rang);
+    }
+
+    #[test]
+    fn focus_geometry_tracks_cursor_scrollback_search_menu_and_confirm() {
+        use super::Application;
+        let mut window = window();
+        let id = window.window();
+        window.set_scale(2).resize(640, 400).focus(true).turn();
+
+        let initial = window.app().focus_geometry(id).expect("terminal cursor");
+        assert!(initial.valid());
+        assert!(initial.target.starts_with("terminal-tab-"));
+        let r0 = initial.rectangle.expect("visible cursor cell");
+
+        // Moving the cursor moves the reported logical focus rectangle.
+        window.with(|terminal, _| {
+            terminal.panes[0].app.tabs[0].screen.feed(b"hello");
+        });
+        let moved = window.app().focus_geometry(id).expect("moved cursor");
+        let r1 = moved.rectangle.expect("visible moved cursor");
+        assert!(r1.x > r0.x);
+
+        // Scrolling into scrollback reports offscreen instead of a stale cell.
+        window.with(|terminal, _| {
+            let screen = &mut terminal.panes[0].app.tabs[0].screen;
+            for _ in 0..80 {
+                screen.feed(b"scrollback\r\n");
+            }
+            screen.scroll_view(10);
+        });
+        let scrolled = window.app().focus_geometry(id).expect("scrolled terminal");
+        assert!(scrolled.valid() && scrolled.offscreen && scrolled.rectangle.is_none());
+
+        // Focusing Find reports the logical search field.
+        window.with(|terminal, _| {
+            terminal.panes[0].app.open_search();
+        });
+        let search = window.app().focus_geometry(id).expect("search field");
+        assert!(search.valid() && search.target.starts_with("field-"));
+        assert!(search.rectangle.is_some());
+
+        // Opening the keyboard context menu reports the highlighted menu item.
+        window.with(|terminal, _| {
+            terminal.panes[0].app.open_keyboard_menu();
+        });
+        let menu = window.app().focus_geometry(id).expect("context menu");
+        assert!(menu.valid() && menu.target.starts_with("context-menu-item-"));
+        assert!(menu.rectangle.is_some());
+
+        // Opening a modal close confirmation overrides everything behind it.
+        window.with(|terminal, _| {
+            let app = &mut terminal.panes[0].app;
+            app.tabs[0].pretend_running = Some("vim".into());
+            app.request_close_window();
+        });
+        let confirm = window.app().focus_geometry(id).expect("confirm dialog");
+        assert!(confirm.valid() && confirm.target == "confirm-dialog");
+        assert!(confirm.rectangle.is_some());
+    }
+
+    #[test]
+    fn accessibility_controls_revision_skips_look_only_changes_and_matches_inventory() {
+        use super::{Application, Terminal, BLINK};
+        let mut window = window();
+        let id = window.window();
+        window.focus(true).turn();
+
+        let snapshot = |window: &mut seeddesk_app_window::shell::test::TestWindow<Terminal>| {
+            let mut result = None;
+            window.with(|terminal, desk| {
+                let rev = terminal
+                    .accessibility_controls_revision(id)
+                    .expect("controls revision");
+                let inv = serde_json::to_value(crate::inspect::appearance_inventory(
+                    &terminal.panes[0].app,
+                    128,
+                    desk.appearance(),
+                ))
+                .expect("serializable inventory");
+                result = Some((rev, inv));
+            });
+            result.unwrap()
+        };
+
+        let (rev0, inv0) = snapshot(&mut window);
+
+        // Cursor blink and in-screen text edits keep controls revision and inventory identical.
+        window.advance(BLINK);
+        window.with(|terminal, _| {
+            terminal.panes[0].app.tabs[0].screen.feed(b"typed text");
+        });
+        let (rev_blink, inv_blink) = snapshot(&mut window);
+        assert_eq!(rev_blink, rev0);
+        assert_eq!(inv_blink, inv0);
+
+        // Structural changes (new tab, Find bar, modal dialog) bump the revision.
+        window.with(|terminal, _| terminal.panes[0].app.open_detached_tab());
+        window.turn();
+        let (rev_tab, inv_tab) = snapshot(&mut window);
+        assert_ne!(rev_tab, rev0);
+        assert_ne!(inv_tab, inv0);
+
+        window.with(|terminal, _| terminal.panes[0].app.open_search());
+        window.turn();
+        let (rev_search, inv_search) = snapshot(&mut window);
+        assert_ne!(rev_search, rev_tab);
+        assert_ne!(inv_search, inv_tab);
+    }
+
+    #[test]
+    fn truncated_tab_tooltip_appears_after_hover_delay_and_dismisses_on_leave() {
+        use seeddesk_app_widgets::tooltip;
+        use std::time::Duration;
+        let mut window = window();
+        let long_title =
+            "very-long-directory-name/subproject/feature-branch/deeply-nested-terminal-title";
+        window.with(|terminal, _| {
+            let app = &mut terminal.panes[0].app;
+            app.tabs[0].screen.title = Some(long_title.to_owned());
+            for _ in 0..4 {
+                app.open_detached_tab();
+            }
+        });
+        window.turn();
+
+        let layout = crate::layout::compute(&window.app().panes[0].app);
+        assert!(crate::layout::tab_title_truncated(
+            &window.app().panes[0].app,
+            &layout.tabs,
+            0
+        ));
+        let slot = layout.tabs.slots[0].label;
+        window.move_to(f64::from(slot.centre_x()), f64::from(slot.centre_y()));
+        assert!(crate::layout::compute(&window.app().panes[0].app)
+            .tab_tooltip
+            .is_none());
+
+        window.advance(tooltip::DELAY - Duration::from_millis(10));
+        assert!(crate::layout::compute(&window.app().panes[0].app)
+            .tab_tooltip
+            .is_none());
+
+        window.advance(Duration::from_millis(15));
+        let shown = crate::layout::compute(&window.app().panes[0].app)
+            .tab_tooltip
+            .expect("truncated tab tooltip shown after delay");
+        assert!(shown.lines.concat().contains("very-long-directory-name"));
+
+        // Moving off the tab dismisses the tooltip.
+        window.move_to(10.0, 200.0);
+        assert!(crate::layout::compute(&window.app().panes[0].app)
+            .tab_tooltip
+            .is_none());
+    }
+
+    #[test]
+    fn touchpad_pinch_zooms_text_size_and_restores_on_cancel() {
+        use super::{Application, Pinch};
+        let mut window = window();
+        let id = window.window();
+        let base = window.app().panes[0].app.text_size;
+
+        window.with(|terminal, desk| {
+            terminal.pinch(desk, id, &Pinch::Began { at: (100.0, 100.0) });
+            assert!(terminal.pinch(
+                desk,
+                id,
+                &Pinch::Moved {
+                    scale: 1.4,
+                    moved: (0.0, 0.0),
+                },
+            ));
+            terminal.pinch(desk, id, &Pinch::Ended { cancelled: false });
+        });
+        let zoomed = window.app().panes[0].app.text_size;
+        assert!(
+            zoomed > base,
+            "pinch out enlarged font ({base} -> {zoomed})"
+        );
+
+        window.with(|terminal, desk| {
+            terminal.pinch(desk, id, &Pinch::Began { at: (100.0, 100.0) });
+            assert!(terminal.pinch(
+                desk,
+                id,
+                &Pinch::Moved {
+                    scale: 0.6,
+                    moved: (0.0, 0.0),
+                },
+            ));
+            assert!(terminal.panes[0].app.text_size < zoomed);
+            assert!(terminal.pinch(desk, id, &Pinch::Ended { cancelled: true }));
+        });
+        assert_eq!(window.app().panes[0].app.text_size, zoomed);
     }
 }
 

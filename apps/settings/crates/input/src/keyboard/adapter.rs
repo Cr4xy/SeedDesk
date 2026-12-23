@@ -110,6 +110,7 @@ impl Page for KeyboardPage {
     fn poll(&mut self, input: Option<&mut Input>, now: Instant) -> bool {
         let mut changed =
             self.app.poll() | self.app.super_escape.poll() | self.app.shortcuts.poll_status(now);
+        changed |= self.app.reveal_filter();
         if let Some(input) = input {
             changed |= input.poll(&mut self.app, now);
         }
@@ -117,7 +118,9 @@ impl Page for KeyboardPage {
     }
 
     fn wait(&self) -> Option<Duration> {
-        self.app.shortcuts.status_wait(Instant::now())
+        self.app
+            .shortcuts
+            .status_wait(seeddesk_ui::clock::behaviour())
     }
 
     fn paint(&mut self, canvas: &mut Canvas) {
@@ -194,11 +197,13 @@ impl Page for KeyboardPage {
     }
 
     fn keymap(&mut self, keymap: &str) -> bool {
-        self.app.keymap_changed(keymap)
+        // The shortcut tabs show neither the layouts nor the one typing:
+        // compiling the keymap and asking the desktop would be for nothing.
+        self.app.view == super::app::View::Layouts && self.app.keymap_changed(keymap)
     }
 
     fn layout_group(&mut self, group: u32) -> bool {
-        self.app.group_changed(group)
+        self.app.view == super::app::View::Layouts && self.app.group_changed(group)
     }
 
     fn keyboard_removed(&mut self) -> bool {
@@ -208,6 +213,9 @@ impl Page for KeyboardPage {
     /// Find a character lets its data go as soon as the page is left, rather
     /// than holding it while another page is looked at.
     fn shown(&mut self, shown: bool) {
+        self.app
+            .shortcuts
+            .shown(shown, seeddesk_ui::clock::behaviour());
         if !shown {
             // Another of the Keyboard page's tabs was chosen: a press held on
             // the catalogue ends where it is, as leaving the window ends it.
@@ -300,7 +308,7 @@ impl Page for KeyboardPage {
             PointerEventKind::Axis { vertical, .. } => {
                 let rows =
                     Wheel::of(vertical).distance(theme::WHEEL_ROWS, f64::from(theme::row_height()));
-                rows != 0 && self.app.scroll_by(rows)
+                rows != 0 && self.app.scroll_at(x, y, rows)
             }
             PointerEventKind::Press { .. } | PointerEventKind::Release { .. } => false,
         };

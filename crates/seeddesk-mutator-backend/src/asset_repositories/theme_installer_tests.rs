@@ -812,10 +812,21 @@ fn bundled_theme(id: &str, label: &str) -> String {
             wgsl_path: "materials/glow.wgsl".into(),
             sha256: bundle::sha256_hex(SHADER.as_bytes()),
             ping_pong_id: None,
+            ping_pong_format: None,
+            ping_pong_scale: None,
+            read_ping_pong_id: None,
             quality_cost: 1,
             kept_under_reduce_motion: false,
+            uniforms: [0.0; 16],
+            uses_clock: false,
+            uses_pointer: false,
+            uses_rain: false,
+            reads_screen: false,
         }],
         wasm: None,
+        accent: None,
+        background_image: None,
+        fonts: seeddesk_ui::appearance::theme::BundleFonts::default(),
     });
     serde_json::to_string(&theme).unwrap()
 }
@@ -1156,6 +1167,9 @@ fn textured_theme(id: &str, texture: &[u8]) -> Theme {
         }],
         materials: Vec::new(),
         wasm: None,
+        accent: None,
+        background_image: None,
+        fonts: seeddesk_ui::appearance::theme::BundleFonts::default(),
     });
     theme
 }
@@ -1371,6 +1385,10 @@ fn package_with_module(
         max_fuel_per_frame: 500_000,
         max_memory_bytes: 65_536,
         origin,
+        uses_pointer: false,
+        deforms_windows: false,
+        chrome_slots: Vec::new(),
+        links_controls: false,
         allowed_layers: vec![WasmDecorationLayer::Background],
     });
     put(

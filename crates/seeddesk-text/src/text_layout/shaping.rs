@@ -72,6 +72,10 @@ impl<'a> FontFace<'a> {
     pub fn units_per_em(&self) -> u16 {
         self.units_per_em
     }
+    /// Whether this face exposes at least one character-to-glyph mapping.
+    pub fn has_charmap(&self) -> bool {
+        self.charmap.mappings().next().is_some()
+    }
     pub fn glyph_index(&self, character: char) -> Option<u16> {
         u16::try_from(self.charmap.map(character)?.to_u32())
             .ok()
@@ -164,12 +168,27 @@ pub struct LineMetrics {
     pub line_gap: f32,
 }
 
+#[derive(Clone)]
+enum OwnedFontBytes {
+    Static(&'static [u8]),
+    Shared(Arc<[u8]>),
+}
+
+impl OwnedFontBytes {
+    fn as_slice(&self) -> &[u8] {
+        match self {
+            Self::Static(bytes) => bytes,
+            Self::Shared(bytes) => bytes,
+        }
+    }
+}
+
 /// An immutable owned face with reusable shaping metadata. The bytes and
 /// collection index bind the cache for its entire lifetime, so a face view
 /// cannot accidentally reuse another font's metadata or require self-borrowing.
 #[derive(Clone)]
 pub struct OwnedFace {
-    bytes: Arc<[u8]>,
+    bytes: OwnedFontBytes,
     index: u32,
     id: FaceId,
     shaping_font: Arc<OnceLock<Option<harfrust::Font>>>,
@@ -178,33 +197,255 @@ pub struct OwnedFace {
 impl OwnedFace {
     pub fn new(bytes: Arc<[u8]>, index: u32) -> Option<Self> {
         let id = super::fonts::identity(&bytes, index);
+        Self::new_with_id(id, bytes, index)
+    }
+    /// Constructs an owned face bound to an explicit caller-computed [`FaceId`]
+    /// (for example, a domain-separated SHA-256 bundled theme face identity).
+    pub fn new_with_id(id: FaceId, bytes: Arc<[u8]>, index: u32) -> Option<Self> {
         let face = FontFace::from_bytes(id, &bytes, index)?;
         let (shaping_font, units_per_em) = (face.shaping_font.clone(), face.units_per_em);
         Some(Self {
-            bytes,
+            bytes: OwnedFontBytes::Shared(bytes),
             index,
             id,
             shaping_font,
             units_per_em,
         })
     }
+    /// Constructs a static-backed owned face bound to an explicit [`FaceId`]
+    /// without copying the compiled-in font bytes.
+    pub fn from_static_bytes(id: FaceId, bytes: &'static [u8], index: u32) -> Option<Self> {
+        let face = FontFace::from_bytes(id, bytes, index)?;
+        Some(Self::from_static_face(&face))
+    }
+    /// Wraps a compiled-in static `FontFace<'static>` without copying its font
+    /// bytes or rebuilding its `harfrust::Font` shaping cache.
+    pub fn from_static_face(face: &FontFace<'static>) -> Self {
+        Self {
+            bytes: OwnedFontBytes::Static(face.bytes),
+            index: face.index,
+            id: face.id,
+            shaping_font: Arc::clone(&face.shaping_font),
+            units_per_em: face.units_per_em,
+        }
+    }
     pub fn id(&self) -> FaceId {
         self.id
     }
+    pub fn bytes(&self) -> &[u8] {
+        self.bytes.as_slice()
+    }
+    pub fn units_per_em(&self) -> u16 {
+        self.units_per_em
+    }
     pub fn face(&self) -> Option<FontFace<'_>> {
-        let face = skrifa::FontRef::from_index(&self.bytes, self.index).ok()?;
+        let bytes = self.bytes.as_slice();
+        let face = skrifa::FontRef::from_index(bytes, self.index).ok()?;
         let charmap = face.charmap();
+        let owned_bytes = match &self.bytes {
+            OwnedFontBytes::Static(_) => None,
+            OwnedFontBytes::Shared(shared) => Some(Arc::clone(shared)),
+        };
         Some(FontFace {
             id: self.id,
             face,
-            bytes: &self.bytes,
-            owned_bytes: Some(Arc::clone(&self.bytes)),
+            bytes,
+            owned_bytes,
             index: self.index,
             charmap,
             shaping_font: self.shaping_font.clone(),
             units_per_em: self.units_per_em,
         })
     }
+    pub fn glyph_index(&self, character: char) -> Option<u16> {
+        self.face()?.glyph_index(character)
+    }
+    pub fn line_metrics(&self, size: f32) -> Option<LineMetrics> {
+        self.face()?.line_metrics(size)
+    }
+    pub fn glyph_metrics(&self, glyph: u16, size: f32) -> Option<GlyphMetrics> {
+        self.face()?.glyph_metrics(glyph, size)
+    }
+    pub fn family_name(&self) -> Option<String> {
+        font_family_name(self.bytes.as_slice(), self.index)
+    }
+}
+
+fn is_forbidden_family_char(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            ',' | ':'
+                | ';'
+                | '='
+                | '/'
+                | '\\'
+                | '\''
+                | '"'
+                | '\u{00AD}' // soft hyphen
+                | '\u{034F}' // combining grapheme joiner
+                | '\u{061C}' // Arabic letter mark
+                | '\u{115F}'..='\u{1160}' // Hangul Choseong/Jungseong fillers
+                | '\u{180B}'..='\u{180F}' // Mongolian free variation selectors & vowel separator
+                | '\u{200B}'..='\u{200F}' // zero-width space/joiners, LRM/RLM
+                | '\u{202A}'..='\u{202E}' // bidi embeddings & overrides
+                | '\u{2060}'..='\u{2069}' // word joiner, invisible ops, bidi isolates
+                | '\u{3164}' // Hangul filler
+                | '\u{FE00}'..='\u{FE0F}' // variation selectors
+                | '\u{FEFF}' // BOM / ZWNBSP
+                | '\u{FFA0}' // halfwidth Hangul filler
+                | '\u{FFFC}'..='\u{FFFF}' // object replacement & specials
+                | '\u{E0020}'..='\u{E007F}' // Unicode tag characters
+                | '\u{E0100}'..='\u{E01EF}' // variation selectors supplement
+        )
+        || (c.is_whitespace() && c != ' ')
+}
+
+fn is_reserved_fontconfig_family(clean: &str) -> bool {
+    // Fontconfig ignores spaces and uses full Unicode case folding (e.g.
+    // U+017F -> "s", U+FB01 -> "fi"; hyphens/underscores are also collapsed
+    // here) when matching family aliases, so `"Mono space"`, `"Deja Vu Sans"`,
+    // `"NotoSans"`, `"mono\u{017F}pace"`, and `"\u{FB01}xed"` must all be
+    // normalized to one compact folded token before checking reserved names.
+    let mut compact = String::with_capacity(clean.len());
+    for ch in clean.chars() {
+        if matches!(ch, ' ' | '-' | '_') {
+            continue;
+        }
+        for lower in ch.to_uppercase().flat_map(char::to_lowercase) {
+            compact.push(lower);
+        }
+    }
+    const EXACT: &[&str] = &[
+        "sans",
+        "sansserif",
+        "serif",
+        "monospace",
+        "mono",
+        "systemui",
+        "uisansserif",
+        "uiserif",
+        "uimonospace",
+        "uirounded",
+        "cursive",
+        "fantasy",
+        "emoji",
+        "math",
+        "fangsong",
+        "fixed",
+        "terminal",
+    ];
+    if EXACT.contains(&compact.as_str()) {
+        return true;
+    }
+    const PREFIXES: &[&str] = &[
+        "dejavu",
+        "noto",
+        "orbitron",
+        "spacegrotesk",
+        "cabin",
+        "jetbrainsmono",
+        "liberation",
+    ];
+    PREFIXES.iter().any(|prefix| compact.starts_with(prefix))
+}
+
+/// Validates and trims an extracted OpenType font family name for safe
+/// fontconfig / Pango / XSETTINGS publication, refusing control, bidi-override,
+/// zero-width, variation-selector, non-ASCII whitespace, font-description
+/// metacharacters, and built-in or generic fontconfig family names (after
+/// fontconfig-equivalent space/hyphen/underscore stripping) so bundled theme
+/// fonts cannot shadow or spoof system faces.
+#[must_use]
+pub fn sanitize_font_family_name(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 128 {
+        return None;
+    }
+    if trimmed.chars().any(is_forbidden_family_char) {
+        return None;
+    }
+    if !trimmed.chars().any(char::is_alphabetic) {
+        return None;
+    }
+    if is_reserved_fontconfig_family(trimmed) {
+        return None;
+    }
+    Some(trimmed.to_owned())
+}
+
+fn font_face_count(bytes: &[u8]) -> Option<u32> {
+    const MAX_COLLECTION_FACES: u32 = 64;
+    if bytes.get(0..4) == Some(b"ttcf") {
+        let count = u32::from_be_bytes(bytes.get(8..12)?.try_into().ok()?);
+        if count == 0 || count > MAX_COLLECTION_FACES {
+            return None;
+        }
+        Some(count)
+    } else {
+        Some(1)
+    }
+}
+
+/// Extracts and sanitizes the OpenType family name for `index` (preferring
+/// typographic family name ID 16, falling back to legacy family name ID 1,
+/// English entry preferred) from raw SFNT/TTC font bytes.
+///
+/// Inspects **every** face in the font/collection and **every** family-name
+/// record (`ID 1` Family, `ID 16` Typographic Family, `ID 21` WWS Family); if
+/// **any** family record in **any** face is reserved or contains forbidden
+/// characters, the entire font is refused (`None`) so a font cannot smuggle a
+/// spoofed system family beside a benign one.
+#[must_use]
+pub fn font_family_name(bytes: &[u8], index: u32) -> Option<String> {
+    use skrifa::raw::TableProvider as _;
+
+    let face_count = font_face_count(bytes)?;
+    if index >= face_count {
+        return None;
+    }
+    const ALL_FAMILY_IDS: [skrifa::string::StringId; 3] = [
+        skrifa::string::StringId::TYPOGRAPHIC_FAMILY_NAME,
+        skrifa::string::StringId::FAMILY_NAME,
+        skrifa::string::StringId::WWS_FAMILY_NAME,
+    ];
+    let mut chosen_en: [Option<String>; 2] = [None, None];
+    let mut chosen_any: [Option<String>; 2] = [None, None];
+    for face_idx in 0..face_count {
+        let face = skrifa::FontRef::from_index(bytes, face_idx).ok()?;
+        // Inspect raw `name` records first so an undecodable/exotic platform
+        // encoding on ID 1, 16, or 21 cannot bypass `localized_strings`.
+        let name_table = face.name().ok()?;
+        let string_data = name_table.string_data();
+        for record in name_table.name_record() {
+            if ALL_FAMILY_IDS.contains(&record.name_id()) {
+                let raw_text: String = record.string(string_data).ok()?.chars().collect();
+                let _ = sanitize_font_family_name(&raw_text)?;
+            }
+        }
+        for (slot, id) in ALL_FAMILY_IDS.iter().copied().enumerate() {
+            for entry in face.localized_strings(id) {
+                let text: String = entry.chars().collect();
+                // Any reserved or forbidden family record in any face refuses the whole font.
+                let clean = sanitize_font_family_name(&text)?;
+                if face_idx == index && slot < 2 {
+                    let is_en = entry
+                        .language()
+                        .is_some_and(|lang| lang == "en" || lang.starts_with("en-"));
+                    if is_en && chosen_en[slot].is_none() {
+                        chosen_en[slot] = Some(clean);
+                    } else if chosen_any[slot].is_none() {
+                        chosen_any[slot] = Some(clean);
+                    }
+                }
+            }
+        }
+    }
+    chosen_en[0]
+        .take()
+        .or_else(|| chosen_any[0].take())
+        .or_else(|| chosen_en[1].take())
+        .or_else(|| chosen_any[1].take())
 }
 fn ignorable(c: char) -> bool {
     matches!(c, '\u{200c}'|'\u{200d}'|'\u{fe00}'..='\u{fe0f}'|'\u{e0100}'..='\u{e01ef}'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'|'\u{061c}'|'\u{200e}'|'\u{200f}')

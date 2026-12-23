@@ -8,6 +8,7 @@ import re
 import shlex
 
 import atomic_file
+import guest_profiles
 from footprint_collect import (parse_autoremove, parse_dnf_reasons, parse_packages, parse_pacman_packages,
                                 parse_rpm_packages, RpmFootprintBackend)
 
@@ -22,8 +23,8 @@ class DpkgProbeBackend:
         return {name.split(":", 1)[0] for name, record in packages.items() if record["state"] == "installed"}
 
     def install(self, guest, targets):
-        guest.run("portal-prerequisites", "DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 "
-                  "-o Acquire::Retries=5 install --yes " + shlex.join(targets), sudo=True)
+        guest.run("portal-prerequisites", guest_profiles.apt_install_retrying_stale_index(
+            *targets, options="-o DPkg::Lock::Timeout=600 -o Acquire::Retries=5"), sudo=True)
         guest.run("portal-prerequisites-marks", "apt-mark auto " + shlex.join(targets), sudo=True)
 
     def reasons(self, guest, packages):

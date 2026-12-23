@@ -28,5 +28,6 @@
   "unconfirmed": "Masaüstü zamanında yanıt vermedi, bu yüzden son değişikliğinizin yapılıp yapılmadığı bilinmiyor. Şu anda neyin geçerli olduğunu görmek için yenileyin.",
   "invalid-reply": "Masaüstünün yanıtı okunamadı. Yeniden denemek için yenileyin.",
   "invalid-selection": "Bu seçim artık masaüstünün gösterdiğiyle eşleşmiyor. Yenileyin, ardından yeniden seçin.",
-  "desktop-problem": "Masaüstü, bildirim seçimleriyle ilgili bir sorun bildirdi:"
+  "desktop-problem": "Masaüstü, bildirim seçimleriyle ilgili bir sorun bildirdi:",
+  "unsaved-what": "bildirim seçimleri"
 }

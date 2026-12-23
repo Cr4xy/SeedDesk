@@ -64,6 +64,120 @@
         "scanline",
         "region"
       ]
+    },
+    {
+      "id": "paint.zoomed-out",
+      "package": "app:paint",
+      "test": "performance::redraw_a_large_picture_shown_smaller",
+      "component": "app:paint",
+      "units": "buffer pixels in the window",
+      "description": "Paint a 4K picture fitted into the window, averaging several picture pixels into each shown one",
+      "sources": [
+        "src/view.rs",
+        "src/pictures.rs"
+      ],
+      "tags": [
+        "paint",
+        "raster",
+        "sampling",
+        "zoom",
+        "budget"
+      ]
+    },
+    {
+      "id": "paint.hover",
+      "package": "app:paint",
+      "test": "performance::follow_the_pointer_over_the_picture",
+      "component": "app:paint",
+      "units": "pointer motions",
+      "description": "Follow the pointer over a 4K picture with the brush's outline, from the event to its frame",
+      "sources": [
+        "src/app.rs",
+        "src/main.rs",
+        "src/pictures.rs",
+        "src/repaint.rs",
+        "src/view.rs"
+      ],
+      "tags": [
+        "paint",
+        "hover",
+        "damage",
+        "latency"
+      ]
+    },
+    {
+      "id": "paint.stroke",
+      "package": "app:paint",
+      "test": "performance::draw_one_step_of_a_stroke",
+      "component": "app:paint",
+      "units": "pointer motions",
+      "description": "Draw one step of a brush stroke on a 4K picture, from the event to its frame",
+      "sources": [
+        "src/app.rs",
+        "src/coverage.rs",
+        "src/history.rs",
+        "src/image.rs",
+        "src/main.rs",
+        "src/repaint.rs",
+        "src/smooth.rs",
+        "src/tool.rs",
+        "src/view.rs"
+      ],
+      "tags": [
+        "paint",
+        "stroke",
+        "brush",
+        "damage",
+        "latency"
+      ]
+    },
+    {
+      "id": "paint.shape-drag",
+      "package": "app:paint",
+      "test": "performance::pull_a_box_one_step_further",
+      "component": "app:paint",
+      "units": "pointer motions",
+      "description": "Pull a box out one step further on a 4K picture, from the event to its frame",
+      "sources": [
+        "src/app.rs",
+        "src/coverage.rs",
+        "src/history.rs",
+        "src/image.rs",
+        "src/main.rs",
+        "src/repaint.rs",
+        "src/tool.rs",
+        "src/view.rs"
+      ],
+      "tags": [
+        "paint",
+        "shape",
+        "drag",
+        "damage",
+        "latency"
+      ]
+    },
+    {
+      "id": "paint.dot",
+      "package": "app:paint",
+      "test": "performance::put_one_dot_down",
+      "component": "app:paint",
+      "units": "clicks",
+      "description": "Put one dot on a 4K picture: the press, the release and the step Undo keeps",
+      "sources": [
+        "src/app.rs",
+        "src/coverage.rs",
+        "src/history.rs",
+        "src/image.rs",
+        "src/main.rs",
+        "src/repaint.rs",
+        "src/tool.rs"
+      ],
+      "tags": [
+        "paint",
+        "stroke",
+        "undo",
+        "latency"
+      ]
     }
   ]
 }

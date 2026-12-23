@@ -311,7 +311,6 @@ pub enum TestAllProfileMode {
 }
 
 impl TestAllProfileMode {
-    #[cfg(test)]
     pub(in crate::gate) const ALL: [Self; 2] = [Self::Light, Self::Heavy];
 }
 
@@ -372,9 +371,12 @@ pub struct AuthenticatedBuildRequest {
     /// only for Acceptance (`TestAllProfile` is its own operation).
     pub profile: bool,
     /// Continue independent pending jobs after a failure, retaining a failed
-    /// verdict. An acceptance or a Flake Gate may ask; a Flake Gate takes no
+    /// verdict ([`BuildRequestKind::takes_keep_going`]); a Flake Gate takes no
     /// other option.
     pub keep_going: bool,
+    /// Also continue independent VM cases after a failure. Only a Full
+    /// Repository diagnostic that keeps going takes it.
+    pub vm_keep_going: bool,
     pub kind: BuildRequestKind,
     pub vm_case: Option<VmTestCase>,
     /// A focused VM test's repetitions and revision, when its client sends
@@ -390,6 +392,7 @@ impl AuthenticatedBuildRequest {
             fresh: false,
             profile: false,
             keep_going: false,
+            vm_keep_going: false,
             kind,
             vm_case: None,
             vm_selection: None,
@@ -403,6 +406,33 @@ impl AuthenticatedBuildRequest {
             focused_command: Some(command),
             ..Self::plain(BuildRequestKind::FocusedCommand)
         }
+    }
+
+    /// The Full Repository diagnostic the client's arguments ask for:
+    /// `[light|heavy] [--keep-going [--vm-keep-going]]`.
+    pub fn test_all_profile(arguments: &[String]) -> Option<Self> {
+        let mut words = arguments.iter().map(String::as_str).peekable();
+        let mode = match words.peek() {
+            Some(&"light") => words.next().map(|_| TestAllProfileMode::Light),
+            Some(&"heavy") => words.next().map(|_| TestAllProfileMode::Heavy),
+            _ => None,
+        }
+        .unwrap_or(TestAllProfileMode::Light);
+        let keep_going = words.next_if_eq(&"--keep-going").is_some();
+        let vm_keep_going = keep_going && words.next_if_eq(&"--vm-keep-going").is_some();
+        words.next().is_none().then(|| Self {
+            keep_going,
+            vm_keep_going,
+            ..Self::plain(BuildRequestKind::TestAllProfile(mode))
+        })
+    }
+
+    /// Whether every option is one the operation takes.
+    pub(in crate::gate) const fn options_fit(&self) -> bool {
+        (!self.profile || matches!(self.kind, BuildRequestKind::Acceptance))
+            && (!self.keep_going || self.kind.takes_keep_going())
+            && (!self.vm_keep_going
+                || (self.keep_going && matches!(self.kind, BuildRequestKind::TestAllProfile(_))))
     }
 }
 
@@ -456,6 +486,13 @@ impl BuildRequestKind {
     /// records a proof and never enables Try or Merge, however it ends.
     pub const fn is_diagnostic(self) -> bool {
         !matches!(self, Self::Acceptance | Self::FlakeGate)
+    }
+
+    pub(in crate::gate) const fn takes_keep_going(self) -> bool {
+        matches!(
+            self,
+            Self::Acceptance | Self::FlakeGate | Self::TestAllProfile(_)
+        )
     }
 
     /// True if the operation may boot the host-shared provisioned VM image and wait on its builder;
@@ -911,12 +948,15 @@ type AcceptanceOption = (&'static str, fn(&AuthenticatedBuildRequest) -> bool);
 
 /// The acceptance options a request may carry, one per line after the
 /// operation and always in this order: `fresh`, `profile`, then `keep-going`.
-/// A Flake Gate request carries only `keep-going`.
+/// A Flake Gate request carries only `keep-going`, and a Full Repository
+/// diagnostic `keep-going` or both it and [`VM_KEEP_GOING_OPTION`].
 const ACCEPTANCE_OPTIONS: [AcceptanceOption; 3] = [
     ("fresh", |requested| requested.fresh),
     ("profile", |requested| requested.profile),
     ("keep-going", |requested| requested.keep_going),
 ];
+
+const VM_KEEP_GOING_OPTION: &str = "vm-keep-going";
 
 pub fn build_broker_request_for(
     credential: &str,
@@ -931,6 +971,10 @@ pub fn build_broker_request_for(
             request.push_str(option);
             request.push('\n');
         }
+    }
+    if requested.vm_keep_going {
+        request.push_str(VM_KEEP_GOING_OPTION);
+        request.push('\n');
     }
     if let Some(vm_case) = &requested.vm_case {
         request.push_str(vm_case.as_str());
@@ -1009,6 +1053,22 @@ pub fn authenticate_build_broker_request(
         return (options == ["keep-going"]).then(|| AuthenticatedBuildRequest {
             keep_going: true,
             ..AuthenticatedBuildRequest::plain(BuildRequestKind::FlakeGate)
+        });
+    }
+    if let Some(mode) = TestAllProfileMode::ALL
+        .into_iter()
+        .find(|mode| *operation == BuildRequestKind::TestAllProfile(*mode).wire())
+    {
+        // The no-option form was answered above.
+        let vm_keep_going = match options {
+            ["keep-going"] => false,
+            ["keep-going", VM_KEEP_GOING_OPTION] => true,
+            _ => return None,
+        };
+        return Some(AuthenticatedBuildRequest {
+            keep_going: true,
+            vm_keep_going,
+            ..AuthenticatedBuildRequest::plain(BuildRequestKind::TestAllProfile(mode))
         });
     }
     if *operation == BuildRequestKind::FocusedCommand.wire() {

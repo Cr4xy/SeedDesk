@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Holds SeedDesk's interface colours and corner radii to the theme.
+"""Holds SeedDesk's interface colours, corner radii, baseline hygiene, and theme blindness.
 
-    theme_ratchet.py check               every package against the baseline
+    theme_ratchet.py check               every package against the baseline + workspace checks
     theme_ratchet.py record              write today's counts as the baseline
     theme_ratchet.py count DIRECTORY     one directory's counts, as JSON
 
@@ -13,6 +13,26 @@ package by package, and holds each package to the count recorded in
 package has more than its baseline, and `record` refuses to write a count
 higher than the one recorded. A package with fewer passes `check`, which
 names it, and `record` writes the lower count.
+
+`check` also enforces four workspace-wide architectural invariants on every
+commit:
+
+1. **Zero legacy baseline exceptions:** `config/theme-ratchet.json` must carry
+   no retired theme-engine exclusions (`effect`/`reactive`), no retired crates
+   (`crates/seeddesk-reactive-background`), no stale excluded paths, and zero
+   literal colours/radii in the core render/theme-engine crates.
+2. **Workspace-wide zero-theme-name blindness:** no runtime Rust source across
+   `crates/`, `src/`, or `apps/settings/` (outside the themes themselves, the
+   offline `theme_convert` migration tool, test harnesses, and physical printer
+   `"paper"` UI prose) may hardcode any shipped theme name other than
+   `"original"`.
+3. **Zero legacy `motion.*.effect` declarations:** no shipped theme manifest
+   under `crates/seeddesk-appearance/themes/` may declare a retired legacy
+   `"effect"` block inside any `"motion"` slot (all window transition effects
+   use Theme Bundle 2.0 `effect_material` WGSL shaders).
+4. **Zero retired `flourish` fields:** no shipped theme manifest may carry a
+   `"flourish"` key anywhere; what a theme draws with a moving window is its
+   `effect_material` shader or its particles.
 
 The packages are every Cargo package SeedDesk keeps outside `apps/`: the
 root, `crates/*`, `crates/apps/*` and the rest. A file belongs to the package
@@ -40,8 +60,9 @@ scenes. The patterns are deliberately simple, so a count is a measure of
 progress, not a proof that no interface colour hides elsewhere.
 
 `make tree-check` asks the same of each gate's change first
-(`changed_problems`): only a change that adds a literal, or touches a
-manifest or the baseline, has the whole ratchet decide.
+(`changed_problems`): only a change that adds a literal, names a shipped theme
+in runtime code, adds/changes a theme manifest, or touches a manifest or the
+baseline has the ratchet reject or re-run in full.
 """
 
 from __future__ import annotations
@@ -72,6 +93,39 @@ CONTENT_MARKER = "theme-ratchet: content"
 # build and scratch output.
 OUTSIDE = frozenset({"apps", "app-repositories", "third-party"})
 SKIPPED = frozenset({"target", ".git", ".artifacts", "node_modules"})
+
+THEMES_DIR = "crates/seeddesk-appearance/themes"
+ORIGINAL_NAME = "original"
+RETIRED_PACKAGES = frozenset({"crates/seeddesk-reactive-background"})
+FORBIDDEN_EXCLUSION_TOKENS = ("effect", "reactive")
+# Sole exclusions permitted in SeedDesk's own checkout: icon sets, skins, and themes.
+ALLOWED_APPEARANCE_EXCLUDED = frozenset({
+    "crates/seeddesk-appearance/src/appearance/icon_set.rs",
+    "crates/seeddesk-appearance/src/appearance/icon_set/",
+    "crates/seeddesk-appearance/src/appearance/skin.rs",
+    "crates/seeddesk-appearance/src/appearance/skin/",
+    "crates/seeddesk-appearance/src/appearance/theme.rs",
+    "crates/seeddesk-appearance/src/appearance/theme/",
+})
+ZERO_LITERAL_ENGINE_PACKAGES = (
+    "crates/seeddesk-render",
+    "crates/seeddesk-renderer",
+    "crates/seeddesk-scene",
+    "crates/seeddesk-theme-kit",
+    "crates/seeddesk-theme-sdk",
+    "crates/seeddesk-theme-wasm",
+)
+THEME_NAME_SCAN_ROOTS = ("crates/", "src/", "apps/settings/")
+THEME_NAME_EXCLUDED_PREFIXES = (
+    "crates/seeddesk-appearance/themes/",
+    "crates/seeddesk-appearance/src/theme_convert/",
+    "src/compositor/headless/",
+)
+THEME_NAME_EXCLUDED_FILES = frozenset({
+    "crates/seeddesk-appearance/src/theme_convert.rs",
+})
+_CFG_TEST_RE = re.compile(r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]")
+_WORD_SPLIT = re.compile(r"[^A-Za-z0-9_-]+")
 
 _BYTE = r"(?:25[0-5]|2[0-4]\d|1\d\d|\d\d?)"
 _SUFFIX = r"(?:_?u8)?"
@@ -286,6 +340,9 @@ def read_baseline(root: Path) -> dict:
         raise RatchetError(f"{BASELINE} cannot be read: {error}") from error
     if not isinstance(baseline.get("excluded"), list) or not isinstance(baseline.get("packages"), dict):
         raise RatchetError(f"{BASELINE} needs an `excluded` list and a `packages` table")
+    for entry in baseline["excluded"]:
+        if not isinstance(entry, str) or not entry:
+            raise RatchetError(f"{BASELINE}: every `excluded` entry must be a non-empty string")
     for package, record in baseline["packages"].items():
         if not isinstance(record, dict) or sorted(record) != sorted(KINDS) or not all(
                 isinstance(record[kind], int) and record[kind] >= 0 for kind in KINDS):
@@ -297,14 +354,419 @@ def write_baseline(root: Path, baseline: dict) -> None:
     atomic_file.write_text(root / BASELINE, json.dumps(baseline, indent=2) + "\n", encoding="utf-8")
 
 
+def _excluded_exists(root: Path, entry: str, listed=None) -> bool:
+    if listed is not None:
+        if entry.endswith("/"):
+            return any(path.startswith(entry) for path in listed)
+        return entry in listed
+    return (root / entry.rstrip("/")).exists()
+
+
+def baseline_hygiene_problems(root: Path, baseline: dict, listed=None) -> list[str]:
+    """Enforce zero legacy exclusions, retired crates, stale exclusions, or non-zero engine baselines."""
+    problems: list[str] = []
+    excluded = baseline["excluded"]
+    packages_map = baseline["packages"]
+
+    for entry in excluded:
+        low = entry.lower()
+        for token in FORBIDDEN_EXCLUSION_TOKENS:
+            if token in low:
+                problems.append(
+                    f"{BASELINE}: legacy exclusion {entry!r} contains forbidden token {token!r}"
+                )
+                break
+
+    for retired in sorted(RETIRED_PACKAGES):
+        if retired in packages_map:
+            problems.append(f"{BASELINE}: retired package {retired!r} must not remain in baseline")
+
+    for pkg in ZERO_LITERAL_ENGINE_PACKAGES:
+        record = packages_map.get(pkg)
+        if record is not None and (record["colours"] != 0 or record["radii"] != 0):
+            problems.append(
+                f"{BASELINE}: {pkg} must stay at 0 colours and 0 radii "
+                f"(found colours={record['colours']}, radii={record['radii']})"
+            )
+
+    if "crates/seeddesk-appearance" in packages_map:
+        excluded_set = set(excluded)
+        extra = sorted(excluded_set - ALLOWED_APPEARANCE_EXCLUDED)
+        missing = sorted(ALLOWED_APPEARANCE_EXCLUDED - excluded_set)
+        if extra:
+            problems.append(
+                f"{BASELINE}: unexpected excluded entries (zero legacy exceptions permitted): {extra}"
+            )
+        if missing:
+            problems.append(f"{BASELINE}: missing expected appearance exclusions: {missing}")
+        if len(excluded) != len(excluded_set):
+            problems.append(f"{BASELINE}: duplicate entries in `excluded`")
+        for entry in excluded:
+            if not _excluded_exists(root, entry, listed):
+                problems.append(f"{BASELINE}: excluded path {entry!r} does not exist in tree")
+        for pkg in ZERO_LITERAL_ENGINE_PACKAGES:
+            if pkg not in packages_map:
+                problems.append(f"{BASELINE}: missing required engine package {pkg!r}")
+
+    return problems
+
+
+def shipped_theme_names(root: Path, listed=None) -> frozenset[str]:
+    """Discover shipped theme names other than `original` from `crates/seeddesk-appearance/themes/`."""
+    prefix = f"{THEMES_DIR}/"
+    names: set[str] = set()
+    if listed is not None:
+        for relative in listed:
+            if not relative.startswith(prefix):
+                continue
+            rest = relative[len(prefix):]
+            if not rest or rest.startswith("."):
+                continue
+            if rest.endswith("/theme.json") and rest.count("/") == 1:
+                name = rest[:-len("/theme.json")]
+            elif rest.endswith(".json") and "/" not in rest:
+                name = rest[:-len(".json")]
+                if name in {"tjm", "order"}:
+                    continue
+            else:
+                continue
+            if name and name != ORIGINAL_NAME and not name.startswith("."):
+                names.add(name)
+        return frozenset(names)
+
+    themes_dir = root / THEMES_DIR
+    if not themes_dir.is_dir():
+        return frozenset()
+    for entry in sorted(themes_dir.iterdir()):
+        name = entry.name
+        if name.startswith("."):
+            continue
+        if entry.is_dir() and (entry / "theme.json").is_file():
+            theme_name = name
+        elif entry.is_file() and name.endswith(".json"):
+            stem = name[:-len(".json")]
+            if stem in {"tjm", "order"}:
+                continue
+            theme_name = stem
+        else:
+            continue
+        if theme_name != ORIGINAL_NAME:
+            names.add(theme_name)
+    return frozenset(names)
+
+
+def shipped_theme_manifest_paths(root: Path, listed=None) -> list[str]:
+    """Return sorted relative paths of shipped theme manifests under `crates/seeddesk-appearance/themes/`."""
+    prefix = f"{THEMES_DIR}/"
+    paths: list[str] = []
+    if listed is not None:
+        for relative in sorted(listed):
+            if not relative.startswith(prefix):
+                continue
+            rest = relative[len(prefix):]
+            if not rest or rest.startswith("."):
+                continue
+            if rest.endswith("/theme.json") and rest.count("/") == 1:
+                paths.append(relative)
+            elif rest.endswith(".json") and "/" not in rest:
+                stem = rest[:-len(".json")]
+                if stem not in {"tjm", "order"}:
+                    paths.append(relative)
+        return paths
+
+    themes_dir = root / THEMES_DIR
+    if not themes_dir.is_dir():
+        return []
+    for entry in sorted(themes_dir.iterdir()):
+        name = entry.name
+        if name.startswith("."):
+            continue
+        if entry.is_dir() and (entry / "theme.json").is_file():
+            paths.append(f"{THEMES_DIR}/{name}/theme.json")
+        elif entry.is_file() and name.endswith(".json"):
+            stem = name[:-len(".json")]
+            if stem not in {"tjm", "order"}:
+                paths.append(f"{THEMES_DIR}/{name}")
+    return paths
+
+
+def _flourish_places(value, place: str) -> list[str]:
+    """Every place in a manifest's JSON `value` holding a `"flourish"` key, as dotted paths."""
+    found: list[str] = []
+    if isinstance(value, dict):
+        for key, inner in value.items():
+            at = f"{place}.{key}" if place else str(key)
+            if key == "flourish":
+                found.append(at)
+            found.extend(_flourish_places(inner, at))
+    elif isinstance(value, list):
+        for index, inner in enumerate(value):
+            found.extend(_flourish_places(inner, f"{place}[{index}]"))
+    return found
+
+
+def shipped_theme_manifest_problems(root: Path, listed=None) -> list[str]:
+    """Enforce zero legacy `motion.*.effect` declarations and zero retired `flourish` fields
+    across shipped theme manifests."""
+    problems: list[str] = []
+    for relative in shipped_theme_manifest_paths(root, listed):
+        path = root / relative
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            problems.append(f"{relative}: cannot read shipped theme manifest: {error}")
+            continue
+        if not isinstance(data, dict):
+            continue
+        for place in _flourish_places(data, ""):
+            problems.append(
+                f"{relative}: {place} names a retired shell flourish "
+                "(draw it in the transition's effect_material or as particles instead)"
+            )
+        motion = data.get("motion")
+        if not isinstance(motion, dict):
+            continue
+        for slot, value in sorted(motion.items()):
+            if isinstance(value, dict) and "effect" in value:
+                problems.append(
+                    f"{relative}: motion.{slot} must not declare retired legacy 'effect' "
+                    "(use effect_material instead)"
+                )
+    return problems
+
+
+def _is_theme_manifest_path(relative: str) -> bool:
+    return relative.startswith(f"{THEMES_DIR}/") and relative.endswith(".json")
+
+
+def _is_theme_name_scanned(relative: str) -> bool:
+    if not relative.endswith(".rs") or not relative.startswith(THEME_NAME_SCAN_ROOTS):
+        return False
+    parts = relative.split("/")
+    if any(part in SKIPPED or part in ("benches", "examples") for part in parts[:-1]):
+        return False
+    if is_test_file(relative):
+        return False
+    if relative in THEME_NAME_EXCLUDED_FILES:
+        return False
+    if relative.startswith(THEME_NAME_EXCLUDED_PREFIXES):
+        return False
+    return True
+
+
+def runtime_string_literals(source: str) -> list[tuple[int, str]]:
+    """Return `(line, text)` for every string literal compiled outside comments and tests."""
+    source = without_test_functions(source)
+    literals: list[tuple[int, str]] = []
+    passing_over: int | None = None
+    i = 0
+    n = len(source)
+    line = 1
+    while i < n:
+        ch = source[i]
+        if ch == "#":
+            match = _CFG_TEST_RE.match(source, i)
+            if match is not None:
+                if passing_over is None:
+                    passing_over = 0
+                line += source.count("\n", i, match.end())
+                i = match.end()
+                continue
+        if ch == "/" and i + 1 < n:
+            nxt = source[i + 1]
+            if nxt == "/":
+                end = source.find("\n", i + 2)
+                i = n if end == -1 else end
+                continue
+            if nxt == "*":
+                depth = 1
+                i += 2
+                while i < n and depth > 0:
+                    c = source[i]
+                    if c == "\n":
+                        line += 1
+                        i += 1
+                    elif c == "/" and i + 1 < n and source[i + 1] == "*":
+                        depth += 1
+                        i += 2
+                    elif c == "*" and i + 1 < n and source[i + 1] == "/":
+                        depth -= 1
+                        i += 2
+                    else:
+                        i += 1
+                continue
+        if ch in ('"', "r", "b", "c"):
+            prev_ident = i > 0 and (source[i - 1].isalnum() or source[i - 1] == "_")
+            if ch == '"' or not prev_ident:
+                j = i
+                if source[j] in ("b", "c") and j + 1 < n and source[j + 1] in ('"', "r"):
+                    j += 1
+                if source[j] == "r" and j + 1 < n and source[j + 1] in ('"', "#"):
+                    k = j + 1
+                    hashes = 0
+                    while k < n and source[k] == "#":
+                        hashes += 1
+                        k += 1
+                    if k < n and source[k] == '"':
+                        start_line = line
+                        k += 1
+                        end_seq = '"' + ("#" * hashes)
+                        end = source.find(end_seq, k)
+                        if end == -1:
+                            break
+                        lit = source[k:end]
+                        line += lit.count("\n")
+                        if passing_over is None:
+                            literals.append((start_line, lit))
+                        i = end + len(end_seq)
+                        continue
+                if source[j] == '"':
+                    start_line = line
+                    k = j + 1
+                    escaped = False
+                    while k < n:
+                        c = source[k]
+                        if c == "\n":
+                            line += 1
+                        if c == '"' and not escaped:
+                            if passing_over is None:
+                                literals.append((start_line, source[j + 1:k]))
+                            i = k + 1
+                            break
+                        escaped = (c == "\\") and not escaped
+                        k += 1
+                    else:
+                        break
+                    continue
+        if ch == "'":
+            if i + 1 < n and source[i + 1] == "\\":
+                end = source.find("'", i + 2)
+                if end != -1 and end - i <= 12 and "\n" not in source[i:end]:
+                    i = end + 1
+                    continue
+            elif i + 2 < n and source[i + 2] == "'" and source[i + 1] != "\n":
+                i += 3
+                continue
+        if passing_over is not None:
+            if ch in "([{":
+                passing_over += 1
+            elif ch in ")]}":
+                if passing_over == 0 or (ch == "}" and passing_over == 1):
+                    passing_over = None
+                else:
+                    passing_over -= 1
+            elif ch in ";," and passing_over == 0:
+                passing_over = None
+        if ch == "\n":
+            line += 1
+        i += 1
+    return literals
+
+
+def _is_physical_printer_paper_prose(relative: str, word: str, literal: str) -> bool:
+    """True only for documented CUPS/document printing strings about physical printer paper."""
+    if word != "paper":
+        return False
+    is_printer_file = (
+        relative in (
+            "crates/seeddesk-desktop/src/desktop/printing.rs",
+            "crates/seeddesk-printing/src/lib.rs",
+        )
+        or relative.startswith((
+            "apps/settings/src/pages/printers/",
+            "crates/apps/seeddesk-app-documents/src/printing/",
+        ))
+    )
+    if not is_printer_file:
+        return False
+    low = literal.lower()
+    if (
+        "paper size" in low
+        or "paper completion" in low
+        or "paper and color" in low
+        or "load paper in the printer" in low
+        or "paper jam" in low
+        or "margins for this paper" in low
+        or "larger paper or smaller margins" in low
+        or "too long for this paper" in low
+    ):
+        return True
+    return (
+        relative == "crates/apps/seeddesk-app-documents/src/printing/mod.rs"
+        and literal in ("print.paper", "paper")
+    )
+
+
+def theme_name_problems_in_source(
+    relative: str,
+    source: str,
+    theme_names: frozenset[str],
+    prefilter: re.Pattern[str] | None = None,
+) -> list[str]:
+    """Return problem descriptions if runtime literals in `source` name any shipped theme."""
+    if not theme_names:
+        return []
+    if prefilter is not None and prefilter.search(source) is None:
+        return []
+    hits: list[tuple[int, str]] = []
+    for lineno, literal in runtime_string_literals(source):
+        for word in _WORD_SPLIT.split(literal):
+            if word in theme_names and not _is_physical_printer_paper_prose(relative, word, literal):
+                hits.append((lineno, word))
+    if not hits:
+        return []
+    places = "\n".join(f"    {relative}:{lineno}: {word!r}" for lineno, word in hits[:50])
+    more = f"\n    … and {len(hits) - 50} more" if len(hits) > 50 else ""
+    return [
+        f"{relative} names shipped theme(s) in runtime string literals "
+        f"(engine code may name only {ORIGINAL_NAME!r}):\n{places}{more}"
+    ]
+
+
+def theme_name_problems(root: Path, listed=None) -> list[str]:
+    """Check that no runtime Rust source across the workspace names a shipped theme."""
+    theme_names = shipped_theme_names(root, listed)
+    if not theme_names:
+        return []
+    prefilter = re.compile("|".join(re.escape(name) for name in sorted(theme_names)))
+    problems: list[str] = []
+    if listed is not None:
+        for relative in sorted(listed):
+            if not _is_theme_name_scanned(relative):
+                continue
+            source = (root / relative).read_text(encoding="utf-8", errors="replace")
+            problems.extend(theme_name_problems_in_source(relative, source, theme_names, prefilter))
+        return problems
+
+    for scan_root in THEME_NAME_SCAN_ROOTS:
+        below = root / scan_root.rstrip("/")
+        if not below.is_dir():
+            continue
+        for directory, subdirectories, files in os.walk(below):
+            subdirectories[:] = sorted(
+                name for name in subdirectories if name not in SKIPPED and name not in ("benches", "examples")
+            )
+            for name in sorted(files):
+                if not name.endswith(".rs"):
+                    continue
+                path = Path(directory) / name
+                relative = path.relative_to(root).as_posix()
+                if not _is_theme_name_scanned(relative):
+                    continue
+                source = path.read_text(encoding="utf-8", errors="replace")
+                problems.extend(theme_name_problems_in_source(relative, source, theme_names, prefilter))
+    return problems
+
+
 def check(root: Path, out=sys.stdout, listed=None) -> list[str]:
-    """Return problem lines for packages exceeding baseline or lacking one (empty passes). When
-    `listed` is given (from `scripts/tree_check_memo.py`), unlisted/stray/ignored files are skipped.
+    """Return problem lines for packages exceeding baseline, baseline hygiene, or runtime theme-name
+    leaks (empty passes). When `listed` is given (from `scripts/tree_check_memo.py`), unlisted/stray/
+    ignored files are skipped.
     """
 
     baseline = read_baseline(root)
     counts = count_packages(root, tuple(baseline["excluded"]), listed)
-    problems = []
+    problems = baseline_hygiene_problems(root, baseline, listed)
     for package, found in counts.items():
         recorded = baseline["packages"].get(package)
         if recorded is None:
@@ -315,26 +777,34 @@ def check(root: Path, out=sys.stdout, listed=None) -> list[str]:
             now = getattr(found, kind)
             if now > recorded[kind]:
                 places = [item for item in found.found if item.kind == kind]
-                listed = "\n".join(f"    {item.path}:{item.line}: {item.text}" for item in places[:200])
+                listed_places = "\n".join(f"    {item.path}:{item.line}: {item.text}" for item in places[:200])
                 more = f"\n    … and {len(places) - 200} more" if len(places) > 200 else ""
                 problems.append(
                     f"{package} writes {now} literal {kind}, more than the {recorded[kind]} recorded. Take the "
                     f"new one from the theme, or mark a content line `// {CONTENT_MARKER}`. Every one it "
-                    f"holds:\n{listed}{more}")
+                    f"holds:\n{listed_places}{more}")
             elif now < recorded[kind]:
                 print(f"{package}: {now} literal {kind}, fewer than the {recorded[kind]} recorded; "
                       "`theme_ratchet.py record` lowers the baseline.", file=out)
     for package in sorted(set(baseline["packages"]) - set(counts)):
         print(f"{package} is recorded but is no package any more; `theme_ratchet.py record` drops it.", file=out)
+    problems.extend(theme_name_problems(root, listed))
+    problems.extend(shipped_theme_manifest_problems(root, listed))
     return problems
 
 
 def watched(relative: str) -> bool:
     """Whether a change to the file can change what `check` decides: a Rust
-    source of a package it counts, a manifest, or the baseline."""
+    source of a package it counts, a runtime source scanned for shipped theme
+    names (including `apps/settings/`), a theme manifest, a Cargo manifest, or
+    the baseline."""
 
     parts = relative.split("/")
-    if parts[0] in OUTSIDE or any(part in SKIPPED for part in parts[:-1]):
+    if any(part in SKIPPED for part in parts[:-1]):
+        return False
+    if _is_theme_name_scanned(relative) or _is_theme_manifest_path(relative):
+        return True
+    if parts[0] in OUTSIDE:
         return False
     return relative.endswith(".rs") or parts[-1] == "Cargo.toml" or relative == BASELINE.as_posix()
 
@@ -342,8 +812,9 @@ def watched(relative: str) -> bool:
 def changed_problems(root: Path, files: Iterable[str], changes: Mapping[str, tuple[bytes | None, bytes | None]],
                      out=None) -> list[str]:
     """Incremental `check` from `changes` (`path -> (base_bytes, now_bytes)`, `None` where absent)
-    against a passing base: falls back to full `check` only if a manifest/baseline changed or a
-    package gained a literal.
+    against a passing base: falls back to full `check` if a manifest/baseline changed or a
+    package gained a literal, and inspects changed runtime sources (or all sources when a theme
+    manifest changes) for hardcoded shipped theme names.
     """
 
     listed = frozenset(files)
@@ -351,9 +822,12 @@ def changed_problems(root: Path, files: Iterable[str], changes: Mapping[str, tup
         return check(root, out=out or io.StringIO(), listed=listed)
     excluded = tuple(read_baseline(root)["excluded"])
     manifests = sorted((str(PurePosixPath(path).parent) for path in listed
-                        if PurePosixPath(path).name == "Cargo.toml"), key=len, reverse=True)
+                        if PurePosixPath(path).name == "Cargo.toml"
+                        and path.split("/")[0] not in OUTSIDE), key=len, reverse=True)
     risen: dict[tuple[str, str], int] = {}
     for path, (before, after) in changes.items():
+        if path.split("/")[0] in OUTSIDE:
+            continue
         if not path.endswith(".rs") or is_test_file(path) or _excluded(path, excluded):
             continue
         package = next((directory for directory in manifests
@@ -365,9 +839,25 @@ def changed_problems(root: Path, files: Iterable[str], changes: Mapping[str, tup
             count_text(content.decode("utf-8", errors="replace"), path, counts)
             for kind in KINDS:
                 risen[(package, kind)] = risen.get((package, kind), 0) + sign * getattr(counts, kind)
-    if not any(delta > 0 for delta in risen.values()):
+    if any(delta > 0 for delta in risen.values()):
+        return check(root, out=out or io.StringIO(), listed=listed)
+
+    if any(_is_theme_manifest_path(path) for path in changes):
+        return (
+            theme_name_problems(root, listed=listed)
+            + shipped_theme_manifest_problems(root, listed=listed)
+        )
+    theme_names = shipped_theme_names(root, listed)
+    if not theme_names:
         return []
-    return check(root, out=out or io.StringIO(), listed=listed)
+    prefilter = re.compile("|".join(re.escape(name) for name in sorted(theme_names)))
+    name_problems: list[str] = []
+    for path, (_before, after) in sorted(changes.items()):
+        if after is None or not _is_theme_name_scanned(path):
+            continue
+        source = after.decode("utf-8", errors="replace")
+        name_problems.extend(theme_name_problems_in_source(path, source, theme_names, prefilter))
+    return name_problems
 
 
 def record(root: Path) -> dict:
@@ -410,11 +900,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"theme_ratchet: {error}", file=sys.stderr)
         return 1
     if problems:
-        print("Interface literals rose outside the theme:", file=sys.stderr)
+        print("Theme ratchet check failed:", file=sys.stderr)
         for problem in problems:
             print(f"- {problem}", file=sys.stderr)
         return 1
-    print("No package writes more literal colours or corner radii outside the theme than its baseline records.")
+    print("Theme ratchet passed: no package exceeded its baseline, baseline hygiene holds, "
+          "and no runtime engine source names a shipped theme.")
     return 0
 
 

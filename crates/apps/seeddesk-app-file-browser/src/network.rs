@@ -1320,6 +1320,13 @@ impl Network {
             }
         }
     }
+    /// A connected location that could not be opened from what is known is
+    /// asked about at once rather than at the next look.
+    pub(crate) fn look_again(&mut self) {
+        if self.navigation_authorized() {
+            self.requests.push(Request::List);
+        }
+    }
     pub fn edit(&mut self, existing: bool) {
         self.cancel_connection();
         self.scroll.reset();
@@ -2575,6 +2582,9 @@ pub fn draw(canvas: &mut Canvas, app: &App) {
     let n = &app.network;
     let layout = PanelLayout::compute(app);
     canvas.fill_blended(app.area(), theme::role_scrim(), theme::role_scrim_alpha());
+    // The panel stands over the whole window: a press on what it dims is the
+    // panel's, never a selection of the words under it.
+    canvas.cover(app.area());
     canvas.fill_outlined(
         layout.card,
         theme::role_dialog_radius(),
@@ -4497,6 +4507,31 @@ mod tests {
                 Some(format!("network-question-{}-7-{control}", "e".repeat(32)).as_str())
             );
         }
+    }
+
+    #[test]
+    fn a_connected_location_opens_on_the_press_without_waiting_for_the_next_look() {
+        let (directory, mut app) = raw_dir_app("network-open-now");
+        app.resized(1000, 900);
+        let shared = directory.path.join("shared");
+        std::fs::create_dir(&shared).unwrap();
+        app.deliver_network_settled(vec![Connection {
+            local_path: shared.clone(),
+            mount_identity: Some(1),
+            ..base_connection("f".repeat(32), "Fixture", State::Connected)
+        }]);
+        app.take_requests();
+        app.activate(crate::layout::Target::NetworkLocation(0), false);
+        let asked = app.take_request_matching("the folder's check", |request| match request {
+            crate::app::Request::InspectNavigation { path, .. } => Some(path),
+            _ => None,
+        });
+        assert_eq!(asked, shared);
+        assert!(!app.network.panel_open());
+        assert_eq!(
+            app.network.open_when_connected, None,
+            "nothing is left waiting"
+        );
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! Permissions dialog UI: derives display state from PermissionView on layout/draw with no cached
+//! The access boxes of the Properties dialog: derives display state from PermissionView on layout/draw with no cached
 //! copy, so late worker replies cannot show stale state and UI never touches the filesystem.
 use super::*;
 use crate::explorer_locale as ui;
@@ -28,8 +28,8 @@ const SPECIAL_BITS: [(u32, &str); 3] = [
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PermissionPresentation {
-    /// Owner, group, current access and special bits, in that order.
-    pub facts: [String; 4],
+    /// Current access and special bits, in that order.
+    pub facts: [String; 2],
     /// What Apply would set, special bits included. Empty while nothing has
     /// been read to change.
     pub draft: String,
@@ -54,7 +54,7 @@ fn symbolic(mode: u32) -> String {
     out
 }
 
-fn access(mode: u32) -> String {
+pub(super) fn access(mode: u32) -> String {
     format!("{} ({:04o})", symbolic(mode), mode & 0o7777)
 }
 
@@ -81,62 +81,7 @@ fn fact(label: &str, value: &str) -> String {
 impl App {
     pub const PERMISSIONS_ACTION: crate::widget::WidgetSource = crate::widget_source!(Action);
 
-    pub fn permissions_available(&self) -> bool {
-        let one = match self.context_menu.map(|menu| menu.about) {
-            Some(MenuAbout::Entry(index)) => self.row(index).is_some(),
-            _ => {
-                self.selection_count() == 1
-                    || (self.uses_listing_model() && self.listing_selection_pending())
-            }
-        };
-        one && self.worker_available
-            && self.pending_work.is_none()
-            && self.dialog.is_none()
-            && !self.in_trash()
-            && !self.projected_root()
-    }
-
-    pub(super) fn begin_permissions(&mut self) {
-        if self.defer_listing_action(super::listing_ui::DeferredAction::Permissions) {
-            return;
-        }
-        if self.dialog.is_some() {
-            return;
-        }
-        let paths = self.selected_paths();
-        let [path] = paths.as_slice() else {
-            self.say_quiet_key("permissions.choose_one");
-            return;
-        };
-        let path = path.clone();
-        if !self.permissions_available() || !self.inspect_file_permissions(path.clone()) {
-            self.say_quiet_key(if self.worker_available {
-                "One thing at a time — this is still working."
-            } else {
-                "This window can no longer reach its workers. Close and reopen File Explorer."
-            });
-            return;
-        }
-        let mut dialog = Dialog::new(
-            DialogKind::FilePermissions,
-            ui::key("Permissions"),
-            ui::Presented::with_detail(ui::key("permissions.message"), path.display().to_string()),
-        )
-        .cancelling(ui::key("Close"))
-        .with_alternative(ui::key("Refresh"))
-        .confirming(ui::key("Apply"));
-        dialog.permission_focus = FIRST_PERMISSION;
-        self.dialog = Some(dialog);
-        self.name_controls = None;
-    }
-
-    pub(super) fn permissions_dialog_open(&self) -> bool {
-        self.dialog
-            .as_ref()
-            .is_some_and(|dialog| dialog.kind == DialogKind::FilePermissions)
-    }
-
-    fn permissions_applying(&self) -> bool {
+    pub(super) fn permissions_applying(&self) -> bool {
         self.file_permissions()
             .is_some_and(|view| view.phase == PermissionPhase::Applying)
     }
@@ -164,12 +109,7 @@ impl App {
                 self.permission_apply_ready()
             }
             Target::DialogButton(index) if Some(index) == dialog.alternative_index() => {
-                !self.permissions_applying()
-                    && self.worker_available
-                    && self.pending_work.is_none()
-                    && self
-                        .file_permissions()
-                        .is_some_and(|view| !self.remote.projected(&view.path))
+                self.properties_alternative_ready()
             }
             Target::DialogButton(_) => !self.permissions_applying(),
             Target::PermissionBit(_) => self.file_permissions_editable(),
@@ -186,7 +126,7 @@ impl App {
     pub fn permission_focus(&self) -> Option<u32> {
         self.dialog
             .as_ref()
-            .filter(|dialog| dialog.kind == DialogKind::FilePermissions)
+            .filter(|_| self.properties_show_access())
             .map(|dialog| dialog.permission_focus)
     }
 
@@ -218,27 +158,6 @@ impl App {
         }
     }
 
-    pub(super) fn refresh_permissions(&mut self) {
-        let Some(index) = self.dialog.as_ref().and_then(Dialog::alternative_index) else {
-            return;
-        };
-        if !self.permission_control_enabled(Target::DialogButton(index)) {
-            return;
-        }
-        if let Some(path) = self.file_permissions().map(|view| view.path.clone()) {
-            self.inspect_file_permissions(path);
-        }
-    }
-
-    /// Close, from its button or from Escape. While a change is being applied
-    /// the dialog stays, so its result has somewhere to be shown.
-    pub(super) fn close_permissions_dialog(&mut self) {
-        if self.close_file_permissions() {
-            self.dialog = None;
-            self.name_controls = None;
-        }
-    }
-
     pub(super) fn permission_key(&mut self, key: Key, modifiers: TextFieldModifiers) -> bool {
         if modifiers.control || modifiers.alt || modifiers.logo {
             return false;
@@ -258,16 +177,20 @@ impl App {
                 self.confirm_dialog();
                 return true;
             }
-            Key::F5 => {
-                self.take_alternative();
-                return true;
-            }
             // The keys reach the box they are on even while the pointer's
             // guard holds it: only pointer input waits for a moved control.
             Key::Space => {
                 if self.permission_control_enabled(Target::PermissionBit(focus)) {
                     self.flip_permission_bit(focus);
                 }
+                return true;
+            }
+            Key::Home => {
+                self.scroll_by(isize::MIN);
+                return true;
+            }
+            Key::End => {
+                self.scroll_by(isize::MAX);
                 return true;
             }
             Key::PageUp | Key::PageDown => {
@@ -294,20 +217,6 @@ impl App {
         let draft = view.and_then(|view| view.draft_mode);
         let facts = match details {
             Some(details) => [
-                fact(
-                    "permissions.label.owner",
-                    &ui::format(
-                        "permissions.value.user",
-                        &[("id", &details.owner.to_string())],
-                    ),
-                ),
-                fact(
-                    "permissions.label.group",
-                    &ui::format(
-                        "permissions.value.group",
-                        &[("id", &details.group.to_string())],
-                    ),
-                ),
                 fact("permissions.label.current", &access(details.mode)),
                 fact("permissions.label.special", &special(details.mode)),
             ],
@@ -321,13 +230,8 @@ impl App {
                         "permissions.value.unreadable"
                     },
                 );
-                [
-                    "permissions.label.owner",
-                    "permissions.label.group",
-                    "permissions.label.current",
-                    "permissions.label.special",
-                ]
-                .map(|label| fact(label, state))
+                ["permissions.label.current", "permissions.label.special"]
+                    .map(|label| fact(label, state))
             }
         };
         let changed = match (details, draft) {
@@ -385,7 +289,7 @@ impl App {
         let dialog = self
             .dialog
             .as_ref()
-            .filter(|dialog| dialog.kind == DialogKind::FilePermissions)?;
+            .filter(|dialog| dialog.kind == DialogKind::Properties)?;
         let placed = layout::dialog_of(self)?;
         let controls = placed
             .frame
@@ -419,11 +323,28 @@ impl App {
         &mut self,
         event: impl FnOnce(&mut Self) -> bool,
     ) -> bool {
+        let answers = |app: &Self| -> Vec<String> {
+            app.dialog
+                .as_ref()
+                .filter(|dialog| dialog.kind == DialogKind::Properties)
+                .map(|dialog| dialog.buttons().into_iter().map(str::to_owned).collect())
+                .unwrap_or_default()
+        };
         let before = self.permission_controls();
+        let named = answers(self);
         let changed = event(self);
-        let Some((owner, before)) = before else {
+        let Some((owner, mut before)) = before else {
             return changed;
         };
+        // An answer that now does something else is a new one, wherever it stands.
+        let renamed = answers(self);
+        for (target, area) in &mut before {
+            if let Target::DialogButton(index) = target {
+                if named.get(*index) != renamed.get(*index) {
+                    *area = Rect::EMPTY;
+                }
+            }
+        }
         let Some((after_owner, after)) = self.permission_controls() else {
             return changed;
         };

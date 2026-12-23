@@ -375,7 +375,10 @@ fn projected_paths_disable_mutation_menus_keys_and_clipboard_copy_requires_expli
         at: (0, 0),
         selected: None,
     });
-    assert_eq!(app.menu_rows(), &ContextMenuAction::REMOTE_ENTRY);
+    assert_eq!(
+        app.menu_rows(),
+        [ContextMenuAction::Open, ContextMenuAction::Import]
+    );
     for action in [
         ContextMenuAction::Rename,
         ContextMenuAction::NewFolder,

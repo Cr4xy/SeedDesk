@@ -1632,7 +1632,7 @@ impl Mutator {
         }
         if !self.chats[index].chat.archived {
             let _ = diagnostic_line(format!("mutator_flake_hunt_chat_archived chat={chat}\n"));
-            self.set_chat_archived(index, true);
+            self.change_sidebar_unasked(|window| window.set_chat_archived(index, true));
         }
         self.settle_flake_claim(chat, "", |shared, chat, _| {
             hunt::retire_automatic(shared, chat).map(|_| ())

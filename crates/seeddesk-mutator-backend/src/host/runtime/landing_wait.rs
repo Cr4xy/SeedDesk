@@ -524,6 +524,7 @@ impl ChatHostRuntime {
             coordinator: false,
             children: false,
             child_change: None,
+            child_changes: Vec::new(),
             id: uuid::Uuid::new_v4().simple().to_string(),
             model,
             wake_on: pending.wake_on,
@@ -677,7 +678,12 @@ impl ChatHostRuntime {
             let wait = self.suspension.landing_mut().unwrap();
             wait.reaped = true;
             wait.finish_by = None;
-            let durable = wait.durable.clone();
+            // Only here, before any hand-over was attempted: a recovered ending may already be
+            // in the transcript, so its news must stay exactly what was saved.
+            if wait.durable.children && wait.durable.woke == Some(LandingWake::Landed) {
+                self.gather_ready_child_news()?;
+            }
+            let durable = self.suspension.landing().unwrap().durable.clone();
             let text = self.landing_notice(&durable);
             self.show_gate_wait_notice(format!("{NOTICE_ITEM_PREFIX}{}", durable.id), text);
             self.revision = self.revision.wrapping_add(1).max(1);
@@ -751,7 +757,7 @@ impl ChatHostRuntime {
         }
         // The saved ending keeps the report even if delivery is interrupted.
         // Record its handoff before reading counts or allowing ordinary reports.
-        if let Some(change) = &durable.child_change {
+        for change in durable.all_child_changes() {
             change.acknowledge(&store)?;
         }
         let continuation = if durable.children {
@@ -928,6 +934,7 @@ mod tests {
             coordinator: false,
             children: false,
             child_change: None,
+            child_changes: Vec::new(),
             id: "a".repeat(32),
             model: AgentModel::ClaudeOpus,
             wake_on: crate::landing_wait::WakeOn::All,

@@ -417,7 +417,8 @@ started; excluding archived, deleted, or taken-over). Wakes once on unhanded
 reports, resting without reporting, unrequested archive of unintegrated work,
 takeover, or input (integration alone does not wake). Implementation reports
 carry commit, summary, verification, risks, acceptance, and app commits,
-receipted before ordinary report messages can repeat them.
+receipted before ordinary report messages can repeat them. Everything ready from
+several children at that moment arrives in the same wake.
 
 Admission needs a controlled child able to bring news on its own: an unhanded
 report, or work since its latest handed final report/rest (interim report or

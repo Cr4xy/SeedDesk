@@ -207,56 +207,6 @@ impl BoxShadow {
 
 pub const MAX_SOLID_RUNS_PER_NODE: usize = 4096;
 
-/// The most ordinary window wall rectangles one [`NodeKind::WaveField`] node carries.
-pub const MAX_WAVE_FIELD_WALLS: usize = 256;
-
-/// The most ordinary window mirror rectangles one [`NodeKind::Optics`] node carries.
-pub const MAX_OPTICS_WALLS: usize = 24;
-
-/// The most altitude bands one [`NodeKind::ContourChart`] node carries.
-pub const MAX_CONTOUR_CHART_BANDS: usize = 10;
-
-/// The most window influence rectangles one [`NodeKind::ContourChart`] node carries.
-pub const MAX_CONTOUR_CHART_WALLS: usize = 16;
-
-/// The most dipole pairs (one per ordinary window) one [`NodeKind::MagneticField`] node carries.
-pub const MAX_MAGNETIC_DIPOLES: usize = 8;
-
-/// One altitude colour band of a [`NodeKind::ContourChart`].
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct ContourBand {
-    /// Lower edge of the band (`-48.0..=144.0`; `0.0` is the coastline).
-    pub level: f32,
-    pub fill: ColorRgba,
-}
-
-impl ContourBand {
-    pub(crate) fn validate(self) -> Result<(), SceneError> {
-        check_finite(self.level, "contour_band.level")?;
-        if !(-48.0..=144.0).contains(&self.level) {
-            return Err(SceneError::InvalidGeometry {
-                field: "contour_band.level",
-            });
-        }
-        self.fill.validate("contour_band.fill")
-    }
-}
-
-/// One window's opposing north/south poles in a [`NodeKind::MagneticField`], in
-/// output-local logical coordinates.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct MagneticDipole {
-    pub north: [f32; 2],
-    pub south: [f32; 2],
-}
-
-impl MagneticDipole {
-    pub(crate) fn validate(self) -> Result<(), SceneError> {
-        check_vec2(self.north, "magnetic_dipole.north")?;
-        check_vec2(self.south, "magnetic_dipole.south")
-    }
-}
-
 /// One axis-aligned rectangle of a [`NodeKind::SolidRuns`], filled with one
 /// premultiplied 8-bit colour: what an anti-aliased coverage run is.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -629,67 +579,6 @@ pub enum NodeKind {
     /// Paints ordered solid rectangles (e.g. AA coverage runs for shell text, marks, and pictures)
     /// as one node instead of one per run; `bounds` covers every rectangle.
     SolidRuns { bounds: RectF, runs: Vec<SolidRun> },
-    /// A GPU-simulated reactive water surface displaced by ordinary window
-    /// boundaries (`walls`, clipped to `bounds`). Simulated and shaded inside
-    /// the renderer at native display resolution, settling to idle once damped.
-    WaveField {
-        bounds: RectF,
-        base: ColorRgba,
-        crest: ColorRgba,
-        swell: ColorRgba,
-        trough: ColorRgba,
-        speed: f32,
-        damping: f32,
-        displacement: f32,
-        walls: Vec<RectF>,
-    },
-    /// GPU/CPU-rendered dispersed prism beams and window-edge mirror reflections
-    /// for a built-in optical bench theme, bounded to one output (`bounds`) with
-    /// output-local logical mirror rectangles (`walls`).
-    Optics {
-        bounds: RectF,
-        centre: [u16; 2],
-        height: u16,
-        apex: u8,
-        rise: u8,
-        red_index: u16,
-        dispersion: u16,
-        bounces: u8,
-        warm: ColorRgba,
-        walls: Vec<RectF>,
-    },
-    /// A GPU-shaded nautical contour chart whose elevation rises smoothly around
-    /// ordinary visible windows (`walls`, output-local logical coordinates),
-    /// shaded analytically at native display resolution.
-    ContourChart {
-        bounds: RectF,
-        /// Extra influence radius as a percent of the shorter display side (`12..=48`).
-        reach: f32,
-        /// Coordinate-grid warp roughness (`0..=100`).
-        roughness: f32,
-        deep: ColorRgba,
-        ink: ColorRgba,
-        coast: ColorRgba,
-        bands: Vec<ContourBand>,
-        walls: Vec<RectF>,
-    },
-    /// A GPU-shaded magnetic field under smoky glass with native-resolution iron
-    /// filings and glowing flux ribbons driven by ordinary window dipoles.
-    MagneticField {
-        bounds: RectF,
-        /// Filing grid spacing in logical pixels (`10..=24`).
-        pitch: f32,
-        /// Pole softening core radius in logical pixels (`8..=48`).
-        core: f32,
-        /// Field strength in percent (`25..=200`).
-        strength: f32,
-        /// Integration step in logical pixels (`2..=32`) for flux tracing.
-        step: f32,
-        glass: ColorRgba,
-        iron: ColorRgba,
-        filament: ColorRgba,
-        dipoles: Vec<MagneticDipole>,
-    },
 }
 
 impl NodeKind {
@@ -705,11 +594,7 @@ impl NodeKind {
             | Self::MaterialPass { bounds, .. }
             | Self::BackdropBlur { bounds, .. }
             | Self::ControlAnchorNode { bounds, .. }
-            | Self::SolidRuns { bounds, .. }
-            | Self::WaveField { bounds, .. }
-            | Self::Optics { bounds, .. }
-            | Self::ContourChart { bounds, .. }
-            | Self::MagneticField { bounds, .. } => Some(*bounds),
+            | Self::SolidRuns { bounds, .. } => Some(*bounds),
         }
     }
 
@@ -725,11 +610,7 @@ impl NodeKind {
             | Self::MaterialPass { bounds, .. }
             | Self::BackdropBlur { bounds, .. }
             | Self::ControlAnchorNode { bounds, .. }
-            | Self::SolidRuns { bounds, .. }
-            | Self::WaveField { bounds, .. }
-            | Self::Optics { bounds, .. }
-            | Self::ContourChart { bounds, .. }
-            | Self::MagneticField { bounds, .. } => Some(bounds),
+            | Self::SolidRuns { bounds, .. } => Some(bounds),
         }
     }
 
@@ -752,11 +633,7 @@ impl NodeKind {
             | NodeKind::ExternalSurface { .. }
             | NodeKind::Mesh3D { .. }
             | NodeKind::ControlAnchorNode { .. }
-            | NodeKind::SolidRuns { .. }
-            | NodeKind::WaveField { .. }
-            | NodeKind::Optics { .. }
-            | NodeKind::ContourChart { .. }
-            | NodeKind::MagneticField { .. } => false,
+            | NodeKind::SolidRuns { .. } => false,
         }
     }
 
@@ -971,223 +848,100 @@ impl NodeKind {
                 }
                 Ok(())
             }
-            Self::WaveField {
-                bounds,
-                base,
-                crest,
-                swell,
-                trough,
-                speed,
-                damping,
-                displacement,
-                walls,
-            } => {
-                bounds.validate("wave_field.bounds")?;
-                base.validate("wave_field.base")?;
-                crest.validate("wave_field.crest")?;
-                swell.validate("wave_field.swell")?;
-                trough.validate("wave_field.trough")?;
-                check_finite(*speed, "wave_field.speed")?;
-                if !(20.0..=60.0).contains(speed) {
-                    return Err(SceneError::InvalidGeometry {
-                        field: "wave_field.speed",
-                    });
-                }
-                check_finite(*damping, "wave_field.damping")?;
-                if !(1.0..=4.0).contains(damping) {
-                    return Err(SceneError::InvalidGeometry {
-                        field: "wave_field.damping",
-                    });
-                }
-                check_finite(*displacement, "wave_field.displacement")?;
-                if !(0.1..=1.0).contains(displacement) {
-                    return Err(SceneError::InvalidGeometry {
-                        field: "wave_field.displacement",
-                    });
-                }
-                if walls.len() > MAX_WAVE_FIELD_WALLS {
-                    return Err(SceneError::BudgetExceeded {
-                        resource: "max_wave_field_walls",
-                        limit: MAX_WAVE_FIELD_WALLS,
-                        actual: walls.len(),
-                    });
-                }
-                for wall in walls {
-                    wall.validate("wave_field.wall")?;
-                }
-                Ok(())
-            }
-            Self::Optics {
-                bounds,
-                centre,
-                height,
-                apex,
-                rise,
-                red_index,
-                dispersion,
-                bounces,
-                warm,
-                walls,
-            } => {
-                bounds.validate("optics.bounds")?;
-                if !(220..=520).contains(&centre[0]) || !(280..=650).contains(&centre[1]) {
-                    return Err(SceneError::InvalidGeometry {
-                        field: "optics.centre",
-                    });
-                }
-                if !(160..=360).contains(height) {
-                    return Err(SceneError::InvalidGeometry {
-                        field: "optics.height",
-                    });
-                }
-                if !(44..=68).contains(apex) {
-                    return Err(SceneError::InvalidGeometry {
-                        field: "optics.apex",
-                    });
-                }
-                if !(15..=35).contains(rise) {
-                    return Err(SceneError::InvalidGeometry {
-                        field: "optics.rise",
-                    });
-                }
-                if !(1350..=1700).contains(red_index) {
-                    return Err(SceneError::InvalidGeometry {
-                        field: "optics.red_index",
-                    });
-                }
-                if !(20..=160).contains(dispersion) {
-                    return Err(SceneError::InvalidGeometry {
-                        field: "optics.dispersion",
-                    });
-                }
-                if !(1..=3).contains(bounces) {
-                    return Err(SceneError::InvalidGeometry {
-                        field: "optics.bounces",
-                    });
-                }
-                warm.validate("optics.warm")?;
-                if walls.len() > MAX_OPTICS_WALLS {
-                    return Err(SceneError::BudgetExceeded {
-                        resource: "max_optics_walls",
-                        limit: MAX_OPTICS_WALLS,
-                        actual: walls.len(),
-                    });
-                }
-                for wall in walls {
-                    wall.validate("optics.wall")?;
-                }
-                Ok(())
-            }
-            Self::ContourChart {
-                bounds,
-                reach,
-                roughness,
-                deep,
-                ink,
-                coast,
-                bands,
-                walls,
-            } => {
-                bounds.validate("contour_chart.bounds")?;
-                check_finite(*reach, "contour_chart.reach")?;
-                if !(12.0..=48.0).contains(reach) {
-                    return Err(SceneError::InvalidGeometry {
-                        field: "contour_chart.reach",
-                    });
-                }
-                check_finite(*roughness, "contour_chart.roughness")?;
-                if !(0.0..=100.0).contains(roughness) {
-                    return Err(SceneError::InvalidGeometry {
-                        field: "contour_chart.roughness",
-                    });
-                }
-                deep.validate("contour_chart.deep")?;
-                ink.validate("contour_chart.ink")?;
-                coast.validate("contour_chart.coast")?;
-                if bands.len() > MAX_CONTOUR_CHART_BANDS {
-                    return Err(SceneError::BudgetExceeded {
-                        resource: "max_contour_chart_bands",
-                        limit: MAX_CONTOUR_CHART_BANDS,
-                        actual: bands.len(),
-                    });
-                }
-                if bands.len() < 5 {
-                    return Err(SceneError::InvalidGeometry {
-                        field: "contour_chart.bands",
-                    });
-                }
-                for (i, band) in bands.iter().enumerate() {
-                    band.validate()?;
-                    if i > 0 && band.level <= bands[i - 1].level {
-                        return Err(SceneError::InvalidGeometry {
-                            field: "contour_chart.bands",
-                        });
-                    }
-                }
-                if walls.len() > MAX_CONTOUR_CHART_WALLS {
-                    return Err(SceneError::BudgetExceeded {
-                        resource: "max_contour_chart_walls",
-                        limit: MAX_CONTOUR_CHART_WALLS,
-                        actual: walls.len(),
-                    });
-                }
-                for wall in walls {
-                    wall.validate("contour_chart.wall")?;
-                }
-                Ok(())
-            }
-            Self::MagneticField {
-                bounds,
-                pitch,
-                core,
-                strength,
-                step,
-                glass,
-                iron,
-                filament,
-                dipoles,
-            } => {
-                bounds.validate("magnetic_field.bounds")?;
-                check_finite(*pitch, "magnetic_field.pitch")?;
-                if !(10.0..=24.0).contains(pitch) {
-                    return Err(SceneError::InvalidGeometry {
-                        field: "magnetic_field.pitch",
-                    });
-                }
-                check_finite(*core, "magnetic_field.core")?;
-                if !(8.0..=48.0).contains(core) {
-                    return Err(SceneError::InvalidGeometry {
-                        field: "magnetic_field.core",
-                    });
-                }
-                check_finite(*strength, "magnetic_field.strength")?;
-                if !(25.0..=200.0).contains(strength) {
-                    return Err(SceneError::InvalidGeometry {
-                        field: "magnetic_field.strength",
-                    });
-                }
-                check_finite(*step, "magnetic_field.step")?;
-                if !(2.0..=32.0).contains(step) {
-                    return Err(SceneError::InvalidGeometry {
-                        field: "magnetic_field.step",
-                    });
-                }
-                glass.validate("magnetic_field.glass")?;
-                iron.validate("magnetic_field.iron")?;
-                filament.validate("magnetic_field.filament")?;
-                if dipoles.len() > MAX_MAGNETIC_DIPOLES {
-                    return Err(SceneError::BudgetExceeded {
-                        resource: "max_magnetic_dipoles",
-                        limit: MAX_MAGNETIC_DIPOLES,
-                        actual: dipoles.len(),
-                    });
-                }
-                for dipole in dipoles {
-                    dipole.validate()?;
-                }
-                Ok(())
-            }
         }
+    }
+}
+
+/// Custom `WindowEffect` material pre-pass evaluated into an offscreen image before a
+/// `BuiltinEffect::Deform` [`NodeKind::Mesh3D`] warps that image through its lattice.
+///
+/// Carried alongside a deformed window's [`SceneNode`] so the combined surface stays a single leaf
+/// node through scene evaluation, fingerprinting, backdrop damage propagation, clip/opacity
+/// grouping, and accessibility/pipeline fallbacks without altering the `SceneRing` wire format.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SurfaceEffectPass {
+    /// Active bundle's `BundleMaterialRole::WindowEffect` shader.
+    pub shader_id: ShaderId,
+    /// All 16 author uniforms (`mp.params[0..4]`).
+    pub uniforms: [f32; 16],
+    /// Non-negative logical-pixel pass margin `[left, top, right, bottom]` around the unscaled
+    /// window frame (`unscaled_size`).
+    pub margin: [f32; 4],
+    /// Unbent window rectangle in logical coordinates (post-`deform` scale/pivot/translation,
+    /// before viewport camera) used for margin expansion and plain-window fallback.
+    pub window_bounds: RectF,
+    /// Unscaled logical window size exposed to the shader as `mp.window_size.xy` (equals
+    /// `window_bounds` dimensions when not scaled; `mp.window_size.zw` holds live morph reach,
+    /// `[1.0, 1.0]` outside morphs).
+    pub unscaled_size: [f32; 2],
+    /// Whether the pass samples `MaterialInput::Backdrop` in slot 1 (subject to the renderer's
+    /// `reads_screen` / `screen_blind` gates).
+    pub reads_backdrop: bool,
+    /// Declared quality cost forwarded to budget evaluation.
+    pub quality_cost: u16,
+}
+
+impl SurfaceEffectPass {
+    /// Expanded unbent pass bounds in logical coordinates (`window_bounds` plus scaled `margin`).
+    #[must_use]
+    pub fn pass_bounds(&self) -> RectF {
+        let sx = if self.unscaled_size[0] > 0.0 {
+            self.window_bounds.width / self.unscaled_size[0]
+        } else {
+            1.0
+        };
+        let sy = if self.unscaled_size[1] > 0.0 {
+            self.window_bounds.height / self.unscaled_size[1]
+        } else {
+            1.0
+        };
+        let [ml, mt, mr, mb] = self.margin;
+        let [fl, ft, fr, fb] = [ml * sx, mt * sy, mr * sx, mb * sy];
+        RectF::new(
+            self.window_bounds.x - fl,
+            self.window_bounds.y - ft,
+            self.window_bounds.width + fl + fr,
+            self.window_bounds.height + ft + fb,
+        )
+    }
+
+    /// Inner window rectangle inside the expanded pass, in normalized `0..=1` pass UV
+    /// (`[u0, v0, u1, v1]`, matching `mp.window_rect`).
+    #[must_use]
+    pub fn window_uv_rect(&self) -> [f32; 4] {
+        let [ml, mt, mr, mb] = self.margin;
+        let [uw, uh] = self.unscaled_size;
+        let total_w = (uw + ml + mr).max(1e-6);
+        let total_h = (uh + mt + mb).max(1e-6);
+        [
+            ml / total_w,
+            mt / total_h,
+            (ml + uw) / total_w,
+            (mt + uh) / total_h,
+        ]
+    }
+
+    pub(crate) fn validate(&self) -> Result<(), SceneError> {
+        for &u in &self.uniforms {
+            check_finite(u, "surface_effect.uniforms")?;
+        }
+        for &m in &self.margin {
+            check_non_negative(m, "surface_effect.margin")?;
+        }
+        self.window_bounds
+            .validate("surface_effect.window_bounds")?;
+        if self.window_bounds.width <= 0.0 || self.window_bounds.height <= 0.0 {
+            return Err(SceneError::InvalidGeometry {
+                field: "surface_effect.window_bounds",
+            });
+        }
+        check_vec2(self.unscaled_size, "surface_effect.unscaled_size")?;
+        if self.unscaled_size[0] <= 0.0 || self.unscaled_size[1] <= 0.0 {
+            return Err(SceneError::InvalidGeometry {
+                field: "surface_effect.unscaled_size",
+            });
+        }
+        Ok(())
     }
 }
 
@@ -1199,6 +953,9 @@ pub struct SceneNode {
     pub animations: Vec<AnimationBinding>,
     pub shown_text: Option<ShownTextMeta>,
     pub control_anchor: Option<ControlAnchor>,
+    /// Optional `WindowEffect` pre-pass composed before a `Deform` [`NodeKind::Mesh3D`].
+    #[serde(default)]
+    pub surface_effect: Option<Box<SurfaceEffectPass>>,
     /// Monotonically incremented by [`crate::SceneTree`] on every mutation.
     pub generation: u64,
 }
@@ -1212,8 +969,16 @@ impl SceneNode {
             animations: Vec::new(),
             shown_text: None,
             control_anchor: None,
+            surface_effect: None,
             generation: 0,
         }
+    }
+
+    /// Attaches a [`SurfaceEffectPass`] pre-pass to a deformed window node.
+    #[must_use]
+    pub fn with_surface_effect(mut self, effect: SurfaceEffectPass) -> Self {
+        self.surface_effect = Some(Box::new(effect));
+        self
     }
 
     /// Roughly how many bytes the node holds, its heap data included: what
@@ -1260,13 +1025,6 @@ impl SceneNode {
                     + source.as_ref().map_or(0, |source| source.file.len())
             }
             NodeKind::SolidRuns { runs, .. } => runs.len() * size_of::<SolidRun>(),
-            NodeKind::WaveField { walls, .. } | NodeKind::Optics { walls, .. } => {
-                walls.len() * size_of::<RectF>()
-            }
-            NodeKind::ContourChart { bands, walls, .. } => {
-                bands.len() * size_of::<ContourBand>() + walls.len() * size_of::<RectF>()
-            }
-            NodeKind::MagneticField { dipoles, .. } => dipoles.len() * size_of::<MagneticDipole>(),
             NodeKind::SdfBox { .. }
             | NodeKind::Image { .. }
             | NodeKind::ExternalSurface { .. }
@@ -1293,7 +1051,11 @@ impl SceneNode {
             .control_anchor
             .as_ref()
             .map_or(0, |anchor| anchor.role.len() + anchor.name.len());
-        size_of::<Self>() + kind + animations + shown_text + anchor
+        let surface_effect = self
+            .surface_effect
+            .as_ref()
+            .map_or(0, |_| size_of::<SurfaceEffectPass>());
+        size_of::<Self>() + kind + animations + shown_text + anchor + surface_effect
     }
 
     pub fn validate(&self, budget: &SceneBudget) -> Result<(), SceneError> {
@@ -1310,6 +1072,9 @@ impl SceneNode {
         }
         if let Some(anchor) = &self.control_anchor {
             anchor.bounds.validate("control_anchor.bounds")?;
+        }
+        if let Some(effect) = &self.surface_effect {
+            effect.validate()?;
         }
         Ok(())
     }

@@ -7,12 +7,11 @@ use serde::{Deserialize, Serialize};
 use crate::{
     nodes::{check_finite, check_unit_interval},
     AnimatableProperty, AnimationBinding, AnimationCurve, AnimationTrack, AnimationValue, BoxFill,
-    BoxShadow, ClipShape, ColorRgba, ContourBand, ControlAnchor, CornerSpec, FillRule,
-    ImageSampling, Keyframe, LightSource, LiveSource, LoopMode, MagneticDipole, MaterialInput,
-    MaterialRef, NodeId, NodeKind, PositionedGlyph, RectF, ResourceId, SceneBudget, SceneError,
-    SceneId, SceneNode, ShaderId, ShownLine, ShownTextMeta, SourceLocation, SpringSpec, StrokeCap,
-    StrokeJoin, SurfaceId, TileCacheHint, Transform3D, VectorFill, VectorPathCommand, VectorStroke,
-    Vertex3D,
+    BoxShadow, ClipShape, ColorRgba, ControlAnchor, CornerSpec, FillRule, ImageSampling, Keyframe,
+    LightSource, LiveSource, LoopMode, MaterialInput, MaterialRef, NodeId, NodeKind,
+    PositionedGlyph, RectF, ResourceId, SceneBudget, SceneError, SceneId, SceneNode, ShaderId,
+    ShownLine, ShownTextMeta, SourceLocation, SpringSpec, StrokeCap, StrokeJoin, SurfaceId,
+    TileCacheHint, Transform3D, VectorFill, VectorPathCommand, VectorStroke, Vertex3D,
 };
 
 /// One retained-scene mutation transported inside a [`SceneDeltaBatch`].
@@ -58,7 +57,7 @@ pub struct SceneDeltaBatch {
 }
 
 const BATCH_MAGIC: [u8; 4] = *b"SDDB";
-const BATCH_VERSION: u32 = 1;
+const BATCH_VERSION: u32 = 2;
 
 impl SceneDeltaBatch {
     /// Encodes this batch into a deterministic little-endian byte buffer while
@@ -570,6 +569,7 @@ fn decode_node(r: &mut Reader<'_>, budget: &SceneBudget) -> Result<SceneNode, Sc
         animations,
         shown_text,
         control_anchor,
+        surface_effect: None,
         generation,
     })
 }
@@ -972,126 +972,6 @@ fn encode_node_kind(
                 w.write_bytes(&run.rgba)
             })
         }
-        NodeKind::WaveField {
-            bounds,
-            base,
-            crest,
-            swell,
-            trough,
-            speed,
-            damping,
-            displacement,
-            walls,
-        } => {
-            w.write_u8(11)?;
-            w.write_rect(*bounds, "wave_field.bounds")?;
-            w.write_color(*base, "wave_field.base")?;
-            w.write_color(*crest, "wave_field.crest")?;
-            w.write_color(*swell, "wave_field.swell")?;
-            w.write_color(*trough, "wave_field.trough")?;
-            w.write_f32(*speed, "wave_field.speed")?;
-            w.write_f32(*damping, "wave_field.damping")?;
-            w.write_f32(*displacement, "wave_field.displacement")?;
-            check_budget(
-                "max_wave_field_walls",
-                crate::nodes::MAX_WAVE_FIELD_WALLS,
-                walls.len(),
-            )?;
-            w.write_slice(walls, |w, wall| w.write_rect(*wall, "wave_field.wall"))
-        }
-        NodeKind::Optics {
-            bounds,
-            centre,
-            height,
-            apex,
-            rise,
-            red_index,
-            dispersion,
-            bounces,
-            warm,
-            walls,
-        } => {
-            w.write_u8(12)?;
-            w.write_rect(*bounds, "optics.bounds")?;
-            w.write_u16(centre[0])?;
-            w.write_u16(centre[1])?;
-            w.write_u16(*height)?;
-            w.write_u8(*apex)?;
-            w.write_u8(*rise)?;
-            w.write_u16(*red_index)?;
-            w.write_u16(*dispersion)?;
-            w.write_u8(*bounces)?;
-            w.write_color(*warm, "optics.warm")?;
-            check_budget(
-                "max_optics_walls",
-                crate::nodes::MAX_OPTICS_WALLS,
-                walls.len(),
-            )?;
-            w.write_slice(walls, |w, wall| w.write_rect(*wall, "optics.wall"))
-        }
-        NodeKind::ContourChart {
-            bounds,
-            reach,
-            roughness,
-            deep,
-            ink,
-            coast,
-            bands,
-            walls,
-        } => {
-            w.write_u8(13)?;
-            w.write_rect(*bounds, "contour_chart.bounds")?;
-            w.write_f32(*reach, "contour_chart.reach")?;
-            w.write_f32(*roughness, "contour_chart.roughness")?;
-            w.write_color(*deep, "contour_chart.deep")?;
-            w.write_color(*ink, "contour_chart.ink")?;
-            w.write_color(*coast, "contour_chart.coast")?;
-            check_budget(
-                "max_contour_chart_bands",
-                crate::nodes::MAX_CONTOUR_CHART_BANDS,
-                bands.len(),
-            )?;
-            w.write_slice(bands, |w, band| {
-                w.write_f32(band.level, "contour_band.level")?;
-                w.write_color(band.fill, "contour_band.fill")
-            })?;
-            check_budget(
-                "max_contour_chart_walls",
-                crate::nodes::MAX_CONTOUR_CHART_WALLS,
-                walls.len(),
-            )?;
-            w.write_slice(walls, |w, wall| w.write_rect(*wall, "contour_chart.wall"))
-        }
-        NodeKind::MagneticField {
-            bounds,
-            pitch,
-            core,
-            strength,
-            step,
-            glass,
-            iron,
-            filament,
-            dipoles,
-        } => {
-            w.write_u8(14)?;
-            w.write_rect(*bounds, "magnetic_field.bounds")?;
-            w.write_f32(*pitch, "magnetic_field.pitch")?;
-            w.write_f32(*core, "magnetic_field.core")?;
-            w.write_f32(*strength, "magnetic_field.strength")?;
-            w.write_f32(*step, "magnetic_field.step")?;
-            w.write_color(*glass, "magnetic_field.glass")?;
-            w.write_color(*iron, "magnetic_field.iron")?;
-            w.write_color(*filament, "magnetic_field.filament")?;
-            check_budget(
-                "max_magnetic_dipoles",
-                crate::nodes::MAX_MAGNETIC_DIPOLES,
-                dipoles.len(),
-            )?;
-            w.write_slice(dipoles, |w, dipole| {
-                w.write_f32_slice(&dipole.north, "magnetic_dipole.north")?;
-                w.write_f32_slice(&dipole.south, "magnetic_dipole.south")
-            })
-        }
     }
 }
 
@@ -1372,85 +1252,6 @@ fn decode_node_kind(r: &mut Reader<'_>, budget: &SceneBudget) -> Result<NodeKind
                     Ok(crate::nodes::SolidRun {
                         rect: r.read_rect("solid_run.rect")?,
                         rgba: r.read_array::<4>()?,
-                    })
-                },
-            )?,
-        }),
-        11 => Ok(NodeKind::WaveField {
-            bounds: r.read_rect("wave_field.bounds")?,
-            base: r.read_color("wave_field.base")?,
-            crest: r.read_color("wave_field.crest")?,
-            swell: r.read_color("wave_field.swell")?,
-            trough: r.read_color("wave_field.trough")?,
-            speed: r.read_f32("wave_field.speed")?,
-            damping: r.read_f32("wave_field.damping")?,
-            displacement: r.read_f32("wave_field.displacement")?,
-            walls: r.read_bounded_vec(
-                "max_wave_field_walls",
-                crate::nodes::MAX_WAVE_FIELD_WALLS,
-                16,
-                |r| r.read_rect("wave_field.wall"),
-            )?,
-        }),
-        12 => Ok(NodeKind::Optics {
-            bounds: r.read_rect("optics.bounds")?,
-            centre: [r.read_u16()?, r.read_u16()?],
-            height: r.read_u16()?,
-            apex: r.read_u8()?,
-            rise: r.read_u8()?,
-            red_index: r.read_u16()?,
-            dispersion: r.read_u16()?,
-            bounces: r.read_u8()?,
-            warm: r.read_color("optics.warm")?,
-            walls: r.read_bounded_vec(
-                "max_optics_walls",
-                crate::nodes::MAX_OPTICS_WALLS,
-                16,
-                |r| r.read_rect("optics.wall"),
-            )?,
-        }),
-        13 => Ok(NodeKind::ContourChart {
-            bounds: r.read_rect("contour_chart.bounds")?,
-            reach: r.read_f32("contour_chart.reach")?,
-            roughness: r.read_f32("contour_chart.roughness")?,
-            deep: r.read_color("contour_chart.deep")?,
-            ink: r.read_color("contour_chart.ink")?,
-            coast: r.read_color("contour_chart.coast")?,
-            bands: r.read_bounded_vec(
-                "max_contour_chart_bands",
-                crate::nodes::MAX_CONTOUR_CHART_BANDS,
-                20,
-                |r| {
-                    Ok(ContourBand {
-                        level: r.read_f32("contour_band.level")?,
-                        fill: r.read_color("contour_band.fill")?,
-                    })
-                },
-            )?,
-            walls: r.read_bounded_vec(
-                "max_contour_chart_walls",
-                crate::nodes::MAX_CONTOUR_CHART_WALLS,
-                16,
-                |r| r.read_rect("contour_chart.wall"),
-            )?,
-        }),
-        14 => Ok(NodeKind::MagneticField {
-            bounds: r.read_rect("magnetic_field.bounds")?,
-            pitch: r.read_f32("magnetic_field.pitch")?,
-            core: r.read_f32("magnetic_field.core")?,
-            strength: r.read_f32("magnetic_field.strength")?,
-            step: r.read_f32("magnetic_field.step")?,
-            glass: r.read_color("magnetic_field.glass")?,
-            iron: r.read_color("magnetic_field.iron")?,
-            filament: r.read_color("magnetic_field.filament")?,
-            dipoles: r.read_bounded_vec(
-                "max_magnetic_dipoles",
-                crate::nodes::MAX_MAGNETIC_DIPOLES,
-                16,
-                |r| {
-                    Ok(MagneticDipole {
-                        north: r.read_f32_array("magnetic_dipole.north")?,
-                        south: r.read_f32_array("magnetic_dipole.south")?,
                     })
                 },
             )?,
@@ -1817,6 +1618,7 @@ mod tests {
                     height: 60.0,
                 },
             }),
+            surface_effect: None,
             generation: 4,
         };
 
@@ -2094,121 +1896,6 @@ mod tests {
                         ],
                     },
                 )),
-                SceneDelta::UpsertNode(SceneNode::new(
-                    NodeId(12),
-                    NodeKind::WaveField {
-                        bounds: RectF {
-                            x: 0.0,
-                            y: 0.0,
-                            width: 1920.0,
-                            height: 1080.0,
-                        },
-                        base: ColorRgba([0.03, 0.1, 0.2, 1.0]),
-                        crest: ColorRgba([0.58, 0.8, 0.82, 1.0]),
-                        swell: ColorRgba([0.15, 0.4, 0.5, 1.0]),
-                        trough: ColorRgba([0.0, 0.05, 0.14, 1.0]),
-                        speed: 47.0,
-                        damping: 1.35,
-                        displacement: 0.23,
-                        walls: vec![RectF {
-                            x: 120.0,
-                            y: 80.0,
-                            width: 640.0,
-                            height: 480.0,
-                        }],
-                    },
-                )),
-                SceneDelta::UpsertNode(SceneNode::new(
-                    NodeId(13),
-                    NodeKind::Optics {
-                        bounds: RectF {
-                            x: 0.0,
-                            y: 0.0,
-                            width: 1920.0,
-                            height: 1080.0,
-                        },
-                        centre: [340, 490],
-                        height: 250,
-                        apex: 60,
-                        rise: 25,
-                        red_index: 1470,
-                        dispersion: 105,
-                        bounces: 3,
-                        warm: ColorRgba([1.0, 0.96, 0.9, 1.0]),
-                        walls: vec![RectF {
-                            x: 1450.0,
-                            y: 100.0,
-                            width: 300.0,
-                            height: 490.0,
-                        }],
-                    },
-                )),
-                SceneDelta::UpsertNode(SceneNode::new(
-                    NodeId(14),
-                    NodeKind::ContourChart {
-                        bounds: RectF {
-                            x: 0.0,
-                            y: 0.0,
-                            width: 1920.0,
-                            height: 1080.0,
-                        },
-                        reach: 30.0,
-                        roughness: 84.0,
-                        deep: ColorRgba([0.02, 0.14, 0.24, 1.0]),
-                        ink: ColorRgba([0.62, 0.85, 0.85, 1.0]),
-                        coast: ColorRgba([0.09, 0.18, 0.21, 1.0]),
-                        bands: vec![
-                            ContourBand {
-                                level: -38.0,
-                                fill: ColorRgba([0.07, 0.31, 0.44, 1.0]),
-                            },
-                            ContourBand {
-                                level: -12.0,
-                                fill: ColorRgba([0.34, 0.66, 0.65, 1.0]),
-                            },
-                            ContourBand {
-                                level: 0.0,
-                                fill: ColorRgba([1.0, 0.87, 0.6, 1.0]),
-                            },
-                            ContourBand {
-                                level: 10.0,
-                                fill: ColorRgba([0.85, 0.72, 0.48, 1.0]),
-                            },
-                            ContourBand {
-                                level: 47.0,
-                                fill: ColorRgba([0.43, 0.6, 0.47, 1.0]),
-                            },
-                        ],
-                        walls: vec![RectF {
-                            x: 240.0,
-                            y: 340.0,
-                            width: 360.0,
-                            height: 242.0,
-                        }],
-                    },
-                )),
-                SceneDelta::UpsertNode(SceneNode::new(
-                    NodeId(15),
-                    NodeKind::MagneticField {
-                        bounds: RectF {
-                            x: 0.0,
-                            y: 0.0,
-                            width: 1920.0,
-                            height: 1080.0,
-                        },
-                        pitch: 14.0,
-                        core: 22.0,
-                        strength: 117.0,
-                        step: 18.0,
-                        glass: ColorRgba([0.04, 0.1, 0.13, 1.0]),
-                        iron: ColorRgba([0.48, 0.82, 0.86, 1.0]),
-                        filament: ColorRgba([1.0, 0.95, 0.75, 1.0]),
-                        dipoles: vec![MagneticDipole {
-                            north: [456.0, 418.0],
-                            south: [64.0, 418.0],
-                        }],
-                    },
-                )),
                 SceneDelta::UpsertNode(group_node),
                 SceneDelta::SetRoot(Some(NodeId(1))),
                 SceneDelta::SetChildren {
@@ -2314,238 +2001,6 @@ mod tests {
                 resource: "max_solid_runs_per_node",
                 ..
             })
-        ));
-    }
-
-    #[test]
-    fn wave_field_walls_and_parameters_are_validated_and_client_refused() {
-        let budget = SceneBudget::default();
-        let rect = RectF {
-            x: 0.0,
-            y: 0.0,
-            width: 1920.0,
-            height: 1080.0,
-        };
-        let wall = RectF {
-            x: 100.0,
-            y: 100.0,
-            width: 400.0,
-            height: 300.0,
-        };
-        let make = |walls: Vec<RectF>, speed: f32| SceneDeltaBatch {
-            scene_id: SceneId(1),
-            sequence: 1,
-            deltas: vec![SceneDelta::UpsertNode(SceneNode::new(
-                NodeId(2),
-                NodeKind::WaveField {
-                    bounds: rect,
-                    base: ColorRgba([0.03, 0.1, 0.2, 1.0]),
-                    crest: ColorRgba([0.58, 0.8, 0.82, 1.0]),
-                    swell: ColorRgba([0.15, 0.4, 0.5, 1.0]),
-                    trough: ColorRgba([0.0, 0.05, 0.14, 1.0]),
-                    speed,
-                    damping: 1.35,
-                    displacement: 0.23,
-                    walls,
-                },
-            ))],
-        };
-        let valid = make(vec![wall; crate::nodes::MAX_WAVE_FIELD_WALLS], 47.0);
-        let bytes = valid.encode_batch(&budget).unwrap();
-        assert_eq!(
-            SceneDeltaBatch::decode_batch(&bytes, &budget).unwrap(),
-            valid
-        );
-        assert!(matches!(
-            make(vec![wall; crate::nodes::MAX_WAVE_FIELD_WALLS + 1], 47.0).encode_batch(&budget),
-            Err(SceneError::BudgetExceeded {
-                resource: "max_wave_field_walls",
-                ..
-            })
-        ));
-        assert!(matches!(
-            make(vec![], 120.0).deltas[0],
-            SceneDelta::UpsertNode(ref node) if matches!(
-                node.validate(&budget),
-                Err(SceneError::InvalidGeometry { field: "wave_field.speed" })
-            )
-        ));
-    }
-
-    #[test]
-    fn optics_walls_and_parameters_are_validated_and_round_trip() {
-        let budget = SceneBudget::default();
-        let rect = RectF {
-            x: 0.0,
-            y: 0.0,
-            width: 1920.0,
-            height: 1080.0,
-        };
-        let wall = RectF {
-            x: 1450.0,
-            y: 100.0,
-            width: 300.0,
-            height: 490.0,
-        };
-        let make = |walls: Vec<RectF>, apex: u8| SceneDeltaBatch {
-            scene_id: SceneId(1),
-            sequence: 1,
-            deltas: vec![SceneDelta::UpsertNode(SceneNode::new(
-                NodeId(2),
-                NodeKind::Optics {
-                    bounds: rect,
-                    centre: [340, 490],
-                    height: 250,
-                    apex,
-                    rise: 25,
-                    red_index: 1470,
-                    dispersion: 105,
-                    bounces: 3,
-                    warm: ColorRgba([1.0, 0.96, 0.9, 1.0]),
-                    walls,
-                },
-            ))],
-        };
-        let valid = make(vec![wall; crate::nodes::MAX_OPTICS_WALLS], 60);
-        let bytes = valid.encode_batch(&budget).unwrap();
-        assert_eq!(
-            SceneDeltaBatch::decode_batch(&bytes, &budget).unwrap(),
-            valid
-        );
-        assert!(matches!(
-            make(vec![wall; crate::nodes::MAX_OPTICS_WALLS + 1], 60).encode_batch(&budget),
-            Err(SceneError::BudgetExceeded {
-                resource: "max_optics_walls",
-                ..
-            })
-        ));
-        assert!(matches!(
-            make(vec![], 12).deltas[0],
-            SceneDelta::UpsertNode(ref node) if matches!(
-                node.validate(&budget),
-                Err(SceneError::InvalidGeometry { field: "optics.apex" })
-            )
-        ));
-    }
-
-    #[test]
-    fn contour_chart_and_magnetic_field_enforce_bounds_and_budgets() {
-        let budget = SceneBudget::default();
-        let rect = RectF {
-            x: 0.0,
-            y: 0.0,
-            width: 1920.0,
-            height: 1080.0,
-        };
-        let wall = RectF {
-            x: 100.0,
-            y: 100.0,
-            width: 400.0,
-            height: 300.0,
-        };
-        let bands = [-38.0, -12.0, 0.0, 10.0, 47.0]
-            .into_iter()
-            .map(|level| ContourBand {
-                level,
-                fill: ColorRgba([0.3, 0.5, 0.6, 1.0]),
-            })
-            .collect::<Vec<_>>();
-        let make_chart = |walls: Vec<RectF>, bands: Vec<ContourBand>, reach: f32| SceneDeltaBatch {
-            scene_id: SceneId(1),
-            sequence: 1,
-            deltas: vec![SceneDelta::UpsertNode(SceneNode::new(
-                NodeId(2),
-                NodeKind::ContourChart {
-                    bounds: rect,
-                    reach,
-                    roughness: 84.0,
-                    deep: ColorRgba([0.02, 0.14, 0.24, 1.0]),
-                    ink: ColorRgba([0.62, 0.85, 0.85, 1.0]),
-                    coast: ColorRgba([0.09, 0.18, 0.21, 1.0]),
-                    bands,
-                    walls,
-                },
-            ))],
-        };
-        let valid_chart = make_chart(
-            vec![wall; crate::nodes::MAX_CONTOUR_CHART_WALLS],
-            bands.clone(),
-            30.0,
-        );
-        let bytes = valid_chart.encode_batch(&budget).unwrap();
-        assert_eq!(
-            SceneDeltaBatch::decode_batch(&bytes, &budget).unwrap(),
-            valid_chart
-        );
-        assert!(matches!(
-            make_chart(
-                vec![wall; crate::nodes::MAX_CONTOUR_CHART_WALLS + 1],
-                bands.clone(),
-                30.0,
-            )
-            .encode_batch(&budget),
-            Err(SceneError::BudgetExceeded {
-                resource: "max_contour_chart_walls",
-                ..
-            })
-        ));
-        assert!(matches!(
-            make_chart(vec![], bands[..4].to_vec(), 30.0).deltas[0],
-            SceneDelta::UpsertNode(ref node) if matches!(
-                node.validate(&budget),
-                Err(SceneError::InvalidGeometry { field: "contour_chart.bands" })
-            )
-        ));
-        assert!(matches!(
-            make_chart(vec![], bands, 80.0).deltas[0],
-            SceneDelta::UpsertNode(ref node) if matches!(
-                node.validate(&budget),
-                Err(SceneError::InvalidGeometry { field: "contour_chart.reach" })
-            )
-        ));
-
-        let dipole = MagneticDipole {
-            north: [400.0, 300.0],
-            south: [100.0, 300.0],
-        };
-        let make_field = |dipoles: Vec<MagneticDipole>, pitch: f32| SceneDeltaBatch {
-            scene_id: SceneId(1),
-            sequence: 1,
-            deltas: vec![SceneDelta::UpsertNode(SceneNode::new(
-                NodeId(3),
-                NodeKind::MagneticField {
-                    bounds: rect,
-                    pitch,
-                    core: 22.0,
-                    strength: 117.0,
-                    step: 18.0,
-                    glass: ColorRgba([0.04, 0.1, 0.13, 1.0]),
-                    iron: ColorRgba([0.48, 0.82, 0.86, 1.0]),
-                    filament: ColorRgba([1.0, 0.95, 0.75, 1.0]),
-                    dipoles,
-                },
-            ))],
-        };
-        let valid_field = make_field(vec![dipole; crate::nodes::MAX_MAGNETIC_DIPOLES], 14.0);
-        let bytes = valid_field.encode_batch(&budget).unwrap();
-        assert_eq!(
-            SceneDeltaBatch::decode_batch(&bytes, &budget).unwrap(),
-            valid_field
-        );
-        assert!(matches!(
-            make_field(vec![dipole; crate::nodes::MAX_MAGNETIC_DIPOLES + 1], 14.0)
-                .encode_batch(&budget),
-            Err(SceneError::BudgetExceeded {
-                resource: "max_magnetic_dipoles",
-                ..
-            })
-        ));
-        assert!(matches!(
-            make_field(vec![], 4.0).deltas[0],
-            SceneDelta::UpsertNode(ref node) if matches!(
-                node.validate(&budget),
-                Err(SceneError::InvalidGeometry { field: "magnetic_field.pitch" })
-            )
         ));
     }
 

@@ -1111,11 +1111,11 @@ fn prepared_messages_outbox_find_bar_and_progress_painting() {
         assert_eq!(
             fit_text_prefix(
                 &font,
-                PREPARED_MESSAGES_HINT,
+                prepared_messages_hint(),
                 line1.text_limit,
                 prepared_hint_text_size()
             ),
-            PREPARED_MESSAGES_HINT
+            prepared_messages_hint()
         );
 
         chat.fleet = PreparedFleet {
@@ -1234,7 +1234,7 @@ fn prepared_messages_outbox_find_bar_and_progress_painting() {
             );
         }
         assert!(
-            text_width(&font, PREPARED_FLEET_ADD_LABEL, prepared_hint_text_size()).ceil() as i32
+            text_width(&font, prepared_fleet_add_label(), prepared_hint_text_size()).ceil() as i32
                 <= plain.add.width
         );
         for (area, sign) in [(l0.fewer, '−'), (l0.more, '+')] {

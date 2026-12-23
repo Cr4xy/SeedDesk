@@ -5,7 +5,12 @@
 //! the actual target, and publishes client presentation. Targets, shell textures,
 //! raster imports and damage history survive between frames.
 
+use super::background_daemon::BackgroundDaemon;
 use super::*;
+use crate::compositor::hardware_outputs::{
+    drawn_only_by_broker, refitted_reason, render_daemon_frame_request, window_drawn_only_by_broker,
+};
+use crate::compositor::rendering::daemon_background::{stands_behind, BackgroundFrame};
 use crate::desktop_observation::{
     ObservedComposition, ObservedFrameCompletionKind, ObservedInputWatermark,
 };
@@ -165,6 +170,8 @@ pub(in crate::compositor) struct SoftwareRendering {
     /// Compose frames without the pointer, as footage recorded with the
     /// pointer hidden is; where it is still moves and is reported.
     hide_pointer: bool,
+    /// A daemon drawing the desktop's background behind the broker's frames.
+    pub(in crate::compositor) background_daemon: Option<BackgroundDaemon>,
     instance: Uuid,
     sequence: u64,
 }
@@ -214,6 +221,7 @@ impl SoftwareRendering {
             backend,
             force_direct_shell: false,
             hide_pointer: false,
+            background_daemon: None,
             instance: Uuid::new_v4(),
             sequence: 0,
         })
@@ -365,6 +373,21 @@ impl HeadlessSession {
                 && !runtime.rendering_blocked_by_lock(),
             "the display is powered off"
         );
+        // Told of the desktop whatever this frame shows, so that a recording's
+        // daemon never falls behind it.
+        let recorded_background = match runtime
+            .software_rendering
+            .as_mut()
+            .and_then(|renderer| renderer.background_daemon.as_mut())
+        {
+            Some(daemon) if daemon.recorded => daemon.follow(
+                &mut runtime.wayland,
+                &runtime.user_applications.listing,
+                runtime.repository_listing.watched(),
+                &runtime.application_session.home,
+            )?,
+            _ => false,
+        };
         let pointer = runtime.model.pointer();
         let hide_pointer = runtime
             .software_rendering
@@ -487,6 +510,70 @@ impl HeadlessSession {
                 || runtime.wayland.desktop_power.lock_required,
         );
         let _color_scope = renderer.raster_textures.managed.enter(&renderer.renderer)?;
+        let asked = match (&mut renderer.background_daemon, display) {
+            (Some(daemon), _) if daemon.recorded => {
+                (recorded_background && !suppress_effects && held.is_none()).then_some(daemon)
+            }
+            (Some(daemon), Some(display))
+                if !suppress_effects
+                    && held.is_none()
+                    && windows
+                        .iter()
+                        .find_map(|window| window_drawn_only_by_broker(window, display))
+                        .or_else(|| {
+                            drawn_only_by_broker(
+                                &[],
+                                &[],
+                                true,
+                                &runtime.wayland.desktop_appearance.gpu_scene,
+                                &runtime.wayland.presentation_tracks,
+                                presented_at,
+                                Some((&runtime.wayland.desktop_scene, display)),
+                                &|_, _| false,
+                            )
+                        })
+                        .or_else(|| refitted_reason(surface))
+                        .is_some_and(stands_behind) =>
+            {
+                Some(daemon)
+            }
+            _ => None,
+        };
+        let asked = match asked {
+            Some(daemon) => {
+                let output_id = daemon.output(key);
+                daemon
+                    .prepare_output(output_id, surface)?
+                    .then_some((daemon, output_id))
+            }
+            None => None,
+        };
+        let daemon_background = if let Some((daemon, output_id)) = asked {
+            surface.daemon_background.ask();
+            let request = BackgroundDaemon::request(render_daemon_frame_request(
+                &runtime.wayland,
+                &windows,
+                pointer,
+                runtime.effects_disabled,
+                output_id,
+                0,
+            ));
+            let size = (grid.device_width as u32, grid.device_height as u32);
+            let outcome = daemon.host.submit_frame(request)?;
+            let picture = BackgroundFrame::of(outcome, size).and_then(|frame| {
+                surface
+                    .daemon_background
+                    .show(&mut renderer.renderer, &daemon.host, frame)
+            });
+            ensure!(
+                picture.is_some() || !daemon.recorded,
+                "the render daemon drew no background for this frame"
+            );
+            picture
+        } else {
+            surface.daemon_background.forget();
+            None
+        };
         let mut elements = frame_elements(
             &mut renderer.renderer,
             &mut renderer.raster_textures,
@@ -533,6 +620,7 @@ impl HeadlessSession {
                         crate::clock::drawing_monotonic(),
                     )
                 }),
+                daemon_background,
                 windows: &windows,
                 held_desktop: held.map(|held| HeldFrameComposition {
                     rasters: &held.rasters,

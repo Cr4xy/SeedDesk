@@ -380,6 +380,7 @@ impl ReadoutBox {
         if area.is_empty() {
             return;
         }
+        canvas.cover(area);
         // A readout is a caption standing in front of its chart: the
         // tooltip's skin draws its plate.
         let face = looks::widget().rest(looks::colour(style.face));

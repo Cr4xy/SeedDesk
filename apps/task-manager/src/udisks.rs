@@ -9,7 +9,9 @@
 
 use seeddesk_app_services::dbus::{Connection, Message, NoCalls, Value};
 
-use crate::storage::{Health, Kind, SolidStateDrive, MAX_DRIVES, MAX_MODEL_BYTES};
+use crate::storage::{
+    celsius, Health, Inventory, Kind, SolidStateDrive, MAX_DRIVES, MAX_MODEL_BYTES,
+};
 
 const SERVICE: &str = "org.freedesktop.UDisks2";
 const ROOT_PATH: &str = "/org/freedesktop/UDisks2";
@@ -21,9 +23,6 @@ const ATA: &str = "org.freedesktop.UDisks2.Drive.Ata";
 const BLOCK: &str = "org.freedesktop.UDisks2.Block";
 const PARTITION: &str = "org.freedesktop.UDisks2.Partition";
 
-/// Drive health changes slowly, and reading it is only useful as background
-/// context.  Five minutes also keeps a broken system service from being asked
-/// over and over by a process that otherwise samples once a second.
 #[derive(Clone, Debug)]
 struct Candidate {
     path: String,
@@ -34,7 +33,7 @@ struct Candidate {
     smart_properties: Value,
 }
 
-pub fn collect() -> Result<Vec<SolidStateDrive>, String> {
+pub fn collect() -> Result<Inventory, String> {
     let mut connection = Connection::system().map_err(|error| error.to_string())?;
     let reply = connection
         .call(
@@ -52,7 +51,28 @@ pub fn collect() -> Result<Vec<SolidStateDrive>, String> {
         .body
         .first()
         .ok_or("the disk manager returned no object inventory")?;
-    Ok(drives(managed, &mut connection))
+    Ok(Inventory {
+        unread: candidates(managed).iter().any(Candidate::unread),
+        drives: drives(managed, &mut connection),
+    })
+}
+
+impl Candidate {
+    /// Whether the disk service can read the drive's own data and has not done
+    /// so since it started.
+    fn unread(&self) -> bool {
+        entry_u64(&self.smart_properties, "SmartUpdated").unwrap_or(0) == 0
+            && match self.kind {
+                Kind::Nvme => true,
+                Kind::Ata => reports_smart(&self.smart_properties),
+            }
+    }
+}
+
+/// Whether an ATA drive has health data and keeps it up to date.
+fn reports_smart(properties: &Value) -> bool {
+    value_bool(properties.entry("SmartSupported")) == Some(true)
+        && value_bool(properties.entry("SmartEnabled")) == Some(true)
 }
 
 /// Select physical built-in SSD objects and discard all persistent identity
@@ -181,6 +201,7 @@ fn apply_nvme(drive: &mut SolidStateDrive, properties: &Value, attributes: Optio
         .filter(|hours| *hours > 0)
         .and_then(|hours| hours.checked_mul(3600));
     drive.health = warning_array(properties.entry("SmartCriticalWarning"));
+    drive.temperature_celsius = value_f64(properties.entry("SmartTemperature")).and_then(celsius);
     if let Some(attributes) = attributes {
         drive.lifetime_writes = entry_u64(attributes, "total_data_written");
         drive.endurance_used_percent =
@@ -198,13 +219,11 @@ fn apply_nvme(drive: &mut SolidStateDrive, properties: &Value, attributes: Optio
 fn read_ata(connection: &mut impl Bus, candidate: Candidate) -> SolidStateDrive {
     let mut drive = empty_drive(&candidate);
     let properties = &candidate.smart_properties;
-    if value_bool(properties.entry("SmartSupported")) != Some(true)
-        || value_bool(properties.entry("SmartEnabled")) != Some(true)
-        || entry_u64(properties, "SmartUpdated").unwrap_or(0) == 0
-    {
+    if !reports_smart(properties) || entry_u64(properties, "SmartUpdated").unwrap_or(0) == 0 {
         return drive;
     }
     drive.power_on_seconds = entry_u64(properties, "SmartPowerOnSeconds").filter(|s| *s > 0);
+    drive.temperature_celsius = value_f64(properties.entry("SmartTemperature")).and_then(celsius);
     let failing = value_bool(properties.entry("SmartFailing"));
     let failing_attributes = value_i64(properties.entry("SmartNumAttributesFailing"));
     let bad_sectors = value_i64(properties.entry("SmartNumBadSectors"))
@@ -318,6 +337,7 @@ fn empty_drive(candidate: &Candidate) -> SolidStateDrive {
         power_on_seconds: None,
         available_spare_percent: None,
         media_errors: None,
+        temperature_celsius: None,
         health: Health::Unknown,
     }
 }
@@ -349,6 +369,16 @@ fn value_i64(value: Option<&Value>) -> Option<i64> {
         Value::I64(value) => Some(*value),
         Value::Variant(inner) => value_i64(Some(inner)),
         _ => None,
+    }
+}
+
+/// The service states an ATA drive's temperature as a fraction and an NVMe
+/// drive's as a whole number.
+fn value_f64(value: Option<&Value>) -> Option<f64> {
+    match value? {
+        Value::Double(value) => Some(*value),
+        Value::Variant(inner) => value_f64(Some(inner)),
+        other => value_i64(Some(other)).map(|whole| whole as f64),
     }
 }
 
@@ -467,8 +497,67 @@ mod tests {
             power_on_seconds: Some(4 * 86_400),
             available_spare_percent: Some(98),
             media_errors: Some(0),
+            temperature_celsius: Some(42),
             health: Health::NoWarning,
         }
+    }
+
+    #[test]
+    fn a_temperature_is_read_from_either_command_set_once_the_drive_was_read() {
+        let object = |kind: &str, smart: &[(&str, Value)]| {
+            let mut entries = vec![(
+                DRIVE,
+                properties(&[
+                    ("Removable", Value::Bool(false)),
+                    ("RotationRate", Value::I32(0)),
+                ]),
+            )];
+            entries.push((kind, properties(smart)));
+            managed(vec![self::object("/drives/a", interfaces(&entries))])
+        };
+        let read = |kind: &str, smart: &[(&str, Value)]| {
+            let inventory = object(kind, smart);
+            let unread = candidates(&inventory)[0].unread();
+            let drives = super::drives(&inventory, &mut super::Answered(Default::default()));
+            (drives[0].temperature_celsius, unread)
+        };
+        let updated = ("SmartUpdated", Value::U64(1_755_000_000));
+        let never = ("SmartUpdated", Value::U64(0));
+        let whole = ("SmartTemperature", Value::U16(315));
+        assert_eq!(
+            read(NVME, &[updated.clone(), whole.clone()]),
+            (Some(42), false)
+        );
+        assert_eq!(
+            read(NVME, &[never.clone(), whole]),
+            (None, true),
+            "a drive nobody has read yet states nothing"
+        );
+        assert_eq!(
+            read(
+                NVME,
+                &[updated.clone(), ("SmartTemperature", Value::U16(0))]
+            ),
+            (None, false)
+        );
+
+        let on = [
+            ("SmartSupported", Value::Bool(true)),
+            ("SmartEnabled", Value::Bool(true)),
+        ];
+        let fraction = ("SmartTemperature", Value::Double(306.15));
+        let ata =
+            |more: &[(&'static str, Value)]| on.iter().chain(more).cloned().collect::<Vec<_>>();
+        assert_eq!(
+            read(ATA, &ata(&[updated, fraction.clone()])),
+            (Some(33), false)
+        );
+        assert_eq!(read(ATA, &ata(&[never.clone(), fraction])), (None, true));
+        assert_eq!(
+            read(ATA, &[never]),
+            (None, false),
+            "a drive without health data is not waited for"
+        );
     }
 
     #[test]
@@ -707,6 +796,13 @@ mod tests {
             ..ssd()
         }
         .plausible());
+        for celsius in [-41, 151] {
+            assert!(!SolidStateDrive {
+                temperature_celsius: Some(celsius),
+                ..ssd()
+            }
+            .plausible());
+        }
         assert!(
             !SolidStateDrive {
                 device: Some("/dev/nvme0n1".to_owned()),

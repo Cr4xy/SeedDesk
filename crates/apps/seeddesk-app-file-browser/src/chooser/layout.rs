@@ -2,7 +2,9 @@
 //! inspection all consume the same computed rectangles so drawn, clickable, and inspected controls
 //! never diverge.
 
+use crate::choice::SegmentedStyle;
 use crate::chooser::{footer_height, name_height, title_height, Chooser, Target};
+use crate::combobox;
 use crate::geom::Rect;
 use crate::theme;
 use crate::widget::WidgetSource;
@@ -15,11 +17,26 @@ fn sources_height() -> i32 {
 fn filter_width() -> i32 {
     seeddesk_ui::appearance::metric(150)
 }
+/// The most filters that stand beside each other as buttons. More of them are
+/// a list, as are fewer whose names would not be readable.
+const FILTER_BUTTONS: usize = 3;
+/// How much of a longer name a filter's button shows at least.
+fn readable_filter_width() -> i32 {
+    seeddesk_ui::appearance::metric(96)
+}
+/// How wide the closed list of filters is, at most.
+fn filter_box_width() -> i32 {
+    seeddesk_ui::appearance::metric(280)
+}
 fn button_width() -> i32 {
     seeddesk_ui::appearance::metric(88)
 }
-fn name_label_width() -> i32 {
-    seeddesk_ui::appearance::metric(56)
+/// The column of the word in front of a field: as wide as the word is in the
+/// person's language and text size, and never more than half the row.
+fn word_width(text: &crate::text::Text, word: &str, row: i32) -> i32 {
+    (text.measure(word, theme::text_size()) + theme::role_gap())
+        .max(seeddesk_ui::appearance::metric(56))
+        .min(row / 2)
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -55,8 +72,14 @@ pub struct Layout {
     /// folder. Both empty unless the panel is choosing a folder.
     pub answer_label: Rect,
     pub answer: Rect,
-    /// One button per filter offered. Empty when only one is.
+    /// One button per filter offered. Empty when only one is, and when they
+    /// are a list instead.
     pub filters: Vec<Rect>,
+    /// The closed list of filters, showing the chosen one. Empty when they
+    /// are buttons.
+    pub filter_box: Rect,
+    /// That list while it is open, over everything but a question.
+    pub filter_options: Option<combobox::List>,
     pub cancel: Rect,
     pub confirm: Rect,
     /// The modal question standing over the chooser before an existing file is
@@ -108,6 +131,12 @@ impl Layout {
                 None => None,
             };
         }
+        if let Some(list) = self.filter_options.filter(|list| list.frame.holds(x, y)) {
+            return Some(
+                list.option_at(x, y)
+                    .map_or(Target::FilterList, Target::FilterOption),
+            );
+        }
         for (index, rect) in self.sources.iter().enumerate() {
             if rect.holds(x, y) {
                 return Some(Chooser::source_target(index));
@@ -133,6 +162,9 @@ impl Layout {
             if rect.holds(x, y) {
                 return Some(Target::Filter(index));
             }
+        }
+        if self.filter_box.holds(x, y) {
+            return Some(Target::FilterBox);
         }
         if self.name.holds(x, y) {
             return Some(Target::NameField);
@@ -215,9 +247,12 @@ fn compute_body(chooser: &mut Chooser, window: Rect, scrolling: Option<(i32, i32
 
     let rest = if chooser.purpose().names_a_file() {
         let (above, name) = rest.split_bottom(name_height());
-        let (label, field) = name
-            .inset_xy(0, ((name.height - theme::field_height()) / 2).max(0))
-            .split_left(name_label_width());
+        let row = name.inset_xy(0, ((name.height - theme::field_height()) / 2).max(0));
+        let (label, field) = row.split_left(word_width(
+            &chooser.browser.text,
+            crate::localization::text("Name"),
+            row.width,
+        ));
         layout.name_label = label;
         layout.name = field;
         above
@@ -226,7 +261,12 @@ fn compute_body(chooser: &mut Chooser, window: Rect, scrolling: Option<(i32, i32
         // this one is about to answer with, so the verb is never a guess
         // between the folder being shown and a row highlighted inside it.
         let (above, answer) = rest.split_bottom(name_height());
-        let (label, folder) = answer.inset_xy(0, 4).split_left(name_label_width());
+        let row = answer.inset_xy(0, 4);
+        let (label, folder) = row.split_left(word_width(
+            &chooser.browser.text,
+            crate::localization::text("Folder"),
+            row.width,
+        ));
         layout.answer_label = label;
         layout.answer = folder;
         above
@@ -286,6 +326,13 @@ fn compute_body(chooser: &mut Chooser, window: Rect, scrolling: Option<(i32, i32
         layout.browser = browser.intersect(viewport);
         chooser.browser.placed_in(browser);
     }
+    if layout.filter_box.is_empty() {
+        chooser.filter_focused = false;
+    }
+    if layout.filter_box.is_empty() || chooser.question_stands() || chooser.browser_in_front() {
+        chooser.filter_list.close();
+    }
+    layout.filter_options = filter_options(chooser, &layout);
     if chooser.question_stands() {
         let avoid_confirm = if chooser.confirming_folder_share() {
             layout.confirm
@@ -370,8 +417,11 @@ pub const FOOTER_DEFINITION: WidgetSource = widget_source!(Definition);
 
 fn footer_row(chooser: &Chooser, area: Rect, layout: &mut Layout) {
     let inner = area.inset_xy(0, ((area.height - theme::button_height()) / 2).max(0));
-    let (rest, confirm) =
-        inner.split_right(button_width().max(label_width(chooser, chooser.verb())));
+    // Room for the waiting mark is kept from the start, so that answering
+    // moves nothing.
+    let (rest, confirm) = inner.split_right(
+        button_width().max(label_width(chooser, chooser.verb()) + super::paint::waiting_side()),
+    );
     let (rest, _) = rest.split_right(theme::role_gap());
     let (rest, cancel) = rest
         .split_right(button_width().max(label_width(chooser, crate::localization::text("Cancel"))));
@@ -384,16 +434,76 @@ fn footer_row(chooser: &Chooser, area: Rect, layout: &mut Layout) {
     if chooser.filters().len() < 2 {
         return;
     }
+    let widest = widest_filter(chooser);
     let count = i32::try_from(chooser.filters().len()).unwrap_or(1).max(1);
     let width = (rest.width / count).min(filter_width());
+    let readable =
+        (widest + SegmentedStyle::standard().label_inset * 2).min(readable_filter_width());
+    if chooser.filters().len() > FILTER_BUTTONS || width < readable {
+        // The arrow stands in a square at the field's end.
+        let wanted = widest + rest.height + theme::role_padding() * 2;
+        let (filter_box, _) = rest.split_left(
+            wanted
+                .clamp(filter_width(), filter_box_width())
+                .min(rest.width),
+        );
+        layout.filter_box = filter_box;
+        return;
+    }
     layout.filters = (0..count)
         .map(|index| Rect::new(rest.x + index * width, rest.y, width, rest.height))
         .collect();
 }
 
+fn widest_filter(chooser: &Chooser) -> i32 {
+    chooser
+        .filters()
+        .iter()
+        .map(|filter| {
+            chooser
+                .browser
+                .text
+                .measure(&filter.label, theme::text_size())
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+/// Where the open list of filters stands: as wide as its longest name needs,
+/// inside the panel.
+pub(super) fn filter_options(chooser: &Chooser, layout: &Layout) -> Option<combobox::List> {
+    if !chooser.filter_list.is_open() || layout.filter_box.is_empty() {
+        return None;
+    }
+    let field = layout.filter_box;
+    // The check mark stands in a square at the row's end.
+    let wanted = widest_filter(chooser) + field.height + theme::role_padding() * 3;
+    Some(chooser.filter_list.list(
+        field.into(),
+        chooser.filters().len(),
+        &combobox::list_style(wanted.max(field.width)),
+        layout.panel.into(),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Layout, Rect, Target};
+    use super::{word_width, Layout, Rect, Target};
+
+    #[test]
+    fn a_word_in_front_of_a_field_gets_the_room_it_needs() {
+        let text = crate::text::Text::new().unwrap();
+        for word in ["Name", "Dateiname", "Nom du fichier"] {
+            let needed = text.measure(word, crate::theme::text_size());
+            assert!(word_width(&text, word, 600) > needed, "{word}");
+        }
+        assert_eq!(
+            word_width(&text, "Name", 600),
+            seeddesk_ui::appearance::metric(56),
+            "a short word leaves the field where it always began"
+        );
+        assert_eq!(word_width(&text, &"long ".repeat(40), 600), 300);
+    }
 
     #[test]
     fn scrolled_place_controls_only_accept_input_where_the_body_is_painted() {

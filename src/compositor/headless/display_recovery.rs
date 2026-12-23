@@ -63,7 +63,7 @@ fn settings_opener(session: &mut HeadlessSession) -> WidgetInventoryNode {
 }
 
 fn settings(inventory: &Inventory) -> Option<usize> {
-    let panels = inventory.all(|node| node.role == "panel" && node.label == "Settings");
+    let panels = inventory.all(|node| node.role == "panel" && node.label == "Displays & Power");
     assert!(panels.len() <= 1, "more than one Settings panel stands");
     panels.first().map(|(index, _)| *index)
 }

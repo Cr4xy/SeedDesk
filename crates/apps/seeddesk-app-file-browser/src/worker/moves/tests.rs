@@ -14,7 +14,9 @@ fn moved(path: &Path) -> crate::cross_volume::Moved {
         original_in_trash: None,
         warning: None,
         undo: None,
+        recorded: false,
         metadata_kept: true,
+        left: false,
     }
 }
 
@@ -23,7 +25,7 @@ fn run_batch(
     sources: &[PathBuf],
     history: &mut History,
     cancelled: &AtomicBool,
-    mut step: impl FnMut(&Path) -> Result<crate::cross_volume::Moved, String>,
+    mut step: impl FnMut(&Path) -> Result<crate::cross_volume::Moved, ui::Presented>,
 ) -> Outcome {
     let events = RefCell::new(Vec::new());
     assert!(run_with(
@@ -35,7 +37,11 @@ fn run_batch(
             true
         },
         cancelled,
-        &mut |source, _, _| step(source),
+        &mut ByteProgress::new(TransferPhase::CopyingToMove),
+        Engine {
+            measure: &mut |_, _, _| Some(1),
+            transfer: &mut |source, _, _, _, _, _| step(source).map(Some),
+        },
     ));
     let Event::Done(outcome) = events.borrow().last().unwrap().clone() else {
         panic!("an admitted batch must finish with its outcome");
@@ -106,9 +112,16 @@ fn a_closed_event_sink_starts_no_transfer() {
         &mut history,
         &|_| false,
         &AtomicBool::new(false),
-        &mut |_, _, _| {
-            panic!("closing the window must not start another transfer");
-        }
+        &mut ByteProgress::new(TransferPhase::CopyingToMove),
+        Engine {
+            measure: &mut |_, _, progress| {
+                progress(crate::transfer::Step::Check);
+                Some(1)
+            },
+            transfer: &mut |_, _, _, _, _, _| {
+                panic!("closing the window must not start another transfer");
+            },
+        },
     ));
 }
 
@@ -164,4 +177,58 @@ fn a_destination_that_kept_no_permissions_or_times_is_said_once_and_the_move_suc
     assert!(done.message.starts_with("Moved 3 items into"));
     let note = "The destination cannot keep every permission and modification time";
     assert_eq!(done.message.matches(note).count(), 1, "{}", done.message);
+}
+
+#[test]
+fn a_move_reports_copying_and_then_checking_every_item_against_one_total() {
+    use crate::transfer::Step;
+    use crate::worker::Transfer;
+    let events = RefCell::new(Vec::new());
+    let sources = sources()[..2].to_vec();
+    assert!(run_with(
+        &sources,
+        Path::new("/destination"),
+        &mut History::default(),
+        &|event| {
+            if let Event::TransferProgress(transfer) = event {
+                events.borrow_mut().push(transfer);
+            }
+            true
+        },
+        &AtomicBool::new(false),
+        &mut ByteProgress::unthrottled(TransferPhase::CopyingToMove),
+        Engine {
+            measure: &mut |_, _, _| Some(100),
+            transfer: &mut |source, _, measured, report, _, _| {
+                assert_eq!(measured, Some(100));
+                for step in [
+                    Step::copying(source),
+                    Step::Wrote(100),
+                    Step::Discarded(100),
+                    Step::Wrote(100),
+                    Step::Verifying(source.file_name().unwrap()),
+                    Step::Compared(100),
+                ] {
+                    assert!(report(step));
+                }
+                Ok(Some(moved(source)))
+            },
+        },
+    ));
+    let percents: Vec<Option<u8>> = events.borrow().iter().map(Transfer::percent).collect();
+    assert_eq!(
+        percents,
+        [0, 25, 0, 25, 25, 50, 50, 75, 50, 75, 75, 100].map(Some)
+    );
+    let phases: Vec<TransferPhase> = events.borrow().iter().map(|event| event.phase).collect();
+    let item = [
+        [TransferPhase::CopyingToMove; 4].as_slice(),
+        &[TransferPhase::Verifying; 2],
+    ]
+    .concat();
+    assert_eq!(phases, item.repeat(2));
+    assert!(events.borrow()[..6]
+        .iter()
+        .all(|event| event.name.as_deref() == Some("first")));
+    assert_eq!(events.borrow()[11].name.as_deref(), Some("second"));
 }

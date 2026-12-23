@@ -27,6 +27,25 @@ pub enum Tone {
     Absent,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BarScale {
+    /// Higher values indicate heavier load or fuller usage (green -> amber -> red).
+    #[default]
+    Load,
+    /// Remaining battery charge: low charge warns (red <= 15%, amber <= 30%, else green).
+    Charge,
+    /// Battery capacity health: low health warns (red < 60%, amber < 80%, else green).
+    Health,
+    /// Non-alarming proportion such as display brightness.
+    Neutral,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bar {
+    pub fraction: f64,
+    pub scale: BarScale,
+}
+
 #[derive(Clone, Debug)]
 pub struct Row {
     pub label: String,
@@ -36,7 +55,9 @@ pub struct Row {
     pub tone: Tone,
     /// A typed explanation for dynamically named readings, such as sensor channels.
     pub help: Option<crate::help::HelpKey>,
-    pub bar: Option<f64>,
+    pub bar: Option<Bar>,
+    /// Optional target category ID opened by an explicit action button on this row.
+    pub target: Option<&'static str>,
 }
 
 impl Row {
@@ -79,6 +100,15 @@ impl Group {
             .filter(|(_, row)| whole || row.matches(self, search))
             .map(|(row, _)| row)
             .collect()
+    }
+
+    pub fn visible_match_count(&self, search: &Query, show_gaps: bool) -> usize {
+        let whole = search.is_empty() || group_matches(self, search);
+        self.rows
+            .iter()
+            .filter(|row| show_gaps || row.tone != Tone::Absent)
+            .filter(|row| whole || row.matches(self, search))
+            .count()
     }
 
     pub fn display_title(&self) -> std::borrow::Cow<'_, str> {
@@ -129,12 +159,34 @@ impl Group {
     }
 
     pub fn bar(&mut self, label: impl Into<Label>, value: impl Into<Label>, fraction: f64) {
+        self.bar_scaled(label, value, fraction, BarScale::Load);
+    }
+
+    pub fn bar_scaled(
+        &mut self,
+        label: impl Into<Label>,
+        value: impl Into<Label>,
+        fraction: f64,
+        scale: BarScale,
+    ) {
         let fraction = if fraction.is_finite() {
             fraction.clamp(0.0, 1.0)
         } else {
             0.0
         };
-        self.push(label, value, Tone::Normal, Some(fraction));
+        self.push(label, value, Tone::Normal, Some(Bar { fraction, scale }));
+    }
+
+    /// A reading paired with an explicit button that opens another section.
+    pub fn linked(
+        &mut self,
+        label: impl Into<Label>,
+        value: impl Into<Label>,
+        tone: Tone,
+        target: &'static str,
+    ) {
+        self.push(label, value, tone, None);
+        self.rows.last_mut().expect("the row just inserted").target = Some(target);
     }
 
     /// Emits an Absent row when value is None so missing expected readings remain visible ("machine
@@ -159,7 +211,7 @@ impl Group {
         label: impl Into<Label>,
         value: impl Into<Label>,
         tone: Tone,
-        bar: Option<f64>,
+        bar: Option<Bar>,
     ) {
         // Tidy labels as well as values: driver-supplied names (e.g. hwmon channels) can contain
         // control characters like tabs that break row layout.
@@ -175,6 +227,7 @@ impl Group {
             tone,
             help: None,
             bar,
+            target: None,
         });
     }
 }
@@ -187,12 +240,14 @@ impl PartialEq for Row {
             self.tone,
             self.help,
             self.bar,
+            self.target,
         ) == (
             other.label.as_str(),
             other.value.as_str(),
             other.tone,
             other.help,
             other.bar,
+            other.target,
         )
     }
 }
@@ -223,6 +278,12 @@ impl Category {
     pub fn display_summary(&self) -> std::borrow::Cow<'_, str> {
         crate::locale::display(&self.summary, &self.summary_message)
     }
+    pub fn summary_label(&self) -> Label {
+        Label {
+            raw: self.summary.clone(),
+            message: self.summary_message.clone(),
+        }
+    }
     pub fn set_summary(&mut self, summary: Label) {
         self.summary = crate::format::inert(&summary.raw);
         self.summary_message = summary.message;
@@ -251,23 +312,16 @@ impl Category {
 
     /// Counts matching rows in this category; a group whose title or note matches counts all of its
     /// rows so searching a device name surfaces its whole panel.
+    #[cfg(test)]
     pub fn matches(&self, search: &Query) -> usize {
-        if search.is_empty() {
-            return self.rows();
-        }
+        self.visible_matches(search, true)
+    }
+
+    /// Counts matching rows that are actually visible under `show_gaps`.
+    pub fn visible_matches(&self, search: &Query, show_gaps: bool) -> usize {
         self.groups
             .iter()
-            .map(|group| {
-                if group_matches(group, search) {
-                    group.rows.len()
-                } else {
-                    group
-                        .rows
-                        .iter()
-                        .filter(|row| row.matches(group, search))
-                        .count()
-                }
-            })
+            .map(|group| group.visible_match_count(search, show_gaps))
             .sum()
     }
 }
@@ -322,12 +376,114 @@ impl TextSnapshot {
         }
     }
 
+    pub fn value(category: &Category, group: usize, row: usize) -> Option<Self> {
+        let row = category.groups.get(group)?.rows.get(row)?;
+        if row.tone == Tone::Absent {
+            return None;
+        }
+        Some(Self {
+            text: row.display_value().into_owned(),
+            readings: 1,
+        })
+    }
+
     pub fn reading(category: &Category, group: usize, row: usize) -> Option<Self> {
         let group = category.groups.get(group)?;
         group.rows.get(row)?;
         let mut text = Self::heading(category);
         Self::append_group(&mut text, group, &[row]);
         Some(Self { text, readings: 1 })
+    }
+
+    /// A compact, non-identifying summary for bug reports: OS, kernel, hardware, graphics,
+    /// connected displays, and driver readiness, omitting host names, serial numbers, MAC
+    /// addresses, and local hardware-fix paths.
+    pub fn bug_report(report: &Report) -> Option<Self> {
+        use crate::probe::{displays, graphics, overview, readiness};
+        let mut sections = Vec::new();
+        let mut readings = 0;
+        for category in &report.categories {
+            let mut section = String::new();
+            for group in &category.groups {
+                let allowed: &[&str] = match category.id {
+                    "overview" if group.source == overview::IDENTITY => &[
+                        "Model",
+                        "Board",
+                        "Operating system",
+                        "Kernel",
+                        "Firmware",
+                        "Running under",
+                    ],
+                    "overview" if group.source == overview::HARDWARE => {
+                        &["Processor", "Memory", "Drivers and firmware"]
+                    }
+                    "graphics" if group.source == graphics::ADAPTER => &[
+                        "Card",
+                        "Bus address",
+                        "Vendor",
+                        "Device ID",
+                        "Subsystem",
+                        "Class",
+                        "Driver",
+                        "Kernel module",
+                        "Primary adapter",
+                        "Video memory",
+                        "Outputs",
+                    ],
+                    "graphics" if group.source == graphics::SUBSYSTEM => {
+                        &["Render nodes", "Version"]
+                    }
+                    "displays" if group.source == displays::CONNECTOR => {
+                        let connected = group
+                            .rows
+                            .iter()
+                            .any(|row| row.label == "Status" && row.value == "connected");
+                        if !connected {
+                            continue;
+                        }
+                        &[
+                            "Port",
+                            "Status",
+                            "Enabled",
+                            "Power",
+                            "Best mode",
+                            "Made by",
+                            "Model",
+                            "Preferred mode",
+                            "Panel size",
+                            "Signal",
+                        ]
+                    }
+                    "readiness" if group.source == readiness::FINDING => {
+                        &["Status", "Generation", "Device ID", "Subsystem"]
+                    }
+                    _ => continue,
+                };
+                let rows: Vec<usize> = group
+                    .rows
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, row)| {
+                        row.tone != Tone::Absent && allowed.contains(&row.label.as_str())
+                    })
+                    .map(|(index, _)| index)
+                    .collect();
+                if !rows.is_empty() {
+                    if section.is_empty() {
+                        section.push_str(&Self::heading(category));
+                    }
+                    Self::append_group(&mut section, group, &rows);
+                    readings += rows.len();
+                }
+            }
+            if !section.is_empty() {
+                sections.push(section);
+            }
+        }
+        (readings > 0).then(|| Self {
+            text: sections.join("\n\n\n"),
+            readings,
+        })
     }
 
     /// A group or a complete current section, restricted to its displayed
@@ -365,10 +521,16 @@ impl Report {
         self.categories.iter().map(Category::rows).sum()
     }
 
+    #[cfg(test)]
     pub fn matches(&self, search: &Query) -> usize {
+        self.visible_matches(search, true)
+    }
+
+    #[cfg(test)]
+    pub fn visible_matches(&self, search: &Query, show_gaps: bool) -> usize {
         self.categories
             .iter()
-            .map(|category| category.matches(search))
+            .map(|category| category.visible_matches(search, show_gaps))
             .sum()
     }
 
@@ -542,9 +704,98 @@ mod tests {
         group.bar("Used", "far too much", 4.0);
         group.bar("Free", "not enough", -1.0);
         group.bar("Unknowable", "no answer", f64::NAN);
-        assert_eq!(group.rows[0].bar, Some(1.0));
-        assert_eq!(group.rows[1].bar, Some(0.0));
-        assert_eq!(group.rows[2].bar, Some(0.0));
+        assert_eq!(
+            group.rows[0].bar,
+            Some(super::Bar {
+                fraction: 1.0,
+                scale: super::BarScale::Load
+            })
+        );
+        assert_eq!(
+            group.rows[1].bar,
+            Some(super::Bar {
+                fraction: 0.0,
+                scale: super::BarScale::Load
+            })
+        );
+        assert_eq!(
+            group.rows[2].bar,
+            Some(super::Bar {
+                fraction: 0.0,
+                scale: super::BarScale::Load
+            })
+        );
+    }
+
+    #[test]
+    fn value_copy_returns_the_plain_value_and_skips_gaps() {
+        let mut category = Category::new("storage", "Storage");
+        category.add(group());
+        let value = super::TextSnapshot::value(&category, 0, 1).unwrap();
+        assert_eq!(value.text, "EX1234AB");
+        assert_eq!(value.readings, 1);
+        assert!(
+            super::TextSnapshot::value(&category, 0, 2).is_none(),
+            "an unanswered dash has no value to copy alone"
+        );
+    }
+
+    #[test]
+    fn bug_report_copy_keeps_diagnostics_and_drops_identifying_fields() {
+        use crate::probe::{displays, graphics, overview, readiness};
+        let mut report = Report::default();
+
+        let mut ov = Category::new("overview", "Overview");
+        let mut id = Group::new("This machine", overview::IDENTITY);
+        id.row("Model", "Example Laptop");
+        id.row("Operating system", "Test Linux");
+        id.row("Kernel", "7.0.0-test");
+        id.row("Host name", "secret-host");
+        id.row("Uptime", "2 h");
+        ov.add(id);
+        report.add(ov);
+
+        let mut gfx = Category::new("graphics", "Graphics");
+        let mut adapter = Group::new("AMD display adapter", graphics::ADAPTER);
+        adapter.row("Vendor", "AMD (ATI) (0x1002)");
+        adapter.row("Device ID", "1002:1234");
+        adapter.row("Driver", "amdgpu");
+        gfx.add(adapter);
+        report.add(gfx);
+
+        let mut disp = Category::new("displays", "Displays");
+        let mut conn = Group::new("DEL AW3423DW", displays::CONNECTOR);
+        conn.row("Port", "DP-1");
+        conn.row("Status", "connected");
+        conn.row("Best mode", "3440x1440");
+        conn.row("Serial", "PRIVATE-SERIAL");
+        conn.row("Serial number", "999999");
+        disp.add(conn);
+        let mut empty = Group::new("HDMI-A-1, nothing connected", displays::CONNECTOR);
+        empty.row("Port", "HDMI-A-1");
+        empty.row("Status", "disconnected");
+        disp.add(empty);
+        report.add(disp);
+
+        let mut ready = Category::new("readiness", "Drivers and firmware");
+        let mut finding = Group::new("Vulkan driver", readiness::FINDING);
+        finding.row("Status", "Installed");
+        ready.add(finding);
+        let mut fix = Group::new("Hardware fix", readiness::FIX).noted("/home/secret/fix.json");
+        fix.row("Status", "Applied");
+        ready.add(fix);
+        report.add(ready);
+
+        let snapshot = super::TextSnapshot::bug_report(&report).unwrap();
+        assert!(snapshot.text.contains("Model: Example Laptop"));
+        assert!(snapshot.text.contains("Device ID: 1002:1234"));
+        assert!(snapshot.text.contains("Best mode: 3440x1440"));
+        assert!(snapshot.text.contains("Vulkan driver"));
+        assert!(!snapshot.text.contains("secret-host"));
+        assert!(!snapshot.text.contains("PRIVATE-SERIAL"));
+        assert!(!snapshot.text.contains("999999"));
+        assert!(!snapshot.text.contains("HDMI-A-1"));
+        assert!(!snapshot.text.contains("/home/secret/fix.json"));
     }
 
     #[test]

@@ -389,5 +389,27 @@
       "theme-ratchet",
       "build-rust-core"
     ]
+  },
+  "chrome_slots.rs": {
+    "jobs": [
+      "fmt-seeddesk-core",
+      "clippy-seeddesk-core",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "build-runtime-root",
+      "build-runtime-desktop",
+      "build-runtime-mutator",
+      "build-runtime-merge-manager",
+      "tests-core",
+      "tests-root-lib-seeddesk",
+      "tests-root-headless-session",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "vm-desktop-gpu-scene",
+      "vm-full-session-chain",
+      "vm-vkms-rendering",
+      "py-gate-records",
+      "build-rust-core"
+    ]
   }
 }

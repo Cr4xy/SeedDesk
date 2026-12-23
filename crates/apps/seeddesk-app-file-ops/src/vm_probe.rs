@@ -55,16 +55,16 @@ fn answer(request: &Value) -> Value {
         })
         .map_err(|error| error.text),
         Some("move") => {
-            crate::cross_volume::move_observed(&path("source"), &path("into"), &mut |_| true).map(
-                |moved| {
+            crate::cross_volume::move_observed(&path("source"), &path("into"), None, &mut |_| true)
+                .map(|moved| {
                     json!({
                         "destination": moved.destination,
                         "trashed": moved.original_in_trash.map(|item| item.entry.path),
-                        "warning": moved.warning,
+                        "warning": moved.warning.map(|warning| warning.text),
                         "metadata_kept": moved.metadata_kept,
                     })
-                },
-            )
+                })
+                .map_err(|error| error.text)
         }
         Some("rename") => crate::files::rename(
             &path("path"),
@@ -91,6 +91,7 @@ fn answer(request: &Value) -> Value {
         )
         .map(|extraction| match extraction {
             crate::archive::Extraction::Done(destination) => json!({ "destination": destination }),
+            crate::archive::Extraction::Skipped => json!({ "skipped": true }),
             crate::archive::Extraction::PasswordNeeded => json!({ "password_needed": true }),
         }),
         other => panic!("no file operation is called {other:?}"),
@@ -166,7 +167,7 @@ fn answers_say_what_each_operation_returned() {
         answer(&json!({"operation": "extract", "archive": archive, "destination": unpacked}));
     assert_eq!(extracted, json!({"ok": {"destination": unpacked}}));
     assert_eq!(
-        std::fs::read_to_string(unpacked.join("into/saved.txt")).expect("the extracted text"),
+        std::fs::read_to_string(unpacked.join("saved.txt")).expect("the extracted text"),
         "saved again\n"
     );
     crate::remove_test_scratch(&scratch);

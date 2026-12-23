@@ -40,7 +40,7 @@ impl Filter {
     #[must_use]
     pub fn everything() -> Self {
         Self {
-            label: "All files".to_owned(),
+            label: crate::localization::text("All files").to_owned(),
             extensions: Vec::new(),
             folders_only: false,
             model: seeddesk_service_wire::file_chooser::Filter::everything(),
@@ -64,7 +64,7 @@ impl Filter {
     #[must_use]
     pub fn only_folders() -> Self {
         Self {
-            label: "Folders".to_owned(),
+            label: crate::localization::text("Folders").to_owned(),
             extensions: Vec::new(),
             folders_only: true,
             model: seeddesk_service_wire::file_chooser::Filter::everything(),
@@ -152,6 +152,14 @@ impl Filter {
     #[must_use]
     pub fn ended_the_right_way(&self, name: &str) -> String {
         self.model.ended_the_right_way(name)
+    }
+
+    /// `name` once this filter was chosen in place of `previous`: with this
+    /// filter's ending where the other's was, and as it is when this filter
+    /// offers it already or has no ending to give it.
+    #[must_use]
+    pub fn renamed_from(&self, previous: &Self, name: &str) -> String {
+        self.model.renamed_from(&previous.model, name)
     }
 }
 
@@ -311,39 +319,89 @@ pub fn move_entry_presented(source: &Path, into: &Path) -> Result<PathBuf, ui::P
     if source.parent() == Some(into) {
         return Ok(source.to_path_buf());
     }
-    let destination = unique_raw_destination(into, name).ok_or_else(|| {
-        ui::Presented::from(ui::owned(
-            "There are already too many things called that here.",
-            &[],
-        ))
-    })?;
+    let destination = free_destination(into, name)
+        .map_err(|error| {
+            ui::Presented::from(format!(
+                "Could not move {} to {}: {error}. Nothing was changed.",
+                source.display(),
+                into.display()
+            ))
+        })?
+        .ok_or_else(|| {
+            ui::Presented::from(ui::owned(
+                "There are already too many things called that here.",
+                &[],
+            ))
+        })?;
     relocate(source, &destination).map_err(ui::Presented::from)?;
     Ok(destination)
 }
 
 /// Preserve raw filenames when copying or moving; collisions get a suffix.
 pub fn unique_raw_destination(directory: &Path, name: &std::ffi::OsStr) -> Option<PathBuf> {
-    if let Some(name) = name.to_str() {
-        return unique_destination(directory, name);
-    }
-    for attempt in 0..1000 {
-        let mut name = name.to_os_string();
-        if attempt > 0 {
-            name.push(format!(" (copy {attempt})"));
+    free_destination(directory, name).ok().flatten()
+}
+
+/// The first of `name` and its copy names that nothing in `directory` has,
+/// or `None` when all are taken. Only a name the filesystem says is not there
+/// counts as free: one that cannot be looked up, in a closed folder or on a
+/// drive with shorter names, is an error.
+pub fn free_destination(
+    directory: &Path,
+    name: &std::ffi::OsStr,
+) -> std::io::Result<Option<PathBuf>> {
+    use std::os::unix::ffi::OsStrExt;
+    first_free(
+        directory,
+        (0..COPY_NAMES).map(|attempt| copy_name(name.as_bytes(), attempt)),
+    )
+}
+
+/// [`free_destination`] for something that is no copy: `report (2).txt`, `report (3).txt` and on.
+/// A folder has no suffix, so its number always stands last.
+pub fn numbered_destination(
+    directory: &Path,
+    name: &std::ffi::OsStr,
+    folder: bool,
+) -> std::io::Result<Option<PathBuf>> {
+    use std::os::unix::ffi::OsStrExt;
+    let name = name.as_bytes();
+    let suffix = if folder {
+        name.len()
+    } else {
+        extension_start(name)
+    };
+    first_free(
+        directory,
+        (1..COPY_NAMES).map(|number| match number {
+            1 => name.to_vec(),
+            number => marked_name(name, suffix, &format!(" ({number})")),
+        }),
+    )
+}
+
+fn first_free(
+    directory: &Path,
+    names: impl Iterator<Item = Vec<u8>>,
+) -> std::io::Result<Option<PathBuf>> {
+    use std::os::unix::ffi::OsStringExt;
+    for name in names {
+        let path = directory.join(std::ffi::OsString::from_vec(name));
+        match path.symlink_metadata() {
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Some(path)),
+            Err(error) => return Err(error),
         }
-        let path = directory.join(name);
-        if path.symlink_metadata().is_err() {
-            return Some(path);
-        }
     }
-    None
+    Ok(None)
 }
 
 /// Returns `name` in `directory` or the first unused numbered suffix (checked via
 /// `symlink_metadata` so dangling symlinks count as occupied).
-/// Returns `None` rather than overwriting if all candidate suffixes are taken.
+/// Returns `None` rather than overwriting if all candidate suffixes are taken, or if a name cannot
+/// be looked up.
 pub fn unique_destination(directory: &Path, name: &str) -> Option<PathBuf> {
-    free_names(directory, name).find(|candidate| candidate.symlink_metadata().is_err())
+    unique_raw_destination(directory, name.as_ref())
 }
 
 /// Creates `directory` if missing and writes `bytes` to `name` or the first unused suffix via
@@ -419,27 +477,73 @@ fn free_names<'a>(directory: &'a Path, name: &'a str) -> impl Iterator<Item = Pa
 }
 
 pub fn free_name_candidates(name: &str) -> impl Iterator<Item = String> + '_ {
-    let (stem, extension) = split_extension(name);
-    std::iter::once(name.to_owned()).chain((1..1000).map(move |attempt| {
-        let suffix = if attempt == 1 {
-            " (copy)".to_owned()
-        } else {
-            format!(" (copy {attempt})")
-        };
-        format!("{stem}{suffix}{extension}")
-    }))
+    (0..COPY_NAMES).map(move |attempt| {
+        String::from_utf8(copy_name(name.as_bytes(), attempt))
+            .expect("a name is shortened between its characters")
+    })
 }
 
-/// A name split into the part a copy is numbered after and the suffix that
-/// says what the file is. A dot file has no extension: `.bashrc` is a name.
-fn split_extension(name: &str) -> (&str, &str) {
-    let after_dot = name.strip_prefix('.').unwrap_or(name);
-    match after_dot.rfind('.') {
-        Some(index) if index > 0 => {
-            let split = name.len() - after_dot.len() + index;
-            (&name[..split], &name[split..])
+/// How many names are tried before there are too many copies: the name
+/// itself and its numbered ones.
+const COPY_NAMES: usize = 1000;
+
+/// The longest name Linux filesystems take, in bytes.
+const NAME_MAX: usize = 255;
+
+/// The name of copy `attempt` of `name`, where 0 is `name` itself. The number
+/// stands before the suffix that says what the file is, and takes its room
+/// from the part before it, so a long name still gives one that fits.
+fn copy_name(name: &[u8], attempt: usize) -> Vec<u8> {
+    let number = match attempt {
+        0 => return name.to_vec(),
+        1 => " (copy)".to_owned(),
+        _ => format!(" (copy {attempt})"),
+    };
+    marked_name(name, extension_start(name), &number)
+}
+
+/// `name` with `number` in front of its suffix, which begins at `suffix`.
+fn marked_name(name: &[u8], suffix: usize, number: &str) -> Vec<u8> {
+    let (mut stem, mut extension) = name.split_at(suffix);
+    if number.len() + extension.len() >= NAME_MAX {
+        (stem, extension) = (name, b"");
+    }
+    let stem = shortened(stem, NAME_MAX - number.len() - extension.len());
+    [stem, number.as_bytes(), extension].concat()
+}
+
+/// At most `room` bytes of `name`, never splitting a character of a name
+/// that is valid UTF-8.
+pub fn shortened(name: &[u8], room: usize) -> &[u8] {
+    if name.len() <= room {
+        return name;
+    }
+    match std::str::from_utf8(name) {
+        Ok(text) => {
+            let mut end = room;
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            &name[..end]
         }
-        _ => (name, ""),
+        Err(_) => &name[..room],
+    }
+}
+
+/// Where the suffix that says what a file is begins. A packed archive has one
+/// suffix of two parts, as renaming in File Explorer treats it. A dot file
+/// has none: `.bashrc` is a name.
+fn extension_start(name: &[u8]) -> usize {
+    for suffix in [b".tar.bz2".as_slice(), b".tar.gz", b".tar.xz"] {
+        let start = name.len().saturating_sub(suffix.len());
+        if start > 0 && name[start..].eq_ignore_ascii_case(suffix) {
+            return start;
+        }
+    }
+    let hidden = usize::from(name.starts_with(b"."));
+    match name[hidden..].iter().rposition(|byte| *byte == b'.') {
+        Some(index) if index > 0 => hidden + index,
+        _ => name.len(),
     }
 }
 
@@ -582,6 +686,71 @@ mod tests {
     }
 
     #[test]
+    fn a_long_names_copy_fits_and_keeps_its_whole_suffix() {
+        use std::os::unix::ffi::{OsStrExt, OsStringExt};
+        let scratch = Directory::new("files-unique-long");
+        // 255 bytes, ending its stem in the middle of two-byte characters.
+        for (stem, suffix) in [("ä".repeat(124), ".tar.gz"), ("a".repeat(251), ".txt")] {
+            let name = format!("{stem}{suffix}");
+            assert_eq!(name.len(), 255);
+            scratch.write(&name, "");
+            for number in [" (copy)", " (copy 2)"] {
+                let free = unique_destination(&scratch.path, &name).expect("a free name");
+                let free = free.file_name().unwrap().to_str().unwrap().to_owned();
+                assert!((253..=255).contains(&free.len()), "{}", free.len());
+                assert!(free.ends_with(&format!("{number}{suffix}")), "{free}");
+                scratch.write(&free, "the filesystem takes it");
+            }
+        }
+        // A name of raw bytes is numbered the same way.
+        let raw = std::ffi::OsString::from_vec([vec![0xff; 251], b".txt".to_vec()].concat());
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(scratch.path.join(&raw))
+            .expect("a raw name");
+        let free = unique_raw_destination(&scratch.path, &raw).expect("a free name");
+        let free = free.file_name().unwrap().as_bytes().to_vec();
+        assert_eq!(free.len(), 255);
+        assert!(free.ends_with(b" (copy).txt") && free.starts_with(&[0xff; 200]));
+
+        // A "suffix" that leaves no room is no suffix.
+        let dotted = format!("a.{}", "b".repeat(253));
+        let copy = free_name_candidates(&dotted).nth(1).unwrap();
+        assert_eq!(copy.len(), 255);
+        assert!(copy.starts_with("a.bbb") && copy.ends_with("b (copy)"));
+        for (name, copy) in [
+            ("report.TAR.GZ", "report (copy).TAR.GZ"),
+            (".tar.gz", ".tar (copy).gz"),
+            (".bashrc", ".bashrc (copy)"),
+            ("a.b.txt", "a.b (copy).txt"),
+        ] {
+            assert_eq!(free_name_candidates(name).nth(1).as_deref(), Some(copy));
+        }
+    }
+
+    #[test]
+    fn a_name_that_cannot_be_looked_up_is_never_free() {
+        let scratch = Directory::new("files-unique-closed");
+        // Longer than any name can be: nothing can be there, or be put there.
+        let endless = "x".repeat(300);
+        assert_eq!(unique_destination(&scratch.path, &endless), None);
+        assert!(free_destination(&scratch.path, endless.as_ref()).is_err());
+        let closed = make_dir(&scratch, "closed");
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o600)).unwrap();
+        // An administrator may look anywhere.
+        if closed.join("probe").symlink_metadata().unwrap_err().kind()
+            == std::io::ErrorKind::PermissionDenied
+        {
+            assert_eq!(unique_destination(&closed, "free.txt"), None);
+            scratch.write("free.txt", "");
+            let refused = move_entry(&scratch.join("free.txt"), &closed).unwrap_err();
+            assert!(refused.contains("Permission denied"), "{refused}");
+        }
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    #[test]
     fn a_new_file_never_replaces_one_already_there() {
         let scratch = Directory::new("files-write-new");
         let into = scratch.path.join("Downloads");
@@ -641,10 +810,11 @@ mod tests {
 
     #[test]
     fn an_extension_is_the_suffix_that_says_what_a_file_is() {
-        assert_eq!(split_extension("report.txt"), ("report", ".txt"));
-        assert_eq!(split_extension("report.tar.gz"), ("report.tar", ".gz"));
-        assert_eq!(split_extension("Makefile"), ("Makefile", ""));
-        assert_eq!(split_extension(".bashrc"), (".bashrc", ""));
-        assert_eq!(split_extension(".config.old"), (".config", ".old"));
+        let split = |name: &'static str| name.split_at(extension_start(name.as_bytes()));
+        assert_eq!(split("report.txt"), ("report", ".txt"));
+        assert_eq!(split("report.tar.gz"), ("report", ".tar.gz"));
+        assert_eq!(split("Makefile"), ("Makefile", ""));
+        assert_eq!(split(".bashrc"), (".bashrc", ""));
+        assert_eq!(split(".config.old"), (".config", ".old"));
     }
 }

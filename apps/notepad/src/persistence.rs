@@ -177,6 +177,12 @@ impl Persistence {
         }
     }
 
+    /// How many commands the store was ever given.
+    #[cfg(test)]
+    pub fn submitted(&self) -> u64 {
+        self.next
+    }
+
     pub fn submit(&mut self, command: Command) -> u64 {
         self.next = self.next.wrapping_add(1);
         let ticket = self.next;

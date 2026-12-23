@@ -82,6 +82,17 @@ impl Catalog {
             .unwrap_or_else(|_| english.to_owned())
     }
 
+    /// A complete sentence with values in it. One too long to carry is left out of it whole.
+    pub fn format(self, english: &str, arguments: &[(&str, &str)]) -> String {
+        CATALOG
+            .format(self.0, english, arguments, None)
+            .or_else(|_| {
+                let named: Vec<_> = arguments.iter().map(|(name, _)| (*name, "…")).collect();
+                CATALOG.format(self.0, english, &named, None)
+            })
+            .expect("validated Network business message and arguments")
+    }
+
     pub fn failure(self, error: &super::configuration::Failure) -> String {
         self.text(error.message())
     }

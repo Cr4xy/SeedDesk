@@ -241,6 +241,11 @@ def resolve(logs: Path, wanted: str) -> Path:
     raise LookupError(f"{len(found)} chats' identities start with {identity}: {names}. Give more of it.")
 
 
+def named_paths(logs: Path, wanted: Iterable[str]) -> list[Path]:
+    """Each chat named, once, in the order given."""
+    return list(dict.fromkeys(resolve(logs, name) for name in wanted))
+
+
 def when(at_unix_ms: int) -> str:
     return datetime.datetime.fromtimestamp(at_unix_ms / 1000).strftime("%Y-%m-%d %H:%M:%S")
 
@@ -332,6 +337,7 @@ def select(
     since: int | None = None,
     until: int | None = None,
     last: int | None = None,
+    grep: re.Pattern[str] | None = None,
 ) -> list[Message]:
     """Select messages to print in order. Untimed messages inherit the preceding timed message's
     timestamp (earliest possible), and those before any timed message are treated as older than
@@ -350,7 +356,7 @@ def select(
             wanted = notices
         else:
             wanted = True
-        if wanted and (since is None or (began is not None and began >= since)) and (
+        if wanted and (grep is None or grep.search(message.text)) and (since is None or (began is not None and began >= since)) and (
             until is None or (began is not None and began < until)
         ):
             chosen.append(message)
@@ -476,6 +482,7 @@ def collect(
     logs: Path, paths: Iterable[Path], *, include_archived: bool, person_only: bool,
     include_unknown: bool, first_only: bool, with_context: bool, since: int | None,
     until: int | None, answers_only: bool, notices: bool, progress: bool,
+    grep: re.Pattern[str] | None = None,
 ) -> tuple[list[Entry], int, int]:
     chosen = []
     unknown = undated = 0
@@ -496,6 +503,8 @@ def collect(
                 ):
                     continue
             elif id(message) not in selected:
+                continue
+            if grep is not None and not grep.search(message.text):
                 continue
             # Cross-chat ordering never borrows a neighboring message's time.
             # Untimed records are explicit and cannot satisfy a date range.
@@ -532,6 +541,8 @@ def write_entries(entries: list[Entry], out: TextIO, *, max_chars: int | None, a
                 "text": bounded(message.text, max_chars),
                 "truncated": max_chars is not None and len(message.text) > max_chars,
             }
+            if message.model:
+                row["model"] = message.model
             if entry.context:
                 row["context"] = {"text": bounded(entry.context.text, max_chars),
                                   "at_unix_ms": entry.context.at_unix_ms}
@@ -546,13 +557,13 @@ def write_entries(entries: list[Entry], out: TextIO, *, max_chars: int | None, a
         out.write(bounded(message.text, max_chars).rstrip() + "\n")
 
 
-def write(conversation: Conversation, messages: list[Message], out: TextIO) -> None:
+def write(conversation: Conversation, messages: list[Message], out: TextIO, *, max_chars: int | None = None) -> None:
     out.write("\n".join(header_lines(conversation)) + "\n")
     for message in messages:
         heading = label(message)
         if message.at_unix_ms is not None:
             heading += f" · {when(message.at_unix_ms)}"
-        out.write(f"\n=== {heading} ===\n{message.text.rstrip()}\n")
+        out.write(f"\n=== {heading} ===\n{bounded(message.text, max_chars).rstrip()}\n")
 
 
 def positive(text: str) -> int:
@@ -560,6 +571,13 @@ def positive(text: str) -> int:
     if value < 1:
         raise argparse.ArgumentTypeError("give a count of at least 1")
     return value
+
+
+def pattern(text: str) -> re.Pattern[str]:
+    try:
+        return re.compile(text, re.IGNORECASE)
+    except re.error as error:
+        raise argparse.ArgumentTypeError(f"not a regular expression: {text!r}: {error}") from None
 
 
 def main(argv: list[str] | None = None, out: TextIO | None = None) -> int:
@@ -572,7 +590,7 @@ def main(argv: list[str] | None = None, out: TextIO | None = None) -> int:
         "chat",
         nargs="*",
         help="the chat's 32-character identity, its chat: link, or a unique start of it; "
-        "--status takes several",
+        "several are read one after another",
     )
     parser.add_argument(
         "--status",
@@ -591,13 +609,14 @@ def main(argv: list[str] | None = None, out: TextIO | None = None) -> int:
         metavar="IDENTITY",
         help="with --status: every chat this chat, or the chat named, prepared or started as a coordinator (--children-of is an alias)",
     )
-    parser.add_argument("--json", action="store_true", help="with --status: JSON; with --all or --person-only: one JSON object per message")
+    parser.add_argument("--json", action="store_true", help="one JSON object per message; with --status: JSON")
     parser.add_argument("--all", action="store_true", help="read every chat once, sorted by message time (working chats by default)")
     parser.add_argument("--person-only", action="store_true", help="only confirmed person messages and question-card replies; uncertain openings are excluded")
     parser.add_argument("--include-unknown", action="store_true", help="with --person-only: also show user records with unknown authorship, labelled unknown")
     parser.add_argument("--include-archived", action="store_true", help="with --all: also read archived chats")
     parser.add_argument("--first-only", action="store_true", help="with --all or --person-only: only each chat's first user message, before date/origin filtering")
-    parser.add_argument("--max-chars", type=positive, metavar="N", help="with --all or --person-only: keep at most N characters of each message and context, with a truncation marker")
+    parser.add_argument("--max-chars", type=positive, metavar="N", help="keep at most N characters of each message and context, with a truncation marker")
+    parser.add_argument("--grep", type=pattern, metavar="REGEX", help="only messages whose text matches this regular expression, upper or lower case alike; --last counts the matches")
     parser.add_argument("--with-context", action="store_true", help="with --person-only: include the preceding replayed agent reply; card replies already contain their questions")
     parser.add_argument("--answers-only", action="store_true", help="print the answers alone")
     parser.add_argument("--notices", action="store_true", help="also print the Mutator's notices: gate bubbles, waits, stalls")
@@ -608,7 +627,7 @@ def main(argv: list[str] | None = None, out: TextIO | None = None) -> int:
         metavar="TIME",
         help="only what began at or after this local time: YYYY-MM-DD, 'YYYY-MM-DD HH:MM[:SS]' or HH:MM[:SS] today",
     )
-    parser.add_argument("--last", type=positive, metavar="N", help="only the last N of the messages chosen")
+    parser.add_argument("--last", type=positive, metavar="N", help="only the last N of the messages chosen: of each chat named, or of all together with --all or --person-only")
     parser.add_argument("--until", type=since_unix_ms, metavar="TIME", help="only what began before this local time (exclusive); a date means midnight at its start")
     parser.add_argument(
         "--logs",
@@ -621,16 +640,14 @@ def main(argv: list[str] | None = None, out: TextIO | None = None) -> int:
         parser.error("--prepared-by goes with --status")
     if args.commits and not args.status:
         parser.error("--commits goes with --status")
-    if args.json and not (args.status or entries_mode):
-        parser.error("--json goes with --status, --all or --person-only")
-    if args.status and (entries_mode or args.include_archived or args.first_only or args.max_chars or args.with_context or args.include_unknown or args.until is not None):
+    if args.status and (entries_mode or args.include_archived or args.first_only or args.max_chars or args.with_context or args.include_unknown or args.grep or args.until is not None):
         parser.error("conversation filters do not go with --status")
     if args.all and args.chat:
         parser.error("--all takes no chat identities")
     if args.include_archived and not args.all:
         parser.error("--include-archived goes with --all")
-    if (args.first_only or args.max_chars) and not entries_mode:
-        parser.error("--first-only and --max-chars go with --all or --person-only")
+    if args.first_only and not entries_mode:
+        parser.error("--first-only goes with --all or --person-only")
     if (args.include_unknown or args.with_context) and not args.person_only:
         parser.error("--include-unknown and --with-context go with --person-only")
     if args.person_only and (args.answers_only or args.notices or args.progress):
@@ -639,8 +656,8 @@ def main(argv: list[str] | None = None, out: TextIO | None = None) -> int:
         parser.error("--until must be later than --since")
     if args.status and not args.chat and args.prepared_by is None:
         parser.error("name a chat, or give --prepared-by")
-    if not args.status and not args.all and len(args.chat) != 1:
-        parser.error("name exactly one chat, or give --all; --status reads several")
+    if not args.status and not args.all and not args.chat:
+        parser.error("name a chat, or give --all")
     logs = args.logs or default_logs()
     if logs is None or not logs.is_dir():
         print(f"No transcript directory: set {LOGS_ENV}, run this inside the repository, or pass --logs.", file=sys.stderr)
@@ -664,12 +681,13 @@ def main(argv: list[str] | None = None, out: TextIO | None = None) -> int:
     if entries_mode:
         try:
             paths = (sorted(p for p in logs.iterdir() if p.suffix == ".jsonl" and IDENTITY.fullmatch(chat_of(p)))
-                     if args.all else [resolve(logs, args.chat[0])])
+                     if args.all else named_paths(logs, args.chat))
             chosen, unknown, undated = collect(
                 logs, paths, include_archived=args.include_archived or not args.all,
                 person_only=args.person_only, include_unknown=args.include_unknown,
                 first_only=args.first_only, with_context=args.with_context, since=args.since,
                 until=args.until, answers_only=args.answers_only, notices=args.notices, progress=args.progress,
+                grep=args.grep,
             )
         except (LookupError, OSError) as error:
             print(error, file=sys.stderr)
@@ -682,20 +700,29 @@ def main(argv: list[str] | None = None, out: TextIO | None = None) -> int:
         write_entries(chosen[-args.last:] if args.last else chosen, out, max_chars=args.max_chars, as_json=args.json)
         return 0
     try:
-        conversation = read(resolve(logs, args.chat[0]))
+        conversations = [read(path) for path in named_paths(logs, args.chat)]
     except (LookupError, OSError) as error:
         print(error, file=sys.stderr)
         return 1
-    chosen = select(
-        conversation.messages,
-        answers_only=args.answers_only,
-        notices=args.notices,
-        progress=args.progress,
-        since=args.since,
-        until=args.until,
-        last=args.last,
-    )
-    write(conversation, chosen, out)
+    for position, conversation in enumerate(conversations):
+        chosen = select(
+            conversation.messages,
+            answers_only=args.answers_only,
+            notices=args.notices,
+            progress=args.progress,
+            since=args.since,
+            until=args.until,
+            last=args.last,
+            grep=args.grep,
+        )
+        if args.json:
+            wanted = {id(message) for message in chosen}
+            entries = [entry for entry in entries_of(conversation, logs) if id(entry.message) in wanted]
+            write_entries(entries, out, max_chars=args.max_chars, as_json=True)
+            continue
+        if position:
+            out.write("\n")
+        write(conversation, chosen, out, max_chars=args.max_chars)
     return 0
 
 

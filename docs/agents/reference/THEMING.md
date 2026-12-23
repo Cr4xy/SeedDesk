@@ -2,59 +2,52 @@
 
 Follow this guide for a requested new look (brief, theme data, optional code, review, handover). [APPEARANCE.md](APPEARANCE.md) is the runtime reference; read its linked section when a step names it.
 
-Checkout-relative paths: theme module `crates/seeddesk-appearance/src/appearance/theme.rs` and `theme/`; skins `appearance/skin.rs` and `skin/`; effects `appearance/effect.rs` and `effect/`.
+Checkout-relative paths: theme module `crates/seeddesk-appearance/src/appearance/theme.rs` and `theme/`; skins `appearance/skin.rs` and `skin/`.
 
 ## What SeedDesk's maintainer decided
 
 Standing decisions in [DESIGN_PHILOSOPHY.md](DESIGN_PHILOSOPHY.md), “Appearance and themes” — do not reopen in a redesign:
 
-- **Theme is data, skin is code.** Add a built-in or Asset Repository theme; add a skin variant only where data cannot express the look. Settings chooses themes without a gate; the previous look stays available.
+- **Theme is data, skin is code.** Add a built-in or Asset Repository theme; a silhouette its tokens cannot express is one of its own `skin_recipes`, and the standard skin every theme shares changes only in code. Settings chooses themes without a gate; the previous look stays available.
 - **Original stays default and unchanged.** Do not edit Original or another shipped theme unless the person requested that change.
-- **Light or dark, readable either way.** Shipped themes are checked against WCAG 2.1 contrast floors (`4.5:1` body text, `3:1` display text and required marks, `1.5:1` or cued selection) over declared palette pairs on SeedDesk-drawn surfaces and legacy built-in effects, with high contrast off and on. Every theme (shipped or asset repository) must pass those declared floors with high contrast on. Scope: declared contrast only, not full WCAG 2 AA conformance (non-contrast criteria like 200% text resize are outside theme checking). Unmeasured: Theme Bundle 2.0 custom WGSL materials or WASM background layers in ordinary mode (High contrast strips them), CRT resampling, living-background specks, arbitrary wallpapers, blurred windows, and third-party toolkits.
+- **Light or dark, readable either way.** Shipped themes are checked against WCAG 2.1 contrast floors (`4.5:1` body text, `3:1` display text and required marks, `1.5:1` or cued selection) over declared palette pairs on SeedDesk-drawn surfaces, through the bundle's `screen_post` materials and on its `living_background` grounds, with high contrast off and on. Every theme (shipped or asset repository) must pass those declared floors with high contrast on. Scope: declared contrast only, not full WCAG 2 AA conformance (non-contrast criteria like 200% text resize are outside theme checking). Unmeasured: the bundle's other WGSL materials and its WASM module's drawing in ordinary mode (High contrast strips them), living-background specks, arbitrary wallpapers, blurred windows, and third-party toolkits.
 - **The person's settings win.** Themes declare no skipped accessibility rules; Apply asks nothing first. High contrast, Reduce motion, Screen effects off, and `Ctrl+Alt+Shift+E` override every theme. Of these, only High contrast stops a theme's own program ([What stops it](#what-stops-a-themes-own-program)).
-- **Broker supplies drawing mechanisms** (shaped boxes, gradients, borders, shadows/glows, blur, window presentation, library screen effects). Policy remains in the replaceable generation.
+- **Broker supplies drawing mechanisms** (shaped boxes, gradients, borders, shadows/glows, blur, window presentation). Policy remains in the replaceable generation.
 - **Asset repositories included.** Every app retains compiled-in Original.
 - **SIL OFL 1.1 fonts** in a `fonts` directory need no license exception; other material follows ordinary license policy.
 
 ## The recipe
 
-**Asset Repository theme:** Open that repository's worktree first. Package the same JSON in a top-level directory with `seeddesk-asset.toml` (`schema = 1`, `kind = "theme"`, `file = "theme.json"`), validation jobs, and `tjm.json`. JSON `name` is local; installed choices are repository-qualified. No `SHIPPED` entry or application rebuild is needed. Existing faces, skins, sounds, and effects work as data; new painters, bundled fonts, and audio remain SeedDesk work. Follow [ASSET_REPOSITORY_THEMES.md](ASSET_REPOSITORY_THEMES.md) for gating/install previews; check [individual permission requests](ASSET_REPOSITORY_THEMES.md#requesting-theme-permissions) and installation/preview limits before declaring an effect. Same brief, checks, and gallery review apply.
+**Asset Repository theme:** Open that repository's worktree first. Package the same JSON in a top-level directory with `seeddesk-asset.toml` (`schema = 1`, `kind = "theme"`, `file = "theme.json"`), validation jobs, and `tjm.json`. JSON `name` is local; installed choices are repository-qualified. No application rebuild is needed. Faces, skin recipes, sounds, window effects, and Theme Bundle 2.0 files, materials and modules work as data; new library painters remain SeedDesk work. Follow [ASSET_REPOSITORY_THEMES.md](ASSET_REPOSITORY_THEMES.md) for gating/install previews; check [individual permission requests](ASSET_REPOSITORY_THEMES.md#requesting-theme-permissions) and installation/preview limits before declaring an effect. Same brief, checks, and gallery review apply.
 
 **Built-in theme:**
 
-1. **Write the brief before editing:** mood (3–5 words), 2–3 recognizable references; dark/light scheme; owned or personal accent; interface, heading, display, and code faces; corner/edge language; shadows/glows/blur; motion and sounds; screen effects; silhouettes requiring skins. Decide built-in effects before colors: a shipped theme's declared pairs need contrast headroom to clear WCAG 2.1 contrast floors through them. Make routine choices yourself; escalate only real unresolved decisions with a recommendation. Name chosen references when showing the result.
+1. **Write the brief before editing:** mood (3–5 words), 2–3 recognizable references; dark/light scheme; owned or personal accent; interface, heading, display, and code faces; corner/edge language; shadows/glows/blur; motion and sounds; screen effects (bundle `screen_post` materials); silhouettes requiring skin recipes. Decide screen effects before colors: a shipped theme's declared pairs need contrast headroom to clear WCAG 2.1 contrast floors through them. Make routine choices yourself; escalate only real unresolved decisions with a recommendation. Name chosen references when showing the result.
 2. **Open worktree and survey:** Open SeedDesk via `open_worktree`, read `AGENTS.md` completely, and survey `crates/seeddesk-appearance/themes` and `crates/seeddesk-appearance/src/appearance` with `python3 scripts/sibling_changes.py`. Build on existing work.
-3. **Copy a same-scheme starter** in `crates/seeddesk-appearance/themes/` (`original.json` for dark, `paper.json` for light) to `<name>.json`. Set name, label, scheme, and accent policy. Names: start with a letter, lowercase letters/digits/dashes, ≤64 bytes; reserve `probe` and `effect-*`. Append to `SHIPPED` in `theme/shipped.rs` with a one-line description:
+3. **Copy a same-scheme starter** in `crates/seeddesk-appearance/themes/` (`original.json` for dark, `paper/theme.json` for light) to `<name>.json` (or `<name>/theme.json` for a bundled package with `materials/` and `assets/`). Copying a packaged theme like `paper` requires copying its package directory (`themes/paper/` with `materials/` and `assets/`), or dropping `"bundle"` if authoring a flat `<name>.json`. Set name, label, scheme, and accent policy. Names: start with a letter, lowercase letters/digits/dashes, ≤64 bytes; `probe` is reserved for the style gallery. The file ships by being there: the crate's `build.rs` lists `themes/<name>.json` and packages `themes/<name>/theme.json` (not both for one name) into `SHIPPED` (Original first, others by name) and auto-discovers regular sidecar files inside packaged directories into `SHIPPED_BUNDLE_FILES` / `shipped_bundle_files`, so no Rust changes. It refuses symbolic links and invalid names and skips dot-prefixed entries and `tjm.json`.
 
-   ```rust
-   Shipped {
-       name: "<name>",
-       file: include_str!("../../../themes/<name>.json"),
-   },
-   ```
-
-   Add `themes/tjm.json` mapping with the same jobs as `paper.json`.
+   Add a `tjm.json` mapping in `themes/tjm.json` (or inside `themes/<name>/tjm.json` and any sidecar subdirectories, matching `paper/theme.json` and its sidecars).
 4. **Write the palette first.** Pick grounds, raised/sunken surfaces, edges, body/muted text, accent/on-accent, and status colors. Derive roles by meaning with a small workspace script, then tune from pictures. Always use the checker's measurements, never a separate contrast/effect model:
 
    ```sh
    make focused CMD='SEEDDESK_APP_FRAME_DIR=.artifacts/readability ./scripts/cargo.sh test -p seeddesk-appearance --lib -- --ignored --exact appearance::theme::readability_tests::write_pairs'
    ```
 
-   Reads JSON directly in `crates/seeddesk-appearance/themes/` (registered or not) and `.artifacts/theme-drafts/`; writes `<stem>.pairs.json` or `<stem>.draft.pairs.json` to `.artifacts/readability/` (invalid files get `error`). Reports include pair paths (`ink`, `ground`, `under`), need, required/actual ratios, high-contrast presentation, effect minimum, `reads`/`reads_with_high_contrast`, cues/chains, and too-close status/color sets, using resolved accents. Rerun after each palette pass.
+   Reads JSON directly in `crates/seeddesk-appearance/themes/` (registered or not) and `.artifacts/theme-drafts/`; writes `<stem>.pairs.json` or `<stem>.draft.pairs.json` to `.artifacts/readability/` (invalid files get `error`). Reports include pair paths (`ink`, `ground`, `under`), need, required/actual ratios, high-contrast presentation, `reads`/`reads_with_high_contrast`, cues/chains, and too-close status/color sets, using resolved accents. Rerun after each palette pass.
 
    Preserve luminance when recoloring to retain opaque WCAG ratios (reduce saturation if the hue cannot reach it); High contrast uses its own brightness measure and still needs checking. Keep status colors distinct from accent and each other, preserving semantic hue families (go/merge green, untested amber, stop/conflict red). Follow lists identify accent-bearing roles. Readable hints use quiet text, never disabled colors.
 
-   Plan ~7:1 body text for shading effects and ~1.5× floor for other pairs; visible color fringes need near-white on near-black. Tune actual losses from report `written`/`effect`. Check chains (e.g., a 3:1 mark carrying 4.5:1 text can require 13.5:1 end-to-end); if no middle color works, reverse polarity or split the role in code—never weaken a declared pair. Full rules in “Readability” below.
-5. **Set remaining tokens:** faces, necessary size changes, shape, elevation, icons, motion, sounds, effect. Leave spacing unless deliberately changing density. Original's shell radii are zero; round/cut shell corners require nonzero small/medium/large radii too.
-6. **Choose existing skin variants first.** Add code only for silhouettes data cannot express and only for the control kinds needing them.
+   Plan ~7:1 body text under a shading `screen_post` material and ~1.5× floor for other pairs; visible color fringes need near-white on near-black. The report measures colours as written; what the theme's screen materials take away is measured by rendering them (“Readability”). Check chains (e.g., a 3:1 mark carrying 4.5:1 text can require 13.5:1 end-to-end); if no middle color works, reverse polarity or split the role in code—never weaken a declared pair. Full rules in “Readability” below.
+5. **Set remaining tokens:** faces, necessary size changes, shape, elevation, icons, motion, sounds, bundle materials. Leave spacing unless deliberately changing density. Original's shell radii are zero; round/cut shell corners require nonzero small/medium/large radii too.
+6. **Write skin recipes only where tokens fall short.** Give `skin_recipes` only to the control kinds whose silhouette the tokens cannot express (“Skins”).
 7. **Run and repair readability checks.** Shipped theme tests also require every theme besides Original to give notifications a personality, react to each desktop and Mutator event, declare ≥1 particle emitter, and provide both background and typing sounds (the latter two stay off until enabled by the person).
 
    ```sh
-   make focused CMD='./scripts/cargo.sh test -p seeddesk-appearance --lib -- appearance::theme appearance::effect'
+   make focused CMD='./scripts/cargo.sh test -p seeddesk-appearance --lib -- appearance::theme'
    make focused CMD='SEEDDESK_APP_FRAME_DIR=.artifacts/readability ./scripts/cargo.sh test -p seeddesk-appearance --lib -- --ignored --exact appearance::theme::readability_tests::write_shortfalls'
    ```
 
-   The first checks format, faces/sounds/icons/motion/effects, high contrast, effect readability, distinct colors, and chosen accents. The second writes `.artifacts/readability/shortfalls.txt` for shipped themes (including chains and too-close sets, excluding the accent walk). Fix followed rules in colors, never with pair exceptions. Then run repository apps' own-color tests (“Apps in asset repositories”).
+   The first checks format, faces/sounds/icons/motion/effects, high contrast, distinct colors, and chosen accents. The second writes `.artifacts/readability/shortfalls.txt` for shipped themes (including chains and too-close sets, excluding the accent walk). Fix followed rules in colors, never with pair exceptions. Then run repository apps' own-color tests (“Apps in asset repositories”).
 8. **Render and inspect the full gallery:**
 
    ```sh
@@ -92,16 +85,16 @@ Standing decisions in [DESIGN_PHILOSOPHY.md](DESIGN_PHILOSOPHY.md), “Appearanc
    `CHECK_ONLY=1` accepts `AREA` and built-in `APP`, leaving `captures.json` and original PNGs unchanged. `original-colours.json` findings and `comparison.json` diffs include tight `box` coordinates and context-crop paths beside reports (`crop_box` is the crop's source rectangle; all boxes use zero-based `x`, `y`, `width`, `height`; crops add up to 12 px of context); the gallery index links reports and labels crops. When `make style-gallery` exits nonzero after sibling app targets select no `style_gallery` tests, parked focused wakes keep the failing `make` step with its finding count and `original-colours.txt` path and label empty sibling selections separately from executed test failures.
 10. **Show the two review pictures**, one send-picture call each (“Showing the person”), explaining choices and real costs.
 11. **Format, commit, and gate:** `make fmt`, commit, required `make flake-gate` for flagged test changes, then final clean-commit `make check`. Read the actual offer from final output or `make gate-info`.
-12. **Apply:** The person chooses the theme in Settings > Appearance > Colors & text and presses **Apply** (under Try or after landing). Choosing Original restores the old look without a gate.
+12. **Apply:** The person chooses the theme in Settings > Appearance > Themes and presses **Apply** (under Try or after landing). Choosing Original restores the old look without a gate.
 
 ## The theme file
 
-A built-in theme is one JSON file, a `Shipped` entry, and its mapping; Settings lists `SHIPPED` automatically. Every field below is required except `effect`, `daylight`, `desktop_print`, `living_background`, `wave_field`, `flow_print`, `dimensions`, `route`, `puppet`, `optics`, `contours`, `braid`, `strings`, `granular`, `growth`, `flock`, `inlay`, `magnetism`, `photogram`, `kinegram`, `scenes`, `reactions`, `particles`, and `bundle`.
+A built-in theme is one JSON file (`themes/<name>.json`, or `themes/<name>/theme.json` for a package) and its mapping. The build discovers it, and Settings lists Original first, then the others by name. Every field below is required except `skin_recipes`, `layout`, `daylight`, `scenes`, `reactions`, `particles`, and `bundle`.
 
 | Field | Meaning |
 | --- | --- |
 | `schema` | `1` (`FILE_SCHEMA`) |
-| `name` | Lowercase letters/digits/dashes, starts with a letter, ≤64 bytes, matches `SHIPPED` |
+| `name` | Lowercase letters/digits/dashes, starts with a letter, ≤64 bytes, matches its file's or package directory's name |
 | `label` | Nonempty choice label |
 | `scheme` | `dark` or `light` |
 | `keeps_own_accent` | Ignore personal accent here while retaining it for other themes |
@@ -111,36 +104,20 @@ A built-in theme is one JSON file, a `Shipped` entry, and its mapping; Settings 
 | `shape` | `corners`, `cut_percent`, family radii/edges |
 | `spacing` | Family distances |
 | `elevation` | Family shadows |
-| `skins` | Control kind → variant (`{}` for none) |
+| `layout` | Optional arrangement of title bars and the bar's sections (“Layout”) |
+| `skin_recipes` | Optional control kind → declarative `SkinRecipe` (omitted when empty; “Skins”) |
 | `sounds` | 11 required events + optional window, ambient, typing sounds |
 | `icons` | Icon-set/pointer style |
 | `motion` | 12 required transition slots + optional transitions |
-| `effect` | `null` or ordered library layers |
 | `daylight` | Optional dawn/dusk/night palette variants (“Daylight”) |
-| `braid` | Optional loom weaving ribbons as windows trade places (“Braid”) |
-| `contours` | Optional height bands and contour lines around windows (“Contours”) |
-| `desktop_print` | Optional still illustration on built-in desktop (“Desktop print”) |
-| `dimensions` | Optional measurements between window edges (“Dimensions”) |
-| `flock` | Optional bird formation splitting/regrouping in open space (“Flock”) |
-| `flow_print` | Optional typeset page flowing around windows (“Flow print”) |
-| `granular` | Optional grain layers collecting on windows (“Granular”) |
-| `growth` | Optional branching shoots competing for light (“Growth”) |
-| `inlay` | Optional fitted pieces rearranging to fill gaps (“Inlay”) |
-| `kinegram` | Optional print moving with title bar (“Kinegram”) |
-| `magnetism` | Optional magnetic fields and compasses between windows (“Magnetic fields”) |
-| `optics` | Optional dispersive prism and window reflections (“Optics”) |
-| `photogram` | Optional stencil and light-sensitive paper (“Contact prints”) |
-| `puppet` | Optional articulated figure on a paper stage (“Puppet”) |
-| `route` | Optional train routing around windows (“Route”) |
-| `strings` | Optional tuned strings plucked by a window corner (“Strings”) |
-| `wave_field` | Optional water surface displaced by ordinary windows (“Wave field”) |
-| `living_background` | Optional background beneath icons and windows (“Living background”) |
 | `scenes` | Optional unlock, lock, session-end, and resume scenes (“Scenes”) |
 | `reactions` | Optional notification personality and event reactions (“Reactions”) |
 | `particles` | Optional emitters by desktop event (“Particles”) |
 | `bundle` | Optional Theme Bundle 2.0: files, WGSL materials, one WebAssembly module (“Theme Bundles 2.0”) |
 
-**Validation & units:** `Theme::parse` refuses missing required fields, unknown fields/roles, other schemas, invalid names/labels, unbundled/wrong-kind faces, out-of-bounds sounds/icons/motion/cut depth, and invalid effect layers/parameters. Shipped-theme tests also enforce registered names, every readability rule, and every high-contrast pair; `repository::validate_theme` refuses any theme with a high-contrast shortfall. Colors are straight `#rrggbb`/`#rrggbbaa`; lengths are logical px scaled with `appearance::metric`/`text_pixels`.
+**Validation & units:** `Theme::parse` refuses missing required fields (except the few roles named below), unknown fields/roles, other schemas, invalid names/labels, unbundled/wrong-kind faces, out-of-bounds sounds/icons/motion/cut depth, and invalid window effects, recipes or bundles. A file still naming a field older SeedDesk builds read (`skins`, `effect`, `living_background`, a reactive background, `kinegram`, `reactions.mechanism`, `icons.pointer.shapes`, a reaction's `act` or `style`, a scene's `name`, `motion.window_drag`/`window_fabric`/`window_concertina`, a transition's `deform` or `motion.*.effect`) is refused as unknown; `seeddesk-theme-convert` upgrades it (“Upgrading external legacy themes”). Shipped-theme tests also enforce registered names, every readability rule, and every high-contrast pair; `repository::validate_theme` refuses any theme with a high-contrast shortfall. Colors are straight `#rrggbb`/`#rrggbbaa`; lengths are logical px scaled with `appearance::metric`/`text_pixels`.
+
+**Roles a file may leave out:** Theme files written before Task Manager's `app_task_manager_graph_fill`, `app_task_manager_graph_line`, `app_task_manager_network_receive`, and `app_task_manager_network_send` existed still load: `widgets::read_palette` fills each missing one with bright or deep colours, whichever read better on that theme's own graph and window grounds. Shipped themes write all four. A role added where existing repository themes would otherwise stop loading follows the same pattern; a fixed default suits only roles no ground depends on.
 
 **Positive denominators:** `spacing.shell.start_row_height`, `typography.shell.detail.line_height`, and `spacing.widgets.shared_row_height` must be strictly `> 0`. Source, installed/preview catalogue, and published-theme admission report the exact field and offending value. Positive values stay unchanged; zero gaps, borders, and padding remain allowed.
 
@@ -155,11 +132,11 @@ A built-in theme is one JSON file, a `Shipped` entry, and its mapping; Settings 
 
 **Curtain & size bounds:** `palette.shell.curtain` must be opaque at every step `daylight_steps()` yields (`Theme::validate` refuses otherwise with `shell.curtain must be opaque (at <step>)`; `curtain_rgba` draws it opaque regardless). Every typography size role (each `TextStyle` `size` and named family size via `Typography::sizes`) must be finite and within 8–96 logical px (`Typography::SIZES`; shipped themes use 9–72). Catalogue admission checks both per theme; themes must still choose readable sizes and contrast inside these bounds.
 
-**Scheme, lock scrim, accents & publishing:** `scheme` drives portal 1/2, generated GTK base, high-contrast polarity, and accent derivation. Keep `palette.shell.lock_scrim` translucent dark/light matching the palette's lock text over arbitrary pictures (live lock screen always draws Original's scrim and text together). With `keeps_own_accent: false`, null accents keep per-family colors until a personal color is chosen, set accent roles apply to families' `follow` lists, and a personal color replaces them with readable derived shades; `true` keeps the theme's accents (for color-tied identity). Per-family accents may differ (Paper keeps its own colors with null top-level accents); the checker measures the resolved result ([APPEARANCE.md](APPEARANCE.md#the-theme-and-how-a-color-is-decided)). The generation publishes resolved `~/.config/seeddesk/appearance/theme.json`; readers overlay known roles on local themes/Original (so older apps draw new data), unavailable choices draw Original, and unsupported skins use the variant fallback below.
+**Scheme, lock scrim, accents & publishing:** `scheme` drives portal 1/2, generated GTK base, high-contrast polarity, and accent derivation. Keep `palette.shell.lock_scrim` translucent dark/light matching the palette's lock text over arbitrary pictures (live lock screen always draws Original's scrim and text together). With `keeps_own_accent: false`, null accents keep per-family colors until a personal color is chosen, set accent roles apply to families' `follow` lists, and a personal color replaces them with readable derived shades; `true` keeps the theme's accents (for color-tied identity). Per-family accents may differ (Paper keeps its own colors with null top-level accents); the checker measures the resolved result ([APPEARANCE.md](APPEARANCE.md#the-theme-and-how-a-color-is-decided)). The generation publishes resolved `~/.config/seeddesk/appearance/theme.json`; readers overlay known roles on local themes/Original (so older apps draw new data), unavailable choices draw Original, and a recipe a reader cannot read leaves that control to the standard skin.
 
 ## Parts and tokens
 
-Use `paper.json` as a worked example beside each section; role definitions and exact inventories live in `theme/`.
+Use `paper/theme.json` as a worked example beside each section; role definitions and exact inventories live in `theme/`.
 
 ### Palette
 
@@ -208,11 +185,33 @@ Family heights, widths, padding, gaps, and margins control layout. Change one fa
 
 Shadow: `{ "offset": [x,y], "blur": …, "spread": …, "color": "#rrggbbaa" }` in logical px; transparent casts nothing; zero-offset bright shadows glow.
 
-`elevation.shell` has `panel`, `menu`, `popup`, `window`, and `veil_blur`. Window glow excludes its own content and higher windows. `veil_blur` acts only with `skins.veil: "frosted"` (zero draws plain dim). `widgets` holds scrim/popover/menu-shadow values (`WidgetElevation` documents units). Forms/settings/Mutator are `{}`. See the GPU-cost section before heavy use.
+`elevation.shell` has `panel`, `menu`, `popup`, `window`, and `veil_blur`. Window glow excludes its own content and higher windows. `veil_blur` is the blur a `veil` recipe's `base` takes through `look_blur` (as Vitrail's does; zero draws plain dim). `widgets` holds scrim/popover/menu-shadow values (`WidgetElevation` documents units). Forms/settings/Mutator are `{}`. See the GPU-cost section before heavy use.
+
+### Layout
+
+Optional `layout` (`theme/layout.rs`) rearranges the shell and removes nothing: every window button and every bar section is listed exactly once, or the theme is refused.
+
+```json
+"layout": {
+  "title_bar": { "buttons_side": "left", "button_order": ["close", "minimise", "maximise"],
+                 "title_align": "center", "art_side": "opposite" },
+  "bar": { "section_order": ["status", "windows", "launcher"] }
+}
+```
+
+| Field | Values (Original's first) |
+| --- | --- |
+| `title_bar.buttons_side` | `right`, `left` |
+| `title_bar.button_order` | Left to right: `minimise`, `maximise`, `close` |
+| `title_bar.title_align` | `left`, `center` (over the middle of the whole bar where the name fits there, else as near as it fits), `right` |
+| `title_bar.art_side` | Where a title bar's art keeps its room: `buttons` (beside them) or `opposite` |
+| `bar.section_order` | From the bar's left end or top: `launcher` (Menu and desktop switcher), `windows`, `status` (recording, tray, system status, frame rate, clock) |
+
+The order holds on all four screen edges, and each section keeps its own length and inner arrangement. Drawing, hit-testing and anchored panels use the same moved rectangles. Parts left out are Original's; Original itself may not carry a `layout`, and surfaces under `TrustedSurface` keep Original's arrangement. An app reading a published theme takes a layout whole or, when any part is unreadable, uses Original's.
 
 ### Icons
 
-`icons` sets stroke 0.25–3, corners `drawn`/`round`/`square`/`cut`, fill `solid`/`outline`, and Settings `page_pictures` (`artwork`/`marks`). `pointer` has `shapes` (`standard`/`angular`/`cathedral`), outline 0–4, and colors `palette.shell.pointer_fill`/`pointer_outline`; generated Xcursor follows it ([APPEARANCE.md](APPEARANCE.md#the-icon-set) for defaults/fallbacks).
+`icons` sets stroke 0.25–3, corners `drawn`/`round`/`square`/`cut`, fill `solid`/`outline`, and Settings `page_pictures` (`artwork`/`marks`). `pointer` has outline 0–4, an optional `pack` (below; the standard pointer without one), and colors `palette.shell.pointer_fill`/`pointer_outline`; generated Xcursor follows it ([APPEARANCE.md](APPEARANCE.md#the-icon-set) for defaults/fallbacks).
 
 `pointer` also accepts three optional decoration objects, written only when drawn (Original has none; decoration colors carry no meaning so have no readability pairs; unknown styles parse and draw nothing):
 
@@ -223,39 +222,51 @@ Shadow: `{ "offset": [x,y], "blur": …, "spread": …, "color": "#rrggbbaa" }` 
 | `reticle` | `style`, `colour`, `arm` 2–32, `width` 0.5–6, `gap` 0–16, `snap` transition ≤400 ms or null | `brackets` (around shell control under pointer), `prism` (bevelled Gothic clasps with diamond pips) |
 
 ```json
-"pointer": { "shapes": "angular", "outline": 1.25,
+"pointer": { "outline": 1.25,
   "click": { "style": "target", "colour": "#00d0f1e0", "radius": 22,
              "width": 1.5, "start": 1.9,
              "spread": { "duration_ms": 380, "easing": "ease_out_cubic" } },
   "trail": { "style": "streak", "colour": "#00d0f170", "width": 3, "fade_ms": 180 } }
 ```
 
+**Declarative cursors (`pointer.pack`, `theme/cursor_pack/cursor_pack.rs`):** a `CursorPack` draws the pointer from the theme's own shapes. `line_style` (`round`, `cut`, `square`) finishes every cap, join, circle and ring. `roles` maps a cursor role to `{hotspot, shapes}`.
+
+```json
+"pack": { "line_style": "cut", "roles": { "arrow": { "shapes": [
+  { "kind": "path", "d": "M 0 0 L 14 14 L 6.2 12.6 L 0 20 Z" } ] } } }
+```
+
+- **Roles:** `CursorRole::ALL` lists all 24. A role left out keeps its standard drawing, except that `arrow` also carries the standard badges of `progress`, `help`, `copy`, `alias`, `context_menu` and `no_drop`, `text` is turned for `vertical_text`, and `double_arrow` is turned for the four resize roles and crossed for `move`.
+- **Shapes:** `polygon`, `path` (`M`, `L`, `H`, `V`, `Z` and their relative forms; filled when closed, stroked with `stroke_width`), `stroke`, `circle`, `ring`. `cut: true` takes the shape out of the fill, so the outline colour shows there. Coordinates are nominal cursor pixels from −32 to 48 with the hotspot subtracted. A pack has no colours of its own: only `pointer_fill` and `pointer_outline`.
+- **Limits:** ≤32 shapes per role and ≤256 per pack, ≤64 vertices per polygon or subpath, ≤2,048 bytes per path; after `line_style` is applied ≤64 shapes and ≤160 vertices per role, the derived `move` included.
+- **Always visible:** coverage is measured on the rasterizer's own 4×4 subpixel grid, as area and as covered pixels: ≥16 for `arrow`, ≥4 for any other role. Visible fill must lie within 3 px of the hotspot for `arrow`, `pointer` and the badged roles, and within 6 px for the rest. Drawing and outline together reach and span ≤28 px, measured with at least Original's outline so that High contrast, which never draws a thinner one, cannot push a cursor past the limit.
+
 Decorations draw on the on-screen scene only (never in captures) and are disabled under High contrast, Screen effects off, or over lock and credential prompts. Reduce motion removes bursts and trails, and the reticle stands without travelling. The reticle frames shell controls only.
 ### Motion
 
-Required fields (12): `hover`, `press`, `menu_open`, `menu_close`, `notification`, `window_open`, `window_close`, `window_minimise`, `menu_button`, `launch_outline`, `attention`, `pointer_growth` (`null` disables). Optional: `window_unminimise` (minimise run backwards from bar button), `window_maximise` (maximised or fullscreen), and `window_restore` (leaving either) are written only by themes that move them (absent runs none); `window_drag`, `window_fabric`, `window_concertina`, and `desktop_switch` are optional (“Bending windows”).
+Required fields (12): `hover`, `press`, `menu_open`, `menu_close`, `notification`, `window_open`, `window_close`, `window_minimise`, `menu_button`, `launch_outline`, `attention`, `pointer_growth` (`null` disables). Optional: `window_unminimise` (minimise run backwards from bar button), `window_maximise` (maximised or fullscreen), and `window_restore` (leaving either) are written only by themes that move them (absent runs none); `desktop_switch` is optional. Window bends come only from the theme's own module (“Bending windows”).
 
 Transitions use `duration_ms`/`easing` (named or CSS-style Béziers). Reveals add far-end `opacity`/`scale`/`offset` (from far end opening, toward it closing) and optional fields:
 - Axis `scale: [across,down]`, each 0.01–1.5.
 - `anchor: [x,y]` from `[0,0]` (top-left) to `[1,1]` (bottom-right); default center.
 - Up to 3 ordered `steps` (`at`, `opacity`, `scale`, `offset`), `at` strictly between 0 (far end) and 1 (drawn state).
-- Window-only `effect` and `flourish` (“Window effects”), and `deform` (“Bending windows”; also permitted on minimise and maximise/restore).
+- Window-only `effect_material` (“Window effects”).
 
-`window_minimise`/`window_unminimise` take `duration_ms`, `easing`, far-end `opacity`, single `scale`, `toward_button` (0–1), plus optional `steps` (offsets add to travel share toward the button), `effect`, and `flourish`. Effect progress = shown fraction (`1→0` leaving, `0→1` returning); restoring mid-minimise turns back from current position.
+`window_minimise`/`window_unminimise` take `duration_ms`, `easing`, far-end `opacity`, single `scale`, `toward_button` (0–1), plus optional `steps` (offsets add to travel share toward the button) and `effect_material`. Effect progress = shown fraction (`1→0` leaving, `0→1` returning); restoring mid-minimise turns back from current position.
 
-`window_maximise`/`window_restore` are morphs. Optional `hold_ms` holds at the old rect easing drawn→far-end pose (`opacity`, `scale`, `offset`, optional `anchor`/`steps` relative to the current rect); `duration_ms` along `easing` then travels old→new rect easing back to drawn. Optional `stagger: [across, down]` (0–0.8 of travel each) delays an axis (e.g., `[0, 0.35]` unfolds across then down). Hold + travel ≤600 ms. Morph `effect` takes ≤6 parameter slots (not `burn`/`wipe`); progress runs `1→0` in hold and `0→1` in travel (an effect hiding at 0 removes at old rect and restores at new).
+`window_maximise`/`window_restore` are morphs. Optional `hold_ms` holds at the old rect easing drawn→far-end pose (`opacity`, `scale`, `offset`, optional `anchor`/`steps` relative to the current rect); `duration_ms` along `easing` then travels old→new rect easing back to drawn. Optional `stagger: [across, down]` (0–0.8 of travel each) delays an axis (e.g., `[0, 0.35]` unfolds across then down). Hold + travel ≤600 ms. A morph may also name an `effect_material`: its decoded shown progress runs `1→0` in hold and `0→1` in travel alongside the native morph crop, and its `hold_uniform` carries how long it actually holds.
 
-Morphs wait for a reported redraw at a changed size, extending configured hold by ≤300 ms. The shell handles either drawn size: a growing axis stays at its own size behind a crop widening from the old place; a shrinking axis stretches from the old size. The library's morph program carries the crop; the old title bar stays at the old place on its own track. Only SeedDesk maximised/fullscreen state changes morph (never drags, program resizes, or display changes).
+Morphs wait for a reported redraw at a changed size, extending configured hold by ≤300 ms. The shell handles either drawn size: a growing axis stays at its own size behind a native geometric crop (`WindowMorphCrop`) widening from the old place; a shrinking axis stretches from the old size. The render daemon clips the window surface and its carried title bar (`SurfaceWindowChrome::{clip, opacity}` at protocol minor 22) directly with zero shader cost, and broker GLES fallbacks apply the same physical-pixel geometric crop; the old title bar stays at the old place on its own track while holding. Only SeedDesk maximised/fullscreen state changes morph (never drags, program resizes, or display changes).
 
-`notification` reveals card arrival; a personality (“Reactions”) plays once landed. Bézier overshoot can grow then settle; opacity stays clamped. Authored window transitions ≤600 ms; flash halves ≥170 ms (`MIN_FLASH_HALF_MS`) in every theme. **Reduce motion** disables every transition regardless of theme. See [APPEARANCE.md](APPEARANCE.md#motion) for remaining types/bounds.
+`notification` reveals card arrival; a personality (“Reactions”) plays once landed. Bézier overshoot can grow then settle; opacity stays clamped. Authored window transitions ≤600 ms, except `window_close` ≤1,600 ms (`MAX_WINDOW_CLOSE_DURATION_MS`): a closing window gives the keyboard to the next window and lets presses through at once, so nobody works in it meanwhile. Its program is asked to close only once it has gone, so a question about unsaved work waits that long, and a window its program keeps stands again with the keyboard; flash halves ≥170 ms (`MIN_FLASH_HALF_MS`) in every theme. **Reduce motion** disables every transition regardless of theme. See [APPEARANCE.md](APPEARANCE.md#motion) for remaining types/bounds.
 
 Moving shell surfaces draw at rest and present as broker layers (including shaped boxes; alike-moving cards can share a layer); if textures cannot fit, moving solids use CPU boxes/detail fallback. Presentation tracks sampled ≤8 ms let the broker follow motion every display refresh independently of generation round trips. Opt-in `desktop.menu-transition`/`desktop.window-transition` report composition counts and lost detail under chosen theme/scale/largest text; `shell.themed-scenes` measures notifications once standing.
 
-Author only window motion (no separate frame motion). The launch frame starts `window_open` with the same effect/flourish/sound; the replacement window continues it while the frame fades into it on `launch_outline`. A frame ending without a window leaves on `window_close`. With `null` `window_open`, replacement is immediate and `launch_outline` moves only an outline when placement differs.
+Author only window motion (no separate frame motion). The launch frame starts `window_open` with the same effect and sound; the replacement window continues it while the frame fades into it on `launch_outline`. A frame ending without a window leaves on `window_close`. With `null` `window_open`, replacement is immediate and `launch_outline` moves only an outline when placement differs.
 
 ### Sounds
 
-Required slots (11): `notification`, `warning`, `unlock`, `logout`, `device_connected`, `device_removed`, `screenshot`, `volume_step`, `resumed`, `paused`, `countdown`. Optional: `window_open` (sounds when opening begins at window or launch frame, no replay on replacement), `window_close` (SeedDesk-requested close only, never session end), and `window_maximise`/`window_restore`/`window_minimise`/`window_unminimise` (accompany filling screen, going back, putting away, and bringing back, independently of whether the theme moves the window). Each is silent, synthesized, or bundled by name; Original sounds only media-key acknowledgement and countdown. Keep events short/quiet; Settings > Sound > Event sounds disables all future requests. Unknown newer waveform/envelope/voice names retain an older reader's own event sound. Add optional fields only; never change an existing field's type.
+Required slots (11): `notification`, `warning`, `unlock`, `logout`, `device_connected`, `device_removed`, `screenshot`, `volume_step`, `resumed`, `paused`, `countdown`. Optional: `window_open` (sounds when opening begins at window or launch frame, no replay on replacement), `window_close` (SeedDesk-requested close only, never session end), and `window_maximise`/`window_restore`/`window_minimise`/`window_unminimise` (accompany filling screen, going back, putting away, and bringing back, independently of whether the theme moves the window). Each is silent, synthesized, bundled by name, or sample-backed (`{"kind":"sample","asset":"<audio-asset-id>","gain":0.3}` referencing a `BundleAssetKind::Audio` WAV in `bundle.assets`); Original sounds only media-key acknowledgement and countdown. Keep events short/quiet; Settings > Sound > Event sounds disables all future requests. Unknown newer waveform/envelope/voice/sound kinds retain an older reader's own event sound. Add optional fields only; never change an existing field's type.
 
 Up to 16 overlapping notes may each add an optional `voice` (waveform/envelope, swept resonant low/high/band-pass filter, `glide_hertz`, vibrato, FM/ring modulation, pan) to layer distinct timbres (e.g., low body, noisy attack, bell) in one event. `synthesis` optionally supplies stereo, a default filter, small seeded pitch/timing/gain variation, and Poisson-timed `crackle` (random pitch/decay). Absent extensions keep the old renderer and exact mono samples. Stereo is opt-in, letting the caller position window events within their screen. A supplied seed reproduces a play including crackles.
 
@@ -263,7 +274,7 @@ Optional `ambient` (endless background bed of drifting noise, tones, crackle, an
 
 Built-in theme sound palettes (events | opt-in ambient bed | typing):
 - **Kōhaku**: short pitch glides + slightly detuned second harmonic (water drops) | intermittent drops moving over two filtered noise layers | Space gets a lower note.
-- **Paper**: close-up foley (pencil taps, layered page rustles, window fire: soft low ignition, filtered roar, seeded pops, final crumple) | flickering crackling fireplace, intermittent distant window rain, occasional ticking clock, odd log settling | typewriter clacks, margin bell, carriage return on Enter.
+- **Paper**: close-up foley (pencil taps, layered page rustles, window fire: a CC0 recording of burning paper, warm roar with sparse crackle, a little different each time) | flickering crackling fireplace, intermittent distant window rain, occasional ticking clock, odd log settling | typewriter clacks, margin bell, carriage return on Enter.
 - **Sci-Fi**: warm console blips, sweeping FM window chirps, rising unlock hum, descending logout oscillator, glassy FM countdown bells | beating engine hum, air handling, electrical shimmer, console chatter bursts, rare acknowledgements, echoing sonar pings | soft console blips, descending Backspace, two-tone Enter.
 - **Conversation Pit**: electric-piano bells, softly gliding cushion plops, brief low-level vinyl crackle (ends with each event; only opt-in ambient is continuous) | vinyl hiss, surface crackle, fat pops, warm room tone, groove scratch once per revolution at 33⅓, ice settling in glass | chunky thocks, rattling space bar, Rhodes third under Enter.
 - **Afterglow**: short bell chords (unlock/notifications), paired rising/falling intervals (devices), quiet shutter chime; window transitions silent | low wash + softly breaking surf | pitched taps, rising fifth on Enter.
@@ -273,351 +284,105 @@ Use ADSR for held hums, decaying FM for struck bells, and coloured noise with cu
 
 See [APPEARANCE.md](APPEARANCE.md#event-sounds) for format examples, exact limits, routing, licensing, deterministic WAV export, and opt-in `desktop.theme-sounds` performance workload. OFL permission is fonts-only. Retain WAVs under `.artifacts/theme-sounds/<theme>/` and run `python3 scripts/theme_sound_audit.py .artifacts/theme-sounds/<theme>/` (with `--spectrogram .artifacts/theme-sounds/<theme>/spectrogram.png` for a compact contact sheet to inspect or share via the picture portal) to check duplicate seeds, levels, clipping, DC offset, boundary steps, and spectral balance before shipping a palette. Listen to all unique seeds when the chat can hear audio; otherwise report audit findings and ask the person to listen under Try rather than claiming to have listened. Audio tests record requests/samples and never use host audio. Sound-only changes need no visual gallery; Original's legacy PCM tests are the compatibility check.
 
-### Effect
+### Screen effects
 
-`effect` is `null` or ordered library layers (lengths in device pixels, times in seconds, colors `#rrggbb`):
+A theme lays something over the whole composed screen only through Theme Bundle 2.0 `screen_post` WGSL materials (`bundle.materials` with `role: "screen_post"`, e.g. `scifi-scanlines`, `kintsugi-vignette`, `vitrail-cathedral`), rendered on the render daemon (remaining broker-only cases such as magnified or color-managed broker frames are tracked for Phase 4). A pure overlay needs `draw_overlay`; one reading the composed picture sets `reads_screen: true` and needs `read_screen` too (“Theme Bundles 2.0”). Themes never carry GLSL.
 
-| Name | Parameters/bounds | Example |
-| --- | --- | --- |
-| `scanlines` | `strength` 0–0.5, `period` 2–8 rows, `speed` 0–24 rows/s | 0.12, 3, 0 |
-| `vignette` | `strength` 0–0.6, `radius` 0–1, `softness` 0.05–1, `colour` | 0.18, 0.55, 0.45, black |
-| `grain` | `strength` 0–0.15, whole `size` 1–4, `speed` 0–3 grains/s | 0.04, 1, 0 |
-| `aberration` | `offset` 0–2 pixels at edges | 0.12 |
-| `crt` | `curvature` 0–0.2, `glow` 0–0.3 | 0.06, 0.08 |
-| `sweep` | `strength` 0–0.25, `width` 0.02–0.5 diagonal, `period` 4–120 s, `colour` | 0.12, 0.12, 12, `#9ad7ff` |
-| `cathedral` | `strength` 0–0.45, `arch` 0.1–0.75, `filigree` 0–0.4, `shadow`, `gold` | 0.08, 0.30, 0.16, `#040712`, `#b88a2e` |
+The rendered readability check measures every pair and cue through each `screen_post` material (“Readability”); keep palette headroom.
 
-Each effect occurs ≤1 time with exact known bounded parameters; `crt`/`aberration` precede recoloring layers. Max 16 parameter slots (a color takes 3). Each layer permits ≤3 changes/s at a point (`scanlines` speed ≤3×period) in every theme; these fixed bounds limit flashing without claiming a complete WCAG 2.3.1 guarantee.
+Disable effects in Accessibility or for the session with **Ctrl+Alt+Shift+E**. High contrast draws none; Reduce motion and running on battery hold material clocks at time zero. Lock, credentials, captures, recordings, and shares never show them. Never give an effect sole meaning; judge the theme without it.
 
-Themes never carry GLSL. New effects require template, matching evaluator, parameters/bounds, `LIBRARY` entry, and tests. The checker measures pairs/cues through moving and still effects at worst conditions; keep palette headroom.
+A still material (`uses_clock: false`) redraws only on underlying changes; a moving one redraws every refresh even idle, adding a full-screen pass — prefer still unless movement is the point. Style galleries draw no screen materials; judge them under Try.
 
-Disable effects in Accessibility or for the session with **Ctrl+Alt+Shift+E**. High contrast draws none; Reduce motion and running on battery fix time zero and omit `sweep`. Lock, credentials, captures, recordings, and shares never show effects. Never give an effect sole meaning; judge the theme without it.
+### Bundle background image
 
-Still layers redraw only on underlying changes; moving layers redraw every refresh even idle, adding offscreen composition/full-screen pass and possibly >1 CPU at 60 Hz in software rendering (hardware cost unmeasured) — prefer still unless movement is the point. Preview with `make focused CMD='make style-gallery THEME=effect-<name>'` or `effect-layers` (never ship). Shell pictures apply effects at 6 s; app/Mutator pictures show drawing before the broker's effect.
-
-### Desktop print
-
-`"desktop_print": "koi"` uses Kōhaku's illustration. Choose ≤1 of `desktop_print`, `living_background`, `wave_field`, `flow_print`, `dimensions`, `route`, `puppet`, `optics`, `contours`, `strings`, `granular`, `braid`, `growth`, `flock`, `inlay`, `magnetism`, `photogram`.
+A packaged theme can declare a still background image via `bundle.background_image` (`{ "asset": "<texture-asset-id>", "rotate_portrait": true|false }`), referencing a `BundleAssetKind::Texture` asset declared in `bundle.assets` (for example, Kōhaku packages `assets/koi.png` with `"rotate_portrait": true`). The referenced file must be a decodable non-interlaced PNG (full decode validated at bundle install and preview; non-interlaced PNG header validated at preparation and load time; JPEG/WebP/QOI/BMP and interlaced PNGs are refused). Choose either `bundle.background_image` or a `living_background` material.
 
 Both visible desktop and capture reserve up to 512 background image placements across all displays (each placement counts, even reusing an image); exceeding this causes SeedDesk to omit the whole reactive drawing and keep desktop controls.
 
-To add a choice, extend `theme::DesktopPrint` and its `png` method. Desktop and Settings decode the same bytes on their respective picture workers and use `DesktopPrint::sample` for the same crop. Theme files cannot supply a path.
+Both built-in packaged themes (via `shipped_bundle_file`) and Asset Repository themes (via their materialized bundle directory) load through `theme::ThemeBackgroundImage`. Desktop and Settings decode the same PNG bytes on their respective picture workers and use `ThemeBackgroundImage::sample` for the same centre-fill crop.
 
-The desktop's background worker decodes the print once per preparation, filling each display from centre and rotating clockwise on portrait displays. It shares the personal picture cache and raster budget (4 bytes/device pixel) with no frame clock. Lock screen, high contrast, Screen effects off, and over-budget displays keep the theme's desktop colour; a display's personal picture or solid colour takes precedence. With a print enabled, desktop tiles carry their own solid ground for icon and label, including on displays with a personal background.
+The desktop's background worker decodes the image once per preparation, filling each display from centre and rotating 90° clockwise on portrait displays when `rotate_portrait` is true. It shares the personal picture cache and raster budget (4 bytes/device pixel) with no frame clock. Lock screen, high contrast, Screen effects off, and over-budget displays keep the theme's desktop colour; a display's personal picture or solid colour takes precedence. With a theme background image enabled, desktop tiles carry their own solid ground for icon and label, including on displays with a personal background.
 
 ### Flow print
 
-Letterpress flows a SeedDesk-written short story around ordinary windows, reflowing line breaks as windows move. Shown only on the built-in background; repository packages need `react_to_windows`, reads no window contents, and themes cannot supply words, markup, or interactive elements.
-
-```json
-{"flow_print": {"edition": "night_ferry", "size": 22, "leading": 11, "gutter": 24, "measure": 670, "illuminated": true}}
-```
-
-All fields required: `edition` (`night_ferry` or `orchard`), integer logical pixels at normal text size — `size` 16–28, extra `leading` 8–18, `gutter` 12–48, max line width `measure` 360–720 — and `illuminated` (`true` makes room for a 3-line initial where it fits). Body uses `shell.text`, rubric uses `shell.focus_border`, over `shell.desktop_background`.
-
-Fits ≤160 words in 1–2 columns of ≤32 rows, omitting line boxes narrower than 9 em. First 4 outputs can each show a page with ≤64 window exclusions; skipped if body exceeds 96 device pixels or the shared 16 MiB image budget. No animation timer.
+Letterpress flows a SeedDesk-written short story around windows, reflowing line breaks as windows move. Its own world module (`themes/letterpress/wasm-src/`) draws it on the background layer from the bundle's text asset; as a repository package it would need `run_module`. The page keeps clear of the first column of desktop icons and sleeps while no window moves.
 
 ### Braid
 
-Bobbin weaves ribbons between windows: dragging a window above its neighbour exchanges places, retracing undoes the crossing, and returning below puts both back at their start with a full twist.
+Bobbin weaves ribbons between windows: dragging a window above its neighbour crosses their ribbons, retracing undoes the crossing, and returning below puts both back at their start with a full twist. Its own world module (`themes/bobbin/wasm-src/`) draws the looms on the background layer; as a repository package it would need `run_module`.
 
-```json
-{"braid": {"material": "silk", "width": 25, "pitch": 110, "dyes": ["#eb4357", "#12c0bf", "#f4aa26", "#a781fc"], "wood": "#893f29", "metal": "#fac57b"}}
-```
-
-All fields required: `material` (`silk` or `linen`), whole design-pixel ribbon `width` 14–26 and crossing length `pitch` 72–120, 4 distinct `dyes` in initial left-to-right order, plus `wood` and `metal` (all colours opaque).
-
-Omit `bundle`; repository packages need `react_to_windows`; use built-in background. SeedDesk counts ≤8 ordinary windows across the desktop (centres include title bars); each loom needs 2–4 centres ordered left-to-right. The host compares stationary neighbours by geometry (replacing one with an identical rect between samples is indistinguishable from leaving it in place).
-
-During a drag, SeedDesk interpolates heights where two centres cross horizontally — higher goes over — requiring >4 logical pixels vertical separation. A stitch forms once the dragged centre passes 8 logical pixels beyond the other; reversing earlier leaves the weave unchanged.
-
-The loom keeps the last 8 crossings after cancelling successive inverse pairs; a 9th winds the oldest stitch off the left end while preserving outgoing colours. Visible/captured picture refreshes preserve the weave; ambiguous motion, held text selection, loss of permission, suspend, a new session, or a rejected desktop change clears it. No timer.
-
-Up to 2 non-overlapping, non-mirrored displays can each carry a loom (each ≥640 × 360 logical pixels, ≥100% scale, ≤8,192 device pixels/axis). Looms share a 4 MiB placed-raster byte limit; SeedDesk omits them when exceeding this or shared scene limits.
+Up to 4 displays of at least 640 × 360 logical pixels each carry a loom for up to 4 windows and keep its last 8 crossings. The cloth eases to a new braid, then the module sleeps. It draws nothing under Reduce motion, High contrast or with screen effects off.
 
 ### Contours
 
-Archipelago draws a nautical chart where each ordinary window raises surrounding ground and overlapping slopes add heights (moving windows closer joins seabed contours then raises land above sea level; moving apart reopens the strait).
-
-```json
-{
-  "contours": {
-    "reach": 30, "roughness": 84, "deep": "#06233e", "ink": "#9edada", "coast": "#172f36",
-    "bands": [{"level": -38, "fill": "#115071"}, {"level": -12, "fill": "#57a9a6"}, {"level": 0, "fill": "#ffde99"}, {"level": 10, "fill": "#dab77a"}, {"level": 47, "fill": "#6d9977"}]
-  }
-}
-```
-
-All fields required, all colours opaque: integer `reach` 12–48 (extra radius as % of shorter display side; each hill tapers smoothly to 0), integer `roughness` 0–100 (displaces fixed survey grid), and 5–10 `bands` (each `level` is band lower edge, integer −48 to 144, successive increase ≥6, including sea level `0` with ≥2 levels below and ≥2 above). Uses `deep` below lowest band, `ink` for depth lines/highlights, and `coast` for shoreline.
-
-The renderer evaluates the warped seabed, cubic window hills, altitude bands, directional relief, contour lines, and engraved three-layer coastline analytically at every native display pixel (`NodeKind::ContourChart`), behind the native engraved compass rose, graticule registers, and top scale comb.
-
-Omit `bundle`; repository packages need `react_to_windows`; use built-in background on ≤2 non-mirrored outputs ≥640 × 360 logical pixels (≤16 clipped ordinary window rects/chart, ≤2 MiB instrument plates). A single worker prepares the fixed compass, graticule, and scale from output grids and recipe alone; only the desktop reads window rects, using their positions when prepared plates arrive. Changing display arrangement or revoking permission retires a pending delivery. No animation timer.
+Archipelago draws a nautical chart where each ordinary window raises surrounding ground and overlapping slopes add heights (moving windows closer joins seabed contours then raises land above sea level; moving apart reopens the strait). Its own world module (`themes/archipelago/wasm-src/`) hands up to 16 windows per display to the bundle's `living_background` material, which shades the seabed, altitude bands and contour lines per display pixel, and draws the compass rose, graticule and scale bar over it on the background layer; as a repository package it would need `run_module`. Up to 8 displays each hold a chart. The module never asks for a frame while windows stand still, keeps its still chart under Reduce motion and draws nothing under High contrast or with screen effects off.
 
 ### Dimensions
 
-Drafting Room measures gaps between facing window edges (including title bars) in real display (device) pixels on each output. When two consecutive gaps have the same device-pixel length (e.g., centering the middle of three windows), the desktop highlights both lines with paired marks; a 1-device-pixel difference breaks the match even if both share the same logical length. Another window can shorten an exposed edge or hide measurements; display boundaries never count as window edges.
-
-```json
-{"dimensions": {"axes": "both", "size": 21, "clearance": 9, "limit": 5}}
-```
-
-All 4 fields required: `axes` (`horizontal`, `vertical`, or `both`), plus integers `size` (14–26 logical pixels at normal text size), `clearance` (4–24 logical pixels from edge ends and other marks), and `limit` (1–8 labelled gaps/display). Uses `shell.text` for figures and `shell.focus_border` for matched lines over `shell.desktop_background`.
-
-Repository packages need `react_to_windows`; the desktop measures visible ordinary windows on the built-in background. Labels contain only digits and `px`; marks take no input and never reposition windows. The solver favours chains fitting more labels, then wider shared space, running during composition without a timer. Evaluates the first 4 outputs, skipping measurement on any with fewer than 2 or >24 windows, >128 candidate intervals/axis, or type size >96 device pixels, while keeping the blueprint grid visible on each eligible built-in background. Labels share a 4 MiB raster budget across displays.
+Drafting Room measures gaps between facing window edges in device pixels on each output, and uses lines left over for the margins between the outermost windows and the sheet's border. When two consecutive gaps have the same device-pixel length (e.g., centering the middle of three windows), it highlights both with paired marks. Its own world module (`themes/drafting-room/wasm-src/`) draws the blueprint sheet and up to 5 dimensions per output on the background layer; as a repository package it would need `run_module`. It sleeps between one window change and the next.
 
 ### Growth
 
-Orangery grows a tree beneath windows: leaving a gap lets shoots reach the light, and moving the gap leaves old branches where they grew while a shadowed bud can become a new leader.
+Orangery grows an orange tree in a glasshouse beneath windows: leaving a gap lets shoots reach the light, and moving the gap leaves old branches where they grew while a shadowed bud can become a new leader. Its own world module (`themes/orangery/wasm-src/`) draws the glasshouse and tree on the background layer; as a repository package it would need `run_module`. Up to 8 displays each hold a tree of their own. The module sleeps once the tree has grown into all open light and draws nothing under Reduce motion, High contrast or with screen effects off.
 
-```json
-{
-  "growth": {
-    "internode": 60, "spread": 42, "fork_every": 2, "leaders": 2, "depth": 7, "step_ms": 1160,
-    "colours": ["#472237", "#c87f42", "#064839", "#92c73e", "#fff4cd", "#ff7517", "#216c73", "#ffebaf"]
-  }
-}
-```
-
-All fields required, whole numbers: `internode` 40–72 units on a 1280 × 720 drawing (joint spacing), `spread` 15–65 degrees, `fork_every` 2–5 joints, `leaders` 1–3 simultaneous growing shoots, `depth` 4–10 joints beyond trained arms, `step_ms` 760–2,200 ms/step, and 8 opaque `colours` in order (bark, cambium, foliage, young leaves, blossom, fruit, glass, sunlight).
-
-Repository packages need `react_to_windows`; omit `bundle`, use built-in background. Up to 24 ordinary window silhouettes shade a temporary 128 × 72 grid from above. Light changes start the next interval then (a newly lit bud cannot spend time waited in the dark). Holds 40 joints (including 7 trained) and ≤16 buds; a dormant tree waits without a timer.
-
-Only output grid and growth spec go to the worker preparing glass panes, planter, and trained limbs. After re-checking display and permission, the desktop starts the tree with current light (preparation time adds no growth). After a long gap, elapsed growth resolves at once; the desktop draws resulting joints trunk-out across frames at ≤`leaders × (1 + ceil(2400 / step_ms))` joints/frame (8 in example; ≤15 for any valid tree).
-
-Runs on the primary display when eligible, otherwise the first eligible non-mirrored display (≥640 × 360 logical pixels, ≤8,192 device pixels/axis, ≤16,777,216 device pixels total; each drawing unit ≤2 device pixels). SeedDesk discards the tree on permission loss, shell text selection, or session lock; restoring a session starts fresh. Asking for a complete picture during the same session preserves the tree.
 ### Flock
 
-In Murmuration, moving windows splits the swift formation into smaller groups; moving a window mid-flight redirects birds, and the contrasting traveller shows where an original member goes.
-
-The optional `flock` object requires four fields (see `crates/seeddesk-appearance/themes/murmuration.json` for a complete 224-point formation using the upper 70% of the work area and flights up to 2,920 ms after the last target change):
-
-| Field | Meaning |
-| --- | --- |
-| `formation` | 64–224 distinct `[x, y]` integer pairs in 0–1,000 per axis, spanning ≥ 100 units per axis |
-| `sky` | Flight height in thousandths of work area height, 550–850 |
-| `duration_ms` | Max flight time after last assignment, 900–3,600 ms |
-| `colours` | 7 opaque colours in order: zenith, afterlight, sun, water, shore, birds, single contrasting traveller |
-
-Place the most distinctive points first: smaller groups use a prefix of `formation`, so a useful outline must emerge early. The first bird keeps its contrasting plumage.
-
-- **Permissions & scope:** SeedDesk draws the flock and estuary on the built-in background; repository packages need `react_to_windows` (without it, a package keeps the plain desktop colour). Original omits `flock`; cannot combine with `bundle` or another background.
-- **Display & window limits:** ≤ 2 non-mirrored displays; each work area ≥ 640 × 360 logical px; ≤ 8,192 device px/axis and ≤ 16,777,216 device px total; extents of ≤ 12 ordinary windows intersecting each display.
-- **Layout & flight:** Desktop divides the work area into 48 columns × 28 rows, excludes cells touched by ordinary windows, and seeks 2 disjoint sky rectangles. The second needs ≥ 6 columns, ≥ 4 rows, and ≥ 1/4 of the first's area; if both fit, bird counts split by their cell counts. With no useful space remaining, birds hold positions under cover. Each bird gets 1 target; desktop starts new courses from its current position carrying some velocity through turns, tries 3 direct curves and ≤ 8 detours, and flies behind windows if no passage is clear. Nearby birds ease apart in flight. Desktop spaces course changes ≥ 112 ms apart and stops requesting frames once the last bird settles.
+In Murmuration, a flock of starlings wheels over an estuary at dusk: moving windows splits the formation into open pockets of sky, redirects birds mid-flight, and the contrasting traveller shows where an original member goes. Its own world module (`themes/murmuration/wasm-src/`) draws the estuary and flock on the background layer; as a repository package it would need `run_module`. Up to 8 displays each host a flock. The module sleeps once every flock rests and draws nothing under Reduce motion, High contrast or with screen effects off.
 
 ### Inlay
 
-In Marquetry, moving a window opens passages between wood fields so boards turn end by end, replacing two individual pearl studs with one more pair of joined cells.
+In Marquetry, moving a window opens passages between wood fields so boards turn end by end, replacing two individual pearl studs with one more pair of joined cells. Its own world module (`themes/marquetry/wasm-src/`) fits the board and hands it, one data texture row per display, to the theme's `marquetry-cabinet` `living_background` material, which it draws once over the display on the background layer; as a repository package it would need `run_module`. The material shades every device pixel: the recess and brass-strung apron, each veneer's growth rings, fibres, mitre, bevelled brass edge, compass and three rivets, each stud's bezel and nacre, the veneer in flight turned about its pin, and the threads of the rest of the repair. Reduce motion keeps the board as it stands; the desktop's own pass of the material, without a board, draws the bare recess.
 
-```json
-{"inlay": {"cut": 112, "prefer": "rows", "motif": "compass",
-  "materials": ["#2b1513", "#673527", "#a65531", "#c68950", "#f1b955", "#d7fff6"], "step_ms": 320}}
-```
-
-All five fields are required:
-- `cut`: integer, 64–180 logical px.
-- `prefer`: `rows`, `columns`, or `basket` (alternates direction by block).
-- `motif`: `compass` or `ribbon`.
-- `materials`: 6 opaque colours in order: shadow, dark wood, middle wood, light wood, metal, pearl.
-- `step_ms`: integer, 100–420 ms per exchange.
-
-- **Repair & timing:** A whole repair takes ≤ 4.8 s; long paths divide this equally across exchanges. If a new window position changes which cells are free mid-turn, the moving piece returns to its old seat before halfway or takes its new seat at halfway and beyond, then the desktop replans from that arrangement.
-- **Grid & matching:** SeedDesk centres the grid in the work area and enlarges square cells as needed to fit ≤ 32/axis and ≤ 192 total. Any cell a window touches is unavailable. Desktop keeps pairs that still fit, finds an alternating chain of free and occupied edges between two unmatched cells, exchanges edges along it to add one pair, and stops when no further pair is possible.
-- **Permissions, scope & limits:** Repository packages need `react_to_windows`; omit `bundle` and other backgrounds; Original has no inlay. ≤ 2 non-mirrored displays; each work area ≥ 360 × 240 logical px and ≤ 24 ordinary windows; display ≤ 8,192 device px/axis and ≤ 16,777,216 px total.
-- **Multi-display & fallback:** Each display keeps its own holes and pairs; displays may share wood and metal artwork at the same device pitch, never a window layout. If the assembled scene cannot fit the complete inlay, the desktop omits the decoration. Revoking access clears both boards.
+Each display has its own grid of ≤ 32 cells/axis and ≤ 192 total, and any cell a window touches is unavailable. Pairs that still fit stay seated; the module finds an alternating chain between two unmatched cells and exchanges its edges one after another, a whole repair taking ≤ 4.8 s. It sleeps once the boards rest.
 
 ### Granular
 
-In Hourglass, side-by-side windows beneath the stream catch layers and spill lower layers through the gap when pulled apart.
+In Hourglass, sand pours from a glass hopper at the top of the desktop, side-by-side windows beneath the stream catch layers, and lower layers spill through the gap when they are pulled apart. Its own world module (`themes/hourglass/wasm-src/`) draws it on the background layer; as a repository package it would need `run_module` and `read_pointer`.
 
-```json
-{"granular": {"source": 500, "pitch": 6, "strata": [480, 390, 270], "cycles": 2, "rate": 250,
-  "gravity": 9, "friction": [2, 2, 1], "colours": ["#130f1b", "#466069", "#e79a39", "#ec6050", "#ffedbb"]}}
-```
-
-All fields are required; all numbers are integers:
-- `source`: 150–850 thousandths of work area width from left (500 centres the stream).
-- `pitch`: 4–8 logical px/grain (SeedDesk may increase it to stay within grid limits).
-- `strata`: 3 minerals in pouring order, 40–1,200 grains each per cycle.
-- `cycles`: 1–4 repetitions; total ≤ 3,600 grains across all cycles (example: 2,280 grains at 250/s).
-- `rate`: 60–400 grains/s.
-- `gravity`: 4–24 in 1/256 cell per step² (each step = 5 ms).
-- `friction`: per mineral; `1` allows rolling ≤ 2 cells, `2` limits roll to 1 cell.
-- `colours`: 5 opaque colours in order: glass shadow, reflected light, and the 3 minerals in pouring order.
-
-- **Permissions & scope:** Omit `bundle`; repository packages need `react_to_windows`; use built-in desktop background.
-- **Simulation & lifecycle:** Advances ≤ 32 steps/frame on previous supports and catches up on later frames while those supports stay put. When window edges move, SeedDesk discards remaining whole steps, keeps the fractional step, and displaces newly covered grains along the moving edge or into nearby open space whenever a reachable path exists without tunneling through a moving window's persistent interior (keeping trapped grains conserved underneath when no path exists, such as under a maximized window). New openings release grains only from the moment they appear; 1-cell gaps jam until widened. Primary-clicking the upper glass hopper on bare desktop (not while dismissing a menu/panel or covered by a window or desktop icon) empties and refills that display's hourglass back to its full charge. Settled piles need no timer. A request for a complete picture preserves the pile; a new session, rejected desktop change, suspend, or loss of permission clears it.
-- **Display, grid & raster limits:** SeedDesk uses ≤ 2 non-mirrored displays, each with work area ≥ 640 × 360 logical px and ≤ 24 ordinary windows; display ≤ 8,192 device px/axis and ≤ 16,777,216 px total. Grid ≤ 384 × 288 cells; a 192 × 160 wash sits behind the hopper, scales, and grains. SeedDesk draws occupied parts of 8 × 8 cell tiles up to 1,048,576 native px of sand/display, omitting the pile beyond that limit. Exceeding shared scene or raster limits omits the whole decoration.
+Up to 8 displays each hold a cabinet and a charge of their own. A moving window pushes grains along its edge or into open space and never tunnels through them; grains with nowhere to go stay beneath it. Primary-clicking the hopper on the bare desktop pours a burst, or refills an emptied glass. The module sleeps once every grain rests and draws nothing under Reduce motion, High contrast or with screen effects off.
 
 ### Contact prints
 
-In Cyanotype, carrying a window positions the stencil on the paper; pausing exposes, moving partway over the first impression gives the overlap both exposures, other windows block light, releasing washes and fixes the print, and the next carry starts a fresh sheet.
-
-```json
-{"photogram": {"mask": "dragonfly", "span_percent": 55, "half_dose_ms": 2350, "response": "steep",
-  "wash_ms": 3200, "paper": "#fff4d7", "emulsion": "#082957", "stencil": "#ffc164",
-  "pigments": ["#0e679e", "#5ed6e7", "#fffce5"]}}
-```
-
-All fields are required; use whole numbers and opaque colours:
-- `mask`: `dragonfly` or `fern`; `span_percent`: 32–64% across the sheet.
-- `half_dose_ms`: 400–6,000 ms for half development under full light; `response`: `soft` or `steep`; `wash_ms`: 600–5,000 ms.
-- `paper`, `emulsion`, `stencil`, and `pigments`: 3 pigments in increasing exposure order, each distinct from the others and from the unexposed `emulsion`.
-
-- **Permissions & scope:** Choose built-in background; repository packages need `react_to_windows`; omit `bundle` and other backgrounds.
-- **Sheet & stencil:** Sheet follows the display containing the carried window's centre; moving that centre to another display clears the unfinished exposure on the first. Each display keeps its own fixed print until another carry starts there. Stencil travels 12 device px beyond the window's right edge, centred vertically on the frame.
-- **Limits & exposure:** ≤ 2 non-overlapping, non-mirrored displays, ≥ 640 × 360 logical px at ≥ 100% scale; studio accepts ≤ 24 ordinary windows; each sheet ≤ 960 × 640 device px. A worker prepares blank stock from sheet widths and recipe alone. Exposure accumulates in 2 × 2 px cells over 20 ms intervals; long moves use ≤ 48 weighted positions. Shadows at interval start block light for that interval; releasing the window clears the shadow mask. Stationary stencils need no timer. After the wash, only printed pixels remain.
+In Cyanotype, a cyanotype sheet lies right of the icons on up to two displays. While a window is carried, an amber dragonfly stencil hangs beside it: light gathers on the sheet wherever the stencil and the window leave it open, so a longer rest prints stronger, moving smears the print, overlapping rests add up and other windows shade it. On release a wash runs down the sheet and leaves the dragonfly pale on blue until the next carry starts a fresh sheet. Its own world module (`themes/cyanotype/wasm-src/`) tells a carry from the pointer, gathers the light, draws the stencil on the background layer and hands the print to its `living_background` material `cyanotype-print` as a data texture; as a repository package it would need `run_module` and `read_pointer`. A carry under Reduce motion, High contrast or with screen effects off is dropped, while a finished print stays. The bundle also holds the window effect `cyanotype-develop`.
 
 ### Magnetic fields
 
-In Lodestone, each ordinary window acts as a magnet: facing poles of side-by-side windows at the same height link, resizing taller than wide swaps poles under `aspect`, equal opposing fields leave the needle's pivot bare, and moving past that balance makes the needle reappear pointing the other way.
-
-```json
-{"magnetism": {"axis": "aspect", "core": 22, "strength": 117, "pitch": 14, "needle": 34,
-  "probes": [[16,13],[84,13],[41,50],[50,50],[59,50],[16,87],[84,87]], "glass": "#0a1920",
-  "iron": "#7bd1dc", "filament": "#fff1bf", "brass": "#f4bd65", "north": "#ff493b", "south": "#50cfff"}}
-```
-
-All fields are required; use whole numbers and 6 opaque colours (`north` ≠ `south`):
-- `axis`: `aspect` (north on right when width ≥ height including title bar, left when taller), `east` (north on right), or `south` (north at bottom). Poles sit 16 logical px beyond opposite edges; the field at each point is the vector sum of pole contributions.
-- `core`: 8–48 logical px (softens field near each pole); `strength`: 25–200%; `pitch` (filing spacing): 10–24; `needle` (radius): 16–40.
-- `probes`: 1–9 distinct `[x, y]` probe centres as percentages of display width and height, each 5–95.
-
-- **Permissions, scope & lifecycle:** Choose built-in background; repository packages need `react_to_windows`; omit `bundle` and other backgrounds. The instrument reads only current geometry (no clock). A ninth window removes the instrument.
-- **Limits & rendering:** ≤ 2 non-overlapping, non-mirrored displays, ≥ 640 × 360 logical px at ≥ 100% scale; the instrument reserves ≤ 4 MiB of placed native metalwork images for both displays combined. A worker makes dials, pole caps, and links from display grids and recipe alone; the desktop samples current window geometry when parts arrive, places compasses, pole caps, and chain links at native resolution, and publishes dipole coordinates so the renderer shades smoky glass, oriented iron filings, and glowing flux ribbons natively per display pixel (`NodeKind::MagneticField`).
+In Lodestone, each ordinary window acts as a magnet: facing poles of side-by-side windows at the same height link, resizing taller than wide swaps poles, and the needles of seven brass compasses turn along the field where they stand. Its own world module (`themes/lodestone/wasm-src/`) hands the poles to the bundle's `living_background` material, which shades smoky glass and iron filings turning along the field per display pixel, and draws the flux ribbons, pole caps and compasses over it on the background layer; as a repository package it would need `run_module`. Up to 8 displays each hold an instrument. The module moves only when windows do and never asks for a frame, keeps its still picture under Reduce motion and draws nothing under High contrast or with screen effects off.
 
 ### Kinegram
 
-In Zoetrope, dragging a wide window sideways runs the fox 1 stride per 96 logical px, dragging back reverses poses, and vertical motion leaves the pose unchanged. A print can be as small as a triangle with a moving tip:
-
-```json
-{"kinegram": {"pitch": 8, "poses": 4,
-  "colours": ["#132343", "#404973", "#23737a", "#ffbd63", "#fff3d8", "#d45327", "#ff702a", "#ffa03f"],
-  "layers": [{"ink": 3, "poses": [[[200,64], [258,12], [312,64]], [[200,64], [276,35], [312,64]],
-    [[200,64], [258,108], [312,64]], [[200,64], [233,35], [312,64]]]}]}}
-```
-
-All fields are required:
-- `poses`: 4–16; `pitch`: 6–32 logical px. The window's horizontal coordinate selects the pose (first pose at 0), repeating every `pitch × poses` px in either direction, including on displays left of the origin.
-- `colours`: exactly 8 opaque colours; ink `0` covers the paper.
-- `layers`: 1–32 polygon layers drawn in order, each with `ink` 0–7 and the even-odd fill rule. Each layer supplies 1 fixed polygon or 1 polygon per pose, preserving vertex count and order across the layer. Each polygon needs ≥ 3 integer points in a 512 × 128 drawing area (inclusive of boundaries); ≤ 320 vertices/pose across all layers; ≥ 1 vertex must move.
-
-- **Interlacing:** SeedDesk interlaces poses per vertex in reverse order. Moving past a fixed 1-pitch slit exposes 2 adjacent bands whose proportions determine vertex positions before the desktop draws edges at display resolution. Needs no timer.
-- **Permissions, host isolation & limits:** Outside Original only; may accompany a background; omit `bundle`; repository packages need `react_to_windows`. Only the host measures space left by the label and controls in a standard server title bar; the print receives no text. Uses a 4:1 rectangle 20–36 logical px high and skips titles without room. Visible desktop only: stays out of capture, protected scenes, and title bars under a broker transform; tabs, badges, and remote control also exclude a print. A window spanning 2 displays receives its entire visible print or none. Desktop allows ≤ 8 visible pieces, ≤ 98,304 device px of reconstructed artwork, and ≤ 98,304 device px of published artwork per composition.
+In Zoetrope, dragging a wide window sideways runs the fox 1 stride per 96 logical px, dragging back reverses poses, and vertical motion leaves the pose unchanged. Its own world module (`themes/zoetrope/wasm-src/`) draws the print in a `window_title_spare` chrome slot (“Theme Bundle 2.0”, `wasm`), the room the desktop measures beside a standard title bar's name; as a repository package it would need `run_module` and `react_to_windows`. The title-bar room a `window_title_spare` slot receives is a 4:1 rectangle 20–36 logical px high beside the name, skipped on titles without room.
 
 ### Optics
 
-In Spectrum, a white beam hits the midpoint of a glass prism's left face; ordinary window edges in the fan reflect only the colours reaching them, and a second window can reflect the returning band.
-
-```json
-{"optics": {"centre": [280, 360], "height": 320, "apex": 60, "rise": 25, "red_index": 1470,
-  "dispersion": 160, "bounces": 2, "colours": ["#040913", "#142f44", "#79b0c3", "#99e5fe", "#fff0cf"]}}
-```
-
-All fields are required; positions, sizes, angles, indices, and counts are integers; 5 opaque `colours` in order: ground, pool of light, scale, glass, source.
-
-| Setting | Range and units |
-| --- | --- |
-| `centre` | Prism bounding-box centre: 220–520 thousandths of output width from left, 280–650 thousandths of height from top |
-| `height` | 160–360 thousandths of output's shorter side |
-| `apex` | 44–68° at prism top |
-| `rise` | 15–35° above horizontal for incoming beam |
-| `red_index` | Refractive index at 700 nm in thousandths, 1350–1700 |
-| `dispersion` | Index increase from 700 to 400 nm in thousandths, 20–160 |
-| `bounces` | 1–3 reflections at window edges |
-
-- **Tracing:** Refractive index varies linearly with inverse squared wavelength. Tracing starts with 33 wavelengths and refines split paths up to 256 rays; each ray has ≤ 8 segments, including total internal reflections inside the prism.
-- **Permissions, scope & limits:** Omit `bundle`; repository packages need `react_to_windows`. Only window geometry affects the light; the instrument needs no animation timer. ≤ 2 non-mirrored outputs with the built-in background, each ≥ 480 × 320 logical px and ≤ 24 intersecting ordinary windows.
+In Spectrum, a white beam hits the midpoint of a glass prism's left face on a dark optical bench; ordinary window edges in the fan reflect only the colours reaching them, and a second window can reflect the returning band. Its own world module (`themes/spectrum/wasm-src/`) traces the light, draws the bench and prism on the background layer, and hands the traced fans to the bundle's `living_background` material, which shades the beam and spectral fans per display pixel; as a repository package it would need `run_module`. Up to 8 displays each hold a bench (mirrored displays share one). The module traces nothing while windows stand still, keeps its still picture under Reduce motion and draws nothing under High contrast or with screen effects off.
 
 ### Puppet
 
-In Lantern Theatre, a jointed figure follows the pointer using 1 reaching limb and 2 legs (each with 2 rigid links and a middle joint; legs share dimensions and move independently).
-
-```json
-{"puppet": {"reach": {"links": [79, 93], "flexion": [10, 142], "bend": "left"},
-  "leg": {"links": [69, 82], "flexion": [8, 141], "bend": "right"},
-  "stride": 72, "lift": 24, "step_ms": 490, "response_ms": 145,
-  "colours": ["#20152e", "#623352", "#f89a51", "#ffe596", "#a54c55", "#fff4d5", "#bf8d88", "#f88234"]}}
-```
-
-All fields are required; integers throughout. Measure flexion in degrees from a straight limb; `bend` (`left` or `right`) chooses which side of the root-to-tip line the middle joint bends toward.
-
-| Chain | Length of each link | Min flexion | Max flexion |
-| --- | --- | --- | --- |
-| `reach` | 48–112 | 4–50° | 90–155° |
-| `leg` | 64–90 | 4–20° | 128–155° |
-
-- **Motion & colours:** Link lengths, `stride`, and toe clearance (`lift`) share drawing units. Each foot travels ≤ `stride` (40–76) and lifts by `lift` (10–24). One stride is 2 steps of `step_ms` (300–900 ms) each; the planted foot stays in place even if the pointer changes direction. Reach response time constant `response_ms`: 60–300 ms. 8 opaque `colours` in order: ink, dusk, amber, sunlight, shore, feathers, folds, trim.
-- **Permissions, limits & budgets:** Leave `bundle` absent; repository packages need `read_pointer`. The stage sits behind desktop content and takes no input; stationary poses need no timer. Every non-mirrored output showing the built-in background can host a stage while the desktop raster budget has room for it (stationary scenery is prepared off the request thread); each ≥ 640 × 360 logical px, ≤ 8,192 device px/side, and ≤ 16,777,216 px total. Only the final 256 × 256 wash scales to fill the output; 5 stationary pieces and the moving figure use native device px. Scenery ≤ 4 MiB/output (including the wash); moving tile ≤ 752 × 800 px; figure scales ≤ 1.5 device px/unit.
+In Lantern Theatre, a jointed paper heron walks and reaches toward the pointer before a sunset lake. Its own world module (`themes/lantern-theatre/wasm-src/`) draws the stage on the background layer; as a repository package it would need `run_module` and `read_pointer`. Up to 8 displays each have a stage. While the pointer is withheld, the heron glides back to its resting pose. The module sleeps once the figure rests and draws nothing under Reduce motion, High contrast or with screen effects off.
 
 ### Route
 
-In Night Freight, a locomotive and its cars travel to a station, each car following the track at a fixed distance behind the car ahead (including on curves). A window across the track makes the train brake; after window outlines hold still for 470 ms, the planner tries a forward route around them while keeping track already under the train, and the train waits if blocked. Covering a vehicle stops the train immediately; arriving at the station releases its animation timer.
+In Night Freight, a locomotive and its illuminated cars travel across a dusk valley to a station, braking when a window crosses the track, replanning a forward detour around still windows, and stopping if covered. Its own world module (`themes/night-freight/wasm-src/`) draws the valley, track and train on the background layer; as a repository package it would need `run_module`. Up to 8 displays each run a journey. The module sleeps once the train arrives and draws nothing under Reduce motion, High contrast or with screen effects off.
 
-```json
-{"route": {"level": 56, "speed": 37, "spacing": 58, "cars": ["van", "tank", "timber", "coach"],
-  "colours": ["#0e182e", "#393568", "#fd936d", "#225064", "#ef704c", "#75d2bc", "#ffe4a1", "#a3b4ce"]}}
-```
-
-All five fields are required; numeric fields are integers:
-- `level`: line height, 40–75% from top; `speed`: cruising, 24–144 logical px/s; `spacing`: 48–72 logical px along the centreline.
-- `cars`: 1–6 cars from `van`, `tank`, `timber`, `coach` in any order.
-- `colours`: 8 opaque colours in order: ink, sky, horizon, hills, enamel, trim, lamps, steel.
-
-- **Permissions, scope & limits:** Repository packages need `react_to_windows`; only visible ordinary window rectangles on the built-in background reach the planner. Draws on ≤ 2 outputs ≥ 640 × 360 logical px each; > 24 windows on an output suppresses the route there. Search uses ≤ 98 vertices; smoothed track ≤ 512 points and ≤ 8,192 logical px. The planner checks every segment for clearance before replacing the track. The illustration takes no input.
 ### Strings
 
-In Soundboard, dragging a window so its lower-right corner crosses the strings plucks them; only the middle 80% responds, and plucking near the bridge vs. the middle changes the sound. Omit `bundle`; repository packages need `react_to_windows`; the instrument uses the built-in desktop background. Turning off Event sounds silences new plucks without disabling the strings.
+In Soundboard, dragging a window so its lower-right corner crosses the strings plucks them, and so does the pointer pressed down on the bare desktop and drawn across them; only the middle 80% responds, and plucking near the bridge vs. the middle changes the sound. Its own world module (`themes/soundboard/wasm-src/`) draws the instrument on the background layer and sounds it with `play_synth`; as a repository package it would need `run_module` and `read_pointer`. Turning off Event sounds silences the strings without stopping them.
 
-```json
-{
-  "strings": {
-    "tuning": [50, 57, 62, 64, 66, 69, 74], "material": "bronze", "damping": 5, "gain": 14,
-    "colours": ["#160f17", "#44201a", "#a0512b", "#e9a755", "#e7ae59", "#fff1bb", "#164c47", "#75d0b2"]
-  }
-}
-```
-
-All fields are required:
-- `tuning`: 3–8 distinct MIDI note numbers (40–76), ordered left to right.
-- `material`: `"bronze"` (brighter overtones) or `"gut"` (softer; upper harmonics decay faster).
-- `damping`: integer 3–9 (fundamental's decay rate/s).
-- `gain`: integer 0–16 (peak gain/pluck as % of full scale; `0` stays silent).
-- `colours`: 8 opaque colours in order: ebony, walnut, cherry, maple, brass, ivory, enamel, abalone.
-
-Physics & limits: 6 vibration modes/string; release selects 1 of 7 positions (plucks near either end match their mirror's spectrum); drawing slows oscillation so the shape stays visible; holding a string still requests no frame (continue the pull to sound it, or back out to relax it silently). SeedDesk draws ≤2 banks on non-mirrored outputs ≥640 × 360 logical px, with ≤24 ordinary windows total; a covering window blocks new plucks there; ≤4 strings ring per bank; ≤8 sounds/frame and ≤16/s across both banks.
+Up to 4 displays of at least 640 × 360 logical pixels each carry a bank. A string under a window cannot be played; ≤8 sounds/step and ≤16/s. The module sleeps once no string swings, and draws and plays nothing under Reduce motion, High contrast or with screen effects off.
 
 ### Wave field
 
-Tidepool's `wave_field` turns moving window boundaries into wave sources. Repository packages need `react_to_windows` (without it, a package keeps the plain desktop colour); the desktop displaces water using ordinary visible window geometry (no window contents, screen pixels, or pointer input). Wave slopes reflect light and shift small ripples seen through the surface; once waves die away, the water settles to a still picture and requests no more frames.
-
-```json
-{"wave_field": {"crest": "#95cdd2", "swell": "#276781", "trough": "#010e23", "speed": 47, "damping": 1.35, "displacement": 0.23}}
-```
-
-Fields: 3 opaque colours (`crest`, `swell`, `trough`), `speed` 20–60 grid cells/s, `damping` 1–4/s, `displacement` 0.1–1. Drawn behind desktop icons; a personal background takes precedence. Built-in Tidepool needs no permission prompt; a repository theme without approval to react to windows keeps the desktop colour.
+In Tidepool, windows stand as dry walls in a basin of dark coastal water: opening, moving or closing one pushes the water beside every edge that moved, and the ripples reflect from the other windows and the display's edges and die away within seconds. Its own world module (`themes/tidepool/wasm-src/`) hands the windows to the bundle's two materials and tells each display's frame which steps to take: `tidepool-step` steps a float `ping_pong_sim` per display and the `living_background` `tidepool-display` shows it with surface normals, wavelets and a glint of sky, on the background layer; as a repository package it would need `run_module`. Up to 8 displays each hold water. Once the waves die away nothing runs until a window moves again; Reduce motion holds the water still as drawn, and High contrast or screen effects off draw nothing.
 
 ### Living background
 
-`living_background` names one library background drawn instead of plain `palette.shell.desktop_background`, beneath desktop icons and every window, while a display shows the theme's own background (a person-chosen picture or color wins). The broker draws its GLSL in timed steps; themes never carry GLSL.
+A theme draws a procedural desktop background as a Theme Bundle 2.0 `living_background` WGSL material (`bundle.materials` with `role: "living_background"`, e.g. `afterglow-lagoon`, `concertina-lagoon`, `pit-lava`, `kintsugi-veins`, `paper-desk-light`, `scifi-starfield`, `vitrail-stained-glass`) drawn per non-mirrored output beneath desktop icons and every window while a display shows the theme's own background (a person-chosen picture or color wins). The render daemon draws it across Tier 0 CPU (Naga CPU evaluator), Tier 1 GLES3, and Tier 2 Vulkan (`SubmitFrame::background_only` supplies the daemon's background behind `stands_behind` broker frames, including rotated, mirrored, color-managed, software-cursor, and unfenced displays; only `FlipBusy` and unavailable/suppressed frames still omit it). `LivingBackground` passes are exempt from quality-ladder `allow_material_passes` / `ShaderQualityClass` drops so wallpapers stay rendered under load (accessibility overrides still strip them unconditionally).
 
-| Name | Drawing | Parameters/bounds |
-| --- | --- | --- |
-| `starfield` | Three parallax star layers, nebula, grid horizon | `density` 0.05–0.6; `speed` 0–40 px/s; `twinkle` 0–1; `star`, `nebula` colors; `nebula_strength` 0–0.6; `horizon` 0–0.6 |
-| `desk_light` | Window light moving with the hour, lamp pool after dark, rain streaks | `light`, `lamp` colors; `strength` 0–0.4; `shade` 0–0.3; `streaks` 0–0.6; `grain` 0–0.1 |
-| `lava` | Lava-lamp blobs, sunbeams, shag pile | `blob`, `glow` colors; `size` 0.04–0.2; `speed` 0–3; `beams` 0–0.3; `shag` 0–0.12 |
-| `lagoon` | Striped sun, layered headlands, rippling reflection | `sky`, `haze`, `sun` colors; `speed` 0–2 (`0` holds water still) |
-| `kintsugi` | Urushi obsidian lacquer, Voronoi hammered-gold veins, hairline cracks, twinkling maki-e dust | `gold`, `amber` colors; `scale` 1.5–8; `vein` 0.005–0.06; `sheen` 0–0.35; `dust` 0–0.6; `speed` 0–3 |
-| `vitrail` | Gothic cathedral rose window, diamond-quarry stained glass, sculpted lead cames, hour-driven sunbeams, prismatic glints | `sapphire`, `ruby`, `emerald` colors; `glow` 0–0.5; `speed` 0–2 |
-
-```json
-"living_background": {"name": "starfield", "parameters": {"density": 0.2, "speed": 6, "twinkle": 0.6, "star": "#bfeaff", "nebula": "#2a3f8f", "nebula_strength": 0.3, "horizon": 0.22}}
-```
-
-- **Inputs & fallbacks:** Generation hands every background the theme's desktop color at the hour shown, local time of day to 5 minutes, and whether the newest published forecast says it rains now (`desk_light` only). Screen effects off, high contrast, the lock screen, and **Ctrl+Alt+Shift+E** draw the plain color. Reduce motion draws the still form (names no time, zero idle cost). On battery, steps run 4× slower.
-- **Validation:** Desktop labels are checked on sampled lightest/darkest grounds drawn without specks (stars, grid lines, fibres, pile) at every third hour, wet and dry.
-- **Adding one (code):** Add template, evaluator, bounds, `LIBRARY` entry, and headless GLES comparison in `appearance/living_background/`; register its URI in `desktop/retained_scene.rs` and `seeddesk-render/src/effects/mod.rs`; supply its WGSL pass and CPU evaluator in `effects/background.rs`. `lagoon` shares its CPU drawing with the appearance checker.
-- **Cost:** Draws only where the desktop shows, ≤1/step (`starfield` and rain 100 ms; `lava` and `lagoon` 125 ms). Each step is one full-screen fragment pass over the visible desktop; software rendering pays that on the CPU several times/s.
+- **Environment & uniform convention (`mp.base_color`, `mp.env`, `mp.pointer`):** All 16 author `uniforms[0..16]` (`mp.params[0..4]`) stay 100% untouched by the engine (clock and pointer liveness bindings hold their slot at its authored value with `scale: 0.0`). The renderer feeds live `palette.shell.desktop_background` RGBA directly into `mp.base_color`, live pointer coordinates into `mp.pointer`, and `(day, rain, ground_only, 0.0)` into `mp.env` via a hidden `GROUP_MATERIAL_ENV` (`NodeId(18)`) node carrying 5-minute local time of day (`0..1`), forecast rain (`0.0`/`1.0` when `uses_rain: true`), and battery stillness for `ScreenPost`. `mp.env.z >= 0.5` omits high-frequency specks/stars/grain/grid lines during readability probing.
+- **Motion, rain & accessibility:** A `living_background` with `uses_clock: false, uses_rain: false` (e.g. `concertina-lagoon`) freezes `mp.time.x = 0.0` and never wakes the frame clock; one with `uses_clock: false, uses_rain: true` (e.g. `paper-desk-light`) stays idle when dry and animates only while raining. Screen effects off, high contrast, the lock screen, credential prompts, and **Ctrl+Alt+Shift+E** draw the plain desktop color; Reduce motion keeps passes with `kept_under_reduce_motion: true` held still at time 0 with zero idle cost.
+- **Validation:** `seeddesk_render::evaluate_theme_readability_with_materials` compiles and runs each bundle `living_background` shader with `ground_only` (`mp.env.z = 1.0`) across every `daylight_steps()` phase (dawn, day, dusk, night) and every third hour, wet and dry, measuring desktop labels against the darkest/lightest grounds rendered. `ScreenPost` shaders declaring `reads_screen: false` are rejected at prepare time if entry-point-reachable WGSL statically references `input0`.
 
 ### Daylight
 
@@ -634,27 +399,23 @@ Driven by the clock, not the sun: night 22:30–05:00, dawn 06:00–07:00, day 0
 
 ### Scenes
 
-Optional `scenes` names a short scene per session moment (omit any moment or the whole field for none; Original writes none). Durations are 120–1,000 ms; unknown names draw nothing. Scenes use `curtain`, `curtain_rule`, `panel`, `panel_edge`, `text`, `focus_border`, and `title_button_hover` (no roles of their own).
+Optional `scenes` gives a session moment a short scene of the theme's own (omit any moment or the whole field for none; Original writes none). Each is `duration_ms` (120–1,000) and a required `timeline` (`theme/scenes/timeline.rs`): data that runs no program, with optional `reversed`, `values` worked out in order (each may use the earlier ones), and `steps` drawn in order.
 
 ```json
-"scenes": {
-  "unlock": {"name": "boot_readout", "duration_ms": 850}, "lock": {"name": "crt_collapse", "duration_ms": 600},
-  "session_end": {"name": "crt_collapse", "duration_ms": 700}, "resume": {"name": "crt_warmup", "duration_ms": 600}
-}
+"unlock": { "duration_ms": 600, "timeline": {
+  "values": [{ "name": "open", "is": { "phase": { "to": 0.8, "ease": "smooth" } } }],
+  "steps": [{ "draw": [{ "fill": {
+    "area": { "bottom": { "sub": ["bottom", { "mul": ["height", { "value": "open" }] }] } },
+    "color": "curtain" } }] }]
+} }
 ```
 
-| Scene | Drawing |
-| --- | --- |
-| `boot_readout` | Ruled curtain rising off-screen with a line of light at its foot while a fixed-width readout types over it |
-| `crt_collapse` | Dark closing from above/below to a bright line, collapsing to a point; over a lock screen the dark then lifts |
-| `crt_warmup` | Reverse: point drawn out to a line opening into the screen |
-| `book_open` | Sheet split at its spine, both halves turned back toward the person |
-| `book_close` | Open book on the curtain whose right page turns over and cover closes; fades off a lock screen, or settles into the curtain at session end |
-| `curtains_open` | Two pleated drapes under a scalloped valance swinging out past their mark and back |
-| `lights_dim` | Warm lamp light fading off-screen while the room dims; goes dark at session end |
-| `lights_up` | Dark lifting while warm light swells and settles |
-| `rose_bloom` | 12 jewel-toned stained-glass rose petals and leaded mullions blooming outward around a golden oculus |
-| `rose_vespers` | 12 stained-glass rose petals folding inward around a central gilded oculus before settling into cathedral vespers |
+- **Steps:** up to 4 `when` conditions (`less`, `at_most`), a `repeat` (`count`, optionally `around` a circle), and up to 8 draws: `fill`, `halo`, `curtain` (the theme's own, marks included) and `readout`. An edge of an `area` left out is the screen's.
+- **Numbers and colours:** arithmetic over `progress`, the screen's edges and size, `index`/`count`, `phase` and `pick`. Colours are the theme's roles only (`curtain`, `curtain_rule`, `panel`, `panel_edge`, `text`, `focus`, `warm`, `remote_control`, `active`, `error`, `warning`, `dark`), combined with `mix`, `fade` and `pick`; there is no literal colour.
+- **No words of its own:** a `readout` line is made of `ReadoutToken`s (`prompt`, `leader`, `cursor`, `product`, `identity`, `screens`, `windows`, `systems_online`, `ok`, `screen_count`, `window_count`), so no timeline can pass for a message on the lock screen.
+- **Limits:** ≤32 values, ≤48 steps, ≤1,024 repeats, ≤2,048 numbers, operations and colours together at a depth of ≤16, ≤2 readouts of ≤8 lines and ≤8 tokens, one curtain.
+
+`Theme::parse` refuses a file whose timeline cannot be read or breaks a limit; a reader of a published theme drops that moment alone.
 
 Moments:
 - `lock`: plays over the opaque curtain raised by the locking answer; curtain, exclusive plane, and keyboard leave nothing to the scene. Broker-demanded locks, or locks raised for sleep or dark screens, play none.
@@ -666,90 +427,96 @@ Reduce motion and high contrast play none. Lock and session-end scenes use the e
 
 ### Window effects
 
-Window transitions alone may name a library effect (menus/notifications may not). The broker draws surfaces via matching GLSL/Rust arithmetic at transition progress (`0` = far end, `1` = window as drawn); the shell applies it to title bars too.
-
-| Name | Drawing | Parameters/bounds |
-| --- | --- | --- |
-| `burn` | Ragged front consuming bottom-up; optional fire | `ember`, `scorch` colors; `edge` 0.02–0.4 window depth; `grain` 8–128 logical px; optional (0 = absent): `spread` 0–1, `flame` 0–1, `smoke` 0–1, `shimmer` 0–6 logical px, `ash` 0–1, `brown` 0–1 |
-| `wipe` | Uncover from an edge behind shaded/lit front | `direction` 0 top / 1 bottom / 2 left / 3 right; `edge` color; `glow` 0–1; `width` 1–96 logical px; `shade` 0–0.6 |
-| `hologram` | Projected from top behind scanning edge; interference bands and side fringe fade as it settles | `tint` color; `bands` 2–32 px apart; `strength` 0–1; `edge` 1–96 px |
-| `slices` | Horizontal strips narrowing to middles at moments of their own, ends lit | `height` 2–64 px; `spread` 0–0.8; `glow` color; `fringe` 0–48 px |
-| `glitch` | Arriving block by block; some blocks flash swapped channels/tint on landing | `width` 4–128 px; `height` 2–64 px; `tint` color; `jitter` 0–1 flashing share |
-| `materialise` | Gathering out of glowing grains | `glow` color; `grain` 1–64 px; `edge` 0.02–0.4 |
-| `fold` | Map-folded sheet, alternately shaded panels, drawn creases, flattening at 1 (never hides) | whole `across`/`down` 1–6 panels; `shade` 0–0.6; `crease` color |
-| `prism` | Voronoi stained-glass shatter with optical RGB chromatic dispersion, dark leaded cames, gilded bevel glints, flying diamond overlay shards | `sapphire`, `ruby`, `gold` colors; `shard` 18–128 px; `dispersion` 0–18 px; `lead` 1–6 px; optional `glint` 0–1, `spread` 0–1 (radial wave from close origin or centre) |
+Window transitions alone may draw through an effect (menus/notifications may not), at transition progress `0` = far end, `1` = window as drawn. Effects exist only as Theme Bundle 2.0 `window_effect` WGSL materials declared by **`effect_material`**; legacy library `motion.*.effect` blocks and broker GLSL window-effect programs are removed.
 
 ```json
-"effect": {"name": "burn", "parameters": {"ember": "#ffb04a", "scorch": "#2f1d0f", "edge": 0.14, "grain": 36, "spread": 0.85, "flame": 0.85, "smoke": 0.5, "shimmer": 3, "ash": 0.7, "brown": 0.7}}
-```
-
-- **Optional parameters & compatibility:** Omitted optional parameters draw nothing. For `burn`: `spread` bends the front into a ring from the close origin (close button, or near top-right if none); `brown` toasts paper ahead of the rim; `flame` lights the rim white-hot with twinkling ember specks, flickers the front, leaves ember-veined crumbling char behind, and sends flame tongues past the window top; `smoke` rises above them; `shimmer` wavers the window ahead of fire by reading beside each point; `ash` sends sparks up and ash flakes down. Flames, smoke, sparks, and ash are the overlay, drawn in front of the window and title bar over the frame widened by `Effect::margin` (≤220 logical px above, ≤20 each side). Keep new parameters optional (`0` = "as before"); published readers keep their own transition for unknown effects and draw known effects without unknown parameters.
-- **Flourishes:** `crt_line` (focus color at a collapsing window's line/point); `paper_roll` (panel colors along a wipe; has its own track); `embers` (rising along a bottom-up burn as broker particles riding the burn front—see “Particles”, so Screen effects off removes them; a burn with `flame`, `smoke`, or `ash` draws its own on GPU and needs none); `brackets` (4 focus-colored corners locking onto a morph's old place and flying ahead to its new one, or closing in on an arriving/leaving window); `beam` (≤24 light points between a window and its bar button while minimising/restoring); `cushion` (spreading shadow and 6 panel-colored puffs as a window lands after opening, return, or morph). Unknown names draw nothing; changing-shape light lines redraw afresh as often as the broker can be asked.
-- **Transitions & degradation:** Self-closed windows are already gone; Reduce motion disables transitions. Fade opacity too so unsupported effects (e.g., single-color surfaces) can still leave. On GPU, window surfaces and chrome redraw together through the effect. Without texture capacity for a chrome layer, title bars/rings use small CPU pieces moving only when recomposed, capping effect light to each piece's alpha (solid colour is premultiplied). If that composition exceeds its element budget, shed first the moving windows' pixel-by-pixel `elevation.shell.window` glow, then the effect on their title bars and rings (never on window contents, which the broker draws), before shedding anything else.
-- **Writing a new effect:** Template defines `vec4 seeddesk_window_effect(vec2 point, vec4 colour)` and, to draw past the window, `vec4 seeddesk_window_overlay(vec2 point)` (`point` may lie outside 0–1). Broker declares `window_parameters[4]` (16 slots, divided by 1024), `window_progress`, `window_size` (frame in logical px), `window_time` (seconds, running with track and stopping at end), and defines `vec4 seeddesk_window_sample(vec2 point)` (window's premultiplied colour at another frame point, nothing beyond its surface; overlay reads nothing). Match the arithmetic in Rust (`Effect::apply_at`, `Effect::overlay`), report overlay margin in `Effect::margin`, keep flicker ≤3 changes/s, and hold the evaluator to the broker in `src/compositor/headless/window_effect_engine_tests.rs`. Overlay + sampling cover heat shimmer, refraction, glitch shifts, chromatic tearing, ripples, glows, sparks, and smoke.
-- **Preparation & cost:** Desktop prepares window-effect programs across initial answers after a theme or display change; the broker compiles and keeps each program as an answer names it, and prepares its particle program per rendering device. Effects run during window transitions: fire's surface pass adds 2–5 noise lookups/window px near the front (far pixels settle on base alone), and its overlay adds 1 quad (window + ≤220 px above) with up to a dozen lookups near flames. Paper's close draws no CPU flourish. Hardware GPU cost is unmeasured; software-rendered sessions run burn at a few frames/s.
-
-### Reactions
-
-Original omits `reactions`; each part is optional. Themes configure acts from `appearance/skin/reaction.rs` or describe a gear train with `appearance/theme/reactions/mechanism.rs`. Unknown styles and acts draw nothing.
-
-```json
-"reactions": {
-  "notification": {"style": "transmission", "duration_ms": 1200},
-  "mutator": {"gate_passed": {"act": "sweep", "duration_ms": 900, "colours": ["#6fffb4"]}},
-  "desktop": {"screenshot": {"act": "scan", "duration_ms": 450}}
-}
-```
-
-| Part | Slots | Drawn over |
-| --- | --- | --- |
-| `notification` | One personality: `style`, `duration_ms`, optional `colours`, `sound` | Each arriving popup card once landed |
-| `mutator` | `gate_passed`, `gate_failed`, `merged`, `question`, `flaky` | Chat's sidebar row in Mutator |
-| `mechanism` | Gear train with flywheel and pawl | Unused space beside window buttons |
-| `desktop` | `device_connected`, `device_removed`, `screenshot`, `volume`, `battery_low` | Status area, captured region, volume panel, or battery notice |
-
-- **Notification personalities:** `transmission` (header bar sweeps in, words type behind a cursor; held hidden while card arrives); `sticky_note` (tape strip, slap smudge, lines; `colours`: ink, tape, smudge); `cushion` (warm glow and dust on landing; `colours`: glow, dust); `stained_glass` (embedded gilded crown diamond crest, swelling jewel halo with rising diamond motes, sweeping cathedral sunbeam across corner keystones; `colours`: primary, secondary, gold). Its `sound` replaces the `notification` sound for ordinary notifications.
-- **Desktop & Mutator acts:** Fields: `act`, `duration_ms`, optional `pulses` (1–6 equal shares of duration), and ≤4 `colours` (main first; omitted uses the event's status colour). Acts are silent; desktop events use their own `sounds` slot. Acts: `sweep` (band of light and lit foot), `alert` (edge glow/pulse), `stamp` (ink stamp of event word: `APPROVED`, `REJECTED`, `LANDED`, `QUESTION`, `FLAKY`), `groove` (stacked seventies stripes sliding through), `scan` (shutter line and corner brackets), `flash` (fading flash, photo corners; `colours`: light, mounts), `ripple` (spreading rings), `prism` (sweeping faceted stained-glass jewel wave with glowing diamond crest and leaded edge flash).
-- **Rules:** Durations 1–2,000 ms; >1 pulse requires ≥340 ms/pulse in every theme. Decoration only (words still say what happened); nothing plays under Reduce motion, high contrast, or Screen effects off. Redrawn afresh while playing; see APPEARANCE's “Reactions”.
-
-#### Linked window buttons
-
-Escapement uses `reactions.mechanism` to drive a gear train when a window button switches, minimises, or restores an ordinary window. Repository packages need `link_controls`. Requires spare bar space without a scrollbar (shrinks down to 1 logical px/tooth on shorter bars). Wheels turn briefly and silently on engage; a button press takes over at current speed; settled wheels stay visible without requesting another frame.
-
-The first available single-window buttons each drive 1 pinion up to `teeth.len()`, plus 1 extra flywheel at the end (one individual button can drive a pinion and the flywheel). Opening/closing windows adds/removes pinions; minimising keeps the button and pinion; grouped buttons have none. Its two decorative rasters take no input, leave button bounds/names/actions unchanged, appear on screen, and stay out of shared monitor captures.
-
-```json
-{
-  "mechanism": {
-    "teeth": [14, 10, 16, 12, 14, 10], "flywheel_teeth": 18, "inertia": 0.84, "backlash": 0.58,
-    "drag": 1.42, "drive": 26, "colours": ["#0b1a20", "#efbc6b", "#58efcb", "#fff2d0"],
-    "gain": 0.155, "resonance_hz": 548
-  }
-}
-```
-
-All fields are required: `teeth` (2–6 pinions; every wheel including `flywheel_teeth` has an even tooth count 8–18), `inertia` (flywheel relative inertia 0.3–2), `backlash` (0.08–0.8 tooth pitches free play), `drag` (1–4/s), `drive` (12–28 pitches/s), `colours` (4 opaque colours: ground, metal, enamel, index in order), `resonance_hz` (240–1,200), `gain` (0–0.18). Tooth/pawl impulses set the short event sound's strength and overtones; `gain` 0 or disabling event sounds silences it. Motion stops within 2 s of the last push. A protected surface or withdrawal clears the train and drops pending strikes (a cue already handed to the sound host may finish playing).
-
-### Particles
-
-Optional `particles` maps desktop events to ≤4 emitters each. Generation converts them into broker emitters on event; the broker simulates and draws them every refresh until the last particle dies. Unknown events and sprites draw nothing; Original declares none and may not.
-
-Events: `window_open` (window or launch frame), `window_close` (requested close), `window_minimise`, `window_unminimise`, `window_maximise`, `window_unmaximise`, `notification` (card arriving), `unlock` (desktop back after lock), `launch` (frame going up), `click` (press on this desktop's own pointer—the single press hook shared by pointer personalities).
-
-```json
-"particles": {"window_close": [{
-  "sprite": "ash", "from": "front", "every_ms": 12, "for_ms": 600, "life_ms": [1000, 2000],
-  "speed": [20, 80], "direction": -90, "spread": 120, "gravity": [0, 30], "drag": 1.2,
-  "wander": 12, "wander_hz": 0.8, "size": [6, 3], "spin": [-180, 180], "flutter_hz": 1.2,
-  "colours": ["#3a2a1fe6", "#8a7d7000"], "fade": [0.1, 0.3]
-}]}
+"window_close": { "duration_ms": 1100, "easing": "linear", "opacity": 0, "scale": 1, "offset": [0, 0],
+  "effect_material": { "id": "paper-burn", "margin": [20, 191, 20, 0], "origin_uniform": 14,
+                       "front": { "shape": "ring", "at": [1.07, -0.075] } } }
 ```
 
 | Field | Meaning and bounds |
 | --- | --- |
-| `sprite` | `dot`, `spark` (streak), `pixel`, `scrap` (paper), `ash`, `ember`, `star`, `bubble`, `confetti`, `ring`, `prism` (leaded stained-glass diamond) |
+| `id` | A material listed in `bundle.materials` with role `window_effect`; anything else refuses the theme |
+| `uniforms` | Optional 16 numbers (magnitude ≤1,000,000, carried in 1/1024) used instead of the material's own, so transitions can share one shader |
+| `margin` | Optional logical px left, top, right, bottom the shader may draw past the window, each 0–256 |
+| `origin_uniform` | Optional 0–14: the first of two uniforms the shell fills with the point the transition starts from (close button, or near top-right if none), as shares of the window. Without it every uniform stays as written |
+| `hold_uniform` | Optional 0–15, apart from the two `origin_uniform` fills: the uniform the shell fills with how long, in seconds, a morph holds before it travels — its `hold_ms` plus the redraw wait (up to 300 ms) while its program has not drawn the new size, then the wait it actually had once it has — and with 0 on every other transition. A shader timing its travel on `mp.time.x` subtracts it, so a slow program never makes it land early (Conversation Pit's cushion) |
+| `front` | Optional place of the visible front for particles (`"from": "front"`) to ride: `{"shape": "line", "axis": "down"\|"across", "at": [a, b]}` or `{"shape": "ring", "at": [a, b]}`, its share of the window at progress 0 and 1 (−4–4, held to 0–1). A ring opens round the origin and reaches the farthest corner at 1 |
+
+- **What the shader reads:** `load_input0` is the window, read in its own pixels (`mp.input0_size.xy`): the whole window as the person sees it, its SeedDesk title bar included, which burns, shatters or unrolls with it (on older render daemons and while a window morphs, the program's surface alone); `mp.window_rect` its frame inside the pass in `uv` (`[left, top, right, bottom]`, inset by the margin); `mp.window_size.xy` that frame in logical px; `mp.window_size.zw` the live visible morph reach `[rx, ry]` in `0..=1` relative to the **surface's own `window_point` frame `[0..1]`** (projected from the morph clip onto the client surface's bounds — not the outer chrome or pre-redraw target frame — and `(1, 1)` outside morphs or when the morph clip already covers the full surface; a margined morph's clip extends `margin` px past the morph front, so window content there shows unless the shader masks outside `mp.window_size.zw`); `mp.time.x` the effect's clock in seconds (only with `uses_clock`); `mp.time.y` the progress (decoded `shown` fraction on morphs); `mp.params[0..4]` all 16 author uniforms, which the engine never overwrites. Return straight-alpha colour, and the window exactly as `input0` at progress 1.
+- **Reading behind the window:** `load_input1` is what stands behind the window, only with `reads_screen: true` on the material, which asks for the `read_screen` permission. A `window_effect` shader sampling `input1` without declaring it is refused when the bundle is prepared. Reading the window itself needs no permission.
+- **Work limit:** a `window_effect` may do 8,192 arithmetic operations and hold 1,024 statements per pixel, against 2,048 and 512 for every other role (`ShaderPolicy::window_effect_material()`), because it covers one window for at most 1.6 s. SeedDesk's own themes and repository themes get the same limits. Shipped scores are locked in `theme_bundle/headroom_tests.rs`; only Paper's fire needs more than the ordinary limit. Aim below 2,048.
+- **The plain window stands in** whenever the effect cannot be drawn: the shader is not ready or failed, Tier 0 runs out of work for the frame, the quality ladder drops material passes, High contrast or Screen effects off strips them, or the surface is protected. Never let an effect carry meaning, and fade `opacity` too so that the window still leaves. Reduce motion runs no transition.
+- **Checking one:** `seeddesk-render`'s `effects/tests.rs` holds every shipped `WindowEffect` WGSL material (and the converter's `glitch.wgsl`) alike across CPU, GLES 3, and Vulkan; `theme/architecture_tests.rs` and `scripts/theme_ratchet.py` assert zero legacy `motion.*.effect` blocks across shipped themes.
+- **Routing & fallback:** Single-root-surface windows (including server-decorated windows and morphs) run their `effect_material` and native morph-crop directly on the render daemon across all three tiers (composing with `deform` from renderer protocol minor 18, clipping carried chrome from minor 22, and drawing a server-decorated window's title bar inside its effect from minor 23). Windows with visible subsurfaces or open popups, cropped or rotated buffers, and rotated/mirrored/magnified displays fall back to the broker, which applies geometric morph-cropping and fades/moves the window without running bundle WGSL.
+- **No shell overlays:** whatever a theme draws with a moving window — a rolled sheet, a line of light, corner brackets, a cushion, jewelled clasps — is drawn by its `effect_material` shader inside the effect's margin or as particles (a beam between a window and its button is a `"from": "button"` or `"toward": "button"` emitter). The shell draws nothing afresh while a window moves, so every window transition costs one starting composition and one ending wake. The retired `flourish` field is refused in a theme file, stripped from older published themes and removed by the converter with a warning; `make tree-check` (`scripts/theme_ratchet.py`) refuses it in shipped themes.
+- **Transitions & degradation:** Self-closed windows are already gone; Reduce motion disables transitions. Fade opacity too so unsupported effects (e.g., single-color surfaces) can still leave. If a composition exceeds its element budget, shed first the moving windows' pixel-by-pixel `elevation.shell.window` glow before shedding moving surfaces' detail or standing detail.
+- **Cost:** On daemon frames Paper's fire scores 8,068 against its role's limit; morph-only crops add zero shader cost. The other shipped window effects score: Paper's unroll 382 and creases 345; Sci-Fi's hologram 457, CRT close 347, slices 402 and materialise 491; Kintsugi's gold dust 647 and brackets 372; Conversation Pit's cushion 765; Vitrail's shatter 2,443 and cathedral clasps 607; Afterglow's horizon 285 and blinds 402; Cyanotype's develop 285. Hardware GPU cost is unmeasured; software-rendered sessions run heavy fire shaders at a few frames/s.
+
+### Reactions
+
+Original omits `reactions`; each part is optional, and every reaction and personality is drawn by its own required `recipe`.
+
+| Part | Slots | Drawn over |
+| --- | --- | --- |
+| `notification` | One personality: `duration_ms`, `recipe`, optional `colours`, `sound` | Each arriving popup card once landed |
+| `mutator` | `gate_passed`, `gate_failed`, `merged`, `question`, `flaky` | Chat's sidebar row in Mutator |
+| `desktop` | `device_connected`, `device_removed`, `screenshot`, `volume`, `battery_low` | Status area, captured region, volume panel, or battery notice |
+
+- **Notification personalities:** a personality's `sound` replaces the `notification` sound for ordinary notifications; a critical one still sounds `warning`.
+- **Desktop & Mutator reactions:** Fields: `duration_ms`, `recipe`, optional `pulses` (1–6 equal shares of duration), and ≤4 `colours` (main first; omitted uses the event's status colour). Reactions are silent; desktop events use their own `sounds` slot.
+- **Recipes (`theme/reactions/recipe.rs`):**
+  - A `ReactionRecipe` has `values` and `steps`; a `PersonalityRecipe` has `values`, `inside` (part of the card while it stands, never on its words), `under` and `over` (played once the card has landed) and `reveal`.
+  - Draws are `fill`, `box`, `glow`, `line`, `polygon` and `word`. `word` sets only the word SeedDesk hands it (for Mutator events `APPROVED`, `REJECTED`, `LANDED`, `QUESTION`, `FLAKY`), and there is no way to write another.
+  - Places are plain arithmetic over `width`, `height`, `unit`, `index`, `scatter` and the like, measured from the box's top left corner; there are no words for positions. Colours are `main`, `colour` (the reaction's own list), `event`, `accent`, `ink`, `ground` or a literal, with `fade`, `mix`, `shade` and `pick`.
+  - `reveal` is `{from, to, ease}`: words are uncovered in reading order between two shares of the duration. The form cannot take a word away again. Screen readers have all words from the start.
+  - Limits: ≤32 values, ≤32 steps of ≤8 draws, ≤64 repeats, ≤1,024 numbers, operations and colours together at a depth of ≤16.
+  - No recipe may flash: see [the check](APPEARANCE.md#reactions). A theme file with one that does is refused, and a published theme loses that reaction alone.
+- **Rules:** Durations 1–2,000 ms; >1 pulse requires ≥340 ms/pulse in every theme. Decoration only (words still say what happened); nothing plays under Reduce motion, high contrast, or Screen effects off. Redrawn afresh while playing; see APPEARANCE's “Reactions”.
+
+#### Linked window buttons
+
+Escapement drives a gear train when a window button switches, minimises, or restores an ordinary window. Its own world module (`themes/escapement/wasm-src/`) draws the train in a `panel_bar_spare` chrome slot, the bar's spare room past the window buttons, and is told each button's completed action as a control impulse (“Theme Bundle 2.0”, `wasm`); as a repository package it would need `run_module` and `link_controls`. The slot takes no input and leaves button bounds, names and actions unchanged; it is handed on only for the visible desktop, never for shared monitor captures or while something private shows.
+
+### Particles
+
+Optional `particles` maps desktop events to ≤4 emitters each, plus an optional `sprites` map declaring theme-blind vector/SVG custom particle sprites. Generation converts them into broker emitters on event; the broker simulates and draws them every refresh until the last particle dies. Unknown events and sprites draw nothing; Original declares none (neither events nor custom sprites) and may not.
+
+Events: `window_open` (window or launch frame), `window_close` (requested close), `window_minimise`, `window_unminimise`, `window_maximise`, `window_unmaximise`, `notification` (card arriving), `unlock` (desktop back after lock), `launch` (frame going up), `click` (press on this desktop's own pointer—the single press hook shared by pointer personalities).
+
+```json
+"particles": {
+  "sprites": {
+    "faceted-shard": {
+      "tumble_shade": true,
+      "shapes": [
+        { "kind": "polygon", "points": [[0.0, -0.96], [0.76, 0.0], [0.0, 0.96], [-0.76, 0.0]], "tone": "own" },
+        { "kind": "path", "d": "M 0 -0.92 L 0 0 L -0.72 0 Z", "tone": "highlight", "opacity": 0.45 },
+        { "kind": "stroke", "points": [[0.0, -0.92], [0.72, 0.0], [0.0, 0.92], [-0.72, 0.0]], "width": 0.1, "closed": true, "tone": "rim", "opacity": 0.85 }
+      ]
+    }
+  },
+  "window_close": [{
+    "sprite": "ash", "custom_sprite": "faceted-shard", "from": "front", "every_ms": 12, "for_ms": 600,
+    "life_ms": [1000, 2000], "speed": [20, 80], "direction": -90, "spread": 120, "gravity": [0, 30],
+    "drag": 1.2, "wander": 12, "wander_hz": 0.8, "size": [6, 3], "spin": [-180, 180], "flutter_hz": 1.2,
+    "colours": ["#3a2a1fe6", "#8a7d7000"], "fade": [0.1, 0.3]
+  }]
+}
+```
+
+**Declarative custom sprites (`particles.sprites`):** Each key is an ASCII slug (`1..=48` chars, `[a-z0-9][a-z0-9_-]*`, ≤16 sprites/theme; `"sprites"` is reserved and cannot be used as an event key). Each `CustomSprite` holds ordered `shapes` painted in painter's order in normalized `[-1.0, 1.0]` sprite space and optional `tumble_shade: bool` (darkens edge-on and back-face `flip < 0` orientations):
+- **Primitives (`kind`):** `polygon` (`points`: 3–64 finite coords in `[-1.0, 1.0]`, area ≥ `1e-4`), `path` (`d` ≤ 2,048 bytes, safe SVG subset `M`/`m`, `L`/`l`, `H`/`h`, `V`/`v`, `Z`/`z` only; closed subpaths fill as polygons unless `stroke_width` is set), `circle` (`center`, `radius` `0.01..=1.0`), `ring` (`center`, `radius` `0.01..=1.0`, `width` `0.01..=1.0`), `stroke` (`points`: 1–64 coords, `width` `0.01..=1.0`, `closed: bool`).
+- **Shading fields (on every shape):** `tone` (`own` tinted by particle colour, `highlight` blended toward warm white, `shade` darkened tint, `rim` / alias `outline` darkened edge), `opacity` (`0.0..=1.0`, default `1.0`), and `cut: bool` (punches out prior paint).
+- **Complexity & DoS bounds:** ≤16 sprites/theme, ≤16 expanded shapes/sprite, ≤64 vertices/subpath, ≤192 expanded vertices/sprite (circles/rings count as 1), ≤1,024 expanded vertices/theme, and positive visible raster coverage (≥4.0 equivalent alpha texels on the `64×64` premultiplied template grid after cutouts).
+
+| Field | Meaning and bounds |
+| --- | --- |
+| `sprite` | Built-in sprite: `dot`, `spark` (streak), `pixel`, `scrap` (paper), `ash`, `ember`, `star`, `bubble`, `confetti`, `ring`. Required unless `custom_sprite` is set |
+| `custom_sprite` | Optional key defined in `particles.sprites`; takes precedence over `sprite` when present. In published themes, an unreadable/missing `custom_sprite` falls back to an explicit valid built-in `sprite` (or drops the emitter when omitted) |
 | `layer` | `windows` (default: over windows, under shell art), `desktop` (behind windows), `front` (over shell, under pointer) |
-| `from` | Birthplace on subject in shares from top-left (`−1…2`): `{"point": [x,y]}`, `{"line": [[x,y],[x,y]]}`, `{"edges": ["top",…]}`, `{"area": [[x,y],[x,y]]}`, `"whole"` (default), `"front"` (moving burn/wipe front; else bottom edge) |
+| `from` | Birthplace on subject in shares from top-left (`−1…2`): `{"point": [x,y]}`, `{"line": [[x,y],[x,y]]}`, `{"edges": ["top",…]}`, `{"area": [[x,y],[x,y]]}`, `"whole"` (default), `"front"` (the `front` its `effect_material` declares; a ring is a chord opening from the origin; else bottom edge), `"button"` (the centre of the window's bar button, the partner of `"toward": "button"`: with `"toward": "middle"` particles fly from the bar into a window coming back; it stands where the button stands and never rides; an event without a button sends that emitter nothing) |
 | `rides` | `still` (default), `window` (born at window's presentation position), `carried` (also moves with it) |
 | `delay_ms`, `burst`, `every_ms`, `for_ms` | Start ≤4,000; initial burst; steady births every `every_ms` for `for_ms` ≤8,000 |
 | `life_ms` | Shortest/longest life, 1…8,000 |
@@ -763,56 +530,40 @@ Events: `window_open` (window or launch frame), `window_close` (requested close)
 Limits & rules: ≤160 live particles per emitter. Shown nowhere (and carry no meaning) under Reduce motion, high contrast, Screen effects off, the session shortcut, lock screen, credential prompts, screenshots, recordings, and shares. Settings' readability checks ignore them—keep them small, brief, and away from crossed text. Never loop from theme data (zero cost with none in flight; see GPU-cost section for burst cost). `make style-gallery THEME=<name>` keeps `shell/particles-<event>-<ms>ms-text-100.png` frames drawn by the broker's CPU reference over the shell with a stand-in for the window.
 ### Bending windows
 
-Window transitions (`window_open`, `window_close`, `window_minimise`, `window_unminimise`, `window_maximise`, `window_restore`) may name a deformer from `appearance/window_deform.rs`, bending window and title bar proportionally to distance from resting state:
+A theme bends windows only in a world module of its own (`shipped_themes_bend_windows_only_in_a_module_of_their_own`); the desktop bends nothing itself but desktop switches. A world module that exports `eval_window_lattice` bends windows, title bar included: the six transitions, drags and resizes ([RENDER_ENGINE.md](RENDER_ENGINE.md), “Bending a window”). Its `bundle.wasm` says so with `"deforms_windows": true`, which is what asks for `deform_windows` (a built-in theme is granted it from that declaration alone, whatever its name; a repository package needs the person's grant), and `"uses_pointer": true` where it follows the hand that drags. A module that draws nothing names no layer (`"allowed_layers": []`), so the desktop lays no ground of its own under the icons for it. A window effect composes with the module's bend. A transition is still the theme file's: give it a duration and easing, and the module bends the window by its progress. `seeddesk-theme-sdk` and `seeddesk-theme-kit` hold what is needed:
 
-```json
-"deform": { "name": "fold", "parameters": { "folds": 3, "toward": 0 } }
-```
-
-Parameters are optional (defaulted); out-of-bounds values are refused, unsupported parameters ignored, and unknown names bend nothing (forward-compatible with newer themes).
-
-| Name | Bend | Parameters (default) |
-| --- | --- | --- |
-| `genie` | Poured into button, nearest side first | `lag` 0–2 (0.8), `pinch` 0.02–0.5 (0.08) |
-| `fold` | Letter-folded onto one edge | `folds` 2–6 (3), `toward` 0 top/1 bottom, `depth` 0.8–6 (2.5), `shade` −1–1 (0.4) |
-| `paper_plane` | Folded dart flying to button | `flight` 0–1 (1), `lift` 0–1 (0.35), `arrive` 0.02–1 (0.08), `shade` |
-| `crumple` | Crushed into creased ball | `ball` 0.05–0.8 (0.22), `creases` 0–1 (0.6), `shade` |
-| `curl` | Page-peeled from corner or edge | `from` 0–7 (0 bottom right), `radius` 0.02–0.3 (0.1), `depth`, `shade` |
-| `flip` | Turned about centre in perspective | `angle` −180–180° (90), `axis` 0 upright/1 level, `depth`, `shade` |
-| `swing` | Swung about one edge in perspective | `angle` −120–120° (70), `hinge` 0–3 (1 bottom), `depth`, `shade` |
-| `jelly` | Squashed/stretched, springing back | `squash` 0–0.6 (0.3), `bulge` 0–0.6 (0.2), `wobbles` 0.5–6 (2.5), `anchor` 0 bottom/1 top/2 middle |
-| `ripple` | Rings rippling from centre | `waves` 1–8 (3), `amplitude` 0–48 px (14), `shade` |
-| `twist` | Swirled about centre | `turns` −2–2 (0.75), `shrink` 0–1 (0.6) |
-| `flag` | Waving from pole edge | `waves` 0.5–4 (1.5), `amplitude` 0–64 px (24), `pole` 0–3, `shade` |
-| `cathedral_arch` | Pointed Gothic lancet arch, ribbed vault perspective | `crown` 0–0.45 (0.24), `taper` 0–0.65 (0.36), `vault` 0–0.6 (0.24), `depth`, `shade` |
-| `rose_vault` | Curved 3D Gothic stained-glass lantern dome, quatrefoil groin ribs | `dome` 0–0.55 (0.26), `pinch` 0–0.65 (0.34), `ribs` 0–0.4 (0.16), `depth`, `shade` |
-| `lancet_funnel` | Pointed Gothic lancet spire sweeping into taskbar button | `lag` 0–2 (0.78), `pinch` 0.02–0.5 (0.08), `spire` 0–0.6 (0.28), `depth`, `shade` |
-
-Negative `shade` lightens (hologram glow). On minimise, travelling deformers (`genie`, `paper_plane` with `flight`) carry the window to its button themselves: set minimise `toward_button` 0 and `scale` 1, or `flight` 0 when minimise carries it. Bends compose with the window effect (overlaid while bending) and reveal fade/scale/move (following it); shell flourishes draw unbent.
-
-Choose at most one drag deformer (`window_drag`, `motion.window_fabric`, or `motion.window_concertina`—mutually exclusive):
-
-- **`window_drag`**: jelly wobble lagging behind the pointer grip and springing back on release, e.g. `{ "stiffness": 0.4, "damping": 0.22, "reach": 44 }` (`stiffness` 0.1–1, `damping` 0.05–1, `reach` 2–96 logical px). Keeps accepting input while wobbling; needs no permission.
-- **`motion.window_fabric`**: woven sheet (Sailcloth: `{ "window_fabric": { "warp": 0.86, "weft": 0.54, "shear": 0.42, "bending": 0.32, "damping": 0.29, "reach": 112, "shade": 0.2 } }`). Desktop pins the gripped cell's four corners and steps pulls through a 9×9 grid every 4 ms. Bounds: vertical `warp`, horizontal `weft`, diagonal `shear` 0.1–1; `bending` and `damping` 0–1; `reach` 2–120 logical px; `shade` 0–0.24. Fold lighting comes from local slopes, stretch, and shear; broker interpolates the mesh at display refresh; input stays at ordinary window coordinates. Repository packages need both `deform_windows` and `read_pointer` (stays flat until both are granted). Protected surfaces or withdrawal discard the sheet and predicted motion; resting sheets request no frames. When the broker cannot present title bar and focus ring separately, both stay flat so newly private frames show them at input positions.
-- **`motion.window_concertina`**: contact folds when dragged sideways by title bar (flat in free space; contacting a stationary neighbour closes panel pairs sequentially between that edge and the grip; gripped section stays flat; pulling back reopens in reverse; exceeding available travel flattens again; holding still requests no frames; visual-only, restoring ordinary shape on release). All four fields required, e.g. `{ "window_concertina": { "panels": 8, "compression": 0.48, "reach": 150, "shade": 0.39 } }`: `panels` 4, 6, or 8 equal width panels; `compression` 0.2–0.75 (max shortening fraction/panel); `reach` 8–160 logical px; `shade` 0–0.45 (fold shadow depth; weaker ridge highlight). Repository packages need `read_pointer` (grip), `react_to_windows` (neighbour), and `deform_windows` (carried window). Desktop leaves the window flat during remote control, capture, or when >64 neighbours need testing.
+- **Names:** `WindowLatticeRequest::window_id()`, `AnonymizedWindowRect::id` and the `window_id` of window events are one number for one window. Keep state per window under it.
+- **Transitions (`deform_curves`):** `funnel`, `tapered_funnel`, `panel_fold`, `folded_plane`, `crease_crumple`, `peel`, `flip`, `edge_swing`, `squash_jelly`, `radial_ripple`, `swirl_twist`, `pole_flag`, `pointed_arch`, `ribbed_dome`. Each takes `away`, 0 for the window as it is and 1 for gone; `progress` runs evenly from 0 to 1 over the transition's time in every mode, so ease it (`motion`) and pass what is left, `1 - eased`, for `Open` and `Unminimise`. For `Maximise` and `Unmaximise` it runs evenly over the morph's `hold_ms` and `duration_ms` together, standing at the hold's share while the window waits for its program to draw it at the new size, and goes on smoothly when it has. Their parameters are in `deform_curves.rs`. `lattice_target()` answers where a window is minimised to.
+- **Drags (`hand`, `wobble`, `cloth`, `accordion`):** `hand::Hand::follow`, called once in every `world_step`, answers the window the person carries with the pointer's button, held where, and how far it moved since the step before; only the topmost window under the press can be taken up, and a window moved from the keyboard or by the desktop is carried by no hand, so it never swings. Pull and step the springs or the cloth by what it answers, ask to be woken until `settle` answers `true`, and only read them in `eval_window_lattice`; `hand::Swings` does all of that for a `Wobble` per dragged window. The window is asked about after its release until the world goes idle, for at most 2.5 s. An accordion needs no state: press it by how far the window reaches into its neighbour. A module that follows the hand declares `uses_pointer`, without which it hears no button.
+- **Creases:** the host asks for 9 by 9 points. A fold is sharp only on a line of that grid, so take 2, 4 or 8 panels (`panels_on`) and draw it with `set_smooth(false)`.
+- **Shade:** 1 is black and −1 white; negative shade lightens (hologram glow).
+- **Cost:** every warp takes less than a quarter of a call's 200,000 fuel, the first call as any other: a module is translated when its theme is prepared. Stepping a `Cloth` takes some 120,000 of `world_step`'s fuel at 60 Hz and 210,000 after a stall, a `Wobble` some 30,000: under the default frame budget step one cloth, not one for every window.
 
 `desktop_switch` animates virtual-desktop switches: `duration_ms` ≤600, `easing`, `style` (`slide` sideways, `cube` cube faces, `warp` stretching into distance as next desktop arrives out of it, `triptych` hinged Gothic altarpiece doors swinging open while next desktop glides forward from sanctuary nave), optional `shade` 0–1. Leaving desktop's windows stay drawn until finished; transitioning windows take no input.
 
-The broker draws bends as small-cell meshes (API 162; cost in “The broker's GPU primitives and what they cost”). Reduce motion stops every bend; Original bends nothing; still galleries show no bend. Render shipped bends via:
+The broker draws bends as small-cell meshes (API 162; cost in “The broker's GPU primitives and what they cost”). Reduce motion stops every bend; Original bends nothing; still galleries show no bend. `seeddesk-render`'s `deform_transitions_world_tests` and `deform_physics_world_tests` run the shipped modules' bends; render the broker's drawing of bends via:
 
 ```sh
-make focused CMD='SEEDDESK_APP_FRAME_DIR=.artifacts/bends ./scripts/cargo.sh test -p seeddesk --all-features --lib -- --exact compositor::headless::bend_tests::every_shipped_bend_is_drawn_along_its_way'
+make focused CMD='SEEDDESK_APP_FRAME_DIR=.artifacts/bends ./scripts/cargo.sh test -p seeddesk --all-features --lib -- --exact compositor::headless::bend_tests::a_bend_is_drawn_along_its_way_and_stands_flat_at_its_end'
 ```
 
-Outputs `bend-<theme>-<open|close|minimise>-<step>.png` (from near far end to standing). Add new themes to the fixture's theme list.
+Outputs `bend-<shape>-<step>.png` (from near far end to standing).
 
 ### Skins
 
-`skins` maps control kind to variant; Original uses `{}`. Example:
+Every control is drawn by the standard skin unless the theme gives its kind a recipe; no theme chooses among built-in variants.
 
-```json
-"skins": { "button": "bevelled", "focus_border": "brackets", "capture_outline": "brackets", "progress": "segmented", "veil": "scanlines", "curtain": "grid" }
-```
+#### Declarative `skin_recipes`
+
+Optional top-level `skin_recipes` (`skin/recipe.rs`) maps any control `Kind` (except `lock_field`) to a declarative `SkinRecipe` evaluated through the same `Painter` trait across the desktop shell (`ScenePainter`), native applications (`Canvas`), and Mutator (`SkinPainter`), including anti-aliased polygons. Readers of a published theme drop only an unrecognized or invalid recipe per control, which then draws standard, rather than failing the theme.
+
+- **Invariants & protection:** Original may not carry recipes. Protected surfaces (`TrustedSurface`), `lock_field`, and High Contrast mode never evaluate recipes (always keeping standard High Contrast skins). Keyboard focus outlines (for controls other than active `title_bar`s) and pointer press grounds (`Part::Ground`) are preserved regardless of what a recipe leaves out or covers; title-bar recipes stop before the window buttons.
+- **Operations (`draw`):** `standard` (the standard skin), `box` (fill, edge, glow; solid, linear or radial fills; `square`, `look`, `themed`, `round`, `cut` or `scoop` corners), `edge_band`, `line`, `polygon`, `backdrop`, `icon`, `repeat` (cells along an axis), `group` (a box of its own for nested operations), `tiles` (a pattern that carries on across neighbouring controls), and a title bar's live `code`, `trace` and `sweep`.
+- **Where and when:** `within` names the part the geometry is measured in: `whole`, `filled`, `thumb`, the sides and corners of a ring or frame (`top_left` … `left`), or a title bar's `head`, `foot` and `reserved`. `when` lists alternatives, each a set of states and sizes that must all hold. A `Length` sums shares of the place, logical pixels and multiples of the look's corner, edge, outline and bevel, bounded by `least`, `most`, `cap` and `floor`; colours are the control's and theme's roles or literals.
+- **Parts beside `ops`:** `base` (a veil's blurred ground), `content` (how far a held button's label moves), `focus` (where the keyboard outline runs), `reserve` (the room a title bar keeps for its art) and `drop_shadow`, which a `menu_panel` alone may set to cast `elevation.widgets.menu_shadow_layers`.
+- **A title bar's words come first:** `reserve` holds back ≤160 logical px, and nothing at all on a bar where the window's name would no longer fit beside the badge saying that a chat controls the window (`recipe::reserved_width`).
+- **Light stays outside a ring:** a `focus_border` glow is kept off the window it surrounds, and a `capture_outline` casts none, so nothing falls on what is captured ([APPEARANCE.md](APPEARANCE.md#skins)).
+- **Validation & runtime budgets:** Load-time validation bounds recipe count (≤ 64), ops (≤ 64), repeats (≤ 64), polygon vertices (≤ 64), stops, and total serialized bytes; evaluation bounds painter calls (≤ 256 per control), pattern marks (`MAX_TILED`, ≤ 4,096 per control, counted apart from those calls), evaluation steps, display-scaled slope/polygon edge tests (`Painter::density`), runs, and shaded pixels while rejecting non-finite coordinates and clamping extreme geometry.
 
 ### Theme Bundles 2.0
 
@@ -820,24 +571,31 @@ Optional `bundle` (`ThemeBundleSpec`, `theme/bundle.rs`) declares sidecar files,
 
 `ThemeBundleSpec::validate` validates the whole bundle before reading files and refuses unknown fields:
 
-- **`assets`**: ≤256 (`MAX_BUNDLE_ASSETS`), each `{id, kind, path, sha256, max_bytes}`. Per-kind limits (`BundleAssetKind::max_allowed_bytes` from `AssetDecodeBudgets::DEFAULT`): `font`/`mesh3d` 8 MiB, `svg` 1 MiB, `texture`/`normal_map`/`roughness_map` 16 MiB, `audio` 4 MiB; declared `max_bytes` sum ≤128 MiB (`MAX_BUNDLE_TOTAL_BYTES`). External repos have tighter limits (**Files**).
-- **`materials`**: ≤32 (`MAX_BUNDLE_MATERIALS`) WGSL files, `{id, role, wgsl_path, sha256}` + optional `ping_pong_id`, `quality_cost`, `kept_under_reduce_motion`. Roles (`BundleMaterialRole`): `screen_post`, `living_background`, `window_effect`, `surface_material`, `ping_pong_sim`. Only `ping_pong_sim` names a `ping_pong_id` (each its own). Ids cannot start with `seeddesk:` (`RESERVED_MATERIAL_PREFIX`, reserved by SeedDesk). `screen_post` requires `draw_overlay` (sufficient for tint, grain, or frame overlay); colour grading, blur, and distortion also need `read_screen` to sample original pixels; pointer input is separate (`read_pointer`).
-- **`wasm`**: ≤1 optional `BundleWasmModule` `{path, sha256, max_fuel_per_frame, max_memory_bytes, origin, allowed_layers}`. Fuel: 1–2,000,000/frame (`MAX_WASM_FUEL_PER_FRAME`; use `DEFAULT_WASM_FUEL_PER_FRAME` = 500,000 without reason for more). Memory: whole 64 KiB pages ≤16 MiB (`MAX_WASM_MEMORY_BYTES`). `allowed_layers`: ≥1 distinct `WasmDecorationLayer` (`background`, `window_chrome_decoration`, `ambient_foreground`). `origin` (`WasmOriginPolicy`) records provenance and load eligibility ([ASSET_REPOSITORY_THEMES.md](ASSET_REPOSITORY_THEMES.md#theme-bundles-20)).
-- **Ids, paths, hashes**: ids are 1–64 bytes of `[a-z0-9._-]`, starting with `[a-z0-9]`, unique per list. Paths pass `validate_relative_asset_path` (relative POSIX, ≤256 bytes, no leading `/`, `\`, control chars, or empty, `.`, or `..` segments). `sha256` is 64 lowercase hex digits matching the file hash.
+- **`assets`**: ≤256 (`MAX_BUNDLE_ASSETS`), each `{id, kind, path, sha256, max_bytes}`. Per-kind limits (`BundleAssetKind::max_allowed_bytes` from `AssetDecodeBudgets::DEFAULT`): `font`/`mesh3d` 8 MiB, `svg`/`text` 1 MiB, `texture`/`normal_map`/`roughness_map` 16 MiB, `audio` 4 MiB; declared `max_bytes` sum ≤128 MiB (`MAX_BUNDLE_TOTAL_BYTES`), and `text` documents together hold ≤4 MiB (`MAX_BUNDLE_TEXT_BYTES`, 2 MiB under `STRICT_UNTRUSTED`). `text` assets must be valid UTF-8 with no NUL bytes (`validate_text_asset`) and upload no GPU texture. External repos have tighter limits (**Files**).
+- **`background_image`**: optional `BundleBackgroundImage` `{asset, rotate_portrait}` referencing a `texture` asset ID in `assets` to draw as a still desktop background image (`rotate_portrait` defaults to `false`; see “Bundle background image”). Must be a decodable non-interlaced PNG. Mutually exclusive with a `living_background` material.
+- **`fonts`**: optional `BundleFonts` `{interface, heading, display, monospace}` mapping typography roles to `font` asset IDs declared in `assets` (omitted when all fields are `null`). Heading and display fall back to `bundle.fonts.interface` when `typography.faces` leaves that role `original`. Each referenced file must be a parseable TrueType/OpenType font (`.ttf`, `.otf`, `.ttc`; WOFF/WOFF2 are refused) within trust budgets (`8 MiB` default, `4 MiB` `STRICT_UNTRUSTED`). Loaded via `theme::ThemeBundleFont` into a bounded process-wide LRU face cache across desktop shell, native apps (including Notepad and SeedTerm for `monospace`), Mutator, and portal fontconfig staging. Protected surfaces (`TrustedSurface`, lock screen, auth prompts, Mutator decision cards) and explicit personal font choices always ignore bundled fonts.
+- **Audio samples (`BundleAssetKind::Audio`)**: `sounds` slots, `typing` keys, and `ambient.layers` may use `{"kind":"sample","asset":"<audio-asset-id>","gain":0.0..=0.5}` (plus optional `variation` and `stereo`, max gain `0.35` in stereo), validated by `Theme::validate` against `bundle.assets` (`kind == "audio"`). Install, preview, renderer prepare, and runtime verify SHA-256, trust budgets (`4 MiB` default, `2 MiB` `STRICT_UNTRUSTED`), 16-bit PCM or 32-bit IEEE float WAV framing (mono or stereo, finite samples), and `<= 3,000 ms` duration, linearly resampling to 48 kHz off the main and audio render threads (`ThemeBundleAudio` / `SampleBank`) and falling back cleanly to silence if damaged at runtime.
+- **`materials`**: ≤32 (`MAX_BUNDLE_MATERIALS`) WGSL files, `{id, role, wgsl_path, sha256}` + optional `ping_pong_id`, `quality_cost`, `kept_under_reduce_motion`, `uniforms` (`[f32; 16]`, default all zeros, every float finite), `uses_clock` (default `false`; animates with shader clock when motion is allowed), `uses_pointer` (default `false`; reacts to pointer motion when motion is allowed: shaders read `mp.pointer` through the render daemon's permission gate, while built-in themes attach non-clobbering `scale: 0.0` pointer liveness bindings so all 16 author `uniforms[0..16]` stay untouched), `uses_rain` (default `false`; feeds live forecast rain `0.0`/`1.0` into `mp.env.y` via the hidden `GROUP_MATERIAL_ENV` node and wakes `living_background` clocks while raining), and `reads_screen` (default `false`; permitted only on `screen_post` and `window_effect` materials and requests `read_screen` permission; binds `MaterialInput::Backdrop` into `input0` of a `screen_post`, or what stands behind the window into `input1` of a `window_effect` — pure overlay `screen_post` shaders leave `reads_screen: false`, read no backdrop, and need only `draw_overlay`). Roles (`BundleMaterialRole`): `screen_post`, `living_background`, `window_effect`, `surface_material`, `ping_pong_sim`. Only `ping_pong_sim` names a `ping_pong_id` (each its own, from 1), and only it may add `ping_pong_format` (`rgba8` default, `rgba16f`, `rgba32f`: how its state is held; `rgba8` state is also shown as a picture, float state never is and only the passes reading it show it) and `ping_pong_scale` (finite `0.05..=1.0`, default `1.0`: its targets' share of the display each way, under the quality budget's own scale). Any other role but `window_effect` may name `read_ping_pong_id`, the `ping_pong_id` of a `ping_pong_sim` of the same bundle, which it then reads as `input0` without stepping it (the desktop's own passes and a module's alike; the role's own input, such as a `surface_material`'s backdrop, moves to `input1`); a `screen_post` reading one needs no `reads_screen` to sample `input0`, and a material denied the screen keeps every input before its first screen-reading one. Ids cannot start with `seeddesk:` (`RESERVED_MATERIAL_PREFIX`, reserved by SeedDesk). `screen_post` requires `draw_overlay` (sufficient for tint, grain, scanlines, vignette, or frame overlay); colour grading, blur, and distortion set `reads_screen: true` and require `read_screen` to sample original pixels; pointer input is separate (`read_pointer`).
+- **`accent`**: optional declarative `BundleAccentSpec` for the lower-right desktop corner accent (omitted when none; bundles—including Asset Repository bundles—that omit `accent` emit no default corner emblem, frame, or plinth):
+  - `emblem_asset`: optional bundle SVG asset ID (validated against `assets` as an SVG; when omitted, uses the bundle's first SVG asset if any) + `emblem_opacity` (`0.0..=1.0`, default `0.14`).
+  - `frame`: optional `BundleAccentFrame` `{path, color, width}` where `path` is a standard SVG path `d` string (`M`, `L`, `H`, `V`, `Q`, `C`, `Z` and relative lowercase forms) in normalized `0..=100` unit coordinates (≤2,048 bytes, ≤128 commands), scaled to the emblem frame rect, and `width` is `0.25..=8.0` logical px (default `1.5`).
+  - `plinth`: optional `BundleAccentPlinth` `{color, roughness, pointer_light}` rendering a flat-shaded 2.5D bevelled `Mesh3D` behind the emblem (`roughness` `0.0..=1.0`, default `0.7`; optional `pointer_light` colour adds a `LightSource::PointerBound` when motion is allowed, gated by the render daemon's pointer privacy rules).
+- **`wasm`**: ≤1 optional `BundleWasmModule` `{path, sha256, max_fuel_per_frame, max_memory_bytes, origin, uses_pointer, deforms_windows, chrome_slots, links_controls, allowed_layers}`. Fuel: 1–2,000,000/frame (`MAX_WASM_FUEL_PER_FRAME`; use `DEFAULT_WASM_FUEL_PER_FRAME` = 500,000 without reason for more). Memory: whole 64 KiB pages ≤16 MiB (`MAX_WASM_MEMORY_BYTES`). `allowed_layers`: distinct `WasmDecorationLayer`s (`background`, `window_chrome_decoration`, `ambient_foreground`), at least one unless `deforms_windows` (default `false`) says the module bends windows (“Bending windows”) or `chrome_slots` names chrome it decorates. `chrome_slots` (default empty; distinct `panel_bar_spare`, `window_title_spare`): unused panel-bar room past the window buttons, which asks for `link_controls`, and ordinary windows' title-bar room beside their names, which asks for `react_to_windows`; neither asks for `draw_overlay` or `read_pointer`, whatever the theme is called. The module draws there with `chrome_slots()` and `ChromeSlot::emit_group` in `seeddesk-theme-sdk`, on the chrome's own depth and clipped to where the slot shows, with boxes, pictures, vector paths and meshes but no material pass ([RENDER_ENGINE.md](RENDER_ENGINE.md), “Chrome slots”). A slot's places are in its output's own logical pixels; a title-bar slot's `anchor` is its window's top left corner there, so a print meant to keep one phase across displays adds `viewport_origin()`. `links_controls` (default `false`): the module is told the bar's window buttons switching, minimising and restoring their windows (`ControlStateChanged`, the control named as the window is) without decorating the bar; a `panel_bar_spare` slot implies it. `uses_pointer` (default `false`): the module follows the pointer. A built-in theme gets `read_pointer` only through a declaration like this one, and a repository package still needs the person to grant it; without `read_pointer`, a module reads zero position and velocity and a world module receives no `PointerMoved` or `PointerButton`. `origin` (`WasmOriginPolicy`) records provenance and load eligibility ([ASSET_REPOSITORY_THEMES.md](ASSET_REPOSITORY_THEMES.md#theme-bundles-20)).
+- **Ids, paths, hashes**: ids are 1–64 bytes of `[a-z0-9._-]`, starting with `[a-z0-9]`, unique per list. Paths pass `validate_relative_asset_path` (relative POSIX, ≤256 bytes, no leading `/`, `\`, control chars, or empty, `.`, or `..` segments). `sha256` is 64 lowercase hex digits matching the file hash. Only a `built_in` module may leave it out, as one compiled from the theme's own `wasm-src/lib.rs` (such as Vitrail's `themes/vitrail/wasm-src/lib.rs`) does ([RENDER_ENGINE.md](RENDER_ENGINE.md#2-crate-topology-and-verified-dependencies)).
 
 Renderer preparation in `crates/seeddesk-render` ([RENDER_ENGINE.md](RENDER_ENGINE.md#6-safe-wgsl-materials-theme-bundles-20-and-gpu-swatch-readability)):
 
 - **Files**: bounded reads, `sha256` checked, and header-only validated by `seeddesk-appearance`'s `theme/bundle_assets.rs` (re-exported by `vector/budgets.rs`) under `AssetDecodeBudgets` before decoding. `External` repos (`WasmTrustContext::ExternalRepository`) get `STRICT_UNTRUSTED` (half of defaults: 8 MiB texture, 1 MiB module, 128 assets, 64 MiB total, 2048 px/side), approved or not; their WASM loads only when installed and the person approved that exact module. `budgets_for_trust` in `seeddesk-appearance` is the sole budget source; install, preview, and apply share the same checks (refusing over-limit or unapproved external themes at install/preview, not only apply), removing or withdrawing any previously accepted theme/preview whose repo became external or whose approval was withdrawn or moved.
-- **Materials**: parsed to `naga` IR and validated via `ShaderPolicy::theme_material()` (`wgsl/validate.rs`): no recursion; statically bounded loops (≤64 iterations, ≤3 deep); bind groups 0 and 1 only; no storage buffers/textures, atomics, or compute entry points; static cost ceiling feeding the quality ladder. `ShaderCompileWorker` (`wgsl/worker.rs`) compiles off the drawing thread to SPIR-V and GLSL ES 3.00; `DiskShaderCache` caches per driver. Because GLSL ES leaves out-of-range indexing/texel fetch undefined and `naga`'s GLSL writer checks neither, GLSL is emitted from a rewritten copy (`wgsl/restrict.rs`, `ShaderPolicy::restrict_gles_bounds`) clamping dynamic array/vector/matrix indices and restricting `textureLoad` to level 0 of plain 2D textures at clamped coords (else refused); Vulkan compiles WGSL via `wgpu`, which restricts bounds itself. Repo materials/emblems prepare in a short-lived render-daemon child capped at 512 MiB address space and 10 s CPU time; each emitted GPU shader text (normalised WGSL, each GLSL ES stage) ≤1 MiB, bundle total ≤16 MiB, else refused (RENDER_ENGINE.md, "Repository content is prepared in a child"). Written against `pass3d::shaders::MATERIAL_PASS_PRELUDE_WGSL` and registered in `CustomShaderRegistry`; `ping_pong_sim` reads prior frames from `PingPongPool` (≤16 sims, ≤4,194,304 px each).
+- **Materials**: parsed to `naga` IR and validated via `ShaderPolicy::theme_material()`, or `ShaderPolicy::window_effect_material()` with its larger work limit for `window_effect` (`wgsl/validate.rs`): no recursion; statically bounded loops (≤64 iterations, ≤3 deep); bind groups 0 and 1 only; no storage buffers/textures, atomics, or compute entry points; static cost ceiling feeding the quality ladder. `ShaderCompileWorker` (`wgsl/worker.rs`) compiles off the drawing thread to SPIR-V and GLSL ES 3.00; `DiskShaderCache` caches per driver. Because GLSL ES leaves out-of-range indexing/texel fetch undefined and `naga`'s GLSL writer checks neither, GLSL is emitted from a rewritten copy (`wgsl/restrict.rs`, `ShaderPolicy::restrict_gles_bounds`) clamping dynamic array/vector/matrix indices and restricting `textureLoad` to level 0 of plain 2D textures at clamped coords (else refused); Vulkan compiles WGSL via `wgpu`, which restricts bounds itself. Repo materials/emblems prepare in a short-lived render-daemon child capped at 512 MiB address space and 10 s CPU time; each emitted GPU shader text (normalised WGSL, each GLSL ES stage) ≤1 MiB, bundle total ≤16 MiB, else refused (RENDER_ENGINE.md, "Repository content is prepared in a child"). Written against `pass3d::shaders::MATERIAL_PASS_PRELUDE_WGSL` and registered in `CustomShaderRegistry`; `ping_pong_sim` reads prior frames from `PingPongPool` (≤16 sims, ≤4,194,304 px each).
 - **Material inputs**: straight-alpha encoded sRGB on every tier and in FP16 mode (matching `fs_main` output). `input0`/`input1` provide: `Backdrop` = drawn content under the pass regardless of working-target storage (premultiplied, linear light in FP16); `Surface` = window colour divided by alpha when premultiplied (as Wayland buffers are); `Resource` = bundle texture texels as stored; `PingPong` = prior simulation output. Multiply by alpha in shaders only when compositing colours directly. Without `read_screen`, `load_input0`/`load_input1` read transparent in `screen_post`; without `read_pointer`, `mp.pointer` reads 0 in every material even with screen access.
-- **WebAssembly module**: runs in `ThemeSandbox` (`sandbox/`, `wasmi 1.1.0` interpreter). Fuel refills before each `tick`/`on_event`, clamped to 1–2,000,000 (`MAX_FRAME_FUEL`; default `DEFAULT_FRAME_FUEL` = 500,000). Linear memory clamped to 64 KiB–16 MiB (`MEMORY_LIMIT_BYTES`); 1 instance, 1 memory, ≤4 tables of 4,096 elements. Sole import module: `seeddesk_theme_v1` (`HOST_MODULE_NAME`: read-only time, pointer, viewport, scale, accessibility + visual emitters; no file, network, clock, or system access); other imports are refused at instantiation. Traps or fuel exhaustion discard frame output and permanently quarantine the sandbox (`SandboxStatus::Quarantined`). Frame limits: ≤1,024 nodes (`MAX_SANDBOX_NODES`), ids ≥`SANDBOX_NODE_ID_BASE`; `emit_image_asset` names only bundle assets and `emit_material_pass` only bundle materials (stepping only its `ping_pong_id`; bundles declaring none may name none); ≤8 material passes/frame (`MAX_SANDBOX_MATERIAL_PASSES`); all drawn items across all layers must lie on the output and cover ≤6 output areas (`SANDBOX_FRAME_FILL_OUTPUTS`), dropping off-output or over-budget items. Each material pass counts `SandboxMaterial::fill_weight` = `max(declared quality_cost, ceil(validator static cost / 128))` (`COST_SCORE_PER_FILL` = 128, max `Low` quality-class score); under-declaring/omitting does not lower weight, over-declaring raises it. Strict policy's costliest shader (2,864 pts) counts 23×. Shipped materials measure: Paper 145 (2 fills, decl 2), Sci-Fi 196 & 96 (2 & 1, decl 3 & 4), Conversation Pit 131 (2, decl 2), Kintsugi 185 & 106 (2 & 1, decl 3 & 4), Vitrail 200 & 106 (2 & 1, decl 3 & 4).
+- **WebAssembly module**: runs in `ThemeSandbox` (`sandbox/`, `wasmi 1.1.0` interpreter). Fuel refills before each `tick`/`on_event`, clamped to 1–2,000,000 (`MAX_FRAME_FUEL`; default `DEFAULT_FRAME_FUEL` = 500,000). Linear memory clamped to 64 KiB–16 MiB (`MEMORY_LIMIT_BYTES`); 1 instance, 1 memory, ≤4 tables of 4,096 elements. Sole import module: `seeddesk_theme_v1` (`HOST_MODULE_NAME`, frozen ABI: [RENDER_ENGINE.md §6.1](RENDER_ENGINE.md#61-frozen-seeddesk_theme_v1-webassembly-abi) — 21 base + 23 World-VM imports, 5 guest exports + `memory`, wire/error constants, and `"seeddesk_theme_v2"` evolution policy; read-only time, pointer, viewport, scale, accessibility + visual emitters; no file, network, clock, or system access); other imports are refused at instantiation. Traps or fuel exhaustion discard frame output and permanently quarantine the sandbox (`SandboxStatus::Quarantined`). Frame limits: ≤1,024 nodes (`MAX_SANDBOX_NODES`), ids ≥`SANDBOX_NODE_ID_BASE`; `emit_image_asset` names only bundle assets (found by `host_asset_id(index) -> i64`, SDK `asset_id`: the resource id of the asset the manifest declares at `index`, 0 past the end) and `emit_material_pass` only bundle materials (stepping only its `ping_pong_id`; bundles declaring none may name none), found by `host_material_id(index) -> i64` (SDK `material_id`): the shader id of the material the manifest declares at `index`, 0 past the end or where it was withheld (a `screen_post` without `draw_overlay` leaves its place empty and every later material where it was), so a module never derives ids from its theme's name. A pass starts from the material's 16 bundle `uniforms` and the module overwrites only `mp.params[0]`; a pass stepping nothing of a material with `read_ping_pong_id` reads that simulation as `input0` (world data textures follow as `input1`). Under Reduce motion module passes are dropped unless their material is `kept_under_reduce_motion` (drawn still: the renderer holds simulations and the clock reads 0); high contrast, screen effects off and exclusive planes drop them all. When a module draws a bundle material in a frame, the renderer drops the desktop's own static passes of that material for that frame, so a module-driven background is not covered and a simulation is stepped only by the module; ≤8 material passes/frame (`MAX_SANDBOX_MATERIAL_PASSES`); all drawn items across all layers must lie on the output and cover ≤6 output areas (`SANDBOX_FRAME_FILL_OUTPUTS`), dropping off-output or over-budget items. Each material pass counts `SandboxMaterial::fill_weight` = `max(declared quality_cost, ceil(validator static cost / 128))` times its pixel share (`ping_pong_scale²` for a pass stepping a simulation, else 1), at least one plain fill for a pass shown over its bounds (all but steps of float simulations), except the frame's first `background`-layer pass of a `living_background` material stepping nothing, which counts as one plain fill whatever its cost, as the desktop draws backgrounds at any cost (`COST_SCORE_PER_FILL` = 128, max `Low` quality-class score); under-declaring/omitting does not lower weight, over-declaring raises it. Strict policy's costliest shader (2,864 pts) counts 23×. Shipped materials measure: Afterglow 622 (5 fills, decl 5), Cyanotype's print 778 (7, decl 7), Marquetry 853 (7, decl 7), Concertina 622 (5, decl 5), Paper 333 & 145 (3 & 2, decl 3 & 2), Sci-Fi 907, 196, 96 & 47 (8, 2, 1 & 1, decl 8, 3, 4 & 1), Conversation Pit 454 & 131 (4 & 2, decl 4 & 2), Kintsugi 1,456, 185, 106 & 55 (12, 2, 1 & 1, decl 12, 3, 4 & 1), Vitrail 831, 200, 106 & 194 (7, 2, 1 & 2, decl 7, 3, 4 & 2), Archipelago 1,884 (15, decl 15), Lodestone 1,716 (14, decl 14), Spectrum 2,759 (22, decl 22; `Excessive` class, drawn only as a background), Tidepool 1,645 & 1,548 (13 & 13, decl 13 & 13).
 - **Off-thread execution**: `ThemeModuleRunner` (`sandbox/runner.rs`, thread `seeddesk-theme-module`) runs 1 instance/output with independent memory and clock (`host_dt_ms` = that output's refresh interval). Frames draw newest finished decorations without waiting and request the next. Any instance trap quarantines the module across every display driven by that render daemon (1/GPU), dropping all instances and finished decorations so subsequent frames draw none of them, and waking every display (idle or not) via the renderer's frame wake. Without a broker frame wake, displays retain the stopped module's last decorations until damaged (RENDER_ENGINE.md §6).
 
-**Structural separation from host UI and input:** the host interface emits only `Group`, `SdfBox`, `Image`, `MaterialPass`, and `Mesh3D`, delivers no input to the module, and runs `sanitize_decorations` (`sandbox/anti_spoof.rs`) every frame. It strips nodes below the sandbox id range, `GlyphRun`, `ControlAnchorNode`, `ExternalSurface`, `BackdropBlur`, nodes carrying `shown_text` or a control anchor, and nodes on undeclared layers, plus any `window_chrome_decoration`/`ambient_foreground` node whose world bounds touch a `HostProtectedZones` rect (and resulting empty groups). `HostProtectedZones::from_scene_tree` registers host `GlyphRun`s (with `ShownLine`) as host text, control anchors as control hit areas, and `ExternalSurface`s as client windows; the renderer (`frame_protected_zones` in `server.rs`) adds live surfaces—app windows and popups (including Mutator approval cards/dialogs) as client windows, panels and overlays as system overlays (`ProtectedZoneKind`); only wallpaper inlays below windows remain open. Zones re-check every frame so moved windows stay uncovered; `background` nodes stay behind host surfaces. For external Asset Repository themes, the render daemon pauses the module, suppresses all its decorations, custom materials, and library screen effects on any output showing a marked dialog, card, private field, or On-screen Keyboard, and withholds pointer input on every display while any is present; built-in themes keep running and reading the pointer on those non-exclusive surfaces ([RENDER_ENGINE.md](RENDER_ENGINE.md#8-what-the-render-engine-does-today)). Under `SandboxPlanePolicy::ExclusiveLock` (broker `ScenePlane::Exclusive`: lock screen, consent questions, portal picker), no module code runs and nothing draws. The administrator prompt stays on the modal plane so recordings continue: the desktop marks every display's curtain with `seeddesk_scene::AUTHENTICATION_CONTROL_ROLE`, so every theme (built-in and external alike) pauses its module, drops its decorations, bundle passes, screen effect, and particles, and loses pointer input. These checks enforce structural/geometric separation, not visual inspection; pixel-level imitation via `Image`, `SdfBox`, `Mesh3D`, or `MaterialPass` in unoccupied space or `background` cannot be prevented by geometry checks alone and relies on repository trust and review.
+**Structural separation from host UI and input:** the host interface emits only `Group`, `SdfBox`, `Image`, `MaterialPass`, `Mesh3D`, and—for world modules during `world_render_output`—strictly `background`-only decorative `GlyphRun` lines (no `ShownLine`, `ShownTextMeta`, or `ControlAnchorNode`; capped at 256 nodes, 4,096 chars, 512 B/line, and 6–144 px), delivers no input to per-output modules, and runs `sanitize_decorations` (`sandbox/anti_spoof.rs`) every frame. It strips nodes below the sandbox id range, `GlyphRun` outside `background` (or carrying `shown_line`, empty glyphs, out-of-range font sizes, or exceeding the per-frame background text node/char caps), `ControlAnchorNode`, `ExternalSurface`, `BackdropBlur`, nodes carrying `shown_text` or a control anchor, and nodes on undeclared layers, plus any `window_chrome_decoration`/`ambient_foreground` node whose world bounds touch a `HostProtectedZones` rect (and resulting empty groups). `HostProtectedZones::from_scene_tree` registers host `GlyphRun`s (with `ShownLine`) as host text, control anchors as control hit areas, and `ExternalSurface`s as client windows; the renderer (`frame_protected_zones` in `server.rs`) adds live surfaces—app windows and popups (including Mutator approval cards/dialogs) as client windows, panels and overlays as system overlays (`ProtectedZoneKind`); only wallpaper inlays below windows remain open. Zones re-check every frame so moved windows stay uncovered; `background` nodes stay behind host surfaces. For external Asset Repository themes, the render daemon pauses the module, suppresses all its decorations and custom materials on any output showing a marked dialog, card, private field, or On-screen Keyboard, and withholds pointer input on every display while any is present; built-in themes keep running and reading the pointer on those non-exclusive surfaces ([RENDER_ENGINE.md](RENDER_ENGINE.md#8-what-the-render-engine-does-today)). Under `SandboxPlanePolicy::ExclusiveLock` (broker `ScenePlane::Exclusive`: lock screen, consent questions, portal picker), no module code runs and nothing draws. The administrator prompt stays on the modal plane so recordings continue: the desktop marks every display's curtain with `seeddesk_scene::AUTHENTICATION_CONTROL_ROLE`, so every theme (built-in and external alike) pauses its module, drops its decorations, bundle passes, screen effect, and particles, and loses pointer input. These checks enforce structural/geometric separation, not visual inspection; pixel-level imitation via `Image`, `SdfBox`, `Mesh3D`, or `MaterialPass` in unoccupied space or `background` cannot be prevented by geometry checks alone and relies on repository trust and review.
 
 **Settings overrides on bundle materials:** High contrast and the render daemon's `screen_effects_off` strip all custom `MaterialPass` nodes and stop ping-pong simulations (`AccessibilityOverrides::strips_node`, `QualityBudget::apply_accessibility`). Reduce motion freezes material clocks at 0 and holds each simulation's current frame. With the Settings switch Screen effects off, the desktop omits bundle scene nodes. Modules follow separate rules: [What stops a theme's own program](#what-stops-a-themes-own-program).
 
-**Atomic per-output staging in `RendererServer`:** `theme_bundle` prepares off-frame: `ThemeBundleLoader` validates the theme, reads/checks files, batch-compiles materials, verifies module origin against `WasmTrustContext`, instantiates the sandbox, and runs `evaluate_theme_readability` over declared palette pairs and legacy built-in effects with High contrast off and on (custom WGSL materials and WASM background layers are not rendered by that check in ordinary mode, and High contrast strips them; CRT resampling, living-background specks, arbitrary wallpapers, blurred windows, and third-party toolkits are also unmeasured), refusing per “Readability”. Any failure leaves the running desktop untouched. `AtomicThemeSwitcher` stages the bundle; `RendererServer` commits materials and textures atomically on each output's next presented frame (installs new and removes old, or rolls back leaving the previous bundle intact). Single-vblank atomicity applies only to `RendererServer`'s bundle materials and textures per output; displays with independent refresh phases, client windows, GTK CSS, cursors, and fonts update asynchronously.
+**Atomic per-output staging in `RendererServer`:** `theme_bundle` prepares off-frame: `ThemeBundleLoader` validates the theme, reads/checks files, batch-compiles materials, verifies module origin against `WasmTrustContext`, instantiates the sandbox, and runs `evaluate_theme_readability_with_materials` over declared palette pairs, through its `screen_post` materials and on its `living_background` grounds, with High contrast off and on (its other WGSL materials and WASM drawing are not rendered by that check in ordinary mode, and High contrast strips them; living-background specks, arbitrary wallpapers, blurred windows, and third-party toolkits are also unmeasured), refusing per “Readability”. Any failure leaves the running desktop untouched. `AtomicThemeSwitcher` stages the bundle; `RendererServer` commits materials and textures atomically on each output's next presented frame (installs new and removes old, or rolls back leaving the previous bundle intact). Single-vblank atomicity applies only to `RendererServer`'s bundle materials and textures per output; displays with independent refresh phases, client windows, GTK CSS, cursors, and fonts update asynchronously.
 
 See “What a theme cannot reach yet” for remaining bundle gaps.
 
@@ -861,79 +619,72 @@ Thus the daemon flag `screen_effects_off` is **not** that Settings switch: it co
 
 - `make focused CMD='make style-gallery THEME=probe'` lists likely Original colour literals in `original-colours.txt` (moving them to family roles is code work). `scripts/theme_ratchet.py` checks remaining literal colours/radii against `config/theme-ratchet.json` (baselines only decrease), enforced by `make tree-check` before any gate job runs. Canvas boxes drawn directly with `fill_rounded` stay round under cut themes until moved to a skin.
 - Verified Theme Bundle 2.0 files materialize beside the theme catalogue from the approved commit and are staged to `RendererServer` by the compositor when active. The render daemon checks [individual permissions](ASSET_REPOSITORY_THEMES.md#requesting-theme-permissions) before preparing the bundle: every program needs `run_module` and ≥1 permitted layer (without `draw_overlay`, only `background` is permitted); for `External` repos, the module must also match the SHA-256 recorded during review of its exact commit (`WasmTrustContext::ExternalRepository`); approving that commit grants no theme permissions.
-- Mutator, applications, and the broker's fallback path draw through JSON themes with their own renderers; theme faces and sounds still resolve by name from SeedDesk's own registries (“Fonts”, “Sounds”) rather than bundle files.
+- Mutator, applications, and the broker's fallback path draw through JSON themes with their own renderers; themes can package custom fonts (`bundle.fonts`, `BundleAssetKind::Font`) and WAV sound clips (`Sound::Sample`, `BundleAssetKind::Audio`) identically for built-in and Asset Repository themes, while custom shader/WASM rendering remains on `RendererServer`.
 
 ## Built-in effects
 
-Selecting a shipped theme activates its effects directly (no permission manifest, Settings prompt, repository watch, or saved decision). Set the display to the built-in background for reactive wallpapers; Reduced motion, high contrast, and disabling screen effects suppress desktop simulations, and protected surfaces always take precedence.
+Selecting a shipped theme activates its effects directly (no permission manifest, Settings prompt, repository watch, or saved decision). Set the display to the built-in background to see a background world; protected surfaces always take precedence, and how a theme's own program answers Reduce motion and screen effects is its own choice ([What stops it](#what-stops-a-themes-own-program)).
 
-When adding a built-in effect using desktop geometry, pointer, or a program, wire just those inputs in `built_in_effects` in `src/compositor/applications/repository_listing.rs`. The broker takes identity from `SHIPPED`; desktop and renderer verify their embedded bytes before using those inputs (e.g., Vitrail uses its own sandboxed program, overlay, and pointer input without reading screen pixels). A gallery draft with different bytes cannot inherit those inputs.
+`built_in_effects` in `src/compositor/applications/repository_listing.rs` derives required desktop operations and bundle permissions automatically from each compiled `SHIPPED` manifest via `Theme::required_built_in_permissions()`—no theme names are listed in Rust. The broker takes identity from `SHIPPED`; desktop and renderer verify their embedded bytes before using those inputs (e.g., Vitrail uses its own sandboxed program, overlay, and pointer input without reading screen pixels). A gallery draft with different bytes cannot inherit those inputs.
 
 For [repository packages](ASSET_REPOSITORY_THEMES.md#requesting-theme-permissions) only, the review button in Appearance opens the protected Asset Repositories page at the package's requests, where each permission can be granted and withdrawn separately; leave the protected page to see the effect.
 ## Skins
 
-A skin draws one control kind from geometry, `State`, family-role `Look`, and theme through `Painter` (implemented by shell, app canvas, and Mutator; one variant serves all). Adapter paths and lowering: [APPEARANCE.md](APPEARANCE.md#skins).
+A skin draws one control kind from geometry, `State`, family-role `Look`, and theme through `Painter` (implemented by shell, app canvas, and Mutator; one painter serves all). Adapter paths and lowering: [APPEARANCE.md](APPEARANCE.md#skins).
 
 ### The catalogue
 
-`Kind::ALL`/`Kind::variants` in `skin.rs` define the supported catalogue. Every kind has `standard`; additional variants:
+`Kind::ALL` in `skin.rs` lists the kinds. A theme draws any of them but `lock_field` by its own recipe (“Declarative `skin_recipes`”); everything else is drawn by `standard`, or by an application surface's house variant (below):
 
-| Kind | Surface | Other variants | Consumers |
-| --- | --- | --- | --- |
-| `button` | Push button | `bevelled`, `lotus`, `vitrail`, `woven` | shell/apps/Mutator |
-| `field` | Text field | `bevelled`, `vitrail`, `woven` | shell/apps/Mutator |
-| `check_box` | Selection box/tick | `vitrail` | shell/apps/Mutator |
-| `switch` | On/off | `vitrail` | apps/Mutator |
-| `slider` | Track/handle | `vitrail` | apps |
-| `tab` | Tab | `bevelled`, `vitrail`, `woven` | shell/apps/Mutator |
-| `scrollbar` | Track/thumb | `bevelled`, `vitrail` | shell/apps/Mutator |
-| `progress` | Reading/held Enter | `segmented`, `vitrail` | shell/apps/Mutator |
-| `menu_panel` | Menu plate | `bevelled`, `vitrail`, `woven` | shell/apps/Mutator |
-| `menu_item` | Row/marker/separator | `vitrail` | shell/apps/Mutator |
-| `dialog` | Dialog slab | `bevelled`, `vitrail` | shell/apps/Mutator |
-| `tooltip` | Tooltip | `bevelled`, `vitrail` | shell/apps/Mutator |
-| `card` | List/panel item | `bevelled`, `vitrail`, `woven` | shell/apps/Mutator |
-| `title_bar` | Window chrome | `readout`, `tape`, `walnut`, `kintsugi`, `seigaiha`, `vitrail`, `woven` | shell/Mutator |
-| `title_button` | Title-bar controls | `readout`, `kintsugi`, `vitrail` | shell/Mutator |
-| `focus_border` | Window/keyboard ring | `brackets`, `vitrail` | shell |
-| `bar`, `bar_button` | Desktop bar/its buttons | `vitrail`, `woven` | shell |
-| `notification` | Notification card | `vitrail`, `woven` | shell |
-| `popup` | Transient panel/notice | `vitrail`, `woven` | shell/apps/Mutator |
-| `lock_field` | Passphrase field | `vitrail` | shell |
-| `chat_bubble` | Conversation | `lotus`, `vitrail` | Mutator |
-| `veil` | Dim past the active tool | `scanlines`, `frosted` | shell |
-| `curtain` | Opaque lock/shutdown/authentication sheet | `grid`, `seigaiha`, `vitrail` | shell |
-| `capture_outline` | Outline skin (live selections and recordings use Original) | `brackets`, `vitrail` | shell |
+| Kind | Surface | Consumers |
+| --- | --- | --- |
+| `button` | Push button | shell/apps/Mutator |
+| `field` | Text field | shell/apps/Mutator |
+| `check_box` | Selection box/tick | shell/apps/Mutator |
+| `switch` | On/off | apps/Mutator |
+| `slider` | Track/handle | apps |
+| `tab` | Tab | shell/apps/Mutator |
+| `scrollbar` | Track/thumb | shell/apps/Mutator |
+| `progress` | Reading/held Enter | shell/apps/Mutator |
+| `menu_panel` | Menu plate | shell/apps/Mutator |
+| `menu_item` | Row/marker/separator | shell/apps/Mutator |
+| `dialog` | Dialog slab | shell/apps/Mutator |
+| `tooltip` | Tooltip | shell/apps/Mutator |
+| `card` | List/panel item | shell/apps/Mutator |
+| `title_bar` | Window chrome | shell/Mutator |
+| `title_button` | Title-bar controls | shell/Mutator |
+| `focus_border` | Window/keyboard ring | shell |
+| `bar`, `bar_button` | Desktop bar/its buttons | shell |
+| `notification` | Notification card | shell |
+| `popup` | Transient panel/notice | shell/apps/Mutator |
+| `lock_field` | Passphrase field (always standard) | shell |
+| `chat_bubble` | Conversation | Mutator |
+| `veil` | Dim past the active tool | shell |
+| `curtain` | Opaque lock/shutdown/authentication sheet | shell |
+| `capture_outline` | Outline skin (live selections and recordings use Original) | shell |
 
-- **`woven`**: Stitched binding on title bars and short hems on ordinary controls/panels; stitches omitted in high contrast. Independent of the fabric simulation and its permissions.
-- **`bevelled` & keyboard outlines**: Raised/sunken square faces using look bevel tones or `shared_bevel_light`/`shadow`/`depth`. Bevelled buttons inset the outline inside the bevel with a gap so keyboard focus stays visible. Non-Original themes widen a 1 px keyboard outline inwards to 2 px in high contrast or when focus/resting inks differ by <3:1 (shared app buttons, segmented rows, outlined fields, check boxes, switches). Standard radio rings gain 1 px, starting thinner at small sizes to keep the dot separate. Dividers stop short of outlines (including bevelled buttons' inset outline) for distinct joins. Bevelled fields keep the extra keyboard line while hover alone draws a fine rule; labels and hit bounds stay in place. For cut and mixed corners, the app canvas applies high contrast to outline and face separately before smoothing their shared edge.
-- **`brackets` / `segmented` / `scanlines` / `grid` / `frosted`**: `brackets` draws four corners; `segmented` splits progress into blocks; `scanlines` dims every fourth row; `grid` rules curtains every 40 logical px in `curtain_rule` (lock text checked against rules and ground); `frosted` blurs behind shell veils via `elevation.shell.veil_blur`, keeping selected openings clear. High contrast uses plain veils/curtains (reads stripes/rules as edges). Curtain variants stay available to skin painters; protected surfaces always use built-in curtain and field skins.
-- **Title-bar variants** (draw over standard plate, buttons, and line and under marks, on desktop window chrome only—Mutator strips stay standard—and render standard under high contrast):
-  - `readout`: Lamp, window code, and 12-sample trace of the window's screen frame rate (tallest bar = that screen's refresh rate) beside buttons, reserving title width via `title_readout_width`. Uses the broker's 1/s `Frames` report with no wake-up of its own (desktop knows no per-window frame rate or processor time). A plain-strip line of light crosses once for 0.9 s when the window takes keyboard focus (requests frames only while crossing; omitted under Reduce motion). `readout` title button marks the hovered button with corner brackets.
-  - `tape`: Masking tape strip with torn ends and fibres under the title.
-  - `walnut`: Wood grain on walnut trim + focused warm glow in its outline colour.
-  - `kintsugi`: Dark Urushi lacquer sheen, hammered gold-leaf foot seam with branching kintsugi ticks, focused warm golden glow, and crisp top/bottom gold hairlines on hovered `kintsugi` title buttons.
-  - `seigaiha`: Concentric waves and a focus-colour sun receding to muted ink on inactive windows; use `title_art_width` for title/badge layout (bars <300 logical px return all space to the title). `seigaiha` curtain repeats waves in two opposite corners using only curtain and rule colours. Standard shapes under high contrast.
-- **`vitrail`**: Spans 24 chrome/control/surface kinds—stained-glass jewel bands (sapphire, amethyst, emerald, ruby, amber from theme roles), warm gilded filigree hairlines, concave scooped title-button frames, faceted diamond switch knobs and slider thumbs, illuminated Mutator chat cartouches, leaded came dividers, and a continuous stained-glass perimeter frame crowned with circular Gothic corner rosette medallions and trefoil pearl finials; standard under high contrast.
-- **`lotus`**: Curved top-left/bottom-right corners and pointed opposite corners on buttons and chat bubbles; standard shapes under high contrast.
+- **`bevelled` house variant:** Raised/sunken square faces using look bevel tones or `shared_bevel_light`/`shadow`/`depth`, offered for `button`, `field`, `tab`, `menu_panel`, `card`, `scrollbar`, `dialog` and `tooltip` (`Kind::variants`). No theme chooses it: an application's surface asks for it as its house variant (`Look::house(BEVELLED)`, as Task Manager and Hardware Inspector do). Bevelled buttons inset the outline inside the bevel with a gap so keyboard focus stays visible, and bevelled fields keep the extra keyboard line while hover alone draws a fine rule; labels and hit bounds stay in place.
+- **Keyboard outlines:** Non-Original themes widen a 1 px keyboard outline inwards to 2 px in high contrast or when focus/resting inks differ by <3:1 (shared app buttons, segmented rows, outlined fields, check boxes, switches). Standard radio rings gain 1 px, starting thinner at small sizes to keep the dot separate. Dividers stop short of outlines (including bevelled buttons' inset outline) for distinct joins. For cut and mixed corners, the app canvas applies high contrast to outline and face separately before smoothing their shared edge.
+- **Veils & curtains:** High contrast uses plain veils/curtains. Protected surfaces always use built-in curtain and field skins.
+- **Live title bars:** a `title_bar` recipe's `code`, `trace` and `sweep` read `skin::TitleLive`, fed by `desktop/title_bar_live.rs`: the window code, a 12-sample trace of the window's screen frame rate (tallest bar = that screen's refresh rate) from the broker's 1/s `Frames` report with no wake-up of its own (the desktop knows no per-window frame rate or processor time), and a line of light crossing once for 0.9 s when the window takes keyboard focus (frames requested only while crossing; omitted under Reduce motion and high contrast). Title-bar art draws on desktop window chrome only; Mutator strips stay standard.
 
 ### How a variant is chosen
 
-`Kind::variant_for` chooses a supported theme variant, else `Look::house`, else `standard` (explicit `standard` overrides house). Unsupported or misspelled names fall through without error—check `Kind::variants`. Windows requesting bevelled house looks still follow a theme's explicit skin.
+`Kind::variant_for` answers `standard` for a kind the theme draws by a recipe (also where the recipe is not evaluated), else the surface's `Look::house` variant when the kind offers it, else `standard`. `Kind::draws_standard` asks whether a control is drawn plainly, with no recipe of the theme drawing it.
 
-### When a skin variant is the right tool
+### When a skin recipe is the right tool
 
-Use data first (colors, corners, edges, shadows/glows, faces, icons, motion). Use variants for structure/silhouette data cannot express (e.g., brackets, segmented meters); share one variant name across kinds using the same idea.
+Use data first (colors, corners, edges, shadows/glows, faces, icons, motion), then a [recipe](#declarative-skin_recipes), which needs no code and works in repository themes too. Standard skin code changes reach every theme including Original, which must stay unchanged.
 
-### Writing a new variant
+### Writing a new house variant
 
-Survey `crates/seeddesk-appearance/src/appearance/skin` with `sibling_changes.py` before changing the shared module, then:
+Only an application surface's own look needs one. Survey `crates/seeddesk-appearance/src/appearance/skin` with `sibling_changes.py` before changing the shared module, then:
 
-1. Add a documented `pub const` beside existing variant names in `skin.rs`.
+1. Add a documented `pub const` beside `BEVELLED` in `skin.rs`.
 2. Offer it after `standard` in each applicable `Kind::variants` list.
 3. Add arms in `controls.rs`, `surfaces.rs`, `windows.rs`, or `covers.rs` (`bevelled.rs` models cross-kind variants). Draw only via `Painter` fill/shaped/stroke/text/image/icon/gradient/glow/backdrop/outline; call `part` for ground/state/edge/mark/label so high contrast works; multiply authored lengths by `painter.unit()`; use `Look`/theme colors, never literals; decorative variants draw standard under `high_contrast()`.
 4. In `skin/tests.rs`, test distinct art and inspect ops through `Recording` (flagged deterministic tests—require Flake Gate before acceptance).
-5. Name it in `skins` and inspect all consumers in the gallery.
+5. Ask for it from the surface's `Look::house` and inspect it in the gallery.
 
 Prefer cheap square fills. Non-plain boxes use broker GPU boxes when possible, else cached CPU art (app canvases measure pixelwise; Mutator has a shape pipeline). Backdrop is real blur only where the shell sees behind it; other painters tint. Every curtain must first draw a complete opaque sheet.
 
@@ -951,18 +702,46 @@ Prefer cheap square fills. Non-plain boxes use broker GPU boxes when possible, e
 
 - **Separation & grounds**: Status colors stay ≥20 CIELAB apart from each other and family accent; same for each declared color-only distinguishing set. Every text-named role must appear on a ground; translucent grounds include their backing. An RGB sample grid checks chosen accents for themes following them; themes keeping their own accent must stay unchanged by personal colors.
 - **Cued selections**: `Pair::cued` may meet its floor via a second cue ≥3:1 from ground when fill contrast would defeat readable muted text (e.g., selected-text/search underlines, chosen-tab accents). The cue on the fill is its own mark pair; uncued fills must reach 1.5:1.
-- **High contrast & effects**: High-contrast measurements match scheme polarity and presentation—glyphs as text (`Shown::Glyph`), cuts in signs as area vs edge (`Shown::Cut`), pointer unchanged (`Shown::Kept`). Effects measure every pair/cue at its worst moving/still point (lower ratio counts); high contrast removes effects.
-- **Rendered pixel check**: While the appearance checker calculates drawn colors, `seeddesk_render::evaluate_theme_readability` (`crates/seeddesk-render/src/theme_readability.rs`) enforces the same pairs, needs, presentations, probe points, and moments by rendering swatches via `SceneRenderer` and measuring pixel WCAG 2.1 contrast—each ground over what lies under it, through the theme's own screen-effect passes, and on the darkest/lightest grounds its living background renders—setting High contrast as asked and restoring renderer overrides afterwards (`evaluate_theme_with_effects` checks through another effect/background). `every_shipped_theme_renders_every_pair_readable_with_high_contrast_off_and_on` measures every shipped theme on CPU tier (no GPU needed). Preparing a bundled theme renders both high-contrast off and on reports before staging: a high-contrast shortfall refuses any theme; an ordinary shortfall refuses only SeedDesk's own themes (`ThemeReadabilityReport::reads`).
+- **High contrast & effects**: High-contrast measurements match scheme polarity and presentation—glyphs as text (`Shown::Glyph`), cuts in signs as area vs edge (`Shown::Cut`), pointer unchanged (`Shown::Kept`). The rendered check measures every pair/cue through the theme's `screen_post` materials at their worst moving/still point (lower ratio counts); high contrast removes them.
+- **Rendered pixel check**: While the appearance checker calculates drawn colors, `seeddesk_render::evaluate_theme_readability` and `evaluate_theme_readability_with_materials` (`crates/seeddesk-render/src/theme_readability.rs`) enforce the same pairs, needs, presentations, probe points, and moments by rendering swatches via `SceneRenderer` and measuring pixel WCAG 2.1 contrast—each ground over what lies under it, through the theme's `ScreenPost` WGSL materials, and on the darkest/lightest grounds its `LivingBackground` WGSL material renders with `ground_only` (`mp.env.z = 1.0`)—setting High contrast as asked and restoring renderer overrides and custom shaders afterwards. `every_shipped_theme_renders_every_pair_readable_with_high_contrast_off_and_on` measures every shipped theme on CPU tier (no GPU needed). Preparing a bundled theme renders both high-contrast off and on reports (including its compiled bundle `ScreenPost` and `LivingBackground` materials) before staging: a high-contrast shortfall refuses any theme; an ordinary shortfall refuses only SeedDesk's own themes (`ThemeReadabilityReport::reads`).
 - **Chains & zero-excuse policy**: Chained pairs multiply needs when the middle role's luminance lies between ground and ink; the checker reports ends/ratios/solvability beside a shortfall—split an impossible role or reverse polarity, never restore an unsolvable chain. Every theme must have zero high-contrast shortfalls; every shipped theme must also have zero ordinary shortfalls and keep status/declared color sets apart. No excused pairs: fix colors, never narrow declarations, lower needs, or omit roles. Failure names theme, role paths, actual/required ratio, and high contrast when applicable. New roles get values in every shipped theme in the same change; text/mark/selection roles declare every ground they use.
+
+## Shipped themes write their own look down
+
+Original alone is drawn by what the engine knows. Every other shipped theme writes in its own file what it looks like and does, through the fields any repository theme may use: `skin_recipes`, scene `timeline`s, `icons.pointer.pack`, reaction and personality `recipe`s, `particles.sprites` with `custom_sprite`, and its bundle's materials and module. `theme/architecture_tests.rs` refuses a shipped theme whose published form loses any of it (`a_published_shipped_theme_keeps_every_layer_it_writes_down`) and engine source naming a shipped theme (`no_engine_source_names_a_shipped_theme`). Every shipped theme file stays within the 512 KiB a repository theme may have (`repository::MAX_THEME_BYTES`).
+
+### Upgrading external legacy themes (`seeddesk-theme-convert`)
+
+`seeddesk-theme-convert` (`crates/seeddesk-ui/src/bin/seeddesk-theme-convert.rs`, library `seeddesk_appearance::theme_convert`) upgrades an external or Asset Repository `theme.json` written for an older SeedDesk, whose retired fields this one refuses, into a self-contained Theme Bundle 2.0 + declarative JSON manifest. Conversion is driven strictly by legacy field values (never by `theme.name`), refuses `original`, preserves any pre-existing custom declarative layers and `bundle` fields (`assets`, `materials`, `wasm`, `accent`, `background_image`, `fonts`), is idempotent on repeat runs, and validates every emitted manifest with `Theme::parse`, `Theme::validate`, `MAX_THEME_BYTES` (falling back to compact JSON when pretty-printed output exceeds 512 KiB), and high-contrast readability checks before writing.
+
+```sh
+./scripts/cargo.sh build -p seeddesk-ui --bin seeddesk-theme-convert --locked
+./target/debug/seeddesk-theme-convert \
+  --input path/to/theme.json --output-dir path/to/upgraded-theme \
+  [--dry-run] [--force]
+```
+
+- **First, what has no declarative form:** it warns about and removes the 15 host reactive backgrounds (`wave_field`, `flow_print`, `dimensions`, `route`, `puppet`, `optics`, `contours`, `braid`, `strings`, `granular`, `growth`, `flock`, `inlay`, `magnetism`, `photogram`), `kinegram`, `reactions.mechanism`, `motion.window_drag`, `motion.window_fabric`, `motion.window_concertina`, and every `motion.*.deform`. Each needs a WebAssembly module of the theme's own (“Bending windows”, “Theme Bundles 2.0”).
+- **Then it converts:**
+  - `skins.<kind>` (all 14 old variants / 57 `(kind, variant)` pairs, skipping protected `lock_field` and pairs the kind never offered) → `skin_recipes.<kind>`
+  - `icons.pointer.shapes` (`angular`, `cathedral`) → `icons.pointer.pack`
+  - `reactions.notification.style` (all 4 styles) and `reactions.{mutator,desktop}.*.act` (all 8 acts) → declarative `recipe`
+  - `scenes.*.name` (all 10 old scenes) → `scenes.*.timeline`
+  - `particles` emitters with `sprite: "prism"` → `particles.sprites` + `custom_sprite`
+  - `living_background` (`starfield`, `desk_light`, `lava`, `lagoon`, `kintsugi`, `vitrail`), `effect` (static `scanlines`, `vignette`, `cathedral`), and `motion.*.effect` (lit `burn`, `wipe`, `hologram`, `slices`, `glitch`, `materialise`, `fold`, `prism`) → `bundle.materials` entries with exact SHA-256 digests and `materials/<id>.wgsl` sidecar files.
+- **Then it always removes the retired fields:** `skins`, `icons.pointer.shapes`, reaction `style`/`act`, and scene `name`; a converted `prism` emitter's `sprite` becomes `dot` beside its `custom_sprite`. A personality or reaction left without a `recipe`, or a scene without a `timeline`, is dropped with a warning. What remains of `effect` or `living_background` (screen layers without a WGSL counterpart — `grain`, `aberration`, `crt`, `sweep`, rolling `scanlines` with `speed > 0` — or an unknown background) is removed with a warning to author a bundle material instead.
+- **`ScreenPost` permission:** Converted `ScreenPost` materials of an Asset Repository theme need `permissions = ["draw_overlay"]` in `seeddesk-asset.toml` (otherwise the daemon drops `ScreenPost` passes); the converter warns whenever it converts one.
+- **`motion.*.effect`:** `seeddesk-theme-convert` always converts supported `motion.*.effect` entries into bundle `window_effect` WGSL materials (`effect_material`) and removes every `motion.*.effect` key from the output manifest (the `--strip-legacy` flag is retired). A plain unlit `burn` (`spread`/`flame`/`smoke`/`shimmer`/`ash`/`brown` all `0` or omitted), which the shipped fire shader does not draw, is also removed with a warning to author a custom `window_effect` WGSL material so the upgraded manifest parses cleanly under `Theme::parse`.
+- **Bundle sidecars & safety flags:** When upgrading an already-bundled theme, the CLI verifies (no symlinks, bounded size, exact SHA-256) and copies pre-existing declared `bundle` sidecar files (`assets`, `materials`, `wasm`) found beside `--input` into `--output-dir`, failing cleanly if a declared sidecar is missing or mismatched. Rejects symbolic links (including trailing-slash paths and symlinked ancestor components in `--output-dir`), non-regular inputs (including FIFOs via `O_NOFOLLOW | O_NONBLOCK`), inputs over 512 KiB, path traversal or symlink components in sidecar paths, and non-empty `--output-dir` unless `--force` is passed. `--help` prints usage and exits `0`; `--dry-run` validates and prints the conversion report without creating or modifying files. Writes `theme.json` and sidecars atomically.
 
 ## What every theme is held to
 
 Themes declare no skipped accessibility rules; SeedDesk promises nothing about another theme's ordinary contrast, color separation, or flashing (unverifiable across all animations; no operating system guarantees them for third-party themes). What holds for every theme (shipped or asset repository):
 
 - `repository::validate_theme` (installation, `seeddesk-theme-check`, gate theme checks) refuses unmeasurable pairs and every high-contrast shortfall at every daylight step (`readability::high_contrast_problems`), not ordinary contrast or close status/set colors.
-- Fixed, silent library bounds: flash halves ≥170 ms, multi-pulse reaction pulses ≥340 ms, particle tumbling ≤1.5/s, screen-effect layers ≤3 changes/s (limits flashing without claiming a complete WCAG 2.3.1 guarantee).
+- Fixed, silent library bounds: flash halves ≥170 ms, multi-pulse reaction pulses ≥340 ms, reaction and personality recipes played through beforehand and refused if they flash, particle tumbling ≤1.5/s (limits flashing without claiming a complete WCAG 2.3.1 guarantee).
 - High contrast, Reduce motion, Screen effects off, and Ctrl+Alt+Shift+E override every theme; of these settings, only High contrast stops a theme's own program ([What stops it](#what-stops-a-themes-own-program)). Settings applies a theme without asking first.
-- Bundles stay within validated limits (“Theme Bundles 2.0”); materials pass `ShaderPolicy::theme_material()`; WebAssembly modules load only under their origin rules. Structural checks keep the module off `ScenePlane::Exclusive` (lock screen or another exclusive surface), never show its drawing over a credential prompt, deliver no input to it, disallow `GlyphRun`, `ControlAnchorNode`, `ExternalSurface`, `BackdropBlur`, `shown_text`, and control anchors, and strip `window_chrome_decoration`/`ambient_foreground` nodes intersecting `HostProtectedZones` (host text, controls, client windows/Mutator cards/dialogs, system overlays). Geometry checks alone do not prevent pixel-level visual imitation via `Image`, `SdfBox`, `Mesh3D`, or `MaterialPass` in unoccupied space or on the `background` layer; that boundary relies on repository trust and review.
+- Bundles stay within validated limits (“Theme Bundles 2.0”); materials pass `ShaderPolicy::theme_material()` (`window_effect_material()` for window effects); WebAssembly modules load only under their origin rules. Structural checks keep the module off `ScenePlane::Exclusive` (lock screen or another exclusive surface), never show its drawing over a credential prompt, deliver no input to per-output modules, restrict `GlyphRun` strictly to decorative `background` lines (no `ShownLine`, `ShownTextMeta`, or `ControlAnchorNode`, with hard node/char/size caps) while forbidding `GlyphRun` on foreground and chrome layers, disallow `ControlAnchorNode`, `ExternalSurface`, `BackdropBlur`, `shown_text`, and control anchors everywhere, and strip `window_chrome_decoration`/`ambient_foreground` nodes intersecting `HostProtectedZones` (host text, controls, client windows/Mutator cards/dialogs, system overlays). Geometry checks alone do not prevent pixel-level visual imitation via `Image`, `SdfBox`, `Mesh3D`, or `MaterialPass` in unoccupied space or on the `background` layer; that boundary relies on repository trust and review.
 
 The ordinary-contrast and distinct-color floor tests SeedDesk's own shipped themes only. App own-color tests measure shipped themes with high contrast off and on, and asset-repository candidate themes only with it on.
 
@@ -988,7 +767,8 @@ The ordinary-contrast and distinct-color floor tests SeedDesk's own shipped them
   2. Declare exact file/license in root `third-party-licenses.json`. SIL OFL 1.1 under `fonts` is permitted by `allowed_font_licenses` (approved by SeedDesk's maintainer); other font licenses require explicit approval—prefer an allowed face. Read the dependency guide before licensing work.
   3. Map each new file in `fonts/tjm.json` (`Cabin.ttf` as model), including `py-apps-catalog` notice/license checks. Notices are read on demand; generated inventories are not committed.
   4. Add the `Face` variant/name, `BUNDLED`, `DRAWN`, appropriate bytes, `is_monospace`, fontconfig `font_name`, and licensed `installed_files` in `crates/seeddesk-appearance/src/appearance/theme/typography.rs`, plus bytes and license beside `Cabin` in `crates/seeddesk-text/src/text_layout/fonts.rs` (`Cabin` models every entry). Caches size from `DRAWN`.
-- **Host installation**: Desktop installs theme fonts for other programs under `~/.local/share/fonts/SeedDesk-<digest>/` (publication/cleanup: [APPEARANCE.md](APPEARANCE.md#the-themes-faces-for-other-programs)).
+- **Bundled theme fonts (`bundle.fonts`)**: Any shipped or Asset Repository theme may ship its own TrueType/OpenType font files as `BundleAssetKind::Font` bundle assets and map `interface`, `heading`, `display`, and `monospace` in `bundle.fonts` without modifying Rust engine code or adding faces to `Face`. Verified files load through `theme::ThemeBundleFont` (checking relative path, `budgets_for_trust`, SHA-256, and SFNT parsing) into a bounded LRU cache (`MAX_CACHED_BUNDLE_FONTS = 16`, `32 MiB`) shared by desktop shell, `seeddesk-app-drawing`, Mutator, Notepad, and SeedTerm, and stage atomically to `~/.local/share/fonts/SeedDesk-<digest>/` under sanitized filenames with sanitized OpenType family names for GTK/foreign apps. Protected surfaces (`TrustedSurface`) and explicit personal font overrides always ignore bundled fonts; damaged/missing files fall back cleanly to `typography.faces` / `Original`.
+- **Host installation**: Desktop installs both built-in theme fonts and verified `bundle.fonts` for other programs under `~/.local/share/fonts/SeedDesk-<digest>/` (publication/cleanup: [APPEARANCE.md](APPEARANCE.md#the-themes-faces-for-other-programs)).
 
 ## The broker's GPU primitives and what they cost
 
@@ -996,8 +776,8 @@ The ordinary-contrast and distinct-color floor tests SeedDesk's own shipped them
 
 - **Limits**: ≤1,024 boxes, 32 backdrop regions, 1,024 transforms; boxes ≤16,384 logical px/side; corners/borders ≤half shortest side; blur/offset ≤128 logical px; 32,768 scene elements/display. Invalid declarations preserve the standing one.
 - **Clipping**: Interleaved boxes clip to ≤16 disjoint pieces/display. Excessive/overlapping clips, `ClippedSkinScope`, and compositions lacking lower art use cached CPU art (glows/shadows there can consume many scene elements).
-- **Window effects (API 157)**: ≤4 programs redraw whole windows during transitions (art is nonopaque meanwhile).
-- **Particles (API 161)**: ≤32 emitters, ≤1,024 live particles/scene, ≤256/emitter. Each live particle draws one small quad every refresh while any lives, damaging only previous/current rects; nothing is drawn or owed once the last dies. `shell.themed-scenes` draws each theme's `particles-every-event` (all events sustained) beside `desk-still`; individual events start finite emitters damaging only their rects. Hardware cost is unmeasured.
+- **Window effects & morph crops (API 195)**: bundle `window_effect` WGSL materials run on the render daemon; morphs carry native `WindowMorphCrop` applied as desktop-space clip rectangles on the daemon (plus `SurfaceWindowChrome::{clip, opacity}` at renderer minor 22) and physical-pixel geometric cropping on broker GLES fallbacks (no broker GLSL window-effect programs).
+- **Particles (API 161; custom sprites API 192)**: ≤32 emitters, ≤1,024 live particles/scene, ≤256/emitter, ≤16 custom sprite `64×64` RGBA8 bitmaps (warmed on theme adoption and deduplicated per daemon session via `SDP2` minor 16). Each live particle draws one small quad every refresh while any lives, damaging only previous/current rects; nothing is drawn or owed once the last dies. `shell.themed-scenes` draws each theme's `particles-every-event` (all events sustained) beside `desk-still`; individual events start finite emitters damaging only their rects. Hardware cost is unmeasured.
 - **Backdrop blur**: One placed frosted backdrop per display/composition (adjacent alike pieces join); additional/over-budget blur becomes tint, high contrast plain dim. Outside compositions, blur requires no lower shell-art overlap. Changed background behind blur requires composition + two blur passes; otherwise broker caches finished blur (reused on foreground hover/pointer/clip changes), counted by `backdrop_blurs`/`backdrop_blurs_kept`. Hardware cost is unmeasured; changing programs behind a frosted veil can leave software-rendered sessions at a few frames/s—explain this when showing the person (still galleries cannot show it).
 - **Bent windows/runs**: Mesh targeting 12-physical-px cells, capped at 64 cells/side (~8,000 triangles/surface full-screen), redrawn whole each frame its bend moves, lattice interpolated on CPU. Settled wobbles/switches need no animation wakeups. Opt-in workload `compositor::headless::bend_tests::render_bent_windows` prints `BEND_RENDER` frame timings for a large window standing, moved, and bent.
 - **Heavy-theme measurement**:
@@ -1005,8 +785,7 @@ The ordinary-contrast and distinct-color floor tests SeedDesk's own shipped them
   make focused CMD='SEEDDESK_SHELL_THEMES=original,<name> python3 scripts/performance.py run --select shell.themed-scenes --scales 1 2 --samples 3 --timeout 600 --build-timeout 1800 --exploratory --output .artifacts/themed-shell/report.json'
   python3 performance/themed_shell.py summarize .artifacts/themed-shell/report.json
   ```
-  Selectors: shipped themes, diagnostic `heavy`, gallery `effect-*`. Compare requested/emitted art and fallbacks; lost detail requires softening the theme rather than accepting downgrade. Pool job sandboxes do not mount the broker's host contention record, so `--exploratory` keeps exit 0 for detail/budget checks and chained commands with `comparable: false`. Timings from busy software rendering are exploratory, not hardware latency.
-- **Full-screen effect**: Library generates GLSL ES 1.00 `seeddesk_effect(vec2 uv, vec4 composed)` (≤64 KiB, time/output/pointer uniforms, 16 parameters); themes never write source. Broker applies it only to ordinary display output, drops it after 3 consecutive overruns, and supports the session shortcut. Only time/pointer-dependent source redraws every idle refresh; library effects never read pointer. “Effect” describes consent/privacy/reduced-motion behavior.
+  Selectors: shipped themes and diagnostic `heavy`. Compare requested/emitted art and fallbacks; lost detail requires softening the theme rather than accepting downgrade. Pool job sandboxes do not mount the broker's host contention record, so `--exploratory` keeps exit 0 for detail/budget checks and chained commands with `comparable: false`. Timings from busy software rendering are exploratory, not hardware latency.
 
 ## Third-party programs
 
@@ -1022,9 +801,9 @@ State toolkit limits plainly; details and upstream references: [APPEARANCE.md](A
 Shared app controls already consume widgets roles/skins. Preserve app-local Original literals and map non-Original looks to meaningful shared roles:
 
 - Use `seeddesk_app_commons::theme::own_role(original, |theme| …)` for colors and `own` for other values (Original must draw the literal exactly).
-- App tests call actual `role_` functions inside `own_colours::assert_readable`, declaring every own color on every ground (including shared rest/hover/held/chosen states) across every shipped theme, effects at worst, and `original-mapped`. New themes join automatically; asset-repository candidate themes are measured with high contrast on only.
+- App tests call actual `role_` functions inside `own_colours::assert_readable`, declaring every own color on every ground (including shared rest/hover/held/chosen states) across every shipped theme and `original-mapped`. New themes join automatically; asset-repository candidate themes are measured with high contrast on only.
 - Theme mappings name `@app-tests-of-seeddesk-app-commons`. Find own-color tests via `rg own_colours` in configured read-only clones; diagnose via `make focused CMD='make job ID=tests-app-<id> ONLY=<full-test-path>'` (`make gate-info` names pending jobs). Failure only under the new theme is a palette defect; `original-mapped` failure is an app mapping defect.
-- Hints use readable muted text, never disabled. Text on a face uses declared text for that face, never edge/status-mark color. Warning words use `shared_locked`, declared on lists/panels. Content keeps its colors; adjust only for theme grounds/effects via `own`/scheme while preserving Original literals.
+- Hints use readable muted text, never disabled. Text on a face uses declared text for that face, never edge/status-mark color. Warning words use `shared_locked`, declared on lists/panels. Content keeps its colors; adjust only for theme grounds via `own`/scheme while preserving Original literals.
 - `check-app-<id>` checks own literal colors/radii against recorded `theme-ratchet.json` (baselines only decrease).
 - Before app edits, read [ASSET_REPOSITORIES.md](ASSET_REPOSITORIES.md), open its worktree, and read its `AGENTS.md` completely. Gate with SeedDesk work; SeedDesk files never name configured repositories.
 - Gallery fixtures open fixed-data main windows in `style_gallery::profiles` and `keep` as `main-<profile>` (`TestWindow`: keep `repaint()`). Host-named repos appear in the `repositories` area, two apps in review pictures; `repositories/notes.txt` lists omissions. For missing pictures, inspect own-role mappings and disclose the rendering gap.
@@ -1054,7 +833,7 @@ $SEEDDESK_MUTATOR_SEND_PICTURE_CLIENT --seeddesk-mutator-send-picture .artifacts
 $SEEDDESK_MUTATOR_SEND_PICTURE_CLIENT --seeddesk-mutator-send-picture .artifacts/style-gallery/<name>/review-apps.png
 ```
 
-Add full-size detail shots changed beyond those tiles and high-contrast pictures for light themes; explain any missing tiles. State references/design choices, blur/moving-effect costs, and meaningful choices with your recommendation. Explain that only shell review pictures include the screen effect (Accessibility can remove it); other pictures show programs before broker composition.
+Add full-size detail shots changed beyond those tiles and high-contrast pictures for light themes; explain any missing tiles. State references/design choices, blur/moving-effect costs, and meaningful choices with your recommendation. Explain that gallery pictures show nothing of the theme's bundle materials or module (screen effects, living background, background world); judge those under Try.
 
 ## Handing it over
 
@@ -1065,4 +844,4 @@ Run `make fmt`, commit, required Flake Gate for flagged tests, then final clean-
 - A desktop handshake mismatch disables Try with its reason: restart to preview, or hold **Shift** for **Merge untested**.
 - Coordinator children follow their assigned gate mode and return work with `report_to_coordinator`; the coordinator earns the offer.
 
-A Settings window opened after Try lists the new theme; the person selects and Applies it, pushing published roles to running programs including Mutator. New skins require builds carrying them (older running programs fall back to supported/house/standard). App previews affect future launches, not running instances. After landing, it remains a normal theme choice and Original remains available.
+A Settings window opened after Try lists the new theme; the person selects and Applies it, pushing published roles to running programs including Mutator. New recipe operations require builds that can read them (older running programs draw a control whose recipe they cannot read standard). App previews affect future launches, not running instances. After landing, it remains a normal theme choice and Original remains available.

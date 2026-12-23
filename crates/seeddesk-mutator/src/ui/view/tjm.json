@@ -52,6 +52,16 @@
       "theme-ratchet"
     ]
   },
+  "header_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-ui"
+    ],
+    "flake": true
+  },
   "inspection.rs": {
     "jobs": [
       "fmt-seeddesk-mutator",

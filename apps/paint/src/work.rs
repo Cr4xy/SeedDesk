@@ -1,39 +1,47 @@
 //! Paint's finite work lanes. A blocked operation keeps its admission; newer
 //! requests replace one pending request and never start a second worker.
-use seeddesk_app_storage::owned_work::{Completion, OwnedWorkSlot, WorkerReply};
-use std::sync::mpsc::{self, Receiver};
+use seeddesk_app_storage::owned_work::{Completion, OwnedWorkLane, WorkerReply};
+use std::sync::Arc;
+
+/// Brings the window's event loop round once a worker has finished.
+pub type Wake = Arc<dyn Fn() + Send + Sync>;
+/// How a test finishes the work itself.
+#[cfg(test)]
+pub type Executor<J, R> = Box<dyn FnMut(J) -> std::sync::mpsc::Receiver<R>>;
 
 pub struct Lane<J, R> {
-    slot: OwnedWorkSlot<R>,
+    lane: OwnedWorkLane<R>,
+    work: fn(J) -> R,
     pending: Option<J>,
     active: Option<J>,
-    pub executor: Box<dyn FnMut(J) -> Receiver<R>>,
+    /// Ordinary app fixtures finish each request at once. Tests of admission
+    /// and completion replace this with a held channel, without scheduling or
+    /// sleeps, and one of the worker itself takes it away.
+    #[cfg(test)]
+    pub executor: Option<Executor<J, R>>,
 }
 impl<J: Clone + Send + 'static, R: Send + 'static> Lane<J, R> {
     pub fn new(work: fn(J) -> R) -> Self {
         Self {
-            slot: OwnedWorkSlot::default(),
+            lane: OwnedWorkLane::default(),
+            work,
             pending: None,
             active: None,
-            executor: Box::new(move |job| {
-                let (send, receive) = mpsc::channel();
-                #[cfg(not(test))]
-                let _ = std::thread::Builder::new()
-                    .name("paint-work".into())
-                    .spawn(move || {
-                        let _ = send.send(work(job));
-                    });
-                // Ordinary app fixtures explicitly finish this request. Tests
-                // of admission and completion replace this executor with a
-                // held channel, without scheduling or sleeps.
-                #[cfg(test)]
+            #[cfg(test)]
+            executor: Some(Box::new(move |job| {
+                let (send, receive) = std::sync::mpsc::channel();
                 let _ = send.send(work(job));
                 receive
-            }),
+            })),
         }
     }
+    /// Have what is started from now on call `wake` once its result can be polled, or once it
+    /// stopped without one.
+    pub fn wake_with(&mut self, wake: &Wake) {
+        self.lane.wake_with(Arc::clone(wake));
+    }
     pub fn submit(&mut self, job: J) {
-        if self.slot.is_busy() {
+        if self.lane.work.is_busy() {
             self.pending = Some(job);
         } else {
             self.start(job);
@@ -41,30 +49,30 @@ impl<J: Clone + Send + 'static, R: Send + 'static> Lane<J, R> {
     }
     fn start(&mut self, job: J) {
         self.active = Some(job.clone());
-        let executor = &mut self.executor;
-        self.slot
-            .start_foreground(|| executor(job))
-            .expect("idle work lane");
+        #[cfg(test)]
+        if let Some(executor) = &mut self.executor {
+            self.lane
+                .work
+                .start_foreground(|| executor(job))
+                .expect("idle work lane");
+            return;
+        }
+        let work = self.work;
+        let started = self.lane.start(false, move || work(job));
+        debug_assert!(started, "idle work lane");
     }
     pub fn discard_pending(&mut self) {
         self.pending = None;
     }
-    pub fn take_pending(&mut self) -> Option<J> {
-        self.pending.take()
+    /// The request being worked on now.
+    pub fn active(&self) -> Option<&J> {
+        self.active.as_ref()
     }
     pub fn busy(&self) -> bool {
-        self.slot.is_busy() || self.pending.is_some()
+        self.lane.work.is_busy() || self.pending.is_some()
     }
     pub fn poll(&mut self) -> Option<(J, Result<R, crate::messages::Notice>)> {
-        self.poll_with(|_, _, _| {})
-    }
-    /// [`Self::poll`], letting `adjust` change the waiting request from what
-    /// the finished one did, before the waiting one starts.
-    pub fn poll_with(
-        &mut self,
-        adjust: impl FnOnce(&J, &Result<R, crate::messages::Notice>, &mut J),
-    ) -> Option<(J, Result<R, crate::messages::Notice>)> {
-        let received = self.slot.try_receive()?;
+        let received = self.lane.work.try_receive()?;
         let (result, completion) = match received.reply {
             WorkerReply::Answer(answer) => (Ok(answer), Completion::Succeeded),
             WorkerReply::Disconnected => (
@@ -75,12 +83,12 @@ impl<J: Clone + Send + 'static, R: Send + 'static> Lane<J, R> {
                 Completion::Failed,
             ),
         };
-        self.slot
+        self.lane
+            .work
             .accept(&received.token, completion)
             .expect("owned completion");
         let completed = self.active.take().expect("active work identity");
-        if let Some(mut job) = self.pending.take() {
-            adjust(&completed, &result, &mut job);
+        if let Some(job) = self.pending.take() {
             self.start(job);
         }
         Some((completed, result))
@@ -105,5 +113,28 @@ mod tests {
         requests.borrow()[1].1.send(3).unwrap();
         assert_eq!(lane.poll(), Some((3, Ok(3))));
         assert!(!lane.busy());
+    }
+
+    #[test]
+    fn a_finished_worker_wakes_the_window_when_its_answer_can_be_read() {
+        // A panic ends a worker as surely as an answer does, and is heard of as soon.
+        for (job, answer) in [(4, Some(8)), (-1, None)] {
+            let mut lane = Lane::new(|value: i32| {
+                assert!(value >= 0, "a worker that stops without an answer");
+                value * 2
+            });
+            lane.executor = None;
+            let (rang, rings) = std::sync::mpsc::channel();
+            let wake: Wake = Arc::new(move || {
+                let _ = rang.send(());
+            });
+            lane.wake_with(&wake);
+            lane.submit(job);
+            rings.recv().expect("the worker rings before it is gone");
+            let (done, result) = lane.poll().expect("what it rang for is there");
+            assert_eq!(done, job);
+            assert_eq!(result.ok(), answer);
+            assert!(!lane.busy());
+        }
     }
 }

@@ -1,4 +1,5 @@
-use super::{Face, Font, GlyphMetrics};
+use super::{Font, GlyphMetrics};
+use seeddesk_ui::appearance::theme::FaceKey;
 use seeddesk_ui::text_layout::FaceId;
 use std::{
     collections::BTreeMap,
@@ -15,7 +16,11 @@ const MAX_GLYPHS: usize = 4096;
 pub(super) enum GlyphFace {
     #[cfg(test)]
     Text,
-    Indexed(u64),
+    /// Built-in/system face rasterized independently of theme bundles.
+    BuiltIn(u64),
+    /// Verified theme-bundled face, kept strictly disjoint from built-in and
+    /// `TrustedSurface` lookups even under a hypothetical `FaceId` collision.
+    Bundled(u64),
     /// A face a theme or the person sets text in other than the ordinary one.
     #[cfg(test)]
     Emoji,
@@ -86,10 +91,13 @@ impl GlyphRasters {
 /// is ever out of date: a face the theme or the person changes is another key.
 #[derive(Default)]
 pub(super) struct Metrics {
-    indexed: BTreeMap<(u64, u16, u32), GlyphMetrics>,
-    /// By the face chosen before the font's own, which decides with it and
-    /// the fixed fallbacks which face sets the character.
-    characters: BTreeMap<(Face, char, u32), GlyphMetrics>,
+    /// Keyed by `(bundled, face_id, glyph, size_bits)` so bundled theme faces
+    /// can never satisfy built-in / `TrustedSurface` metric lookups.
+    indexed: BTreeMap<(bool, u64, u16, u32), GlyphMetrics>,
+    /// By the face chosen before the font's own (including any verified bundle
+    /// font), which decides with it and the fixed fallbacks which face sets the
+    /// character.
+    characters: BTreeMap<(FaceKey, char, u32), GlyphMetrics>,
     lines: BTreeMap<u32, (f32, f32)>,
 }
 
@@ -112,7 +120,7 @@ fn get_or_measure<K: Ord, M: Copy>(
 pub(super) struct Run<'f> {
     font: &'f Font,
     size: f32,
-    chosen: Option<Face>,
+    chosen: Option<FaceKey>,
     held: MutexGuard<'f, Metrics>,
 }
 
@@ -131,22 +139,24 @@ impl<'f> Run<'f> {
 
     pub(super) fn indexed(&mut self, face: FaceId, glyph: u16) -> GlyphMetrics {
         let (font, size) = (self.font, self.size);
+        let bundled = font.resolve_bundled_face(face);
         get_or_measure(
             &mut self.held.indexed,
-            (face.0, glyph, size.to_bits()),
-            || font.measure_indexed(face, glyph, size),
+            (bundled.is_some(), face.0, glyph, size.to_bits()),
+            || font.measure_indexed_resolved(face, bundled.as_ref(), glyph, size),
         )
     }
 
     pub(super) fn character(&mut self, character: char) -> GlyphMetrics {
         let (font, size) = (self.font, self.size);
-        let chosen = *self.chosen.get_or_insert_with(|| font.chosen_face());
+        let chosen = *self.chosen.get_or_insert_with(|| font.chosen_face_key());
         get_or_measure(
             &mut self.held.characters,
             (chosen, character, size.to_bits()),
             || {
-                let (face, glyph) = font.glyph(character);
-                font.measure_indexed(face.id, glyph, size)
+                let (face, glyph) = font.glyph_id(character);
+                let bundled = font.resolve_bundled_face(face);
+                font.measure_indexed_resolved(face, bundled.as_ref(), glyph, size)
             },
         )
     }

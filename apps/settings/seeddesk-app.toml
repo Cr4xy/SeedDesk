@@ -104,10 +104,10 @@ keywords = ["環境設定", "構成", "コントロールパネル", "システ�
 [[places]]
 section = "appearance"
 title = "Appearance"
-keywords = ["Desktop background", "Wallpaper", "Background picture", "Lock screen background", "Accent color", "Fonts", "Text size"]
+keywords = ["Themes", "Theme", "Dark", "Light"]
 [places.locales.de]
 title = "Erscheinungsbild"
-keywords = ["Desktophintergrund", "Hintergrundbild", "Hintergrund des Sperrbildschirms", "Akzentfarbe", "Schriftarten", "Textgröße"]
+keywords = ["Designs", "Design", "Desktop-Thema", "Dunkel", "Hell"]
 [places.locales.fr]
 title = "Apparence"
 [places.locales.es]
@@ -134,20 +134,108 @@ title = "모양"
 title = "外観"
 
 [[places]]
+section = "appearance-background"
+title = "Desktop background"
+keywords = ["Wallpaper", "Background picture", "Solid color background", "Lock screen background"]
+[places.locales.de]
+title = "Desktophintergrund"
+keywords = ["Hintergrundbild", "Einfarbiger Hintergrund", "Hintergrund des Sperrbildschirms"]
+[places.locales.fr]
+title = "Arrière-plan du bureau"
+[places.locales.es]
+title = "Fondo del escritorio"
+[places.locales.pt_BR]
+title = "Plano de fundo da área de trabalho"
+[places.locales.it]
+title = "Sfondo del desktop"
+[places.locales.nl]
+title = "Bureaubladachtergrond"
+[places.locales.pl]
+title = "Tło pulpitu"
+[places.locales.ru]
+title = "Фон рабочего стола"
+[places.locales.uk]
+title = "Фон стільниці"
+[places.locales.tr]
+title = "Masaüstü arka planı"
+[places.locales.zh_CN]
+title = "桌面背景"
+[places.locales.ko]
+title = "바탕 화면 배경"
+[places.locales.ja]
+title = "デスクトップの背景"
+
+[[places]]
+section = "appearance-text"
+title = "Colors & text"
+keywords = ["Accent color", "Fonts", "Interface text", "Monospace font", "Text size"]
+[places.locales.de]
+title = "Farben und Text"
+keywords = ["Akzentfarbe", "Schriftarten", "Oberflächentext", "Festbreitenschrift", "Textgröße"]
+[places.locales.fr]
+title = "Couleurs et texte"
+[places.locales.es]
+title = "Colores y texto"
+[places.locales.pt_BR]
+title = "Cores e texto"
+[places.locales.it]
+title = "Colori e testo"
+[places.locales.nl]
+title = "Kleuren en tekst"
+[places.locales.pl]
+title = "Kolory i tekst"
+[places.locales.ru]
+title = "Цвета и текст"
+[places.locales.uk]
+title = "Кольори та текст"
+[places.locales.tr]
+title = "Renkler ve metin"
+[places.locales.zh_CN]
+title = "颜色和文字"
+[places.locales.ko]
+title = "색상 및 텍스트"
+[places.locales.ja]
+title = "色と文字"
+
+[[places]]
 section = "fun"
 title = "Fun"
-keywords = ["Pointer fun", "Pointer swing", "Swinging pointer", "Pendulum", "Double pendulum", "Weight", "Gravity", "Bounce off screen edges", "Sleeping pointer", "Falling asleep", "Dizzy pointer", "Comet tail", "Typing sparks", "Sparks", "Typing streak", "Combo"]
+keywords = ["Pointer fun", "Pointer swing", "Pendulum", "Double pendulum", "Bounce off screen edges", "Falling asleep", "Comet tail", "Typing sparks", "Sparks", "Typing streak", "Combo", "Hang and swing", "Throw", "Companion", "Sproutling", "Streak counter"]
 [places.locales.de]
 title = "Spaß"
-keywords = ["Spaß mit dem Zeiger", "Zeigerschwung", "Schwingender Zeiger", "Pendel", "Doppelpendel", "Gewicht", "Schwerkraft", "Am Bildschirmrand abprallen", "Schlafender Zeiger", "Einschlafen", "Schwindeliger Zeiger", "Kometenschweif", "Funken beim Tippen", "Funken", "Tippserie", "Combo"]
+keywords = ["Spaß mit dem Zeiger", "Zeigerschwung", "Pendel", "Doppelpendel", "Am Bildschirmrand abprallen", "Einschlafen", "Kometenschweif", "Funken beim Tippen", "Funken", "Tippserie", "Combo", "Pendeln am Griffpunkt", "Werfen", "Begleiter", "Keimling", "Serienzähler"]
+[places.locales.fr]
+title = "Amusement"
+[places.locales.es]
+title = "Diversión"
+[places.locales.pt_BR]
+title = "Diversão"
+[places.locales.it]
+title = "Divertimento"
+[places.locales.nl]
+title = "Leuk"
+[places.locales.pl]
+title = "Zabawa"
+[places.locales.ru]
+title = "Развлечения"
+[places.locales.uk]
+title = "Розваги"
+[places.locales.tr]
+title = "Eğlence"
+[places.locales.zh_CN]
+title = "趣味"
+[places.locales.ko]
+title = "재미"
+[places.locales.ja]
+title = "お楽しみ"
 
 [[places]]
 section = "accessibility"
 title = "Accessibility"
-keywords = ["Screen reader", "Screen magnification", "Zoom", "Sticky keys", "Slow keys", "Bounce keys", "Mouse keys", "High contrast", "Reduce motion", "Pointer size"]
+keywords = ["Screen reader", "Screen magnification", "Zoom", "Sticky keys", "Slow keys", "Bounce keys", "Mouse keys", "High contrast", "Reduce motion", "Pointer size", "Dwell clicking", "Click by resting the pointer", "Pointer"]
 [places.locales.de]
 title = "Barrierefreiheit"
-keywords = ["Bildschirmleser", "Bildschirmvergrößerung", "Vergrößerung", "Einrastfunktion", "Tastenverzögerung", "Anschlagverzögerung", "Tastaturmaus", "Hoher Kontrast", "Bewegung reduzieren", "Zeigergröße"]
+keywords = ["Bildschirmleser", "Bildschirmvergrößerung", "Vergrößerung", "Einrastfunktion", "Tastenverzögerung", "Anschlagverzögerung", "Tastaturmaus", "Hoher Kontrast", "Bewegung reduzieren", "Zeigergröße", "Verweilklicken", "Durch Verweilen des Zeigers klicken", "Zeiger"]
 [places.locales.fr]
 title = "Accessibilité"
 [places.locales.es]
@@ -176,10 +264,10 @@ title = "アクセシビリティ"
 [[places]]
 section = "language"
 title = "Language & Region"
-keywords = ["Interface language", "Region", "Date format", "Time format", "Number format", "Measurement units"]
+keywords = ["Interface language", "Region", "Date format", "Time format", "Number format", "Measurement units", "Metric", "Imperial", "24-hour clock"]
 [places.locales.de]
 title = "Sprache und Region"
-keywords = ["Oberflächensprache", "Region", "Datumsformat", "Uhrzeitformat", "Zahlenformat", "Maßeinheiten"]
+keywords = ["Oberflächensprache", "Region", "Datumsformat", "Uhrzeitformat", "Zahlenformat", "Maßeinheiten", "Metrisch", "Imperial", "24-Stunden-Uhr"]
 [places.locales.fr]
 title = "Langue et région"
 [places.locales.es]
@@ -208,10 +296,10 @@ title = "言語と地域"
 [[places]]
 section = "time"
 title = "Date & Time"
-keywords = ["Time zone", "Automatic time synchronization", "Network time (NTP)", "Set the date and time manually"]
+keywords = ["Time zone", "Automatic time synchronization", "Network time (NTP)", "Set the date and time manually", "Look up a time zone", "World clock"]
 [places.locales.de]
 title = "Datum und Uhrzeit"
-keywords = ["Zeitzone", "Automatische Zeitsynchronisierung", "Netzwerkzeit (NTP)", "Datum und Uhrzeit manuell einstellen"]
+keywords = ["Zeitzone", "Automatische Zeitsynchronisierung", "Netzwerkzeit (NTP)", "Datum und Uhrzeit manuell einstellen", "Zeitzone nachschlagen", "Weltuhr"]
 [places.locales.fr]
 title = "Date et heure"
 [places.locales.es]
@@ -240,10 +328,10 @@ title = "日付と時刻"
 [[places]]
 section = "account"
 title = "Account"
-keywords = ["Full name", "Account picture", "Avatar", "Change password"]
+keywords = ["Full name", "Account picture", "Avatar", "Change password", "Password"]
 [places.locales.de]
 title = "Benutzerkonto"
-keywords = ["Vollständiger Name", "Kontobild", "Avatar", "Passwort ändern"]
+keywords = ["Vollständiger Name", "Kontobild", "Avatar", "Passwort ändern", "Passwort"]
 [places.locales.fr]
 title = "Compte utilisateur"
 [places.locales.es]
@@ -336,10 +424,10 @@ title = "クリップボード"
 [[places]]
 section = "keyboard"
 title = "Keyboard layouts"
-keywords = ["Add a layout", "Layout switching shortcut", "Layouts in use"]
+keywords = ["Add a layout", "Layout switching shortcut", "Layouts in use", "Compose key", "Input method", "Fcitx5", "Remember a layout for each open window"]
 [places.locales.de]
 title = "Tastaturbelegungen"
-keywords = ["Tastaturbelegung hinzufügen", "Tastenkürzel zum Belegungswechsel", "Verwendete Belegungen"]
+keywords = ["Tastaturbelegung hinzufügen", "Tastenkürzel zum Belegungswechsel", "Verwendete Belegungen", "Compose-Taste", "Eingabemethode", "Fcitx5", "Tastaturbelegung für jedes offene Fenster merken"]
 [places.locales.fr]
 title = "Dispositions du clavier"
 [places.locales.es]
@@ -368,10 +456,10 @@ title = "キーボードレイアウト"
 [[places]]
 section = "keyboard-typing"
 title = "Key repeat"
-keywords = ["Repeat delay", "Repeat speed", "Typing"]
+keywords = ["Repeat delay", "Repeat speed", "Typing", "Wait before repeating", "Repetitions per second"]
 [places.locales.de]
 title = "Tastenwiederholung"
-keywords = ["Verzögerung der Wiederholung", "Geschwindigkeit der Wiederholung", "Texteingabe"]
+keywords = ["Verzögerung der Wiederholung", "Geschwindigkeit der Wiederholung", "Texteingabe", "Warten vor der Wiederholung", "Wiederholungen pro Sekunde"]
 [places.locales.fr]
 title = "Répétition des touches"
 [places.locales.es]
@@ -468,14 +556,38 @@ keywords = ["Use dictation", "Speech model", "Language you speak", "Voice typing
 [places.locales.de]
 title = "Diktieren"
 keywords = ["Diktieren verwenden", "Sprachmodell", "Gesprochene Sprache", "Spracheingabe", "Sprache zu Text"]
+[places.locales.fr]
+title = "Dictée"
+[places.locales.es]
+title = "Dictado"
+[places.locales.pt_BR]
+title = "Ditado"
+[places.locales.it]
+title = "Dettatura"
+[places.locales.nl]
+title = "Dicteren"
+[places.locales.pl]
+title = "Dyktowanie"
+[places.locales.ru]
+title = "Диктовка"
+[places.locales.uk]
+title = "Диктування"
+[places.locales.tr]
+title = "Dikte"
+[places.locales.zh_CN]
+title = "听写"
+[places.locales.ko]
+title = "받아쓰기"
+[places.locales.ja]
+title = "音声入力"
 
 [[places]]
 section = "mouse"
 title = "Mouse & Touchpad"
-keywords = ["Pointer speed", "Pointer acceleration", "Left-handed mouse", "Natural scrolling", "Tap to click", "Touchpad"]
+keywords = ["Pointer speed", "Pointer acceleration", "Left-handed mouse", "Natural scrolling", "Tap to click", "Touchpad", "Pointer", "Wheel amount", "Scroll speed", "Forget device history"]
 [places.locales.de]
 title = "Maus und Touchpad"
-keywords = ["Zeigergeschwindigkeit", "Zeigerbeschleunigung", "Maus für Linkshänder", "Natürliches Scrollen", "Tippen zum Klicken", "Touchpad"]
+keywords = ["Zeigergeschwindigkeit", "Zeigerbeschleunigung", "Maus für Linkshänder", "Natürliches Scrollen", "Tippen zum Klicken", "Touchpad", "Zeiger", "Mausrad-Schrittweite", "Scrollgeschwindigkeit", "Geräteverlauf vergessen"]
 [places.locales.fr]
 title = "Souris et pavé tactile"
 [places.locales.es]
@@ -568,10 +680,10 @@ title = "ペンとタブレット"
 [[places]]
 section = "sound"
 title = "Sound"
-keywords = ["Volume", "Mute", "Event sounds", "Typing sounds", "Playing applications"]
+keywords = ["Volume", "Mute", "Event sounds", "Typing sounds", "Playing applications", "Audio", "Listening", "Cards", "Test tone"]
 [places.locales.de]
 title = "Klang"
-keywords = ["Lautstärke", "Stummschalten", "Ereignisklänge", "Tippgeräusche", "Apps mit Tonwiedergabe"]
+keywords = ["Lautstärke", "Stummschalten", "Ereignisklänge", "Tippgeräusche", "Apps mit Tonwiedergabe", "Ton", "Aufnahme", "Soundkarten", "Testton"]
 [places.locales.fr]
 title = "Son"
 [places.locales.es]
@@ -600,10 +712,10 @@ title = "サウンド"
 [[places]]
 section = "outputs"
 title = "Sound outputs"
-keywords = ["Speakers", "Headphones", "Balance", "Default device"]
+keywords = ["Speakers", "Headphones", "Balance", "Default device", "Mono", "Stereo"]
 [places.locales.de]
 title = "Klangausgänge"
-keywords = ["Lautsprecher", "Kopfhörer", "Balance", "Standardgerät"]
+keywords = ["Lautsprecher", "Kopfhörer", "Balance", "Standardgerät", "Mono", "Stereo"]
 [places.locales.fr]
 title = "Sorties audio"
 [places.locales.es]
@@ -632,10 +744,10 @@ title = "サウンド出力"
 [[places]]
 section = "inputs"
 title = "Microphones"
-keywords = ["Microphone", "Inputs", "Microphone gain"]
+keywords = ["Microphone", "Inputs", "Microphone gain", "Monitors"]
 [places.locales.de]
 title = "Mikrofone"
-keywords = ["Mikrofon", "Eingänge", "Mikrofonverstärkung"]
+keywords = ["Mikrofon", "Eingänge", "Mikrofonverstärkung", "Monitore"]
 [places.locales.fr]
 title = "Microphones"
 [places.locales.es]
@@ -692,6 +804,70 @@ title = "固件"
 title = "펌웨어"
 [places.locales.ja]
 title = "ファームウェア"
+
+[[places]]
+section = "displays"
+title = "Displays"
+keywords = ["Monitors", "Screen resolution", "Refresh rate", "Scaling", "Orientation", "Display arrangement", "Primary display", "Mirror", "Projector", "Adaptive Sync", "VRR", "Rotate the screen", "Menu bar position"]
+[places.locales.de]
+title = "Bildschirme"
+keywords = ["Monitore", "Bildschirmauflösung", "Bildwiederholrate", "Skalierung", "Ausrichtung", "Bildschirmanordnung", "Hauptbildschirm", "Spiegeln", "Beamer", "Adaptive Sync", "VRR", "Bildschirm drehen", "Position der Menüleiste"]
+[places.locales.fr]
+title = "Écrans"
+[places.locales.es]
+title = "Pantallas"
+[places.locales.pt_BR]
+title = "Telas"
+[places.locales.it]
+title = "Schermi"
+[places.locales.nl]
+title = "Schermen"
+[places.locales.pl]
+title = "Ekrany"
+[places.locales.ru]
+title = "Экраны"
+[places.locales.uk]
+title = "Екрани"
+[places.locales.tr]
+title = "Ekranlar"
+[places.locales.zh_CN]
+title = "显示器"
+[places.locales.ko]
+title = "디스플레이"
+[places.locales.ja]
+title = "ディスプレイ"
+
+[[places]]
+section = "display-color"
+title = "Color & Night Light"
+keywords = ["Night Light", "Color temperature", "Color profiles", "ICC", "Blue light"]
+[places.locales.de]
+title = "Farbe & Nachtlicht"
+keywords = ["Nachtlicht", "Farbtemperatur", "Farbprofile", "ICC", "Blaulicht"]
+[places.locales.fr]
+title = "Couleur et éclairage nocturne"
+[places.locales.es]
+title = "Color y luz nocturna"
+[places.locales.pt_BR]
+title = "Cor e luz noturna"
+[places.locales.it]
+title = "Colore e luce notturna"
+[places.locales.nl]
+title = "Kleur en nachtlicht"
+[places.locales.pl]
+title = "Kolor i światło nocne"
+[places.locales.ru]
+title = "Цвет и ночной свет"
+[places.locales.uk]
+title = "Колір і нічне світло"
+[places.locales.tr]
+title = "Renk ve gece ışığı"
+[places.locales.zh_CN]
+title = "颜色和夜灯"
+[places.locales.ko]
+title = "색상 및 야간 조명"
+[places.locales.ja]
+title = "色と夜間モード"
 
 [[places]]
 section = "graphics"
@@ -792,10 +968,10 @@ title = "プリンター"
 [[places]]
 section = "network"
 title = "Network connections"
-keywords = ["Wi-Fi", "Join a network", "Hidden network", "eduroam", "Cable", "IP address", "DNS"]
+keywords = ["Wi-Fi", "Join a network", "eduroam", "Cable", "IP address", "DNS", "VPN", "WireGuard", "Proxy", "Hotspot", "Ethernet", "Static IP", "Saved profiles", "Airplane mode", "Captive portal", "Share Wi-Fi"]
 [places.locales.de]
 title = "Netzwerkverbindungen"
-keywords = ["WLAN", "Mit Netzwerk verbinden", "Verborgenes Netzwerk", "eduroam", "Kabel", "IP-Adresse", "DNS"]
+keywords = ["WLAN", "Mit Netzwerk verbinden", "eduroam", "Kabel", "IP-Adresse", "DNS", "VPN", "WireGuard", "Proxy", "Hotspot", "Ethernet", "Statische IP", "Gespeicherte Profile", "Flugmodus", "Anmeldeportal", "WLAN teilen"]
 [places.locales.fr]
 title = "Connexions réseau"
 [places.locales.es]
@@ -824,10 +1000,10 @@ title = "ネットワーク接続"
 [[places]]
 section = "network-activity"
 title = "Network activity"
-keywords = ["Background network traffic", "Automatic update checks", "Privacy"]
+keywords = ["Background network traffic", "Automatic update checks", "Privacy", "Official SeedDesk update checks", "Security advisories"]
 [places.locales.de]
 title = "Netzwerkaktivität"
-keywords = ["Netzwerkverkehr im Hintergrund", "Automatische Update-Prüfungen", "Datenschutz"]
+keywords = ["Netzwerkverkehr im Hintergrund", "Automatische Update-Prüfungen", "Datenschutz", "Offizielle SeedDesk-Update-Prüfungen", "Sicherheitshinweise"]
 [places.locales.fr]
 title = "Activité réseau"
 [places.locales.es]
@@ -856,10 +1032,10 @@ title = "ネットワークアクティビティ"
 [[places]]
 section = "bluetooth"
 title = "Bluetooth"
-keywords = ["Search for devices", "Connect", "Remembered devices", "Forget a device"]
+keywords = ["Search for devices", "Connect", "Remembered devices", "Forget a device", "Pair", "Pairing", "Passkey", "File transfers", "Send files", "Receive files", "OBEX"]
 [places.locales.de]
 title = "Bluetooth"
-keywords = ["Geräte suchen", "Verbinden", "Gespeicherte Geräte", "Gerät vergessen"]
+keywords = ["Geräte suchen", "Verbinden", "Gespeicherte Geräte", "Gerät vergessen", "Koppeln", "Kopplung", "Hauptschlüssel", "Dateiübertragung", "Dateien senden", "Dateien empfangen", "OBEX"]
 [places.locales.fr]
 title = "Bluetooth"
 [places.locales.es]
@@ -892,14 +1068,70 @@ keywords = ["Remember screen sharing", "Game streaming", "Sunshine", "Forget a p
 [places.locales.de]
 title = "Bildschirmfreigabe"
 keywords = ["Bildschirmfreigabe merken", "Spiele-Streaming", "Sunshine", "Programm vergessen"]
+[places.locales.fr]
+title = "Partage d'écran"
+[places.locales.es]
+title = "Uso compartido de pantalla"
+[places.locales.pt_BR]
+title = "Compartilhamento de tela"
+[places.locales.it]
+title = "Condivisione schermo"
+[places.locales.nl]
+title = "Schermdeling"
+[places.locales.pl]
+title = "Udostępnianie ekranu"
+[places.locales.ru]
+title = "Демонстрация экрана"
+[places.locales.uk]
+title = "Демонстрація екрана"
+[places.locales.tr]
+title = "Ekran paylaşımı"
+[places.locales.zh_CN]
+title = "屏幕共享"
+[places.locales.ko]
+title = "화면 공유"
+[places.locales.ja]
+title = "画面共有"
+
+[[places]]
+section = "power"
+title = "Power & Battery"
+keywords = ["Battery", "Charge limit", "Power profile", "Sleep", "Suspend", "Hibernate", "Screen blank", "Lid close", "Brightness", "Auto-brightness", "Keyboard backlight", "Auto-lock", "Lock after", "Screen lock timeout", "Keep awake"]
+[places.locales.de]
+title = "Energie & Akku"
+keywords = ["Akku", "Ladegrenze", "Energieprofil", "Schlafmodus", "Bereitschaft", "Ruhezustand", "Bildschirm dunkel schalten", "Deckel schließen", "Helligkeit", "Automatische Helligkeit", "Tastaturbeleuchtung", "Automatische Sperre", "Sperren nach", "Zeit bis zur Bildschirmsperre", "Wach halten"]
+[places.locales.fr]
+title = "Alimentation et batterie"
+[places.locales.es]
+title = "Energía y batería"
+[places.locales.pt_BR]
+title = "Energia e bateria"
+[places.locales.it]
+title = "Alimentazione e batteria"
+[places.locales.nl]
+title = "Energie en accu"
+[places.locales.pl]
+title = "Zasilanie i bateria"
+[places.locales.ru]
+title = "Питание и батарея"
+[places.locales.uk]
+title = "Живлення й акумулятор"
+[places.locales.tr]
+title = "Güç ve pil"
+[places.locales.zh_CN]
+title = "电源和电池"
+[places.locales.ko]
+title = "전원 및 배터리"
+[places.locales.ja]
+title = "電源とバッテリー"
 
 [[places]]
 section = "startup"
 title = "Startup Applications"
-keywords = ["Autostart", "Startup entries", "Start now"]
+keywords = ["Autostart", "Startup entries", "Start now", "Background permissions", "Background apps"]
 [places.locales.de]
 title = "Autostart-Anwendungen"
-keywords = ["Autostart", "Autostart-Einträge", "Jetzt starten"]
+keywords = ["Autostart", "Autostart-Einträge", "Jetzt starten", "Hintergrundberechtigungen", "Hintergrund-Apps"]
 [places.locales.fr]
 title = "Applications au démarrage"
 [places.locales.es]
@@ -924,6 +1156,38 @@ title = "自启动应用"
 title = "시작 프로그램"
 [places.locales.ja]
 title = "スタートアップアプリ"
+
+[[places]]
+section = "startup-windows"
+title = "Startup windows"
+keywords = ["Windows that start automatically"]
+[places.locales.de]
+title = "Startfenster"
+keywords = ["Fenster, die automatisch starten"]
+[places.locales.fr]
+title = "Fenêtres au démarrage"
+[places.locales.es]
+title = "Ventanas de inicio"
+[places.locales.pt_BR]
+title = "Janelas de inicialização"
+[places.locales.it]
+title = "Finestre all'avvio"
+[places.locales.nl]
+title = "Opstartvensters"
+[places.locales.pl]
+title = "Okna autostartu"
+[places.locales.ru]
+title = "Окна автозапуска"
+[places.locales.uk]
+title = "Вікна автозапуску"
+[places.locales.tr]
+title = "Başlangıç pencereleri"
+[places.locales.zh_CN]
+title = "自启动窗口"
+[places.locales.ko]
+title = "시작 창"
+[places.locales.ja]
+title = "スタートアップウィンドウ"
 
 [[places]]
 section = "window-rules"
@@ -960,10 +1224,10 @@ title = "ウィンドウルール"
 [[places]]
 section = "default-applications"
 title = "Default Applications"
-keywords = ["Web browser", "Email", "File manager", "Open with", "File types"]
+keywords = ["Web browser", "Email", "File manager", "Open with", "File types", "MIME", "Browser", "PDF"]
 [places.locales.de]
 title = "Standardanwendungen"
-keywords = ["Webbrowser", "E-Mail", "Dateiverwaltung", "Öffnen mit", "Dateitypen"]
+keywords = ["Webbrowser", "E-Mail", "Dateiverwaltung", "Öffnen mit", "Dateitypen", "MIME", "Browser", "PDF"]
 [places.locales.fr]
 title = "Applications par défaut"
 [places.locales.es]
@@ -992,10 +1256,10 @@ title = "既定のアプリ"
 [[places]]
 section = "keyrings"
 title = "Keyrings"
-keywords = ["Saved passwords", "Secrets", "Default keyring"]
+keywords = ["Saved passwords", "Secrets", "Default keyring", "Passwords"]
 [places.locales.de]
 title = "Schlüsselbunde"
-keywords = ["Gespeicherte Passwörter", "Geheimnisse", "Standard-Schlüsselbund"]
+keywords = ["Gespeicherte Passwörter", "Geheimnisse", "Standard-Schlüsselbund", "Passwörter"]
 [places.locales.fr]
 title = "Trousseaux de clés"
 [places.locales.es]
@@ -1088,10 +1352,10 @@ title = "セキュリティキー"
 [[places]]
 section = "app-repositories"
 title = "Asset Repositories"
-keywords = ["Themes", "Add a repository", "Your own apps"]
+keywords = ["Themes", "Add a repository", "Your own apps", "Theme permissions", "External repository", "Development repository"]
 [places.locales.de]
 title = "Asset-Repositories"
-keywords = ["Designs", "Repository hinzufügen", "Ihre eigenen Apps"]
+keywords = ["Designs", "Repository hinzufügen", "Ihre eigenen Apps", "Design-Berechtigungen", "Externes Repository", "Entwicklungs-Repository"]
 [places.locales.fr]
 title = "Dépôts de ressources"
 [places.locales.es]
@@ -1152,7 +1416,31 @@ title = "インストール"
 [[places]]
 section = "own-files"
 title = "Access to SeedDesk's files"
-keywords = ["Access to SeedDesk's files", "Always allow", "SeedDesk's own files", "Forget kept access"]
+keywords = ["Access to SeedDesk's files", "Always allow", "SeedDesk's own files", "Forget kept access", "Flatpak", "Sandbox", "Permissions"]
 [places.locales.de]
 title = "Zugriff auf SeedDesks Dateien"
-keywords = ["Zugriff auf SeedDesks Dateien", "Immer erlauben", "SeedDesks eigene Dateien", "Gemerkten Zugriff vergessen"]
+keywords = ["Zugriff auf SeedDesks Dateien", "Immer erlauben", "SeedDesks eigene Dateien", "Gemerkten Zugriff vergessen", "Flatpak", "Sandbox", "Berechtigungen"]
+[places.locales.fr]
+title = "Accès aux fichiers de SeedDesk"
+[places.locales.es]
+title = "Acceso a los archivos de SeedDesk"
+[places.locales.pt_BR]
+title = "Acesso aos arquivos do SeedDesk"
+[places.locales.it]
+title = "Accesso ai file di SeedDesk"
+[places.locales.nl]
+title = "Toegang tot bestanden van SeedDesk"
+[places.locales.pl]
+title = "Dostęp do plików SeedDesk"
+[places.locales.ru]
+title = "Доступ к файлам SeedDesk"
+[places.locales.uk]
+title = "Доступ до файлів SeedDesk"
+[places.locales.tr]
+title = "SeedDesk dosyalarına erişim"
+[places.locales.zh_CN]
+title = "访问 SeedDesk 的文件"
+[places.locales.ko]
+title = "SeedDesk 파일 접근"
+[places.locales.ja]
+title = "SeedDesk のファイルへのアクセス"

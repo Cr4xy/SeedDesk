@@ -46,7 +46,7 @@ struct Pending {
 pub(super) enum DeferredAction {
     Open,
     Rename,
-    Permissions,
+    Properties,
 }
 
 struct RememberedModel {
@@ -473,6 +473,28 @@ impl App {
         true
     }
 
+    /// A tab shown again brings the listing it was left with, whose choice
+    /// the new reading then keeps as any refresh does.
+    pub(super) fn adopt_tab_listing(&mut self, window: Window) -> bool {
+        if self.natively_listed_root() || !self.main_listing_available {
+            return false;
+        }
+        self.showing_remembered = true;
+        self.install_listing_window(window, true);
+        self.reload();
+        true
+    }
+
+    /// Whether the open folder, or a search of it, has been read whole and
+    /// nothing is still on its way to the rows or the choice.
+    pub(super) fn listing_settled(&self) -> bool {
+        let read = match &self.file_search {
+            Some(search) => search.complete && !search.has_pending_model_work(),
+            None => !self.reading_directory() && !self.showing_remembered,
+        };
+        read && !self.listing_busy()
+    }
+
     pub(crate) fn uses_listing_model(&self) -> bool {
         self.listing.shown.is_some()
     }
@@ -537,6 +559,7 @@ impl App {
                     .any(|w| w.starts_with('.'));
             Query {
                 sort: self.sort,
+                directories_first: self.directories_first,
                 arrival_order: !search.sorted && search.received_first,
                 show_hidden: wants_hidden,
                 kinds: self.kinds.clone(),
@@ -549,6 +572,7 @@ impl App {
         } else {
             Query {
                 sort: self.sort,
+                directories_first: self.directories_first,
                 arrival_order: false,
                 show_hidden: self.show_hidden,
                 kinds: self.kinds.clone(),
@@ -710,6 +734,14 @@ impl App {
             && layout::table(self)
                 .drawn()
                 .any(|index| self.row(index).is_none())
+    }
+
+    /// The model's reader is busy reading the open folder again.
+    pub(super) fn listing_refreshing(&self) -> bool {
+        self.listing
+            .active
+            .as_ref()
+            .is_some_and(|pending| matches!(pending.kind, Kind::Read(_)))
     }
 
     pub(super) fn listing_working(&self) -> bool {
@@ -1263,9 +1295,10 @@ impl App {
                 self.listing.reveal = None;
                 self.chosen_by_the_person = false;
                 if !missing.is_empty() {
-                    self.notice.say(Words::trouble(format!(
-                        "{} requested items are missing or could not be read in this folder.",
-                        missing.len()
+                    self.notice.say(Words::trouble(ui::plural(
+                        "file_manager.items.missing",
+                        missing.len(),
+                        &[("count", &crate::regional::integer(missing.len()))],
                     )));
                 }
                 cleanup.retire(missing);
@@ -1336,9 +1369,9 @@ impl App {
                 if usize::try_from(window.summary.count).is_err() {
                     drop(window);
                     self.listing_succeeded = false;
-                    self.notice.say(Words::trouble(
+                    self.notice.say(Words::trouble(ui::text(
                         "This folder has more rows than this machine can address.",
-                    ));
+                    )));
                     return true;
                 }
                 if self
@@ -1462,7 +1495,7 @@ impl App {
                 } else if read.is_some() && !self.navigating && self.stable_rows.protected() {
                     drop(self.listing.deferred.replace((window, true)));
                 } else if matches!(pending.kind, Kind::Query | Kind::Search)
-                    && self.press.armed().is_some()
+                    && (self.press.armed().is_some() || self.marquee.is_some())
                 {
                     drop(self.listing.deferred.replace((window, false)));
                 } else {
@@ -1532,6 +1565,8 @@ impl App {
         }
         self.service_listing_model();
         self.finish_listing_activation();
+        self.restore_tab_view();
+        self.continue_look_step();
         true
     }
 
@@ -1548,7 +1583,7 @@ impl App {
         match action {
             DeferredAction::Open => self.open_selection(),
             DeferredAction::Rename => self.begin_rename(),
-            DeferredAction::Permissions => self.begin_permissions(),
+            DeferredAction::Properties => self.begin_properties(),
         }
     }
 
@@ -1694,6 +1729,7 @@ impl App {
         // pointer. A held press still owns its original identity and geometry.
         if self.renaming()
             || self.press.armed().is_some()
+            || self.marquee.is_some()
             || self
                 .listing
                 .deferred
@@ -1950,6 +1986,9 @@ impl App {
                         .map(|dialog| (dialog.identity, cleanup));
                 }
             }
+            SelectionPurpose::Properties => {
+                self.show_properties(crate::deletion::Paths::retained(paths, cleanup), None);
+            }
             SelectionPurpose::Rename => {
                 self.prepare_bulk_rename(paths.clone());
                 cleanup.retire(paths);
@@ -1994,7 +2033,6 @@ impl App {
                 replace_keyed_retained(&mut self.listing.clipboard, (export, offered, cleanup));
                 self.clip_notice(cut, single.as_deref(), count);
             }
-            _ => cleanup.retire(paths),
         }
     }
 

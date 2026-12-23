@@ -27,7 +27,8 @@ use task_manager_metrics::system::{MachineMonitor, Monitor};
 /// Where the history is kept, below the account's state directory. The window
 /// asks for exactly this file over the connection.
 const DIRECTORY: &str = "seeddesk-task-manager-recorder";
-/// Must match the window's history format version; bump filename on format changes.
+/// The name the window's `remote` module asks for; a change to the lines' format gives it a new
+/// one. The window's own measurement on its own machine numbers its files separately.
 const HISTORY: &str = "history-v13.log";
 
 fn main() -> ExitCode {

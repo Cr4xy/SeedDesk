@@ -596,24 +596,12 @@ fn laid_out(
     let row_height = style.row_height.max(1);
     let rows_in = |height: i32| usize::try_from(height / row_height).unwrap_or(0);
     let lines = |across: usize| rows.count.div_ceil(across.max(1));
-    // Compute vertical scrollbar from full width to avoid circularity, then recheck if a sideways
-    // bar reduces body height.
-    let mut side = lines(rows.across(below.width)) > rows_in(below.height);
-    let wide_for = |side: bool| {
-        sideways.map_or_else(Wide::default, |sideways| {
-            let width = below.width - if side { style.scrollbar_width } else { 0 };
-            Wide::of(columns, sideways.frozen, width)
-        })
-    };
-    if !side && wide_for(false).scrolls() {
-        side = lines(1) > rows_in(below.height - style.scrollbar_width);
-    }
-    let wide = wide_for(side);
-    let (rows_area, track) = if side {
-        below.split_right(style.scrollbar_width)
-    } else {
-        (below, Rect::EMPTY)
-    };
+    // The bar's room is kept whether or not the rows scroll, so that columns and tiles stay where
+    // they are while rows come and go.
+    let (rows_area, track) = below.split_right(style.scrollbar_width);
+    let wide = sideways.map_or_else(Wide::default, |sideways| {
+        Wide::of(columns, sideways.frozen, rows_area.width)
+    });
     let (body, foot) = if wide.scrolls() {
         rows_area.split_bottom(style.scrollbar_width)
     } else {
@@ -627,7 +615,11 @@ fn laid_out(
     };
     let extent = Extent::new(lines(across), visible);
     let first = scroll.within(extent);
-    let bar = scroll.bar(track, extent).inset(style.thumb_inset);
+    let bar = if extent.scrolls() {
+        scroll.bar(track, extent).inset(style.thumb_inset)
+    } else {
+        Scrollbar::NONE
+    };
 
     let (spans, frozen, still, moving, across_bar, content_width, offset) = match sideways {
         Some(sideways) => {
@@ -1475,7 +1467,9 @@ pub fn sort_mark(canvas: &mut Canvas, area: Rect, ascending: bool, colour: u32) 
 }
 
 /// Draw the rows in sight on their faces, each cell handed to `cell` to fill.
-/// Nothing is drawn outside the body.
+/// Nothing is drawn outside the body, and a row of which nothing would show —
+/// past the body's edge, or beside what a partial frame repaints — is passed
+/// over without asking `cell`, which therefore only draws.
 pub fn paint_rows(
     canvas: &mut Canvas,
     table: &Table,
@@ -1487,6 +1481,9 @@ pub fn paint_rows(
     canvas.clipped(table.body, |canvas| {
         for index in table.drawn() {
             let row = table.row(index);
+            if !canvas.reaches(row) {
+                continue;
+            }
             let looks = look(index);
             paint_row(canvas, row, index, looks, style);
             for (column, spec) in columns.iter().enumerate() {
@@ -1604,9 +1601,23 @@ impl Widths {
             .collect()
     }
 
+    /// Widths chosen earlier, one per column, for a window that keeps them
+    /// from one run to the next.
+    #[must_use]
+    pub const fn chosen(chosen: Vec<Option<i32>>) -> Self {
+        Self { chosen, drag: None }
+    }
+
+    /// The width chosen for one column, or nothing while it stands at its
+    /// declared one.
+    #[must_use]
+    pub fn width(&self, column: usize) -> Option<i32> {
+        self.chosen.get(column).copied().flatten()
+    }
+
     /// Starts resizing `divider` at `x`, returning whether it exists.
-    /// Snapshots all non-Fill columns at their current laid-out widths so narrow tables do not
-    /// re-squeeze them and cause the divider to drift from the pointer.
+    /// Snapshots every non-Fill column a narrow table has squeezed at its laid-out width, so the
+    /// table does not squeeze it again and make the divider drift from the pointer.
     pub fn press(&mut self, table: &Table, columns: &[Column<'_>], divider: usize, x: i32) -> bool {
         let (Some(left), Some(right)) = (table.spans.get(divider), table.spans.get(divider + 1))
         else {
@@ -1615,7 +1626,14 @@ impl Widths {
         self.chosen = columns
             .iter()
             .zip(&table.spans)
-            .map(|(column, (_, width))| (!column.width.fills()).then_some(*width))
+            .enumerate()
+            .map(|(index, (column, (_, width)))| match column.width {
+                Width::Fill { .. } => None,
+                Width::Fixed {
+                    width: declared, ..
+                } if declared == *width => self.width(index),
+                Width::Fixed { .. } | Width::Share { .. } => Some(*width),
+            })
             .collect();
         self.drag = Some(Drag {
             divider,
@@ -1767,8 +1785,10 @@ mod tests {
         );
 
         let short = table(&text, 5, 0);
-        assert!(!short.bar.is_shown() && short.body.width == 400 && short.visible == 10);
+        assert!(!short.bar.is_shown() && short.bar.track.is_empty() && short.visible == 10);
         let long = table(&text, 50, 0);
+        // No column moves when there come to be more rows than fit.
+        assert_eq!((short.body, &short.headings), (long.body, &long.headings));
         assert!(
             long.bar.is_shown() && long.body.width == 400 - TableStyle::standard().scrollbar_width
         );
@@ -1942,6 +1962,16 @@ mod tests {
             )
         );
 
+        // Only a column the table squeezed, or one beside the divider, gets a
+        // width of its own; what was chosen earlier stays chosen.
+        let mut kept = Widths::chosen(vec![None, Some(90), None]);
+        let t = laid(&kept, 500);
+        assert_eq!((t.spans[1].1, t.spans[2].1), (90, 104));
+        assert!(kept.press(&t, &kept.applied(&cols), 0, 100));
+        assert_eq!((kept.width(1), kept.width(2)), (Some(90), None));
+        assert!(kept.drag(&cols, 95) && kept.release());
+        assert_eq!((kept.width(1), kept.width(2)), (Some(95), None));
+
         let sheet = |count: usize, across: usize| {
             let mut specs = vec![Column::fixed("Recorded", 100, 100).aligned(Align::Left)];
             specs.extend((0..count).map(|_| Column::share("Weight", 80, 200)));
@@ -1982,6 +2012,28 @@ mod tests {
     }
 
     #[test]
+    fn a_partial_frame_asks_only_for_the_rows_it_repaints() {
+        let text = Text::new().expect("font");
+        let (style, long) = (table_style(), table(&text, 50, 0));
+        let mut bytes = vec![0_u8; 420 * 300 * 4];
+        let mut canvas = Canvas::new(&mut bytes, 420, 300, 1);
+        let mut rows = std::collections::BTreeSet::new();
+        canvas.clipped(long.row(3).union(long.row(4)), |canvas| {
+            super::paint_rows(
+                canvas,
+                &long,
+                &COLUMNS,
+                &style,
+                |_| RowLook::default(),
+                |_, cell| {
+                    rows.insert(cell.row);
+                },
+            );
+        });
+        assert!(rows.into_iter().eq([3, 4]));
+    }
+
+    #[test]
     fn table_painting_bevelled_style_and_inspection() {
         let text = Text::new().expect("font");
         let style = table_style();
@@ -2006,7 +2058,17 @@ mod tests {
             },
             |_, cell| written.push((cell.row, cell.column)),
         );
-        assert_eq!(written.len(), long.drawn().len() * COLUMNS.len());
+        let in_sight: Vec<usize> = long
+            .drawn()
+            .filter(|row| !long.row(*row).intersect(long.body).is_empty())
+            .collect();
+        assert!(in_sight.len() + 1 >= long.drawn().len());
+        let cells = |rows: &[usize]| -> Vec<(usize, usize)> {
+            rows.iter()
+                .flat_map(|row| (0..COLUMNS.len()).map(move |column| (*row, column)))
+                .collect()
+        };
+        assert_eq!(written, cells(&in_sight), "every cell in sight, once");
         let px = |a: Rect| canvas.pixel(a.x + 1, a.y + 1);
         assert_eq!(
             (

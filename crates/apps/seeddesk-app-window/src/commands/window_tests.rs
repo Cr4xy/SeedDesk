@@ -208,6 +208,40 @@ fn idle_toolbar_help_paints_after_its_delay_and_disappears_on_motion() {
 }
 
 #[test]
+fn moving_over_the_toolbar_repaints_the_buttons_it_crosses_and_says_nothing() {
+    use crate::frames::Damage;
+    let mut window = probe(640);
+    window.screen_reader();
+    let table = window.app().commands(window.window());
+    let area = window.app().command_toolbar(window.window()).unwrap();
+    let buttons = table.toolbar(area.area, &Text::new().unwrap()).buttons;
+    let (first, second) = (buttons[0].1, buttons[1].1);
+    window.hover(first);
+    let lit = window.frame();
+    let (painted, described) = (window.painted(), window.described());
+    for x in first.x + 2..first.right() - 2 {
+        window.move_to(f64::from(x), f64::from(first.centre_y()));
+    }
+    assert_eq!(window.painted(), painted, "the same button stays lit");
+    window.hover(second);
+    assert_eq!(window.painted(), painted + 1);
+    assert_eq!(window.repainted(), Damage::Area(first.union(second)));
+    assert_ne!(window.frame(), lit, "another button is lit");
+    window.move_to(f64::from(second.centre_x()), 200.0);
+    assert_eq!(
+        window.repainted(),
+        Damage::Area(second),
+        "off the toolbar it goes out"
+    );
+    window.hover(first);
+    window.leave();
+    assert_eq!(window.repainted(), Damage::Area(first));
+    assert_eq!(window.described(), described, "nothing new is read out");
+    let shown = window.frame();
+    assert_eq!(shown, window.repaint(), "and no light is left behind");
+}
+
+#[test]
 fn a_press_in_the_window_is_the_windows_until_it_is_let_go_over_the_toolbar() {
     for button in [BTN_LEFT, BTN_RIGHT] {
         let mut window = probe(640);

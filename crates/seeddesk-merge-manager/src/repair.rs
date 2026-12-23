@@ -139,7 +139,9 @@ pub(super) fn reconcile_repair_chat_with(
             return Ok(true);
         }
         // Keep the record locked from the exact backend check through publication.
-        publish_repair_instruction_locked(shared, &mut state, &operation_id, None, true)?;
+        // A refusal the previous model left unanswered is the next one's to put right.
+        let notice = repair.notice.clone();
+        publish_repair_instruction_locked(shared, &mut state, &operation_id, notice, true)?;
     }
     shared.changed.notify_all();
     Ok(true)
@@ -186,6 +188,9 @@ pub(super) fn publish_repair_instruction_locked(
     }
     if new_attempt {
         repair.attempt = repair.attempt.saturating_add(1);
+        repair.returned_results = 0;
+    } else {
+        repair.returned_results = repair.returned_results.saturating_add(1);
     }
     let instruction_id = Uuid::new_v4().to_string();
     repair.instruction_id = Some(instruction_id.clone());
@@ -503,6 +508,10 @@ pub(super) fn end_repair_chat_attempt(
     ))
 }
 
+/// How often one model is told why its result was not taken. Its next result
+/// that cannot be taken either hands the repair to the next model.
+pub(super) const MAX_RESULTS_RETURNED_TO_ONE_MODEL: u32 = 2;
+
 enum RepairChatResult {
     /// The commit was taken: it is the integration now, or waits for a
     /// person's decision about the paths it changed.
@@ -573,18 +582,47 @@ pub(super) fn accept_repair_chat_with_repositories(
                 // answer the person's press directly with the reason.
                 bail!("{reason}");
             }
-            {
+            let used_up = {
                 let mut state = shared.lock_state()?;
-                publish_repair_instruction_locked(
+                let repair = find_repair(&state.persistent.repairs, operation_id)?;
+                if repair.returned_results >= MAX_RESULTS_RETURNED_TO_ONE_MODEL {
+                    Some((repair.model, repair.returned_results + 1))
+                } else {
+                    publish_repair_instruction_locked(
+                        shared,
+                        &mut state,
+                        operation_id,
+                        Some(reason.clone()),
+                        false,
+                    )?;
+                    None
+                }
+            };
+            if let Some((model, returned)) = used_up {
+                advance_repair_after_failure(
                     shared,
-                    &mut state,
                     operation_id,
-                    Some(reason.clone()),
-                    false,
+                    model,
+                    &format!(
+                        "{} handed back {returned} results in a row that could not be taken, the \
+                         last because {reason}",
+                        model.label()
+                    ),
                 )?;
+                {
+                    // The Git lock held here keeps the worker from publishing
+                    // the next instruction before it carries the refusal.
+                    let mut state = shared.lock_state()?;
+                    find_repair_mut(&mut state.persistent.repairs, operation_id)?.notice =
+                        Some(bounded(&reason));
+                    shared.persist_locked(&state)?;
+                }
+                shared.wake("repair moved on to the next model")?;
+                format!("the repair moves on to the next model in the same chat: {reason}")
+            } else {
+                shared.changed.notify_all();
+                format!("the repair chat was told why its commit could not be taken: {reason}")
             }
-            shared.changed.notify_all();
-            format!("the repair chat was told why its commit could not be taken: {reason}")
         }
     };
     Ok((proposal_id, Some(operation_id.to_owned()), message))

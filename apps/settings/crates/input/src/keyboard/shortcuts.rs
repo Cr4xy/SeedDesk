@@ -109,6 +109,9 @@ type ForegroundStarter = Box<dyn Fn(Job) -> Receiver<Result<Reply, Failure>>>;
 #[derive(Default)]
 pub struct Page {
     pub open: bool,
+    /// Another tab or page is shown instead: nothing is read again for a
+    /// list nobody sees.
+    hidden: bool,
     pub desktop: bool,
     pub rows: Vec<Row>,
     pub query: seeddesk_app_widgets::field::Field,
@@ -117,6 +120,10 @@ pub struct Page {
     /// list read again keeps it chosen.
     pub selected: Option<(String, String)>,
     pub scroll: ScrollView,
+    /// How far the groups beside the list are scrolled, in pixels.
+    pub filter_scroll: ScrollView,
+    /// A group was chosen without a press on it, and is still to be brought into view.
+    pub filter_chosen: bool,
     pub reason: Option<Failure>,
     pub editor: Option<super::command_editor::Editor>,
     reason_from_status: bool,
@@ -454,6 +461,7 @@ impl Page {
                             {
                                 self.open = true;
                                 self.filter = Filter::Group(application);
+                                self.filter_chosen = true;
                                 self.select(Some(at));
                                 self.scroll = ScrollView::default();
                             }
@@ -597,8 +605,18 @@ impl Page {
         )
     }
 
+    /// The tab is shown or put behind another. Shown again, its list is
+    /// read at once; what changed meanwhile went unseen.
+    pub fn shown(&mut self, shown: bool, now: Instant) {
+        if shown && self.hidden {
+            self.status_due = Some(now);
+        }
+        self.hidden = !shown;
+    }
+
     fn watches_status(&self) -> bool {
         self.open
+            && !self.hidden
             && (!self.desktop
                 || self
                     .rows
@@ -823,8 +841,19 @@ fn row_height() -> i32 {
 fn filter_height() -> i32 {
     scaled(30)
 }
-fn detail_height() -> i32 {
-    scaled(112)
+/// One line of what is said about the chosen row.
+fn detail_line() -> i32 {
+    scaled(20)
+}
+/// How many lines are kept for what is said about the chosen row, whichever
+/// row that is: three, or fewer in a window so low that the list would lose
+/// its rows to them.
+fn detail_lines(column: Rect) -> i32 {
+    let spare = column.height - scaled(112) - scaled(12) - 5 * row_height();
+    1 + (spare / detail_line()).clamp(0, 2)
+}
+fn detail_height(column: Rect) -> i32 {
+    scaled(112) + (detail_lines(column) - 1) * detail_line()
 }
 fn key_height() -> i32 {
     scaled(24)
@@ -863,6 +892,8 @@ pub struct Layout {
     pub viewport: Rect,
     pub bar: Scrollbar,
     pub filters: Rect,
+    pub filter_bar: Scrollbar,
+    pub filter_extent: Extent,
     pub items: Vec<(Item, Rect)>,
     pub detail: Rect,
     pub detail_name: Rect,
@@ -888,7 +919,7 @@ pub fn viewport(app: &App) -> Rect {
         column.x,
         column.y,
         (column.width - scaled(14)).max(1),
-        (column.height - detail_height() - scaled(12)).max(1),
+        (column.height - detail_height(column) - scaled(12)).max(1),
     )
 }
 
@@ -907,6 +938,14 @@ pub fn item_top(app: &App, wanted: usize) -> Option<(i32, i32)> {
         top += height;
     }
     None
+}
+
+/// Where the chosen group starts among the groups, and how tall it is.
+pub fn filter_top(app: &App) -> Option<(usize, usize)> {
+    let height = usize::try_from(filter_height()).ok()?;
+    let at = (app.shortcuts.filters().iter())
+        .position(|(filter, _, _)| *filter == app.shortcuts.filter)?;
+    Some((at * height, height))
 }
 
 fn tool(app: &App) -> (Target, &'static str) {
@@ -968,10 +1007,14 @@ pub fn layout(app: &App) -> Layout {
     );
     let search_text = search.inset_xy(theme::FIELD_PADDING, 0);
 
-    for (index, (_, label, _)) in app.shortcuts.filters().into_iter().enumerate() {
+    let filters = app.shortcuts.filters();
+    let filter_extent = Extent::pixels(filters.len() as i32 * filter_height(), rail.height);
+    let filter_offset =
+        i32::try_from(app.shortcuts.filter_scroll.within(filter_extent)).unwrap_or(i32::MAX);
+    for (index, (_, label, _)) in filters.into_iter().enumerate() {
         let rectangle = Rect::new(
             rail.x,
-            rail.y + index as i32 * filter_height(),
+            rail.y + index as i32 * filter_height() - filter_offset,
             rail.width,
             filter_height(),
         );
@@ -995,12 +1038,17 @@ pub fn layout(app: &App) -> Layout {
         column.x,
         viewport.bottom() + scaled(12),
         column.width,
-        detail_height(),
+        detail_height(column),
     );
     let inner = detail.inset_xy(scaled(14), scaled(10));
     let line = scaled(24);
     let detail_name = Rect::new(inner.x, inner.y, inner.width, line);
-    let detail_text = Rect::new(inner.x, inner.y + line + scaled(2), inner.width, scaled(20));
+    let detail_text = Rect::new(
+        inner.x,
+        inner.y + line + scaled(2),
+        inner.width,
+        detail_lines(column) * detail_line(),
+    );
     let detail_keys = detail_name;
     let actions_y = inner.bottom() - theme::button_height();
     let mut super_escape = None;
@@ -1070,6 +1118,12 @@ pub fn layout(app: &App) -> Layout {
         viewport,
         bar: app.shortcuts.scroll.bar(track, extent),
         filters: rail,
+        // In the gap between the groups and the list, which is always kept free.
+        filter_bar: app.shortcuts.filter_scroll.bar(
+            Rect::new(rail.right() + scaled(3), rail.y, scaled(10), rail.height),
+            filter_extent,
+        ),
+        filter_extent,
         items,
         detail,
         detail_name,
@@ -1084,6 +1138,9 @@ pub fn target(app: &App, x: f64, y: f64) -> Option<Target> {
     let layout = layout(app);
     if layout.bar.press(x, y).is_some() {
         return Some(Target::ShortcutScrollbar);
+    }
+    if layout.filter_bar.press(x, y).is_some() {
+        return Some(Target::FilterScrollbar);
     }
     if layout.search.holds(x, y) {
         return Some(Target::ShortcutSearch);
@@ -1214,7 +1271,8 @@ pub fn draw(canvas: &mut Canvas, app: &App) {
             control(&mut b, app, c);
         }
     }
-    draw_filters(&mut b, app, &layout);
+    b.clipped(layout.filters, |b| draw_filters(b, app, &layout));
+    layout.filter_bar.paint(b.canvas, ScrollbarLook::STANDARD);
     b.clipped(layout.viewport, |b| draw_items(b, app, &layout));
     layout.bar.paint(b.canvas, ScrollbarLook::STANDARD);
     draw_detail(&mut b, app, &layout);
@@ -1250,7 +1308,7 @@ fn draw_filters(b: &mut Brush<'_, '_>, app: &App, layout: &Layout) {
         } else {
             theme::role_text()
         };
-        b.ellipsized(words, label, theme::small_size(), colour);
+        b.draw(words, Align::Left, label, theme::small_size(), colour);
         b.small(number, Align::Right, &count, theme::role_text_muted());
     }
 }
@@ -1328,13 +1386,12 @@ fn draw_items(b: &mut Brush<'_, '_>, app: &App, layout: &Layout) {
                 };
                 let room = (keys_left - inner.x - scaled(16)).max(0);
                 let name_width = (room * 3 / 5).max(room.min(scaled(180)));
-                let name = b
-                    .text
-                    .ellipsize(name_of(row), theme::text_size(), name_width);
-                let shown_name = b.text.measure(&name, theme::text_size());
-                b.text(
+                let name = b.text.draw_in(
+                    b.canvas,
                     Rect::new(inner.x, inner.y, name_width, inner.height),
-                    &name,
+                    Align::Left,
+                    name_of(row),
+                    theme::text_size(),
                     if row.kind == "fixed" || (!row.enabled && row.trigger.is_some()) {
                         theme::role_text_muted()
                     } else {
@@ -1342,11 +1399,12 @@ fn draw_items(b: &mut Brush<'_, '_>, app: &App, layout: &Layout) {
                     },
                 );
                 let (said, trouble) = remark(row, app.shortcuts.desktop);
-                let x = inner.x + shown_name + scaled(16);
+                let x = inner.x + name.width + scaled(16);
                 let width = (keys_left - scaled(16) - x).max(0);
                 if !said.is_empty() && width > scaled(40) {
-                    b.ellipsized(
+                    b.draw(
                         Rect::new(x, inner.y, width, inner.height),
+                        Align::Left,
                         &said,
                         theme::small_size(),
                         if trouble {
@@ -1394,7 +1452,13 @@ fn draw_detail(b: &mut Brush<'_, '_>, app: &App, layout: &Layout) {
                 theme::role_text_muted(),
             ),
         };
-        b.ellipsized(layout.detail_text, said, theme::small_size(), colour);
+        b.wrapped(
+            layout.detail_text,
+            detail_line(),
+            said,
+            theme::small_size(),
+            colour,
+        );
         return;
     };
     let keys_left = match row.trigger.as_deref() {
@@ -1402,13 +1466,14 @@ fn draw_detail(b: &mut Brush<'_, '_>, app: &App, layout: &Layout) {
         None => layout.detail_keys.right(),
     };
     let name_width = (keys_left - layout.detail_name.x - scaled(16)).max(0);
-    b.ellipsized(
+    b.draw(
         Rect::new(
             layout.detail_name.x,
             layout.detail_name.y,
             name_width,
             layout.detail_name.height,
         ),
+        Align::Left,
         name_of(row),
         theme::text_size(),
         crate::theme::role_text_strong(),
@@ -1460,7 +1525,13 @@ fn draw_detail(b: &mut Brush<'_, '_>, app: &App, layout: &Layout) {
             },
         )
     };
-    b.ellipsized(layout.detail_text, &said, theme::small_size(), colour);
+    b.wrapped(
+        layout.detail_text,
+        detail_line(),
+        &said,
+        theme::small_size(),
+        colour,
+    );
     for c in layout
         .controls
         .iter()
@@ -1509,6 +1580,16 @@ pub(super) fn inspect_with(app: &App, l: &Layout, hit: &mut Hit<'_>) {
             "scrollbar",
             true,
             l.bar.track,
+            &control,
+        );
+        return;
+    }
+    if l.filter_bar.press(x, y).is_some() {
+        hit.nodes.push_rect(
+            t("Scroll the groups of shortcuts"),
+            "scrollbar",
+            true,
+            l.filter_bar.track,
             &control,
         );
         return;
@@ -2311,6 +2392,53 @@ mod tests {
             .collect();
     }
 
+    /// More groups than fit are scrolled to, dragged to or brought into view, and none is dropped.
+    #[test]
+    fn every_group_of_a_low_window_is_reached() {
+        let mut app = crate::keyboard::fixture::shortcut_app(View::AppShortcuts);
+        app.shortcuts.open = true;
+        app.shortcuts.rows = (0..30)
+            .map(|i| app_row(&format!("app-{i:02}"), "talk"))
+            .collect();
+        app.resized(850, 582);
+        let wanted = app.shortcuts.filters().len();
+        assert_eq!(wanted, 32);
+        let placed = layout(&app);
+        assert!(placed.filter_bar.is_shown());
+        assert!(placed.filter_bar.track.x >= placed.filters.right());
+        assert!(placed.filter_bar.track.right() <= placed.viewport.x);
+
+        let shown = |app: &App| {
+            (layout(app).controls.iter())
+                .filter_map(|c| match c.target {
+                    Target::ShortcutFilter(at) if c.visible == c.rectangle => Some(at),
+                    _ => None,
+                })
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        let mut seen = shown(&app);
+        let (x, y) = placed.filters.middle();
+        while app.scroll_at(x, y, 1) {
+            seen.extend(shown(&app));
+        }
+        assert_eq!(seen.len(), wanted);
+        assert_eq!(app.shortcuts.scroll.offset(), 0, "the list stayed");
+        assert!(app.scroll_at(x, y, -1_000));
+
+        let (x, y) = layout(&app).filter_bar.thumb.middle();
+        assert_eq!(target(&app, x, y), Some(Target::FilterScrollbar));
+        app.press(x, y);
+        app.pointer_moved(x, f64::from(placed.filters.bottom()));
+        app.release(x, y);
+        assert!(shown(&app).contains(&(wanted - 1)));
+
+        app.shortcuts.filter = Filter::Group("app-00".into());
+        app.shortcuts.filter_chosen = true;
+        assert!(app.reveal_filter());
+        assert!(shown(&app).contains(&2));
+        assert!(!app.reveal_filter(), "once");
+    }
+
     #[test]
     fn the_arrows_walk_the_chosen_row_and_keep_it_on_the_window_at_the_largest_text() {
         use seeddesk_ui::appearance::{self, TextSize};
@@ -2958,5 +3086,163 @@ mod tests {
             app.target(f64::from(filter.centre_x()), f64::from(filter.centre_y())),
             None
         );
+    }
+
+    fn shown_lines(app: &App) -> Vec<seeddesk_ui::shown_text::ShownLine> {
+        let size = (app.width, app.height);
+        seeddesk_app_drawing::shown_text::recording(Vec::new(), (1, size), || {
+            seeddesk_settings_ui::test_support::Frame::render(size.0, size.1, 1, |canvas| {
+                crate::keyboard::paint::frame(canvas, app);
+            })
+            .keep(seeddesk_app_media::frame_png::keep);
+        })
+        .1
+        .lines()
+        .to_vec()
+    }
+    fn whole(line: &seeddesk_ui::shown_text::ShownLine) -> &str {
+        line.whole.as_deref().unwrap_or(&line.text)
+    }
+
+    #[test]
+    fn a_name_too_long_for_its_row_is_shown_shortened_and_copied_whole() {
+        let mut app = desktop_tab();
+        let long = "Open the yearly accounts of every department ".repeat(6);
+        let long = long.trim_end();
+        app.shortcuts.rows[0].description = long.to_owned();
+        let id = app.shortcuts.rows[0].id.clone();
+        app.shortcuts.select(Some(0));
+        app.shortcuts.rows.retain(|row| row.id == id);
+        let lines = shown_lines(&app);
+        let names: Vec<_> = lines.iter().filter(|line| whole(line) == long).collect();
+        assert_eq!(names.len(), 2, "in the list and in the detail below it");
+        for line in names {
+            assert_ne!(&*line.text, long, "shortened to fit");
+        }
+    }
+
+    #[test]
+    fn a_long_refusal_wraps_below_the_chosen_row_and_moves_no_button() {
+        let mut app = desktop_tab();
+        app.shortcuts.select(Some(0));
+        let before = layout(&app);
+        let refusal = "The desktop could not save this key because another application holds it. Close that application, or choose other keys for this action, and then try again.";
+        app.shortcuts.reason = Some(Failure::External(refusal.into()));
+        let after = layout(&app);
+        assert_eq!(before.detail_text, after.detail_text);
+        let places = |l: &Layout| l.controls.iter().map(|c| c.rectangle).collect::<Vec<_>>();
+        assert_eq!(places(&before), places(&after));
+        let spoken = |app: &App| -> Vec<String> {
+            let area = layout(app).detail_text;
+            shown_lines(app)
+                .iter()
+                .filter(|line| {
+                    let y = line.baseline as i32;
+                    y > area.y && y <= area.bottom() && line.left as i32 >= area.x
+                })
+                .map(|line| whole(line).to_owned())
+                .collect()
+        };
+        let said = spoken(&app);
+        assert!((2..=3).contains(&said.len()), "{said:?}");
+        assert_eq!(said.join(" "), refusal);
+
+        // Longer than the lines kept for it: the last one carries the rest.
+        let endless = refusal.repeat(6);
+        app.shortcuts.reason = Some(Failure::External(endless.clone()));
+        let said = spoken(&app);
+        assert_eq!(said.len(), 3);
+        assert_eq!(said.join(" "), endless);
+    }
+
+    #[test]
+    fn a_low_window_keeps_its_rows_rather_than_the_lines_below_them() {
+        let mut app = desktop_tab();
+        app.resized(760, 330);
+        let l = layout(&app);
+        assert_eq!(l.detail_text.height, detail_line());
+        assert!(l.detail.bottom() <= 330);
+    }
+
+    #[test]
+    fn a_shortcut_tab_never_opens_the_character_search_behind_its_list() {
+        for view in [View::DesktopShortcuts, View::AppShortcuts] {
+            let mut app = shortcut_app(view);
+            let name = t("Find a character");
+            let table = app.command_table();
+            let find = seeddesk_settings_ui::test_support::command_by_name(&table, name);
+            assert!(!find.enabled);
+            assert!(!app.run_table_command(find.action));
+            assert!(!app.characters.is_open());
+            let typed = app.key(
+                super::super::app::Key::Character,
+                seeddesk_settings_ui::test_support::PLAIN,
+                Some("x"),
+            );
+            assert!(typed);
+            assert_eq!(app.shortcuts.query.text(), "x", "keys stay with the list");
+        }
+        let app = crate::keyboard::fixture::app();
+        let table = app.command_table();
+        assert!(
+            seeddesk_settings_ui::test_support::command_by_name(&table, t("Find a character"))
+                .enabled,
+            "the Layouts tab offers it"
+        );
+    }
+
+    /// A keymap handed to a shortcut tab is neither compiled nor followed by
+    /// a question to the desktop; the Layouts tab does both.
+    #[test]
+    fn only_the_layouts_tab_follows_the_keymap() {
+        use crate::page::Page as _;
+        let asked = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = asked.clone();
+        let keymap = crate::keyboard::fixture::keymap("de,us");
+        let mut tab = crate::keyboard::KeyboardPage::from_test_app(desktop_tab());
+        crate::keyboard::service::stand_a_desktop_up(move |_| {
+            count.set(count.get() + 1);
+            Err("no desktop".into())
+        });
+        assert!(!tab.keymap(&keymap));
+        assert!(!tab.layout_group(1));
+        tab.test_app().poll();
+        assert_eq!(asked.get(), 0);
+        assert!(tab.test_app().live.groups.is_empty());
+
+        let mut layouts =
+            crate::keyboard::KeyboardPage::from_test_app(crate::keyboard::fixture::app());
+        assert!(layouts.keymap(&keymap));
+        assert_eq!(layouts.test_app().live.groups.len(), 2);
+    }
+
+    #[test]
+    fn a_hidden_application_tab_asks_nothing_and_reads_at_once_when_shown() {
+        let now = Instant::now();
+        let mut page = Page {
+            open: true,
+            rows: vec![Row::default()],
+            ..Page::default()
+        };
+        page.poll_status_with(now, || panic!("not due yet"));
+        page.shown(false, now);
+        let later = now + Duration::from_secs(60);
+        assert_eq!(page.status_wait(later), None, "no timer wakes the window");
+        assert!(!page.poll_status_with(later, || panic!("nobody sees the answer")));
+
+        page.shown(true, later);
+        assert_eq!(page.status_wait(later), Some(Duration::ZERO));
+        let (_send, receive) = mpsc::sync_channel(1);
+        page.poll_status_with(later, || receive);
+        assert!(page.status_work.is_busy());
+
+        // Told twice that it is shown, it keeps its pace.
+        let mut steady = Page {
+            open: true,
+            ..Page::default()
+        };
+        steady.poll_status_with(now, || panic!("not due yet"));
+        steady.shown(true, now);
+        assert_eq!(steady.status_wait(now), Some(STATUS_INTERVAL));
     }
 }

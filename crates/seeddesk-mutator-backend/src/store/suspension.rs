@@ -204,6 +204,7 @@ pub(crate) mod tests {
             coordinator: false,
             children: false,
             child_change: None,
+            child_changes: Vec::new(),
             id: "55555555555555555555555555555555".to_owned(),
             model: AgentModel::CodexSol,
             wake_on: crate::landing_wait::WakeOn::All,

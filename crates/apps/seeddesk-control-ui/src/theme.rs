@@ -137,10 +137,33 @@ pub fn track_inset() -> i32 {
         t.spacing.forms.window_track_inset
     }))
 }
+/// The narrowest scrollbar a pointer takes hold of comfortably, unscaled.
+pub const TRACK_WIDTH: i32 = 8;
 pub fn track_width() -> i32 {
-    metric(seeddesk_ui::appearance::theme::with(|t| {
-        t.spacing.forms.window_track_width
-    }))
+    metric(
+        seeddesk_ui::appearance::theme::with(|t| t.spacing.forms.window_track_width)
+            .max(TRACK_WIDTH),
+    )
+}
+/// Room kept between the rows and the scrollbar.
+pub fn track_gap() -> i32 {
+    metric(4)
+}
+/// The widest the column of rows grows, so that a line stays readable and a control near its
+/// label on a wide window.
+pub fn content_maximum_width() -> i32 {
+    metric(740)
+}
+pub fn button_minimum_width() -> i32 {
+    metric(140)
+}
+/// A number, its unit and its arrows, side by side.
+pub fn number_width() -> i32 {
+    metric(220)
+}
+/// How far one notch of a wheel scrolls the form: three lines of text.
+pub fn wheel_notch() -> i32 {
+    WHEEL_ROWS as i32 * line_height()
 }
 pub fn notice_padding() -> i32 {
     metric(seeddesk_ui::appearance::theme::with(|t| {
@@ -163,6 +186,8 @@ pub struct Style {
     /// Unscaled base corner radius for notices only (`0` for square); buttons, options, and fields
     /// use the shared window theme radii.
     pub radius: i32,
+    /// Unscaled width of the scrollbar; `None` takes the form's own ([`track_width`]).
+    pub track: Option<i32>,
     /// Evaluated on every draw rather than cached as a `Palette` so accent color changes take
     /// effect immediately.
     pub palette: fn() -> Palette,
@@ -181,6 +206,7 @@ impl Style {
         titled: true,
         margin: seeddesk_ui::appearance::theme::forms::FormSpacing::ORIGINAL.window_margin,
         radius: seeddesk_ui::appearance::theme::forms::FormShape::ORIGINAL.window_radius,
+        track: None,
         palette: window_palette,
     };
 
@@ -205,10 +231,19 @@ impl Style {
         metric(self.radius)
     }
 
-    /// The scroll track's corners: a hairline's worth of rounding on a form
-    /// whose rows are round, none on a square one.
+    pub fn track_width(self) -> i32 {
+        self.track
+            .map_or_else(track_width, |width| metric(width.max(TRACK_WIDTH)))
+    }
+
+    /// The scrollbar thumb's corners: the shared scrollbar's on a form whose
+    /// notices are round, none on a square one.
     pub fn track_corner(self) -> i32 {
-        i32::from(self.radius > 0)
+        if self.radius > 0 {
+            crate::shared::scrollbar::Look::standard().radius
+        } else {
+            0
+        }
     }
 
     /// What **Point at...** calls the form as a whole.

@@ -260,6 +260,64 @@ mod tests {
             .contains("b.txt \u{2192} same 2.txt"));
     }
 
+    /// A real window edits its fields through the shell, which tells the app
+    /// only that the text changed; the app never sees the keys.
+    #[test]
+    fn typing_and_pasting_in_a_real_window_keep_the_preview_and_collisions_current() {
+        use crate::shell::{test::TestWindow, Window};
+        let (home, mut app) = app_with(&[]);
+        app.prepare_bulk_rename(vec![
+            home.path.join("IMG_1.jpg"),
+            home.path.join("IMG_2.jpg"),
+        ]);
+        let mut window = TestWindow::open(
+            seeddesk_app_ui::stall::SeedDeskComponent::from_id("bulk-rename-fixture").unwrap(),
+            Window::new("Rename", 900, 600),
+            |_, _| crate::test_helpers::TestShellBrowser(app),
+        );
+        let shown = |window: &TestWindow<crate::test_helpers::TestShellBrowser>| {
+            let dialog = window.app().0.dialog.as_ref().unwrap();
+            (
+                dialog.message.to_string(),
+                dialog.complaint.as_deref().map(str::to_owned),
+            )
+        };
+        window.type_text("IMG");
+        let (message, complaint) = shown(&window);
+        assert!(message.contains("IMG_1.jpg \u{2192} _1.jpg"), "{message}");
+        assert_eq!(complaint, None);
+
+        window.put_text_on_clipboard("_1");
+        window.chord(
+            crate::shell::Modifiers {
+                ctrl: true,
+                ..Default::default()
+            },
+            crate::shell::Keysym::v,
+        );
+        window.settle_transfers();
+        let (message, _) = shown(&window);
+        assert!(message.contains("IMG_1.jpg \u{2192} .jpg"), "{message}");
+        assert!(!message.contains("IMG_2.jpg"), "{message}");
+
+        window.press_key(Key::Tab);
+        window.type_text("IMG_2");
+        let (_, complaint) = shown(&window);
+        assert!(
+            complaint
+                .as_deref()
+                .is_some_and(|c| c.contains("IMG_2.jpg")),
+            "the collision shows before any other key: {complaint:?}"
+        );
+        window.type_text("b");
+        let (message, complaint) = shown(&window);
+        assert!(
+            message.contains("IMG_1.jpg \u{2192} IMG_2b.jpg"),
+            "{message}"
+        );
+        assert_eq!(complaint, None);
+    }
+
     #[test]
     fn the_worker_renames_the_batch_as_one_undo_step_and_refuses_a_taken_name() {
         let (home, _app) = app_with(&["a.txt", "b.txt", "taken.txt"]);

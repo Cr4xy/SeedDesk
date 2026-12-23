@@ -197,6 +197,7 @@ impl Mutator {
     pub(super) fn chat_search_poll_needed(&self, now: Instant) -> bool {
         self.find_jump.is_some()
             || (self.chat_search.is_some()
+                && !self.chat_search_waits()
                 && self
                     .chat_search_index
                     .as_ref()
@@ -229,7 +230,8 @@ impl Mutator {
     }
 
     fn poll_chat_search_reports(&mut self) {
-        if self.chat_search.is_none() {
+        // Unread reports keep their place in the worker's queue.
+        if self.chat_search.is_none() || self.chat_search_waits() {
             return;
         }
         let mut changed = false;
@@ -607,7 +609,7 @@ impl Mutator {
     fn open_chat_search_row(&mut self, listed: usize, row: usize) {
         let opened = self.chat_search.as_ref().and_then(|panel| {
             let (entry, hit) = panel.result(listed)?;
-            if entry.worktree_row(row).is_some() {
+            if entry.worktree_row(row).is_some() || entry.title_row(hit, row).is_some() {
                 return Some(None);
             }
             Some(Some(entry.quote_row(hit, row)?.ordinal))

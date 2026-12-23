@@ -1197,6 +1197,18 @@ impl WindowState {
         }
     }
 
+    /// The toolbar button lit under the pointer was `left` before this event.
+    /// Where it is another one now, both are painted again, which says
+    /// nothing new about the window to a screen reader.
+    fn relit(&mut self, left: Option<crate::geom::Rect>) {
+        let entered = self.commands.toolbar_lit();
+        if left != entered {
+            let area = |lit: Option<_>| lit.map_or(Damage::Nothing, Damage::area);
+            self.due.look();
+            self.changed(area(left).with(area(entered)));
+        }
+    }
+
     /// Everything that changed since the window last asked, for a window
     /// presenting its own frames ([`Target::take_changed`]).
     fn take_presented(&mut self) -> Damage {
@@ -3250,8 +3262,16 @@ impl<A: Application> Shell<A> {
                         } => Some(false),
                         _ => None,
                     };
+                    let left = state.commands.toolbar_lit();
                     let (taken, action) =
                         state.commands.toolbar_pointer(&table, area, x, y, pressed);
+                    state.relit(left);
+                    if taken && pressed.is_none() && state.commands.mode.is_none() {
+                        // Moving over the toolbar changes which button is lit
+                        // and nothing else.
+                        self.desk.show_cursor(CursorShape::Default);
+                        return;
+                    }
                     if taken {
                         drop(guard);
                         if state.commands.mode.is_some() {
@@ -3271,7 +3291,12 @@ impl<A: Application> Shell<A> {
         if let Some(state) = self.desk.state_mut(window) {
             match event.kind {
                 PointerEventKind::Leave { .. } => {
-                    state.commands.pointer_left();
+                    let left = state.commands.toolbar_lit();
+                    if state.commands.pointer_left() {
+                        state.due.change();
+                        state.changed(Damage::Everything);
+                    }
+                    state.relit(left);
                 }
                 PointerEventKind::Press { button, .. } => {
                     state.commands.window_button(button, true);

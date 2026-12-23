@@ -167,30 +167,12 @@ fn original_from_constants() -> Theme {
         shape: Shape::ORIGINAL,
         spacing: Spacing::ORIGINAL,
         elevation: Elevation::ORIGINAL,
-        skins: Skins::standard(),
+        skin_recipes: SkinRecipes::default(),
+        layout: layout::ShellLayout::ORIGINAL,
         sounds: sounds::Sounds::original(),
         icons: Icons::ORIGINAL,
         motion: Motion::ORIGINAL,
-        effect: None,
         daylight: Default::default(),
-        desktop_print: None,
-        dimensions: None,
-        flow_print: None,
-        living_background: None,
-        wave_field: None,
-        optics: None,
-        flock: None,
-        granular: None,
-        inlay: None,
-        route: None,
-        puppet: None,
-        braid: None,
-        photogram: None,
-        contours: None,
-        growth: None,
-        magnetism: None,
-        strings: None,
-        kinegram: None,
         scenes: Scenes::NONE,
         reactions: Reactions::NONE,
         particles: particles::Particles::default(),
@@ -247,136 +229,232 @@ fn original_is_written_down_and_read_back_unchanged() {
 }
 
 #[test]
-fn files_and_published_themes_accept_only_one_desktop_background() {
-    // Keep only the background values for later pairs. An array of full
-    // published themes would grow the test's stack with the catalogue.
-    let mut earlier: Vec<(&str, serde_json::Value)> = Vec::new();
-    for (name, key) in [
-        ("kohaku", "desktop_print"),
-        ("paper", "living_background"),
-        ("tidepool", "wave_field"),
-        ("letterpress", "flow_print"),
-        ("night-freight", "route"),
-        ("drafting-room", "dimensions"),
-        ("lantern-theatre", "puppet"),
-        ("spectrum", "optics"),
-        ("bobbin", "braid"),
-        ("cyanotype", "photogram"),
-        ("archipelago", "contours"),
-        ("orangery", "growth"),
-        ("lodestone", "magnetism"),
-        ("soundboard", "strings"),
-        ("murmuration", "flock"),
-        ("hourglass", "granular"),
-        ("marquetry", "inlay"),
-    ] {
-        let theme = named(name).unwrap();
-        let document = serde_json::to_value(&theme).unwrap();
-        assert!(!document[key].is_null(), "{name} must exercise {key}");
-        let published = Published {
-            theme,
-            accent: Accent::ORIGINAL,
-        };
-        let read = Published::read(&published.to_bytes().unwrap()).unwrap();
-        assert_eq!(
-            serde_json::to_value(read.theme).unwrap()[key],
-            document[key]
-        );
-        // A reader can have its own copy of the same named theme. It must
-        // never restore a missing or unreadable background from that copy.
-        for malformed in [false, true] {
-            let read = mutate_published(&published, |doc| {
-                if malformed {
-                    doc["theme"][key] = false.into();
-                } else {
-                    doc["theme"].as_object_mut().unwrap().remove(key);
-                }
-            })
-            .unwrap();
-            assert!(
-                serde_json::to_value(read.theme).unwrap()[key].is_null(),
-                "inherited {key} from {name}"
-            );
-        }
-        for &(second, ref value) in &earlier {
-            let mut pair = document.clone();
-            pair[second] = value.clone();
-            assert!(
-                Theme::parse(&pair.to_string()).is_err(),
-                "{key} with {second}"
-            );
-            let result = mutate_published(&published, |doc| doc["theme"] = pair);
-            assert!(result.is_err(), "published {key} with {second}");
-        }
-        earlier.push((key, document[key].clone()));
-    }
-}
+fn bundle_background_image_loads_samples_rotates_and_stays_exclusive() {
+    use super::super::{adopt, Image, Snapshot, TrustedSurface};
 
-#[test]
-fn wave_fields_are_bounded_exclusive_and_optional_for_older_readers() {
-    use crate::appearance::living_background::WaveField;
-    let mut theme = named("paper").unwrap();
-    theme.wave_field = Some(WaveField {
-        crest: Color::rgb(200, 213, 223),
-        swell: Color::rgb(122, 140, 162),
-        trough: Color::BLACK,
-        speed: 60.,
-        damping: 1.,
-        displacement: 0.1,
-    });
-    assert_err_contains(Theme::parse(&written(&theme)), &["wave field on its own"]);
-    let mut original = Theme::original();
-    original.wave_field = theme.wave_field;
-    assert_err_contains(
-        Theme::parse(&written(&original)),
-        &["Original has no wave field"],
-    );
-    theme.living_background = None;
-    theme.daylight = Default::default();
-    assert_eq!(Theme::parse(&written(&theme)).unwrap(), theme);
-    let published = Published {
-        theme,
-        accent: Accent::ORIGINAL,
-    };
-    assert_eq!(
-        Published::read(&published.to_bytes().unwrap()).unwrap(),
-        published
-    );
-    for (key, bad) in [
-        ("speed", 61.into()),
-        ("damping", 0.into()),
-        ("displacement", 2.into()),
-        ("swell", "#12345677".into()),
-        ("unknown", true.into()),
-    ] {
-        let mut invalid = serde_json::to_value(&published.theme).unwrap();
-        invalid["wave_field"][key] = bad;
-        assert!(Theme::parse(&serde_json::to_string(&invalid).unwrap()).is_err());
-        let read = mutate_published(&published, |document| document["theme"] = invalid).unwrap();
-        assert_eq!(read.theme.wave_field, None);
-    }
-}
-
-#[test]
-fn a_desktop_print_round_trips_and_an_unknown_one_leaves_the_colour() {
     let theme = named("kohaku").unwrap();
+    let bg = ThemeBackgroundImage::for_theme(&theme).expect("kohaku declares a background image");
+    assert_eq!(bg.theme_name, "kohaku");
+    assert_eq!(bg.asset_id, "koi");
+    assert_eq!(bg.path, "assets/koi.png");
+    assert!(bg.rotate_portrait);
+    assert_eq!(bg.source, BackgroundImageSource::Shipped);
+    let bytes = bg.read_bytes(None).expect("shipped background image reads");
+    assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+    // Respects high_contrast, screen_effects, and TrustedSurface.
+    let _guard = AdoptedAppearance::adopt(choosing("kohaku"));
+    assert_eq!(ThemeBackgroundImage::current(), Some(bg.clone()));
+    {
+        let _trusted = TrustedSurface::enter();
+        assert_eq!(ThemeBackgroundImage::current(), None);
+    }
+    let mut snapshot = choosing("kohaku");
+    snapshot.preferences.high_contrast = true;
+    adopt(snapshot.clone());
+    assert_eq!(ThemeBackgroundImage::current(), None);
+    snapshot.preferences.high_contrast = false;
+    snapshot.preferences.screen_effects = false;
+    adopt(snapshot);
+    assert_eq!(ThemeBackgroundImage::current(), None);
+
+    // Sampling: rotate_portrait=true rotates 90 degrees clockwise on portrait displays;
+    // rotate_portrait=false keeps portrait displays unrotated.
+    let image = Image {
+        width: 2,
+        height: 1,
+        pixels: vec![10, 20, 30, 255, 200, 210, 220, 255],
+    };
+    let mut rotated = bg.clone();
+    rotated.rotate_portrait = true;
+    assert_eq!(rotated.sample(&image, [2, 1], [0, 0]), [10, 20, 30, 255]);
+    assert_eq!(rotated.sample(&image, [1, 2], [0, 0]), [10, 20, 30, 255]);
+    assert_eq!(rotated.sample(&image, [1, 2], [0, 1]), [200, 210, 220, 255]);
+    let mut unrotated = bg;
+    unrotated.rotate_portrait = false;
+    // Unrotated centre-fill of a 2x1 image into 1x2 crops horizontally to x=0..1 or x=1.
+    assert_eq!(
+        unrotated.sample(&image, [1, 2], [0, 0]),
+        unrotated.sample(&image, [1, 2], [0, 1])
+    );
+
+    // Exclusivity with a bundle's living background.
+    let mut bundle_both = theme.clone();
+    let paper_bg = named("paper")
+        .unwrap()
+        .bundle
+        .unwrap()
+        .materials
+        .into_iter()
+        .find(|m| m.role == BundleMaterialRole::LivingBackground)
+        .expect("paper ships a LivingBackground bundle material");
+    bundle_both
+        .bundle
+        .as_mut()
+        .unwrap()
+        .materials
+        .push(paper_bg);
+    assert_err_contains(
+        Theme::parse(&written(&bundle_both)),
+        &["either a background image or a living background"],
+    );
+
+    // Asset Repository theme background image resolves from materialized bundle_dir
+    // even when loaded via Published (which omits `bundle`).
+    let home = std::env::temp_dir().join(format!(
+        "seeddesk-bg-image-repo-{}-{}",
+        std::process::id(),
+        line!()
+    ));
+    let _ = std::fs::remove_dir_all(&home);
+    let commit = "0123456789abcdef0123456789abcdef01234567";
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    png.extend_from_slice(&13_u32.to_be_bytes());
+    png.extend_from_slice(b"IHDR");
+    png.extend_from_slice(&2_u32.to_be_bytes());
+    png.extend_from_slice(&2_u32.to_be_bytes());
+    png.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
+    let png_sha256 = bundle_assets::sha256_hex(&png);
+    let bundle_root = repository::bundle_dir(&home, "demo", "canvas", commit);
+    std::fs::create_dir_all(bundle_root.join("assets")).unwrap();
+    seeddesk_atomic_file::write(bundle_root.join("assets/backdrop.png"), &png).unwrap();
+
+    let reference = repository::reference("demo", "canvas").unwrap();
+    let mut repo_theme = Theme::original();
+    repo_theme.name = reference.clone();
+    repo_theme.label = "Canvas".into();
+    repo_theme.bundle = Some(ThemeBundleSpec {
+        bundle_schema: BUNDLE_SCHEMA,
+        assets: vec![BundleAsset {
+            id: "backdrop".into(),
+            kind: BundleAssetKind::Texture,
+            path: "assets/backdrop.png".into(),
+            sha256: png_sha256,
+            max_bytes: png.len() as u64,
+        }],
+        materials: Vec::new(),
+        wasm: None,
+        accent: None,
+        background_image: Some(BundleBackgroundImage {
+            asset: "backdrop".into(),
+            rotate_portrait: false,
+        }),
+        fonts: BundleFonts::default(),
+    });
+    let previous_available = repository::available();
+    let mut next_available = (*previous_available).clone();
+    next_available.themes.push(repository::AvailableTheme {
+        reference: reference.clone(),
+        repository: Some("demo".into()),
+        commit: Some(commit.into()),
+        preview_owner: None,
+        request: None,
+        theme: Arc::new(repo_theme.clone()),
+    });
+    repository::adopt_available(Arc::new(next_available));
     let published = Published {
-        theme: theme.clone(),
         accent: Accent::ORIGINAL,
+        theme: repo_theme,
     };
     let read = Published::read(&published.to_bytes().unwrap()).unwrap();
-    assert_eq!(read.theme.desktop_print, Some(DesktopPrint::Koi));
-    let newer = mutate_published(&published, |document| {
-        document["theme"]["desktop_print"] = "another-print".into();
-    })
-    .unwrap();
-    assert_eq!(newer.theme.desktop_print, None);
-    let mut both = theme;
-    both.living_background = named("paper").unwrap().living_background;
-    assert_err_contains(
-        Theme::parse(&written(&both)),
-        &["either a desktop print or a living background"],
+    assert!(read.theme.bundle.is_none());
+    let mut repo_snap = Snapshot::default();
+    repo_snap.preferences.theme = ThemeName::new(&reference).unwrap();
+    repo_snap.theme = Some(Arc::new(read));
+    adopt(repo_snap);
+    let resolved =
+        ThemeBackgroundImage::current().expect("repository theme resolves background image");
+    assert_eq!(resolved.theme_name, reference);
+    assert_eq!(resolved.asset_id, "backdrop");
+    assert!(!resolved.rotate_portrait);
+    assert_eq!(
+        resolved.read_bytes(Some(&home)).unwrap().as_ref(),
+        png.as_slice()
     );
+    repository::adopt_available(previous_available);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn theme_background_image_read_bytes_verifies_sha256_and_trust_budgets() {
+    let home = std::env::temp_dir().join(format!(
+        "seeddesk-bg-image-trust-{}-{}",
+        std::process::id(),
+        line!()
+    ));
+    let _ = std::fs::remove_dir_all(&home);
+    let commit = "0123456789abcdef0123456789abcdef01234567";
+    let png_ihdr = |width: u32, height: u32, interlace: u8| {
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.extend_from_slice(&13_u32.to_be_bytes());
+        png.extend_from_slice(b"IHDR");
+        png.extend_from_slice(&width.to_be_bytes());
+        png.extend_from_slice(&height.to_be_bytes());
+        png.extend_from_slice(&[8, 6, 0, 0, interlace, 0, 0, 0, 0]);
+        png
+    };
+    let bundle_root = repository::bundle_dir(&home, "demo", "canvas", commit);
+    std::fs::create_dir_all(bundle_root.join("assets")).unwrap();
+
+    // 1. SHA-256 mismatch is refused for both Repository and Shipped sources.
+    let small_png = png_ihdr(16, 16, 0);
+    seeddesk_atomic_file::write(bundle_root.join("assets/backdrop.png"), &small_png).unwrap();
+    let mut repo_bg = ThemeBackgroundImage {
+        theme_name: "repository:demo:canvas".into(),
+        asset_id: "backdrop".into(),
+        path: "assets/backdrop.png".into(),
+        sha256: "0".repeat(64),
+        max_bytes: small_png.len() as u64,
+        rotate_portrait: false,
+        source: BackgroundImageSource::Repository {
+            repository: "demo".into(),
+            id: "canvas".into(),
+            commit: commit.into(),
+            preview: false,
+        },
+    };
+    assert_err_contains(repo_bg.read_bytes(Some(&home)), &["SHA-256"]);
+
+    let mut shipped_bg =
+        ThemeBackgroundImage::for_theme(&named("kohaku").unwrap()).expect("kohaku bg");
+    shipped_bg.sha256 = "0".repeat(64);
+    assert_err_contains(shipped_bg.read_bytes(None), &["SHA-256"]);
+
+    // 2. Interlaced PNG is refused even when SHA-256 matches.
+    let interlaced = png_ihdr(16, 16, 1);
+    seeddesk_atomic_file::write(bundle_root.join("assets/backdrop.png"), &interlaced).unwrap();
+    repo_bg.sha256 = bundle_assets::sha256_hex(&interlaced);
+    repo_bg.max_bytes = interlaced.len() as u64;
+    assert_err_contains(repo_bg.read_bytes(Some(&home)), &["interlaced"]);
+
+    // 3. Trust-appropriate budgets: 2049x1 PNG exceeds STRICT_UNTRUSTED (2048px)
+    //    when the repository is unlisted or External, and succeeds once listed CoDev.
+    let wide = png_ihdr(2049, 1, 0);
+    seeddesk_atomic_file::write(bundle_root.join("assets/backdrop.png"), &wide).unwrap();
+    repo_bg.sha256 = bundle_assets::sha256_hex(&wide);
+    repo_bg.max_bytes = wide.len() as u64;
+    assert_err_contains(repo_bg.read_bytes(Some(&home)), &["2048"]);
+
+    let repo_list = repository::repository_list_path(&home);
+    std::fs::create_dir_all(repo_list.parent().unwrap()).unwrap();
+    seeddesk_atomic_file::write(
+        &repo_list,
+        br#"{"schema":2,"repositories":[{"name":"demo","url":"https://example.invalid/demo.git","trust":"external","approved_commit":"0123456789abcdef0123456789abcdef01234567"}]}"#,
+    )
+    .unwrap();
+    assert_err_contains(repo_bg.read_bytes(Some(&home)), &["2048"]);
+
+    seeddesk_atomic_file::write(
+        &repo_list,
+        br#"{"schema":2,"repositories":[{"name":"demo","url":"https://example.invalid/demo.git","trust":"co_dev"}]}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        repo_bg.read_bytes(Some(&home)).unwrap().as_ref(),
+        wide.as_slice()
+    );
+
+    let _ = std::fs::remove_dir_all(&home);
 }
 
 #[test]
@@ -899,251 +977,476 @@ fn a_see_through_curtain_is_refused_at_the_step_of_the_day_that_shows_it() {
 }
 
 #[test]
-fn routes_accept_only_bounded_data_and_publish_without_inheriting_a_route() {
-    let mut theme = named("night-freight").unwrap();
-    let mut original = Theme::original();
-    original.route = theme.route.clone();
-    assert!(Theme::parse(&written(&original)).is_err());
-    for name in ["paper", "tidepool", "kohaku", "letterpress"] {
-        let mut other = named(name).unwrap();
-        other.route = theme.route.clone();
-        assert!(Theme::parse(&written(&other)).is_err());
-    }
-    let spec = theme.route.as_mut().unwrap();
-    spec.level = 75;
-    spec.spacing = 48;
-    spec.speed = 144;
-    spec.cars = vec![route::Car::Coach; 6];
-    assert_eq!(Theme::parse(&written(&theme)).unwrap(), theme);
-    let published = Published {
-        theme,
-        accent: Accent::ORIGINAL,
+fn bundle_fonts_schema_validation_and_role_fallback() {
+    let valid_sha = "a".repeat(64);
+    let bundle = ThemeBundleSpec {
+        bundle_schema: BUNDLE_SCHEMA,
+        assets: vec![
+            BundleAsset {
+                id: "ui-font".into(),
+                kind: BundleAssetKind::Font,
+                path: "assets/ui.ttf".into(),
+                sha256: valid_sha.clone(),
+                max_bytes: 64 * 1024,
+            },
+            BundleAsset {
+                id: "mono-font".into(),
+                kind: BundleAssetKind::Font,
+                path: "assets/mono.ttf".into(),
+                sha256: valid_sha.clone(),
+                max_bytes: 64 * 1024,
+            },
+            BundleAsset {
+                id: "pic".into(),
+                kind: BundleAssetKind::Texture,
+                path: "assets/pic.png".into(),
+                sha256: valid_sha,
+                max_bytes: 64 * 1024,
+            },
+        ],
+        materials: Vec::new(),
+        wasm: None,
+        accent: None,
+        background_image: None,
+        fonts: BundleFonts {
+            interface: Some("ui-font".into()),
+            heading: None,
+            display: None,
+            monospace: Some("mono-font".into()),
+        },
     };
+    bundle.validate().expect("valid bundle.fonts");
+
+    // Empty BundleFonts is omitted when serialized so existing themes stay byte-for-byte identical.
+    let empty_bundle = ThemeBundleSpec {
+        fonts: BundleFonts::default(),
+        ..bundle.clone()
+    };
+    let serialized = serde_json::to_value(&empty_bundle).unwrap();
+    assert!(serialized.get("fonts").is_none());
+
+    // Heading and display fall back to bundle.fonts.interface when typography.faces leaves them Original,
+    // but respect an explicit closed Face when typography.faces names one.
+    let default_faces = Theme::original().typography.faces;
     assert_eq!(
-        Published::read(&published.to_bytes().unwrap()).unwrap(),
-        published
+        bundle
+            .font_asset(FaceRole::Interface, default_faces)
+            .map(|a| a.id.as_str()),
+        Some("ui-font")
     );
-    for (key, bad) in [
-        ("level", 39.into()),
-        ("speed", 145.into()),
-        ("spacing", 47.into()),
-        ("cars", serde_json::json!([])),
-        ("cars", serde_json::json!(vec!["van"; 7])),
-        ("cars", serde_json::json!(["other"])),
-        ("code", "x".into()),
-        ("text", "y".into()),
-        ("colours", serde_json::json!(vec!["#123456ef"; 8])),
-    ] {
-        let mut invalid = serde_json::to_value(&published.theme).unwrap();
-        invalid["route"][key] = bad;
-        assert!(Theme::parse(&invalid.to_string()).is_err());
-        let read = mutate_published(&published, |doc| doc["theme"] = invalid).unwrap();
-        assert!(read.theme.route.is_none());
-    }
-    let read = mutate_published(&published, |doc| {
-        doc["theme"].as_object_mut().unwrap().remove("route");
-    })
-    .unwrap();
-    assert!(read.theme.route.is_none());
+    assert_eq!(
+        bundle
+            .font_asset(FaceRole::Heading, default_faces)
+            .map(|a| a.id.as_str()),
+        Some("ui-font")
+    );
+    assert_eq!(
+        bundle
+            .font_asset(FaceRole::Display, default_faces)
+            .map(|a| a.id.as_str()),
+        Some("ui-font")
+    );
+    assert_eq!(
+        bundle
+            .font_asset(FaceRole::Monospace, default_faces)
+            .map(|a| a.id.as_str()),
+        Some("mono-font")
+    );
+    let custom_heading = Faces {
+        heading: Face::Orbitron,
+        ..default_faces
+    };
+    assert!(bundle
+        .font_asset(FaceRole::Heading, custom_heading)
+        .is_none());
+    assert_eq!(
+        bundle
+            .font_asset(FaceRole::Display, custom_heading)
+            .map(|a| a.id.as_str()),
+        Some("ui-font")
+    );
+
+    // Missing asset ID is refused.
+    let mut missing = bundle.clone();
+    missing.fonts.heading = Some("does-not-exist".into());
+    assert_err_contains(missing.validate(), &["does-not-exist"]);
+
+    // Non-Font asset ID is refused.
+    let mut wrong_kind = bundle.clone();
+    wrong_kind.fonts.display = Some("pic".into());
+    assert_err_contains(wrong_kind.validate(), &["font"]);
+
+    // Unknown field inside bundle.fonts is refused.
+    let mut bad_json = serde_json::to_value(&bundle).unwrap();
+    bad_json["fonts"]["serif"] = "ui-font".into();
+    assert!(serde_json::from_value::<ThemeBundleSpec>(bad_json).is_err());
 }
 
 #[test]
-fn puppets_are_bounded_exclusive_and_never_inherited() {
-    let theme = named("lantern-theatre").unwrap();
-    for name in [
-        ORIGINAL_NAME,
-        "paper",
-        "tidepool",
-        "kohaku",
-        "letterpress",
-        "night-freight",
-        "vitrail",
-    ] {
-        let mut other = named(name).unwrap();
-        other.puppet = theme.puppet;
-        assert!(Theme::parse(&written(&other)).is_err(), "{name}");
-    }
+fn theme_bundle_font_verifies_sha256_trust_budgets_trusted_surface_and_lru_cache() {
+    use seeddesk_text::text_layout::fonts;
+
+    let home = std::env::temp_dir().join(format!(
+        "seeddesk-bundle-font-test-{}-{}",
+        std::process::id(),
+        line!()
+    ));
+    let _ = std::fs::remove_dir_all(&home);
+    let commit = "0123456789abcdef0123456789abcdef01234567";
+    let font_bytes = fonts::orbitron_bytes();
+    let font_sha256 = bundle_assets::sha256_hex(font_bytes);
+    let bundle_root = repository::bundle_dir(&home, "demo", "typed", commit);
+    std::fs::create_dir_all(bundle_root.join("assets")).unwrap();
+    seeddesk_atomic_file::write(bundle_root.join("assets/orbitron.ttf"), font_bytes).unwrap();
+
+    let reference = repository::reference("demo", "typed").unwrap();
+    let mut repo_theme = Theme::original();
+    repo_theme.name = reference.clone();
+    repo_theme.label = "Typed".into();
+    repo_theme.bundle = Some(ThemeBundleSpec {
+        bundle_schema: BUNDLE_SCHEMA,
+        assets: vec![BundleAsset {
+            id: "ui-font".into(),
+            kind: BundleAssetKind::Font,
+            path: "assets/orbitron.ttf".into(),
+            sha256: font_sha256.clone(),
+            max_bytes: font_bytes.len() as u64,
+        }],
+        materials: Vec::new(),
+        wasm: None,
+        accent: None,
+        background_image: None,
+        fonts: BundleFonts {
+            interface: Some("ui-font".into()),
+            heading: None,
+            display: None,
+            monospace: None,
+        },
+    });
+    repo_theme.validate().expect("repo theme with bundle font");
+
+    let previous_available = repository::available();
+    let previous_home = repository::bundle_home();
+    let mut next_available = (*previous_available).clone();
+    next_available.themes.push(repository::AvailableTheme {
+        reference: reference.clone(),
+        repository: Some("demo".into()),
+        commit: Some(commit.into()),
+        preview_owner: None,
+        request: None,
+        theme: Arc::new(repo_theme.clone()),
+    });
+    repository::adopt_available(Arc::new(next_available));
+    repository::adopt_bundle_home(Some(home.clone()));
+
+    // Published strips `bundle` yet still resolves the bundled font through the repository catalogue.
     let published = Published {
-        theme,
         accent: Accent::ORIGINAL,
+        theme: repo_theme,
     };
+    let read = Published::read(&published.to_bytes().unwrap()).unwrap();
+    assert!(read.theme.bundle.is_none());
+
+    let mut snap = Snapshot::default();
+    snap.preferences.theme = ThemeName::new(&reference).unwrap();
+    snap.theme = Some(Arc::new(read));
+    adopt(snap.clone());
+
+    let resolved =
+        ThemeBundleFont::current(FaceRole::Interface).expect("resolves active bundled font");
+    assert_eq!(resolved.asset_id, "ui-font");
+    let loaded = current_bundle_face(FaceRole::Interface).expect("loads verified bundled face");
+    assert_eq!(loaded.bytes(), font_bytes);
+    // M1: Bundled font FaceId is domain-separated SHA-256 in the reserved 0xfe
+    // namespace, mathematically disjoint from built-in/FNV-1a fonts::identity.
+    assert!(seeddesk_text::text_layout::fonts::is_bundle_face_id(
+        loaded.id()
+    ));
+    let builtin_id = seeddesk_text::text_layout::fonts::identity(font_bytes, 0);
+    assert!(!seeddesk_text::text_layout::fonts::is_bundle_face_id(
+        builtin_id
+    ));
+    assert_ne!(loaded.id(), builtin_id);
+    // N3: Built-in family name ("Orbitron") is refused by family_name() so
+    // bundled theme fonts cannot shadow built-in/system fontconfig families.
+    assert_eq!(loaded.family_name(), None);
     assert_eq!(
-        Published::read(&published.to_bytes().unwrap()).unwrap(),
-        published
+        cached_bundle_face_by_id(loaded.id()).map(|f| f.id()),
+        Some(loaded.id())
     );
-    for (path, invalid) in [
-        ("/reach/links", serde_json::json!([12, 76])),
-        ("/leg/links", serde_json::json!([80, 90, 64])),
-        ("/leg/links", serde_json::json!([80, 91])),
-        ("/reach/flexion", serde_json::json!([100, 5])),
-        ("/leg/flexion", serde_json::json!([4, 110])),
-        ("/leg/bend", "automatic".into()),
-        ("/step_ms", 299.into()),
-        ("/response_ms", 301.into()),
-        ("/lift", 25.into()),
-        ("/stride", 77.into()),
-        ("/colours/4", "#123456fe".into()),
-        (
-            "/reach",
-            serde_json::json!({"links":[73, 65], "flexion":[12,140], "bend":"left","script":"no"}),
-        ),
-    ] {
-        let mut value = serde_json::to_value(&published.theme).unwrap();
-        *value["puppet"].pointer_mut(path).unwrap() = invalid;
-        assert!(Theme::parse(&value.to_string()).is_err(), "{path}");
-        let read = mutate_published(&published, |doc| doc["theme"] = value).unwrap();
-        assert!(read.theme.puppet.is_none());
+    assert!(cached_bundle_face_by_id(builtin_id).is_none());
+    // Heading falls back to interface bundled font; monospace does not.
+    assert_eq!(current_bundle_face_id(FaceRole::Heading), Some(loaded.id()));
+    assert!(current_bundle_face(FaceRole::Monospace).is_none());
+
+    // Protected surfaces (TrustedSurface) MUST NEVER load custom theme fonts
+    // or resolve cached bundle faces by ID.
+    {
+        let _guard = crate::appearance::TrustedSurface::enter();
+        assert!(ThemeBundleFont::current(FaceRole::Interface).is_none());
+        assert!(current_bundle_face(FaceRole::Interface).is_none());
+        assert!(cached_bundle_face_by_id(loaded.id()).is_none());
     }
-    for extra in [true, false] {
-        let read = mutate_published(&published, |doc| {
-            if extra {
-                doc["theme"]["puppet"]["code"] = "x".into();
-            } else {
-                doc["theme"].as_object_mut().unwrap().remove("puppet");
-            }
-        })
+    assert_eq!(
+        current_bundle_face_id(FaceRole::Interface),
+        Some(loaded.id())
+    );
+
+    // Explicit user font override suppresses bundled font for that role.
+    let mut overridden = snap;
+    overridden.preferences.interface_font = crate::appearance::InterfaceFont::Serif;
+    adopt(overridden);
+    assert!(ThemeBundleFont::current(FaceRole::Interface).is_none());
+    assert!(current_bundle_face(FaceRole::Interface).is_none());
+
+    // SHA-256 mismatch is refused.
+    let mut bad_sha = resolved.clone();
+    bad_sha.sha256 = "0".repeat(64);
+    assert_err_contains(bad_sha.read_bytes(Some(&home)), &["SHA-256"]);
+
+    // WOFF2 magic is refused for bundle fonts even when SHA-256 matches.
+    let woff2 = b"wOF2\x00\x01\x00\x00\x00\x00\x00\x20";
+    seeddesk_atomic_file::write(bundle_root.join("assets/woff2.woff2"), woff2).unwrap();
+    let bad_format = ThemeBundleFont {
+        path: "assets/woff2.woff2".into(),
+        sha256: bundle_assets::sha256_hex(woff2),
+        max_bytes: woff2.len() as u64,
+        ..resolved.clone()
+    };
+    assert_err_contains(bad_format.read_bytes(Some(&home)), &["WOFF"]);
+
+    // Trust budget enforcement: STRICT_UNTRUSTED caps fonts at 4 MiB, whereas DEFAULT allows 8 MiB.
+    let mut oversize_font = font_bytes.to_vec();
+    oversize_font.resize(
+        (AssetDecodeBudgets::STRICT_UNTRUSTED.max_font_bytes as usize) + 16,
+        0,
+    );
+    seeddesk_atomic_file::write(bundle_root.join("assets/big.ttf"), &oversize_font).unwrap();
+    let big_font = ThemeBundleFont {
+        path: "assets/big.ttf".into(),
+        sha256: bundle_assets::sha256_hex(&oversize_font),
+        max_bytes: oversize_font.len() as u64,
+        ..resolved.clone()
+    };
+    assert_err_contains(big_font.read_bytes(Some(&home)), &["4 MiB"]);
+
+    // Runtime symlink refusal: internal file and directory symlinks inside the
+    // bundle directory are refused even when they stay inside bundle_root.
+    std::os::unix::fs::symlink(
+        bundle_root.join("assets/custom.ttf"),
+        bundle_root.join("assets/link.ttf"),
+    )
+    .unwrap();
+    let linked_file = ThemeBundleFont {
+        path: "assets/link.ttf".into(),
+        ..resolved.clone()
+    };
+    assert_err_contains(linked_file.read_bytes(Some(&home)), &["symbolic link"]);
+    std::os::unix::fs::symlink(bundle_root.join("assets"), bundle_root.join("assets-link"))
         .unwrap();
-        assert!(read.theme.puppet.is_none());
-    }
-}
-
-#[test]
-fn optics_is_bounded_exclusive_and_never_inherited_from_the_catalogue() {
-    let theme = named("spectrum").unwrap();
-    for name in [
-        "original",
-        "night-freight",
-        "tidepool",
-        "kohaku",
-        "letterpress",
-        "paper",
-        "vitrail",
-    ] {
-        let mut other = named(name).unwrap();
-        other.optics = theme.optics;
-        assert!(Theme::parse(&written(&other)).is_err(), "{name}");
-    }
-    let mut other = theme.clone();
-    let lens = other.optics.as_mut().unwrap();
-    lens.centre = [520, 650];
-    lens.height = 160;
-    lens.rise = 35;
-    lens.apex = 44;
-    lens.red_index = 1350;
-    lens.dispersion = 20;
-    lens.bounces = 3;
-    assert_eq!(Theme::parse(&written(&other)).unwrap(), other);
-    let published = Published {
-        theme,
-        accent: Accent::ORIGINAL,
+    let linked_dir = ThemeBundleFont {
+        path: "assets-link/custom.ttf".into(),
+        ..resolved.clone()
     };
-    assert_eq!(
-        Published::read(&published.to_bytes().unwrap()).unwrap(),
-        published
+    assert_err_contains(linked_dir.read_bytes(Some(&home)), &["symbolic link"]);
+
+    // Font sanity: missing character map and extreme vertical line metrics are refused.
+    let mut no_cmap = font_bytes.to_vec();
+    let num_tables = u16::from_be_bytes([no_cmap[4], no_cmap[5]]) as usize;
+    for i in 0..num_tables {
+        let rec = 12 + i * 16;
+        if &no_cmap[rec..rec + 4] == b"cmap" {
+            no_cmap[rec..rec + 4].copy_from_slice(b"XXXX");
+        }
+    }
+    assert_err_contains(
+        bundle_assets::validate_bundle_font(&no_cmap, &AssetDecodeBudgets::DEFAULT),
+        &["character map"],
     );
-    for (key, bad) in [
-        ("centre", serde_json::json!([219, 500])),
-        ("centre", serde_json::json!([260, 651])),
-        ("height", 361.into()),
-        ("rise", 14.into()),
-        ("apex", 69.into()),
-        ("red_index", 1349.into()),
-        ("dispersion", 161.into()),
-        ("bounces", 4.into()),
-        ("bounces", 0.into()),
-        ("height", 200.5.into()),
-        ("shader", "code".into()),
-        ("colours", serde_json::json!(vec!["#ffffff80"; 5])),
-    ] {
-        let mut invalid = serde_json::to_value(&published.theme).unwrap();
-        invalid["optics"][key] = bad;
-        assert!(Theme::parse(&invalid.to_string()).is_err(), "{key}");
-        let read = mutate_published(&published, |doc| doc["theme"] = invalid).unwrap();
-        assert!(read.theme.optics.is_none());
+
+    let mut huge_metrics = font_bytes.to_vec();
+    for i in 0..num_tables {
+        let rec = 12 + i * 16;
+        let tag = &huge_metrics[rec..rec + 4];
+        let offset = u32::from_be_bytes([
+            huge_metrics[rec + 8],
+            huge_metrics[rec + 9],
+            huge_metrics[rec + 10],
+            huge_metrics[rec + 11],
+        ]) as usize;
+        let len = u32::from_be_bytes([
+            huge_metrics[rec + 12],
+            huge_metrics[rec + 13],
+            huge_metrics[rec + 14],
+            huge_metrics[rec + 15],
+        ]) as usize;
+        if tag == b"hhea" && len >= 10 {
+            huge_metrics[offset + 4..offset + 6].copy_from_slice(&30_000_i16.to_be_bytes());
+        } else if tag == b"OS/2" && len >= 78 {
+            huge_metrics[offset + 68..offset + 70].copy_from_slice(&30_000_i16.to_be_bytes());
+            huge_metrics[offset + 74..offset + 76].copy_from_slice(&30_000_u16.to_be_bytes());
+        }
     }
-    let read = mutate_published(&published, |doc| {
-        doc["theme"].as_object_mut().unwrap().remove("optics");
+    assert_err_contains(
+        bundle_assets::validate_bundle_font(&huge_metrics, &AssetDecodeBudgets::DEFAULT),
+        &["vertical line metrics"],
+    );
+
+    // Bounded LRU cache never grows past MAX_CACHED_BUNDLE_FONTS across many external themes.
+    bundle_fonts::clear_bundle_font_cache();
+    for index in 0..(MAX_CACHED_BUNDLE_FONTS + 5) {
+        let mut distinct = font_bytes.to_vec();
+        distinct.extend_from_slice(&(index as u32).to_le_bytes());
+        let rel = format!("assets/f{index}.ttf");
+        seeddesk_atomic_file::write(bundle_root.join(&rel), &distinct).unwrap();
+        let entry = ThemeBundleFont {
+            path: rel,
+            sha256: bundle_assets::sha256_hex(&distinct),
+            max_bytes: distinct.len() as u64,
+            ..resolved.clone()
+        };
+        entry.load_face(Some(&home)).expect("loads distinct font");
+    }
+    assert!(bundle_fonts::cached_bundle_font_count() <= MAX_CACHED_BUNDLE_FONTS);
+
+    // F1: Process-wide `repository::adopt_session_home` resolves materialized
+    // repository fonts on every spawned thread even when `$HOME` is absent.
+    let previous_session_home = repository::swap_session_home_for_test(None);
+    repository::adopt_session_home(&home);
+    let resolved_clone = resolved.clone();
+    let expected_home = home.clone();
+    let expected_sha = resolved.sha256.clone();
+    std::thread::spawn(move || {
+        // Fresh thread has no thread-local `adopt_bundle_home`; check without `$HOME`.
+        let session_home = repository::bundle_home_without_env()
+            .expect("process-wide session home is visible across threads without $HOME");
+        assert_eq!(session_home, expected_home);
+        let bytes = resolved_clone
+            .read_bytes(Some(&session_home))
+            .expect("loads verified bundle font using process-wide session home");
+        assert_eq!(bundle_assets::sha256_hex(&bytes), expected_sha);
     })
-    .unwrap();
-    assert!(read.theme.optics.is_none());
+    .join()
+    .expect("cross-thread session-home check panicked");
+    repository::swap_session_home_for_test(previous_session_home);
+
+    adopt(Snapshot::default());
+    repository::adopt_bundle_home(previous_home);
+    repository::adopt_available(previous_available);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// Paper's closing transition with its `effect_material` rewritten by `change`.
+fn paper_closing_through(change: impl FnOnce(&mut serde_json::Value)) -> Result<Theme, String> {
+    let mut written = serde_json::to_value(named("paper").unwrap()).unwrap();
+    change(&mut written["motion"]["window_close"]["effect_material"]);
+    Theme::parse(&written.to_string())
 }
 
 #[test]
-fn strings_require_a_valid_explicit_instrument() {
-    let theme = named("soundboard").unwrap();
-    for name in [ORIGINAL_NAME, "vitrail"] {
-        let mut other = named(name).unwrap();
-        other.strings.clone_from(&theme.strings);
-        assert!(Theme::parse(&written(&other)).is_err());
-    }
-    let published = Published {
-        theme,
-        accent: Accent::ORIGINAL,
+fn a_transition_names_only_a_window_effect_of_its_own_bundle() {
+    let refused = |change: fn(&mut serde_json::Value), fragment: &str| {
+        let refusal = paper_closing_through(change).expect_err(fragment);
+        assert!(refusal.contains(fragment), "{refusal}");
     };
-    for (key, invalid) in [
-        ("tuning", serde_json::json!([40, 47])),
-        (
-            "tuning",
-            serde_json::json!([42, 43, 44, 45, 46, 47, 48, 49, 50]),
-        ),
-        ("tuning", serde_json::json!([42, 43, 42])),
-        ("tuning", serde_json::json!([39, 48, 55])),
-        ("tuning", serde_json::json!([65, 70, 77])),
-        ("damping", 2.into()),
-        ("damping", 10.into()),
-        ("gain", 17.into()),
-        ("gain", 0.5.into()),
-        ("material", "nylon".into()),
-        ("code", "custom".into()),
-        ("colours", serde_json::json!(vec!["#000000fe"; 8])),
-    ] {
-        let mut value = serde_json::to_value(&published.theme).unwrap();
-        value["strings"][key] = invalid;
-        assert!(Theme::parse(&value.to_string()).is_err(), "{key}");
-        let read = mutate_published(&published, |doc| doc["theme"] = value).unwrap();
-        assert!(read.theme.strings.is_none(), "{key}");
-    }
-    let read = mutate_published(&published, |doc| {
-        doc["theme"].as_object_mut().unwrap().remove("strings");
-    })
-    .unwrap();
-    assert!(read.theme.strings.is_none());
+    assert!(paper_closing_through(|_| {}).is_ok());
+    refused(
+        |material| material["id"] = "paper-lava".into(),
+        "is not listed in bundle.materials",
+    );
+    refused(
+        |material| material["id"] = "paper-desk-light".into(),
+        "whose role is not window_effect",
+    );
+    refused(
+        |material| material["id"] = "".into(),
+        "name \"\" is invalid",
+    );
+    refused(
+        |material| material["margin"] = serde_json::json!([0.0, 257.0, 0.0, 0.0]),
+        "margin from 0 to 256",
+    );
+    refused(
+        |material| material["margin"] = serde_json::json!([-1.0, 0.0, 0.0, 0.0]),
+        "margin from 0 to 256",
+    );
+    refused(
+        |material| material["uniforms"] = vec![1e9; 16].into(),
+        "uniforms finite and within",
+    );
+    refused(
+        |material| material["uniforms"] = vec![0.0; 15].into(),
+        "could not be read",
+    );
+    refused(
+        |material| material["origin_uniform"] = 15.into(),
+        "origin_uniform from 0 to 14",
+    );
+    assert!(paper_closing_through(|material| material["hold_uniform"] = 13.into()).is_ok());
+    refused(
+        |material| material["hold_uniform"] = 16.into(),
+        "hold_uniform from 0 to 15",
+    );
+    // Paper's fire is lit at the point its origin_uniform names, in uniforms 14 and 15.
+    refused(
+        |material| material["hold_uniform"] = 14.into(),
+        "hold_uniform apart from the two origin_uniform fills",
+    );
+    refused(
+        |material| material["hold_uniform"] = 15.into(),
+        "hold_uniform apart from the two origin_uniform fills",
+    );
+    refused(
+        |material| material["front"] = serde_json::json!({"shape": "ring", "at": [0.0, 9.0]}),
+        "front from -4 to 4",
+    );
+    refused(
+        |material| material["shader"] = "seeddesk:window/burn".into(),
+        "unknown field",
+    );
+
+    // Menus and notifications stay outside what a window effect may draw.
+    let mut written = serde_json::to_value(named("paper").unwrap()).unwrap();
+    written["motion"]["menu_open"]["effect_material"] =
+        written["motion"]["window_close"]["effect_material"].clone();
+    let refusal = Theme::parse(&written.to_string()).expect_err("a menu is no window");
+    assert!(refusal.contains("only a window's transitions"), "{refusal}");
+
+    let mut unbundled = named("paper").unwrap();
+    unbundled.bundle = None;
+    let refusal = unbundled.validate().expect_err("nothing to name");
+    assert!(refusal.contains("needs a theme bundle"), "{refusal}");
 }
 
+/// Every shipped transition that spawns particles along an effect front declares
+/// `effect_material.front` directly in its bundle reference.
 #[test]
-fn growth_requires_a_complete_bounded_tree_without_a_bundle() {
-    let theme = named("orangery").unwrap();
-    for name in [ORIGINAL_NAME, "vitrail"] {
-        let mut other = named(name).unwrap();
-        other.growth = theme.growth;
-        assert!(Theme::parse(&written(&other)).is_err());
+fn every_shipped_front_consumer_declares_effect_material_front() {
+    let mut checked = 0;
+    for shipped in SHIPPED {
+        let theme = named(shipped.name).unwrap();
+        for (event, reveal) in [
+            (particles::Event::WindowOpen, theme.motion.window_open),
+            (particles::Event::WindowClose, theme.motion.window_close),
+        ] {
+            let needs_front = theme
+                .particles
+                .at(event)
+                .iter()
+                .any(|emitter| emitter.from == particles::Birthplace::Front);
+            if needs_front {
+                assert!(
+                    reveal.and_then(|r| r.front()).is_some(),
+                    "{} {:?} requires effect_material.front",
+                    theme.name,
+                    event
+                );
+                checked += 1;
+            }
+        }
     }
-    let published = Published {
-        theme,
-        accent: Accent::ORIGINAL,
-    };
-    for (key, bad) in [
-        ("internode", 39.into()),
-        ("internode", 73.into()),
-        ("spread", 14.into()),
-        ("spread", 66.into()),
-        ("fork_every", 1.into()),
-        ("fork_every", 6.into()),
-        ("leaders", 0.into()),
-        ("leaders", 4.into()),
-        ("depth", 3.into()),
-        ("depth", 11.into()),
-        ("step_ms", 759.into()),
-        ("step_ms", 2201.into()),
-        ("step_ms", 910.5.into()),
-        ("path", "custom".into()),
-        ("colours", serde_json::json!(vec!["#000000"; 9])),
-        ("colours", serde_json::json!(vec!["#000000fe"; 8])),
-    ] {
-        let mut value = serde_json::to_value(&published.theme).unwrap();
-        value["growth"][key] = bad;
-        assert!(Theme::parse(&value.to_string()).is_err(), "{key}");
-        let read = mutate_published(&published, |doc| doc["theme"] = value).unwrap();
-        assert!(read.theme.growth.is_none(), "{key}");
-    }
+    assert!(
+        checked >= 3,
+        "shipped themes exercise effect_material.front"
+    );
 }

@@ -2,9 +2,9 @@
 //! (src/compositor/rendering/particles.rs). Must match the broker's sprite arithmetic; uniforms
 //! encode the particle centre relative to the pass bounds' top-left.
 
-use seeddesk_scene::{NodeKind, RectF};
+use seeddesk_scene::{MaterialInput, NodeKind, RectF, ResourceId};
 
-use super::{mix, sstep, stepf};
+use super::{mix, sstep, stepf, Rgba8Texels};
 
 pub(super) const WGSL: &str = r#"
 fn cover(d: f32, aa: f32) -> f32 {
@@ -31,20 +31,44 @@ fn fs_effect(input: EffectOut) -> @location(0) vec4<f32> {
     let colour = fx.params[2];
     let sprite = fx.params[3].x;
     let variant = fx.params[3].y;
+    let is_custom = fx.params[3].z;
+    let tumble_shade = fx.params[3].w;
     let d = p - centre;
     let squeeze = max(abs(flip), 0.08);
     let extent = vec2<f32>(fx.params[1].x * squeeze, fx.params[1].y);
     let q = vec2<f32>(dot(d, axis), dot(d, vec2<f32>(-axis.y, axis.x))) / extent;
     let aa = 1.0 / max(min(extent.x, extent.y), 0.5);
     let r = length(q);
+    let own = colour.rgb;
+    let back = mix(0.78, 1.0, stepf(0.0, flip));
+    if is_custom > 0.5 {
+        if fx.source.x < 3.5 || fx.source.y < 3.5 {
+            return vec4<f32>(0.0);
+        }
+        let inner = fx.source.xy - vec2<f32>(2.0);
+        let p_tex = clamp(
+            (q * 0.5 + vec2<f32>(0.5)) * inner + vec2<f32>(1.0),
+            vec2<f32>(0.5),
+            fx.source.xy - vec2<f32>(0.5)
+        );
+        let t = bilinear(p_tex, false);
+        let tumble = select(1.0, (0.72 + 0.28 * abs(flip)) * back, tumble_shade > 0.5);
+        let body_rgb = min(
+            (own * t.r + vec3<f32>(1.0, 0.96, 0.86) * t.g + vec3<f32>(0.06, 0.05, 0.08) * t.b) * tumble,
+            vec3<f32>(t.a)
+        );
+        let body = vec4<f32>(body_rgb, t.a) * colour.a;
+        let fade = 1.0 - clamp(r * 0.5, 0.0, 1.0);
+        let halo = halo_glow * fade * fade * 0.6;
+        let light = vec4<f32>(own * halo, halo) * colour.a;
+        return written_premul((body + light * (1.0 - body.a)) * clamp(fx.clock.z, 0.0, 1.0));
+    }
     var theta = 0.0;
     if r >= 0.00001 {
         theta = atan2(q.y, q.x);
     }
-    let own = colour.rgb;
     var rgb = own;
     var a = 0.0;
-    let back = mix(0.78, 1.0, stepf(0.0, flip));
     if sprite < 0.5 {
         a = 1.0 - sstep(0.55, 1.0, r);
     } else if sprite < 1.5 {
@@ -115,8 +139,9 @@ fn fs_effect(input: EffectOut) -> @location(0) vec4<f32> {
 }
 "#;
 
-/// Per-particle render state; colour is straight encoded sRGB with opacity, and sprite (0..=11)
-/// must stay in sync with the broker's ParticleSprite numbering.
+/// Per-particle render state; colour is straight encoded sRGB with opacity, sprite (0..=11)
+/// must stay in sync with the broker's ParticleSprite numbering, and `custom_sprite` optionally
+/// binds a registered premultiplied RGBA8 custom sprite template texture.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ParticleSprite {
     pub centre: [f32; 2],
@@ -127,6 +152,8 @@ pub struct ParticleSprite {
     pub glow: f32,
     pub sprite: u8,
     pub variant: f32,
+    pub custom_sprite: Option<ResourceId>,
+    pub tumble_shade: bool,
 }
 
 impl ParticleSprite {
@@ -162,8 +189,12 @@ impl ParticleSprite {
             self.colour[3],
             f32::from(self.sprite),
             self.variant,
-            0.0,
-            0.0,
+            if self.custom_sprite.is_some() {
+                1.0
+            } else {
+                0.0
+            },
+            if self.tumble_shade { 1.0 } else { 0.0 },
         ]
     }
 }
@@ -174,7 +205,11 @@ pub fn particle_node(particle: &ParticleSprite) -> NodeKind {
         bounds,
         shader_id: super::BuiltinEffect::Particles.shader_id(),
         uniforms: particle.uniforms([bounds.x, bounds.y]),
-        inputs: Vec::new(),
+        inputs: particle
+            .custom_sprite
+            .into_iter()
+            .map(MaterialInput::Resource)
+            .collect(),
         ping_pong_id: None,
         quality_cost: 0,
     }
@@ -185,12 +220,23 @@ fn cover(d: f32, aa: f32) -> f32 {
 }
 
 /// What the particle with uniforms `v`, its centre at `centre`, draws at
-/// pixel centre `p`, premultiplied: the WGSL fragment stage.
+/// pixel centre `p`, premultiplied: the WGSL fragment stage (built-in sprites).
+#[cfg(test)]
 pub(crate) fn shade_pixel(v: &[f32; 16], centre: [f32; 2], p: [f32; 2]) -> [f32; 4] {
+    shade_pixel_with_sprite(v, centre, p, None)
+}
+
+/// Like [`shade_pixel`], sampling `custom_sprite` when `v[14] > 0.5`.
+pub(crate) fn shade_pixel_with_sprite(
+    v: &[f32; 16],
+    centre: [f32; 2],
+    p: [f32; 2],
+    custom_sprite: Option<Rgba8Texels<'_>>,
+) -> [f32; 4] {
     let axis = [v[2], v[3]];
     let (flip, halo_glow) = (v[6], v[7]);
     let colour = [v[8], v[9], v[10], v[11]];
-    let (sprite, variant) = (v[12], v[13]);
+    let (sprite, variant, is_custom, tumble_shade) = (v[12], v[13], v[14], v[15]);
     let d = [p[0] - centre[0], p[1] - centre[1]];
     let squeeze = flip.abs().max(0.08);
     let extent = [v[4] * squeeze, v[5]];
@@ -200,10 +246,37 @@ pub(crate) fn shade_pixel(v: &[f32; 16], centre: [f32; 2], p: [f32; 2]) -> [f32;
     ];
     let aa = 1.0 / extent[0].min(extent[1]).max(0.5);
     let r = (q[0] * q[0] + q[1] * q[1]).sqrt();
-    let theta = if r >= 0.00001 { q[1].atan2(q[0]) } else { 0.0 };
     let own = [colour[0], colour[1], colour[2]];
-    let mut rgb = own;
     let back = mix(0.78, 1.0, stepf(0.0, flip));
+    if is_custom > 0.5 {
+        let Some(tex) = custom_sprite.filter(|tex| tex.width >= 4 && tex.height >= 4) else {
+            return [0.0; 4];
+        };
+        let w = tex.width as f32;
+        let h = tex.height as f32;
+        let p_tex = [
+            ((q[0] * 0.5 + 0.5) * (w - 2.0) + 1.0).clamp(0.5, w - 0.5),
+            ((q[1] * 0.5 + 0.5) * (h - 2.0) + 1.0).clamp(0.5, h - 0.5),
+        ];
+        let t = tex.bilinear(p_tex);
+        let tumble = if tumble_shade > 0.5 {
+            (0.72 + 0.28 * flip.abs()) * back
+        } else {
+            1.0
+        };
+        let warm = [1.0_f32, 0.96, 0.86];
+        let rim = [0.06_f32, 0.05, 0.08];
+        let body_rgb: [f32; 3] = std::array::from_fn(|c| {
+            ((own[c] * t[0] + warm[c] * t[1] + rim[c] * t[2]) * tumble).min(t[3])
+        });
+        let body = [body_rgb[0], body_rgb[1], body_rgb[2], t[3]].map(|c| c * colour[3]);
+        let fade = 1.0 - (r * 0.5).clamp(0.0, 1.0);
+        let halo = halo_glow * fade * fade * 0.6;
+        let light = [own[0] * halo, own[1] * halo, own[2] * halo, halo].map(|c| c * colour[3]);
+        return std::array::from_fn(|i| body[i] + light[i] * (1.0 - body[3]));
+    }
+    let theta = if r >= 0.00001 { q[1].atan2(q[0]) } else { 0.0 };
+    let mut rgb = own;
     let lerp3 = |a: [f32; 3], b: [f32; 3], t: f32| [0, 1, 2].map(|i| mix(a[i], b[i], t));
     let a = if sprite < 0.5 {
         1.0 - sstep(0.55, 1.0, r)

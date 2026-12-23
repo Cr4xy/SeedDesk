@@ -30,5 +30,32 @@
     "jobs": [
       "check-app-paint"
     ]
+  },
+  "latin1.modules": {
+    "jobs": [
+      "build-rust-app-paint",
+      "tests-app-paint-native",
+      "tests-app-paint-qr-helper",
+      "check-app-paint",
+      "clippy-app-paint"
+    ]
+  },
+  "shift-jis.modules": {
+    "jobs": [
+      "build-rust-app-paint",
+      "tests-app-paint-native",
+      "tests-app-paint-qr-helper",
+      "check-app-paint",
+      "clippy-app-paint"
+    ]
+  },
+  "micro.modules": {
+    "jobs": [
+      "build-rust-app-paint",
+      "tests-app-paint-native",
+      "tests-app-paint-qr-helper",
+      "check-app-paint",
+      "clippy-app-paint"
+    ]
   }
 }

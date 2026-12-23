@@ -351,10 +351,10 @@ def operate():
     extracted = probe({'operation': 'extract', 'archive': stick + '/' + packed, 'destination': stick + '/' + unpacked})
     require(extracted == {'destination': stick + '/' + unpacked},
             'extracting on the FAT32 stick did not publish its folder: ' + json.dumps(extracted))
-    require(os.listdir(stick + '/' + unpacked) == [folder]
-            and os.listdir(stick + '/' + unpacked + '/' + folder) == ['inside.txt']
-            and read(stick + '/' + unpacked + '/' + folder + '/inside.txt') == INSIDE,
-            'the folder extracted on the stick does not hold exactly the compressed folder')
+    # An archive of one folder is extracted as that folder under its new name.
+    require(os.listdir(stick + '/' + unpacked) == ['inside.txt']
+            and read(stick + '/' + unpacked + '/inside.txt') == INSIDE,
+            'the folder extracted on the stick does not hold exactly what the compressed folder held')
 
     after = os.listdir(stick)
     require(not [name for name in after if name.startswith('.seeddesk-')],

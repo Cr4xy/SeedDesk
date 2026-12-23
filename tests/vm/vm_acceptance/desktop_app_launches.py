@@ -71,7 +71,10 @@ def verify_a_background_half_measures_before_anything_is_opened(
     # These names are Task Manager's private, versioned interface between its
     # background half and its window.  This check proves the desktop starts
     # the half, not one particular version of the app's measurement schema.
-    measurement = f"{state}/measurement-v*.json"
+    # The newest reading stands in the account's own runtime directory, in
+    # memory; only the history is on the disk.
+    live = "/run/user/$(id -u seedtest)/seeddesk-task-manager"
+    measurement = f"{live}/measurement-v*.json"
     history = f"{state}/history-v*.log"
     # What an earlier session's half left there is the previous session's, and
     # a stale document would answer every question below without this one ever

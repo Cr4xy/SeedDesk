@@ -74,6 +74,15 @@ HDR is useful for HDR media, games, and specialist imaging, and is not required 
 
 Acceptance requires independent signal references plus exercised KMS transitions; virtual GPU success cannot establish physical HDR quality, sink behavior, or optical calibration, and metadata-property presence alone satisfies none of these criteria.
 
+## Settings' Displays page
+
+The desktop answers Settings' `display_settings` service, version 1 (`crates/seeddesk-desktop/src/desktop/display_service.rs`), from Settings alone; every other caller is `refused`. It uses the functions of the **Displays & Power** panel (`edit_display`, `applicable_configuration` and `apply_display_settings` in `settings_calendar.rs`; `propose_color` and the import worker in `display_color_runtime.rs`), so both places offer and try the same things. The panel's Displays and Color views lead to the page with **Open in Settings…** where the display has room for one more row (`SettingsLayout::open_settings`).
+
+- **`query`** answers every connected display (modes, scales, orientations, menu bar edges, place beside another one), Night Light, each active display's profile, `settling`, the `outcome` of the last change and standing `problems`. It is answered while locked.
+- **`stage_displays`** makes one `edit` (`enabled`, `primary`, `mirror`, `place`, `resolution`, `refresh_rate`, `orientation`, `scale`, `menu_bar`, `menu_bar_edge`, `adaptive_sync`) in `draft`, or in the arrangement in use without one. It answers `staged` with the new draft, the displays after it, `changed` and any `obstacle` to applying it, and changes nothing. `place` closes the hole the moved display leaves and moves those in its way; it refuses where a gap would remain.
+- **`apply_displays`**, **`set_color`**, **`import_icc`** and **`remove_icc`** hand the broker a trial of the same 15 seconds as the panel's Apply. The desktop's own Keep/Revert question decides; nothing is stored before Keep. They are refused while the desktop is locked or asks something, while an earlier change is unfinished, and, for a draft, once the arrangement it started from is no longer in use.
+- **Profiles:** `import_icc` takes the path's bytes. The worker of the panel's import reads it under the same checks (a regular file of at most 4 MiB, opened without blocking, kept under its content hash), and the next wake tries it. Changes made for Settings start from the colors in use and leave what is staged in the panel alone.
+
 ## Adaptive sync, tearing and content type
 
 - Adaptive sync serves games and variable-cadence graphics. The person chooses **Variable refresh** per display in Display Settings (`DisplayConfiguration::adaptive_sync`) via the standard trial, Keep/Revert, and durable store; offered only where Smithay reports `VrrSupport::Supported` (`DisplayVrrSupport::Advertised`). Connectors needing a modeset to switch (e.g., HDMI) are never switched.

@@ -81,5 +81,14 @@
       "clippy-seeddesk-app-file-browser"
     ],
     "flake": true
+  },
+  "filter_list_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-file-browser",
+      "build-rust-shared-seeddesk-app-file-browser",
+      "tests-shared-seeddesk-app-file-browser",
+      "clippy-seeddesk-app-file-browser"
+    ],
+    "flake": true
   }
 }

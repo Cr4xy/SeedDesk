@@ -3,7 +3,7 @@
 //! High contrast, reduced motion, and pointer size use appearance read-modify-CAS over the exact
 //! read revision so concurrent edits are refused rather than overwritten.
 
-use crate::localization::{text as t, Failure};
+use crate::localization::{text as t, Failure, Failures};
 use crate::pages::saved_appearance::{self, Relay};
 
 use seeddesk_control_ui::{Action, Model, Row, View};
@@ -43,7 +43,7 @@ pub struct Settings {
     relay: Relay,
     aids: Option<Aids>,
     appearance: Option<Snapshot>,
-    error: Option<Failure>,
+    failures: Failures,
 }
 
 impl Settings {
@@ -52,7 +52,7 @@ impl Settings {
             relay: saved_appearance::desktop(),
             aids: None,
             appearance: None,
-            error: None,
+            failures: Failures::default(),
         }
     }
 
@@ -63,18 +63,34 @@ impl Settings {
         saved_appearance::call(&mut self.relay, request)
     }
 
-    fn ask_aids(&mut self, change: Option<Change>) {
-        match self.call::<accessibility::Reply>(&accessibility::Request::new(change)) {
-            Ok(accessibility::Reply::Current { aids }) => self.aids = Some(aids),
-            Ok(accessibility::Reply::Unavailable { reason }) => {
-                self.aids = None;
-                self.error = Some(reason.into());
+    fn ask_aids(&mut self, change: Option<Change>) -> Result<(), Failure> {
+        let reason = match self.call(&accessibility::Request::new(change)) {
+            Ok(accessibility::Reply::Current { aids }) => {
+                self.aids = Some(aids);
+                return Ok(());
             }
-            Err(reason) => {
-                self.aids = None;
-                self.error = Some(reason);
+            Ok(accessibility::Reply::Unavailable { reason }) => reason.into(),
+            Err(reason) => reason,
+        };
+        self.aids = None;
+        Err(reason)
+    }
+
+    /// Ask for `change` once. One that was refused, or never answered, leaves unknown what the
+    /// desktop does now, so the page reads that rather than showing what it did before.
+    fn change_aids(&mut self, change: Change) {
+        if let Err(reason) = self.ask_aids(Some(change)) {
+            self.failures.refuse(reason);
+            if let Err(reason) = self.ask_aids(None) {
+                self.failures.read(Err(reason));
             }
         }
+    }
+
+    fn read(&mut self) {
+        let aids = self.ask_aids(None);
+        let appearance = self.ask_appearance();
+        self.failures.read(aids.and(appearance));
     }
 
     fn dwell_action(&mut self, id: &str) {
@@ -100,7 +116,7 @@ impl Settings {
         };
         if let Some(control) = control {
             if aids.dwell.on {
-                self.ask_aids(Some(Change::DwellControl { control }));
+                self.change_aids(Change::DwellControl { control });
             }
             return;
         }
@@ -119,14 +135,14 @@ impl Settings {
             return;
         }
         if settings != aids.dwell {
-            self.ask_aids(Some(Change::Dwell { settings }));
+            self.change_aids(Change::Dwell { settings });
         }
     }
 
     /// This page shows its last service reply; it does not subscribe or poll.
     fn zoom_tracking_text(&self) -> &'static str {
         t(match self.aids {
-            None if self.error.is_some() => {
+            None if self.failures.unread() => {
                 "Magnification status is unavailable. Refresh to try again."
             }
             None => "Magnification status has not been read yet.",
@@ -146,16 +162,14 @@ impl Settings {
         })
     }
 
-    fn ask_appearance(&mut self) {
-        if let Err(reason) = saved_appearance::read(&mut self.relay, &mut self.appearance) {
-            self.error = Some(reason);
-        }
+    fn ask_appearance(&mut self) -> Result<(), Failure> {
+        saved_appearance::read(&mut self.relay, &mut self.appearance)
     }
 
     fn change_appearance(&mut self, change: impl FnOnce(&mut Preferences)) {
         if let Err(reason) = saved_appearance::change(&mut self.relay, &mut self.appearance, change)
         {
-            self.error = Some(reason);
+            self.failures.refuse(reason);
         }
     }
 }
@@ -189,7 +203,7 @@ impl Model for Settings {
                 "scope",
                 t("Help with reading the screen, seeing it and finding the pointer, for SeedDesk's desktop and its apps."),
             ),
-            Row::heading("reader-heading", t("Screen reader")),
+            Row::group_heading("reader-heading", t("Screen reader")),
         ];
         let aids = self.aids.unwrap_or_default();
         rows.push(Row::check(
@@ -221,7 +235,10 @@ impl Model for Settings {
             )
             .indented(),
         );
-        rows.push(Row::heading("zoom-heading", t("Screen magnification")));
+        rows.push(Row::group_heading(
+            "zoom-heading",
+            t("Screen magnification"),
+        ));
         rows.push(Row::check(
             "zoom",
             t("Magnify the screen (Super+Alt+8)"),
@@ -240,6 +257,7 @@ impl Model for Settings {
                 .indented(),
             );
         }
+        rows.push(Row::heading("zoom-follow-heading", t("What magnification follows")).indented());
         for (id, label, follow) in ZOOM_FOLLOW_CHOICES {
             rows.push(
                 Row::choice(
@@ -268,13 +286,14 @@ impl Model for Settings {
             let loaded = self.aids.is_some();
             let dwell = aids.dwell;
             let status = aids.dwell_status;
-            rows.push(Row::heading("dwell-heading", t("Dwell clicking")));
+            rows.push(Row::group_heading("dwell-heading", t("Dwell clicking")));
             rows.push(Row::check(
                 "dwell-on",
                 t("Click by resting the pointer"),
                 dwell.on,
                 loaded,
             ));
+            rows.push(Row::heading("dwell-delay-heading", t("How long to rest")).indented());
             for (delay, id) in DWELL_DELAY_CHOICES {
                 let label = match delay {
                     600 => t("Click after resting 0.6 seconds"),
@@ -288,6 +307,7 @@ impl Model for Settings {
                         .indented(),
                 );
             }
+            rows.push(Row::heading("dwell-radius-heading", t("How still to rest")).indented());
             for (radius, id) in DWELL_RADIUS_CHOICES {
                 let label = match radius {
                     4 => t("Rest within 4 pixels: a steady hand"),
@@ -300,6 +320,9 @@ impl Model for Settings {
                         .indented(),
                 );
             }
+            rows.push(
+                Row::heading("dwell-action-heading", t("What the next rest does")).indented(),
+            );
             for (id, label, action) in [
                 (
                     "dwell-primary",
@@ -376,7 +399,7 @@ impl Model for Settings {
                 .indented(),
             );
         }
-        rows.push(Row::heading("typing-heading", t("Typing")));
+        rows.push(Row::group_heading("typing-heading", t("Typing")));
         rows.push(Row::check(
             "sticky-keys",
             t("Keep Shift, Ctrl, Alt or Super pressed for the next key when tapped (sticky keys)"),
@@ -432,6 +455,7 @@ impl Model for Settings {
                 .indented(),
             );
         }
+        rows.push(Row::heading("bounce-behavior-heading", t("Which keys to ignore")).indented());
         for (id, label, behavior) in [
             (
                 "bounce-last",
@@ -456,7 +480,7 @@ impl Model for Settings {
             );
         }
         let appearance = self.appearance.as_ref().map(|saved| &saved.preferences);
-        rows.push(Row::heading("seeing-heading", t("Seeing the screen")));
+        rows.push(Row::group_heading("seeing-heading", t("Seeing the screen")));
         rows.push(Row::check(
             "high-contrast",
             t("High contrast"),
@@ -496,7 +520,7 @@ impl Model for Settings {
             )
             .indented(),
         );
-        rows.push(Row::heading("pointer-heading", t("Pointer size")));
+        rows.push(Row::group_heading("pointer-heading", t("Pointer size")));
         let size = appearance.map(|preferences| preferences.cursor_size);
         for percent in CursorSize::OFFERED {
             let offered = CursorSize::from_percent(percent);
@@ -519,7 +543,7 @@ impl Model for Settings {
         View {
             title: t("Accessibility").into(),
             rows,
-            notice: self.error.as_ref().map(Failure::render),
+            notice: self.failures.notice(),
         }
     }
 
@@ -533,12 +557,12 @@ impl Model for Settings {
         {
             // Disabled/unread controls never turn an assumed default into a write.
             if self.aids.is_some() {
-                self.error = None;
-                self.ask_aids(Some(Change::ZoomFollow { follow: *follow }));
+                self.failures.acted();
+                self.change_aids(Change::ZoomFollow { follow: *follow });
             }
             return;
         }
-        self.error = None;
+        self.failures.acted();
         if id.starts_with("dwell-") {
             self.dwell_action(&id);
             return;
@@ -546,7 +570,7 @@ impl Model for Settings {
         match id.as_str() {
             "screen-reader" => {
                 let on = !self.aids.unwrap_or_default().screen_reader;
-                self.ask_aids(Some(Change::ScreenReader { on }));
+                self.change_aids(Change::ScreenReader { on });
             }
             "high-contrast" => {
                 let on = !self
@@ -571,13 +595,13 @@ impl Model for Settings {
             }
             "zoom" => {
                 let aids = self.aids.unwrap_or_default();
-                self.ask_aids(Some(Change::ZoomEnabled { on: !aids.zoom }));
+                self.change_aids(Change::ZoomEnabled { on: !aids.zoom });
             }
             "bounce-keys" => {
                 let aids = self.aids.unwrap_or_default();
-                self.ask_aids(Some(Change::BounceEnabled {
+                self.change_aids(Change::BounceEnabled {
                     on: !aids.bounce_keys,
-                }));
+                });
             }
             "bounce-last" | "bounce-each" => {
                 let behavior = if id == "bounce-each" {
@@ -585,21 +609,21 @@ impl Model for Settings {
                 } else {
                     accessibility::BounceBehavior::LastReleased
                 };
-                self.ask_aids(Some(Change::BounceBehavior { behavior }));
+                self.change_aids(Change::BounceBehavior { behavior });
             }
             "sticky-keys" => {
                 let on = !self.aids.unwrap_or_default().sticky_keys;
-                self.ask_aids(Some(Change::StickyKeys { on }));
+                self.change_aids(Change::StickyKeys { on });
             }
             "mouse-keys" => {
                 let on = !self.aids.unwrap_or_default().mouse_keys;
-                self.ask_aids(Some(Change::MouseKeys { on }));
+                self.change_aids(Change::MouseKeys { on });
             }
             "slow-keys" => {
                 let aids = self.aids.unwrap_or_default();
-                self.ask_aids(Some(Change::SlowEnabled {
+                self.change_aids(Change::SlowEnabled {
                     on: !aids.slow_keys,
-                }));
+                });
             }
             "refresh" => self.refresh(),
             other if other.starts_with("slow-") => {
@@ -608,7 +632,7 @@ impl Model for Settings {
                     .and_then(|delay| delay.parse::<u32>().ok())
                     .filter(|delay| accessibility::SLOW_DELAYS_MS.contains(delay))
                 {
-                    self.ask_aids(Some(Change::SlowDelay { delay_ms }));
+                    self.change_aids(Change::SlowDelay { delay_ms });
                 }
             }
             other if other.starts_with("bounce-") => {
@@ -617,7 +641,7 @@ impl Model for Settings {
                     .and_then(|delay| delay.parse::<u32>().ok())
                     .filter(|delay| accessibility::BOUNCE_DELAYS_MS.contains(delay))
                 {
-                    self.ask_aids(Some(Change::BounceDelay { delay_ms }));
+                    self.change_aids(Change::BounceDelay { delay_ms });
                 }
             }
             other if other.starts_with("zoom-") => {
@@ -626,7 +650,7 @@ impl Model for Settings {
                     .and_then(|percent| percent.parse::<u32>().ok())
                     .filter(|percent| accessibility::ZOOM_STEPS.contains(percent))
                 {
-                    self.ask_aids(Some(Change::ZoomPercent { percent }));
+                    self.change_aids(Change::ZoomPercent { percent });
                 }
             }
             other => {
@@ -644,9 +668,12 @@ impl Model for Settings {
     }
 
     fn refresh(&mut self) {
-        self.error = None;
-        self.ask_aids(None);
-        self.ask_appearance();
+        self.read();
+    }
+
+    /// Read as the page opens or comes back into view, by its own changes and by Refresh.
+    fn refresh_within(&self) -> Option<std::time::Duration> {
+        None
     }
 }
 
@@ -1215,7 +1242,10 @@ mod tests {
         });
         press(&mut settings, "zoom-400");
         let requests = calls.lock().unwrap();
-        assert_eq!(requests.len(), 1);
+        assert!(
+            requests[1..].iter().all(|request| request.change.is_none()),
+            "the change is sent once, and after it the page only reads"
+        );
         assert_eq!(
             requests[0].change,
             Some(Change::ZoomPercent { percent: 400 })
@@ -1226,6 +1256,34 @@ mod tests {
             .notice
             .unwrap()
             .contains("matching versions"));
+    }
+
+    #[test]
+    fn a_refused_change_is_said_until_the_person_acts_and_the_page_shows_what_stands() {
+        let desktop = Arc::new(Mutex::new(Desktop::default()));
+        let mut settings = settings_on(desktop.clone());
+        settings.refresh();
+        assert_eq!(settings.refresh_within(), None);
+        let mut working = std::mem::replace(&mut settings.relay, Box::new(|_| unreachable!()));
+        settings.relay = Box::new(move |body| {
+            let request: serde_json::Value = serde_json::from_slice(body).unwrap();
+            if request["service"] == accessibility::SERVICE && !request["change"].is_null() {
+                return Ok(serde_json::to_vec(&accessibility::Reply::Unavailable {
+                    reason: "Not now.".into(),
+                })
+                .unwrap());
+            }
+            working(body)
+        });
+        press(&mut settings, "sticky-keys");
+        assert_eq!(settings.view().notice.as_deref(), Some("Not now."));
+        let sticky = row(&settings, "sticky-keys");
+        assert!(sticky.enabled, "what stands was read again");
+        assert_eq!(sticky.kind, seeddesk_control_ui::RowKind::Check(false));
+        settings.refresh();
+        assert_eq!(settings.view().notice.as_deref(), Some("Not now."));
+        press(&mut settings, "refresh");
+        assert_eq!(settings.view().notice, None);
     }
 
     #[test]
@@ -1291,7 +1349,7 @@ mod tests {
         }
         assert!(desktop.lock().unwrap().changes.iter().all(Option::is_none));
         settings.relay = Box::new(|_| Err("service unavailable".into()));
-        settings.ask_aids(None);
+        settings.refresh();
         assert_eq!(
             row(&settings, "zoom-tracking").label,
             "Magnification status is unavailable. Refresh to try again."
@@ -1405,9 +1463,8 @@ mod pending_query_tests {
             };
             Ok(serde_json::to_vec(&reply).unwrap())
         });
-        settings.ask_appearance();
+        assert_eq!(settings.ask_appearance(), Ok(()));
         assert!(settings.appearance.is_some());
-        assert!(settings.error.is_none());
     }
 
     /// The desktop's appearance service returns generic wording for reload and replaced-revision
@@ -1442,11 +1499,8 @@ mod pending_query_tests {
                 };
                 Ok(serde_json::to_vec(&reply).unwrap())
             });
-            settings.ask_appearance();
-            assert_eq!(
-                settings.error.as_ref().map(Failure::render).as_deref(),
-                Some(read)
-            );
+            let refused = settings.ask_appearance().unwrap_err();
+            assert_eq!(refused.render(), read);
 
             let mut settings = Settings::new();
             settings.relay = Box::new(move |body| {
@@ -1464,10 +1518,7 @@ mod pending_query_tests {
                 Ok(serde_json::to_vec(&reply).unwrap())
             });
             settings.change_appearance(|preferences| preferences.high_contrast = true);
-            assert_eq!(
-                settings.error.as_ref().map(Failure::render).as_deref(),
-                Some(shown)
-            );
+            assert_eq!(settings.failures.notice().as_deref(), Some(shown));
         }
     }
 }

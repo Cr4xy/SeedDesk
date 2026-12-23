@@ -1,10 +1,10 @@
 //! Diagnostic source observations. These are never proofs or build receipts.
 
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeSet,
+    collections::BTreeMap,
     fs::{self, OpenOptions},
     io::Read,
     os::unix::{
@@ -47,45 +47,41 @@ enum Reader<'a> {
 }
 
 impl Reader<'_> {
-    fn head(&self, root: &Path) -> Result<Vec<u8>> {
+    fn read(&self, root: &Path, arguments: &[&str]) -> Result<Vec<u8>> {
+        use seeddesk_workflow::chat_range::GitReads;
         match self {
-            Reader::Chat(git) => Ok(git.head()?.into_bytes()),
-            Reader::Clone => git(root, &["rev-parse", "HEAD"]),
-        }
-    }
-
-    fn listing(&self, root: &Path) -> Result<Vec<u8>> {
-        let arguments = ["-z", "--cached", "--others", "--exclude-standard"];
-        match self {
-            Reader::Chat(git) => Ok(git
-                .stdout(
-                    git.tree().ls_files(&arguments),
-                    "list a diagnostic's source",
-                )?
-                .into_bytes()),
-            Reader::Clone => {
-                let mut full = vec!["ls-files"];
-                full.extend(arguments);
-                git(root, &full)
+            Reader::Chat(git) => {
+                let answer = git.read(arguments)?;
+                ensure!(answer.code == Some(0), "cannot read diagnostic source");
+                Ok(answer.stdout)
             }
+            Reader::Clone => git(root, arguments),
         }
     }
 
+    fn head(&self, root: &Path) -> Result<String> {
+        let head = match self {
+            Reader::Chat(git) => git.head()?,
+            Reader::Clone => String::from_utf8(git(root, &["rev-parse", "HEAD"])?)?,
+        };
+        Ok(head.trim().to_owned())
+    }
+
+    /// Everything that differs from HEAD: staged, changed, deleted and
+    /// untracked paths, with Git's two status letters before each.
     fn status(&self, root: &Path) -> Result<Vec<u8>> {
-        let arguments = ["--porcelain", "--untracked-files=all"];
-        match self {
-            Reader::Chat(git) => Ok(git
-                .stdout(
-                    git.tree().status(&arguments),
-                    "read a diagnostic's source status",
-                )?
-                .into_bytes()),
-            Reader::Clone => {
-                let mut full = vec!["status"];
-                full.extend(arguments);
-                git(root, &full)
-            }
+        let mut arguments = vec![
+            "status",
+            "--porcelain",
+            "-z",
+            "--untracked-files=all",
+            "--no-renames",
+        ];
+        // A chat's reader always adds this itself.
+        if matches!(self, Reader::Clone) {
+            arguments.push("--ignore-submodules=dirty");
         }
+        self.read(root, &arguments)
     }
 }
 
@@ -98,13 +94,33 @@ fn git(root: &Path, arguments: &[&str]) -> Result<Vec<u8>> {
     Ok(output.stdout)
 }
 
-fn paths(reader: &Reader<'_>, root: &Path) -> Result<BTreeSet<Vec<u8>>> {
-    Ok(reader
-        .listing(root)?
+/// The mode and Git object id HEAD records for each path.
+fn committed(tree: &[u8]) -> Result<BTreeMap<Vec<u8>, Vec<u8>>> {
+    records(tree)
+        .map(|record| {
+            let tab = record
+                .iter()
+                .position(|byte| *byte == b'\t')
+                .context("malformed tree entry")?;
+            let mut fields = record[..tab].split(|byte| *byte == b' ');
+            let (Some(mode), Some(_kind), Some(object), None) =
+                (fields.next(), fields.next(), fields.next(), fields.next())
+            else {
+                anyhow::bail!("malformed tree entry");
+            };
+            Ok((record[tab + 1..].to_vec(), entry(mode, object)))
+        })
+        .collect()
+}
+
+fn records(output: &[u8]) -> impl Iterator<Item = &[u8]> {
+    output
         .split(|byte| *byte == 0)
-        .filter(|name| !name.is_empty())
-        .map(<[u8]>::to_vec)
-        .collect())
+        .filter(|record| !record.is_empty())
+}
+
+fn entry(mode: &[u8], object: &[u8]) -> Vec<u8> {
+    [mode, b"\0", object].concat()
 }
 
 fn stamp(info: &fs::Metadata) -> (u64, u64, u32, u64, i64, i64, i64, i64) {
@@ -120,74 +136,197 @@ fn stamp(info: &fs::Metadata) -> (u64, u64, u32, u64, i64, i64, i64, i64) {
     )
 }
 
-fn checkout(reader: &Reader<'_>, root: &Path) -> Result<Checkout> {
-    let head = String::from_utf8(reader.head(root)?)?.trim().to_owned();
-    let listing = paths(reader, root)?;
-    let mut digest = Sha256::new();
-    digest.update(b"seeddesk-focused-source-v1\0");
-    for name in &listing {
-        let path = root.join(std::ffi::OsStr::from_bytes(name));
-        let before = match fs::symlink_metadata(&path) {
-            Ok(info) => info,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error.into()),
-        };
-        let (mode, content) = if before.file_type().is_symlink() {
-            (
-                "120000",
-                Sha256::digest(fs::read_link(&path)?.as_os_str().as_bytes()),
-            )
-        } else {
-            ensure!(before.is_file(), "unsupported diagnostic source entry");
-            let mut file = OpenOptions::new()
-                .read(true)
-                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
-                .open(&path)?;
-            ensure!(
-                stamp(&before) == stamp(&file.metadata()?),
-                "source changed during collection"
-            );
-            let mut file_digest = Sha256::new();
-            let mut buffer = [0; 64 * 1024];
-            loop {
-                let count = file.read(&mut buffer)?;
-                if count == 0 {
-                    break;
-                }
-                file_digest.update(&buffer[..count]);
-            }
-            ensure!(
-                stamp(&before) == stamp(&file.metadata()?),
-                "source changed during collection"
-            );
-            (
-                if before.mode() & 0o111 == 0 {
-                    "100644"
-                } else {
-                    "100755"
-                },
-                file_digest.finalize(),
-            )
-        };
+/// The entry of one path as it stands in the worktree, or None where it is
+/// gone. The object id is the one Git gives these exact bytes, so a commit of
+/// them fingerprints alike.
+fn worktree_entry(path: &Path) -> Result<Option<Vec<u8>>> {
+    let before = match fs::symlink_metadata(path) {
+        Ok(info) => info,
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            return Ok(None)
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let (mode, object) = if before.file_type().is_symlink() {
+        let target = fs::read_link(path)?;
+        let target = target.as_os_str().as_bytes();
+        let mut blob = Sha1::blob(target.len() as u64);
+        blob.update(target);
+        ("120000", blob.finish())
+    } else {
+        ensure!(before.is_file(), "unsupported diagnostic source entry");
+        let mut file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+            .open(path)?;
         ensure!(
-            stamp(&before) == stamp(&fs::symlink_metadata(path)?),
+            stamp(&before) == stamp(&file.metadata()?),
             "source changed during collection"
         );
-        digest.update(name);
-        digest.update(b"\0");
-        digest.update(mode.as_bytes());
-        digest.update(b"\0");
-        digest.update(content);
-    }
+        let mut blob = Sha1::blob(before.len());
+        let mut buffer = [0; 64 * 1024];
+        loop {
+            let count = file.read(&mut buffer)?;
+            if count == 0 {
+                break;
+            }
+            blob.update(&buffer[..count]);
+        }
+        ensure!(
+            stamp(&before) == stamp(&file.metadata()?),
+            "source changed during collection"
+        );
+        (
+            if before.mode() & 0o111 == 0 {
+                "100644"
+            } else {
+                "100755"
+            },
+            blob.finish(),
+        )
+    };
     ensure!(
-        listing == paths(reader, root)? && head.as_bytes() == reader.head(root)?.trim_ascii(),
+        stamp(&before) == stamp(&fs::symlink_metadata(path)?),
         "source changed during collection"
     );
+    Ok(Some(entry(
+        mode.as_bytes(),
+        seeddesk_core::digest::hex(object).as_bytes(),
+    )))
+}
+
+/// HEAD's own tree names every clean file's content, so only paths that
+/// differ from it are read. `scripts/focused_source.py` computes the same.
+fn checkout(reader: &Reader<'_>, root: &Path) -> Result<Checkout> {
+    let head = reader.head(root)?;
+    let status = reader.status(root)?;
+    let mut entries =
+        committed(&reader.read(root, &["ls-tree", "-r", "-z", "--full-tree", head.as_str()])?)?;
+    for record in records(&status) {
+        let name = record.get(3..).context("malformed status entry")?;
+        let path = root.join(std::ffi::OsStr::from_bytes(name));
+        // A directory may stand where a deleted file was; its own files have
+        // their own records.
+        let replaced = record[..2].contains(&b'D') && path.is_dir() && !path.is_symlink();
+        match (!replaced)
+            .then(|| worktree_entry(&path))
+            .transpose()?
+            .flatten()
+        {
+            Some(entry) => entries.insert(name.to_vec(), entry),
+            None => entries.remove(name),
+        };
+    }
+    ensure!(
+        status == reader.status(root)? && head == reader.head(root)?,
+        "source changed during collection"
+    );
+    let mut digest = Sha256::new();
+    digest.update(b"seeddesk-focused-source-v2\0");
+    for (name, entry) in &entries {
+        digest.update(name);
+        digest.update(b"\0");
+        digest.update(entry);
+        digest.update(b"\0");
+    }
     Ok(Checkout {
         head,
         fingerprint: seeddesk_core::digest::hex(digest.finalize()),
-        dirty: !reader.status(root)?.is_empty(),
+        dirty: !status.is_empty(),
     })
+}
+
+/// SHA-1 as Git names blobs with it: an identity to compare with the ids in
+/// HEAD's tree, never a protection against forged content.
+struct Sha1 {
+    state: [u32; 5],
+    block: [u8; 64],
+    filled: usize,
+    length: u64,
+}
+
+impl Sha1 {
+    /// The hash of a blob of `length` bytes, its header already taken.
+    fn blob(length: u64) -> Self {
+        let mut hash = Self {
+            state: [
+                0x6745_2301,
+                0xefcd_ab89,
+                0x98ba_dcfe,
+                0x1032_5476,
+                0xc3d2_e1f0,
+            ],
+            block: [0; 64],
+            filled: 0,
+            length: 0,
+        };
+        hash.update(format!("blob {length}\0").as_bytes());
+        hash
+    }
+
+    fn update(&mut self, mut bytes: &[u8]) {
+        self.length += bytes.len() as u64;
+        while !bytes.is_empty() {
+            let taken = bytes.len().min(64 - self.filled);
+            self.block[self.filled..self.filled + taken].copy_from_slice(&bytes[..taken]);
+            self.filled += taken;
+            bytes = &bytes[taken..];
+            if self.filled == 64 {
+                self.compress();
+                self.filled = 0;
+            }
+        }
+    }
+
+    fn finish(mut self) -> [u8; 20] {
+        let bits = self.length * 8;
+        self.update(&[0x80]);
+        while self.filled != 56 {
+            self.update(&[0]);
+        }
+        self.update(&bits.to_be_bytes());
+        let mut digest = [0; 20];
+        for (bytes, word) in digest.as_chunks_mut::<4>().0.iter_mut().zip(self.state) {
+            *bytes = word.to_be_bytes();
+        }
+        digest
+    }
+
+    fn compress(&mut self) {
+        let mut words = [0_u32; 80];
+        for (word, bytes) in words.iter_mut().zip(self.block.as_chunks::<4>().0) {
+            *word = u32::from_be_bytes(*bytes);
+        }
+        for index in 16..80 {
+            words[index] =
+                (words[index - 3] ^ words[index - 8] ^ words[index - 14] ^ words[index - 16])
+                    .rotate_left(1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e] = self.state;
+        for (index, word) in words.into_iter().enumerate() {
+            let (mixed, constant) = match index {
+                0..20 => ((b & c) | (!b & d), 0x5a82_7999),
+                20..40 => (b ^ c ^ d, 0x6ed9_eba1),
+                40..60 => ((b & c) | (b & d) | (c & d), 0x8f1b_bcdc),
+                _ => (b ^ c ^ d, 0xca62_c1d6_u32),
+            };
+            let next = a
+                .rotate_left(5)
+                .wrapping_add(mixed)
+                .wrapping_add(e)
+                .wrapping_add(constant)
+                .wrapping_add(word);
+            (a, b, c, d, e) = (next, a, b.rotate_left(30), c, d);
+        }
+        for (held, added) in self.state.iter_mut().zip([a, b, c, d, e]) {
+            *held = held.wrapping_add(added);
+        }
+    }
 }
 
 pub(super) fn request(workspace: &crate::ChatWorkspace) -> Option<Source> {

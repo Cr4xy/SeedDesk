@@ -7,10 +7,12 @@ use seeddesk_app_drawing::text::Text;
 use seeddesk_app_drawing::widget_source;
 use seeddesk_app_widgets::dialog;
 use seeddesk_app_widgets::find_bar;
+use seeddesk_app_widgets::menu;
 use seeddesk_app_widgets::status_line;
 use seeddesk_app_widgets::tabs::{self, Placement, TabStrip};
+use seeddesk_app_widgets::tooltip;
 
-use crate::app::{App, Confirm};
+use crate::app::{App, Confirm, ContextMenu, MenuAction};
 use crate::font::CellMetrics;
 use crate::geom::Rect;
 use crate::theme;
@@ -58,6 +60,16 @@ pub fn spec(asked: &Confirm) -> dialog::Spec<'_> {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Menu {
+    pub rows: Vec<menu::Row<MenuAction>>,
+    /// In logical pixels, which is what draws it.
+    pub frame: menu::Placed,
+    /// In buffer pixels, which is what hit-testing and **Point at...** use.
+    pub device: menu::Placed,
+    pub scale: i32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct Layout {
     pub inactive: Vec<Rect>,
     pub window: Rect,
@@ -72,6 +84,11 @@ pub struct Layout {
     pub search: Option<find_bar::Placed>,
     pub notice: Option<Rect>,
     pub retry: Option<Rect>,
+    /// Target URI tooltip shown on Shift-hover over an explicit `OSC 8` link (anti-spoofing).
+    pub link_tooltip: Option<tooltip::Tooltip>,
+    /// Full tab title tooltip shown after hovering over a truncated or scrolled-clipped tab.
+    pub tab_tooltip: Option<tooltip::Tooltip>,
+    pub menu: Option<Menu>,
     pub dialog: Option<Dialog>,
     pub cell: CellMetrics,
     pub columns: usize,
@@ -215,17 +232,78 @@ pub fn compute(app: &App) -> Layout {
         .inactive_rects(now)
         .copied()
         .collect();
+    let tabs = tabs(app, strip, scale);
+    let logical_window = Rect::new(
+        window.x / scale,
+        window.y / scale,
+        (window.width / scale).max(1),
+        (window.height / scale).max(1),
+    );
+    let link_tooltip = app
+        .link
+        .as_ref()
+        .filter(|link| link.explicit && app.confirm.is_none() && app.menu.is_none())
+        .and_then(|link| {
+            let (x, y) = app.pointer?;
+            let anchor = tooltip::under_pointer(
+                (x / f64::from(scale)).round() as i32,
+                (y / f64::from(scale)).round() as i32,
+            );
+            Some(tooltip::lay_out(
+                &app.text,
+                &tooltip::Tip::words(&link.address),
+                anchor,
+                logical_window,
+                tooltip::Style::standard(),
+            ))
+        });
+    let tab_tooltip = (link_tooltip.is_none()
+        && app.confirm.is_none()
+        && app.menu.is_none()
+        && app.carried.is_none())
+    .then(|| app.tab_hover.shown().copied())
+    .flatten()
+    .and_then(|id| {
+        let index = app.tabs.iter().position(|tab| tab.id == id)?;
+        if !tab_title_truncated(app, &tabs, index) {
+            return None;
+        }
+        let slot = tabs.slot(index)?;
+        if slot.visible.is_empty() {
+            return None;
+        }
+        let anchor = Rect::new(
+            slot.visible.x / scale,
+            slot.visible.y / scale,
+            (slot.visible.width / scale).max(1),
+            (slot.visible.height / scale).max(1),
+        );
+        Some(tooltip::lay_out(
+            &app.text,
+            &tooltip::Tip::words(app.tabs[index].title()),
+            anchor,
+            logical_window,
+            tooltip::Style::standard(),
+        ))
+    });
     Layout {
         inactive,
         window,
         strip,
-        tabs: tabs(app, strip, scale),
+        tabs,
         grid,
         track,
         thumb,
         search,
         notice,
         retry,
+        link_tooltip,
+        tab_tooltip,
+        menu: app
+            .menu
+            .as_ref()
+            .filter(|_| app.confirm.is_none())
+            .map(|open| context_menu(app, open, window, scale)),
         // Overlay only: confirm dialog must not resize the grid or send SIGWINCH before closing.
         dialog: app
             .confirm
@@ -234,6 +312,83 @@ pub fn compute(app: &App) -> Layout {
         cell,
         columns,
         rows,
+    }
+}
+
+/// Whether the tab at `index` cannot show its whole title in the strip (either
+/// because the label had to be ellipsized or because the scrolled strip clips
+/// the slot), so a hover tooltip adds information.
+#[must_use]
+pub fn tab_title_truncated(app: &App, tabs: &TabStrip, index: usize) -> bool {
+    let (Some(tab), Some(slot)) = (app.tabs.get(index), tabs.slot(index)) else {
+        return false;
+    };
+    if slot.visible.is_empty() {
+        return false;
+    }
+    if slot.visible.width < slot.area.width {
+        return true;
+    }
+    let scale = app.scale.max(1);
+    app.text.set_scale(scale);
+    let style = theme::tab_strip(scale);
+    let logical_room = slot.label.width.div_euclid(scale);
+    app.text
+        .measure(tab.title(), style.label_size / scale as f32)
+        > logical_room
+}
+
+pub const MENU_LAYOUT: seeddesk_app_drawing::widget::WidgetSource = widget_source!(Definition);
+
+fn scale_rect(rect: Rect, scale: i32) -> Rect {
+    Rect::new(
+        rect.x * scale,
+        rect.y * scale,
+        rect.width * scale,
+        rect.height * scale,
+    )
+}
+
+fn context_menu(app: &App, open: &ContextMenu, window: Rect, scale: i32) -> Menu {
+    let scale = scale.max(1);
+    let logical = Rect::new(
+        window.x / scale,
+        window.y / scale,
+        window.width / scale,
+        window.height / scale,
+    );
+    let rows = app.menu_rows(&open.kind);
+    let style = menu::MenuStyle::standard();
+    let frame = open.viewport.layout(
+        &rows,
+        menu::Anchor::Point(open.anchor.0, open.anchor.1),
+        logical,
+        &app.text,
+        &style,
+    );
+    let device = menu::Placed {
+        panel: scale_rect(frame.panel, scale),
+        rows: frame
+            .rows
+            .iter()
+            .map(|row| scale_rect(*row, scale))
+            .collect(),
+        bar: if frame.bar.is_shown() {
+            seeddesk_app_widgets::scrollbar::Scrollbar::vertical(
+                scale_rect(frame.bar.track, scale),
+                2,
+                1,
+                0,
+            )
+        } else {
+            seeddesk_app_widgets::scrollbar::Scrollbar::NONE
+        },
+    };
+    Menu {
+        rows,
+        frame,
+        device,
+        scale,
     }
 }
 
@@ -423,9 +578,9 @@ mod tests {
         assert!(parts.earlier.right() <= parts.later.x);
         assert!(parts.later.right() <= parts.close.x);
         assert!(bar.device(parts.close).right() <= bar.area.right());
-        assert_eq!(
-            parts.match_case, None,
-            "a terminal offers no stricter matching"
+        assert!(
+            parts.match_case.is_some() && parts.whole_word.is_some(),
+            "the terminal find bar offers match-case and whole-word toggles"
         );
     }
 

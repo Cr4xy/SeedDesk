@@ -2,7 +2,7 @@
 //! `seeddesk/graphics.json` in the config dir. The broker re-reads it on startup and GPU hotplug
 //! and propagates the chosen adapter to subsequently started programs.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use seeddesk_app_storage::homes::Home;
 use seeddesk_control_ui::{Action, Model, Row, View};
@@ -24,15 +24,17 @@ impl Prefer {
         }
     }
 
-    /// The preference a saved document states; anything else is the default,
-    /// exactly as the broker reads it.
-    fn read(document: &str) -> Self {
-        let chosen = serde_json::from_str::<serde_json::Value>(document)
-            .ok()
-            .and_then(|value| value.get("prefer")?.as_str().map(str::to_owned));
-        match chosen.as_deref() {
-            Some("power-saving") => Self::PowerSaving,
-            _ => Self::Performance,
+    /// The preference a saved document states, the default where it states
+    /// none, or nothing when it cannot be made out.
+    fn read(document: &str) -> Option<Self> {
+        let document = serde_json::from_str::<serde_json::Value>(document).ok()?;
+        match document.as_object()?.get("prefer") {
+            None => Some(Self::default()),
+            Some(chosen) => match chosen.as_str()? {
+                "performance" => Some(Self::Performance),
+                "power-saving" => Some(Self::PowerSaving),
+                _ => None,
+            },
         }
     }
 }
@@ -45,40 +47,51 @@ fn location() -> Option<PathBuf> {
 
 pub struct Graphics {
     path: Option<PathBuf>,
+    /// Where the kernel lists its graphics adapters.
+    drm: PathBuf,
     prefer: Prefer,
+    /// Whether a preference is saved that cannot be made out. The broker then
+    /// draws with the fastest adapter, which is what the page shows.
+    unreadable: bool,
     /// How many graphics adapters the kernel lists, which decides whether the
     /// choice can change anything at all.
     adapters: usize,
-    error: Option<String>,
+    /// Why the last choice was not saved, until the next one.
+    unsaved: Option<&'static str>,
 }
 
 impl Graphics {
     pub fn new() -> Self {
-        Self::at(location(), adapters("/sys/class/drm"))
+        Self::at(location(), PathBuf::from("/sys/class/drm"))
     }
 
-    fn at(path: Option<PathBuf>, adapters: usize) -> Self {
+    fn at(path: Option<PathBuf>, drm: PathBuf) -> Self {
         let mut graphics = Self {
             path,
+            drm,
             prefer: Prefer::Performance,
-            adapters,
-            error: None,
+            unreadable: false,
+            adapters: 0,
+            unsaved: None,
         };
         graphics.load();
         graphics
     }
 
     fn load(&mut self) {
-        self.prefer = self
-            .path
-            .as_ref()
-            .and_then(|path| std::fs::read_to_string(path).ok())
-            .map_or(Prefer::Performance, |document| Prefer::read(&document));
+        self.adapters = adapters(&self.drm);
+        let saved = match self.path.as_ref().map(std::fs::read_to_string) {
+            Some(Ok(document)) => Prefer::read(&document),
+            Some(Err(error)) if error.kind() != std::io::ErrorKind::NotFound => None,
+            _ => Some(Prefer::default()),
+        };
+        self.unreadable = saved.is_none();
+        self.prefer = saved.unwrap_or_default();
     }
 
     fn save(&mut self, prefer: Prefer) {
         let Some(path) = self.path.clone() else {
-            self.error = Some(text("Settings cannot find your configuration folder.").to_owned());
+            self.unsaved = Some("Settings cannot find your configuration folder.");
             return;
         };
         let body = format!("{{\"prefer\": \"{}\"}}\n", prefer.word());
@@ -89,12 +102,19 @@ impl Graphics {
         match written {
             Ok(()) => {
                 self.prefer = prefer;
-                self.error = None;
+                self.unreadable = false;
+                self.unsaved = None;
             }
-            Err(_) => {
-                self.error = Some(text("The graphics preference could not be saved.").to_owned())
-            }
+            Err(_) => self.unsaved = Some("The graphics preference could not be saved."),
         }
+    }
+
+    fn notice(&self) -> Option<String> {
+        let unread = self.unreadable.then_some(
+            "The saved graphics preference could not be read, so SeedDesk uses the fastest adapter. Choose an adapter to save it again.",
+        );
+        let notices: Vec<_> = self.unsaved.into_iter().chain(unread).map(text).collect();
+        (!notices.is_empty()).then(|| notices.join("\n"))
     }
 }
 
@@ -106,7 +126,7 @@ impl Default for Graphics {
 
 /// The graphics cards the kernel lists below `drm`: `card0`, `card1`, never
 /// their connectors such as `card0-DP-1`.
-fn adapters(drm: &str) -> usize {
+fn adapters(drm: &Path) -> usize {
     std::fs::read_dir(drm).map_or(0, |entries| {
         entries
             .filter_map(Result::ok)
@@ -151,16 +171,21 @@ impl Model for Graphics {
                 text("On many laptops the HDMI and USB-C display ports are wired to the faster adapter. While a display is connected there, that adapter stays on to drive it."),
             ),
         ];
-        if self.adapters < 2 {
-            rows.push(Row::text(
+        match self.adapters {
+            0 => rows.push(Row::text(
+                "none",
+                text("SeedDesk found no graphics adapter on this computer, so this choice changes nothing here."),
+            )),
+            1 => rows.push(Row::text(
                 "single",
                 text("This computer lists one graphics adapter, so this choice changes nothing here."),
-            ));
+            )),
+            _ => {}
         }
         View {
             title: crate::localization::text("Graphics").into(),
             rows,
-            notice: self.error.clone(),
+            notice: self.notice(),
         }
     }
 
@@ -178,11 +203,16 @@ impl Model for Graphics {
     fn refresh(&mut self) {
         self.load();
     }
+
+    fn followed(&self) -> Vec<PathBuf> {
+        self.path.iter().cloned().collect()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+    use std::path::PathBuf;
 
     use seeddesk_app_storage::test_support::Directory;
     use seeddesk_control_ui::{Action, Model};
@@ -206,45 +236,103 @@ mod tests {
             .collect()
     }
 
+    /// A folder listing `count` adapters, as the kernel does, and the place of
+    /// a preference beside it.
+    fn computer(name: &str, count: usize) -> (Directory, PathBuf, PathBuf) {
+        let directory = Directory::new(name);
+        let drm = directory.join("drm");
+        std::fs::create_dir_all(&drm).unwrap();
+        for index in 0..count {
+            std::fs::create_dir(drm.join(format!("card{index}"))).unwrap();
+        }
+        let path = directory.join("seeddesk/graphics.json");
+        (directory, drm, path)
+    }
+
+    fn says(graphics: &Graphics, id: &str) -> bool {
+        graphics.view().rows.iter().any(|row| row.id == id)
+    }
+
     #[test]
     fn the_fastest_adapter_is_the_default_and_a_choice_is_saved_for_the_broker() {
-        let directory = Directory::new("graphics-preference");
-        let path = directory.join("seeddesk/graphics.json");
-        let mut graphics = Graphics::at(Some(path.clone()), 2);
+        let (_directory, drm, path) = computer("graphics-preference", 2);
+        let mut graphics = Graphics::at(Some(path.clone()), drm.clone());
         assert_eq!(chosen(&graphics), ["performance"]);
+        assert_eq!(graphics.view().notice, None, "nothing saved is no fault");
 
         choose(&mut graphics, "power-saving");
         assert_eq!(chosen(&graphics), ["power-saving"]);
         let saved = std::fs::read_to_string(&path).unwrap();
-        assert_eq!(Prefer::read(&saved), Prefer::PowerSaving);
+        assert_eq!(Prefer::read(&saved), Some(Prefer::PowerSaving));
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&saved).unwrap()["prefer"],
             "power-saving",
             "the broker reads exactly this key"
         );
 
-        let reopened = Graphics::at(Some(path), 2);
+        let reopened = Graphics::at(Some(path.clone()), drm);
         assert_eq!(chosen(&reopened), ["power-saving"]);
+        assert_eq!(reopened.followed(), [path]);
     }
 
     #[test]
-    fn an_unreadable_preference_is_the_default() {
-        assert_eq!(Prefer::read("{}"), Prefer::Performance);
-        assert_eq!(Prefer::read("nonsense"), Prefer::Performance);
-        assert_eq!(
-            Prefer::read(r#"{"prefer": "power-saving"}"#),
-            Prefer::PowerSaving
-        );
-    }
-
-    #[test]
-    fn cards_are_counted_and_their_connectors_are_not() {
-        let directory = Directory::new("graphics-cards");
-        for name in ["card0", "card1", "card0-DP-1", "renderD128", "version"] {
-            std::fs::create_dir_all(directory.join(name)).unwrap();
+    fn a_preference_that_cannot_be_made_out_is_said_and_a_choice_replaces_it() {
+        assert_eq!(Prefer::read("{}"), Some(Prefer::Performance));
+        let (_directory, drm, path) = computer("graphics-unreadable", 2);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        for document in [
+            b"nonsense".as_slice(),
+            b"[]",
+            br#"{"prefer": "fastest"}"#,
+            br#"{"prefer": 1}"#,
+            b"\xff",
+        ] {
+            seeddesk_atomic_file::write(&path, document).unwrap();
+            let mut graphics = Graphics::at(Some(path.clone()), drm.clone());
+            assert_eq!(chosen(&graphics), ["performance"], "as the broker draws");
+            let notice = graphics.view().notice.expect("the fault is said");
+            assert!(notice.contains("could not be read"), "{notice}");
+            choose(&mut graphics, "performance");
+            assert_eq!(graphics.view().notice, None);
+            graphics.refresh();
+            assert_eq!(graphics.view().notice, None);
         }
-        assert_eq!(adapters(directory.path.to_str().unwrap()), 2);
-        let single = Graphics::at(None, 1);
-        assert!(single.view().rows.iter().any(|row| row.id == "single"));
+    }
+
+    #[test]
+    fn a_choice_that_was_not_saved_is_said_until_the_next_one() {
+        let (directory, drm, path) = computer("graphics-unsaved", 2);
+        // Something stands where the preference's folder belongs.
+        seeddesk_atomic_file::write(directory.join("seeddesk"), b"").unwrap();
+        let mut graphics = Graphics::at(Some(path), drm);
+        choose(&mut graphics, "power-saving");
+        let said = |graphics: &Graphics| {
+            graphics
+                .view()
+                .notice
+                .is_some_and(|notice| notice.contains("could not be saved"))
+        };
+        assert!(said(&graphics));
+        graphics.refresh();
+        assert!(said(&graphics), "reading again does not take it away");
+        std::fs::remove_file(directory.join("seeddesk")).unwrap();
+        choose(&mut graphics, "power-saving");
+        assert_eq!(graphics.view().notice, None);
+    }
+
+    #[test]
+    fn cards_are_counted_again_on_every_reading_and_their_connectors_are_not() {
+        let (_directory, drm, _) = computer("graphics-cards", 0);
+        let mut graphics = Graphics::at(None, drm.clone());
+        assert!(says(&graphics, "none") && !says(&graphics, "single"));
+        for name in ["card0", "card0-DP-1", "renderD128", "version"] {
+            std::fs::create_dir(drm.join(name)).unwrap();
+        }
+        assert_eq!(adapters(&drm), 1);
+        graphics.refresh();
+        assert!(says(&graphics, "single") && !says(&graphics, "none"));
+        std::fs::create_dir(drm.join("card1")).unwrap();
+        graphics.refresh();
+        assert!(!says(&graphics, "single") && !says(&graphics, "none"));
     }
 }

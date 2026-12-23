@@ -231,3 +231,35 @@ pub fn target_message(
         counted(count_key, names.len(), arguments)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    /// File Explorer is complete in every language SeedDesk offers: a message one of them lacks
+    /// would be shown in English.
+    #[test]
+    fn every_message_is_translated_into_every_language() {
+        let english = include_str!("explorer_en.json");
+        for (language, translation) in [
+            ("de", include_str!("explorer_de.json")),
+            ("fr", include_str!("explorer_fr.json")),
+            ("es", include_str!("explorer_es.json")),
+            ("pt_BR", include_str!("explorer_pt_BR.json")),
+            ("it", include_str!("explorer_it.json")),
+            ("nl", include_str!("explorer_nl.json")),
+            ("pl", include_str!("explorer_pl.json")),
+            ("ru", include_str!("explorer_ru.json")),
+            ("uk", include_str!("explorer_uk.json")),
+            ("tr", include_str!("explorer_tr.json")),
+            ("zh_CN", include_str!("explorer_zh_CN.json")),
+            ("ko", include_str!("explorer_ko.json")),
+            ("ja", include_str!("explorer_ja.json")),
+        ] {
+            assert_eq!(
+                seeddesk_locale::messages::untranslated(english, translation).unwrap(),
+                Vec::<String>::new(),
+                "missing in {language}; see scripts/localization_catalogs.py --pending {language}"
+            );
+        }
+        assert_eq!(super::regional::Language::ALL.len(), 14);
+    }
+}

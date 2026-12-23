@@ -155,6 +155,11 @@ impl Service {
                     }
                 }
             }
+            Event::EnumeratedPart { ticket, entries } => {
+                self.listing_part(ticket, entries);
+                // A listing is no part of the snapshot observers follow.
+                return effects;
+            }
             Event::Enumerated {
                 ticket,
                 mut enumeration,
@@ -164,9 +169,18 @@ impl Service {
                     reply,
                     lease,
                     abandoned,
+                    listing,
                 }) = self.pending.remove(&ticket)
                 {
                     self.lease_signal.notify();
+                    if let Some(handle) = listing {
+                        if let Some(listing) = self.listings.get_mut(&handle) {
+                            listing.entries.append(&mut enumeration.entries);
+                            listing.ended = Some(enumeration.completeness);
+                            self.answer_waiting(&handle);
+                        }
+                        return effects;
+                    }
                     if abandoned
                         || lease
                             .as_ref()
@@ -384,6 +398,11 @@ impl Service {
                         let _ = reply.send(Some(failure.clone()));
                     }
                 }
+                // Its caller has pages already and hears of the loss with the
+                // next one it asks for.
+                Pending::Enumeration {
+                    listing: Some(_), ..
+                } => {}
                 Pending::Enumeration { object, reply, .. } => {
                     let _ = reply.send(Enumeration {
                         object,

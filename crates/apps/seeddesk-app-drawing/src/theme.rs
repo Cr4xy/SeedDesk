@@ -467,16 +467,24 @@ pub fn role_unlocked() -> u32 {
     seeddesk_ui::appearance::theme::with(|t| t.palette.widgets.shared_unlocked.argb())
 }
 pub fn role_tile_width() -> i32 {
-    seeddesk_ui::appearance::theme::with(|t| t.spacing.widgets.shared_tile_width)
+    seeddesk_ui::appearance::metric(seeddesk_ui::appearance::theme::with(|t| {
+        t.spacing.widgets.shared_tile_width
+    }))
 }
 pub fn role_tile_height() -> i32 {
-    seeddesk_ui::appearance::theme::with(|t| t.spacing.widgets.shared_tile_height)
+    seeddesk_ui::appearance::metric(seeddesk_ui::appearance::theme::with(|t| {
+        t.spacing.widgets.shared_tile_height
+    }))
 }
 pub fn role_preview_row_art() -> i32 {
-    seeddesk_ui::appearance::theme::with(|t| t.spacing.widgets.shared_preview_row_art)
+    seeddesk_ui::appearance::metric(seeddesk_ui::appearance::theme::with(|t| {
+        t.spacing.widgets.shared_preview_row_art
+    }))
 }
 pub fn role_tile_art_height() -> i32 {
-    seeddesk_ui::appearance::theme::with(|t| t.spacing.widgets.shared_tile_art_height)
+    seeddesk_ui::appearance::metric(seeddesk_ui::appearance::theme::with(|t| {
+        t.spacing.widgets.shared_tile_art_height
+    }))
 }
 pub fn role_drag_art() -> i32 {
     seeddesk_ui::appearance::theme::with(|t| t.spacing.widgets.shared_drag_art)

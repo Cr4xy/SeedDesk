@@ -26,6 +26,8 @@ pub const SWITCH_ACTION: WidgetSource = widget_source!(Action);
 pub const COMPOSE_ACTION: WidgetSource = widget_source!(Action);
 pub const RESET_ACTION: WidgetSource = widget_source!(Action);
 pub const INPUT_METHOD_ACTION: WidgetSource = widget_source!(Action);
+pub const MEMORY_ACTION: WidgetSource = widget_source!(Action);
+pub const SCROLL_ACTION: WidgetSource = widget_source!(Action);
 pub const SEARCH_EDIT: WidgetSource = widget_source!(Action);
 pub const STATUS_DEFINITION: WidgetSource = widget_source!(Definition);
 
@@ -46,6 +48,8 @@ pub enum Target {
     /// [`crate::keyboard::shutdown_shortcut::Choice::ALL`].
     SuperEscape(usize),
     ShortcutScrollbar,
+    /// The scrollbar of the groups beside the shortcuts.
+    FilterScrollbar,
     /// One button for the chosen row: its place in the page's rows, and the
     /// operation's place in what that row offers.
     ShortcutAction(usize, usize),
@@ -69,6 +73,7 @@ pub enum Target {
     Catalogue(usize),
     Search,
     Scrollbar,
+    InUseScrollbar,
     FindCharacter,
     CharacterClose,
     CharacterSearch,
@@ -311,6 +316,8 @@ pub struct App {
     /// How far the catalogue is scrolled, in rows: the first row drawn. Its
     /// scrollbar's thumb while the pointer holds it.
     pub scroll: ScrollView,
+    /// How far the column of layouts in use is scrolled, in pixels.
+    pub in_use_scroll: ScrollView,
     pub in_use_split: SplitPane,
 
     /// The layouts the window shows, first one first: what the desktop is
@@ -387,9 +394,11 @@ impl App {
 
     fn new_with_work(text: Text, work: Lane<Job>) -> Self {
         let mut app = Self::blank(text, work, View::Layouts);
-        app.catalogue = registry::choices();
-        app.switches = registry::switches();
-        app.compose_keys = registry::compose_keys();
+        registry::Registry {
+            choices: app.catalogue,
+            switches: app.switches,
+            compose_keys: app.compose_keys,
+        } = registry::read();
         app.refilter();
         if app.catalogue.is_empty() {
             app.say_trouble("This machine's list of keyboard layouts could not be read, so there is nothing to choose from. Install the X11 keyboard layout data, then reopen Keyboard Control.", &[]);
@@ -433,6 +442,7 @@ impl App {
             catalogue_queries: seeddesk_ui::stable_list::StableList::press_only(),
             selected: 0,
             scroll: ScrollView::new(),
+            in_use_scroll: ScrollView::new(),
             in_use_split: SplitPane::new(
                 "keyboard",
                 Orientation::SideBySide,
@@ -443,7 +453,7 @@ impl App {
             options: String::new(),
             chosen: false,
             input_method: None,
-            input_method_installed: input_method_installed(),
+            input_method_installed: view == View::Layouts && input_method_installed(),
             live: Live::default(),
             message: Status::new(),
             hover: None,
@@ -649,7 +659,10 @@ impl App {
     }
 
     pub fn saving(&self) -> bool {
-        !self.edits.is_empty() || self.input_method_intent.is_some() || self.super_escape.saving()
+        !self.edits.is_empty()
+            || self.input_method_intent.is_some()
+            || self.layout_memory.requested.is_some()
+            || self.super_escape.saving()
     }
 
     /// Whether a change asked for here was refused or never reached the
@@ -709,7 +722,8 @@ impl App {
         if self.shortcuts.open || self.characters.is_open() {
             return false;
         }
-        let rows = layout::compute(self).in_use.rows;
+        let column = layout::compute(self).in_use;
+        let rows = column.rows;
         let (Some(first), Some(last)) = (rows.first(), rows.last()) else {
             return false;
         };
@@ -719,6 +733,7 @@ impl App {
             first.area.width,
             last.area.bottom() - first.area.y,
         )
+        .intersect(column.viewport)
         .holds(x, y)
     }
 
@@ -877,12 +892,8 @@ impl App {
     }
 
     pub fn keyboard_left(&mut self) -> bool {
-        if self.live == Live::default() {
-            return false;
-        }
-        self.live = Live::default();
-        self.searching = false;
-        true
+        let typed_here = std::mem::take(&mut self.searching);
+        std::mem::take(&mut self.live) != Live::default() || typed_here
     }
 
     /// Empty search keeps XKB base-then-variants browse order; non-empty search ranks all base
@@ -964,6 +975,49 @@ impl App {
         self.scroll.scroll_by(rows, extent)
     }
 
+    /// Scrolls what stands under the pointer: the layouts in use or the groups of shortcuts when
+    /// it is over them, and the long list beside them anywhere else.
+    pub fn scroll_at(&mut self, x: f64, y: f64, rows: isize) -> bool {
+        let pixels = rows.saturating_mul(seeddesk_ui::appearance::metric(24) as isize);
+        let moved = if self.shortcuts.open {
+            let groups = crate::keyboard::shortcuts::layout(self);
+            if self.shortcuts.editor.is_some() || !groups.filters.holds(x, y) {
+                return self.scroll_by(rows);
+            }
+            self.shortcuts
+                .filter_scroll
+                .scroll_by(pixels, groups.filter_extent)
+        } else {
+            let column = layout::compute(self).in_use;
+            if self.characters.is_open() || !column.area.holds(x, y) {
+                return self.scroll_by(rows);
+            }
+            self.in_use_scroll.scroll_by(pixels, column.extent)
+        };
+        // Something else is under the pointer now, and a press held on what left is over.
+        if moved {
+            self.rows.release();
+            self.pressed = None;
+            self.pressed_shortcut = None;
+            self.pointer_moved(x, y);
+        }
+        moved
+    }
+
+    /// Show the group of shortcuts just chosen for the person, wherever the rail is scrolled to.
+    pub fn reveal_filter(&mut self) -> bool {
+        if !std::mem::take(&mut self.shortcuts.filter_chosen) {
+            return false;
+        }
+        let groups = crate::keyboard::shortcuts::layout(self);
+        let Some((top, height)) = crate::keyboard::shortcuts::filter_top(self) else {
+            return false;
+        };
+        self.shortcuts
+            .filter_scroll
+            .reveal(top, height, groups.filter_extent)
+    }
+
     pub fn target(&self, x: f64, y: f64) -> Option<Target> {
         // Nothing behind an open question can be pressed.
         if let Some(editor) = self
@@ -992,6 +1046,19 @@ impl App {
                 y,
                 crate::keyboard::shortcuts::extent(self),
             );
+        }
+        if self.shortcuts.open && self.shortcuts.filter_scroll.held() {
+            let groups = crate::keyboard::shortcuts::layout(self);
+            return self.shortcuts.filter_scroll.drag(
+                groups.filter_bar,
+                x,
+                y,
+                groups.filter_extent,
+            );
+        }
+        if self.in_use_scroll.held() {
+            let column = layout::compute(self).in_use;
+            return self.in_use_scroll.drag(column.bar, x, y, column.extent);
         }
         if self.character_view.scroll.held() {
             let view = super::character_view::compute(self);
@@ -1031,6 +1098,8 @@ impl App {
         }
         self.hover = None;
         self.shortcuts.scroll.release();
+        self.shortcuts.filter_scroll.release();
+        self.in_use_scroll.release();
         self.cancel_catalogue_press();
         self.pressed = None;
         self.pressed_shortcut = None;
@@ -1083,6 +1152,16 @@ impl App {
                 crate::keyboard::shortcuts::extent(self),
             );
         }
+        if self.pressed == Some(Target::FilterScrollbar) {
+            let groups = crate::keyboard::shortcuts::layout(self);
+            self.shortcuts
+                .filter_scroll
+                .press(groups.filter_bar, x, y, groups.filter_extent);
+        }
+        if self.pressed == Some(Target::InUseScrollbar) {
+            let column = &layout.in_use;
+            self.in_use_scroll.press(column.bar, x, y, column.extent);
+        }
         if self.pressed == Some(Target::CharacterScrollbar) {
             let view = super::character_view::compute(self);
             self.character_view
@@ -1117,6 +1196,8 @@ impl App {
         let changed = self.scroll.release()
             | self.character_view.scroll.release()
             | self.shortcuts.scroll.release()
+            | self.shortcuts.filter_scroll.release()
+            | self.in_use_scroll.release()
             | self.catalogue_queries.protected();
         let pressed = self.pressed.take();
         let shortcut = self.pressed_shortcut.take();
@@ -1234,6 +1315,8 @@ impl App {
             | Target::CharacterPage(_) => super::character_view::carry_out(self, target),
             Target::Search
             | Target::Scrollbar
+            | Target::InUseScrollbar
+            | Target::FilterScrollbar
             | Target::ShortcutScrollbar
             | Target::ShortcutSearch => {}
         }
@@ -1315,6 +1398,8 @@ impl App {
             Target::Search
                 | Target::CommandField(_)
                 | Target::Scrollbar
+                | Target::InUseScrollbar
+                | Target::FilterScrollbar
                 | Target::ShortcutScrollbar
                 | Target::ShortcutSearch
                 | Target::CharacterSearch
@@ -1575,7 +1660,7 @@ impl App {
         self.layout_memory.failure.as_ref()
     }
 
-    fn layout_memory_available(&self) -> bool {
+    pub(super) fn layout_memory_available(&self) -> bool {
         !self.shortcuts.open
             && (self.layout_memory.requested.is_some() || self.layout_memory.confirmed.is_some())
     }
@@ -1584,7 +1669,7 @@ impl App {
         self.layout_memory.failure.is_some() && !self.layout_memory.busy()
     }
 
-    fn selected_layout_memory_mode(&self) -> Option<super::layout_memory::Mode> {
+    pub(super) fn selected_layout_memory_mode(&self) -> Option<super::layout_memory::Mode> {
         self.layout_memory
             .requested
             .or_else(|| self.layout_memory_mode())
@@ -2255,6 +2340,59 @@ mod tests {
             }
             assert_eq!(seen.borrow().len(), 2);
         });
+    }
+
+    #[test]
+    fn pressing_a_layout_memory_answer_saves_it_and_marks_it() {
+        use super::super::{inspect, layout_memory::Mode};
+        let mut app = fixture::app();
+        let marked = |app: &App| {
+            let all = inspect::inventory(app, 1024);
+            assert!(all.nodes_complete);
+            layout::MEMORY_MODES.map(|(_, words)| {
+                let node = (all.nodes.iter())
+                    .find(|node| node.label == words)
+                    .unwrap_or_else(|| panic!("{words} is described"));
+                assert_eq!(node.role, seeddesk_app_widgets::choice::ROLE);
+                (node.interaction.enabled, node.interaction.checked)
+            })
+        };
+        assert_eq!(marked(&app), [(true, Some(true)), (true, Some(false))]);
+        for (at, mode) in [(1, Mode::PerWindow), (0, Mode::Global)] {
+            let row = layout::compute(&app).in_use.memory[at].row;
+            let (x, y) = (f64::from(row.centre_x()), f64::from(row.centre_y()));
+            app.pointer_moved(x, y);
+            assert_eq!(app.hovered_button_state(), Some(ButtonState::Hovered));
+            app.press(x, y);
+            app.release(x, y);
+            assert_eq!(app.layout_memory_mode(), Some(mode));
+            assert_eq!(marked(&app)[at], (true, Some(true)));
+            assert_eq!(marked(&app)[1 - at], (true, Some(false)));
+        }
+        // Nothing has said which of them stands, so neither can be chosen.
+        app.layout_memory.confirmed = None;
+        assert_eq!(marked(&app), [(false, Some(false)); 2]);
+    }
+
+    #[test]
+    fn the_full_column_is_dragged_by_its_scrollbar_and_the_wheel_moves_what_it_is_over() {
+        let mut app = fixture::app();
+        app.in_use = fixture::in_use(&app, "de,us,fr,es", ",,,");
+        app.resized(850, 480);
+        let column = layout::compute(&app).in_use;
+        assert!(column.bar.is_shown());
+        let (x, y) = column.bar.thumb.middle();
+        assert!(app.press(x, y));
+        assert!(app.pointer_moved(x, f64::from(column.bar.track.bottom())));
+        app.release(x, y);
+        assert!(!app.in_use_scroll.held());
+        assert_eq!(app.in_use_scroll.offset(), column.extent.furthest());
+        let (x, y) = column.viewport.middle();
+        assert!(app.scroll_at(x, y, -1_000));
+        assert_eq!((app.in_use_scroll.offset(), app.scroll.offset()), (0, 0));
+        let (x, y) = layout::compute(&app).catalogue.rows_area.middle();
+        assert!(app.scroll_at(x, y, 3));
+        assert_eq!((app.in_use_scroll.offset(), app.scroll.offset()), (0, 3));
     }
 
     #[test]

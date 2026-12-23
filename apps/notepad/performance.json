@@ -128,6 +128,46 @@
         "large-file",
         "notepad"
       ]
+    },
+    {
+      "id": "notepad.medium-wrap-layout",
+      "package": "app:notepad",
+      "test": "performance::lay_out_an_unchanged_medium_wrapped_document_again",
+      "component": "app:notepad",
+      "units": "source bytes",
+      "description": "Lay out an unchanged wrapped document that has fewer lines than the window has rows but more rows than fit",
+      "sources": [
+        "src/view.rs",
+        "src/wrap.rs",
+        "src/editor.rs"
+      ],
+      "tags": [
+        "wrap",
+        "layout",
+        "scrollbar",
+        "notepad",
+        "idle"
+      ]
+    },
+    {
+      "id": "notepad.comparison-page",
+      "package": "app:notepad",
+      "test": "performance::redraw_a_side_by_side_comparison",
+      "component": "app:notepad",
+      "units": "buffer pixels in the window",
+      "description": "Paint a side-by-side comparison with a changed line in every other row",
+      "sources": [
+        "src/view.rs",
+        "src/diff.rs",
+        "src/editor.rs"
+      ],
+      "tags": [
+        "raster",
+        "paint",
+        "comparison",
+        "diff",
+        "notepad"
+      ]
     }
   ]
 }

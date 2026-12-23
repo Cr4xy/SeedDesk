@@ -1824,6 +1824,33 @@ fn open_question(folder: &[u8]) -> serde_json::Value {
     })
 }
 
+/// A program that names no title leaves the words to SeedDesk, which says them in the person's
+/// language; what the program did name stays as it is.
+#[test]
+fn a_file_question_without_words_of_its_own_is_asked_in_the_chosen_language() {
+    let _catalog = asking_app_catalog();
+    let directory = tempfile::tempdir().unwrap();
+    let folder = directory.path().as_os_str().as_bytes().to_vec();
+    let mut state = desk_state();
+    update_persistent_state(&mut state, |p| {
+        p.locale.language = seeddesk_locale::Language::German;
+    });
+    refresh_locale(&state);
+    let started = application_question(&mut state, 310, "notepad", 80, &open_question(&folder));
+    let (ticket, _, _) = chooser_launch(&started);
+    let window = DesktopApplicationInstance::Launch { serial: 81 };
+    let claimed = claim_question(&mut state, 910, window, &ticket);
+    let question = &chooser_answer(&claimed)["question"];
+    assert_eq!(question["title"], "Datei öffnen");
+    assert_eq!(question["accept"], "Öffnen");
+    assert_eq!(question["asking_line"], "Von Notepad angefordert.");
+    assert_eq!(question["filters"][0]["label"], "Text");
+    update_persistent_state(&mut state, |p| {
+        p.locale.language = seeddesk_locale::Language::English;
+    });
+    refresh_locale(&state);
+}
+
 #[test]
 fn live_file_question_places_are_owned_versioned_retryable_and_retired_on_cancel() {
     let _catalog = asking_app_catalog();

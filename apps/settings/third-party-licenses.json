@@ -31,6 +31,8 @@
     "icons/firmware.argb": "MIT",
     "icons/installations.argb": "MIT",
     "icons/own-files.argb": "MIT",
+    "icons/displays.argb": "MIT",
+    "icons/power.argb": "MIT",
     "fixtures/proxy-https-cert.der": "MIT",
     "fixtures/proxy-https-test-key.der": "MIT",
     "crates/input/third-party/unicode-18.0.0/DerivedName.txt": "Unicode-3.0",

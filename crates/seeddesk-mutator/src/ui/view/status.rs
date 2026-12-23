@@ -201,6 +201,7 @@ pub(super) fn status_text(
         ChatStatus::CapacityLimited => format_message("status.capacity", &args),
         ChatStatus::TransientError => format_message("status.transient_error", &args),
         ChatStatus::CredentialLimited => format_message("status.credential", &args),
+        ChatStatus::ModelAccessLimited => format_message("status.model_access", &args),
         ChatStatus::Failed(detail) => format!(
             "{}: {detail}",
             format_message("status.failed.heading", &[("voice", voice)])
@@ -506,6 +507,7 @@ pub(crate) fn status_color(
         | ChatStatus::UsageLimited
         | ChatStatus::CapacityLimited
         | ChatStatus::TransientError
+        | ChatStatus::ModelAccessLimited
         | ChatStatus::CredentialLimited => palette.held_up,
         ChatStatus::Connecting | ChatStatus::Waiting | ChatStatus::Streaming => palette.running,
     })

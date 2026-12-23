@@ -3,9 +3,20 @@
 //! toolbars.
 //! `Icons::ORIGINAL` draws every member exactly as designed.
 
+#[path = "cursor_pack/cursor_pack.rs"]
+pub mod cursor_pack;
+pub use cursor_pack::{
+    compose_move_pieces, CursorDrawing, CursorLineStyle, CursorPack, CursorPiece, CursorRole,
+    CursorShape, CURSOR_COORD_MAX, CURSOR_COORD_MIN, MAX_ARROW_HOTSPOT_DISTANCE,
+    MAX_CURSOR_PACK_ROLES, MAX_CURSOR_PACK_TOTAL_SHAPES, MAX_CURSOR_PATH_BYTES, MAX_CURSOR_RADIUS,
+    MAX_CURSOR_REACH, MAX_CURSOR_SHAPES, MAX_CURSOR_STROKE_WIDTH, MAX_CURSOR_STYLED_SHAPES,
+    MAX_CURSOR_STYLED_VERTICES, MAX_CURSOR_VERTICES, MAX_ROLE_HOTSPOT_DISTANCE,
+    MIN_ARROW_FILL_AREA, MIN_CURSOR_POLYGON_AREA, MIN_CURSOR_RADIUS, MIN_CURSOR_STROKE_WIDTH,
+    MIN_ROLE_FILL_AREA,
+};
+
 use super::pointer_flair::{Click, Reticle, Trail};
 use serde::{Deserialize, Serialize};
-use std::borrow::Cow;
 
 /// The heaviest a theme may draw the set's lines, as a multiple of their
 /// designed weight. Past it a mark's lines run into one another.
@@ -18,9 +29,6 @@ pub const MIN_STROKE: f32 = 0.25;
 /// The widest outline a theme may draw around the pointer, in the pointer's
 /// own pixels at its nominal size.
 pub const MAX_POINTER_OUTLINE: f32 = 4.0;
-
-/// The pointer's drawings every build carries.
-pub const STANDARD_POINTER: &str = "standard";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -61,8 +69,10 @@ impl Icons {
                 "its pointer's outline must be between 0 and {MAX_POINTER_OUTLINE}"
             ));
         }
-        if self.pointer.shapes.trim().is_empty() {
-            return Err("its pointer needs a set of shapes".into());
+        if let Some(pack) = &self.pointer.pack {
+            // Validate against at least the standard outline so enabling High Contrast
+            // (which enforces a minimum visible outline) never pushes a cursor past reach caps.
+            pack.validate_with_outline(self.pointer.outline.max(Pointer::ORIGINAL.outline))?;
         }
         if let Some(click) = &self.pointer.click {
             click.validate()?;
@@ -126,19 +136,19 @@ pub enum PagePictures {
     Marks,
 }
 
-/// The pointer: which drawings it is made of and how wide the outline
-/// around them is. Its colours are the shell palette's `pointer_fill` and
+/// The pointer: how wide the outline around its drawings is, and the theme's own drawings for
+/// it, if any. Its colours are the shell palette's `pointer_fill` and
 /// `pointer_outline`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Pointer {
-    /// The set of drawings, by name: [`STANDARD_POINTER`], or one a build
-    /// carries beside it. A set this build does not carry draws standard,
-    /// as a skin variant does.
-    pub shapes: Cow<'static, str>,
     /// How wide the outline around the pointer's fill is, in the pointer's
     /// own pixels at its nominal size.
     pub outline: f32,
+    /// Optional declarative vector cursor set overriding the standard pointer.
+    /// Written only by themes that declare one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pack: Option<CursorPack>,
     /// The burst drawn where a press lands. Written only by a theme that
     /// draws one, as are the trail and the reticle, so a theme file from
     /// before the pointer had any reads as it always did.
@@ -153,8 +163,8 @@ pub struct Pointer {
 
 impl Pointer {
     pub const ORIGINAL: Self = Self {
-        shapes: Cow::Borrowed(STANDARD_POINTER),
         outline: 1.25,
+        pack: None,
         click: None,
         trail: None,
         reticle: None,

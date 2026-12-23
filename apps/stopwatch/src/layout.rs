@@ -37,6 +37,9 @@ pub struct Layout {
     pub controls: Vec<ControlBox>,
     pub tail: Tail,
     pub status: Rect,
+    /// Width reserved at the right of the status bar for Retry so status words
+    /// never shift when a failure makes Retry appear.
+    pub retry_reserve: i32,
     pub retry: Rect,
     /// Present on the stopwatch above the laps list; None on countdowns because settings fit their
     /// content height with no movable divider.
@@ -279,6 +282,20 @@ pub fn compute(app: &App) -> Layout {
         faces
     };
 
+    let retry_reserve = if app.view.is_some() {
+        (app.text
+            .measure(crate::locale::text("Retry"), theme::text_size())
+            + 24)
+            .min(status.width)
+    } else {
+        0
+    };
+    let retry = if app.retry_visible() && retry_reserve > 0 {
+        status.split_right(retry_reserve).1
+    } else {
+        Rect::EMPTY
+    };
+
     Layout {
         window,
         tabs: tabs(app, tabs_area),
@@ -297,25 +314,21 @@ pub fn compute(app: &App) -> Layout {
             Tab::Stopwatch => Tail::Laps(Box::new(laps(app, tail_area))),
             Tab::Countdown => Tail::Setter(Box::new(Setter::new(app, tail_area))),
         },
-        retry: if app.view.is_some() {
-            status
-                .split_right(
-                    (app.text
-                        .measure(crate::locale::text("Retry"), theme::text_size())
-                        + 24)
-                        .min(status.width),
-                )
-                .1
-        } else {
-            Rect::EMPTY
-        },
+        retry_reserve,
+        retry,
         status,
         split,
     }
 }
 
 fn tabs(app: &App, area: Rect) -> Tabs {
-    let (_, end) = area.split_right(theme::chime_width().min(area.width));
+    let chime_width = (seeddesk_app_widgets::controls::check_box_width(
+        &app.text,
+        app.chime_label(),
+        theme::button_height(),
+    ) + theme::role_gap() * 2)
+        .min(area.width);
+    let (_, end) = area.split_right(chime_width);
     let strip = strip::lay_out(
         &app.text,
         area,
@@ -328,8 +341,8 @@ fn tabs(app: &App, area: Rect) -> Tabs {
     );
     Tabs {
         strip,
-        // The chime button is a button rather than a tab, so it keeps clear of
-        // the strip's own edges instead of filling its height.
+        // The chime check box keeps clear of the strip's edges rather than
+        // filling its height.
         chime: end.inset_xy(
             theme::role_gap(),
             (area.height - theme::button_height()) / 2,

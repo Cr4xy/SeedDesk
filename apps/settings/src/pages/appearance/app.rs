@@ -1,4 +1,5 @@
 use crate::localization::{text as t, Failure};
+use crate::page::{entry, PageId};
 use crate::pages::appearance::{geom::Rect, layout, picker::Target, theme};
 use appearance::theme::repository::{self, AvailableThemes, CatalogueClient};
 use seeddesk_app_documents::document;
@@ -15,11 +16,11 @@ use seeddesk_app_widgets::colour_picker::Picker;
 use seeddesk_app_widgets::field::Field;
 use seeddesk_app_widgets::keys;
 use seeddesk_app_widgets::number_field::{self, Format, NumberField, NumberStyle, Part};
-use seeddesk_app_widgets::scroll_view::ScrollView;
+use seeddesk_app_widgets::scroll_view::{ScrollView, Wheel};
 use seeddesk_app_widgets::slider::{Range, Steps};
 use seeddesk_app_widgets::status_line::{Status, Words};
 use seeddesk_app_widgets::tabs;
-use seeddesk_ui::appearance::theme::DesktopPrint;
+use seeddesk_ui::appearance::theme::ThemeBackgroundImage;
 use seeddesk_ui::{
     appearance::{
         self,
@@ -30,6 +31,7 @@ use seeddesk_ui::{
     ButtonState, TextFieldKey, TextFieldModifiers,
 };
 use std::{
+    cell::RefCell,
     rc::Rc,
     sync::{mpsc, Arc},
     time::Instant,
@@ -41,17 +43,42 @@ const FIELD_LIMIT: usize = 4096;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
+    Themes,
     Background,
-    Appearance,
+    Colors,
 }
 
 impl Page {
-    pub const ALL: [Self; 2] = [Self::Background, Self::Appearance];
+    pub const ALL: [Self; 3] = [Self::Themes, Self::Background, Self::Colors];
     pub fn label(self) -> &'static str {
-        match self {
-            Self::Background => t("Background"),
-            Self::Appearance => t("Colors & text"),
-        }
+        t(self.entry().title)
+    }
+
+    /// The tab of the page's catalog entry this is, which names what a search finds on it.
+    fn entry(self) -> &'static crate::page::Tab {
+        &entry(PageId::Appearance).tabs[self as usize]
+    }
+
+    /// The tab the desktop asks for by `section`.
+    pub fn of_section(section: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|page| page.entry().section == section)
+    }
+
+    /// The tab a search result named `setting` is on: a tab's own title, or a setting of it.
+    pub fn of_setting(setting: &str) -> Option<Self> {
+        let named = |page: &Self| page.entry().title == setting;
+        let holds = |page: &Self| page.entry().settings.contains(&setting);
+        Self::ALL
+            .into_iter()
+            .find(named)
+            .or_else(|| Self::ALL.into_iter().find(holds))
+    }
+
+    /// Whether the tab shows the sample of controls and text under its settings.
+    pub const fn shows_samples(self) -> bool {
+        matches!(self, Self::Themes | Self::Colors)
     }
 }
 
@@ -157,7 +184,6 @@ pub enum Action {
     Import,
     Placement(Placement),
     Theme(ThemeChoice),
-    ToggleThemeList,
     ThemePermissions,
     CropLeft,
     CropRight,
@@ -302,13 +328,13 @@ pub struct App {
     live: Option<appearance::Client>,
     initial_image: Option<String>,
     apply_import: bool,
-    pub preview_image: Option<appearance::Image>,
+    pub(super) preview_image: Option<appearance::Image>,
+    pub(super) preview_samples: RefCell<Option<PreviewSamples>>,
     pub(super) preview_asset: Option<Preview>,
     preview_result: Option<mpsc::Receiver<Result<appearance::Image, Failure>>>,
     /// What each theme's answer shows of it, for the accent they were
     /// coloured with: worked out again only when the accent changes.
     theme_samples: Rc<[ThemeSample]>,
-    pub(super) themes_expanded: bool,
     pub(super) review_theme: Option<String>,
     pub themes: Arc<AvailableThemes>,
     catalogue: Option<CatalogueClient>,
@@ -401,12 +427,33 @@ fn lays_out_differently(one: &Preferences, other: &Preferences) -> bool {
         || one.theme != other.theme
 }
 
-/// Personal image identifiers and themes' built-in pictures live in
-/// separate namespaces. Neither can select the other's decoder.
+/// Personal image identifiers and themes' declarative bundle background
+/// images live in separate namespaces. Neither can select the other's decoder.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Preview {
     Personal(String),
-    Print(DesktopPrint),
+    ThemeImage(ThemeBackgroundImage),
+}
+
+/// Everything the small picture of the background depends on besides the decoded image itself,
+/// whose replacement drops the samples.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct PreviewView {
+    pub source: Preview,
+    /// Placement and position included.
+    pub background: Background,
+    /// The screen's width, height and scale.
+    pub screen: Option<(u32, u32, u32)>,
+    pub size: (i32, i32),
+}
+
+/// The small picture as it was sampled last, a colour for each logical pixel: sampling takes far
+/// longer than a frame that only follows the pointer may.
+pub(super) struct PreviewSamples {
+    pub view: PreviewView,
+    pub pixels: Vec<u32>,
+    #[cfg(test)]
+    pub serial: u64,
 }
 
 impl Preview {
@@ -417,10 +464,13 @@ impl Preview {
                 appearance::Image::read(&store.directory.join(format!("{asset}.rgba")))
                     .map_err(Failure::External)
             }
-            Self::Print(print) => {
+            Self::ThemeImage(background_image) => {
                 use seeddesk_app_media::png;
+                let bytes = background_image
+                    .read_bytes_for_session()
+                    .map_err(Failure::External)?;
                 let pixels = png::decode(
-                    print.png(),
+                    &bytes,
                     png::Limits {
                         max_edge: 8192,
                         max_pixels: appearance::MAX_IMAGE_PIXELS,
@@ -481,6 +531,9 @@ impl App {
     }
 
     fn await_bootstrap(&mut self, initial_image: Option<String>) {
+        if initial_image.is_some() {
+            self.page = Page::Background;
+        }
         self.opening = true;
         self.authoritative = false;
         self.busy = true;
@@ -663,7 +716,7 @@ impl App {
             preview_menu: false,
             width: 900,
             height: 700,
-            page: Page::Background,
+            page: Page::Themes,
             draft,
             saved,
             outputs: Vec::new(),
@@ -707,10 +760,10 @@ impl App {
             apply_import: false,
             initial_image: None,
             preview_image: None,
+            preview_samples: RefCell::new(None),
             preview_asset: None,
             preview_result: None,
             theme_samples: Rc::from([]),
-            themes_expanded: false,
             review_theme: None,
             themes: repository::available(),
             catalogue: None,
@@ -1203,13 +1256,10 @@ impl App {
                     let theme_changed = self.saved.preferences.theme != snapshot.preferences.theme;
                     self.saved = snapshot;
                     if unchanged {
-                        // A selection deep in an expanded catalogue can
-                        // leave the review action several screens above it.
-                        if theme_changed
-                            && self.page == Page::Appearance
-                            && self.requests_permissions()
+                        // A selection deep in a long catalogue can leave
+                        // the review action several screens above it.
+                        if theme_changed && self.page == Page::Themes && self.requests_permissions()
                         {
-                            self.themes_expanded = false;
                             self.scroll.reset();
                         }
                         self.raw_pending = [false; 4];
@@ -1246,7 +1296,7 @@ impl App {
             if self.preview_asset == asset {
                 changed = true;
                 match result {
-                    Ok(image) => self.preview_image = Some(image),
+                    Ok(image) => self.show_preview_image(Some(image)),
                     Err(reason) => reason.publish(&mut self.notice),
                 }
             }
@@ -1257,7 +1307,7 @@ impl App {
         }
         if self.preview_result.is_none() && asset != self.preview_asset {
             self.preview_asset = asset.clone();
-            self.preview_image = None;
+            self.show_preview_image(None);
             if let Some(asset) = asset {
                 let (sender, receiver) = mpsc::sync_channel(1);
                 let started = std::thread::Builder::new()
@@ -1284,11 +1334,16 @@ impl App {
         (!self.all).then(|| self.outputs.get(self.screen)).flatten()
     }
 
+    fn show_preview_image(&mut self, image: Option<appearance::Image>) {
+        self.preview_image = image;
+        self.preview_samples.take();
+    }
+
     pub(super) fn preview_source(&self) -> Option<Preview> {
         match self.background() {
             Background::Image { asset, .. } => Some(Preview::Personal(asset.clone())),
             Background::BuiltIn if !self.editing_lock() => {
-                DesktopPrint::current().map(Preview::Print)
+                ThemeBackgroundImage::current().map(Preview::ThemeImage)
             }
             _ => None,
         }
@@ -1296,8 +1351,8 @@ impl App {
 
     #[cfg(test)]
     pub(crate) fn prepare_print_preview(&mut self) {
-        if let Some(source @ Preview::Print(_)) = self.preview_source() {
-            self.preview_image = Some(source.read().expect("the desktop print"));
+        if let Some(source @ Preview::ThemeImage(_)) = self.preview_source() {
+            self.show_preview_image(Some(source.read().expect("the theme background image")));
             self.preview_asset = Some(source);
         }
     }
@@ -1421,7 +1476,7 @@ impl App {
     }
 
     #[must_use]
-    pub fn tab_strip(&self) -> [tabs::Tab<'static>; 2] {
+    pub fn tab_strip(&self) -> [tabs::Tab<'static>; 3] {
         Page::ALL.map(|page| {
             let action = Action::Page(page);
             tabs::Tab::new(page.label())
@@ -1659,17 +1714,43 @@ impl App {
         }
     }
 
-    pub fn wheel_at(&mut self, x: f64, y: f64, notches: i32, rows: isize) -> bool {
-        if !self.choosing()
-            && !self.notice_details
-            && !self.editing_blocked()
-            && layout::compute(self).hit(x, y) == Some(Action::TextSize)
-        {
+    /// Over the text size field the wheel steps it a notch at a time; anywhere else it scrolls the
+    /// page by the pixel, or a notice being read by its lines.
+    pub fn wheel_at(&mut self, x: f64, y: f64, wheel: Wheel) -> bool {
+        if self.choosing() {
+            return false;
+        }
+        let layout = layout::compute(self);
+        if self.notice_details {
+            let line = layout::notice_text(self, layout.body).line_height;
+            return self.notice_scroll.wheel(
+                wheel,
+                theme::WHEEL_ROWS,
+                f64::from(line),
+                layout.extent,
+            );
+        }
+        let row = theme::row_height();
+        if !self.editing_blocked() && layout.hit(x, y) == Some(Action::TextSize) {
+            let notches = if wheel.notches != 0 {
+                wheel.notches
+            } else {
+                i32::try_from(wheel.distance(theme::WHEEL_ROWS, f64::from(row)).signum())
+                    .unwrap_or(0)
+            };
+            if notches == 0 {
+                return false;
+            }
             self.text_size.wheel(notches);
             self.take_text_size();
             return true;
         }
-        self.scroll_by(rows)
+        let notch = theme::WHEEL_ROWS * usize::try_from(row).unwrap_or(0);
+        let moved = self.scroll.wheel(wheel, notch, 1.0, layout.extent);
+        if moved {
+            self.pressed = None;
+        }
+        moved
     }
 
     pub fn activate(&mut self, action: Action) {
@@ -1697,22 +1778,12 @@ impl App {
             self.focus = Some(action);
         }
         match action {
-            Action::Page(page) => {
-                self.page = page;
-                self.themes_expanded = false;
-                self.scroll.reset();
-                self.focus = None;
-            }
+            Action::Page(page) => self.show_page(page),
             Action::ThemePermissions => {
                 self.review_theme = self
                     .requests_permissions()
                     .then(|| self.draft.theme.as_str().to_owned());
                 return;
-            }
-            Action::ToggleThemeList => {
-                self.themes_expanded = !self.themes_expanded;
-                self.scroll.reset();
-                self.focus = Some(action);
             }
             Action::Screen(index) => {
                 self.screen = index.min(self.outputs.len().saturating_sub(1));
@@ -1783,11 +1854,13 @@ impl App {
             }
             Action::ResetColor => {
                 self.draft.accent = Accent::ORIGINAL;
+                self.raw_pending[target_raw_index(Target::Primary)] = false;
                 self.refresh_theme_samples();
                 self.show_draft();
             }
             Action::ResetTextSize => {
                 self.draft.text_size = TextSize::default();
+                self.raw_pending[3] = false;
                 self.text_size
                     .set_value(f64::from(self.draft.text_size.percent()));
             }
@@ -1820,6 +1893,73 @@ impl App {
             Action::Notice | Action::CloseNotice => {}
         }
         self.adopt_preview();
+    }
+
+    /// Show another tab from its top, leaving the choices made on this one as they stand.
+    fn show_page(&mut self, page: Page) {
+        self.page = page;
+        // A message being read in full stands in front of every tab.
+        self.notice_details = false;
+        self.scroll.reset();
+        self.focus = None;
+    }
+
+    /// Show the tab the desktop asks for by `section`.
+    pub(super) fn show_section(&mut self, section: &str) -> bool {
+        let Some(page) = Page::of_section(section) else {
+            return false;
+        };
+        self.activate(Action::Page(page));
+        true
+    }
+
+    /// Show the tab a search result is on and give the keyboard to what it names, where the tab
+    /// shows it now.
+    pub(crate) fn reveal_setting(&mut self, setting: &str) -> bool {
+        let Some(page) = Page::of_setting(setting) else {
+            return false;
+        };
+        self.activate(Action::Page(page));
+        let wanted = match setting {
+            "Themes" => Action::theme(self.draft.theme.as_str()),
+            "Wallpaper" | "Background picture" => Action::Kind(Kind::Picture),
+            "Solid color background" => Action::Kind(Kind::Solid),
+            // How it fits is asked only once there is a picture, which is chosen here.
+            "How the picture fits the screen"
+                if matches!(self.background(), Background::Image { .. }) =>
+            {
+                Action::Placement(Placement::Fill)
+            }
+            "How the picture fits the screen" => Action::Kind(Kind::Picture),
+            "One background on every screen" => Action::AllScreens,
+            "Desktop background" => Action::Scope(Scope::Desktop),
+            "Lock screen background" => Action::Scope(Scope::Lock),
+            "Accent color" | "Color strength and brightness" => {
+                Action::ColorSquare(Target::Primary)
+            }
+            "Text size" => Action::TextSize,
+            "Fonts" | "Interface text" => Action::Font,
+            "Monospace font" => Action::Mono,
+            _ => return true,
+        };
+        // The keys stand on the chosen answer of a row, as Tab puts them there: the one looked
+        // for is beside it, and looking for it has chosen nothing.
+        let controls = layout::command_controls(self);
+        let shown = |action: &Action| controls.iter().any(|control| control.action == *action);
+        self.focus = wanted
+            .group()
+            .and_then(|group| {
+                controls
+                    .iter()
+                    .map(|control| control.action)
+                    .find(|action| {
+                        action.group() == Some(group) && self.selected(*action) == Some(true)
+                    })
+            })
+            .or(Some(wanted))
+            .filter(shown);
+        self.reveal_focus();
+        true
     }
 
     fn drag_color(&mut self, action: Action, x: f64, y: f64) -> bool {
@@ -1862,7 +2002,8 @@ impl App {
     pub fn resized(&mut self, width: i32, height: i32) {
         self.width = width.max(1);
         self.height = height.max(1);
-        self.scroll.reset();
+        let extent = layout::compute(self).extent;
+        self.scroll.clamp(extent);
     }
     pub fn pointer_moved(&mut self, x: f64, y: f64) -> bool {
         if self.choosing() {
@@ -1873,6 +2014,10 @@ impl App {
             return true;
         }
         let layout = layout::compute(self);
+        if self.page_scroll().held() {
+            self.page_scroll().drag(layout.bar, x, y, layout.extent);
+            return true;
+        }
         let next = layout.hit(x, y);
         let part = if next == Some(Action::TextSize) {
             self.text_size_part(&layout, x, y)
@@ -1897,6 +2042,10 @@ impl App {
             return false;
         }
         let layout = layout::compute(self);
+        if self.page_scroll().press(layout.bar, x, y, layout.extent) {
+            self.pressed = None;
+            return true;
+        }
         self.pressed = layout.hit(x, y);
         // Update colour pickers on press and drag rather than waiting for release so users can see
         // the colour while aiming.
@@ -1921,6 +2070,9 @@ impl App {
     pub fn release(&mut self, x: f64, y: f64) -> bool {
         if self.choosing() {
             return false;
+        }
+        if self.scroll.release() | self.notice_scroll.release() {
+            return true;
         }
         if self.dragging.take().is_some() {
             self.pressed = None;
@@ -2015,6 +2167,14 @@ impl App {
             return None;
         }
         self.hovered.map(|action| self.button_state(action))
+    }
+    /// What the scrollbar moves: the notice being read, or the page.
+    fn page_scroll(&mut self) -> &mut ScrollView {
+        if self.notice_details {
+            &mut self.notice_scroll
+        } else {
+            &mut self.scroll
+        }
     }
     pub fn scroll_by(&mut self, rows: isize) -> bool {
         if self.choosing() {
@@ -2438,10 +2598,7 @@ impl App {
         }
         if action == 10_000 {
             self.settle_text_size();
-            appearance::adopt(Snapshot {
-                preferences: self.draft.clone(),
-                ..self.saved.clone()
-            });
+            self.adopt_preview();
             return true;
         }
         let Some((target, _)) = self.command_targets().get(action as usize).cloned() else {
@@ -2458,14 +2615,18 @@ mod tests {
     use crate::pages::appearance::picker::Target;
     use seeddesk_settings_ui::test_support::{rect_centre, AppearanceGuard, CTRL, PLAIN, SHIFT};
 
+    /// The page on its **Background** tab, where most of its controls are.
     fn app() -> App {
         appearance::adopt(Snapshot::default());
-        App::model(
+        let mut app = App::model(
             Text::new().unwrap(),
             Text::monospace().unwrap(),
             Snapshot::default(),
             None,
-        )
+        );
+        assert_eq!(app.page, Page::Themes, "the page opens on its themes");
+        app.page = Page::Background;
+        app
     }
 
     fn sized_app() -> App {
@@ -2500,6 +2661,7 @@ mod tests {
         use crate::page::Page as _;
         let _reset = AppearanceGuard::reset_to_default();
         let mut app = app();
+        app.page = Page::Colors;
         app.resized(900, 420);
         let shown = layout::compute(&app).controls;
         let hidden = layout::command_controls(&app)
@@ -2518,7 +2680,7 @@ mod tests {
         assert!(geometry.valid(), "{geometry:?}");
         assert_eq!(geometry.target, format!("{:?}", visible.action));
         let area = geometry.rectangle.expect("the control is shown");
-        let expected = visible.area.intersect(Rect::new(0, 0, 900, 420));
+        let expected = visible.shown;
         assert_eq!(
             (area.x, area.y, area.width, area.height),
             (expected.x, expected.y, expected.width, expected.height)
@@ -2670,7 +2832,7 @@ mod tests {
         use seeddesk_app_widgets::field_input::{Clipboard, Input};
         let _reset = AppearanceGuard::reset_to_default();
         let mut app = sized_app();
-        press(&mut app, Action::Page(Page::Appearance));
+        press(&mut app, Action::Page(Page::Colors));
         let mut input = Input::new(Clipboard::default());
         input.focus(&mut app, true);
         let reach = |app: &mut App, input: &mut Input, action: Action| {
@@ -2717,7 +2879,7 @@ mod tests {
         let mut app = sized_app();
         screens(&mut app);
         let before = app.saved.clone();
-        press(&mut app, Action::Page(Page::Appearance));
+        press(&mut app, Action::Page(Page::Colors));
         press(&mut app, Action::ColorHex(Target::Primary));
         app.primary_hex.set("#b89df6");
         app.field_edited();
@@ -2961,7 +3123,7 @@ mod tests {
     fn the_primary_color_is_picked_freely_and_reset_in_one_press() {
         let _reset = AppearanceGuard::reset_to_default();
         let mut app = sized_app();
-        press(&mut app, Action::Page(Page::Appearance));
+        press(&mut app, Action::Page(Page::Colors));
         assert!(app.draft.accent.is_original());
 
         let square = control_area(&app, Action::ColorSquare(Target::Primary));
@@ -2994,7 +3156,7 @@ mod tests {
     fn the_text_size_is_any_number_in_range_and_settles_what_it_is_given() {
         let _reset = AppearanceGuard::reset_to_default();
         let mut app = sized_app();
-        press(&mut app, Action::Page(Page::Appearance));
+        press(&mut app, Action::Page(Page::Colors));
         assert_eq!(app.text_size.text(), "100");
 
         press(&mut app, Action::TextSize);
@@ -3076,9 +3238,9 @@ mod tests {
         // The wheel over the field steps it, turned away from the person to
         // raise it.
         let (x, y) = rect_centre(field(&app).content);
-        assert!(app.wheel_at(x, y, -1, -3));
+        assert!(app.wheel_at(x, y, Wheel::notches(-1)));
         assert_eq!(app.draft.text_size, TextSize::from_percent(125));
-        assert!(app.wheel_at(x, y, 2, 6));
+        assert!(app.wheel_at(x, y, Wheel::notches(2)));
         assert_eq!(app.draft.text_size, TextSize::from_percent(115));
         assert_eq!(
             app.scroll.offset(),
@@ -3104,7 +3266,11 @@ mod tests {
         app.resized(900, 700);
         let body = crate::pages::appearance::layout::compute(&app).body;
         let before = app.draft.text_size;
-        assert!(app.wheel_at(f64::from(body.x + 2), f64::from(body.y + 2), 1, 3));
+        assert!(app.wheel_at(
+            f64::from(body.x + 2),
+            f64::from(body.y + 2),
+            Wheel::notches(1)
+        ));
         assert!(app.scroll.offset() > 0);
         assert_eq!(app.draft.text_size, before);
     }
@@ -3237,16 +3403,24 @@ mod tests {
                         let layout = crate::pages::appearance::layout::compute(&app);
                         for control in &layout.controls {
                             assert!(
-                                control.area.x >= 0 && control.area.y >= 0,
+                                control.shown.x >= 0 && control.shown.y >= 0,
                                 "{:?} at {size:?} {page:?} scroll {scroll}",
                                 control.action
                             );
                             assert!(
-                                control.area.right() <= width && control.area.bottom() <= height,
+                                !control.scrolls
+                                    || control.area.right() <= layout.bar.track.x
+                                        && control.shown.y >= layout.body.y
+                                        && control.shown.bottom() <= layout.body.bottom(),
                                 "{:?} at {size:?} {page:?} scroll {scroll}",
                                 control.action
                             );
-                            let (x, y) = rect_centre(control.area);
+                            assert!(
+                                control.shown.right() <= width && control.shown.bottom() <= height,
+                                "{:?} at {size:?} {page:?} scroll {scroll}",
+                                control.action
+                            );
+                            let (x, y) = rect_centre(control.shown);
                             assert_eq!(
                                 layout.hit(x, y),
                                 Some(control.action),
@@ -3258,13 +3432,20 @@ mod tests {
                     }
                     assert!(seen.contains(&Action::Apply));
                     match page {
+                        Page::Themes => {
+                            assert!(Group::Theme
+                                .answers(&app.themes)
+                                .iter()
+                                .all(|theme| seen.contains(theme)));
+                            assert!(seen.contains(&Action::PreviewField));
+                        }
                         Page::Background => {
                             assert!(Kind::ALL
                                 .iter()
                                 .all(|kind| seen.contains(&Action::Kind(*kind))));
                             assert!(seen.contains(&Action::Screen(0)));
                         }
-                        Page::Appearance => {
+                        Page::Colors => {
                             assert!(
                                 seen.contains(&Action::ColorSquare(Target::Primary))
                                     && seen.contains(&Action::TextSize)
@@ -3292,7 +3473,7 @@ mod tests {
                     layout
                         .controls
                         .iter()
-                        .any(|control| control.action == *action),
+                        .any(|control| control.action == *action && control.shown == control.area),
                     "{what}: {action:?} is under the fold at {}x{}",
                     app.width,
                     app.height
@@ -3349,18 +3530,25 @@ mod tests {
             );
         }
 
+        // Every theme SeedDesk ships with, in the room the page has as the window opens.
+        let mut app = app();
+        app.resized(1027, 733);
+        app.page = Page::Themes;
+        let themes = Group::Theme.answers(&app.themes);
+        visible(&app, &themes, "the themes");
+
         // Colours and text, at both ends of the text sizes, because the
         // acceptance scenario sets the largest size and then still has the
         // fonts to change on the same page.
         for size in TextSize::CHECKED {
-            let mut app = app();
+            let mut app = self::app();
             app.draft.text_size = size;
             appearance::adopt(Snapshot {
                 preferences: app.draft.clone(),
                 ..Snapshot::default()
             });
             app.resized(900, 660);
-            app.page = Page::Appearance;
+            app.page = Page::Colors;
             visible(
                 &app,
                 &[
@@ -3382,7 +3570,7 @@ mod tests {
     fn preview_controls_and_error_details_are_local_keyboard_targets() {
         let _reset = AppearanceGuard::reset_to_default();
         let mut app = sized_app();
-        app.page = Page::Appearance;
+        app.page = Page::Colors;
         app.focus = Some(Action::PreviewButton);
         app.key(Key::Enter, PLAIN, None);
         assert_eq!(app.preview_clicks, 1);
@@ -3411,7 +3599,7 @@ mod tests {
     fn choosing_a_theme_previews_it_and_apply_writes_it_while_original_writes_nothing() {
         let _reset = AppearanceGuard::reset_to_default();
         let mut app = sized_app();
-        app.page = Page::Appearance;
+        app.page = Page::Themes;
         let layout = crate::pages::appearance::layout::compute(&app);
         let themes: Vec<_> = layout
             .controls
@@ -3420,18 +3608,7 @@ mod tests {
             .collect();
         assert_eq!(themes.len(), appearance::theme::SHIPPED.len());
         assert_eq!(themes[0].label, "Original theme");
-        assert_eq!(themes[1].label, "Paper theme");
-        let square = layout
-            .controls
-            .iter()
-            .find(|control| control.action == Action::ColorSquare(Target::Primary))
-            .expect("the primary colour");
-        assert!(
-            themes
-                .iter()
-                .all(|theme| theme.area.bottom() < square.area.y),
-            "the theme is chosen above the primary colour"
-        );
+        assert!(themes.iter().any(|theme| theme.label == "Paper theme"));
         assert_eq!(app.selected(Action::theme("original")), Some(true));
         assert_eq!(app.theme_keeping_its_own_accent(), None);
 
@@ -3449,6 +3626,7 @@ mod tests {
         assert_eq!(app.saved.preferences.theme.as_str(), "original");
         assert_eq!(app.draft.accent, chosen, "the person's colour is kept");
         assert_eq!(app.theme_keeping_its_own_accent().as_deref(), Some("Paper"));
+        app.activate(Action::Page(Page::Colors));
         assert!(crate::pages::appearance::layout::compute(&app)
             .headings
             .iter()
@@ -3484,11 +3662,12 @@ mod tests {
     fn the_themes_are_one_row_of_answers_the_arrows_choose_in() {
         let _reset = AppearanceGuard::reset_to_default();
         let mut app = sized_app();
-        app.page = Page::Appearance;
+        app.page = Page::Themes;
         app.focus = Some(Action::theme("original"));
         app.key(Key::Field(TextFieldKey::Right), PLAIN, None);
-        assert_eq!(app.draft.theme.as_str(), "paper");
-        assert_eq!(app.focus, Some(Action::theme("paper")));
+        let next = appearance::theme::SHIPPED[1].name;
+        assert_eq!(app.draft.theme.as_str(), next);
+        assert_eq!(app.focus, Some(Action::theme(next)));
         app.key(Key::Field(TextFieldKey::Home), PLAIN, None);
         assert!(app.draft.theme.is_original());
         app.key(Key::Tab(false), PLAIN, None);

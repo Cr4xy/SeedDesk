@@ -14,32 +14,34 @@ pub enum PageId {
     Account,
     Notifications,
     Clipboard,
+    Dictation,
     Keyboard,
     Mouse,
     TouchpadGestures,
     Tablet,
     Sound,
-    Camera,
     Printers,
+    Displays,
     Graphics,
+    Firmware,
     Network,
     Bluetooth,
-    ScreenSharing,
-    Startup,
-    WindowRules,
-    DefaultApplications,
-    Dictation,
     Keyrings,
     Fingerprints,
     SecurityKeys,
-    Firmware,
+    Camera,
+    ScreenSharing,
+    OwnFiles,
+    Power,
+    Startup,
+    WindowRules,
+    DefaultApplications,
     AssetRepositories,
     Installations,
-    OwnFiles,
 }
 
 impl PageId {
-    pub const ALL: [PageId; 30] = [
+    pub const ALL: [PageId; 32] = [
         PageId::Appearance,
         PageId::Fun,
         PageId::Accessibility,
@@ -48,28 +50,30 @@ impl PageId {
         PageId::Account,
         PageId::Notifications,
         PageId::Clipboard,
+        PageId::Dictation,
         PageId::Keyboard,
         PageId::Mouse,
         PageId::TouchpadGestures,
         PageId::Tablet,
         PageId::Sound,
-        PageId::Camera,
         PageId::Printers,
+        PageId::Displays,
         PageId::Graphics,
+        PageId::Firmware,
         PageId::Network,
         PageId::Bluetooth,
-        PageId::ScreenSharing,
-        PageId::Startup,
-        PageId::WindowRules,
-        PageId::DefaultApplications,
-        PageId::Dictation,
         PageId::Keyrings,
         PageId::Fingerprints,
         PageId::SecurityKeys,
-        PageId::Firmware,
+        PageId::Camera,
+        PageId::ScreenSharing,
+        PageId::OwnFiles,
+        PageId::Power,
+        PageId::Startup,
+        PageId::WindowRules,
+        PageId::DefaultApplications,
         PageId::AssetRepositories,
         PageId::Installations,
-        PageId::OwnFiles,
     ];
 
     pub const fn index(self) -> usize {
@@ -109,7 +113,9 @@ impl PageId {
             | Self::Mouse
             | Self::TouchpadGestures
             | Self::Tablet
+            | Self::Displays
             | Self::Graphics
+            | Self::Power
             | Self::WindowRules => false,
         }
     }
@@ -125,9 +131,10 @@ impl PageId {
         use seeddesk_ui::appearance::icon_set::shell::StatusMark;
         use seeddesk_ui::appearance::icon_set::{Icon, Page};
         Icon::Page(match self {
-            // The shell's own bell, which already stands for notifications
-            // on the bar.
+            // The shell's own marks, which already stand for these on the bar.
             PageId::Notifications => return Icon::Status(StatusMark::Bell),
+            PageId::Displays => return Icon::Status(StatusMark::Display),
+            PageId::Power => return Icon::Status(StatusMark::Battery),
             PageId::Appearance => Page::Appearance,
             PageId::Fun => Page::Fun,
             PageId::Accessibility => Page::Accessibility,
@@ -166,15 +173,26 @@ pub enum Group {
     Personal,
     Devices,
     Connections,
+    Security,
     System,
 }
 
 impl Group {
+    /// Every group, in the order the sidebar lists them.
+    pub const ALL: [Group; 5] = [
+        Group::Personal,
+        Group::Devices,
+        Group::Connections,
+        Group::Security,
+        Group::System,
+    ];
+
     pub fn label(self) -> &'static str {
         match self {
             Group::Personal => crate::localization::text("Personal"),
             Group::Devices => crate::localization::text("Devices"),
             Group::Connections => crate::localization::text("Connections"),
+            Group::Security => crate::localization::text("Security & Privacy"),
             Group::System => crate::localization::text("System"),
         }
     }
@@ -182,7 +200,7 @@ impl Group {
 
 /// Sidebar and search metadata read without opening a page; nothing here may start a page's backend
 /// (sound server, NetworkManager, BlueZ).
-/// settings lists searchable terms matched alongside title and summary.
+/// `settings` and `synonyms` are searched alongside the titles and the summary.
 pub struct Entry {
     pub id: PageId,
     pub group: Group,
@@ -197,6 +215,9 @@ pub struct Entry {
     /// The tabs of a page made of several ([`crate::tabbed`]), in the order
     /// its strip shows them; none for a page that is one whole.
     pub tabs: &'static [Tab],
+    /// Other words a person may look for this page by. A search finds the page with them and never
+    /// shows them, so nothing here has to be a setting's name.
+    pub synonyms: &'static [&'static str],
     pub icon: &'static [u8],
 }
 
@@ -215,36 +236,74 @@ impl Entry {
         crate::localization::text(self.summary)
     }
 
+    #[cfg(test)]
     pub fn every_setting(&self) -> impl Iterator<Item = &'static str> {
         self.settings
             .iter()
             .chain(self.tabs.iter().flat_map(|tab| tab.settings))
             .copied()
     }
+
+    #[cfg(test)]
+    pub fn every_synonym(&self) -> impl Iterator<Item = &'static str> {
+        self.synonyms
+            .iter()
+            .chain(self.tabs.iter().flat_map(|tab| tab.synonyms))
+            .copied()
+    }
 }
 
-pub const CATALOG: [Entry; 30] = [
+pub const CATALOG: [Entry; 32] = [
     Entry {
         id: PageId::Appearance,
         group: Group::Personal,
         title: "Appearance",
         section: "appearance",
-        summary: "Backgrounds, accent color and interface text",
-        settings: &[
-            "Desktop background",
-            "Background picture",
-            "Wallpaper",
-            "Solid color background",
-            "How the picture fits the screen",
-            "One background on every screen",
-            "Lock screen background",
-            "Accent color",
-            "Color strength and brightness",
-            "Fonts",
-            "Interface text",
-            "Text size",
+        summary: "Themes, backgrounds, accent color and interface text",
+        settings: &[],
+        tabs: &[
+            Tab {
+                title: "Themes",
+                section: "appearance",
+                settings: &[
+                    "Themes",
+                ],
+                synonyms: &[
+                    "Theme",
+                    "Desktop theme",
+                    "Dark",
+                    "Light",
+                ],
+            },
+            Tab {
+                title: "Background",
+                section: "appearance-background",
+                settings: &[
+                    "Wallpaper",
+                    "Desktop background",
+                    "Background picture",
+                    "Solid color background",
+                    "How the picture fits the screen",
+                    "One background on every screen",
+                    "Lock screen background",
+                ],
+                synonyms: &[],
+            },
+            Tab {
+                title: "Colors & text",
+                section: "appearance-text",
+                settings: &[
+                    "Accent color",
+                    "Color strength and brightness",
+                    "Fonts",
+                    "Interface text",
+                    "Monospace font",
+                    "Text size",
+                ],
+                synonyms: &[],
+            },
         ],
-        tabs: &[],
+        synonyms: &[],
         icon: include_bytes!("../icons/appearance.argb"),
     },
     Entry {
@@ -254,7 +313,6 @@ pub const CATALOG: [Entry; 30] = [
         section: "fun",
         summary: "Playful extras, just for fun",
         settings: &[
-            "Pointer",
             "Swing",
             "Pointer swing",
             "Let the pointer swing",
@@ -282,8 +340,17 @@ pub const CATALOG: [Entry; 30] = [
             "Let the pointer get dizzy",
             "Comet tail",
             "Let the pointer trail a comet's tail",
+            "Companion",
+            "Hang and swing",
+            "Throw",
+            "Typing sparks",
         ],
         tabs: &[],
+        synonyms: &[
+            "Sproutling",
+            "Streak counter",
+            "Combo",
+        ],
         icon: include_bytes!("../icons/fun.argb"),
     },
     Entry {
@@ -312,8 +379,16 @@ pub const CATALOG: [Entry; 30] = [
             "Pointer size",
             "Cursor size",
             "Larger pointer",
+            "Dwell clicking",
+            "Click by resting the pointer",
+            "Follow pointer",
+            "Follow keyboard focus",
+            "Follow text cursor",
         ],
         tabs: &[],
+        synonyms: &[
+            "Pointer",
+        ],
         icon: include_bytes!("../icons/accessibility.argb"),
     },
     Entry {
@@ -339,6 +414,21 @@ pub const CATALOG: [Entry; 30] = [
             "Korean",
         ],
         tabs: &[],
+        synonyms: &[
+            "French",
+            "Spanish",
+            "Brazilian Portuguese",
+            "Italian",
+            "Dutch",
+            "Polish",
+            "Russian",
+            "Ukrainian",
+            "Turkish",
+            "Simplified Chinese",
+            "Metric",
+            "Imperial",
+            "24-hour clock",
+        ],
         icon: include_bytes!("../icons/language.argb"),
     },
     Entry {
@@ -354,8 +444,12 @@ pub const CATALOG: [Entry; 30] = [
             "Network time (NTP)",
             "Set the date and time manually",
             "Current time",
+            "Look up a time zone",
         ],
         tabs: &[],
+        synonyms: &[
+            "World clock",
+        ],
         icon: include_bytes!("../icons/time.argb"),
     },
     Entry {
@@ -377,6 +471,10 @@ pub const CATALOG: [Entry; 30] = [
             "Login password",
         ],
         tabs: &[],
+        synonyms: &[
+            "Password",
+            "Passwords and sign-in",
+        ],
         icon: include_bytes!("../icons/account.argb"),
     },
     Entry {
@@ -396,6 +494,7 @@ pub const CATALOG: [Entry; 30] = [
             "Urgent notifications",
         ],
         tabs: &[],
+        synonyms: &[],
         icon: include_bytes!("../icons/notifications.argb"),
     },
     Entry {
@@ -412,11 +511,32 @@ pub const CATALOG: [Entry; 30] = [
             "Super+V",
             "Copies to keep",
             "Never remember copies from",
-            "Passwords",
             "Forget all kept copies",
         ],
         tabs: &[],
+        synonyms: &[
+            "Password manager",
+        ],
         icon: include_bytes!("../icons/clipboard.argb"),
+    },
+    Entry {
+        id: PageId::Dictation,
+        group: Group::Personal,
+        title: "Dictation",
+        section: "dictation",
+        summary: "Type by speaking, with speech turned into text on this computer",
+        settings: &[
+            "Dictation",
+            "Use dictation",
+            "Language you speak",
+            "Speech model",
+            "Voice typing",
+            "Speech to text",
+            "Turn off and delete the speech model",
+        ],
+        tabs: &[],
+        synonyms: &[],
+        icon: include_bytes!("../icons/dictation.argb"),
     },
     Entry {
         id: PageId::Keyboard,
@@ -436,12 +556,25 @@ pub const CATALOG: [Entry; 30] = [
                     "Switch layouts",
                     "Layout switching shortcut",
                     "Typing now",
+                    "Compose key",
+                    "Input method",
+                    "Remember a layout for each open window",
+                ],
+                synonyms: &[
+                    "Fcitx5",
                 ],
             },
             Tab {
                 title: "Typing",
                 section: "keyboard-typing",
-                settings: &["Key repeat", "Repeat delay", "Repeat speed"],
+                settings: &[
+                    "Key repeat",
+                    "Repeat delay",
+                    "Repeat speed",
+                    "Wait before repeating",
+                    "Repetitions per second",
+                ],
+                synonyms: &[],
             },
             Tab {
                 title: "Desktop shortcuts",
@@ -454,13 +587,20 @@ pub const CATALOG: [Entry; 30] = [
                     "Ask before shutting down",
                     "Power off immediately",
                 ],
+                synonyms: &[],
             },
             Tab {
                 title: "App shortcuts",
                 section: "shortcuts",
-                settings: &["Application shortcuts", "Global shortcuts", "Push to talk"],
+                settings: &[
+                    "Application shortcuts",
+                    "Global shortcuts",
+                    "Push to talk",
+                ],
+                synonyms: &[],
             },
         ],
+        synonyms: &[],
         icon: include_bytes!("../icons/keyboard.argb"),
     },
     Entry {
@@ -481,8 +621,15 @@ pub const CATALOG: [Entry; 30] = [
             "Touchpad",
             "Try it here",
             "Reset this device",
+            "Wheel scroll amount",
+            "Forget device history",
         ],
         tabs: &[],
+        synonyms: &[
+            "Pointer",
+            "Scroll speed",
+            "Wheel amount",
+        ],
         icon: include_bytes!("../icons/mouse.argb"),
     },
     Entry {
@@ -501,6 +648,7 @@ pub const CATALOG: [Entry; 30] = [
             "Restore default",
         ],
         tabs: &[],
+        synonyms: &[],
         icon: include_bytes!("../icons/touchpad-gestures.argb"),
     },
     Entry {
@@ -509,8 +657,18 @@ pub const CATALOG: [Entry; 30] = [
         title: "Pen & Tablet",
         section: "tablet",
         summary: "Pen tablet output, active area, pressure and buttons",
-        settings: &["Pen", "Tablet", "Active area", "Aspect ratio", "Pressure curve", "Pen buttons", "Selected display", "Reset tablet"],
+        settings: &[
+            "Pen",
+            "Tablet",
+            "Active area",
+            "Aspect ratio",
+            "Pressure curve",
+            "Pen buttons",
+            "Selected display",
+            "Reset tablet",
+        ],
         tabs: &[],
+        synonyms: &[],
         icon: include_bytes!("../icons/tablet.argb"),
     },
     Entry {
@@ -536,29 +694,18 @@ pub const CATALOG: [Entry; 30] = [
             "Default device",
             "Playing applications",
             "Device controls",
+            "Listening",
+            "Cards",
+            "Monitors",
         ],
         tabs: &[],
+        synonyms: &[
+            "Audio",
+            "Mono",
+            "Stereo",
+            "Test tone",
+        ],
         icon: include_bytes!("../icons/sound.argb"),
-    },
-    Entry {
-        id: PageId::Camera,
-        group: Group::Devices,
-        title: "Camera",
-        section: "camera",
-        summary: "Which apps may use the camera, and which have it open now",
-        settings: &[
-            "Camera access",
-            "Webcam",
-            "Allow an app to use the camera",
-            "Block an app from the camera",
-            "Ask every time",
-            "Forget an app's camera choice",
-            "Apps using the camera",
-            "Stop camera access",
-            "Camera privacy",
-        ],
-        tabs: &[],
-        icon: include_bytes!("../icons/camera.argb"),
     },
     Entry {
         id: PageId::Printers,
@@ -582,7 +729,55 @@ pub const CATALOG: [Entry; 30] = [
             "IPP",
         ],
         tabs: &[],
+        synonyms: &[],
         icon: include_bytes!("../icons/printers.argb"),
+    },
+    Entry {
+        id: PageId::Displays,
+        group: Group::Devices,
+        title: "Displays",
+        section: "displays",
+        summary: "Screens, resolution, scaling, refresh rate, night light and color profiles",
+        settings: &[],
+        tabs: &[
+            Tab {
+                title: "Displays",
+                section: "displays",
+                settings: &[
+                    "Screen resolution",
+                    "Refresh rate",
+                    "Scaling",
+                    "Orientation",
+                    "Display arrangement",
+                    "Primary display",
+                    "Mirror",
+                    "Adaptive Sync",
+                    "Menu bar position",
+                ],
+                synonyms: &[
+                    "VRR",
+                    "Projector",
+                    "Rotate the screen",
+                ],
+            },
+            Tab {
+                title: "Color & Night Light",
+                section: "display-color",
+                settings: &[
+                    "Night Light",
+                    "Color temperature",
+                    "Color profiles",
+                ],
+                synonyms: &[
+                    "ICC",
+                    "Blue light",
+                ],
+            },
+        ],
+        synonyms: &[
+            "Monitors",
+        ],
+        icon: include_bytes!("../icons/displays.argb"),
     },
     Entry {
         id: PageId::Graphics,
@@ -600,7 +795,27 @@ pub const CATALOG: [Entry; 30] = [
             "Battery life",
         ],
         tabs: &[],
+        synonyms: &[],
         icon: include_bytes!("../icons/graphics.argb"),
+    },
+    Entry {
+        id: PageId::Firmware,
+        group: Group::Devices,
+        title: "Firmware",
+        section: "firmware",
+        summary: "Firmware updates for this computer's devices",
+        settings: &[
+            "Firmware updates",
+            "Check for firmware updates",
+            "Update firmware",
+            "BIOS update",
+            "UEFI update",
+            "fwupd",
+            "LVFS",
+        ],
+        tabs: &[],
+        synonyms: &[],
+        icon: include_bytes!("../icons/firmware.argb"),
     },
     Entry {
         id: PageId::Network,
@@ -628,6 +843,23 @@ pub const CATALOG: [Entry; 30] = [
                     "DNS",
                     "Networking on or off",
                     "Throughput",
+                    "VPN",
+                    "WireGuard",
+                    "Proxy",
+                    "Hotspot",
+                    "Static IP",
+                    "Saved profiles",
+                    "Profiles and settings",
+                    "Airplane mode",
+                    "Share Wi-Fi",
+                ],
+                synonyms: &[
+                    "HTTP proxy",
+                    "Ethernet",
+                    "IPv4",
+                    "IPv6",
+                    "SIM PIN",
+                    "Captive portal",
                 ],
             },
             Tab {
@@ -641,9 +873,13 @@ pub const CATALOG: [Entry; 30] = [
                     "Rust releases",
                     "Usage polling",
                     "Automatic update checks",
+                    "Official SeedDesk update checks",
+                    "Security advisories",
                 ],
+                synonyms: &[],
             },
         ],
+        synonyms: &[],
         icon: include_bytes!("../icons/network.argb"),
     },
     Entry {
@@ -665,13 +901,100 @@ pub const CATALOG: [Entry; 30] = [
             "Headphones",
             "Keyboard",
             "Mouse",
+            "Pair",
+            "File transfers",
+            "Send files",
+            "Receive files",
         ],
         tabs: &[],
+        synonyms: &[
+            "Pairing",
+            "PIN",
+            "Passkey",
+            "OBEX",
+        ],
         icon: include_bytes!("../icons/bluetooth.argb"),
     },
     Entry {
+        id: PageId::Keyrings,
+        group: Group::Security,
+        title: "Keyrings",
+        section: "keyrings",
+        summary: "Saved passwords, secrets and the keyrings that hold them",
+        settings: &[
+            "Saved passwords",
+            "Secrets",
+            "New item",
+            "Attributes",
+            "Lock a keyring",
+            "Delete a keyring",
+            "Default keyring",
+            "Secret Service",
+        ],
+        tabs: &[],
+        synonyms: &[
+            "Passwords",
+        ],
+        icon: include_bytes!("../icons/keyrings.argb"),
+    },
+    Entry {
+        id: PageId::Fingerprints,
+        group: Group::Security,
+        title: "Fingerprints",
+        section: "fingerprints",
+        summary: "The fingerprints your account keeps on this computer's reader",
+        settings: &[
+            "Fingerprint reader",
+            "Enroll a fingerprint",
+            "Delete a fingerprint",
+            "Fingers",
+        ],
+        tabs: &[],
+        synonyms: &[],
+        icon: include_bytes!("../icons/fingerprints.argb"),
+    },
+    Entry {
+        id: PageId::SecurityKeys,
+        group: Group::Security,
+        title: "Security Keys",
+        section: "security-keys",
+        summary: "The security keys your account can unlock this computer with",
+        settings: &[
+            "Security key",
+            "Register a security key",
+            "Remove security keys",
+            "FIDO2",
+            "U2F",
+            "YubiKey",
+        ],
+        tabs: &[],
+        synonyms: &[],
+        icon: include_bytes!("../icons/security-keys.argb"),
+    },
+    Entry {
+        id: PageId::Camera,
+        group: Group::Security,
+        title: "Camera",
+        section: "camera",
+        summary: "Which apps may use the camera, and which have it open now",
+        settings: &[
+            "Camera access",
+            "Webcam",
+            "Allow an app to use the camera",
+            "Block an app from the camera",
+            "Ask every time",
+            "Forget an app's camera choice",
+            "Apps using the camera",
+            "Stop camera access",
+            "Camera privacy",
+        ],
+        tabs: &[],
+        synonyms: &[],
+        icon: include_bytes!("../icons/camera.argb"),
+    },
+    Entry {
         id: PageId::ScreenSharing,
-        group: Group::Connections,
+        group: Group::Security,
         title: "Screen sharing",
         section: "screen-sharing",
         summary: "Programs allowed to share your screen without asking again",
@@ -682,25 +1005,95 @@ pub const CATALOG: [Entry; 30] = [
             "Forget a remembered program",
         ],
         tabs: &[],
+        synonyms: &[],
         icon: include_bytes!("../icons/screen-sharing.argb"),
+    },
+    Entry {
+        id: PageId::OwnFiles,
+        group: Group::Security,
+        title: "Access to SeedDesk's files",
+        section: "own-files",
+        summary: "Apps you always allow to use SeedDesk's own folders",
+        settings: &[
+            "Access to SeedDesk's files",
+            "Always allow",
+            "SeedDesk's own files",
+            "Forget kept access",
+        ],
+        tabs: &[],
+        synonyms: &[
+            "Flatpak",
+            "Sandbox",
+            "Permissions",
+        ],
+        icon: include_bytes!("../icons/own-files.argb"),
+    },
+    Entry {
+        id: PageId::Power,
+        group: Group::System,
+        title: "Power & Battery",
+        section: "power",
+        summary: "Battery, charge limit, sleep, lid actions, brightness and automatic screen lock",
+        settings: &[
+            "Battery",
+            "Charge limit",
+            "Power profile",
+            "Sleep",
+            "Screen blank",
+            "Lid close",
+            "Brightness",
+            "Auto-brightness",
+            "Keyboard backlight",
+            "Auto-lock",
+            "Lock after",
+            "Keep awake",
+        ],
+        tabs: &[],
+        synonyms: &[
+            "Power",
+            "Suspend",
+            "Hibernate",
+            "Screen lock timeout",
+        ],
+        icon: include_bytes!("../icons/power.argb"),
     },
     Entry {
         id: PageId::Startup,
         group: Group::System,
         title: "Startup Applications",
         section: "startup",
-        summary: "Which applications start with SeedDesk",
-        settings: &[
-            "Autostart",
-            "Startup entries",
-            "Start once across my desktops",
-            "Start separately in SeedDesk",
-            "Disabled in SeedDesk",
-            "Start now",
-            "Rescan startup entries",
-            "Startup failed",
+        summary: "Which applications and windows start with SeedDesk",
+        settings: &[],
+        tabs: &[
+            Tab {
+                title: "Startup apps",
+                section: "startup",
+                settings: &[
+                    "Autostart",
+                    "Startup entries",
+                    "Start once across my desktops",
+                    "Start separately in SeedDesk",
+                    "Disabled in SeedDesk",
+                    "Start now",
+                    "Rescan startup entries",
+                    "Startup failed",
+                    "Background permissions",
+                ],
+                synonyms: &[
+                    "Background apps",
+                    "Desktop tool",
+                ],
+            },
+            Tab {
+                title: "Startup windows",
+                section: "startup-windows",
+                settings: &[
+                    "Windows that start automatically",
+                ],
+                synonyms: &[],
+            },
         ],
-        tabs: &[],
+        synonyms: &[],
         icon: include_bytes!("../icons/startup.argb"),
     },
     Entry {
@@ -720,6 +1113,7 @@ pub const CATALOG: [Entry; 30] = [
             "Tiling exception",
         ],
         tabs: &[],
+        synonyms: &[],
         icon: include_bytes!("../icons/window-rules.argb"),
     },
     Entry {
@@ -738,97 +1132,15 @@ pub const CATALOG: [Entry; 30] = [
             "File types",
             "Address schemes",
             "Links",
-            "Go back to the system's choice",
+            "Use the system's choice",
         ],
         tabs: &[],
+        synonyms: &[
+            "MIME",
+            "Browser",
+            "PDF",
+        ],
         icon: include_bytes!("../icons/default-applications.argb"),
-    },
-    Entry {
-        id: PageId::Dictation,
-        group: Group::System,
-        title: "Dictation",
-        section: "dictation",
-        summary: "Type by speaking, with speech turned into text on this computer",
-        settings: &[
-            "Dictation",
-            "Use dictation",
-            "Language you speak",
-            "Speech model",
-            "Voice typing",
-            "Speech to text",
-            "Turn off and delete the speech model",
-        ],
-        tabs: &[],
-        icon: include_bytes!("../icons/dictation.argb"),
-    },
-    Entry {
-        id: PageId::Keyrings,
-        group: Group::System,
-        title: "Keyrings",
-        section: "keyrings",
-        summary: "Saved passwords, secrets and the keyrings that hold them",
-        settings: &[
-            "Saved passwords",
-            "Secrets",
-            "New item",
-            "Attributes",
-            "Lock a keyring",
-            "Delete a keyring",
-            "Default keyring",
-            "Secret Service",
-        ],
-        tabs: &[],
-        icon: include_bytes!("../icons/keyrings.argb"),
-    },
-    Entry {
-        id: PageId::Fingerprints,
-        group: Group::System,
-        title: "Fingerprints",
-        section: "fingerprints",
-        summary: "The fingerprints your account keeps on this computer's reader",
-        settings: &[
-            "Fingerprint reader",
-            "Enroll a fingerprint",
-            "Delete a fingerprint",
-            "Fingers",
-        ],
-        tabs: &[],
-        icon: include_bytes!("../icons/fingerprints.argb"),
-    },
-    Entry {
-        id: PageId::SecurityKeys,
-        group: Group::System,
-        title: "Security Keys",
-        section: "security-keys",
-        summary: "The security keys your account can unlock this computer with",
-        settings: &[
-            "Security key",
-            "Register a security key",
-            "Remove security keys",
-            "FIDO2",
-            "U2F",
-            "YubiKey",
-        ],
-        tabs: &[],
-        icon: include_bytes!("../icons/security-keys.argb"),
-    },
-    Entry {
-        id: PageId::Firmware,
-        group: Group::System,
-        title: "Firmware",
-        section: "firmware",
-        summary: "Firmware updates for this computer's devices",
-        settings: &[
-            "Firmware updates",
-            "Check for firmware updates",
-            "Update firmware",
-            "BIOS update",
-            "UEFI update",
-            "fwupd",
-            "LVFS",
-        ],
-        tabs: &[],
-        icon: include_bytes!("../icons/firmware.argb"),
     },
     Entry {
         id: PageId::AssetRepositories,
@@ -847,8 +1159,14 @@ pub const CATALOG: [Entry; 30] = [
             "Clone",
             "Fetch",
             "Your own apps",
+            "Theme permissions",
         ],
         tabs: &[],
+        synonyms: &[
+            "Approve commit",
+            "External repository",
+            "Development repository",
+        ],
         icon: include_bytes!("../icons/asset-repositories.argb"),
     },
     Entry {
@@ -865,22 +1183,8 @@ pub const CATALOG: [Entry; 30] = [
             "Switch installation",
         ],
         tabs: &[],
+        synonyms: &[],
         icon: include_bytes!("../icons/installations.argb"),
-    },
-    Entry {
-        id: PageId::OwnFiles,
-        group: Group::System,
-        title: "Access to SeedDesk's files",
-        section: "own-files",
-        summary: "Apps you always allow to use SeedDesk's own folders",
-        settings: &[
-            "Access to SeedDesk's files",
-            "Always allow",
-            "SeedDesk's own files",
-            "Forget kept access",
-        ],
-        tabs: &[],
-        icon: include_bytes!("../icons/own-files.argb"),
     },
 ];
 
@@ -890,7 +1194,7 @@ pub fn entry(id: PageId) -> &'static Entry {
 
 #[cfg(test)]
 mod tests {
-    use super::{entry, PageId, CATALOG};
+    use super::{entry, Group, PageId, CATALOG};
 
     #[test]
     fn the_catalog_lists_every_page_once_and_in_order() {
@@ -899,6 +1203,69 @@ mod tests {
             assert_eq!(id.index(), index);
             assert_eq!(entry(id).id, id);
         }
+    }
+
+    #[test]
+    fn the_catalog_keeps_each_group_together_in_the_sidebars_order() {
+        let mut listed: Vec<_> = CATALOG.iter().map(|entry| entry.group).collect();
+        listed.dedup();
+        assert_eq!(listed, Group::ALL);
+        let pages = |group| {
+            CATALOG
+                .iter()
+                .filter(|entry| entry.group == group)
+                .map(|entry| entry.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            pages(Group::Security),
+            [
+                PageId::Keyrings,
+                PageId::Fingerprints,
+                PageId::SecurityKeys,
+                PageId::Camera,
+                PageId::ScreenSharing,
+                PageId::OwnFiles,
+            ]
+        );
+        assert!(pages(Group::Security).into_iter().all(PageId::protected));
+        assert_eq!(
+            pages(Group::System),
+            [
+                PageId::Power,
+                PageId::Startup,
+                PageId::WindowRules,
+                PageId::DefaultApplications,
+                PageId::AssetRepositories,
+                PageId::Installations,
+            ]
+        );
+        assert_eq!(entry(PageId::Dictation).group, Group::Personal);
+        assert_eq!(
+            pages(Group::Devices)[6..],
+            [PageId::Displays, PageId::Graphics, PageId::Firmware]
+        );
+    }
+
+    #[test]
+    fn startup_windows_are_a_tab_of_the_protected_startup_page() {
+        let startup = entry(PageId::Startup);
+        let titles: Vec<_> = startup.tabs.iter().map(|tab| tab.title).collect();
+        assert_eq!(titles, ["Startup apps", "Startup windows"]);
+        assert_eq!(startup.tabs[1].section, "startup-windows");
+        assert!(PageId::Startup.protected());
+        assert!(!entry(PageId::WindowRules)
+            .every_setting()
+            .any(|setting| setting == "Windows that start automatically"));
+    }
+
+    #[test]
+    fn displays_and_their_colors_are_two_tabs_of_one_page() {
+        let displays = entry(PageId::Displays);
+        let sections: Vec<_> = displays.tabs.iter().map(|tab| tab.section).collect();
+        assert_eq!(sections, ["displays", "display-color"]);
+        assert!(displays.tabs[0].settings.contains(&"Screen resolution"));
+        assert!(displays.tabs[1].settings.contains(&"Night Light"));
     }
 
     #[test]

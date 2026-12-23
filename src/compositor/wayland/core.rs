@@ -448,6 +448,7 @@ impl WaylandState {
             desktop_service_sockets: Vec::new(),
             desktop_application_session_control: ApplicationSessionControl::default(),
             desktop_power: crate::desktop_protocol::PowerState::default(),
+            world_control_impulses: Default::default(),
             desktop_outputs: Vec::new(),
             desktop_displays: Vec::new(),
             desktop_disabled_displays: Vec::new(),
@@ -1206,6 +1207,7 @@ impl WaylandState {
         let window_origin = window.surface_origin();
         let placement = window.placement();
         Some(WindowSnapshot {
+            id: window.id,
             private_input: window.shows_sensitive_input(),
             visual: self
                 .desktop_appearance

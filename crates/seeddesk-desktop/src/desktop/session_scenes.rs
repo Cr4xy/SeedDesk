@@ -19,6 +19,9 @@
 //!   Screenshots, recordings and shared screens never show a scene.
 //! - Reduce motion and high contrast play none.
 //!
+//! A theme names a scene drawn here or writes a timeline of its own, which [`timeline`] draws. All
+//! of the above holds for either alike: which one it is matters only once a frame is drawn.
+//!
 //! A scene is drawn afresh at every frame it runs, from plain rectangles of
 //! the theme's own colours alone. During a lock or shutdown animation the
 //! display and capture compositions are drawn separately. Idle frames
@@ -27,11 +30,16 @@
 //! None of it is kept across a reload: a generation taking over finds no
 //! scene running, and plays none for a resume or a lock it did not see.
 
+mod timeline;
+
 use super::*;
 use seeddesk_ui::appearance::motion::{blend, frame_micros};
 use seeddesk_ui::appearance::skin::{self, Area, Painter};
-use seeddesk_ui::appearance::theme::scenes::{Moment, Scene, SceneName};
-use seeddesk_ui::appearance::theme::{Color as ThemeColor, FaceRole};
+use seeddesk_ui::appearance::theme::scenes::{Moment, Scene};
+use seeddesk_ui::appearance::theme::{shell::ShellPalette, Color as ThemeColor, FaceRole};
+pub(super) use timeline::draw_timeline;
+#[cfg(test)]
+pub(super) use timeline::{COVERAGE, FRAME_ELEMENTS, FRAME_STRAYS, SCREEN_ELEMENTS};
 
 /// How long a resume waits for the screens to light before its scene is
 /// given up: a screen that stays dark after waking is one nobody is
@@ -42,7 +50,7 @@ const RESUME_WAIT_MICROS: u64 = 2_000_000;
 /// power-off is refused, the screen returns rather than staying dark.
 const ENDED_HOLD_MICROS: u64 = 3_000_000;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct Playing {
     moment: Moment,
     scene: Scene,
@@ -71,16 +79,12 @@ thread_local! {
 }
 
 /// The scene the theme plays at `moment`, unless the person asked for
-/// reduced motion or high contrast, or the theme names one this build does
-/// not carry.
+/// reduced motion or high contrast.
 fn chosen(moment: Moment) -> Option<Scene> {
     if seeddesk_ui::appearance::reduced_motion() || seeddesk_ui::appearance::high_contrast() {
         return None;
     }
-    shell_theme()
-        .scenes
-        .at(moment)
-        .filter(|scene| scene.name != SceneName::Unknown)
+    shell_theme().scenes.at(moment).cloned()
 }
 
 pub(super) fn begin_session_scene(moment: Moment) {
@@ -125,7 +129,7 @@ pub(super) fn advance_session_scenes(elapsed_micros: u64) {
         let now = scenes.now;
         // The session's ending scene keeps its last frame until the session
         // is let end; every other scene is gone once it has run.
-        scenes.playing = scenes.playing.filter(|playing| {
+        scenes.playing = scenes.playing.take().filter(|playing| {
             playing.moment == Moment::SessionEnd
                 || now.saturating_sub(playing.since) < playing.scene.duration_micros()
         });
@@ -133,6 +137,7 @@ pub(super) fn advance_session_scenes(elapsed_micros: u64) {
             if now.saturating_sub(at) >= ENDED_HOLD_MICROS {
                 scenes.playing = scenes
                     .playing
+                    .take()
                     .filter(|playing| playing.moment != Moment::SessionEnd);
             }
         }
@@ -149,7 +154,7 @@ pub(super) fn session_end_scene_holds(transaction: u64) -> bool {
             return false;
         }
         let now = scenes.now;
-        let running = scenes.playing.filter(|playing| {
+        let running = scenes.playing.as_ref().filter(|playing| {
             playing.moment == Moment::SessionEnd && scenes.ending == Some(transaction)
         });
         match (running, scene) {
@@ -212,7 +217,7 @@ pub(super) fn settle_session_scenes(state: &mut DesktopState) {
     }
     let next = SCENES.with(|scenes| {
         let scenes = &*scenes.borrow();
-        let playing = scenes.playing?;
+        let playing = scenes.playing.as_ref()?;
         let elapsed = scenes.now.saturating_sub(playing.since);
         if elapsed < playing.scene.duration_micros() {
             Some(frame_micros())
@@ -239,9 +244,9 @@ pub(super) fn settle_session_scenes(state: &mut DesktopState) {
 fn running(state: &DesktopState) -> Option<(Playing, f32)> {
     let (playing, elapsed, ending, ended) = SCENES.with(|scenes| {
         let scenes = &*scenes.borrow();
-        scenes.playing.map(|playing| {
+        scenes.playing.as_ref().map(|playing| {
             (
-                playing,
+                playing.clone(),
                 scenes.now.saturating_sub(playing.since),
                 scenes.ending,
                 scenes.ended,
@@ -285,63 +290,85 @@ pub(super) fn push_session_scene(elements: &mut Vec<SolidSceneElement>, state: &
         return;
     };
     let theme = shell_theme();
-    let palette = &theme.palette.shell;
-    let inks = Inks {
-        curtain: palette.curtain,
-        rule: palette.curtain_rule,
-        panel: palette.panel,
-        edge: palette.panel_edge,
-        text: palette.text,
-        focus: palette.focus_border,
-        warm: palette.title_button_hover,
-        amethyst: palette.remote_control,
-        emerald: palette.status_active,
-        ruby: palette.status.error,
-        amber: palette.status.warning,
-    };
-    for (index, output) in state.outputs.iter().copied().enumerate() {
-        if state
+    let inks = Inks::of(&theme.palette.shell);
+    let facts = SceneFacts::of(state, playing.moment);
+    let font = ShellFont::of(FaceRole::Monospace, theme.typography.shell.body);
+    let shown = |index: usize| {
+        state
             .displays
             .get(index)
-            .is_some_and(|display| display.mirror_of.is_some())
-        {
+            .is_none_or(|display| display.mirror_of.is_none())
+    };
+    let screens = (0..state.outputs.len())
+        .filter(|&index| shown(index))
+        .count();
+    for (index, output) in state.outputs.iter().copied().enumerate() {
+        if !shown(index) {
             continue;
         }
-        let grid = OutputGrid::of(state, index);
-        let painter = &mut ScenePainter::solids(elements, grid).clipped_to(&state.outputs);
-        let screen = area(output);
-        let fade_back = playing.moment != Moment::SessionEnd;
-        match playing.scene.name {
-            SceneName::BootReadout => {
-                let lines = readout_lines(state);
-                boot_readout(painter, screen, progress, &inks);
-                let font = ShellFont::of(FaceRole::Monospace, theme.typography.shell.body);
-                for (text, top) in typed_lines(screen, progress, &lines, font.line_height) {
-                    if top + font.line_height <= lifted_edge(screen, progress) {
-                        push_text(
-                            elements,
-                            grid,
-                            font,
-                            &text,
-                            screen.x + screen.width / 12,
-                            top,
-                            inks.focus.premultiplied(),
-                        );
-                    }
-                }
-            }
-            SceneName::CrtCollapse => crt(painter, screen, progress, &inks, fade_back),
-            SceneName::CrtWarmup => crt(painter, screen, 1.0 - progress, &inks, false),
-            SceneName::BookOpen => book_open(painter, screen, progress, &inks),
-            SceneName::BookClose => book_close(painter, screen, progress, &inks, fade_back),
-            SceneName::CurtainsOpen => curtains_open(painter, screen, progress, &inks),
-            SceneName::LightsDim => {
-                lights(painter, screen, progress, &inks, Lights::Dim { fade_back })
-            }
-            SceneName::LightsUp => lights(painter, screen, progress, &inks, Lights::Up),
-            SceneName::RoseBloom => rose_bloom(painter, screen, progress, &inks),
-            SceneName::RoseVespers => rose_vespers(painter, screen, progress, &inks, fade_back),
-            SceneName::Unknown => {}
+        let stage = Stage {
+            outputs: &state.outputs,
+            grid: OutputGrid::of(state, index),
+            screen: area(output),
+            screens,
+            progress,
+            fade_back: playing.moment != Moment::SessionEnd,
+            inks: &inks,
+            facts: &facts,
+            font,
+        };
+        draw_timeline(elements, &stage, &playing.scene.timeline);
+    }
+}
+
+/// One screen of one frame of a scene.
+pub(super) struct Stage<'a> {
+    /// Every screen. What a scene draws is cut to these, not to its own screen.
+    pub(super) outputs: &'a [Rect],
+    pub(super) grid: OutputGrid,
+    pub(super) screen: Area,
+    /// How many screens share the frame.
+    pub(super) screens: usize,
+    pub(super) progress: f32,
+    /// Whether the scene ends by uncovering what stands under it.
+    pub(super) fade_back: bool,
+    pub(super) inks: &'a Inks,
+    pub(super) facts: &'a SceneFacts,
+    /// The face readouts are typed in.
+    pub(super) font: ShellFont,
+}
+
+impl<'a> Stage<'a> {
+    fn painter<'b>(&self, elements: &'b mut Vec<SolidSceneElement>) -> ScenePainter<'b>
+    where
+        'a: 'b,
+    {
+        ScenePainter::solids(elements, self.grid).clipped_to(self.outputs)
+    }
+}
+
+/// All a scene is told of the session.
+pub(super) struct SceneFacts {
+    pub(super) screens: usize,
+    pub(super) windows: usize,
+    /// Whether a scene is kept from saying how many windows there are: anybody may be standing
+    /// before a locked screen, or one whose session is ending.
+    pub(super) withheld: bool,
+}
+
+impl SceneFacts {
+    fn of(state: &DesktopState, moment: Moment) -> Self {
+        Self {
+            screens: state
+                .displays
+                .iter()
+                .filter(|display| display.mirror_of.is_none())
+                .count()
+                .max(state.outputs.len().min(1)),
+            windows: state.windows.iter().filter(|window| window.mapped).count(),
+            withheld: matches!(moment, Moment::Lock | Moment::SessionEnd)
+                || exclusive_or_auth(state)
+                || generation_state(state).shutdown.is_some(),
         }
     }
 }
@@ -349,7 +376,7 @@ pub(super) fn push_session_scene(elements: &mut Vec<SolidSceneElement>, state: &
 /// The colours a scene is drawn in: the theme's curtain and its rules, its
 /// panels and their outline, its words, the ring round the window holding
 /// the keyboard and the warm face its controls light to.
-struct Inks {
+pub(super) struct Inks {
     curtain: ThemeColor,
     rule: ThemeColor,
     panel: ThemeColor,
@@ -364,6 +391,22 @@ struct Inks {
 }
 
 impl Inks {
+    pub(super) fn of(palette: &ShellPalette) -> Self {
+        Self {
+            curtain: palette.curtain,
+            rule: palette.curtain_rule,
+            panel: palette.panel,
+            edge: palette.panel_edge,
+            text: palette.text,
+            focus: palette.focus_border,
+            warm: palette.title_button_hover,
+            amethyst: palette.remote_control,
+            emerald: palette.status_active,
+            ruby: palette.status.error,
+            amber: palette.status.warning,
+        }
+    }
+
     /// The darker of the theme's words and its curtain: the dark a room's
     /// lights go down to.
     fn dark(&self) -> ThemeColor {
@@ -379,21 +422,8 @@ impl Inks {
     }
 }
 
-fn smooth(value: f32) -> f32 {
-    let value = value.clamp(0.0, 1.0);
-    value * value * (3.0 - 2.0 * value)
-}
-
-fn ease_in(value: f32) -> f32 {
-    let value = value.clamp(0.0, 1.0);
-    value * value * value
-}
-
-fn ease_out_back(value: f32) -> f32 {
-    let value = value.clamp(0.0, 1.0) - 1.0;
-    let overshoot = 1.6;
-    1.0 + (overshoot + 1.0) * value * value * value + overshoot * value * value
-}
+/// How far each layer of a halo reaches, and its share of the halo's strength.
+const HALO: [(i32, f32); 3] = [(12, 0.06), (7, 0.12), (3, 0.24)];
 
 fn phase(progress: f32, from: f32, to: f32) -> f32 {
     ((progress - from) / (to - from)).clamp(0.0, 1.0)
@@ -417,7 +447,7 @@ fn rect(
 }
 
 fn halo(painter: &mut ScenePainter<'_>, around: Area, color: ThemeColor, strength: f32) {
-    for (reach, share) in [(12, 0.06), (7, 0.12), (3, 0.24)] {
+    for (reach, share) in HALO {
         rect(
             painter,
             around.x - reach,
@@ -429,612 +459,10 @@ fn halo(painter: &mut ScenePainter<'_>, around: Area, color: ThemeColor, strengt
     }
 }
 
-fn lifted_edge(screen: Area, progress: f32) -> i32 {
-    let lift = smooth(phase(progress, 0.3, 1.0));
-    screen.y + (screen.height as f32 * (1.0 - lift)).round() as i32
-}
-
-fn boot_readout(painter: &mut ScenePainter<'_>, screen: Area, progress: f32, inks: &Inks) {
-    let edge = lifted_edge(screen, progress);
-    if edge <= screen.y {
-        return;
-    }
-    skin::curtain(
-        painter,
-        &shell_theme(),
-        Area {
-            height: edge - screen.y,
-            ..screen
-        },
-        &curtain_look(),
-    );
-    let fading = 1.0 - phase(progress, 0.85, 1.0);
-    let line = Area::new(screen.x, edge - 2, screen.width, 2);
-    halo(painter, line, inks.focus, fading);
-    rect(
-        painter,
-        line.x,
-        line.y,
-        line.right(),
-        line.bottom(),
-        faded(blend(inks.focus, inks.text, 0.5), fading),
-    );
-}
-
-fn readout_lines(state: &DesktopState) -> Vec<String> {
-    let screens = state
-        .displays
-        .iter()
-        .filter(|display| display.mirror_of.is_none())
-        .count()
-        .max(state.outputs.len().min(1));
-    let windows = state.windows.iter().filter(|window| window.mapped).count();
-    vec![
-        "> SEEDDESK".to_owned(),
-        format!("> {} ........ OK", ui_static("IDENTITY")),
-        format!("> {} ........ {screens}", ui_static("SCREENS")),
-        format!("> {} ........ {windows}", ui_static("WINDOWS")),
-        format!("> {}_", ui_static("SYSTEMS ONLINE")),
-    ]
-}
-
-fn typed_lines(
-    screen: Area,
-    progress: f32,
-    lines: &[String],
-    line_height: i32,
-) -> Vec<(String, i32)> {
-    lines
-        .iter()
-        .enumerate()
-        .filter_map(|(index, line)| {
-            let start = 0.02 + index as f32 * 0.07;
-            let typed = phase(progress, start, start + 0.08);
-            if typed <= 0.0 {
-                return None;
-            }
-            let count = line.chars().count();
-            let shown = ((count as f32 * typed).ceil() as usize).min(count);
-            let text: String = line.chars().take(shown).collect();
-            let top = screen.y + screen.height / 4 + index as i32 * line_height * 3 / 2;
-            Some((text, top))
-        })
-        .collect()
-}
-
-/// CRT switch-off animation (or warm-up when run backwards); `fade_back` lifts the dark off what
-/// stands beneath at the end.
-fn crt(painter: &mut ScenePainter<'_>, screen: Area, progress: f32, inks: &Inks, fade_back: bool) {
-    let dark = inks.curtain;
-    let middle = screen.y + screen.height / 2;
-    let centre = screen.x + screen.width / 2;
-    let core = blend(inks.focus, inks.text, 0.5);
-    if progress < 0.5 {
-        let squeeze = smooth(phase(progress, 0.0, 0.5));
-        let half = ((screen.height as f32 / 2.0) * (1.0 - squeeze))
-            .round()
-            .max(1.0) as i32;
-        rect(
-            painter,
-            screen.x,
-            screen.y,
-            screen.right(),
-            middle - half,
-            dark,
-        );
-        rect(
-            painter,
-            screen.x,
-            middle + half,
-            screen.right(),
-            screen.bottom(),
-            dark,
-        );
-        rect(
-            painter,
-            screen.x,
-            middle - half,
-            screen.right(),
-            middle + half,
-            faded(inks.focus, 0.65 * squeeze),
-        );
-        return;
-    }
-    let cover = if fade_back {
-        1.0 - smooth(phase(progress, 0.8, 1.0))
-    } else {
-        1.0
-    };
-    rect(
-        painter,
-        screen.x,
-        screen.y,
-        screen.right(),
-        screen.bottom(),
-        faded(dark, cover),
-    );
-    if progress < 0.8 {
-        let draw = ease_in(phase(progress, 0.5, 0.8));
-        let half = ((screen.width as f32 / 2.0) * (1.0 - draw))
-            .round()
-            .max(2.0) as i32;
-        let line = Area::new(centre - half, middle - 1, half * 2, 2);
-        halo(painter, line, inks.focus, 1.0);
-        rect(painter, line.x, line.y, line.right(), line.bottom(), core);
-        return;
-    }
-    let fading = 1.0 - phase(progress, 0.8, 1.0);
-    let point = Area::new(centre - 2, middle - 2, 4, 4);
-    halo(painter, point, inks.focus, fading);
-    rect(
-        painter,
-        point.x,
-        point.y,
-        point.right(),
-        point.bottom(),
-        faded(core, fading),
-    );
-}
-
-/// How far apart, in logical pixels, a page's rules stand.
-const PAGE_RULE: i32 = 32;
-
-fn page(
-    painter: &mut ScenePainter<'_>,
-    screen: Area,
-    left: i32,
-    right: i32,
-    face: ThemeColor,
-    rule: ThemeColor,
-) {
-    rect(painter, left, screen.y, right, screen.bottom(), face);
-    let mut y = screen.y + PAGE_RULE;
-    while y < screen.bottom() {
-        rect(painter, left, y, right, y + 1, rule);
-        y += PAGE_RULE;
-    }
-}
-
-fn book_open(painter: &mut ScenePainter<'_>, screen: Area, progress: f32, inks: &Inks) {
-    let turn = smooth(progress) * std::f32::consts::FRAC_PI_2;
-    let reach = (screen.width as f32 / 2.0 * turn.cos()).round() as i32;
-    if reach <= 0 {
-        return;
-    }
-    let spine = screen.x + screen.width / 2;
-    let face = blend(inks.curtain, inks.text, 0.2 * turn.sin());
-    let shadow = (24.0 * turn.sin()).round() as i32;
-    for (step, share) in [(3, 0.05), (2, 0.08), (1, 0.12)] {
-        let reach_out = reach + shadow * step / 3;
-        rect(
-            painter,
-            spine - reach_out,
-            screen.y,
-            spine + reach_out,
-            screen.bottom(),
-            faded(inks.text, share),
-        );
-    }
-    page(
-        painter,
-        screen,
-        spine - reach,
-        spine + reach,
-        face,
-        inks.rule,
-    );
-    rect(
-        painter,
-        spine - 1,
-        screen.y,
-        spine + 1,
-        screen.bottom(),
-        faded(inks.text, 0.5 * (1.0 - progress)),
-    );
-}
-
-fn book_close(
-    painter: &mut ScenePainter<'_>,
-    screen: Area,
-    progress: f32,
-    inks: &Inks,
-    fade_back: bool,
-) {
-    let settle = smooth(phase(progress, 0.7, 1.0));
-    let shown = if fade_back { 1.0 - settle } else { 1.0 };
-    let width = (screen.width * 7 / 10).min(screen.height * 11 / 10).max(2);
-    let height = (width * 65 / 100).min(screen.height);
-    let spine = screen.x + screen.width / 2;
-    let book = Area::new(
-        spine - width / 2,
-        screen.y + (screen.height - height) / 2,
-        width,
-        height,
-    );
-    let half = width / 2;
-    rect(
-        painter,
-        screen.x,
-        screen.y,
-        screen.right(),
-        screen.bottom(),
-        faded(inks.curtain, shown),
-    );
-    let turn = smooth(phase(progress, 0.0, 0.7)) * std::f32::consts::PI;
-    let closed_slide = ((half / 2) as f32 * settle).round() as i32;
-    if turn < std::f32::consts::PI || fade_back {
-        let pages = Area { height, ..book };
-        if turn < std::f32::consts::PI {
-            page(
-                painter,
-                pages,
-                book.x,
-                spine,
-                faded(inks.panel, shown),
-                faded(inks.rule, shown),
-            );
-            rect(
-                painter,
-                spine,
-                book.y,
-                book.right(),
-                book.bottom(),
-                faded(blend(inks.panel, inks.text, 0.08), shown),
-            );
-        }
-    }
-    let reach = (half as f32 * turn.cos().abs()).round() as i32;
-    if turn <= std::f32::consts::FRAC_PI_2 {
-        let face = blend(inks.panel, inks.text, 0.25 * turn.sin());
-        rect(
-            painter,
-            spine,
-            book.y,
-            spine + reach,
-            book.bottom(),
-            faded(face, shown),
-        );
-    } else {
-        let cover = blend(inks.focus, inks.text, 0.25 * turn.sin());
-        let left = spine - reach + closed_slide;
-        let right = spine + closed_slide;
-        rect(
-            painter,
-            left,
-            book.y,
-            right,
-            book.bottom(),
-            faded(cover, shown),
-        );
-        rect(
-            painter,
-            right - 3,
-            book.y,
-            right,
-            book.bottom(),
-            faded(blend(cover, inks.text, 0.4), shown),
-        );
-    }
-    if !fade_back && settle > 0.0 {
-        rect(
-            painter,
-            screen.x,
-            screen.y,
-            screen.right(),
-            screen.bottom(),
-            faded(inks.curtain, settle),
-        );
-    }
-}
-
-/// How wide, in logical pixels, one pleat of a drape is when drawn closed.
-const PLEAT: i32 = 56;
-
-fn curtains_open(painter: &mut ScenePainter<'_>, screen: Area, progress: f32, inks: &Inks) {
-    let open = ease_out_back(phase(progress, 0.0, 0.85));
-    let shown = 1.0 - smooth(phase(progress, 0.8, 1.0));
-    let half = screen.width / 2;
-    let reach = ((half as f32) * (1.0 - 0.86 * open)).round().max(0.0) as i32;
-    let pleats = (half / PLEAT).max(3);
-    let tones = [0.0, 0.1, 0.22, 0.08];
-    for side in [0, 1] {
-        let (from, to) = if side == 0 {
-            (screen.x, screen.x + reach)
-        } else {
-            (screen.right() - reach, screen.right())
-        };
-        let width = to - from;
-        if width <= 0 {
-            continue;
-        }
-        for pleat in 0..pleats {
-            for (fold, tone) in tones.iter().enumerate() {
-                let strip = pleat * tones.len() as i32 + fold as i32;
-                let count = pleats * tones.len() as i32;
-                let left = from + width * strip / count;
-                let right = from + width * (strip + 1) / count;
-                rect(
-                    painter,
-                    left,
-                    screen.y,
-                    right,
-                    screen.bottom(),
-                    faded(blend(inks.edge, inks.text, *tone), shown),
-                );
-            }
-        }
-        rect(
-            painter,
-            from,
-            screen.bottom() - 10,
-            to,
-            screen.bottom(),
-            faded(blend(inks.edge, inks.text, 0.35), shown),
-        );
-    }
-    let valance = screen.height / 14;
-    let wood = blend(inks.panel, inks.text, 0.8);
-    rect(
-        painter,
-        screen.x,
-        screen.y,
-        screen.right(),
-        screen.y + valance,
-        faded(wood, shown),
-    );
-    let scallop = (valance / 3).max(4);
-    let mut x = screen.x;
-    let mut index = 0;
-    while x < screen.right() {
-        let depth = if index % 2 == 0 { scallop } else { scallop / 2 };
-        rect(
-            painter,
-            x,
-            screen.y + valance,
-            (x + scallop * 2).min(screen.right()),
-            screen.y + valance + depth,
-            faded(wood, shown),
-        );
-        x += scallop * 2;
-        index += 1;
-    }
-}
-
-#[derive(Clone, Copy)]
-enum Lights {
-    /// Down: warm light fading off the screen while the room dims, then —
-    /// `fade_back` — settling on the lock screen, or going out entirely.
-    Dim {
-        fade_back: bool,
-    },
-    Up,
-}
-
-/// How many bands a lamp's light is laid in, from the top of the screen
-/// down: enough that its fall reads as smooth light.
-const LAMP_BANDS: i32 = 24;
-
-fn lights(painter: &mut ScenePainter<'_>, screen: Area, progress: f32, inks: &Inks, way: Lights) {
-    let (warmth, dark) = match way {
-        Lights::Dim { fade_back } => (
-            0.55 * (1.0 - smooth(progress)),
-            if fade_back {
-                0.4 * (std::f32::consts::PI * progress).sin()
-            } else {
-                smooth(progress)
-            },
-        ),
-        Lights::Up => (
-            0.5 * (std::f32::consts::PI * progress).sin(),
-            1.0 - smooth(progress),
-        ),
-    };
-    rect(
-        painter,
-        screen.x,
-        screen.y,
-        screen.right(),
-        screen.bottom(),
-        faded(inks.dark(), dark),
-    );
-    if warmth <= 0.0 {
-        return;
-    }
-    for band in 0..LAMP_BANDS {
-        let top = screen.y + screen.height * band / LAMP_BANDS;
-        let bottom = screen.y + screen.height * (band + 1) / LAMP_BANDS;
-        let fall = 1.0 - band as f32 / LAMP_BANDS as f32;
-        rect(
-            painter,
-            screen.x,
-            top,
-            screen.right(),
-            bottom,
-            faded(inks.warm, warmth * fall * fall),
-        );
-    }
-}
-
-fn rose_petals(
-    painter: &mut ScenePainter<'_>,
-    centre: [i32; 2],
-    radius: f32,
-    spin: f32,
-    petal_scale: f32,
-    shown: f32,
-    inks: &Inks,
-) {
-    let [cx, cy] = centre;
-    if shown <= 0.0 || radius <= 2.0 {
-        return;
-    }
-    let jewels = [
-        inks.focus,
-        inks.amethyst,
-        inks.emerald,
-        inks.ruby,
-        inks.amber,
-    ];
-    let lead = inks.dark();
-    let half = (radius * 0.17 * petal_scale).round().max(4.0) as i32;
-    for index in 0..12 {
-        let angle = index as f32 * (std::f32::consts::TAU / 12.0) + spin;
-        let px = cx + (angle.cos() * radius).round() as i32;
-        let py = cy + (angle.sin() * radius).round() as i32;
-        let jewel = jewels[index % jewels.len()];
-        let box_area = Area::new(px - half, py - half, half * 2, half * 2);
-        halo(painter, box_area, jewel, 0.55 * shown);
-        rect(
-            painter,
-            box_area.x - 2,
-            box_area.y - 2,
-            box_area.right() + 2,
-            box_area.bottom() + 2,
-            faded(lead, 0.85 * shown),
-        );
-        rect(
-            painter,
-            box_area.x,
-            box_area.y,
-            box_area.right(),
-            box_area.bottom(),
-            faded(jewel, 0.72 * shown),
-        );
-        let core = (half / 2).max(2);
-        rect(
-            painter,
-            px - core,
-            py - core,
-            px + core,
-            py + core,
-            faded(blend(jewel, inks.text, 0.45), 0.78 * shown),
-        );
-    }
-}
-
-fn rose_bloom(painter: &mut ScenePainter<'_>, screen: Area, progress: f32, inks: &Inks) {
-    let open = ease_out_back(phase(progress, 0.0, 0.78));
-    let veil = 1.0 - smooth(phase(progress, 0.25, 0.92));
-    let shown = 1.0 - smooth(phase(progress, 0.72, 1.0));
-    let cx = screen.x + screen.width / 2;
-    let cy = screen.y + screen.height / 2;
-    let max_r = (screen.width.min(screen.height) as f32 * 0.48).max(24.0);
-    if veil > 0.0 {
-        rect(
-            painter,
-            screen.x,
-            screen.y,
-            screen.right(),
-            screen.bottom(),
-            faded(inks.curtain, 0.82 * veil),
-        );
-    }
-    let split = ((screen.width as f32 * 0.52) * open).round() as i32;
-    let mullion_w = 4;
-    for mx in [cx - split - mullion_w, cx + split] {
-        rect(
-            painter,
-            mx,
-            screen.y,
-            mx + mullion_w,
-            screen.bottom(),
-            faded(inks.dark(), 0.75 * shown),
-        );
-        rect(
-            painter,
-            mx + 1,
-            screen.y,
-            mx + mullion_w - 1,
-            screen.bottom(),
-            faded(inks.amber, 0.52 * shown),
-        );
-    }
-    let outer_r = max_r * (0.28 + 0.82 * open);
-    let inner_r = outer_r * 0.48;
-    let spin = progress * std::f32::consts::FRAC_PI_6;
-    rose_petals(painter, [cx, cy], outer_r, spin, 1.0, shown, inks);
-    rose_petals(
-        painter,
-        [cx, cy],
-        inner_r,
-        -spin + std::f32::consts::FRAC_PI_6,
-        0.75,
-        shown * 0.9,
-        inks,
-    );
-    let boss = ((max_r * 0.10) * (1.0 - 0.35 * progress)).round().max(4.0) as i32;
-    let boss_area = Area::new(cx - boss, cy - boss, boss * 2, boss * 2);
-    halo(painter, boss_area, inks.amber, 0.9 * shown);
-    rect(
-        painter,
-        boss_area.x,
-        boss_area.y,
-        boss_area.right(),
-        boss_area.bottom(),
-        faded(blend(inks.amber, inks.text, 0.35), 0.88 * shown),
-    );
-}
-
-fn rose_vespers(
-    painter: &mut ScenePainter<'_>,
-    screen: Area,
-    progress: f32,
-    inks: &Inks,
-    fade_back: bool,
-) {
-    let gather = smooth(phase(progress, 0.0, 0.72));
-    let settle = smooth(phase(progress, 0.68, 1.0));
-    let shown = if fade_back { 1.0 - settle } else { 1.0 };
-    let cx = screen.x + screen.width / 2;
-    let cy = screen.y + screen.height / 2;
-    let max_r = (screen.width.min(screen.height) as f32 * 0.50).max(24.0);
-    let dusk = if fade_back {
-        0.45 * (std::f32::consts::PI * progress).sin()
-    } else {
-        0.35 + 0.65 * settle
-    };
-    rect(
-        painter,
-        screen.x,
-        screen.y,
-        screen.right(),
-        screen.bottom(),
-        faded(inks.curtain, dusk),
-    );
-    let outer_r = max_r * (1.18 - 0.72 * gather);
-    let inner_r = max_r * (0.70 - 0.46 * gather);
-    let spin = (1.0 - gather) * std::f32::consts::FRAC_PI_4;
-    let petal_alpha = shown * (1.0 - 0.65 * settle);
-    rose_petals(painter, [cx, cy], outer_r, spin, 1.0, petal_alpha, inks);
-    rose_petals(painter, [cx, cy], inner_r, -spin, 0.72, petal_alpha, inks);
-    let bar = 2;
-    rect(
-        painter,
-        cx - bar,
-        screen.y,
-        cx + bar,
-        screen.bottom(),
-        faded(inks.amber, 0.28 * petal_alpha),
-    );
-    rect(
-        painter,
-        screen.x,
-        cy - bar,
-        screen.right(),
-        cy + bar,
-        faded(inks.amber, 0.28 * petal_alpha),
-    );
-    let boss = ((max_r * 0.08) * (0.5 + 0.5 * gather)).round().max(4.0) as i32;
-    let boss_area = Area::new(cx - boss, cy - boss, boss * 2, boss * 2);
-    halo(painter, boss_area, inks.amber, 0.85 * petal_alpha);
-    rect(
-        painter,
-        boss_area.x,
-        boss_area.y,
-        boss_area.right(),
-        boss_area.bottom(),
-        faded(inks.amber, 0.85 * petal_alpha),
-    );
+fn typed(line: &str, share: f32) -> String {
+    let count = line.chars().count();
+    let shown = ((count as f32 * share).ceil() as usize).min(count);
+    line.chars().take(shown).collect()
 }
 
 /// Starts this thread's scenes afresh, as a new generation does.

@@ -1,8 +1,8 @@
 //! The answer a theme preparation child writes, read back under its caps.
 
 use super::preparation::{
-    encode_answer, read_answer, AnswerLimits, ContentAnswer, ContentRequest, PreparedMaterial,
-    PreparedPicture, MAX_PREPARED_SHADER_TEXT_BYTES,
+    encode_answer, read_answer, AnswerLimits, ContentAnswer, ContentRequest, MaterialBudget,
+    MaterialSource, PreparedMaterial, PreparedPicture, MAX_PREPARED_SHADER_TEXT_BYTES,
 };
 use crate::pass3d::shaders::MATERIAL_PASS_PRELUDE_WGSL;
 use crate::vector::AssetDecodeBudgets;
@@ -25,13 +25,21 @@ fn fs_main(v: MaterialVertex) -> @location(0) vec4<f32> {{
         compiled,
         uses_time: false,
         uses_pointer: false,
+        reads_input0: true,
+        reads_input1: false,
     }
 }
 
 fn request(materials: usize, planned: Vec<(u32, u32)>) -> ContentRequest {
     ContentRequest {
         budgets: AssetDecodeBudgets::default(),
-        materials: vec![String::new(); materials],
+        materials: vec![
+            MaterialSource {
+                wgsl: String::new(),
+                budget: MaterialBudget::Standard,
+            };
+            materials
+        ],
         emblems: vec![Vec::new(); planned.len()],
         planned,
         vulkan: None,

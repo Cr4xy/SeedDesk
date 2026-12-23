@@ -122,16 +122,32 @@ fn preview_artifacts(workspace: &ChatWorkspace) -> ProtectedArtifactDirectory {
     proof
 }
 
-fn preview_payload_path(id: &str) -> PathBuf {
-    ProtectedArtifactDirectory::new()
-        .unwrap()
-        .inherited_publication_path(&app_preview_payload_name(id))
+fn preview_payload_path(proof: &ProtectedArtifactDirectory, id: &str) -> PathBuf {
+    proof.path.join(app_preview_payload_name(id))
 }
 
-fn preview_catalog_path(build: Option<&str>) -> PathBuf {
-    ProtectedArtifactDirectory::new()
-        .unwrap()
-        .inherited_publication_path(&app_preview_catalog_name(build))
+fn preview_catalog_path(proof: &ProtectedArtifactDirectory, build: Option<&str>) -> PathBuf {
+    proof.path.join(app_preview_catalog_name(build))
+}
+
+/// Opens every file an activation names as the broker does: in a process that neither started the
+/// controller nor inherited its descriptors, after the controller has exited.
+fn broker_reads(arguments: &[String], flag: &str) -> Vec<Vec<u8>> {
+    values_of(arguments, flag)
+        .iter()
+        .map(|value| {
+            let path = value
+                .split_once('=')
+                .map_or(value.as_str(), |(_, path)| path);
+            let output = Command::new("/bin/cat").arg(path).output().unwrap();
+            assert!(
+                output.status.success(),
+                "the broker cannot read {flag} {value}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            output.stdout
+        })
+        .collect()
 }
 
 #[test]
@@ -195,19 +211,9 @@ fn an_app_try_reads_accepted_bytes_after_in_place_rebuild_and_catalog_replacemen
         fs::read(proof.publication_path(&app_preview_catalog_name(Some(&revision)))).unwrap(),
         b"accepted build catalog"
     );
-    let read_payload = temporary.path().join("read-payload");
-    let read_catalog = temporary.path().join("read-catalog");
-    let (controller, _, response) = stand_in_controller(temporary.path(), true);
+    let (controller, arguments, response) = stand_in_controller(temporary.path(), true);
     let candidate = "a".repeat(64);
     answer_activated(&response, &candidate, &revision);
-    write_file_with_mode(
-        &controller,
-        format!(
-            "#!/bin/sh\nset -eu\nwhile [ $# -gt 0 ]; do\ncase \"$1\" in\n--catalog) /bin/cat \"$2\" >'{}';;\n--application) /bin/cat \"${{2#*=}}\" >'{}';;\nesac\nshift\ndone\n/bin/cat '{}'\n", // atomic-write: exempt fixture capture read after controller exit
-            read_catalog.display(), read_payload.display(), response.display(),
-        ),
-        0o700,
-    );
     activate_application_preview_with_scope(
         &controller,
         &workspace,
@@ -219,8 +225,12 @@ fn an_app_try_reads_accepted_bytes_after_in_place_rebuild_and_catalog_replacemen
         &BTreeMap::new(),
     )
     .unwrap();
-    assert_eq!(fs::read(read_payload).unwrap(), b"accepted executable");
-    assert_eq!(fs::read(read_catalog).unwrap(), b"accepted catalog");
+    let arguments = recorded(&arguments);
+    assert_eq!(
+        broker_reads(&arguments, "--application"),
+        [b"accepted executable"]
+    );
+    assert_eq!(broker_reads(&arguments, "--catalog"), [b"accepted catalog"]);
     assert!(!proof
         .publication_path(&app_preview_payload_name("removed-app"))
         .exists());
@@ -258,7 +268,10 @@ fn a_generation_keeps_its_repository_overlay_after_staging_is_removed() {
     let beside =
         staged_repository_apps_beside_generation(&workspace, &handoff.publication, &[work])
             .unwrap();
-    assert_eq!(beside[0].payload, preview_payload_path("hello"));
+    assert_eq!(
+        beside[0].payload,
+        preview_payload_path(&handoff.publication, "hello")
+    );
     assert_eq!(
         fs::read(
             handoff
@@ -344,11 +357,12 @@ fn direct_app_preview_uses_the_route_owned_delta_after_a_full_catalog_build() {
     let build_id = "b".repeat(40);
     answer_activated(&response, &preview_id, &build_id);
 
+    let proof = preview_artifacts(&workspace);
     assert_eq!(
         activate_application_preview(
             &controller,
             &workspace,
-            &preview_artifacts(&workspace),
+            &proof,
             &preview_id,
             &build_id,
             &["example-app".to_owned()],
@@ -365,7 +379,7 @@ fn direct_app_preview_uses_the_route_owned_delta_after_a_full_catalog_build() {
         .unwrap();
     assert_eq!(
         Path::new(&arguments[catalog_index + 1]),
-        preview_catalog_path(None).as_path()
+        preview_catalog_path(&proof, None).as_path()
     );
     assert_ne!(
         Path::new(&arguments[catalog_index + 1]),
@@ -540,10 +554,11 @@ fn moving_a_repository_app_into_an_app_preview_uses_seeddesks_payload_without_sc
     let (controller, arguments, response) = stand_in_controller(temporary.path(), false);
     let preview = "e".repeat(64);
     answer_activated(&response, &preview, &assessment.head_oid);
+    let proof = preview_artifacts(&workspace);
     activate_application_preview(
         &controller,
         &workspace,
-        &preview_artifacts(&workspace),
+        &proof,
         &preview,
         &assessment.head_oid,
         &application_ids,
@@ -554,11 +569,14 @@ fn moving_a_repository_app_into_an_app_preview_uses_seeddesks_payload_without_sc
     assert_eq!(arguments[0], "activate-apps");
     assert_eq!(
         values_of(&arguments, "--application"),
-        [format!("hello={}", preview_payload_path("hello").display())]
+        [format!(
+            "hello={}",
+            preview_payload_path(&proof, "hello").display()
+        )]
     );
     assert_eq!(
         values_of(&arguments, "--catalog"),
-        [preview_catalog_path(None).display().to_string()]
+        [preview_catalog_path(&proof, None).display().to_string()]
     );
     assert_eq!(
         values_of(&arguments, "--expected-build-id"),
@@ -624,6 +642,7 @@ fn a_both_present_app_keeps_repository_ownership_in_registry_and_generation_prev
             repo_head
         };
         answer_activated(&response, &preview, expected_build);
+        let proof;
         if bundle {
             stage_beside_generation_app(
                 &workspace,
@@ -632,9 +651,10 @@ fn a_both_present_app_keeps_repository_ownership_in_registry_and_generation_prev
                 "repository payload\n",
                 "repository catalog\n",
             );
+            proof = preview_artifacts(&workspace);
             let beside = staged_repository_apps_beside_generation(
                 &workspace,
-                &preview_artifacts(&workspace),
+                &proof,
                 std::slice::from_ref(&work),
             )
             .unwrap();
@@ -643,7 +663,7 @@ fn a_both_present_app_keeps_repository_ownership_in_registry_and_generation_prev
             activate_generation_preview(
                 &controller,
                 &workspace,
-                &preview_artifacts(&workspace),
+                &proof,
                 &preview,
                 &assessment.head_oid,
                 &beside,
@@ -652,10 +672,11 @@ fn a_both_present_app_keeps_repository_ownership_in_registry_and_generation_prev
             )
             .unwrap();
         } else {
+            proof = preview_artifacts(&workspace);
             activate_application_preview_with_scope(
                 &controller,
                 &workspace,
-                &preview_artifacts(&workspace),
+                &proof,
                 &preview,
                 &assessment.head_oid,
                 &ids,
@@ -672,7 +693,10 @@ fn a_both_present_app_keeps_repository_ownership_in_registry_and_generation_prev
         );
         assert_eq!(
             values_of(&arguments, "--application"),
-            [format!("hello={}", preview_payload_path("hello").display())]
+            [format!(
+                "hello={}",
+                preview_payload_path(&proof, "hello").display()
+            )]
         );
         assert_eq!(
             values_of(&arguments, "--expected-build-id"),
@@ -682,7 +706,7 @@ fn a_both_present_app_keeps_repository_ownership_in_registry_and_generation_prev
             values_of(&arguments, "--catalog"),
             [format!(
                 "{repo_head}={}",
-                preview_catalog_path(if bundle { Some(repo_head) } else { None }).display()
+                preview_catalog_path(&proof, if bundle { Some(repo_head) } else { None }).display()
             )]
         );
         assert!(values_of(&arguments, "--removed").is_empty());
@@ -760,10 +784,11 @@ fn direct_app_preview_of_a_repository_app_names_the_repositorys_build() {
     answer_activated(&response, &preview_id, &repository_commit);
 
     let revision = "b".repeat(40);
+    let proof = preview_artifacts(&workspace);
     let activation = activate_application_preview_with_scope(
         &controller,
         &workspace,
-        &preview_artifacts(&workspace),
+        &proof,
         &preview_id,
         &revision,
         &["hello".to_owned()],
@@ -781,7 +806,10 @@ fn direct_app_preview_of_a_repository_app_names_the_repositorys_build() {
     );
     assert_eq!(
         values_of(&arguments, "--application"),
-        [format!("hello={}", preview_payload_path("hello").display())]
+        [format!(
+            "hello={}",
+            preview_payload_path(&proof, "hello").display()
+        )]
     );
 
     // SeedDesk's own app beside it carries the SeedDesk commit instead.
@@ -790,7 +818,7 @@ fn direct_app_preview_of_a_repository_app_names_the_repositorys_build() {
     let activation = activate_application_preview_with_scope(
         &controller,
         &workspace,
-        &preview_artifacts(&workspace),
+        &proof,
         &preview_id,
         &revision,
         &["example-app".to_owned(), "hello".to_owned()],
@@ -810,11 +838,11 @@ fn direct_app_preview_of_a_repository_app_names_the_repositorys_build() {
     let mut expected = vec![
         format!(
             "{revision}={}",
-            preview_catalog_path(Some(&revision)).display()
+            preview_catalog_path(&proof, Some(&revision)).display()
         ),
         format!(
             "{repository_commit}={}",
-            preview_catalog_path(Some(&repository_commit)).display()
+            preview_catalog_path(&proof, Some(&repository_commit)).display()
         ),
     ];
     expected.sort();
@@ -824,9 +852,9 @@ fn direct_app_preview_of_a_repository_app_names_the_repositorys_build() {
         [
             format!(
                 "example-app={}",
-                preview_payload_path("example-app").display()
+                preview_payload_path(&proof, "example-app").display()
             ),
-            format!("hello={}", preview_payload_path("hello").display()),
+            format!("hello={}", preview_payload_path(&proof, "hello").display()),
         ]
     );
 }
@@ -867,14 +895,13 @@ fn a_generation_preview_lays_the_chats_repository_apps_over_it() {
         "hello payload\n",
         "{}\n",
     );
-    let beside =
-        staged_repository_apps_beside_generation(&workspace, &preview_artifacts(&workspace), &work)
-            .unwrap();
+    let proof = preview_artifacts(&workspace);
+    let beside = staged_repository_apps_beside_generation(&workspace, &proof, &work).unwrap();
     assert_eq!(
         beside,
         [RepositoryAppBesideGeneration {
             identifier: "hello".to_owned(),
-            payload: preview_payload_path("hello"),
+            payload: preview_payload_path(&proof, "hello"),
             build_id: repository_commit.clone(),
         }]
     );
@@ -903,7 +930,7 @@ fn a_generation_preview_lays_the_chats_repository_apps_over_it() {
     let activation = activate_generation_preview(
         &controller,
         &workspace,
-        &preview_artifacts(&workspace),
+        &proof,
         &candidate,
         &revision,
         &[],
@@ -920,7 +947,7 @@ fn a_generation_preview_lays_the_chats_repository_apps_over_it() {
     let activation = activate_generation_preview(
         &controller,
         &workspace,
-        &preview_artifacts(&workspace),
+        &proof,
         &candidate,
         &revision,
         &beside,
@@ -962,13 +989,18 @@ fn a_generation_preview_lays_the_chats_repository_apps_over_it() {
         values_of(laid, "--catalog"),
         [format!(
             "{repository_commit}={}",
-            preview_catalog_path(Some(&repository_commit)).display()
+            preview_catalog_path(&proof, Some(&repository_commit)).display()
         )]
     );
     assert_eq!(
         values_of(laid, "--application"),
-        [format!("hello={}", preview_payload_path("hello").display())]
+        [format!(
+            "hello={}",
+            preview_payload_path(&proof, "hello").display()
+        )]
     );
+    assert_eq!(broker_reads(laid, "--catalog"), [b"{}\n"]);
+    assert_eq!(broker_reads(laid, "--application"), [b"hello payload\n"]);
     assert!(values_of(laid, "--removed").is_empty(), "{laid:?}");
 
     // A removal-only overlay still needs the exact first activation fence,
@@ -977,7 +1009,7 @@ fn a_generation_preview_lays_the_chats_repository_apps_over_it() {
     let activation = activate_generation_preview(
         &controller,
         &workspace,
-        &preview_artifacts(&workspace),
+        &proof,
         &"e".repeat(64),
         &"b".repeat(40),
         &[],
@@ -1049,10 +1081,11 @@ fn a_moved_out_app_is_replaced_by_its_repositorys_build_and_not_removed() {
     let (controller, recorded_arguments, response) = stand_in_controller(temporary.path(), true);
     let preview_id = "a".repeat(64);
     answer_activated(&response, &preview_id, &repository_commit);
+    let proof = preview_artifacts(&workspace);
     activate_application_preview_with_scope(
         &controller,
         &workspace,
-        &preview_artifacts(&workspace),
+        &proof,
         &preview_id,
         &"b".repeat(40),
         &["moving".to_owned()],
@@ -1066,7 +1099,7 @@ fn a_moved_out_app_is_replaced_by_its_repositorys_build_and_not_removed() {
         values_of(&arguments, "--catalog"),
         [format!(
             "{repository_commit}={}",
-            preview_catalog_path(None).display()
+            preview_catalog_path(&proof, None).display()
         )]
     );
     assert_eq!(
@@ -1077,7 +1110,7 @@ fn a_moved_out_app_is_replaced_by_its_repositorys_build_and_not_removed() {
         values_of(&arguments, "--application"),
         [format!(
             "moving={}",
-            preview_payload_path("moving").display()
+            preview_payload_path(&proof, "moving").display()
         )]
     );
     assert!(values_of(&arguments, "--removed").is_empty());

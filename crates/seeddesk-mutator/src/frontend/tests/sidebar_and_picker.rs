@@ -1371,10 +1371,12 @@ fn sidebar_row_painting_indicators_and_priority_repair_sidecars() {
     ));
     let asking = WindowQuestion::Archive(ArchiveConfirmation {
         scroll: 0,
-        chat: chats[0].identity().to_owned(),
-        title: chats[0].chat.title(),
-        concerns: vec![ArchiveConcern::Working, ArchiveConcern::Uncommitted],
-        keeps_worktree: false,
+        chats: vec![crate::ConcernedChat {
+            chat: chats[0].identity().to_owned(),
+            title: chats[0].chat.title(),
+            concerns: vec![ArchiveConcern::Working, ArchiveConcern::Uncommitted],
+            keeps_worktree: false,
+        }],
     });
     let mut question = synthetic_mutator_view(&chats, &settings, &manager, &merges);
     question.window_question = Some(&asking);
@@ -2909,4 +2911,96 @@ fn every_open_question_or_confirmation_card_shows_the_yellow_sidebar_sign() {
         .unwrap()
         .pending = None;
     assert_eq!(leading_yellow_pixels(&mut window, other), 0);
+}
+
+#[test]
+fn the_changes_card_and_the_picker_keep_their_lines_apart_at_every_text_size() {
+    let font = test_font();
+    // Where a line's glyphs reach, from its baseline: no glyph of the
+    // interface face is taller than its size or deeper than a third of it.
+    let reach = |size: f32, baseline: i32| {
+        (
+            baseline - size.ceil() as i32,
+            baseline + (size / 3.0).ceil() as i32,
+        )
+    };
+    let mut painted = Vec::new();
+    for size in seeddesk_ui::appearance::TextSize::CHECKED {
+        let _restore = crate::frontend::headless::RestoreAppearance::with_text_size(size);
+        let scale = size.percent() as f32 / 100.0;
+        let panel = test_changed_files_panel();
+        let layout = changed_files_layout(DEFAULT_SIDEBAR_WIDTH, 1400, 900);
+        let lines = changed_files_drawn_lines(&font, layout, &panel);
+        assert_eq!(lines.len(), 5);
+        for (line, sizes) in lines.iter().zip([
+            &[21.0, 13.0, 13.0][..],
+            &[13.0],
+            &[12.0, 13.0, 12.0, 12.0],
+            &[12.0, 13.0, 12.0, 12.0],
+            &[12.0, 13.0, 12.0],
+        ]) {
+            for (cell, designed) in line.cells.iter().zip(sizes) {
+                assert!(
+                    (cell.size - designed * scale).abs() < 0.01,
+                    "{:?} is written at {} at {}",
+                    cell.drawn,
+                    cell.size,
+                    size.label()
+                );
+                let (_, bottom) = reach(cell.size, line.baseline());
+                assert!(
+                    bottom <= line.band.y + line.band.height,
+                    "{cell:?} {line:?}"
+                );
+            }
+            for pair in line.cells.windows(2) {
+                assert!(
+                    pair[0].x as f32 + text_width(&font, &pair[0].drawn, pair[0].size)
+                        <= pair[1].x as f32,
+                    "{:?} runs into {:?} at {}",
+                    pair[0].drawn,
+                    pair[1].drawn,
+                    size.label()
+                );
+            }
+        }
+        painted.push(
+            lines[0]
+                .cells
+                .iter()
+                .map(|cell| cell.drawn.clone())
+                .collect::<Vec<_>>(),
+        );
+
+        for height in 1..=crate::frontend::headless::DESK_WINDOW_SIZE.1 as i32 / 4 {
+            let tile = picker_tile_text(height);
+            let mut above = tile.dots_top.map_or(0, |top| top + 10);
+            for (size, baseline) in [Some(tile.headline), tile.subhead, tile.description]
+                .into_iter()
+                .flatten()
+            {
+                // Capitals stand seven tenths of the size over the baseline.
+                assert!(
+                    baseline - (size * 0.7) as i32 >= above && baseline <= height,
+                    "{height}: {tile:?}"
+                );
+                above = baseline;
+            }
+        }
+        let tall = picker_tile_text(seeddesk_ui::appearance::metric(90));
+        assert!(tall.description.is_some() && tall.dots_top.is_some());
+        assert!((tall.headline.0 - 17.0 * scale).abs() < 0.01);
+        assert_eq!(tall.headline.1, seeddesk_ui::appearance::metric(42));
+    }
+    for heading in painted {
+        assert_eq!(heading, ["3 changed files", "+1058", "-22"]);
+    }
+
+    let mut panel = test_changed_files_panel();
+    panel.files.retain(|file| file.lines.is_none());
+    assert_eq!(
+        changed_files_line_text(&panel, 0).as_deref(),
+        Some("1 changed file"),
+        "a card of binary files alone has no lines to add up"
+    );
 }

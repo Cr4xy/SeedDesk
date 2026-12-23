@@ -7,6 +7,7 @@ use seeddesk_app_drawing::widget::Hierarchy;
 pub use seeddesk_app_drawing::widget::{WidgetInspectionPayload, WidgetSource};
 use seeddesk_app_services::regional;
 use seeddesk_app_widgets::colour_picker::swatch;
+use seeddesk_app_widgets::status_line::StatusLine;
 use seeddesk_app_widgets::{choice, number_field, zoom_pan};
 
 use crate::app::{self, colour_name, App, Target};
@@ -43,6 +44,16 @@ const DIALOG_SOURCES: [WidgetSource; 4] = [
 /// font the window is drawn with, which the tooltip naming a button is as
 /// wide as.
 pub fn payload(app: &App, text: &Text, x: f64, y: f64) -> Option<WidgetInspectionPayload> {
+    describe(app, text, view::status_line, x, y)
+}
+
+fn describe(
+    app: &App,
+    text: &Text,
+    status_line: fn(&App, &Layout, &Text) -> StatusLine,
+    x: f64,
+    y: f64,
+) -> Option<WidgetInspectionPayload> {
     let layout = app.layout().for_interaction();
     if !x.is_finite() || !y.is_finite() || !layout.window.holds(x, y) {
         return None;
@@ -59,7 +70,7 @@ pub fn payload(app: &App, text: &Text, x: f64, y: f64) -> Option<WidgetInspectio
     // Save-changes modal inspects first, but points on the dimmed backdrop fall through to what
     // Paint drew underneath.
     // File Explorer answers its own window separately.
-    if app.document.inspect(&mut hierarchy, x, y) {
+    if app.document.inspect(&mut hierarchy, x, y) || app.inspect_asked(&mut hierarchy, x, y) {
         return hierarchy.finish(x, y);
     }
 
@@ -102,33 +113,9 @@ pub fn payload(app: &App, text: &Text, x: f64, y: f64) -> Option<WidgetInspectio
         return hierarchy.finish(x, y);
     }
 
-    if layout.toolbar.holds(x, y) {
-        hierarchy.push_rect(
-            messages::text("Commands"),
-            "toolbar",
-            false,
-            layout.toolbar,
-            &[Layout::DEFINITION_SOURCE, view::COMMANDS_DRAW_SOURCE],
-        );
-        if let Some((command, area)) = layout.commands.iter().find(|(_, area)| area.holds(x, y)) {
-            hierarchy.push_rect(
-                if app.enabled(*command) {
-                    command.label().to_owned()
-                } else {
-                    messages::format("{name} — not now", &[("name", command.label())])
-                },
-                "button",
-                app.enabled(*command),
-                *area,
-                &[
-                    app::COMMAND_DEFINITION_SOURCE,
-                    view::COMMANDS_DRAW_SOURCE,
-                    Layout::HIT_TEST_SOURCE,
-                    App::COMMAND_ACTION_SOURCE,
-                ],
-            );
-        }
-    } else if layout.column.holds(x, y) {
+    // The band of commands is the shell's: it paints that toolbar and describes
+    // its buttons itself.
+    if layout.column.holds(x, y) {
         hierarchy.push_rect(
             messages::text("Tools"),
             "toolbar",
@@ -147,7 +134,7 @@ pub fn payload(app: &App, text: &Text, x: f64, y: f64) -> Option<WidgetInspectio
         );
         palette_node(&mut hierarchy, app, &layout, x, y);
     } else if layout.status.holds(x, y) {
-        if view::status_line(app, &layout, text).inspect(
+        if status_line(app, &layout, text).inspect(
             &mut hierarchy,
             x,
             y,
@@ -300,14 +287,29 @@ fn column_node(hierarchy: &mut Hierarchy, app: &App, layout: &Layout, x: f64, y:
                 &[("size", &regional::integer(size))],
             )
         },
-    ) || inspect_named_option(hierarchy, &layout.edges, settings.edge, point, |edge| {
-        edge.caption().to_owned()
-    }) || inspect_named_option(
+    ) || inspect_named_option(
+        hierarchy,
+        &layout.edges,
+        app.tool.edge(app.settings),
+        point,
+        |edge| edge.caption().to_owned(),
+    ) || inspect_named_option(
         hierarchy,
         &layout.dashes,
-        settings.dashes,
+        app.tool.dashes(app.settings),
         point,
         |dashes| dashes.caption().to_owned(),
+    ) || inspect_named_option(
+        hierarchy,
+        &layout.callout_sizes,
+        settings.callout_size,
+        point,
+        |size| {
+            messages::format(
+                "Callouts {size} pixels across",
+                &[("size", &regional::integer(size))],
+            )
+        },
     ) || inspect_named_option(
         hierarchy,
         &layout.selecting,
@@ -345,18 +347,19 @@ fn column_node(hierarchy: &mut Hierarchy, app: &App, layout: &Layout, x: f64, y:
     ) {
         return;
     }
-    if !layout.filled.is_empty() && layout.filled.holds(x, y) {
-        hierarchy.push_rect(
-            messages::text(if settings.filled {
-                "Shapes are filled"
-            } else {
-                "Shapes are outlined"
-            }),
-            "button",
-            true,
-            layout.filled,
-            &OPTION_SOURCES,
-        );
+    if let Some((target, area)) = layout.switches().find(|(_, area)| area.holds(x, y)) {
+        let label = match target {
+            Target::Filled if settings.filled => messages::text("Shapes are filled").to_owned(),
+            Target::Filled => messages::text("Shapes are outlined").to_owned(),
+            Target::Corners => settings.corners.caption().to_owned(),
+            Target::Bold => messages::text("Bold").to_owned(),
+            Target::Backed => messages::text("Background").to_owned(),
+            _ => messages::format(
+                "The next callout is number {number} — count from 1 again",
+                &[("number", &regional::integer(app.next_callout))],
+            ),
+        };
+        hierarchy.push_rect(label, "button", true, area, &OPTION_SOURCES);
     }
 }
 
@@ -508,6 +511,24 @@ fn export_node(hierarchy: &mut Hierarchy, app: &App, layout: &Layout, x: f64, y:
 
 fn picture_node(hierarchy: &mut Hierarchy, app: &App, canvas: Rect, x: f64, y: f64) {
     let placement = app.placement();
+    if let Some(frame) = app.words_frame().filter(|_| app.words_held_at(x, y)) {
+        let frame = frame.intersect(canvas);
+        if frame.holds(x, y) {
+            hierarchy.push_rect(
+                messages::text("Frame round the words, which drags them about"),
+                "handle",
+                true,
+                frame,
+                &[
+                    app::lettering::FRAME_DEFINITION_SOURCE,
+                    view::PICTURE_DRAW_SOURCE,
+                    view::Placement::HIT_TEST_SOURCE,
+                    App::FRAME_ACTION_SOURCE,
+                ],
+            );
+            return;
+        }
+    }
     // A piece's own handles stand in front of everything else on the
     // picture, as they do for the pointer.
     if let Some(piece) = app.piece() {
@@ -661,12 +682,7 @@ fn dialog_node(hierarchy: &mut Hierarchy, app: &App, dialog: &crate::app::Dialog
     match places.target_at(x, y) {
         Some(Target::Field(index)) => {
             let (_, _, entry) = places.fields[index];
-            let name = dialog
-                .panel
-                .fields()
-                .get(index)
-                .copied()
-                .unwrap_or(messages::text("Text"));
+            let name = dialog.panel.field(index);
             let Some(number) = dialog.fields.get(index) else {
                 return;
             };
@@ -698,15 +714,29 @@ fn dialog_node(hierarchy: &mut Hierarchy, app: &App, dialog: &crate::app::Dialog
                 );
             }
         }
-        Some(Target::Scale(percent)) => {
+        Some(target @ (Target::Scale(_) | Target::Quality(_))) => {
             let area = places
-                .scales
+                .presets
                 .iter()
-                .find(|(scale, _)| *scale == percent)
+                .find(|(preset, _)| *preset == target)
                 .map_or(places.panel(), |(_, area)| *area);
             hierarchy.push_rect(
-                format!("{percent}%", percent = regional::integer(percent)),
+                view::preset_label(target),
                 "button",
+                true,
+                area,
+                &DIALOG_SOURCES,
+            );
+        }
+        Some(Target::Matte(matte)) => {
+            let area = places
+                .mattes
+                .iter()
+                .find(|(one, _)| *one == matte)
+                .map_or(places.panel(), |(_, area)| *area);
+            hierarchy.push_rect(
+                format!("{}: {}", messages::text("Background"), matte.label()),
+                choice::ROLE,
                 true,
                 area,
                 &DIALOG_SOURCES,
@@ -723,7 +753,12 @@ fn dialog_node(hierarchy: &mut Hierarchy, app: &App, dialog: &crate::app::Dialog
             places.keep,
             &DIALOG_SOURCES,
         ),
-        _ => {}
+        _ => {
+            if let Some(export) = dialog.export.as_ref().filter(|_| places.size.holds(x, y)) {
+                let words = export.size_words();
+                hierarchy.push_rect(words, "text", false, places.size, &DIALOG_SOURCES[..3]);
+            }
+        }
     }
 }
 
@@ -737,7 +772,8 @@ pub fn inventory(app: &App, text: &Text, max_nodes: u32) -> seeddesk_app_ui::inv
     let mut points = Vec::new();
     let window = layout.window;
     probe!(&mut points, window, window);
-    let question = app.document.question_areas();
+    let mut question = app.document.question_areas();
+    question.extend(app.asked_areas());
     if let Some(tip) = view::number_adjustment_tip(app, &layout, text) {
         probe!(&mut points, window, tip.area);
     }
@@ -757,14 +793,14 @@ pub fn inventory(app: &App, text: &Text, max_nodes: u32) -> seeddesk_app_ui::inv
             probe!(&mut points, window, area);
         }
     } else if let Some(placed) = app.qr_panel_layout(text) {
-        for area in placed.device.areas() {
+        for area in placed.frame.areas() {
             probe!(&mut points, window, area);
         }
     } else if let (Some(dialog), Some(placed)) = (&app.dialog, &dialog_placed) {
         for area in placed.frame.areas() {
             probe!(&mut points, window, area);
         }
-        probe!(&mut points, window, placed.keep);
+        probe!(&mut points, window, placed.keep, placed.size);
         for (index, label, field) in &placed.fields {
             probe!(&mut points, window, *label, *field);
             if let Some(number) = dialog.fields.get(*index) {
@@ -772,25 +808,29 @@ pub fn inventory(app: &App, text: &Text, max_nodes: u32) -> seeddesk_app_ui::inv
                 probe!(&mut points, window, size.up, size.down);
             }
         }
-        for (_, area) in &placed.scales {
+        for (_, area) in &placed.presets {
+            probe!(&mut points, window, *area);
+        }
+        for (_, area) in &placed.mattes {
             probe!(&mut points, window, *area);
         }
     } else {
         probe!(
             &mut points,
             window,
-            layout.toolbar,
             layout.column,
-            layout.filled,
             layout.canvas,
             layout.palette,
             layout.primary,
             layout.secondary
         );
-        for area in view::status_line(app, &layout, text).areas() {
+        for (_, area) in layout.switches() {
             probe!(&mut points, window, area);
         }
-        for (_, area) in layout.commands.iter().chain(&layout.zoom) {
+        for area in view::described_status_line(app, &layout, text).areas() {
+            probe!(&mut points, window, area);
+        }
+        for (_, area) in &layout.zoom {
             probe!(&mut points, window, *area);
         }
         for (_, area) in view::export_buttons(app, &layout) {
@@ -814,6 +854,7 @@ pub fn inventory(app: &App, text: &Text, max_nodes: u32) -> seeddesk_app_ui::inv
             tilts,
             dashes,
             text_sizes,
+            callout_sizes,
             edges,
             swatches,
             recent
@@ -849,7 +890,7 @@ pub fn inventory(app: &App, text: &Text, max_nodes: u32) -> seeddesk_app_ui::inv
         max_nodes,
         points,
         |x, y| {
-            let mut answer = payload(app, text, x, y)?;
+            let mut answer = describe(app, text, view::described_status_line, x, y)?;
             // Picture pixels remain point-only; selections and resize handles
             // are controls with their own drawing and pointer actions.
             answer.nodes.retain(|node| node.role != "pixel");
@@ -861,7 +902,7 @@ pub fn inventory(app: &App, text: &Text, max_nodes: u32) -> seeddesk_app_ui::inv
                 return zoom_pan::interaction();
             }
             let mut state = node.interaction();
-            for (command, area) in layout.commands.iter().chain(&layout.zoom) {
+            for (command, area) in &layout.zoom {
                 if is_rect!(node, *area) && node.role == "button" {
                     state.enabled(app.enabled(*command));
                 }
@@ -888,12 +929,47 @@ pub fn inventory(app: &App, text: &Text, max_nodes: u32) -> seeddesk_app_ui::inv
                     state.selected = Some(app::PALETTE[*index] == app.settings.colour);
                 }
             }
-            if is_rect!(node, layout.filled) && state.interactive {
-                state.checked = Some(app.settings.filled);
+            for (target, area) in layout.switches() {
+                if is_rect!(node, area) && state.interactive {
+                    state.checked = match target {
+                        Target::Filled => Some(app.settings.filled),
+                        Target::Bold => Some(app.settings.bold),
+                        Target::Backed => Some(app.settings.backed),
+                        _ => None,
+                    };
+                }
             }
             if let (Some(dialog), Some(placed)) = (&app.dialog, &dialog_placed) {
-                if is_rect!(node, placed.keep) && state.interactive {
-                    state.checked = Some(dialog.keep);
+                let focused = dialog.focused();
+                let answers = placed
+                    .frame
+                    .buttons
+                    .iter()
+                    .copied()
+                    .zip([Target::Cancel, Target::Confirm]);
+                let presets = placed.presets.iter().map(|(target, area)| (*area, *target));
+                let mattes = placed
+                    .mattes
+                    .iter()
+                    .map(|(matte, area)| (*area, Target::Matte(*matte)));
+                for (area, target) in answers
+                    .chain(presets)
+                    .chain(mattes)
+                    .chain([(placed.keep, Target::Keep)])
+                {
+                    if is_rect!(node, area) && state.interactive {
+                        state.checked = match (target, &dialog.export) {
+                            (Target::Keep, _) => Some(dialog.keep),
+                            (Target::Quality(quality), _) => {
+                                Some(dialog.quality() == Some(quality))
+                            }
+                            (Target::Matte(matte), Some(export)) => Some(export.matte == matte),
+                            _ => state.checked,
+                        };
+                    }
+                    if is_rect!(node, area) && state.interactive {
+                        state.focused = Some(focused == Some(target));
+                    }
                 }
                 for (index, _, area) in &placed.fields {
                     let Some(number) = dialog.fields.get(*index) else {
@@ -939,9 +1015,10 @@ fn option_answers(app: &App, layout: &Layout) -> Vec<(Rect, bool)> {
     push_answers(&mut answers, &layout.star_points, settings.star_points);
     push_answers(&mut answers, &layout.spray_amounts, settings.spray_amount);
     push_answers(&mut answers, &layout.tilts, settings.tilt);
-    push_answers(&mut answers, &layout.dashes, settings.dashes);
+    push_answers(&mut answers, &layout.dashes, app.tool.dashes(*settings));
+    push_answers(&mut answers, &layout.callout_sizes, settings.callout_size);
     push_answers(&mut answers, &layout.text_sizes, settings.text_size);
-    push_answers(&mut answers, &layout.edges, settings.edge);
+    push_answers(&mut answers, &layout.edges, app.tool.edge(app.settings));
     answers
 }
 
@@ -987,12 +1064,11 @@ mod tests {
         let line = view::status_line(&app, &l, text());
         let ml = |a: Rect| (f64::from(a.x) + 2.0, f64::from(a.y + a.height / 2));
         let wp = |x, y| app.placement().window_point(x, y);
-        let (cmd0, cmd0_a) = l.commands[0];
         let (sz, sz_a) = l.sizes[0];
         let (da, da_a) = l.dashes[1];
         let (si, sw_a) = l.swatches[3];
         let (z0, z0_a) = l.zoom[0];
-        let (crop, ltool) = (item(&l.commands, Command::Crop), item(&l.tools, Tool::Line));
+        let ltool = item(&l.tools, Tool::Line);
         let sz_p = format!("{sz} pixels wide*");
         let da_p = format!("{}*", da.caption());
         let sw_l = colour_name(app::PALETTE[si]);
@@ -1008,8 +1084,6 @@ mod tests {
             &[
                 (wp(10.5, 20.5), &px_r, "Pixel 10, 20 — #2e3440", true),
                 (wp(3.5, 4.5), &px_r, "Pixel 3, 4 — #102030", true),
-                (corner(cmd0_a), TB, cmd0.label(), true),
-                (corner(crop), TB, "Crop — not now", false),
                 (corner(ltool), TB, "Line — in use", true),
                 (corner(sz_a), &ch_r, &sz_p, true),
                 (da_a.middle(), &ch_r, &da_p, true),
@@ -1037,12 +1111,12 @@ mod tests {
         let enc = assert_wire_schema(&a[1], 2, pr, 256 * 1024);
         assert_eq!(enc["nodes"][3]["sources"][2]["purpose"], "hit_test");
         assert_eq!(enc["nodes"][3]["sources"][3]["purpose"], "action");
-        let got = [2, 4, 7, 9].map(|i| a[i].nodes[1].label.as_str());
-        assert_eq!(got, ["Commands", "Tools", "Colours", "Status bar"]);
-        let st_src = &a[9].nodes[2].sources;
+        let got = [2, 5, 7].map(|i| a[i].nodes[1].label.as_str());
+        assert_eq!(got, ["Tools", "Colours", "Status bar"]);
+        let st_src = &a[7].nodes[2].sources;
         assert!(st_src.contains(&view::STATUS_DEFINITION_SOURCE));
         assert!(st_src.contains(&seeddesk_app_widgets::status_line::DRAW));
-        assert!(a[10].nodes[2].sources.contains(&App::COMMAND_ACTION_SOURCE));
+        assert!(a[8].nodes[2].sources.contains(&App::COMMAND_ACTION_SOURCE));
 
         let i = inv(&app);
         let choices: Vec<_> = i.nodes.iter().filter(|n| n.role == choice::ROLE).collect();
@@ -1173,13 +1247,21 @@ mod tests {
         press(&mut app, "Eraser");
         let after = super::inventory(&app, text(), 128);
         assert!(find(&after, "", "Eraser — in use").interaction.selected == Some(true));
-        press(&mut app, "Resize…");
+        app.run(Command::Resize);
         let dlg = super::inventory(&app, text(), 128);
         let _ = find(&dlg, "dialog", "Resize the picture");
         press(&mut app, "Cancel");
         let closed = super::inventory(&app, text(), 128);
-        assert!(find(&closed, "", "Resize…").interaction.supports_press);
         assert!(find_opt(&closed, "dialog", "").is_none());
+        // The shell describes the command toolbar, so nothing here repeats it.
+        assert!(find_opt(&closed, "", "Resize…").is_none());
+        for (_, area) in &app.layout().commands {
+            let (x, y) = area.middle();
+            assert_eq!(
+                labels(&payload(&app, text(), x, y).unwrap()),
+                [crate::TITLE]
+            );
+        }
     }
 
     #[test]

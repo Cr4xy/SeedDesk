@@ -202,6 +202,9 @@ pub(in crate::ui::transcript) fn draw_message_block(
             |text: &str| message_text_width(font.for_line(line), &block.inlays, text, line.size);
         // Each mark carries an edge along its foot, which marks it wherever
         // its band cannot stand apart from the bubble it is drawn over.
+        // A block's bar stands in the rows above its first line, which no
+        // mark on that line reaches into.
+        let (mark_top, mark_height) = (line_top + line.head(), line.height - line.head());
         let mark =
             |canvas: &mut Canvas<'_>, range: Range<usize>, color, (edge, tall): (Color, i32)| {
                 let rectangles = line
@@ -224,15 +227,15 @@ pub(in crate::ui::transcript) fn draw_message_block(
                     rounded_rect_clipped(
                         canvas,
                         x,
-                        line_top,
+                        mark_top,
                         width,
-                        line.height,
+                        mark_height,
                         0,
                         color,
                         clip_top,
                         clip_bottom,
                     );
-                    let tall = tall.min(line.height);
+                    let tall = tall.min(mark_height);
                     rounded_rect_clipped(
                         canvas,
                         x,
@@ -381,26 +384,31 @@ pub(in crate::ui::transcript) fn draw_message_block(
             ),
         }
     }
-    if let Some(hovered) = code_copy
-        .hovered
-        .filter(|hovered| hovered.block.block == index)
-    {
-        if let Some(panel) = code_panels(block, bubble_y, text_left, clip_top, clip_bottom)
-            .into_iter()
-            .find(|panel| panel.code.start == hovered.block.source)
-        {
-            if let Some(area) = code_copy_area(panel.panel) {
-                draw_code_copy(
-                    canvas,
-                    font,
-                    area,
-                    hovered.control,
-                    code_copy.clipboard.is_some_and(|clipboard| {
-                        block.message.text.get(panel.code) == Some(clipboard)
-                    }),
-                );
-            }
-        }
+    for panel in code_panels(block, bubble_y, text_left, clip_top, clip_bottom) {
+        let Some(bar) = panel.bar else {
+            continue;
+        };
+        let copy = (!transcript_in_pane()).then(|| CodeCopyState {
+            hovered: code_copy.hovered.is_some_and(|hovered| {
+                hovered.control
+                    && hovered.block.block == index
+                    && hovered.block.source == panel.code.start
+            }),
+            holding: code_copy.clipboard.is_some_and(|clipboard| {
+                block.message.text.get(panel.code.clone()) == Some(clipboard)
+            }),
+        });
+        draw_code_bar(
+            canvas,
+            font,
+            bar,
+            &panel.fence,
+            color,
+            text_fade,
+            copy,
+            clip_top,
+            clip_bottom,
+        );
     }
     if block.shortened {
         let area = open_message_button_area(sidebar, width, block, bubble_y);
@@ -414,7 +422,12 @@ pub(in crate::ui::transcript) fn draw_message_block(
             font,
             area.x + 14,
             area.y + 18,
-            OPEN_MESSAGE_BUTTON_LABEL,
+            &fit_text_prefix(
+                font,
+                open_message_button_label(),
+                area.width - 14,
+                button_size,
+            ),
             button_size,
             theme.color(palette.open_message_text),
             clip_top,
@@ -433,31 +446,56 @@ pub(in crate::ui::transcript) fn draw_message_block(
             font,
             area.x + 13,
             area.y + 18,
-            "Save as template",
+            &fit_text_prefix(
+                font,
+                crate::ui::view::panels_localization::text("p0663"),
+                area.width - 13,
+                button_size,
+            ),
             button_size,
             theme.color(palette.save_template_text),
             clip_top,
             clip_bottom,
         );
     }
-    if block.standing == MessageStanding::Queued && !transcript_in_pane() {
-        let area = queued_delete_button_area(sidebar, width, block, bubble_y);
+    if transcript_in_pane() {
+        return;
+    }
+    let panel_text = crate::ui::view::panels_localization::text;
+    let controls = match block.standing {
+        MessageStanding::Queued => vec![(
+            queued_delete_button_area(sidebar, width, block, bubble_y),
+            panel_text("p0514"),
+        )],
+        // Once the opening is on its way its messages can no longer be taken
+        // back, and the room their controls had stays as it was.
+        MessageStanding::Prepared if chat.opening_awaits_start() => {
+            let [edit, delete] = prepared_message_button_areas(sidebar, width, block, bubble_y);
+            vec![
+                (edit, panel_text("prepared.edit")),
+                (delete, panel_text("p0514")),
+            ]
+        }
+        MessageStanding::Prepared | MessageStanding::Recorded => return,
+    };
+    // The message is faded because it is not said yet. Its controls act, so
+    // they stand in their own colours, which read at every contrast.
+    for (area, label) in controls {
         skins::on(canvas).rows(clip_top, clip_bottom).button(
             area,
-            &looks::transcript::delete_queued(
-                fade(theme.color(palette.delete_queued), PREPARED_BUBBLE_FADE),
-                area.height / 2,
-            ),
+            &looks::transcript::delete_queued(theme.color(palette.delete_queued), area.height / 2),
             State::REST,
         );
+        let label = fit_text_prefix(font, label, area.width - 8, button_size);
+        let label_width = text_width(font, &label, button_size).ceil() as i32;
         draw_text_clipped(
             canvas,
             font,
-            area.x + 16,
+            area.x + (area.width - label_width) / 2,
             area.y + 18,
-            DELETE_QUEUED_BUTTON_LABEL,
+            &label,
             button_size,
-            fade(theme.color(palette.delete_queued_text), PREPARED_TEXT_FADE),
+            theme.color(palette.delete_queued_text),
             clip_top,
             clip_bottom,
         );

@@ -188,6 +188,7 @@ impl ListedTrusts {
 
 /// Reads and verifies each declared bundle file from its worktree without following symlinks,
 /// enforcing the trust-specific byte limit under `offered`.
+#[allow(clippy::too_many_arguments)]
 fn retain_bundle(
     proof: &ProtectedArtifactDirectory,
     reference: &str,
@@ -195,6 +196,7 @@ fn retain_bundle(
     package: &Path,
     source: &[u8],
     spec: &appearance::theme::bundle::ThemeBundleSpec,
+    sounds: &appearance::theme::sounds::Sounds,
     offered: Offered,
 ) -> Result<()> {
     let root = fs::OpenOptions::new()
@@ -202,7 +204,7 @@ fn retain_bundle(
         .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(package)
         .context("open the accepted theme package")?;
-    let files = bundle::collect(spec, offered, |declared| {
+    let files = bundle::collect_for_sounds(spec, Some(sounds), offered, |declared| {
         bundle::open_beneath(&root, &declared.path)
             .and_then(|file| bundle::read_bounded(file, declared.read_limit))
             .map_err(|error| {
@@ -286,7 +288,7 @@ fn load_bundles<'a>(
             .map(|(path, bytes)| Ok((path.clone(), decode_hex(bytes)?)))
             .collect::<Result<bundle::Files>>()?;
         let offered = preview_offered(locations, &entry.repository, &entry.commit);
-        bundle::verify(spec, offered, &files)
+        bundle::verify_for_sounds(spec, Some(&entry.theme.sounds), offered, &files)
             .map_err(|error| anyhow::anyhow!("{reference}: {error}"))?;
         loaded.push(LoadedBundle {
             entry,
@@ -471,6 +473,7 @@ fn retain_in(
                     &source.path.join(&package.directory),
                     &written,
                     spec,
+                    &theme.sounds,
                     preview_offered(locations, name, &commit),
                 )?;
             }
@@ -1002,9 +1005,10 @@ fn hold_preview_to_trust_with(
         }
         let target =
             repository::preview_bundle_dir(home, &theme.repository, &theme.id, &theme.commit);
-        match bundle::check_materialized(
+        match bundle::check_materialized_for_sounds(
             &target,
             spec,
+            Some(&theme.theme.sounds),
             trusts.offered(&theme.repository, &theme.commit),
         ) {
             bundle::Materialized::Passes => {

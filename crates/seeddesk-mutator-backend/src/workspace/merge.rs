@@ -5,6 +5,7 @@ use crate::BuildReadiness;
 use crate::MergeRepairInstruction;
 use crate::ProposalConflictMerge;
 use anyhow::{bail, ensure, Context, Result};
+use seeddesk_workflow::merge_manager_protocol::ValidationFailureContext;
 use serde::{Deserialize, Serialize};
 use std::{
     path::{Path, PathBuf},
@@ -22,6 +23,10 @@ use super::operation_state::settle_concluded_sequencer_markers;
 /// Cap on conflicted paths listed in one instruction; larger merges report the total count and
 /// first 24 names because the agent reads the rest from Git.
 pub const MERGE_CONFLICT_PATHS_NAMED: usize = 24;
+
+/// Cap on batched proposals named in one repair instruction; a longer batch
+/// also says how many it leaves out.
+const BATCHED_PROPOSALS_NAMED: usize = 24;
 
 /// Source commit to bring a chat up to date with: landed canonical work vs. unlanded merge-manager
 /// integration.
@@ -957,6 +962,52 @@ pub fn proposal_conflict_renewal_instruction(
     text
 }
 
+/// Adds what the failed gate reported and what each proposal under test was
+/// for. The excerpts are indented, so nothing in them can end the block.
+fn push_failure_context(text: &mut String, failure: &ValidationFailureContext) {
+    if !failure.failed_jobs.is_empty() {
+        text.push_str(&format!(
+            "Failed Test Jobs: {}.\n\n",
+            failure.failed_jobs.join(", ")
+        ));
+    }
+    if !failure.diagnostics.is_empty() {
+        text.push_str("What they reported, copied from that output and shortened:\n\n");
+        for line in failure.diagnostics.lines() {
+            text.push_str("    ");
+            text.push_str(line);
+            text.push('\n');
+        }
+        text.push('\n');
+    }
+    if failure.proposals.is_empty() {
+        return;
+    }
+    text.push_str(
+        "That commit carries these proposals together. A repair keeps what each of them is for; \
+         `python3 scripts/chat_transcript.py IDENTITY --answers-only --last 1` reads a chat's \
+         final report:\n",
+    );
+    for proposal in failure.proposals.iter().take(BATCHED_PROPOSALS_NAMED) {
+        let chat = crate::chat_identity_in_proposal(&proposal.chat_id).map_or_else(
+            || format!("chat {}", proposal.chat_id),
+            |identity| format!("[its chat](chat:{identity})"),
+        );
+        text.push_str(&format!(
+            "- {}: {chat}, commit {}\n",
+            proposal.title, proposal.commit_oid
+        ));
+    }
+    let unnamed = failure
+        .proposals
+        .len()
+        .saturating_sub(BATCHED_PROPOSALS_NAMED);
+    if unnamed > 0 {
+        text.push_str(&format!("- …and {unnamed} more.\n"));
+    }
+    text.push('\n');
+}
+
 /// Formats Merge Manager repair instructions purely from the published instruction (never
 /// inspecting Git/chat state) for idempotency, noting auto-collection after passing.
 pub fn merge_repair_instruction_text(repair: &MergeRepairInstruction) -> String {
@@ -994,6 +1045,9 @@ pub fn merge_repair_instruction_text(repair: &MergeRepairInstruction) -> String 
                  the branch exactly at its starting commit and run `make check` on it; that \
                  hands the same commit back to be built and tested once more.\n\n",
             );
+            if let Some(failure) = &repair.failure {
+                push_failure_context(&mut text, failure);
+            }
         }
         (operation, Some(incoming)) => {
             let what = match operation {
@@ -1066,9 +1120,10 @@ pub fn merge_repair_instruction_text(repair: &MergeRepairInstruction) -> String 
     );
     if repair.attempt > 1 {
         text.push_str(&format!(
-            "You are model {} on this repair. The model before you stopped without handing back \
-             a result the Merge Manager could take; read this chat's history above for what it \
-             found and tried, and build on what holds up.\n\n",
+            "You are model {} on this repair. No model before you settled it: each stopped \
+             without handing back a result the Merge Manager could take, or the gate failed again \
+             on what it handed back. Read this chat's history above for what they found and \
+             tried, and build on what holds up.\n\n",
             repair.attempt
         ));
     }

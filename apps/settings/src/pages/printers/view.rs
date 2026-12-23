@@ -25,6 +25,8 @@ pub const HIT_TEST: WidgetSource = widget_source!(HitTest);
 /// put it: the title band it drew there is the Settings window's heading now.
 pub const LIFT: i32 = 50;
 pub const WHEEL_ROWS: usize = 3;
+/// The button that leaves a printer's own page for the list.
+pub const BACK: &str = "Back to printers";
 
 pub fn text_size() -> f32 {
     crate::theme::text_pixels(|t| t.page_printers_text_size)
@@ -52,6 +54,12 @@ pub struct Layout {
 
 pub fn discovery_page_size(height: i32) -> usize {
     ((height - 132 - 348 + LIFT) / 44).clamp(1, 3) as usize
+}
+
+/// How many printers or jobs one page lists. The pager counts its pages by
+/// this too, so the last page it reaches is the last with anything on it.
+pub fn list_page_size(height: i32) -> usize {
+    ((height - 280 + LIFT) / 50).max(1) as usize
 }
 
 impl Layout {
@@ -157,7 +165,7 @@ pub fn compute(app: &App) -> Layout {
         tab_x += width + 10;
     }
 
-    let page_size = ((h - 280 + LIFT) / 50).max(1) as usize;
+    let page_size = list_page_size(h);
     match app.tab {
         Tab::Printers if app.removing.is_some() => {
             let name = app.removing.as_deref().unwrap_or("");
@@ -244,6 +252,10 @@ pub fn compute(app: &App) -> Layout {
                 "Test page unavailable: the queue must accept PDF and report a paper size."
             };
             rows.text(442, (h - 538).max(24), loc::text(note));
+            // Where the list has its pager, so a narrow window has room too.
+            let label = super::text(BACK);
+            let width = 200.max(app.text.measure(label, text_size()) + 32);
+            rows.raw(24, h - 132, width, 32, label, Some(Target::Back));
         }
         Tab::Printers => {
             let default = app
@@ -472,6 +484,15 @@ fn draw_field_label(canvas: &mut Canvas, app: &App, area: Rect, label: &str, ena
     );
 }
 
+/// The open tab stands out from the others, as the chosen one of any strip.
+fn look_of(app: &App, target: &Target) -> Look {
+    if target.tab() == Some(app.tab) {
+        Look::Primary
+    } else {
+        Look::Plain
+    }
+}
+
 pub fn frame(canvas: &mut Canvas, app: &App) {
     canvas.clear(crate::theme::role_background());
     for c in compute(app).controls {
@@ -518,7 +539,7 @@ pub fn frame(canvas: &mut Canvas, app: &App) {
                 &app.text,
                 c.area,
                 &c.label,
-                &crate::theme::button(Look::Plain, text_size()),
+                &crate::theme::button(look_of(app, target), text_size()),
                 app.button_state(target),
             ),
             None => {

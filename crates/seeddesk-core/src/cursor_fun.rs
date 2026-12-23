@@ -72,6 +72,7 @@ fn particle(
 ) -> Particle {
     Particle {
         sprite,
+        custom_sprite: None,
         layer: ParticleLayer::Front,
         centre: [centre[0] * UNIT, centre[1] * UNIT],
         length: size * UNIT,

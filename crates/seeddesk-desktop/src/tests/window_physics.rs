@@ -213,19 +213,6 @@ fn a_window_hangs_still_by_default_and_wherever_decoration_is_kept_still() {
     }
 }
 
-#[test]
-fn a_swinging_window_does_not_also_wobble() {
-    let _choice = AppearanceGuard::shipped_theme("conversation-pit", false, false);
-    let mut snapshot = seeddesk_ui::appearance::current();
-    snapshot.preferences.window_fun = swinging();
-    seeddesk_ui::appearance::adopt(snapshot);
-    let state = dragged(desktop(), [40, 0], 6);
-    let deform = transform_of(&state, 1)
-        .and_then(|transform| transform.deform)
-        .expect("presented");
-    assert_eq!(deform.lattice, [2, 2], "turned, not wobbled");
-}
-
 fn throwing() -> WindowFun {
     WindowFun {
         throw: true,

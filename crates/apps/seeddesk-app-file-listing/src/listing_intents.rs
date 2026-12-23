@@ -3,7 +3,7 @@
 //! or cached focus.
 //! Page installation must acknowledge this revision before rebasing the domain.
 
-use crate::listing_model::{Handle, SelectionChange, Window};
+use crate::listing_model::{Block, Combine, Handle, SelectionChange, Window};
 use std::sync::atomic::{AtomicU64, Ordering};
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
@@ -27,13 +27,35 @@ pub enum Base {
     Range(Interval),
 }
 
+/// Changes to single entries and ranges, after a box drawn over the list when there was one.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Edits {
+    pub(crate) boxed: Option<(Block, Combine, u64)>,
+    pub(crate) added: Vec<Interval>,
+    pub(crate) flipped: Vec<u64>,
+}
+
+impl Edits {
+    fn selected(&self, index: u64, before: bool) -> bool {
+        let before = self.boxed.map_or(before, |(block, how, _)| {
+            how.chosen(before, block.contains(index))
+        });
+        let added = self
+            .added
+            .iter()
+            .any(|range| (range.first..=range.last).contains(&index));
+        (before || added) != self.flipped.binary_search(&index).is_ok()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DesiredSelection {
     pub(crate) origin: Handle,
     token: u64,
     pub(crate) base: Base,
-    pub(crate) added: Vec<Interval>,
-    pub(crate) flipped: Vec<u64>,
+    pub(crate) edits: Edits,
+    /// One for each box drawn since, with what was changed after it.
+    pub(crate) boxed: Vec<Edits>,
     pub(crate) cursor: Option<u64>,
     pub(crate) anchor: Option<u64>,
     pub(crate) revision: u64,
@@ -60,8 +82,8 @@ impl DesiredSelection {
                 .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
                 .expect("selection token exhausted"),
             base: Base::Published,
-            added: Vec::new(),
-            flipped: Vec::new(),
+            edits: Edits::default(),
+            boxed: Vec::new(),
             cursor: window.cursor.as_ref().map(|(index, _)| *index),
             anchor: window.anchor,
             revision: 0,
@@ -143,11 +165,12 @@ impl DesiredSelection {
                 if !self.observed(index) {
                     return Err(PendingRow { index });
                 }
-                match self.flipped.binary_search(&index) {
+                let flipped = &mut self.edits_now().flipped;
+                match flipped.binary_search(&index) {
                     Ok(position) => {
-                        self.flipped.remove(position);
+                        flipped.remove(position);
                     }
-                    Err(position) => self.flipped.insert(position, index),
+                    Err(position) => flipped.insert(position, index),
                 }
                 self.cursor = Some(index);
                 self.anchor = Some(index);
@@ -169,28 +192,41 @@ impl DesiredSelection {
                 };
                 if additive {
                     // Union forces true, so prior parity in this range is gone.
-                    self.flipped
-                        .retain(|index| *index < range.first || *index > range.last);
-                    self.added.push(range);
-                    self.added.sort_by_key(|range| range.first);
+                    let Edits { added, flipped, .. } = self.edits_now();
+                    flipped.retain(|index| *index < range.first || *index > range.last);
+                    added.push(range);
+                    added.sort_by_key(|range| range.first);
                     let mut write = 0;
-                    for read in 0..self.added.len() {
-                        let next = self.added[read];
-                        if write != 0 && next.first <= self.added[write - 1].last.saturating_add(1)
-                        {
-                            self.added[write - 1].last = self.added[write - 1].last.max(next.last);
+                    for read in 0..added.len() {
+                        let next = added[read];
+                        if write != 0 && next.first <= added[write - 1].last.saturating_add(1) {
+                            added[write - 1].last = added[write - 1].last.max(next.last);
                         } else {
-                            self.added[write] = next;
+                            added[write] = next;
                             write += 1;
                         }
                     }
-                    self.added.truncate(write);
+                    added.truncate(write);
                 } else {
                     self.absolute(Base::Range(range));
                     self.absolute_anchor = Some(anchor);
                 }
                 self.cursor = Some(target);
                 self.anchor = Some(anchor);
+            }
+            SelectionChange::Block { block, how, cursor } => {
+                if how == Combine::Only {
+                    self.absolute(Base::None);
+                }
+                self.boxed.push(Edits {
+                    boxed: Some((block, how, cursor)),
+                    ..Edits::default()
+                });
+                self.cursor = Some(cursor);
+                self.anchor = Some(cursor);
+                self.range_anchor = Some(cursor);
+                // The pointer stood on it, so a range may start there.
+                self.absolute_anchor = Some(cursor);
             }
         }
         self.revision = self
@@ -202,8 +238,13 @@ impl DesiredSelection {
 
     fn absolute(&mut self, base: Base) {
         self.base = base;
-        self.added.clear();
-        self.flipped.clear();
+        self.edits = Edits::default();
+        self.boxed.clear();
+    }
+
+    /// Where the next single change goes: after everything that came before it.
+    fn edits_now(&mut self) -> &mut Edits {
+        self.boxed.last_mut().unwrap_or(&mut self.edits)
     }
 
     /// Project only a loaded row's flag; directory-wide aggregates stay with
@@ -215,18 +256,16 @@ impl DesiredSelection {
             Base::All => true,
             Base::Range(range) => (range.first..=range.last).contains(&index),
         };
-        let added = self
-            .added
-            .iter()
-            .any(|range| (range.first..=range.last).contains(&index));
-        (base || added) != self.flipped.binary_search(&index).is_ok()
+        std::iter::once(&self.edits)
+            .chain(&self.boxed)
+            .fold(base, |before, edits| edits.selected(index, before))
     }
 
     /// Content-free counters for the endpoint/domain memory invariant.
     pub fn retained_items(&self) -> (usize, usize, u64) {
         (
-            self.added.len(),
-            self.flipped.len(),
+            self.edits.added.len(),
+            self.edits.flipped.len(),
             self.end - self.first + u64::from(self.committed_focus.is_some()),
         )
     }

@@ -68,7 +68,6 @@
   "HTTP proxy": "HTTP proxy",
   "HTTPS proxy": "HTTPS proxy",
   "Bypass hosts": "Bypass hosts",
-  "Load proxy preferences": "Load proxy preferences",
   "Reload proxy preferences": "Reload proxy preferences",
   "Save proxy preferences": "Save proxy preferences",
   "Discard proxy draft": "Discard proxy draft",
@@ -90,7 +89,6 @@
   "Reload this profile before changing it.": "Reload this profile before changing it.",
   "Save or discard the draft first.": "Save or discard the draft first.",
   "Choose manual mode to edit endpoints.": "Choose manual mode to edit endpoints.",
-  "Use Reload to discard the draft explicitly.": "Use Reload to discard the draft explicitly.",
   "Check or change the proxy fields before saving.": "Check or change the proxy fields before saving.",
   "Check the proxy fields before saving.": "Check the proxy fields before saving.",
   "NetworkManager is unavailable. Retry when the network service is running.": "NetworkManager is unavailable. Retry when the network service is running.",
@@ -247,5 +245,9 @@
   "Refresh": "Refresh",
   "SeedDesk": "SeedDesk",
   "Unlock": "Unlock",
-  "Wireless": "Wireless"
+  "Wireless": "Wireless",
+  "Show": "Show",
+  "Hide": "Hide",
+  "Dismiss": "Dismiss",
+  "Delete “{name}” from this computer? Its addresses and any passwords and keys saved with it go too, and this cannot be undone.": "Delete “{name}” from this computer? Its addresses and any passwords and keys saved with it go too, and this cannot be undone."
 }

@@ -577,6 +577,9 @@ impl GeminiClient {
                             error,
                             GeminiTurnErrorOrigin::Rpc,
                         )?;
+                        // This process holds no session and is never asked for one again, so only a
+                        // replacement can take the chat up once the sign-in works.
+                        self.process.begin_fenced_termination();
                         return Ok(());
                     }
                     bail!("Gemini ACP session setup failed: {error}");
@@ -601,6 +604,10 @@ impl GeminiClient {
             }
             (GeminiPhase::SetModel, GEMINI_SET_MODEL_REQUEST_ID) => {
                 if let Some(error) = response_error(&message) {
+                    if self.model_refused(chat, turn_epoch, &error)? {
+                        self.process.begin_fenced_termination();
+                        return Ok(());
+                    }
                     bail!("Gemini ACP model selection failed: {error}");
                 }
                 self.phase = GeminiPhase::Ready;
@@ -674,6 +681,23 @@ impl GeminiClient {
         Ok(())
     }
 
+    fn model_refused(
+        &mut self,
+        chat: &mut ConversationCore,
+        epoch: u64,
+        detail: &str,
+    ) -> Result<bool> {
+        crate::handle_model_refusal(
+            chat,
+            epoch,
+            self.model,
+            detail,
+            self.account
+                .as_mut()
+                .map(|account| (&account.accounts, &mut account.selected)),
+        )
+    }
+
     fn handle_turn_error(
         &mut self,
         error: String,
@@ -700,6 +724,13 @@ impl GeminiClient {
         } else {
             usage_limit_window_from_detail(&error)
         };
+        if origin == GeminiTurnErrorOrigin::Rpc
+            && explicit.is_none()
+            && self.model_refused(chat, turn_epoch, &error)?
+        {
+            diagnostic_turn_failed(chat_id, Backend::Gemini, &error)?;
+            return Ok(());
+        }
         match chat.provider_wait_window(explicit, &error) {
             Some(window) => {
                 self.record_turn_usage_or_credential_failure(
@@ -1154,6 +1185,37 @@ mod tests {
             Some(crate::GeminiAccountRecovery::RebuildHistory)
         );
         assert!(!client.ready());
+    }
+
+    #[test]
+    fn gemini_sign_in_refused_at_session_setup_waits_and_ends_the_process() {
+        for (error, waits) in [
+            ("UNAUTHENTICATED: invalid_grant", true),
+            ("cannot reopen saved session", false),
+        ] {
+            let mut client = test_gemini_client(None, None);
+            client.phase = GeminiPhase::Session;
+            let mut chat = ConversationCore::new(ChatAgent::chosen(AgentModel::GeminiNeon));
+            let handled = client.handle_message(
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": GEMINI_SESSION_REQUEST_ID,
+                    "error": {"code": -32000, "message": error}
+                }),
+                &mut chat,
+                5,
+                1,
+            );
+            // Any other setup failure is the host's to end.
+            assert_eq!(handled.is_ok(), waits, "{error}");
+            assert_eq!(client.process.fenced_termination_started(), waits);
+            assert_eq!(
+                chat.usage_limit.map(|wait| wait.window),
+                waits.then_some(UsageLimitWindowKind::Credential),
+                "{error}"
+            );
+            assert!(!client.ready());
+        }
     }
 
     #[test]

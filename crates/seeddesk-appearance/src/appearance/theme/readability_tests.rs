@@ -134,30 +134,17 @@ fn a_chain_drawn_in_order_is_named_with_what_its_ends_need() {
     assert!((chain.needs() - 13.5).abs() < 1e-9);
     let mut theme = Theme::original();
     // Original writes the count dark on its light green, which is no chain.
-    assert_eq!(readability::bound(&theme, &chain, None), None);
+    assert_eq!(readability::bound(&theme, &chain), None);
     theme.palette.shell.window_count_text = Color::rgb(255, 255, 255);
     theme.palette.shell.seed = Color::rgb(90, 90, 90);
-    let bound = readability::bound(&theme, &chain, None).expect("light on mid on dark");
+    let bound = readability::bound(&theme, &chain).expect("light on mid on dark");
     assert!(
         bound.solvable,
         "white on Original's bar leaves room for a grey"
     );
-    // Deep scanlines take more than the room the chain had.
-    let deep = vec![crate::appearance::effect::Layer {
-        name: "scanlines".into(),
-        parameters: [("strength", 0.5), ("period", 2.0), ("speed", 0.0)]
-            .into_iter()
-            .map(|(name, value)| {
-                (
-                    name.to_owned(),
-                    crate::appearance::effect::Value::Number(value),
-                )
-            })
-            .collect(),
-    }];
-    theme.effect = Some(deep);
-    let reading = crate::appearance::effect::Reading::of(theme.effect.as_deref().unwrap());
-    let bound = readability::bound(&theme, &chain, Some(&reading)).expect("still in order");
+    // A bar this near the count's white leaves the chain too little room.
+    theme.palette.shell.bar = Color::rgb(60, 60, 60);
+    let bound = readability::bound(&theme, &chain).expect("still in order");
     assert!(!bound.solvable, "{bound}");
     let named = readability::shortfalls(&theme, false)
         .into_iter()
@@ -168,59 +155,6 @@ fn a_chain_drawn_in_order_is_named_with_what_its_ends_need() {
         text.contains("shell.seed is chained") && text.contains("13.5:1") && text.contains("split"),
         "{text}"
     );
-}
-
-/// The guide's example brief ("The recipe", docs/agents/reference/THEMING.md): Sci-Fi with still
-/// scanlines and soft vignette, roles tuned via example_brief.json, and a plain desktop without
-/// living background.
-fn example_brief() -> Theme {
-    fn overlay(target: &mut serde_json::Value, written: &serde_json::Value) {
-        match (target, written) {
-            (serde_json::Value::Object(target), serde_json::Value::Object(written)) => {
-                for (key, value) in written {
-                    let slot = target
-                        .get_mut(key)
-                        .unwrap_or_else(|| panic!("the brief moves {key}, which no theme has"));
-                    overlay(slot, value);
-                }
-            }
-            (target, written) => *target = written.clone(),
-        }
-    }
-    let mut written =
-        serde_json::to_value(named("sci-fi").expect("Sci-Fi ships")).expect("a theme is JSON");
-    let brief: serde_json::Value =
-        serde_json::from_str(include_str!("example_brief.json")).expect("the brief is JSON");
-    overlay(&mut written, &brief);
-    Theme::parse(&written.to_string()).expect("the brief is a theme")
-}
-
-/// Verifies the guide's example brief (text planned ~7:1 under scanlines and soft vignette) is
-/// buildable on standard roles without breaking chains, high contrast, status colours, or distinct
-/// sets.
-#[test]
-fn the_guide_s_example_brief_with_scanlines_and_a_soft_vignette_is_buildable() {
-    let brief = example_brief();
-    let layers: Vec<&str> = brief
-        .effect
-        .iter()
-        .flatten()
-        .map(|layer| layer.name.as_str())
-        .collect();
-    assert_eq!(layers, ["scanlines", "vignette"]);
-    let reading = crate::appearance::effect::Reading::of(brief.effect.as_deref().unwrap());
-    let unsolvable: Vec<String> = readability::chains()
-        .iter()
-        .filter_map(|chain| readability::bound(&brief, chain, Some(&reading)))
-        .filter(|bound| !bound.solvable)
-        .map(|bound| bound.to_string())
-        .collect();
-    assert!(unsolvable.is_empty(), "{}", unsolvable.join("\n"));
-    for high_contrast in [false, true] {
-        assert_no_shortfalls(&brief, high_contrast);
-    }
-    assert_eq!(readability::indistinct_statuses(&brief), []);
-    assert_eq!(readability::indistinct_sets(&brief), []);
 }
 
 #[test]
@@ -240,7 +174,6 @@ fn the_report_holds_every_pair_as_the_checker_measures_it() {
             .expect("the bar's text");
         let written = text["written"].as_f64().expect("measured");
         assert!(written >= readability::TEXT, "{}: {written}", theme.name);
-        assert_eq!(text["effect"].is_null(), theme.effect.is_none());
     }
 }
 
@@ -589,22 +522,27 @@ fn write_pairs() {
         };
         for entry in entries.flatten() {
             let path = entry.path();
-            if path
-                .extension()
-                .is_some_and(|extension| extension == "json")
-            {
-                files.push((path, kind));
+            let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            if name.starts_with('.') {
+                continue;
+            }
+            if path.is_dir() {
+                let manifest = path.join("theme.json");
+                if manifest.is_file() {
+                    files.push((name.to_owned(), manifest, kind));
+                }
+            } else if let Some(stem) = name.strip_suffix(".json").filter(|_| path.is_file()) {
+                if !["tjm", "order"].contains(&stem) {
+                    files.push((stem.to_owned(), path, kind));
+                }
             }
         }
     }
     files.sort();
     assert!(!files.is_empty(), "no theme file was found");
-    for (path, kind) in files {
-        let stem = path
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .expect("a theme file has a name")
-            .to_owned();
+    for (stem, path, kind) in files {
         let written = std::fs::read_to_string(&path).map_err(|error| error.to_string());
         let report = match written.and_then(|text| Theme::parse(&text)) {
             Ok(theme) => super::report::report(&theme),
@@ -622,12 +560,11 @@ fn write_pairs() {
 }
 
 /// A closed launcher and a minimised window still answer a press. Their
-/// labels must read through Sci-Fi's scanlines as text, not disabled ink.
+/// labels must read in Sci-Fi as text, not disabled ink.
 #[test]
-fn sci_fi_keeps_actionable_bar_labels_readable_through_its_effect() {
+fn sci_fi_keeps_actionable_bar_labels_readable_as_text() {
     let theme = named("sci-fi").expect("a shipped theme");
     let colours = readability::colours(&theme);
-    let effect = crate::appearance::effect::Reading::of(theme.effect.as_deref().unwrap());
     for (ink, grounds) in [
         (
             "shell.pinned_closed_text",
@@ -641,14 +578,7 @@ fn sci_fi_keeps_actionable_bar_labels_readable_through_its_effect() {
         for ground in grounds {
             let pair = readability::Pair::text(ink, ground);
             for contrast in [false, true] {
-                let ratio = readability::ratio_of(
-                    &pair,
-                    &colours,
-                    &theme,
-                    contrast,
-                    (!contrast).then_some(&effect),
-                )
-                .unwrap();
+                let ratio = readability::ratio_of(&pair, &colours, &theme, contrast).unwrap();
                 assert!(
                     ratio >= readability::TEXT,
                     "{ink} on {ground}: {ratio:.2}:1 (high contrast {contrast})"

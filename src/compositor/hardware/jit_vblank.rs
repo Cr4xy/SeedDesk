@@ -698,4 +698,93 @@ mod tests {
             mode_period
         );
     }
+
+    /// One desk at 165, 144 and 60 Hz, each display with its own CRTC, phase
+    /// and frame cost.
+    #[test]
+    fn displays_of_different_rates_latch_on_their_own_phase_and_cost() {
+        let base = crate::clock::behaviour();
+        let plan = |pacer: &JitVblankPacer, now| match pacer.plan_latch(now, false) {
+            LatchDecision::ArmTimer {
+                target_vblank,
+                budget,
+                ..
+            } => Some((target_vblank, budget)),
+            LatchDecision::SubmitImmediately => None,
+        };
+        let mut desk = [
+            (PERIOD_165HZ, Duration::ZERO),
+            (PERIOD_144HZ, Duration::from_micros(900)),
+            (PERIOD_60HZ, Duration::from_micros(2_300)),
+        ]
+        .map(|(period, phase)| {
+            let mut pacer = JitVblankPacer::new();
+            pacer.record_vblank(base + phase, period, 0);
+            for _ in 0..DURATION_WINDOW_LEN {
+                pacer.record_frame_duration(Duration::from_millis(2));
+            }
+            (pacer, base + phase, period)
+        });
+        let cheap = Duration::from_micros(2_500);
+        let now = base + Duration::from_millis(3);
+        for (pacer, vblank, period) in &desk {
+            assert_eq!(plan(pacer, now), Some((*vblank + *period, cheap)));
+        }
+
+        // 4 ms frames leave 165 Hz no time to wait, but 144 and 60 Hz some.
+        for (pacer, ..) in &mut desk {
+            for _ in 0..DURATION_WINDOW_LEN {
+                pacer.record_frame_duration(Duration::from_millis(4));
+            }
+        }
+        let now = base + Duration::from_micros(2_350);
+        let planned = desk.each_ref().map(|(pacer, ..)| plan(pacer, now));
+        assert_eq!(planned[0], None, "165 Hz");
+        for (index, name) in [(1, "144 Hz"), (2, "60 Hz")] {
+            let (target, budget) = planned[index].unwrap_or_else(|| panic!("{name} never waits"));
+            assert_eq!(target, desk[index].1 + desk[index].2, "{name}");
+            assert!(budget > cheap && budget < max_budget_for(desk[index].2));
+        }
+
+        // A vblank missed at 144 Hz widens only that display's margin, and
+        // takes away its last time to wait.
+        let slow = plan(&desk[2].0, now);
+        let timer = desk[2].0.claim_timer().expect("60 Hz arms its own timer");
+        let missed = desk[1].1 + PERIOD_144HZ * 2;
+        desk[1].0.record_vblank(missed, PERIOD_144HZ, 1);
+        assert_eq!(plan(&desk[1].0, missed), None, "144 Hz after a miss");
+        assert_eq!(desk[0].0.safety_bump(), Duration::ZERO);
+        assert_eq!(desk[2].0.safety_bump(), Duration::ZERO);
+        assert_eq!(plan(&desk[2].0, now), slow);
+        assert!(!desk[0].0.fire_timer(timer));
+        assert!(desk[2].0.fire_timer(timer));
+    }
+
+    /// The same frames that stop a 165 Hz display from waiting still let it
+    /// wait once the display is set to 60 Hz, and it starts with a clean slate.
+    #[test]
+    fn a_display_that_changes_rate_is_judged_by_its_new_refresh() {
+        let base = crate::clock::behaviour();
+        let mut pacer = JitVblankPacer::new();
+        let record = |pacer: &mut JitVblankPacer, period| {
+            pacer.record_vblank(base, period, 0);
+            for _ in 0..DURATION_WINDOW_LEN {
+                pacer.record_frame_duration(Duration::from_millis(5));
+            }
+        };
+        record(&mut pacer, PERIOD_165HZ);
+        assert_eq!(
+            pacer.plan_latch(base, false),
+            LatchDecision::SubmitImmediately
+        );
+        let stale = pacer.claim_timer().unwrap();
+        pacer.reset();
+        assert!(!pacer.fire_timer(stale));
+        assert_eq!(pacer.frame_budget(), MIN_FRAME_BUDGET);
+        record(&mut pacer, PERIOD_60HZ);
+        assert!(matches!(
+            pacer.plan_latch(base, false),
+            LatchDecision::ArmTimer { target_vblank, .. } if target_vblank == base + PERIOD_60HZ
+        ));
+    }
 }

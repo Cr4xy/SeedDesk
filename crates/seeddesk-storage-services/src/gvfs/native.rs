@@ -303,7 +303,9 @@ impl Native {
             } => mounts::mount(self, handle, device_key, transport, uri, interactive),
             Command::Unmount { ticket, handle } => mounts::unmount(self, ticket, handle),
             Command::Enumerate { ticket, object } => {
-                let enumeration = transfer::enumerate(self, object);
+                let enumeration = transfer::enumerate(self, object, |entries| {
+                    self.emit(Event::EnumeratedPart { ticket, entries });
+                });
                 self.emit(Event::Enumerated {
                     ticket,
                     enumeration,

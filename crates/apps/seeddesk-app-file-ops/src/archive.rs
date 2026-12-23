@@ -1,7 +1,9 @@
 //! Creating and extracting the archives File Explorer understands.
 //!
-//! One system engine handles every format, so a ZIP and a 7z archive do not
-//! quietly get different safety or error behavior. The engine runs in the
+//! One system engine handles every archive format, so a ZIP and a 7z archive
+//! do not quietly get different safety or error behavior; only the
+//! Zstandard compression around a file is read and written here
+//! ([`zstandard`]). The engine runs in the
 //! shared tool sandbox ([`seeddesk_tool_sandbox`]): no network, no home
 //! directory, no `/run`, and nothing of the person's files but what one run
 //! reads, read-only. Extraction reads the chosen archive and the other
@@ -41,11 +43,15 @@ use std::time::Duration;
 use rustix::fs::{renameat_with, AtFlags, Mode, OFlags, RenameFlags};
 use seeddesk_tool_sandbox::ToolSandbox;
 
+use crate::conflict::{Operation, Resolver};
 use crate::files;
+use crate::recovery::{History, Journal};
 use crate::space_reserve::{self, Reserve};
 
 #[path = "archive/workspaces.rs"]
 pub(crate) mod workspaces;
+#[path = "archive/zstandard.rs"]
+mod zstandard;
 
 /// Ubuntu/Arch wrap /usr/lib/7zip/7z via /usr/bin/7z; Fedora puts codecs in /usr/libexec/7zip (all
 /// under /usr in sandbox).
@@ -75,15 +81,26 @@ const ESCAPING_LINK: &str = "It contains a link that points outside the extracte
 
 /// Longest suffix first, because `.tar.gz` is one archive kind rather than a
 /// file called `.tar` with an unrelated final suffix.
-const EXTRACTABLE_SUFFIXES: [&str; 15] = [
-    ".tar.bz2", ".tar.gz", ".tar.xz", ".tbz2", ".zipx", ".7z", ".tbz", ".tgz", ".txz", ".zip",
-    ".tar", ".rar", ".bz2", ".gz", ".xz",
+const EXTRACTABLE_SUFFIXES: [&str; 19] = [
+    ".tar.bz2", ".tar.zst", ".7z.001", ".tar.gz", ".tar.xz", ".tbz2", ".tzst", ".zipx", ".7z",
+    ".tbz", ".tgz", ".txz", ".zip", ".tar", ".rar", ".bz2", ".zst", ".gz", ".xz",
+];
+
+/// The endings offered as a press while naming a new archive, most widely read first.
+pub const CREATION_PRESETS: [&str; 4] = [".zip", ".7z", ".tar.gz", ".tar.zst"];
+
+/// Every ending [`creation_format`] takes, longest first.
+const CREATION_SUFFIXES: [&str; 12] = [
+    ".tar.bz2", ".tar.zst", ".tar.gz", ".tar.xz", ".tbz2", ".tzst", ".tbz", ".tgz", ".txz", ".zip",
+    ".tar", ".7z",
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Extraction {
     /// The complete new directory, atomically published.
     Done(PathBuf),
+    /// Finished, and then left out because the person kept what has its name.
+    Skipped,
     /// The archive is encrypted, or the supplied passphrase was not right.
     PasswordNeeded,
 }
@@ -92,6 +109,8 @@ pub enum Extraction {
 enum CreationFormat {
     Direct(&'static str),
     Tarred(&'static str),
+    /// A tar 7-Zip packs and this process compresses.
+    TarredZstandard,
 }
 
 pub fn is_archive(path: &Path) -> bool {
@@ -141,6 +160,38 @@ pub fn creation_name(paths: &[PathBuf]) -> String {
     format!("{stem}.zip")
 }
 
+/// Where the archive ending of `name` begins: at its end when it has none.
+pub fn creation_stem(name: &str) -> usize {
+    let lower = name.to_ascii_lowercase();
+    CREATION_SUFFIXES
+        .iter()
+        .find(|suffix| lower.ends_with(*suffix))
+        .map_or(name.len(), |suffix| name.len() - suffix.len())
+}
+
+/// `name` with another of the [`CREATION_PRESETS`] in place of the ending it has.
+pub fn with_creation_preset(name: &str, preset: &str) -> String {
+    format!("{}{preset}", &name[..creation_stem(name)])
+}
+
+/// The first of `name`, `name 2`, `name 3` and on that nothing in `folder` has, counted in front
+/// of byte `numbered_before`, where an archive's ending begins. `None` when the folder cannot say.
+pub fn free_name(folder: &Path, name: &str, numbered_before: usize) -> Option<String> {
+    let (stem, ending) = name.split_at_checked(numbered_before)?;
+    (1..1000)
+        .map(|number| match number {
+            1 => name.to_owned(),
+            number => format!("{stem} {number}{ending}"),
+        })
+        .find_map(
+            |candidate| match folder.join(&candidate).symlink_metadata() {
+                Ok(_) => None,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(Some(candidate)),
+                Err(_) => Some(None),
+            },
+        )?
+}
+
 fn creation_format(name: &str) -> Result<CreationFormat, ui::Presented> {
     if let Some(message) = files::name_complaint(name) {
         return Err(message.into());
@@ -158,11 +209,10 @@ fn creation_format(name: &str) -> Result<CreationFormat, ui::Presented> {
         Ok(CreationFormat::Tarred("bzip2"))
     } else if lower.ends_with(".tar.xz") || lower.ends_with(".txz") {
         Ok(CreationFormat::Tarred("xz"))
+    } else if lower.ends_with(".tar.zst") || lower.ends_with(".tzst") {
+        Ok(CreationFormat::TarredZstandard)
     } else {
-        Err(ui::Presented::from(ui::owned(
-            "End the name with .zip, .7z, .tar, .tar.gz, .tar.bz2, or .tar.xz.",
-            &[],
-        )))
+        Err(ui::Presented::from(ui::owned("archive.create.ending", &[])))
     }
 }
 
@@ -283,7 +333,7 @@ fn create_using(
         }
         // Tarring and then compressing that tar are two passes over the same
         // bytes, so each one is half of what the person is waiting for.
-        CreationFormat::Tarred(kind) => {
+        CreationFormat::Tarred(_) | CreationFormat::TarredZstandard => {
             let inner_name = tar_name(name);
             let inner = scratch.path.join(&inner_name);
             engine.create_one(
@@ -295,9 +345,13 @@ fn create_using(
                     reported.step(0, 50, percent);
                 },
             )?;
-            engine.create_one(kind, Items::Made(&inner), &made, &scratch, &mut |percent| {
-                reported.step(50, 100, percent);
-            })?;
+            let items = Items::Made(&inner);
+            let mut second = |percent| reported.step(50, 100, percent);
+            if let CreationFormat::Tarred(kind) = format {
+                engine.create_one(kind, items, &made, &scratch, &mut second)?;
+            } else {
+                engine.compress_zstandard(items, &made, &scratch, &mut second)?;
+            }
         }
     }
     engine.check()?;
@@ -346,6 +400,29 @@ pub fn extract_cancellable_presented(
     progress: &mut crate::Progress<'_>,
     cancelled: &AtomicBool,
 ) -> Result<Extraction, ui::Presented> {
+    extract_resolved(
+        archive,
+        destination,
+        password,
+        progress,
+        cancelled,
+        &mut Resolver::unasked(Operation::Extract),
+        &mut Journal::new(&mut History::default()),
+    )
+}
+
+/// [`extract_cancellable_presented`], asking `resolver` when something already has the name. The
+/// question is put once everything is extracted and checked, so that a passphrase is never asked
+/// for after it, and each file inside a folder merged into can be compared with the one there.
+pub fn extract_resolved(
+    archive: &Path,
+    destination: &Path,
+    password: Option<&str>,
+    progress: &mut crate::Progress<'_>,
+    cancelled: &AtomicBool,
+    resolver: &mut Resolver<'_>,
+    journal: &mut Journal<'_>,
+) -> Result<Extraction, ui::Presented> {
     let parent = destination.parent().ok_or_else(|| {
         ui::Presented::from(ui::owned(
             "The root directory cannot hold extracted files.",
@@ -354,7 +431,7 @@ pub fn extract_cancellable_presented(
     })?;
     // Open RDONLY rather than O_PATH so multi-volume discovery can list the directory.
     let folder = hold_folder(parent, OFlags::RDONLY)?;
-    extract_using(
+    extract_within(
         archive,
         destination,
         &folder,
@@ -365,11 +442,12 @@ pub fn extract_cancellable_presented(
             invoke: &mut run,
             reserve: Reserve::of(&folder),
         },
+        resolver,
+        journal,
     )
 }
 
-/// Like [`create_using`], reaches the workspace and published output through the held `folder` fd
-/// (from [`hold_folder`]); only pre-workspace checks look up the folder by name.
+#[cfg(test)]
 fn extract_using(
     archive: &Path,
     destination: &Path,
@@ -377,6 +455,31 @@ fn extract_using(
     password: Option<&str>,
     progress: &mut crate::Progress<'_>,
     engine: &mut Engine<'_>,
+) -> Result<Extraction, ui::Presented> {
+    extract_within(
+        archive,
+        destination,
+        folder,
+        password,
+        progress,
+        engine,
+        &mut Resolver::unasked(Operation::Extract),
+        &mut Journal::new(&mut History::default()),
+    )
+}
+
+/// Like [`create_using`], reaches the workspace and published output through the held `folder` fd
+/// (from [`hold_folder`]); only pre-workspace checks look up the folder by name.
+#[allow(clippy::too_many_arguments)]
+fn extract_within(
+    archive: &Path,
+    destination: &Path,
+    folder: &OwnedFd,
+    password: Option<&str>,
+    progress: &mut crate::Progress<'_>,
+    engine: &mut Engine<'_>,
+    resolver: &mut Resolver<'_>,
+    journal: &mut Journal<'_>,
 ) -> Result<Extraction, ui::Presented> {
     engine.check()?;
     if password.is_some_and(|password| password.contains('\n') || password.contains('\r')) {
@@ -410,7 +513,9 @@ fn extract_using(
     if let Some(message) = files::name_complaint(destination_name) {
         return Err(message.into());
     }
-    ensure_new_destination(destination, destination_name)?;
+    if !resolver.asks() {
+        ensure_new_destination(destination, destination_name)?;
+    }
     if !is_archive(archive) {
         return Err(ui::format_presented(
             "{name} is not a supported archive.",
@@ -442,18 +547,22 @@ fn extract_using(
             .map_err(could_not_prepare)?;
         // Uncompressing the tarball and then unpacking the tar inside it are
         // two passes, so each one is half of the wait.
-        match engine.extract_one(
-            Packed::Chosen(&volumes),
-            &outer,
-            password,
-            &scratch,
-            &name,
-            &mut |percent| {
-                reported.step(0, 50, percent);
-            },
-        )? {
-            ExtractionStep::Done => {}
-            ExtractionStep::PasswordNeeded => return Ok(Extraction::PasswordNeeded),
+        let mut first = |percent| reported.step(0, 50, percent);
+        if is_zstandard(archive) {
+            let inner = outer.join("archive.tar");
+            engine.decompress_zstandard(&volumes, &inner, 0o600, &scratch, &name, &mut first)?;
+        } else {
+            match engine.extract_one(
+                Packed::Chosen(&volumes),
+                &outer,
+                password,
+                &scratch,
+                &name,
+                &mut first,
+            )? {
+                ExtractionStep::Done => {}
+                ExtractionStep::PasswordNeeded => return Ok(Extraction::PasswordNeeded),
+            }
         }
         engine.check()?;
         let inner = one_regular_file(&scratch, "outer").ok_or_else(|| {
@@ -477,6 +586,11 @@ fn extract_using(
             ExtractionStep::Done => {}
             ExtractionStep::PasswordNeeded => return Ok(Extraction::PasswordNeeded),
         }
+    } else if is_zstandard(archive) {
+        // One compressed file, under the name it had before its ending.
+        let file = contents.join(extraction_name(archive));
+        let mut whole = |percent| reported.step(0, 100, percent);
+        engine.decompress_zstandard(&volumes, &file, 0o666, &scratch, &name, &mut whole)?;
     } else {
         match engine.extract_one(
             Packed::Chosen(&volumes),
@@ -505,7 +619,50 @@ fn extract_using(
         .map_err(|_| unchecked())?;
     validate_extracted_tree_cancellable(&extracted, &name, engine.cancelled)?;
     engine.check()?;
-    scratch.publish("contents", &extracted, folder, destination_name, unchecked)?;
+    // An archive of one folder already has a folder around everything in it,
+    // so that one takes the new name rather than standing alone in another.
+    let inner = single_folder(&extracted).map_err(|_| unchecked())?;
+    if resolver.asks() {
+        let workspace = scratch.directory.try_clone().map_err(|_| unchecked())?;
+        let (from, name, held) = match inner {
+            Some((inner, held)) => (fs::File::from(extracted), inner, held),
+            None => (workspace, OsString::from("contents"), extracted),
+        };
+        let held = fs::File::from(held);
+        let into = fs::File::from(folder.try_clone().map_err(|_| unchecked())?);
+        let placed = crate::moving::place_extracted(
+            &crate::moving::Extracted {
+                from: &from,
+                name: &name,
+                held: &held,
+                archive,
+            },
+            &into,
+            parent,
+            OsStr::new(destination_name),
+            resolver,
+            journal,
+            engine.cancelled,
+        )?;
+        reported.say(100);
+        return Ok(match placed {
+            crate::moving::Moved::Skipped => Extraction::Skipped,
+            crate::moving::Moved::To(place) | crate::moving::Moved::Merged { into: place, .. } => {
+                Extraction::Done(place)
+            }
+        });
+    }
+    match inner {
+        Some((inner, held)) => publish(
+            &extracted,
+            &inner,
+            &held,
+            folder,
+            destination_name,
+            unchecked,
+        )?,
+        None => scratch.publish("contents", &extracted, folder, destination_name, unchecked)?,
+    }
     reported.say(100);
     Ok(Extraction::Done(destination.to_path_buf()))
 }
@@ -562,6 +719,16 @@ impl Engine<'_> {
         check_cancelled(self.cancelled)
     }
 
+    /// Whether work done in this process has to end: Stop, or the free space that is left.
+    fn interrupted(&mut self) -> bool {
+        self.cancelled.load(Ordering::Relaxed) || self.reserve.check().is_err()
+    }
+
+    /// Why [`Self::interrupted`] work ended.
+    fn interruption(&self) -> ui::Presented {
+        self.reserve.stopped().cloned().unwrap_or_else(stopped)
+    }
+
     fn run(
         &mut self,
         command: Command,
@@ -580,7 +747,7 @@ impl Engine<'_> {
         self.check()?;
         // An engine retired for the reserve says why, rather than that the
         // person stopped it.
-        output.ok_or_else(|| self.reserve.stopped().cloned().unwrap_or_else(stopped))
+        output.ok_or_else(|| self.interruption())
     }
 
     fn create_one(
@@ -856,17 +1023,32 @@ fn is_regular_file(opened: &OwnedFd) -> std::io::Result<bool> {
     Ok(rustix::fs::FileType::from_raw_mode(status.st_mode) == rustix::fs::FileType::RegularFile)
 }
 
-/// Matches the exact follow-on volume names 7-Zip opens (`Zip/ZipIn.cpp`, `Rar/RarVol.h`) and no
-/// others; other formats File Explorer extracts are single-volume.
+/// Matches the exact follow-on volume names 7-Zip opens (`Zip/ZipIn.cpp`, `Rar/RarVol.h`,
+/// `SplitHandler.cpp`) and no others; other formats File Explorer extracts are single-volume.
 fn is_volume_of(archive: &OsStr, candidate: &OsStr) -> bool {
     let (archive, candidate) = (archive.as_bytes(), candidate.as_bytes());
     if let Some(set) = ZipSet::of(archive) {
         set.has_volume(candidate)
     } else if let Some(set) = RarSet::of(archive) {
         set.has_volume(candidate)
+    } else if let Some(base) = split_base(archive) {
+        // `x.7z.002` to `x.7z.999`, then `x.7z.1000` and on.
+        candidate.strip_prefix(base).is_some_and(|number| {
+            number.len() >= 3
+                && number.iter().all(u8::is_ascii_digit)
+                && (number.len() == 3 || number[0] != b'0')
+                && !matches!(number, b"000" | b"001")
+        })
     } else {
         false
     }
+}
+
+/// The name of a split 7z archive's first part `x.7z.001` through its last dot.
+fn split_base(archive: &[u8]) -> Option<&[u8]> {
+    let base = archive.strip_suffix(b"001")?;
+    let ending = base.len().checked_sub(4)?;
+    base[ending..].eq_ignore_ascii_case(b".7z.").then_some(base)
 }
 
 /// The volumes of a ZIP set, which 7-Zip reads before the chosen `x.zip`,
@@ -1305,6 +1487,12 @@ fn explain_failure(action: ArchiveOperation, errors: &[u8]) -> ui::Presented {
         ));
     }
     let errors = String::from_utf8_lossy(errors).to_lowercase();
+    // 7-Zip's own words begin the line; a name from the archive can only follow them.
+    let says = |start: &str| {
+        errors
+            .lines()
+            .any(|line| line.trim_start().starts_with(start))
+    };
     if errors.contains("no space left on device") {
         space_reserve::not_enough_space()
     } else if errors.contains("permission denied") {
@@ -1325,10 +1513,24 @@ fn explain_failure(action: ArchiveOperation, errors: &[u8]) -> ui::Presented {
         // distinguish them.
         ui::Presented::from(ui::owned("The protected archive workspace could not start. Close and reopen File Explorer, then try again.", &[]))
     } else {
-        ui::Presented::from(ui::owned(
-            "The archive is damaged, incomplete, or uses a method this machine does not support.",
-            &[],
-        ))
+        let reason = if says("error: unsupported method") {
+            "archive.unsupported"
+        } else if errors
+            .lines()
+            .any(|line| line.contains("errno=36 :") && line.trim_start().starts_with("error: "))
+        {
+            match action {
+                ArchiveOperation::Create => "archive.create.name_too_long",
+                ArchiveOperation::Read => "archive.name_too_long",
+            }
+        } else if says("unexpected end of archive") || says("error: unexpected end of data") {
+            "archive.incomplete"
+        } else if says("error: crc failed") || says("error: data error") || says("headers error") {
+            "archive.damaged"
+        } else {
+            "The archive is damaged, incomplete, or uses a method this machine does not support."
+        };
+        ui::owned(reason, &[]).into()
     }
 }
 
@@ -1357,25 +1559,54 @@ fn is_compressed_tar(path: &Path) -> bool {
         .unwrap_or_default()
         .to_lowercase();
     [
-        ".tar.gz", ".tgz", ".tar.bz2", ".tbz", ".tbz2", ".tar.xz", ".txz",
+        ".tar.gz", ".tgz", ".tar.bz2", ".tbz", ".tbz2", ".tar.xz", ".txz", ".tar.zst", ".tzst",
     ]
     .iter()
     .any(|suffix| lower.ends_with(suffix))
 }
 
+fn is_zstandard(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| {
+        extension.eq_ignore_ascii_case("zst") || extension.eq_ignore_ascii_case("tzst")
+    })
+}
+
 fn tar_name(name: &str) -> String {
-    let lower = name.to_lowercase();
-    for suffix in [".tar.gz", ".tar.bz2", ".tar.xz"] {
-        if lower.ends_with(suffix) {
-            return name[..name.len() - suffix.len()].to_owned() + ".tar";
+    with_creation_preset(name, ".tar")
+}
+
+/// The one folder that is everything `contents` holds, held open. A link or anything else that
+/// is no real folder does not count, nor does a folder its owner may not change: the kernel moves
+/// none such into another place.
+fn single_folder(contents: &OwnedFd) -> std::io::Result<Option<(OsString, OwnedFd)>> {
+    let mut only = None;
+    let mut entries = rustix::fs::Dir::read_from(contents)?;
+    while let Some(entry) = entries.read() {
+        let entry = entry?;
+        let name = entry.file_name();
+        if name == c"." || name == c".." {
+            continue;
         }
-    }
-    for suffix in [".tgz", ".tbz", ".tbz2", ".txz"] {
-        if lower.ends_with(suffix) {
-            return name[..name.len() - suffix.len()].to_owned() + ".tar";
+        if only.is_some() {
+            return Ok(None);
         }
+        only = Some(OsStr::from_bytes(name.to_bytes()).to_owned());
     }
-    "Archive.tar".to_owned()
+    let Some(name) = only else {
+        return Ok(None);
+    };
+    let held = match rustix::fs::openat(
+        contents,
+        &name,
+        OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
+        Ok(held) => held,
+        Err(rustix::io::Errno::NOTDIR | rustix::io::Errno::LOOP) => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let changeable = rustix::fs::fstat(&held)?.st_mode & 0o700 == 0o700;
+    Ok(changeable.then_some((name, held)))
 }
 
 fn one_regular_file(scratch: &Scratch, name: &str) -> Option<PathBuf> {
@@ -1682,8 +1913,7 @@ impl Scratch {
         Ok(held)
     }
 
-    /// Atomically no-replace-renames `name` into the held `folder` fd as `shown` only while `name`
-    /// still refers to `held` (else `replaced`), surviving concurrent renames or moves of `folder`.
+    /// [`publish`] of something that stands in the workspace itself.
     fn publish(
         &self,
         name: &str,
@@ -1692,40 +1922,58 @@ impl Scratch {
         shown: &str,
         replaced: impl FnOnce() -> ui::Presented,
     ) -> Result<(), ui::Presented> {
-        let identity = |status: rustix::fs::Stat| (status.st_dev, status.st_ino);
-        let named = rustix::fs::statat(&self.directory, name, AtFlags::SYMLINK_NOFOLLOW)
-            .map(identity)
-            .ok();
-        if named.is_none() || named != rustix::fs::fstat(held).map(identity).ok() {
-            return Err(replaced());
-        }
-        renameat_with(&self.directory, name, folder, shown, RenameFlags::NOREPLACE).map_err(
-            |error| {
-                if error == rustix::io::Errno::EXIST {
-                    ui::format_presented(
-                        "Something here is already called {name}.",
-                        &[("name", shown)],
-                        "File operation failed",
-                        shown.to_owned(),
-                    )
-                } else {
-                    ui::format_presented(
-                        "Could not finish {name}: {error}",
-                        &[("name", shown), ("error", &error.to_string())],
-                        "File operation failed",
-                        format!("{shown}\n{error}"),
-                    )
-                }
-            },
+        publish(
+            &self.directory,
+            OsStr::new(name),
+            held,
+            folder,
+            shown,
+            replaced,
         )
     }
-
     fn inside(&self, host: &Path) -> PathBuf {
         let relative = host
             .strip_prefix(&self.path)
             .expect("only paths in the workspace are handed to the engine");
         Path::new(WORKSPACE).join(relative)
     }
+}
+
+/// Atomically no-replace-renames `name` in `from` into the held `folder` fd as `shown` only while
+/// `name` still refers to `held` (else `replaced`), surviving concurrent renames or moves of
+/// `folder`.
+fn publish(
+    from: &impl AsFd,
+    name: &OsStr,
+    held: &OwnedFd,
+    folder: &OwnedFd,
+    shown: &str,
+    replaced: impl FnOnce() -> ui::Presented,
+) -> Result<(), ui::Presented> {
+    let identity = |status: rustix::fs::Stat| (status.st_dev, status.st_ino);
+    let named = rustix::fs::statat(from, name, AtFlags::SYMLINK_NOFOLLOW)
+        .map(identity)
+        .ok();
+    if named.is_none() || named != rustix::fs::fstat(held).map(identity).ok() {
+        return Err(replaced());
+    }
+    renameat_with(from, name, folder, shown, RenameFlags::NOREPLACE).map_err(|error| {
+        if error == rustix::io::Errno::EXIST {
+            ui::format_presented(
+                "Something here is already called {name}.",
+                &[("name", shown)],
+                "File operation failed",
+                shown.to_owned(),
+            )
+        } else {
+            ui::format_presented(
+                "Could not finish {name}: {error}",
+                &[("name", shown), ("error", &error.to_string())],
+                "File operation failed",
+                format!("{shown}\n{error}"),
+            )
+        }
+    })
 }
 
 impl Drop for Scratch {
@@ -1815,23 +2063,41 @@ mod tests {
 
     #[test]
     fn archive_names_formats_volumes_tools_and_changed_marker() {
-        const ARCHIVES: &str = "things.zip things.ZIP things.7z things.tar things.tar.gz things.tgz things.tar.bz2 things.tbz2 things.tar.xz things.txz things.rar";
+        const ARCHIVES: &str = "things.zip things.ZIP things.7z things.tar things.tar.gz things.tgz things.tar.bz2 things.tbz2 things.tar.xz things.txz things.rar things.tar.zst things.TZST things.zst things.7z.001";
         for n in ARCHIVES.split_whitespace() {
             assert!(is_archive(Path::new(n)), "{n}");
         }
-        for n in ["things", "things.txt", "things.zip.txt"] {
+        for n in [
+            "things",
+            "things.txt",
+            "things.zip.txt",
+            "things.7z.002",
+            "things.001",
+        ] {
             assert!(!is_archive(Path::new(n)), "{n}");
         }
         assert_eq!(extraction_name(Path::new("holiday.tar.gz")), "holiday");
         assert_eq!(extraction_name(Path::new("backup.7z")), "backup");
+        assert_eq!(extraction_name(Path::new("backup.7z.001")), "backup");
+        assert_eq!(extraction_name(Path::new("backup.tar.zst")), "backup");
+        assert_eq!(extraction_name(Path::new("notes.txt.zst")), "notes.txt");
 
-        const CREATE_OK: &str = "Archive.zip Archive.7z Archive.tar Archive.tar.gz Archive.tgz Archive.tar.bz2 Archive.tbz2 Archive.tar.xz Archive.txz";
+        const CREATE_OK: &str = "Archive.zip Archive.7z Archive.tar Archive.tar.gz Archive.tgz Archive.tar.bz2 Archive.tbz2 Archive.tar.xz Archive.txz Archive.tar.zst Archive.tzst";
         for n in CREATE_OK.split_whitespace() {
             check_creation_name(n).unwrap_or_else(|e| panic!("{n}: {e}"));
         }
         let err = check_creation_name("Archive.rar").expect_err("RAR creation refused");
         assert!(err.contains(".zip") && err.contains(".7z"), "{err}");
         assert!(check_creation_name("../Archive.zip").is_err());
+        for (name, preset, want) in [
+            ("Archive.zip", ".tar.zst", "Archive.tar.zst"),
+            ("v1.2.TAR.GZ", ".7z", "v1.2.7z"),
+            ("notes", ".zip", "notes.zip"),
+            ("Ünïcode.tzst", ".tar.gz", "Ünïcode.tar.gz"),
+        ] {
+            assert_eq!(super::with_creation_preset(name, preset), want);
+            check_creation_name(want).unwrap();
+        }
         assert_eq!(creation_name(&[PathBuf::from("report.txt")]), "report.zip");
         assert_eq!(creation_name(&[PathBuf::from("Photos")]), "Photos.zip");
         assert_eq!(
@@ -1859,6 +2125,8 @@ mod tests {
             ("x.zip", "x.z01 x.z09 x.z10 x.z100"),
             ("X.ZIP", "X.Z01 X.Z12"),
             ("x.Zip", "x.Z01"),
+            ("x.7z.001", "x.7z.002 x.7z.010 x.7z.999 x.7z.1000"),
+            ("x.7Z.001", "x.7Z.002"),
         ];
         const VOL_NO: &[(&str, &str)] = &[
             ("x.part1.rar", "x.part1.rar x.part0.rar x.part0002.rar x.part02.rar x.part.rar x.partA.rar y.part2.rar x.part2.RAR x.part2.zip x.part2.rar.txt"),
@@ -1871,6 +2139,8 @@ mod tests {
             ("x.zipx", "x.z01 x.zx01 x.zx1"),
             ("x.7z", "x.7z.001 x.7z.002 x.001"),
             ("x.tar.gz", "x.tar.gz.001 x.tar"),
+            ("x.7z.001", "x.7z.001 x.7z.000 x.7z.02 x.7z.0002 x.7z.00a x.7z y.7z.002 x.7Z.002"),
+            ("x.001", "x.002"),
         ];
         for (list, want) in [(VOL_YES, true), (VOL_NO, false)] {
             for &(archive, cands) in list {
@@ -1887,6 +2157,40 @@ mod tests {
             super::ArchiveOperation::Read,
         ] {
             assert_eq!(super::explain_failure(action, changed.as_bytes()).text, msg);
+        }
+        let s = TestDirectory::new("free-names");
+        let free = |name: &str| super::free_name(&s.path, name, super::creation_stem(name));
+        assert_eq!(free("Photos.tar.zst").as_deref(), Some("Photos.tar.zst"));
+        put(s.path.join("Photos.tar.zst"), "taken");
+        symlink("nowhere", s.path.join("Photos 2.tar.zst")).unwrap();
+        assert_eq!(free("Photos.tar.zst").as_deref(), Some("Photos 3.tar.zst"));
+        assert_eq!(free("Photos.zip").as_deref(), Some("Photos.zip"));
+        assert_eq!(
+            super::free_name(&s.path.join("gone/Photos.tar.zst"), "a", 9),
+            None
+        );
+
+        for (said, key) in [
+            ("ERROR: Unsupported Method : a.txt", "archive.unsupported"),
+            (
+                "ERROR: Cannot open output file : errno=36 : File name too long : a",
+                "archive.name_too_long",
+            ),
+            (
+                "Open ERROR: Cannot open the file as [7z] archive\n\nERRORS:\nUnexpected end of archive",
+                "archive.incomplete",
+            ),
+            ("ERROR: CRC Failed : a.txt", "archive.damaged"),
+            (
+                "ERROR: Something new : unsupported method errno=36 crc failed.txt",
+                "The archive is damaged, incomplete, or uses a method this machine does not support.",
+            ),
+        ] {
+            assert_eq!(
+                super::explain_failure(super::ArchiveOperation::Read, said.as_bytes()).text,
+                crate::explorer_locale::text(key),
+                "{said}"
+            );
         }
         assert_eq!(
             (SEVEN_ZIP_PATH, BUBBLEWRAP_PATH),
@@ -1965,7 +2269,7 @@ mod tests {
             assert!(!link_dest.join("reports").exists(), "{suffix}");
         }
 
-        for suffix in ["tar.gz", "tar.bz2", "tar.xz"] {
+        for suffix in ["tar.gz", "tar.bz2", "tar.xz", "tar.zst", "tzst"] {
             let s = TestDirectory::new(&format!("tarball-{}", suffix.replace('.', "-")));
             let src = s.path.join("entry.txt");
             put(&src, "inside");
@@ -2277,6 +2581,118 @@ mod tests {
         fn(&Path),
         &'static [&'static str],
     );
+
+    /// Pack `what`, which lies below `s`, and unpack it into a folder of its own.
+    fn repacked(s: &TestDirectory, archive: &str, what: &[&str]) -> PathBuf {
+        let sources: Vec<_> = what.iter().map(|name| s.path.join(name)).collect();
+        let archive = s.path.join(archive);
+        pack(&sources, &archive).unwrap();
+        let destination = s
+            .path
+            .join(format!("out of {}", archive.file_name().unwrap().display()));
+        assert_eq!(
+            unpack(&archive, &destination, None).unwrap(),
+            Extraction::Done(destination.clone())
+        );
+        destination
+    }
+
+    #[test]
+    fn an_archive_of_one_folder_is_that_folder_and_every_other_gets_one_around_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let s = TestDirectory::new("single-root");
+        fs::create_dir_all(s.path.join("project/src")).unwrap();
+        put(s.path.join("project/src/main.rs"), "fn main() {}");
+        put(s.path.join("notes.txt"), "beside it");
+        symlink("project", s.path.join("link")).unwrap();
+        for ending in ["zip", "7z", "tar.gz", "tar.zst"] {
+            let one = repacked(&s, &format!("one.{ending}"), &["project"]);
+            assert_eq!(names_in(&one), ["src"], "{ending}");
+            assert_eq!(
+                fs::read_to_string(one.join("src/main.rs")).unwrap(),
+                "fn main() {}"
+            );
+            let two = repacked(&s, &format!("two.{ending}"), &["project", "notes.txt"]);
+            assert_eq!(names_in(&two), ["notes.txt", "project"], "{ending}");
+            let file = repacked(&s, &format!("file.{ending}"), &["notes.txt"]);
+            assert_eq!(names_in(&file), ["notes.txt"], "{ending}");
+            let link = repacked(&s, &format!("link.{ending}"), &["link"]);
+            assert_eq!(names_in(&link), ["link"], "{ending}");
+            assert!(link.join("link").is_symlink());
+        }
+        // The kernel moves no folder its owner may not write to, so such a one stays inside.
+        let holder = s.path.join("holder");
+        fs::create_dir_all(holder.join("locked")).unwrap();
+        let found = || {
+            super::single_folder(&hold(&holder))
+                .unwrap()
+                .map(|(name, _)| name)
+        };
+        assert_eq!(found().as_deref(), Some(OsStr::new("locked")));
+        fs::set_permissions(holder.join("locked"), fs::Permissions::from_mode(0o555)).unwrap();
+        assert_eq!(found(), None);
+
+        let taken = s.path.join("taken");
+        fs::create_dir(&taken).unwrap();
+        assert!(unpack(&s.path.join("one.zip"), &taken, None).is_err());
+        assert!(names_in(&taken).is_empty());
+    }
+
+    #[test]
+    fn a_single_compressed_file_keeps_its_name_and_a_damaged_one_leaves_nothing() {
+        let s = TestDirectory::new("zstandard-file");
+        put(s.path.join("notes.txt"), "remember this");
+        pack(&[s.path.join("notes.txt")], &s.path.join("bundle.tar.zst")).unwrap();
+        // The tar around the file is what a plain `.zst` of it would hold.
+        fs::rename(s.path.join("bundle.tar.zst"), s.path.join("inner.bin.zst")).unwrap();
+        let destination = s.path.join("plain");
+        unpack(&s.path.join("inner.bin.zst"), &destination, None).unwrap();
+        assert_eq!(names_in(&destination), ["inner.bin"]);
+
+        let whole = fs::read(s.path.join("inner.bin.zst")).unwrap();
+        let text = crate::explorer_locale::text;
+        for (bytes, reason) in [
+            (&whole[..whole.len() / 2], "archive.incomplete"),
+            (b"this is not an archive".as_slice(), "archive.damaged"),
+        ] {
+            put(s.path.join("broken.tar.zst"), bytes);
+            let destination = s.path.join("broken");
+            let refused = unpack(&s.path.join("broken.tar.zst"), &destination, None).unwrap_err();
+            assert!(refused.contains("broken.tar.zst"), "{refused}");
+            assert!(refused.contains(text(reason)), "{refused}");
+            assert!(!destination.exists());
+        }
+        assert!(names_in(&s.path)
+            .iter()
+            .all(|name| !name.to_string_lossy().starts_with(".seeddesk-")));
+    }
+
+    #[test]
+    fn a_split_archive_is_read_from_every_part_and_a_missing_one_is_said() {
+        let s = TestDirectory::new("split-7z");
+        let body: Vec<u8> = (0_u32..40_000)
+            .flat_map(|index| index.wrapping_mul(0x9e37_79b9).to_le_bytes())
+            .collect();
+        put(s.path.join("data"), &body);
+        let packed = Command::new(SEVEN_ZIP_PATH)
+            .args(["a", "-mx0", "-v60k", "split.7z", "data"])
+            .current_dir(&s.path)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_ok(&packed);
+        assert!(s.path.join("split.7z.003").is_file());
+        let destination = s.path.join("whole");
+        unpack(&s.path.join("split.7z.001"), &destination, None).unwrap();
+        assert_eq!(fs::read(destination.join("data")).unwrap(), body);
+
+        fs::remove_file(s.path.join("split.7z.002")).unwrap();
+        let refused = unpack(&s.path.join("split.7z.001"), &s.path.join("part"), None).unwrap_err();
+        assert!(
+            refused.contains(crate::explorer_locale::text("archive.incomplete")),
+            "{refused}"
+        );
+    }
 
     #[test]
     fn multi_volume_zip_sets_extract_from_their_volumes_beside_them() {

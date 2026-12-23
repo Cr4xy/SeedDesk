@@ -4,6 +4,7 @@
 
 pub mod align;
 pub mod audio;
+pub mod letters;
 pub mod mel;
 pub mod models;
 pub mod store;

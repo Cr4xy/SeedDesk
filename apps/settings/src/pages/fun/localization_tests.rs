@@ -6,7 +6,7 @@ fn german_fun_rebuilds_every_label_but_keeps_control_ids_and_external_error() {
     let mut settings = Settings::new();
     settings.appearance = Some(Snapshot::default());
     let external = "Provider {count}: Grüße 日本語";
-    settings.error = Some(Failure::External(external.into()));
+    settings.failures.refuse(external.into());
     let english = settings.view();
     regional::with_preferences(
         &Preferences {

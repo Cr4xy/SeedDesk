@@ -1535,7 +1535,45 @@ fn remove_release_executables(release: &Path) -> Result<()> {
     Ok(())
 }
 
+/// How many genuine gate rejections in a row one batch may collect before the
+/// manager stops for a person. Resuming allows as many again.
+pub(super) const VALIDATION_FAILURES_BEFORE_A_PERSON_DECIDES: u32 = 5;
+
+/// Why the batch waits for a person instead of going to one more repair, or
+/// `None` while automatic repairs may go on. The repair itself is registered
+/// either way, so resuming carries on with it.
+fn repeated_validation_failure_hold(state: &PersistentState) -> Option<(String, String)> {
+    let failures = state.validation_failures_since_merge;
+    if failures == 0 || !failures.is_multiple_of(VALIDATION_FAILURES_BEFORE_A_PERSON_DECIDES) {
+        return None;
+    }
+    let log = state
+        .integration
+        .validation
+        .as_ref()
+        .map(|validation| {
+            format!(
+                " The last output is at {}.",
+                validation.output_path.display()
+            )
+        })
+        .unwrap_or_default();
+    Some((
+        bounded(&format!(
+            "The changes waiting to land failed their checks {failures} times in a row, and no \
+             automatic repair fixed them. Merging has stopped until you decide how to go on"
+        )),
+        bounded(&format!(
+            "Read the repair chat to see what was tried.{log} To let the automatic repairs try \
+             up to {VALIDATION_FAILURES_BEFORE_A_PERSON_DECIDES} more times, run this in {}: \
+             target/release/seeddesk-merge-manager --repo \"$PWD\" resume",
+            state.repository_root.display()
+        )),
+    ))
+}
+
 pub(super) fn register_validation_failure(shared: &Shared, integration_oid: &str) -> Result<()> {
+    let log = failed_validation_log(shared, integration_oid);
     let capacity = current_repair_capacity(shared)?;
     let enabled = enabled_providers(shared)?;
     let new_operation_id = Uuid::new_v4().to_string();
@@ -1569,6 +1607,7 @@ pub(super) fn register_validation_failure(shared: &Shared, integration_oid: &str
         let operation_id = existing_operation_id.unwrap_or_else(|| new_operation_id.clone());
         let mut escalation = None;
         let mut waiting_for_capacity = None;
+        let hold = repeated_validation_failure_hold(&state.persistent);
         if !state
             .persistent
             .repairs
@@ -1657,12 +1696,29 @@ pub(super) fn register_validation_failure(shared: &Shared, integration_oid: &str
                     .recorded_backend()
                     .ok_or_else(|| anyhow!("the validation repair model has no backend"))?,
             };
+            // A chat that carries on holds what its earlier models tried, so
+            // the next one is told it is not the first. A new chat starts over.
+            let attempt = predecessor
+                .as_ref()
+                .filter(|_| inherited_chat.is_some())
+                .map_or(0, |predecessor| predecessor.attempt);
+            let failure = validation_failure_context(&state.persistent, log.as_deref());
             let protected = state.persistent.stable_repair_authorization.clone();
             make_repair_room(
                 &shared.paths.archive_path,
                 &mut state.persistent.repairs,
                 protected.as_deref(),
             )?;
+            // Only the repair at work needs its context; the settled ones
+            // would carry theirs in every snapshot.
+            for settled in &mut state.persistent.repairs {
+                if matches!(
+                    settled.status,
+                    RepairStatus::Approved | RepairStatus::Rejected | RepairStatus::Superseded
+                ) {
+                    settled.failure = None;
+                }
+            }
             state.persistent.repairs.push(RepairRecord {
                 operation_id: operation_id.clone(),
                 operation: GitOperationKind::ValidationFailure,
@@ -1676,12 +1732,14 @@ pub(super) fn register_validation_failure(shared: &Shared, integration_oid: &str
                 target_oid: integration_oid.to_owned(),
                 resulting_oid: None,
                 status: RepairStatus::AwaitingEdits,
-                attempt: 0,
+                attempt,
+                returned_results: 0,
                 created_unix_ms: unix_millis(),
                 repair_chat: inherited_chat,
                 instruction_id: None,
                 notice: None,
                 repositories,
+                failure: Some(failure),
             });
         }
         let proposal_status = ProposalStatus::AwaitingConflictRepair {
@@ -1691,7 +1749,19 @@ pub(super) fn register_validation_failure(shared: &Shared, integration_oid: &str
             find_proposal_mut(&mut state.persistent.proposals, owner_id)?.status =
                 proposal_status.clone();
         }
-        if let Some(wait) = waiting_for_capacity {
+        if let Some((reason, recovery)) = hold {
+            // The same durable write that registers the repair holds it, so no
+            // window and no restart sees it running first.
+            let _ = shared.set_phase_locked(
+                &mut state,
+                ManagerPhase::Blocked {
+                    reason: reason.clone(),
+                    recovery: recovery.clone(),
+                },
+            )?;
+            shared
+                .record_event_locked(&mut state, ManagerEventKind::Blocked { reason, recovery })?;
+        } else if let Some(wait) = waiting_for_capacity {
             set_repair_capacity_wait_locked(shared, &mut state, &operation_id, wait)?;
         } else {
             set_repair_chat_phase_locked(shared, &mut state, &operation_id)?;

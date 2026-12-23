@@ -218,3 +218,42 @@ fn the_service_is_a_socket_file_in_the_accounts_runtime_directory() {
     );
     assert_eq!(SOCKET_NAME, "seeddesk-session-gvfs");
 }
+
+#[test]
+fn an_entry_carries_its_date_and_older_entries_without_one_still_read() {
+    let mut entry = Entry {
+        name: "a.jpg".into(),
+        display_name: "a.jpg".into(),
+        kind: ObjectKind::File,
+        size: Some(3),
+        modified: Some(1_700_000_000),
+    };
+    let written = serde_json::to_string(&entry).unwrap();
+    assert_eq!(serde_json::from_str::<Entry>(&written).unwrap(), entry);
+    entry.modified = None;
+    let dateless = r#"{"name":"a.jpg","display_name":"a.jpg","kind":"file","size":3}"#;
+    assert_eq!(serde_json::from_str::<Entry>(dateless).unwrap(), entry);
+    assert_eq!(serde_json::to_string(&entry).unwrap(), dateless);
+}
+
+#[test]
+fn a_listing_goes_on_at_any_offset() {
+    let handle = Handle {
+        service: "a".repeat(32),
+        id: "b".repeat(32),
+        epoch: 1,
+    };
+    for offset in [1, 4096, 4097, 1_000_000, u32::MAX] {
+        let request = Request::EnumerateLeased {
+            object: ObjectRef {
+                mount: handle.clone(),
+                relative_path: "DCIM/Camera".into(),
+            },
+            cursor: Some(ListingCursor {
+                handle: handle.clone(),
+                offset,
+            }),
+        };
+        assert_eq!(request.validate(), Ok(()), "{offset}");
+    }
+}

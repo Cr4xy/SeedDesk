@@ -1,7 +1,7 @@
-//! Builds one hit-test inventory for AT-SPI (`seeddesk_ui::accessibility`) and the F6/Tab keyboard
-//! ring (cards take Tab, never focus automatically; non-Escape keys exit and propagate). Granting
-//! buttons require holding Enter for 1s after landing on them so reflex or pre-held keys never
-//! grant.
+//! Builds one hit-test inventory for AT-SPI (`seeddesk_ui::accessibility`) and the keyboard ring,
+//! which Tab walks control by control and F6 landmark by landmark (cards take Tab, never focus
+//! automatically; non-Escape keys exit and propagate). Granting buttons require holding Enter for
+//! 1s after landing on them so reflex or pre-held keys never grant.
 
 use super::*;
 use crate::fill_rect;
@@ -175,6 +175,49 @@ pub(crate) fn is_card_control(target: ClickTarget) -> bool {
             | ClickTarget::CancelPreparedChat
             | ClickTarget::TakeoverControl(_)
     )
+}
+
+/// The parts of the window F6 goes between, where Tab and the arrows go from
+/// one control to the next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Landmark {
+    Sidebar,
+    Header,
+    Main,
+    Composer,
+}
+
+impl Landmark {
+    pub(crate) const ORDER: [Self; 4] = [Self::Sidebar, Self::Header, Self::Main, Self::Composer];
+}
+
+/// The landmark a control belongs to wherever it stands: a short window
+/// scrolls its header with the page, and a narrow one puts the header's
+/// controls in a panel. `None` leaves it to the side of the window it is on.
+fn landmark_of_target(target: ClickTarget) -> Option<Landmark> {
+    match target {
+        ClickTarget::WindowControl(_)
+        | ClickTarget::AttentionBadge
+        | ClickTarget::RestartSeedDesk
+        | ClickTarget::BlockedRestart
+        | ClickTarget::OpenFlakeGate
+        | ClickTarget::OpenWorktree
+        | ClickTarget::HeaderActions
+        | ClickTarget::PointAtWidget
+        | ClickTarget::StopAgent
+        | ClickTarget::TakeOver
+        | ClickTarget::OpenChangedFiles
+        | ClickTarget::VmControl
+        | ClickTarget::WatchVm
+        | ClickTarget::ChatSettings
+        | ClickTarget::Candidate(_)
+        | ClickTarget::BlockedTry
+        | ClickTarget::CandidateAdvisory => Some(Landmark::Header),
+        ClickTarget::MessageField | ClickTarget::MessageFieldEdge | ClickTarget::HandTurn(_) => {
+            Some(Landmark::Composer)
+        }
+        _ => None,
+    }
 }
 
 /// The roles a press does something on, which the ring stops at: not the
@@ -410,7 +453,9 @@ impl Mutator {
             if self.manager_detail.is_some() {
                 targets.push(ClickTarget::CloseManagerEvent);
             } else {
-                if self
+                if !self.manager_card_stands() {
+                    // What was asked here is no longer asked.
+                } else if self
                     .merge_manager_model
                     .unexpected_repair_decision()
                     .is_some()
@@ -420,22 +465,11 @@ impl Mutator {
                         ClickTarget::AcceptUnexpectedRepair,
                         ClickTarget::OpenMergeRepairChat,
                     ]);
-                } else if let Some(question) = self.merge_manager_model.dependency_approval() {
-                    let dep_layout = manager_dependency_layout(
-                        self.sidebar_width,
-                        self.width as i32,
-                        self.content_page_height() as i32,
-                        self.content_top(),
-                        question,
-                    );
-                    if dep_layout.decline.is_some() {
+                } else if let Some(layout) = self.dependency_card() {
+                    if layout.decline.is_some() {
                         targets.push(ClickTarget::DeclineDependencyLanding);
                     }
-                    for (index, row) in dep_layout.rows.iter().enumerate() {
-                        if row.approve.is_some() {
-                            targets.push(ClickTarget::ApproveDependencyRelease(index));
-                        }
-                    }
+                    targets.extend(self.dependency_approval_targets());
                 } else if self.merge_manager_model.stoppable_validation().is_some() {
                     targets.push(ClickTarget::StopManagerValidation);
                 }
@@ -444,12 +478,10 @@ impl Mutator {
                     self.width as i32,
                     self.content_page_height() as i32,
                     self.content_top(),
-                    manager_banner(&self.merge_manager_model),
+                    self.shown_manager_banner(),
                 );
                 let shown = self
-                    .merge_manager_model
-                    .entries
-                    .len()
+                    .manager_row_count()
                     .saturating_sub(self.manager_scroll)
                     .min(layout.capacity);
                 targets.extend((0..shown).map(ClickTarget::ManagerEvent));
@@ -644,6 +676,63 @@ impl Mutator {
             }));
         }
         controls
+    }
+
+    /// Every release the card offers for approval, the ones scrolled out of
+    /// it included.
+    fn dependency_approval_targets(&self) -> Vec<ClickTarget> {
+        self.merge_manager_model
+            .dependency_approval()
+            .into_iter()
+            .flat_map(|question| question.releases.iter().enumerate())
+            .filter(|(_, release)| release.listed)
+            .map(|(index, _)| ClickTarget::ApproveDependencyRelease(index))
+            .collect()
+    }
+
+    /// The window describes the releases it draws; the ring walks the ones
+    /// scrolled out of the approval card too, in their own order.
+    fn add_scrolled_dependency_approvals(&self, controls: &mut Vec<ReachableControl>) {
+        let covered = self.picker.is_some()
+            || self.template_dialog.is_some()
+            || self.changed_files_open()
+            || self.picture_viewer_open();
+        if covered
+            || self
+                .dependency_card()
+                .is_none_or(|card| card.furthest() == 0)
+        {
+            return;
+        }
+        let is_approval = |control: &ReachableControl| {
+            matches!(control.target, ClickTarget::ApproveDependencyRelease(_))
+        };
+        let at = controls.iter().position(is_approval).unwrap_or_else(|| {
+            controls
+                .iter()
+                .position(|control| control.target == ClickTarget::DeclineDependencyLanding)
+                .map_or(controls.len(), |decline| decline + 1)
+        });
+        controls.retain(|control| !is_approval(control));
+        let approvals = self
+            .dependency_approval_targets()
+            .into_iter()
+            .map(|target| {
+                let (label, _, area) = self.widget_target_geometry(
+                    target,
+                    (0.0, 0.0),
+                    self.width as i32,
+                    self.height as i32,
+                );
+                ReachableControl {
+                    target,
+                    area,
+                    label,
+                    on_card: false,
+                }
+            })
+            .collect::<Vec<_>>();
+        controls.splice(at..at, approvals);
     }
 
     pub(crate) fn reveal_content_surface_control(&mut self, target: ClickTarget) {
@@ -908,6 +997,7 @@ impl Mutator {
             );
             return controls;
         }
+        self.add_scrolled_dependency_approvals(&mut controls);
         if self.card_stands() {
             controls
                 .into_iter()
@@ -1017,6 +1107,16 @@ impl Mutator {
                     control = revealed;
                 }
             }
+            if let ClickTarget::ApproveDependencyRelease(index) = control.target {
+                self.reveal_dependency_release(index);
+                if let Some(revealed) = self
+                    .ring_controls()
+                    .into_iter()
+                    .find(|item| item.target == control.target)
+                {
+                    control = revealed;
+                }
+            }
             if self.content_viewport().is_some() && !control.on_card {
                 self.reveal_content_surface_control(control.target);
                 if let Some(revealed) = self
@@ -1080,6 +1180,50 @@ impl Mutator {
             || self.window_control_panel_is_open()
     }
 
+    fn landmark_of(&self, control: &ReachableControl) -> Landmark {
+        if control.on_card {
+            return Landmark::Main;
+        }
+        landmark_of_target(control.target).unwrap_or({
+            if control.area.x < self.sidebar_width {
+                Landmark::Sidebar
+            } else {
+                Landmark::Main
+            }
+        })
+    }
+
+    /// The first control of the landmark after `from`, or before it, going
+    /// round past the ones that hold no control. With no landmark to start
+    /// from it is the window's first, or its last.
+    fn landmark_step(
+        &self,
+        controls: &[ReachableControl],
+        from: Option<Landmark>,
+        backwards: bool,
+    ) -> usize {
+        let count = Landmark::ORDER.len();
+        let start = match from.and_then(|from| Landmark::ORDER.iter().position(|at| *at == from)) {
+            Some(at) => at,
+            None if backwards => 0,
+            None => count - 1,
+        };
+        (1..=count)
+            .map(|step| {
+                Landmark::ORDER[if backwards {
+                    (start + count - step) % count
+                } else {
+                    (start + step) % count
+                }]
+            })
+            .find_map(|landmark| {
+                controls
+                    .iter()
+                    .position(|control| self.landmark_of(control) == landmark)
+            })
+            .unwrap_or(0)
+    }
+
     pub(crate) fn handle_key_ring(&mut self, event: &KeyEvent) -> bool {
         let backwards = self.modifiers.shift || event.keysym == Keysym::ISO_Left_Tab;
         let Some(ring) = self.key_ring.clone() else {
@@ -1087,10 +1231,10 @@ impl Mutator {
             if event.keysym == Keysym::F6 || (tab && self.card_stands()) {
                 self.held_key = None;
                 let controls = self.ring_controls();
-                let first = if backwards {
-                    controls.len().saturating_sub(1)
-                } else {
-                    0
+                let first = match (event.keysym == Keysym::F6, backwards) {
+                    (_, false) => 0,
+                    (true, true) => self.landmark_step(&controls, None, true),
+                    (false, true) => controls.len().saturating_sub(1),
                 };
                 self.stand_ring_on(&controls, first);
                 return self.key_ring.is_some() || event.keysym == Keysym::F6;
@@ -1116,11 +1260,28 @@ impl Mutator {
             }
         }
         match event.keysym {
+            // A chat's menu is given up before the ring, which goes back to
+            // the row the menu belongs to.
+            Keysym::Escape if self.chat_menu.is_some() => {
+                let chat = self.chat_menu.as_ref().map(|menu| menu.chat.clone());
+                self.close_chat_menu();
+                if !chat.is_some_and(|chat| self.stand_ring_on_chat(&chat)) {
+                    self.end_key_ring();
+                }
+            }
             Keysym::Escape => self.end_key_ring(),
             Keysym::Tab | Keysym::ISO_Left_Tab if backwards => {
                 self.stand_ring_on(&controls, index + count - 1);
             }
-            Keysym::Tab | Keysym::Right | Keysym::Down | Keysym::F6 => {
+            Keysym::F6 => {
+                let from = ring
+                    .control
+                    .as_ref()
+                    .map(|control| self.landmark_of(control));
+                let landed = self.landmark_step(&controls, from, backwards);
+                self.stand_ring_on(&controls, landed);
+            }
+            Keysym::Tab | Keysym::Right | Keysym::Down => {
                 self.stand_ring_on(&controls, index + 1);
             }
             Keysym::Left | Keysym::Up => self.stand_ring_on(&controls, index + count - 1),
@@ -1270,9 +1431,37 @@ impl Mutator {
         }
     }
 
+    /// Stand the ring on the listed row of the chat `identity` names.
+    fn stand_ring_on_chat(&mut self, identity: &str) -> bool {
+        let Some(chat) = self.chats.index_of(identity) else {
+            return false;
+        };
+        let controls = self.ring_controls();
+        let row = controls
+            .iter()
+            .position(|control| control.target == ClickTarget::Chat(chat));
+        if let Some(row) = row {
+            self.stand_ring_on(&controls, row);
+        }
+        row.is_some()
+    }
+
     fn press_ring_control(&mut self, control: &ReachableControl) {
         let card_stood = self.card_stands();
+        let menu_chat = self.chat_menu.as_ref().map(|menu| menu.chat.clone());
         self.handle_pointer_target(centre(control.area), Some(control.target), false);
+        // What these open is typed into, so the keyboard goes there.
+        if self.rename.is_some() || matches!(control.target, ClickTarget::EditPrepared(_)) {
+            self.end_key_ring();
+            return;
+        }
+        // A menu item that closed its menu hands the ring back to the row.
+        if self.chat_menu.is_none()
+            && self.card_stands() == card_stood
+            && menu_chat.is_some_and(|chat| self.stand_ring_on_chat(&chat))
+        {
+            return;
+        }
         let Some(index) = self.key_ring.as_ref().map(|ring| ring.index) else {
             return;
         };

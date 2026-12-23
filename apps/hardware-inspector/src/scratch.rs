@@ -199,6 +199,7 @@ pub fn open_inspector(app: App) -> TestWindow<crate::Inspector> {
             scanned,
             scan: OwnedWorkSlot::default(),
             panes: None,
+            activation: None,
         },
     )
 }

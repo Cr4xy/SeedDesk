@@ -29,9 +29,9 @@ const SMALL_SIZE: f32 = 11.5;
 /// 20 notches give 0.1 steps across libinput's [-1, 1] range with an exact 0.0 midpoint.
 pub const SPEED_NOTCHES: i32 = 20;
 
-/// The size the window asks for, which is what `seeddesk-app.toml` requests.
-pub const INITIAL_WIDTH: i32 = 940;
-pub const INITIAL_HEIGHT: i32 = 640;
+/// The box the page gets in a Settings window of the size `seeddesk-app.toml` requests.
+pub const INITIAL_WIDTH: i32 = 1027;
+pub const INITIAL_HEIGHT: i32 = 733;
 /// Below this the two columns of settings stop being able to stand beside each
 /// other and the practice pad stops being worth drawing, so the window asks
 /// never to be given less. A test works both out from the parts below.
@@ -164,6 +164,11 @@ scaled_metrics! {
     lamp_min_height => page_mouse_lamp_min_height;
     lamp_gap => page_mouse_lamp_gap;
     wheel_reading_width => page_mouse_wheel_reading_width;
+}
+
+/// The scrollbars stand in the padding beside what they scroll, which is always kept free.
+pub fn scrollbar_width() -> i32 {
+    metric(8)
 }
 
 #[must_use]

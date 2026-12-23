@@ -1,7 +1,7 @@
 //! Close requests through the real Application, without any backend worker.
 use super::*;
 use crate::pages::appearance::{
-    app::{Action, App, TestRequest},
+    app::{self as appearance_app, Action, App, TestRequest},
     picker, AppearancePage,
 };
 use seeddesk_app_widgets::field_input::Host;
@@ -51,6 +51,12 @@ fn question(
 
 fn edited(action: Action, raw: &str) -> (App, mpsc::Receiver<TestRequest>) {
     let (mut app, requests) = App::controlled();
+    app.page = match action {
+        Action::Path | Action::ColorHex(picker::Target::Background) => {
+            appearance_app::Page::Background
+        }
+        _ => appearance_app::Page::Colors,
+    };
     app.focus = Some(action);
     match action {
         Action::Path => {

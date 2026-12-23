@@ -1,5 +1,6 @@
 //! One drop retains one owner through file work and explicit continuation.
-use super::{ui, App, Clip, DropAction, DropTarget, Request};
+use super::{ui, App, Clip, DropAction, DropTarget, Request, Target};
+use crate::pinned::{At, Change};
 use crate::remote_places::{FileRequestPolicy, FileRequestRefusal};
 use seeddesk_app_ui::clipboard::OutOfMemory;
 use std::path::PathBuf;
@@ -111,6 +112,9 @@ pub struct PreparedDrop {
     preparation: DropPreparation,
     presentation: ui::Presented,
     in_place: bool,
+    /// The folders to pin, of a drop between the pinned folders. It asks for
+    /// no file work at all.
+    pins: Option<Vec<PathBuf>>,
 }
 
 impl PreparedDrop {
@@ -121,7 +125,28 @@ impl PreparedDrop {
 
 impl DropPreparation {
     pub fn inline(&self) -> bool {
-        self.policy.empty()
+        // Which of them are folders is asked of the disk.
+        self.policy.empty() && !self.target.pins()
+    }
+
+    /// Only folders can be pinned, and only ones that can be there another
+    /// day. Whatever else was carried along stays where it is, as they do.
+    fn prepare_pins(self, paths: Vec<PathBuf>) -> Box<PreparedDrop> {
+        let folders = paths
+            .into_iter()
+            .filter(|path| super::pinned_flow::lasting(&self.policy, path) && path.is_dir())
+            .collect();
+        Box::new(PreparedDrop {
+            file: PreparedFileRequest {
+                request: None,
+                policy: self.policy.clone(),
+                refusal: None,
+            },
+            preparation: self,
+            presentation: ui::Presented::from(String::new()),
+            in_place: false,
+            pins: Some(folders),
+        })
     }
 
     /// Files dropped on the Trash are moved to Trash, each to its own
@@ -134,17 +159,25 @@ impl DropPreparation {
             preparation: self,
             presentation: presentation.into(),
             in_place: false,
+            pins: None,
         })
     }
 
-    pub fn prepare(self, paths: Vec<PathBuf>) -> Result<Box<PreparedDrop>, OutOfMemory> {
+    pub fn prepare(self, mut paths: Vec<PathBuf>) -> Result<Box<PreparedDrop>, OutOfMemory> {
         if self.target.trash() {
             return Ok(self.prepare_trash(paths));
         }
-        let in_place = self.action == DropAction::Move
-            && paths
-                .iter()
-                .any(|path| path.parent() == Some(self.target.into.as_path()));
+        if self.target.pins() {
+            return Ok(self.prepare_pins(paths));
+        }
+        // What already lies in the target needs no move; the rest still goes.
+        // With nothing left to move, the drop is given back whole.
+        let moving = self.action == DropAction::Move;
+        let there = |path: &PathBuf| path.parent() == Some(self.target.into.as_path());
+        let in_place = moving && !paths.is_empty() && paths.iter().all(there);
+        if moving && !in_place {
+            paths.retain(|path| !there(path));
+        }
         let mut names = Vec::new();
         names
             .try_reserve_exact(paths.len())
@@ -199,6 +232,7 @@ impl DropPreparation {
             preparation: self,
             presentation,
             in_place,
+            pins: None,
         }))
     }
 }
@@ -314,6 +348,9 @@ impl App {
             return Err(prepared);
         }
         self.dropping = None;
+        if let Some(folders) = prepared.pins.take() {
+            return self.adopt_pins(folders, &prepared).ok_or(prepared);
+        }
         if !self.prepared_file_current(&prepared.file) || prepared.in_place {
             return Err(prepared);
         }
@@ -344,6 +381,31 @@ impl App {
             result: None,
         });
         Ok(identity)
+    }
+
+    /// Pin what was dropped between the pinned folders. It is taken at once:
+    /// the files stay where they are, so their window has nothing to wait for.
+    fn adopt_pins(&mut self, folders: Vec<PathBuf>, prepared: &PreparedDrop) -> Option<u64> {
+        let Some(Target::PinnedGap(before)) = prepared.preparation.target.mark else {
+            return None;
+        };
+        if folders.is_empty() {
+            self.take_pins(false);
+            self.say_trouble_key("pinned.only_folders");
+            return None;
+        }
+        self.change_pins(Change::Pin {
+            paths: folders,
+            at: before.map_or(At::End, At::Before),
+        });
+        let identity = super::next_foreground_identity();
+        self.drop_work = Some(DropWork {
+            owner: identity,
+            active: identity,
+            waiting: false,
+            result: Some(true),
+        });
+        Some(identity)
     }
 
     /// Consume the terminal receipt once. Consent and progress never produce
@@ -389,7 +451,13 @@ impl App {
     /// Closing or rejecting the originating offer retires its authority even
     /// when the file worker must finish to report a partial result.
     pub fn abandon_drop(&mut self) {
-        self.dropping = None;
+        if self
+            .dropping
+            .take()
+            .is_some_and(|(target, _)| target.pins())
+        {
+            self.take_pins(false);
+        }
         let active = self.drop_work.as_ref().map(|held| held.active);
         if let Some(held) = &mut self.drop_work {
             held.result = Some(false);

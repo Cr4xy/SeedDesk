@@ -841,14 +841,11 @@ impl CameraPage {
                         crate::theme::role_surface()
                     },
                 );
-                let label =
-                    self.text
-                        .ellipsize(&row.label, text_pixels(13.0), row.label_area.width);
                 self.text.draw_in(
                     canvas,
                     row.label_area,
                     Align::Left,
-                    &label,
+                    &row.label,
                     text_pixels(13.0),
                     crate::theme::text(),
                 );
@@ -1228,10 +1225,11 @@ impl Page for CameraPage {
             self.hover = None;
             self.moved.reset();
             self.observed = None;
-            self.model.release(false, Instant::now());
+            self.model.release(false, seeddesk_ui::clock::behaviour());
             self.model.pointer(false);
         }
-        self.model.visibility(shown, Instant::now());
+        self.model
+            .visibility(shown, seeddesk_ui::clock::behaviour());
     }
 
     fn resized(&mut self, width: i32, height: i32) {
@@ -1276,15 +1274,14 @@ impl Page for CameraPage {
     }
 
     fn wait(&self) -> Option<Duration> {
-        // The controller reads the desktop again every two seconds while the
-        // page is shown; the loop has to wake for it to, and once more when a
-        // moved control settles.
-        let read = Duration::from_secs(1);
-        Some(
-            self.moved
-                .wait(seeddesk_ui::clock::behaviour())
-                .map_or(read, |settle| settle.min(read)),
-        )
+        // The loop has to wake when the desktop is to be read again, and when
+        // a moved control settles. An answer on its way wakes it by itself.
+        let now = seeddesk_ui::clock::behaviour();
+        self.moved
+            .wait(now)
+            .into_iter()
+            .chain(self.model.wait(now))
+            .min()
     }
 
     fn paint(&mut self, canvas: &mut Canvas) {
@@ -1326,7 +1323,7 @@ impl Page for CameraPage {
                 let Some(control) = at.map(|at| layout.controls[at].clone()) else {
                     return false;
                 };
-                return self.activate(&control, Instant::now());
+                return self.activate(&control, seeddesk_ui::clock::behaviour());
             }
             _ => None,
         };
@@ -1378,7 +1375,8 @@ impl Page for CameraPage {
     }
 
     fn closing(&mut self) {
-        self.model.visibility(false, Instant::now());
+        self.model
+            .visibility(false, seeddesk_ui::clock::behaviour());
     }
 
     fn as_any_mut(&mut self) -> &mut dyn Any {

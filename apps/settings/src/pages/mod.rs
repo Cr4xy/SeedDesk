@@ -22,6 +22,7 @@ pub(crate) mod camera;
 mod clipboard_history;
 pub mod default_applications;
 mod dictation;
+mod displays;
 pub(crate) mod fingerprints;
 mod fingerprints_form;
 pub(crate) mod firmware;
@@ -37,6 +38,7 @@ mod network;
 use seeddesk_settings_connections::pages::network_activity;
 mod notifications;
 mod own_files;
+mod power;
 pub(crate) mod printers;
 use seeddesk_settings_connections::pages::screen_sharing;
 mod saved_appearance;
@@ -135,7 +137,29 @@ pub fn open(id: PageId, environment: &mut Environment) -> Box<dyn Page> {
             Box::new(dictation::Dictation::new()),
             environment.wake(),
         )),
-        PageId::Startup => Box::new(startup::StartupPage::new(text)),
+        PageId::Power => Box::new(FormPage::new(
+            text,
+            entry(id).title,
+            Box::new(power::Power::new()),
+            environment.wake(),
+        )),
+        PageId::Startup => {
+            let tabs = entry(id).tabs;
+            let new_text = || Text::new().expect("the compiled-in typeface loads");
+            Box::new(Tabbed::new(
+                text,
+                entry(id).tabbed(),
+                vec![
+                    Box::new(startup::StartupPage::new(new_text())),
+                    Box::new(FormPage::new(
+                        new_text(),
+                        tabs[1].title,
+                        Box::new(startup_windows::StartupWindows::new()),
+                        environment.wake(),
+                    )),
+                ],
+            ))
+        }
         PageId::WindowRules => Box::new(FormPage::new(
             text,
             entry(id).title,
@@ -211,6 +235,7 @@ pub fn open(id: PageId, environment: &mut Environment) -> Box<dyn Page> {
             Box::new(security_keys_form::SecurityKeys::new()),
             environment.wake(),
         )),
+        PageId::Displays => Box::new(displays::open(text, || environment.wake())),
         PageId::Graphics => Box::new(FormPage::new(
             text,
             entry(id).title,

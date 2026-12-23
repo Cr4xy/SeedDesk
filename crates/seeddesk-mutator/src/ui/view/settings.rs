@@ -3501,7 +3501,7 @@ pub(crate) struct NoteLayoutCache {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct NoteLayoutKey {
     font: seeddesk_ui::text_layout::FaceId,
-    face: seeddesk_ui::appearance::theme::Face,
+    face: seeddesk_ui::appearance::theme::FaceKey,
     source: &'static str,
     room: i32,
     size: u32,
@@ -3581,7 +3581,7 @@ fn laid_out_note(
     let baseline = seeddesk_ui::appearance::metric(12);
     let key = NoteLayoutKey {
         font: font.shape_identity(),
-        face: font.chosen_face(),
+        face: font.chosen_face_key(),
         source,
         room: room.max(1),
         size: size.to_bits(),
@@ -3605,6 +3605,8 @@ fn laid_out_note(
                 advance: &advance,
                 code_advance: &code_advance,
                 line_box: &line_box,
+                fences: Default::default(),
+                captions: crate::markdown_captions(),
             },
         )
         .into_iter()

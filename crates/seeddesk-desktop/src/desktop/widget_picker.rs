@@ -1374,7 +1374,7 @@ pub(super) fn shell_widget_inspection(state: &DesktopState) -> Option<WidgetInsp
         if let Some(layout) = settings_layout(output) {
             if layout.panel.contains(pointer) {
                 push!(
-                    "Settings".to_owned(),
+                    display_settings_title().to_owned(),
                     "panel",
                     false,
                     layout.panel,

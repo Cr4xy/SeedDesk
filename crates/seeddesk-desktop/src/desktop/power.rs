@@ -93,6 +93,10 @@ pub(super) struct PowerPolicy {
     pub controls_clock_started: bool,
     pub controls_visible: bool,
     pub controls_signature: Option<PowerControlsSignature>,
+    /// A choice made in Settings is in use, and no receipt says yet whether it was saved.
+    pub save_pending: bool,
+    /// The choices in use could not be saved.
+    pub save_failed: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -295,6 +299,40 @@ pub(super) fn sleep_inhibited(state: &DesktopState) -> bool {
             .any(|i| i.flags & seeddesk_core::session_control::INHIBIT_SUSPEND != 0)
 }
 
+/// Whether the Start menu or the Power settings page, which both offer sleep, is open.
+fn sleep_actions_shown(state: &DesktopState) -> bool {
+    let generation = generation_state(state);
+    !generation.locked()
+        && (generation.menu_output.is_some()
+            || (generation.settings.is_some() && generation.power.settings_page))
+}
+
+/// Adds to a finished answer the question which sleep modes the host offers, once each time the
+/// desktop begins to show them. The broker asks on no timer of its own, because every question
+/// makes the host's authorization service grow. It belongs to no input: whatever opened the menu
+/// or the page has its own action.
+pub(super) fn ask_for_shown_sleep_modes(response: &mut DesktopResponse) {
+    let (DesktopResponse::Key { state, action, .. }
+    | DesktopResponse::Updated { state, action, .. }) = response
+    else {
+        return;
+    };
+    thread_local! {
+        static SHOWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    let shown = sleep_actions_shown(state);
+    if !shown || SHOWN.replace(shown) {
+        SHOWN.set(shown);
+        return;
+    }
+    *action = desktop_actions([
+        std::mem::replace(action, DesktopAction::None),
+        DesktopAction::Power {
+            operation: PowerOperation::AskSleepModes,
+        },
+    ]);
+}
+
 pub(super) fn request_suspend(state: &mut DesktopState) -> DesktopAction {
     request_sleep(state, SleepMode::Suspend)
 }
@@ -336,7 +374,7 @@ pub(super) fn request_sleep(state: &mut DesktopState, mode: SleepMode) -> Deskto
         // Cancel any in-progress PAM unlock transaction before suspending.
         cancel_lock_attempt(state)
     } else {
-        lock_desktop(state)
+        lock_desktop_for(state, LockReason::Sleep)
     };
     request_wake(state, MICROS_PER_SECOND);
     desktop_actions([
@@ -794,7 +832,7 @@ pub(super) fn settle_power(state: &mut DesktopState) -> DesktopAction {
             g.power.last_display_result = Some(request);
         });
         if !generation_state(state).locked() {
-            actions.push(lock_desktop(state));
+            actions.push(lock_desktop_for(state, LockReason::Idle));
         }
         actions.push(DesktopAction::Power {
             operation: PowerOperation::Display {
@@ -816,7 +854,7 @@ pub(super) fn settle_power(state: &mut DesktopState) -> DesktopAction {
         && matches!(lid_action, LidAction::Suspend | LidAction::Lock)
         && !generation_state(state).locked()
     {
-        actions.push(lock_desktop(state));
+        actions.push(lock_desktop_for(state, LockReason::Lid));
     }
     actions.push(settle_idle_sleep(state));
     desktop_actions(actions)
@@ -840,6 +878,30 @@ pub(super) fn selected_backlight(state: &DesktopState) -> Option<&Backlight> {
 }
 
 pub(super) fn change_brightness(state: &mut DesktopState, increase: bool) -> DesktopAction {
+    request_panel_brightness(state, |current| {
+        if increase {
+            current.saturating_add(5).min(100)
+        } else {
+            current.saturating_sub(5).max(1)
+        }
+    })
+}
+
+/// The level last asked of this panel while that is under way, else the one it reports.
+pub(super) fn panel_brightness_target(state: &DesktopState, light: &Backlight) -> u8 {
+    generation_state(state)
+        .power
+        .brightness_target
+        .as_ref()
+        .filter(|(id, _)| id == &light.id)
+        .map_or(light.percent, |(_, percent)| *percent)
+}
+
+/// Asks the selected backlight for the level `choose` makes of its current one.
+pub(super) fn request_panel_brightness(
+    state: &mut DesktopState,
+    choose: impl FnOnce(u8) -> u8,
+) -> DesktopAction {
     if !state.power.connected || !state.power.session_active || state.power.preparing {
         update_generation_state(state, |g| {
             g.power.notice = Some(PowerNotice::BrightnessFailed)
@@ -857,17 +919,7 @@ pub(super) fn change_brightness(state: &mut DesktopState, increase: bool) -> Des
         update_generation_state(state, |g| g.power.notice = Some(PowerNotice::DeviceChanged));
         return DesktopAction::None;
     };
-    let current = generation_state(state)
-        .power
-        .brightness_target
-        .clone()
-        .filter(|(id, _)| id == &light.id)
-        .map_or(light.percent, |(_, percent)| percent);
-    let percent = if increase {
-        current.saturating_add(5).min(100)
-    } else {
-        current.saturating_sub(5).max(1)
-    };
+    let percent = choose(panel_brightness_target(state, &light));
     let request = next_power_request(state);
     update_generation_state(state, |g| {
         g.power.pending = Some(request);
@@ -931,6 +983,36 @@ pub(super) fn battery_label(state: &DesktopState) -> String {
     }
 }
 
+pub(super) fn power_notice_text(notice: PowerNotice) -> &'static str {
+    ui_static(match notice {
+        PowerNotice::Unavailable => {
+            "Sleep unavailable. The host must support this sleep mode and its lock delay."
+        }
+        PowerNotice::Inhibited => {
+            "An application is preventing sleep. Finish its work and try again."
+        }
+        PowerNotice::Failed => {
+            "The power operation failed or was refused. Your session is still here."
+        }
+        PowerNotice::Busy => "A power operation is already in progress. Wait before trying again.",
+        PowerNotice::DeviceChanged => {
+            "Backlight unavailable or changed. Choose a device in Power settings."
+        }
+        PowerNotice::BrightnessFailed => {
+            "Brightness could not be changed. Check the selected backlight in Power settings."
+        }
+        PowerNotice::ProfileFailed => {
+            "The power profile could not be changed. Check Power settings and try again."
+        }
+        PowerNotice::RefreshFailed => {
+            "Brightness could not be refreshed. Check the connected devices and try again."
+        }
+        PowerNotice::TimedOut => {
+            "The host did not confirm the power operation. Check Power settings before retrying."
+        }
+    })
+}
+
 pub(super) fn power_notice(state: &DesktopState) -> Option<String> {
     let policy = generation_state(state).power.clone();
     if policy.battery_level == 2 {
@@ -940,17 +1022,7 @@ pub(super) fn power_notice(state: &DesktopState) -> Option<String> {
         ));
     }
     if let Some(notice) = policy.notice {
-        return Some(match notice {
-            PowerNotice::Unavailable => "Sleep unavailable. The host must support this sleep mode and its lock delay.",
-            PowerNotice::Inhibited => "An application is preventing sleep. Finish its work and try again.",
-            PowerNotice::Failed => "The power operation failed or was refused. Your session is still here.",
-            PowerNotice::Busy => "A power operation is already in progress. Wait before trying again.",
-            PowerNotice::DeviceChanged => "Backlight unavailable or changed. Choose a device in Power settings.",
-            PowerNotice::BrightnessFailed => "Brightness could not be changed. Check the selected backlight in Power settings.",
-            PowerNotice::ProfileFailed => "The power profile could not be changed. Check Power settings and try again.",
-            PowerNotice::RefreshFailed => "Brightness could not be refreshed. Check the connected devices and try again.",
-            PowerNotice::TimedOut => "The host did not confirm the power operation. Check Power settings before retrying.",
-        }.into());
+        return Some(power_notice_text(notice).into());
     }
     if let Some(notice) = charge_notice(&policy.charge) {
         return Some(notice);

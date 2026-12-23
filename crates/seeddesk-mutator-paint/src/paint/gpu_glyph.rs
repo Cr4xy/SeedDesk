@@ -44,8 +44,13 @@ impl Font {
         size: f32,
         emphasis: Emphasis,
     ) -> Glyph {
+        let cache_face = if self.resolve_bundled_face(face).is_some() {
+            GlyphFace::Bundled(face.0)
+        } else {
+            GlyphFace::BuiltIn(face.0)
+        };
         let key = (
-            GlyphFace::Indexed(face.0),
+            cache_face,
             glyph,
             size.to_bits(),
             emphasis.bold,

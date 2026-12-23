@@ -96,14 +96,14 @@ pub const DESKTOP_CONTRACT_ALGORITHM: u32 = 6;
 
 /// Raised whenever the broker/generation request, response, manifest, or
 /// action wire changes.
-pub const DESKTOP_API_VERSION: u32 = 188;
+pub const DESKTOP_API_VERSION: u32 = 195;
 
 /// Env var naming an eventfd the generation rings when its own threads finish work outside a
 /// request; the broker answers with a wake-up event (without it, the generation uses timer
 /// wake-ups).
 pub const DESKTOP_DOORBELL_FD_ENV: &str = "SEEDDESK_DESKTOP_DOORBELL_FD";
 /// Raised whenever the serialized state shape changes.
-pub const DESKTOP_STATE_SCHEMA: u32 = 127;
+pub const DESKTOP_STATE_SCHEMA: u32 = 129;
 
 /// Shared repair guidance for either side refusing the compatibility handshake.
 pub const DESKTOP_PROTOCOL_RESTART_REQUIRED: &str =

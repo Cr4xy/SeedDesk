@@ -1,6 +1,6 @@
 # Transcript flowcharts
 
-A closed `mermaid` fence renders a local flowchart (no network, JavaScript, external renderer, or additional Rust dependency). Its hover Copy control copies the exact text between fences, including original whitespace. Unclosed fences remain labelled source while streaming, and no prefix of one is ever drawn as a chart. Chart geometry paints behind its line and carries no run at all: no link, no button, and nothing to sweep into a selection—the only target over it remains the code block's own Copy control.
+A closed `mermaid` fence renders a local flowchart (no network, JavaScript, external renderer, or additional Rust dependency). The Copy control in the bar above it copies the exact text between fences, including original whitespace. Unclosed fences remain labelled source while streaming, and no prefix of one is ever drawn as a chart. Chart geometry paints behind its line and carries no run at all: no link, no button, and nothing to sweep into a selection—the only target over it remains the code block's own Copy control.
 
 ## Supported syntax
 

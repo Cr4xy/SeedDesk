@@ -606,12 +606,24 @@
       "clippy-filesystem",
       "fmt-seeddesk-tool-sandbox",
       "fmt-seeddesk-agent-git",
+      "fmt-seeddesk-theme-sdk",
+      "fmt-seeddesk-theme-kit",
+      "fmt-seeddesk-theme-wasm",
       "build-rust-tool-sandbox",
       "build-rust-agent-git",
+      "build-rust-theme-authoring",
+      "build-rust-theme-sdk-no-default-features",
       "tests-tool-sandbox",
       "tests-agent-git",
+      "tests-theme-sdk",
+      "tests-theme-kit",
+      "tests-theme-wasm",
+      "tests-theme-sdk-no-default-features",
       "clippy-tool-sandbox",
       "clippy-agent-git",
+      "clippy-seeddesk-theme-sdk",
+      "clippy-seeddesk-theme-kit",
+      "clippy-seeddesk-theme-wasm",
       "tests-root-atomic-file",
       "tests-root-wait",
       "tests-root-spawner",
@@ -865,12 +877,24 @@
       "clippy-filesystem",
       "fmt-seeddesk-tool-sandbox",
       "fmt-seeddesk-agent-git",
+      "fmt-seeddesk-theme-sdk",
+      "fmt-seeddesk-theme-kit",
+      "fmt-seeddesk-theme-wasm",
       "build-rust-tool-sandbox",
       "build-rust-agent-git",
+      "build-rust-theme-authoring",
+      "build-rust-theme-sdk-no-default-features",
       "tests-tool-sandbox",
       "tests-agent-git",
+      "tests-theme-sdk",
+      "tests-theme-kit",
+      "tests-theme-wasm",
+      "tests-theme-sdk-no-default-features",
       "clippy-tool-sandbox",
       "clippy-agent-git",
+      "clippy-seeddesk-theme-sdk",
+      "clippy-seeddesk-theme-kit",
+      "clippy-seeddesk-theme-wasm",
       "build-rust-pipewire",
       "clippy-seeddesk-pipewire",
       "tests-pipewire",
@@ -1081,6 +1105,9 @@
       "fmt-seeddesk-filesystem",
       "fmt-seeddesk-tool-sandbox",
       "fmt-seeddesk-agent-git",
+      "fmt-seeddesk-theme-sdk",
+      "fmt-seeddesk-theme-kit",
+      "fmt-seeddesk-theme-wasm",
       "fmt-seeddesk-pipewire",
       "fmt-seeddesk-portal-service",
       "fmt-seeddesk-shell-paint",
@@ -1360,8 +1387,14 @@
       "tests-filesystem",
       "build-rust-tool-sandbox",
       "build-rust-agent-git",
+      "build-rust-theme-authoring",
+      "build-rust-theme-sdk-no-default-features",
       "tests-tool-sandbox",
       "tests-agent-git",
+      "tests-theme-sdk",
+      "tests-theme-kit",
+      "tests-theme-wasm",
+      "tests-theme-sdk-no-default-features",
       "tests-root-atomic-file",
       "tests-root-wait",
       "tests-root-spawner",
@@ -1669,6 +1702,8 @@
       "build-rust-filesystem",
       "build-rust-tool-sandbox",
       "build-rust-agent-git",
+      "build-rust-theme-authoring",
+      "build-rust-theme-sdk-no-default-features",
       "build-rust-pipewire",
       "build-rust-shared-seeddesk-app-bluetooth",
       "build-rust-shared-seeddesk-app-obex",
@@ -1849,6 +1884,9 @@
       "clippy-filesystem",
       "clippy-tool-sandbox",
       "clippy-agent-git",
+      "clippy-seeddesk-theme-sdk",
+      "clippy-seeddesk-theme-kit",
+      "clippy-seeddesk-theme-wasm",
       "clippy-seeddesk-portal-service",
       "clippy-seeddesk-shell-paint",
       "clippy-seeddesk-shell-workspace",
@@ -4145,7 +4183,7 @@
         "keyboard-development",
         "locale-library"
       ],
-      "description": "Runs the scripted footage recorder's own tests (src/compositor/footage/), apart from the headless session scenarios so a change to the recorder repeats only these: the demo script's reader, its eases and its example scripts, and one desktop-only script played twice through the real broker, the real desktop generation from the fault executable build-rust-desktop-all-features published, and Mesa's software renderer on the manual clock, whose frame digests must be identical and whose sidecar must place frames, marks, the pointer and the shell's controls. The opt-in recording that make footage runs (record_script) is excluded; nothing here encodes a video.",
+      "description": "Runs the scripted footage recorder's own tests (src/compositor/footage/), apart from the headless session scenarios so a change to the recorder repeats only these: the demo script's reader, its eases and its example scripts, and one desktop-only script played twice through the real broker, the real desktop generation from the fault executable build-rust-desktop-all-features published, and Mesa's software renderer on the manual clock, whose frame digests must be identical and whose sidecar must place frames, marks, the pointer and the shell's controls; and the mix of the recording's sound file, which must be as long as its video. The opt-in recording that make footage runs (record_script) is excluded; nothing here encodes a video.",
       "estimated_ram_mib": 765,
       "estimated_disk_mib": 1
     },
@@ -4193,7 +4231,7 @@
         "keyboard-development",
         "locale-library"
       ],
-      "description": "Runs the scripted footage recorder with real applications on its clock: Calculator's footage build (build-calculator-footage), launched from the Start menu of the real desktop generation in a headless session, typed into and composed by Mesa's software renderer. A script recorded twice, each time by a process of its own, must compose identical frames however fast the application ran, and the sidecar must place Calculator's window and its answer in the frames the script marked. SeedTerm's footage build (build-seedterm-footage) plays a script's commands in its sealed shell the same twice, and fails a recording at a command the script gives no output for. The recorder's own tests run in tests-root-footage, which builds no app.",
+      "description": "Runs the scripted footage recorder with real applications on its clock: Calculator's footage build (build-calculator-footage), launched from the Start menu of the real desktop generation in a headless session, typed into and composed by Mesa's software renderer. A script recorded twice, each time by a process of its own, must compose identical frames however fast the application ran, and the sidecar must place Calculator's window and its answer in the frames the script marked. SeedTerm's footage build (build-seedterm-footage) plays a script's commands in its sealed shell the same twice, and fails a recording at a command the script gives no output for. Calculator typed into, minimized and brought back must be heard in the recording's sound file, each key at its instant and each window sound at its instant and pitch. The recorder's own tests run in tests-root-footage, which builds no app.",
       "estimated_ram_mib": 748,
       "estimated_disk_mib": 1
     },
@@ -5847,6 +5885,116 @@
       "description": "Runs real bubblewrap sandboxes: no home, /run, host /tmp or network is visible, inputs arrive only as descriptors, only the one directory is writable, and limits are only the caller's.",
       "estimated_ram_mib": 70,
       "estimated_disk_mib": 1
+    },
+    {
+      "id": "fmt-seeddesk-theme-sdk",
+      "kind": "format",
+      "command": "./scripts/cargo.sh --target-dir \"$PWD/target\" fmt -p seeddesk-theme-sdk -- --check",
+      "description": "Checks the rustfmt formatting of the theme SDK crate crates/seeddesk-theme-sdk/ (the seeddesk_theme_v1 host imports, their safe wrappers and the mock host theme tests run on); rustfmt compiles nothing.",
+      "estimated_ram_mib": 57,
+      "estimated_disk_mib": 1
+    },
+    {
+      "id": "fmt-seeddesk-theme-kit",
+      "kind": "format",
+      "command": "./scripts/cargo.sh --target-dir \"$PWD/target\" fmt -p seeddesk-theme-kit -- --check",
+      "description": "Checks the rustfmt formatting of the theme authoring kit crate crates/seeddesk-theme-kit/ (the randomness, noise, motion, colour, outline, window warp and mesh helpers themes are written with); rustfmt compiles nothing.",
+      "estimated_ram_mib": 57,
+      "estimated_disk_mib": 1
+    },
+    {
+      "id": "fmt-seeddesk-theme-wasm",
+      "kind": "format",
+      "command": "./scripts/cargo.sh --target-dir \"$PWD/target\" fmt -p seeddesk-theme-wasm -- --check",
+      "description": "Checks the rustfmt formatting of crates/seeddesk-theme-wasm/ (the compiler of themes' WebAssembly modules, its build script and the world of its test fixture); rustfmt compiles nothing.",
+      "estimated_ram_mib": 57,
+      "estimated_disk_mib": 1
+    },
+    {
+      "id": "build-rust-theme-authoring",
+      "kind": "build",
+      "skip_hashing": true,
+      "command": "python3 -B scripts/test_job_rust.py build --record theme-authoring --target-name root-theme-authoring --invocation='-p seeddesk-theme-sdk -p seeddesk-theme-kit -p seeddesk-theme-wasm --all-targets --all-features'",
+      "description": "Compiles, without running, the release tests of the theme SDK, the theme authoring kit and the compiler of themes' WebAssembly modules (crates/seeddesk-theme-sdk/, crates/seeddesk-theme-kit/, crates/seeddesk-theme-wasm/) with all features, so the SDK's mock host is in, in a checked target of their own, and records their executables. No runtime package links the SDK or the kit.",
+      "estimated_ram_mib": 601,
+      "estimated_disk_mib": 16
+    },
+    {
+      "id": "build-rust-theme-sdk-no-default-features",
+      "kind": "build",
+      "skip_hashing": true,
+      "command": "python3 -B scripts/test_job_rust.py build --record theme-sdk-no-default-features --target-name root-theme-sdk-no-default-features --invocation='-p seeddesk-theme-sdk --all-targets --no-default-features'",
+      "description": "Compiles, without running, the release tests of the theme SDK crates/seeddesk-theme-sdk/ with default features off, so without its mock host, in a checked target of its own, and records their executable. The kit is not selected beside it: its tests ask for the mock host, and Cargo would switch it on for both.",
+      "estimated_ram_mib": 601,
+      "estimated_disk_mib": 16
+    },
+    {
+      "id": "clippy-seeddesk-theme-sdk",
+      "kind": "check",
+      "command": "./scripts/cargo.sh --target-dir \"$PWD/target/seeddesk-checked-tests/root-clippy\" clippy --release -p seeddesk-theme-sdk --all-targets --all-features --locked -- -D warnings && ./scripts/cargo.sh --target-dir \"$PWD/target/seeddesk-checked-tests/root-clippy\" clippy --release -p seeddesk-theme-sdk --all-targets --no-default-features --locked -- -D warnings",
+      "description": "Runs Clippy, with every warning an error, over every target of the theme SDK crate crates/seeddesk-theme-sdk/, with all features and with default features off. Code of other packages it compiles is linted by their own jobs.",
+      "estimated_ram_mib": 308,
+      "estimated_disk_mib": 16
+    },
+    {
+      "id": "clippy-seeddesk-theme-kit",
+      "kind": "check",
+      "command": "./scripts/cargo.sh --target-dir \"$PWD/target/seeddesk-checked-tests/root-clippy\" clippy --release -p seeddesk-theme-kit --all-targets --all-features --locked -- -D warnings && ./scripts/cargo.sh --target-dir \"$PWD/target/seeddesk-checked-tests/root-clippy\" clippy --release -p seeddesk-theme-kit --lib --locked -- -D warnings",
+      "description": "Runs Clippy, with every warning an error, over every target of the theme authoring kit crate crates/seeddesk-theme-kit/, and over its library alone, which then builds on the theme SDK without the mock host its tests ask for, as a theme's module does. Code of other packages it compiles is linted by their own jobs.",
+      "estimated_ram_mib": 308,
+      "estimated_disk_mib": 16
+    },
+    {
+      "id": "clippy-seeddesk-theme-wasm",
+      "kind": "check",
+      "command": "./scripts/cargo.sh --target-dir \"$PWD/target/seeddesk-checked-tests/root-clippy\" clippy --release -p seeddesk-theme-wasm --all-targets --all-features --locked -- -D warnings",
+      "description": "Runs Clippy, with every warning an error, over every target of crates/seeddesk-theme-wasm/. Its build script compiles the module of every built-in theme that ships a wasm-src/lib.rs. Code of other packages it compiles is linted by their own jobs.",
+      "estimated_ram_mib": 308,
+      "estimated_disk_mib": 16
+    },
+    {
+      "id": "tests-theme-sdk",
+      "kind": "tests",
+      "depends_on": [
+        "build-rust-theme-authoring"
+      ],
+      "command": "python3 -B scripts/test_job_rust.py run --record theme-authoring --package seeddesk-theme-sdk --target lib:seeddesk_theme_sdk",
+      "description": "Runs the unit tests of the theme SDK crate crates/seeddesk-theme-sdk/, compiled with all features, from the executable build-rust-theme-authoring recorded.",
+      "estimated_ram_mib": 70,
+      "estimated_disk_mib": 1
+    },
+    {
+      "id": "tests-theme-sdk-no-default-features",
+      "kind": "tests",
+      "depends_on": [
+        "build-rust-theme-sdk-no-default-features"
+      ],
+      "command": "python3 -B scripts/test_job_rust.py run --record theme-sdk-no-default-features --package seeddesk-theme-sdk --target lib:seeddesk_theme_sdk",
+      "description": "Runs the unit tests of the theme SDK crate crates/seeddesk-theme-sdk/, compiled with default features off, from the executable build-rust-theme-sdk-no-default-features recorded.",
+      "estimated_ram_mib": 70,
+      "estimated_disk_mib": 1
+    },
+    {
+      "id": "tests-theme-kit",
+      "kind": "tests",
+      "depends_on": [
+        "build-rust-theme-authoring"
+      ],
+      "command": "python3 -B scripts/test_job_rust.py run --record theme-authoring --package seeddesk-theme-kit --target lib:seeddesk_theme_kit",
+      "description": "Runs the unit tests of the theme authoring kit crate crates/seeddesk-theme-kit/, compiled with all features, from the executable build-rust-theme-authoring recorded.",
+      "estimated_ram_mib": 70,
+      "estimated_disk_mib": 1
+    },
+    {
+      "id": "tests-theme-wasm",
+      "kind": "tests",
+      "depends_on": [
+        "build-rust-theme-authoring"
+      ],
+      "command": "python3 -B scripts/test_job_rust.py run --record theme-authoring --package seeddesk-theme-wasm --target lib:seeddesk_theme_wasm",
+      "description": "Runs the unit tests of crates/seeddesk-theme-wasm/ from the executable build-rust-theme-authoring recorded. They compile theme modules for wasm32-unknown-unknown with the pinned compiler and compare the bytes.",
+      "estimated_ram_mib": 300,
+      "estimated_disk_mib": 8
     },
     {
       "id": "fmt-seeddesk-agent-git",

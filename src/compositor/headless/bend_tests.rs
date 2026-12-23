@@ -8,8 +8,6 @@ use crate::desktop_protocol::{
     WindowVisualTransform,
 };
 use crate::generation_primitives::builders;
-use seeddesk_ui::appearance::theme::motion::Motion;
-use seeddesk_ui::appearance::window_deform::{Context, Deform, Lattice};
 
 pub(super) const OUTPUT: &str = "Virtual-1";
 pub(super) const RED: [u8; 4] = [200, 40, 80, 255];
@@ -265,28 +263,6 @@ fn a_bend_the_protocol_does_not_allow_is_refused() {
     }
 }
 
-fn deformation_of(content: Rect, lattice: &Lattice) -> Deformation {
-    Deformation {
-        lattice: [lattice.columns, lattice.rows],
-        frame: [content.x, content.y, content.width, content.height].map(|value| value * UNIT),
-        smooth: lattice.smooth,
-        keeps_input: false,
-        step_micros: 20_000,
-        frames: vec![DeformationFrame {
-            offsets: lattice
-                .offsets
-                .iter()
-                .map(|offset| offset.map(|value| (value * UNIT as f32).round() as i32))
-                .collect(),
-            shade: lattice
-                .shade
-                .iter()
-                .map(|shade| (shade * 1000.0).round() as i16)
-                .collect(),
-        }],
-    }
-}
-
 fn keep(frame: &super::software_rendering::SoftwareFrame, label: &str) {
     if let Some(directory) = std::env::var_os("SEEDDESK_APP_FRAME_DIR") {
         let directory = std::path::Path::new(&directory);
@@ -298,13 +274,41 @@ fn keep(frame: &super::software_rendering::SoftwareFrame, label: &str) {
     }
 }
 
-/// A transition's name, the bend it names, and what it bends toward.
-type NamedBend = (&'static str, Option<Deform>, Option<[f32; 2]>);
+/// How far a lattice point moves, `away` from standing as drawn, by its column and row.
+type Shape = fn(f32, u8, u8) -> [i32; 2];
 
-/// Every shipped theme bend renders deformed mid-way and matches the standing window at completion.
-/// With SEEDDESK_APP_FRAME_DIR set, saves frames as bend-<theme>-<transition>-<step>.png.
+/// Ways a theme's module might bend a window on its way, `away` from standing as drawn (0) to
+/// its far end (1), over a lattice of nine by nine points: a ripple, a funnel toward its button
+/// below and to the left, and a fold that sweeps the lower edge aside.
+fn shapes() -> [(&'static str, Shape); 3] {
+    fn along(index: u8) -> f32 {
+        f32::from(index) / 8.0
+    }
+    [
+        ("ripple", |away, column, row| {
+            let phase = along(column) * std::f32::consts::TAU;
+            [
+                (away * 18.0 * (phase + along(row) * 3.0).sin()).round() as i32,
+                (away * 12.0 * phase.cos()).round() as i32,
+            ]
+        }),
+        ("funnel", |away, column, row| {
+            let pull = away * along(row) * along(row);
+            [
+                (pull * (-220.0 - (along(column) - 0.5) * 300.0)).round() as i32,
+                (pull * 420.0).round() as i32,
+            ]
+        }),
+        ("fold", |away, _, row| {
+            [(away * 60.0 * along(row) * along(row)).round() as i32, 0]
+        }),
+    ]
+}
+
+/// A bend renders deformed mid-way and matches the standing window at completion. With
+/// SEEDDESK_APP_FRAME_DIR set, saves frames as bend-<shape>-<step>.png.
 #[test]
-fn every_shipped_bend_is_drawn_along_its_way() {
+fn a_bend_is_drawn_along_its_way_and_stands_flat_at_its_end() {
     seeddesk_test_seal::seal_test!();
     let mut session = HeadlessSession::start_software(OUTPUT, 960, 720);
     session.move_pointer(point(950.0, 710.0));
@@ -332,76 +336,33 @@ fn every_shipped_bend_is_drawn_along_its_way() {
     client.draw_rgba(&mut session, window, &pixels);
     let standing = session.render_output(OUTPUT);
     keep(&standing, "bend-standing");
-    let size = [content.width as f32, content.height as f32];
     let mut drawn = 0;
-    for name in [
-        "paper",
-        "sci-fi",
-        "conversation-pit",
-        "kintsugi",
-        "kohaku",
-        "vitrail",
-    ] {
-        let motion: Motion = seeddesk_ui::appearance::theme::named(name)
-            .expect("a shipped theme")
-            .motion;
-        let bends: [NamedBend; 3] = [
-            (
-                "open",
-                motion.window_open.and_then(|reveal| reveal.deform),
-                None,
-            ),
-            (
-                "close",
-                motion.window_close.and_then(|reveal| reveal.deform),
-                None,
-            ),
-            (
-                "minimise",
-                motion.window_minimise.and_then(|minimise| minimise.deform),
-                // Its button, below and to the left, on the bar.
-                Some([-220.0, 420.0]),
-            ),
-        ];
-        for (transition, deform, toward) in bends {
-            let Some(deform) = deform else {
-                continue;
-            };
-            for (step, shown) in [0.05_f32, 0.25, 0.45, 0.65, 0.85, 1.0]
-                .into_iter()
-                .enumerate()
-            {
-                let lattice = deform.lattice(
-                    shown,
-                    &Context {
-                        size,
-                        toward,
-                        seed: 7,
-                    },
+    for (name, shape) in shapes() {
+        for (step, shown) in [0.05_f32, 0.25, 0.45, 0.65, 0.85, 1.0]
+            .into_iter()
+            .enumerate()
+        {
+            let away = 1.0 - shown;
+            let deformation = bend(content, [9, 9], |column, row| shape(away, column, row), 0);
+            adopt_bent(&mut session, id, deformation).unwrap();
+            let frame = session.render_output(OUTPUT);
+            keep(&frame, &format!("bend-{name}-{step}"));
+            if shown >= 1.0 {
+                assert_eq!(frame.pixels, standing.pixels, "{name} stands flat as drawn");
+            } else if shown <= 0.5 {
+                assert_ne!(
+                    frame.pixels, standing.pixels,
+                    "{name} bends the window on its way"
                 );
-                adopt_bent(&mut session, id, deformation_of(content, &lattice)).unwrap();
-                let frame = session.render_output(OUTPUT);
-                keep(&frame, &format!("bend-{name}-{transition}-{step}"));
-                if shown >= 1.0 {
-                    assert_eq!(
-                        frame.pixels, standing.pixels,
-                        "{name}'s {transition} stands flat as drawn"
-                    );
-                } else if shown <= 0.5 {
-                    assert_ne!(
-                        frame.pixels, standing.pixels,
-                        "{name}'s {transition} bends the window on its way"
-                    );
-                }
-                drawn += 1;
             }
+            drawn += 1;
         }
     }
-    assert!(drawn >= 6 * 6, "the shipped themes bend their windows");
+    assert_eq!(drawn, 3 * 6);
 }
 
-/// Opt-in 1600x900 on 1920x1080 benchmark (standing, translated, jelly, crumple, coupled sheet)
-/// printing BEND_RENDER submit/complete ns. Software rendering on a busy host is exploratory, not
+/// Opt-in 1600x900 on 1920x1080 benchmark (standing, translated, rippled, funnelled) printing
+/// BEND_RENDER submit/complete ns. Software rendering on a busy host is exploratory, not
 /// hardware latency.
 #[test]
 #[ignore = "opt-in bent-window rendering workload"]
@@ -412,77 +373,15 @@ fn render_bent_windows() {
     session.enable_software_rendering();
     session.move_pointer(point(1910.0, 1070.0));
     let (_client, id, content) = halves(&mut session, "Bent", (1600, 900));
-    let size = [content.width as f32, content.height as f32];
-    let lattice = |theme: &str, closing: bool| {
-        let motion = seeddesk_ui::appearance::theme::named(theme)
-            .expect("a shipped theme")
-            .motion;
-        let reveal = if closing {
-            motion.window_close
-        } else {
-            motion.window_open
-        };
-        let deform = reveal.and_then(|reveal| reveal.deform).expect("a bend");
-        deformation_of(
-            content,
-            &deform.lattice(
-                0.4,
-                &Context {
-                    size,
-                    toward: None,
-                    seed: 3,
-                },
-            ),
-        )
-    };
+    let [(_, ripple), (_, funnel), _] = shapes();
+    let lattice = |shape: Shape| bend(content, [9, 9], |column, row| shape(0.6, column, row), 0);
     let mut moved = builders::window_transform(id);
     moved.translation = [40 * UNIT, 20 * UNIT];
-    // An ordinary material independent of any shipped theme. Measure
-    // prediction separately from drawing the adopted lattice below.
-    let mut sheet = seeddesk_ui::appearance::window_deform::Sheet::new(
-        seeddesk_ui::appearance::theme::motion::Fabric {
-            warp: 0.48,
-            weft: 0.72,
-            shear: 0.6,
-            bending: 0.5,
-            damping: 0.4,
-            reach: 92.0,
-            shade: 0.17,
-        },
-        [content.width, content.height],
-        [36.0, 14.0],
-    )
-    .unwrap();
-    sheet.pull([86, 28]);
-    sheet.advance(32_000);
-    let fabric = deformation_of(content, &sheet.lattice());
-    assert!(!fabric.is_flat());
-    for held in [true, false] {
-        if !held {
-            sheet.release();
-        }
-        let mut times = Vec::new();
-        for _ in 0..31 {
-            let start = crate::clock::measurement();
-            let frames = std::hint::black_box(sheet.forecast());
-            times.push(crate::clock::measured_since(start).as_nanos() as u64);
-            assert!(!frames[0].is_flat());
-        }
-        times.sort_unstable();
-        println!(
-            "BEND_SOLVER {}",
-            serde_json::json!({
-                "held":held, "samples": times.len(), "forecast_median_ns":times[15],
-                "forecast_p95_ns": times[29], "lattices":sheet.forecast().len()
-            })
-        );
-    }
     let cases = [
         ("standing", Vec::new()),
         ("moved", vec![moved]),
-        ("jelly", vec![bent(id, lattice("conversation-pit", false))]),
-        ("fabric", vec![bent(id, fabric)]),
-        ("crumple", vec![bent(id, lattice("paper", true))]),
+        ("ripple", vec![bent(id, lattice(ripple))]),
+        ("funnel", vec![bent(id, lattice(funnel))]),
     ];
     let samples = 20;
     let mut rows = Vec::new();

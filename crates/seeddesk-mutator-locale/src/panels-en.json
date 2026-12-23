@@ -465,6 +465,15 @@
   "p0684": "unaccepted",
   "p0685": "Archive chat",
   "p0686": "Keep it",
+  "archive.several.heading": "Archive these chats?",
+  "archive.several.title": {
+    "one": "{count} chat has something unfinished",
+    "other": "{count} chats have something unfinished"
+  },
+  "archive.several.hint": "Escape keeps the chats. Archiving needs a deliberate click.",
+  "archive.several.outcome": "Archiving takes these chats out of the working list. Each private checkout is given up once nothing in it is running, unless you chose to keep that chat's worktree on Archive. The conversations and the chats' own branches stay.",
+  "archive.several.archive": "Archive chats",
+  "archive.several.keep": "Keep them",
   "p0687": "Title",
   "p0688": "What the app is called",
   "p0689": "Description",
@@ -582,6 +591,52 @@
   "p0797": "Reading changed files…",
   "p0798": "1 changed file",
   "p0801": "Git and file reads are running in the background",
+  "changes.status.added": "Added",
+  "changes.status.changed": "Changed",
+  "changes.status.deleted": "Deleted",
+  "changes.status.untracked": "Untracked",
+  "changes.binary": "Binary",
+  "changes.chat_work": "What this chat did since {commit}: {work}",
+  "changes.app_work": "In {repository}: {work}",
+  "changes.nothing": "nothing yet",
+  "changes.uncommitted_only": "uncommitted changes only",
+  "changes.commits": {
+    "one": "{count} commit",
+    "other": "{count} commits"
+  },
+  "changes.commits_and_uncommitted": {
+    "one": "{count} commit and uncommitted changes",
+    "other": "{count} commits and uncommitted changes"
+  },
+  "changes.review.new": "A new file this chat has not committed yet, compared with nothing",
+  "changes.review.net": "What this chat did to this file since {commit}, as one comparison",
+  "changes.review.incoming": "What the official update brings to this file: commit {target} compared with {commit}, where the official history and this checkout meet",
+  "changes.review.commits": "Each of this chat's own commits that touched this file, oldest first",
+  "changes.review.commits_then_change": "Each of this chat's own commits that touched this file, oldest first, then its uncommitted change",
+  "changes.review.commits_then_file": "Each of this chat's own commits that touched this file, oldest first, then the file as its worktree holds it",
+  "transcript.copy": "Copy",
+  "transcript.copied": "Copied",
+  "transcript.copy_code": "Copy code block",
+  "transcript.code_block": "Code block",
+  "transcript.open_message": "Open message",
+  "transcript.sent_as": "Sent to the agent as",
+  "transcript.add_model": "+ model",
+  "transcript.account_auto": "Auto",
+  "transcript.picture": "[picture]",
+  "transcript.video": "[video]",
+  "transcript.read_mark": "Click to read this message.",
+  "transcript.loading": "Loading message…",
+  "transcript.chart_unclosed": "Mermaid source · waiting for the closing fence",
+  "transcript.chart_undrawable": "Mermaid source · this diagram could not be drawn with the supported flowchart syntax at this width",
+  "draft.layout_failed": "Not enough memory to lay out this message. Resize to retry.",
+  "draft.layout_pending": "Preparing message layout…",
+  "find.placeholder": "Find in this chat",
+  "find.previous": "Previous",
+  "find.next": "Next",
+  "find.close": "Done",
+  "find.none": "No matches",
+  "find.position": "{current} of {total}",
+  "find.position_more": "{current} of {total}+",
   "p0804": "Waiting for this chat to take your press…",
   "p0805": "This chat may start chats of its own on the models chosen below.",
   "p0806": "Lets this chat start chats of its own, on models you choose.",
@@ -816,6 +871,10 @@
   "settings.switch.on": "{label} (on)",
   "settings.switch.off": "{label} (off)",
   "settings.row.unavailable": "{label}: {reason}",
+  "settings.header.storage": "Where the worktrees of new chats are kept",
+  "settings.header.providers": "The agents new chats can use, and the accounts they sign in with",
+  "settings.header.backup": "Save every conversation in one file you keep",
+  "settings.header.servers": "Other Linux computers that run Test Jobs for this one",
   "settings.push_landed.label": "Push landed work to origin",
   "settings.push_landed.caption": "Sends what SeedDesk lands to origin, for SeedDesk and your asset repositories.",
   "settings.push_landed.official": "SeedDesk's origin is the official repository, so SeedDesk itself is never pushed. Point origin at your own fork.",
@@ -905,6 +964,13 @@
   "p1607": "Prepared chat count",
   "p1608": "Account the chats start on",
   "p1609": "Add a model to the opening",
+  "prepared.hint": "Press Start, or Enter with nothing typed",
+  "prepared.start": "Start",
+  "prepared.start.label": "Start this chat",
+  "prepared.edit": "Edit",
+  "prepared.edit.label": "Edit this prepared message",
+  "prepared.delete.label": "Delete this prepared message",
+  "prepared.still_saving": "This message is still being saved. Try again in a moment.",
   "p1610": "Show or hide the plan",
   "p1611": "Chats in a terminal may start Mutator chats",
   "p1612": "When off, chats a terminal prepares wait for you to open them.",
@@ -1058,10 +1124,13 @@
   "question.placeholder_add": "Add anything to your choice here, or just press Enter…",
   "question.placeholder_write": "Write your answer here…",
   "question.placeholder_pick": "Pick a choice above, or write your own answer here…",
+  "question.hint_pick": "{keys} picks a choice · {rest}",
   "question.hint_accept": "Enter accepts · Esc keeps it for later",
   "question.hint_send": "Enter sends · Shift+Enter adds a line · Esc keeps it for later",
   "question.hint_next": "Enter goes to the next question · Esc keeps your answers for later",
   "question.hint_tabs": "Tab moves between questions · Esc keeps your answers for later",
+  "chat.start_unavailable": "This chat could not be started, so your message has not been sent. This window cannot start chats; close it, open the Mutator again and send the message once more.",
+  "chat.start_unavailable_reason": "This window cannot start chats. Close it and open the Mutator again.",
   "question.sending": "Sending your answer…",
   "question.page_range": "{first}–{last} of {count}",
   "question.footer_wishlist": "Asks to implement a wishlist entry: {title}",
@@ -2189,7 +2258,7 @@
   "manager.dependency.decline_accessible": "Decline landing for dependencies",
   "manager.dependency.approve_failed": "The dependency approval could not be recorded: {error}",
   "manager.dependency.decline_failed": "The landing could not be declined: {error}",
-  "manager.dependency.more": "Showing {shown} of {total} releases. Approve each visible release to reveal the rest.",
+  "manager.dependency.more": "Releases {first}–{last} of {total}. Scroll to see the rest.",
   "manager.dependency.draft_intro": "Landing of commit {oid} was declined because these dependencies do not have approval:\n{releases}\nChange the commit here, then use \"Use as merge repair\" to hand the updated commit back to the Merge Manager.",
   "flake_hunt.about": "Runs every test job over and over to find the ones that only sometimes fail.",
   "flake_hunt.status.running": "Running",
@@ -2319,5 +2388,103 @@
   },
   "release_gate.loop_on_failed": "The loop could not be switched on.",
   "release_gate.loop_off_failed": "The loop could not be switched off.",
-  "release_gate.run_now_failed": "The next run could not be started early."
+  "release_gate.run_now_failed": "The next run could not be started early.",
+  "release_gate.hardware.title": "Hardware evidence",
+  "release_gate.hardware.lead": "The hardware evidence below the checks shows a problem.",
+  "release_gate.hardware.about": "The checks above run without a real graphics card. This is what this computer recorded while SeedDesk was in use. It changes no check.",
+  "release_gate.hardware.reading": "Reading the records of this computer…",
+  "release_gate.hardware.nothing": "Nothing is recorded yet. SeedDesk adds a record about once a minute while it runs.",
+  "release_gate.hardware.unreadable": "The records of this computer could not be read.",
+  "release_gate.hardware.no_card": "The records come from a computer without a graphics card, so they prove nothing about a real one.",
+  "release_gate.hardware.build": "Newest version used here: {commit} · last recorded {when} · {duration} in total",
+  "release_gate.hardware.build_and_desktop": "Newest version used here: {commit} with desktop {desktop} · last recorded {when} · {duration} in total",
+  "release_gate.hardware.other_renderer": "The renderer, which draws the screens, still runs from version {commit}.",
+  "release_gate.hardware.newest": "This is canonical's newest commit.",
+  "release_gate.hardware.same_code": "Canonical's newest commit was not used here yet. The code that drives the screens is the same in both.",
+  "release_gate.hardware.code_changed": {
+    "one": "Canonical's newest commit was not used here yet, and {count} file of the code that drives the screens is different there. What worked here proves nothing for it.",
+    "other": "Canonical's newest commit was not used here yet, and {count} files of the code that drives the screens are different there. What worked here proves nothing for it."
+  },
+  "release_gate.hardware.not_compared": "This version could not be compared with canonical's newest commit. What worked here proves nothing for it.",
+  "release_gate.hardware.left_out": {
+    "one": "{count} record is left out because SeedDesk changed its version during it.",
+    "other": "{count} records are left out because SeedDesk changed its version during them."
+  },
+  "release_gate.hardware.left_out_problem": "A problem was recorded while SeedDesk changed its version, so either version may have caused it.",
+  "release_gate.hardware.screens.works": "Screens: working",
+  "release_gate.hardware.screens.worked": "Screens: worked on this version",
+  "release_gate.hardware.screens.none": "Screens: no evidence yet",
+  "release_gate.hardware.screens.problem": "Screens: problem found",
+  "release_gate.hardware.screen.shown": {
+    "one": "{count} picture of the renderer shown",
+    "other": "{count} pictures of the renderer shown"
+  },
+  "release_gate.hardware.screen.never": {
+    "one": "the renderer drew {count} picture, and it was never shown",
+    "other": "the renderer drew {count} pictures, and none was shown"
+  },
+  "release_gate.hardware.screen.stopped": {
+    "one": "{count} picture of the renderer shown, but for a while none arrived",
+    "other": "{count} pictures of the renderer shown, but for a while none arrived"
+  },
+  "release_gate.hardware.screen.unrecorded": {
+    "one": "the renderer drew {count} picture; this version does not record whether it was shown",
+    "other": "the renderer drew {count} pictures; this version does not record whether they were shown"
+  },
+  "release_gate.hardware.screen.none": "no picture of the renderer recorded yet",
+  "release_gate.hardware.card.direct": "{card} graphics card: the renderer hands its pictures straight to the screens.",
+  "release_gate.hardware.card.copied": "{card} graphics card: pictures of the renderer have to be copied first.",
+  "release_gate.hardware.card.no_renderer": "{card} graphics card: the renderer is not running.",
+  "release_gate.hardware.card.unrecorded": "{card} graphics card: this version does not record how pictures reach the screens.",
+  "release_gate.hardware.fallback.window": {
+    "one": "{count} picture was not drawn by the renderer: it cannot read the picture of a window.",
+    "other": "{count} pictures were not drawn by the renderer: it cannot read the picture of a window."
+  },
+  "release_gate.hardware.fallback.renderer": {
+    "one": "{count} picture was not drawn by the renderer: it stopped, refused or did not run.",
+    "other": "{count} pictures were not drawn by the renderer: it stopped, refused or did not run."
+  },
+  "release_gate.hardware.fallback.display": {
+    "one": "{count} picture was not drawn by the renderer: the screen did not take what it drew.",
+    "other": "{count} pictures were not drawn by the renderer: the screen did not take what it drew."
+  },
+  "release_gate.hardware.fallback.desktop": {
+    "one": "{count} picture was not drawn by the renderer: it did not get the images or colors of the desktop.",
+    "other": "{count} pictures were not drawn by the renderer: it did not get the images or colors of the desktop."
+  },
+  "release_gate.hardware.fallback.unknown": {
+    "one": "{count} picture was not drawn by the renderer: the recorded reason is not known here.",
+    "other": "{count} pictures were not drawn by the renderer: the recorded reason is not known here."
+  },
+  "release_gate.hardware.fallback.expected": {
+    "one": "{count} picture was drawn without the renderer on purpose, for example during an animation.",
+    "other": "{count} pictures were drawn without the renderer on purpose, for example during an animation."
+  },
+  "release_gate.hardware.x11.works": "X11 programs: working",
+  "release_gate.hardware.x11.worked": "X11 programs: worked on this version",
+  "release_gate.hardware.x11.none": "X11 programs: no evidence yet",
+  "release_gate.hardware.x11.problem": "X11 programs: problem found",
+  "release_gate.hardware.x11.unused": "No X11 program that draws with the graphics card was used.",
+  "release_gate.hardware.x11.in_step": {
+    "one": "{count} picture said when it was finished, so no window shows an old one.",
+    "other": "{count} pictures said when they were finished, so no window shows an old one."
+  },
+  "release_gate.hardware.x11.out_of_step": {
+    "one": "{count} picture did not say when it was finished. Windows can show old pictures.",
+    "other": "{count} pictures did not say when they were finished. Windows can show old pictures."
+  },
+  "release_gate.hardware.crashes.works": "Crashes: none recorded",
+  "release_gate.hardware.crashes.worked": "Crashes: none on this version",
+  "release_gate.hardware.crashes.none": "Crashes: no evidence yet",
+  "release_gate.hardware.crashes.problem": "Crashes: problem found",
+  "release_gate.hardware.crashes.broker": {
+    "one": "SeedDesk crashed {count} time on this version.",
+    "other": "SeedDesk crashed {count} times on this version."
+  },
+  "release_gate.hardware.crashes.later_start": "SeedDesk crashed in a later start, before it recorded anything.",
+  "release_gate.hardware.crashes.renderer": {
+    "one": "The renderer failed, and {count} picture had to be drawn without it.",
+    "other": "The renderer failed, and {count} pictures had to be drawn without it."
+  },
+  "release_gate.hardware.crashes.unreadable": "The crash reports of this computer could not be read."
 }

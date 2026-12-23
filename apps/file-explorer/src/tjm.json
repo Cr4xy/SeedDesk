@@ -21,6 +21,15 @@
       "build-app-file-explorer"
     ]
   },
+  "reading.rs": {
+    "jobs": [
+      "fmt-app-file-explorer",
+      "build-rust-app-file-explorer",
+      "clippy-app-file-explorer",
+      "tests-app-file-explorer",
+      "build-app-file-explorer"
+    ]
+  },
   "directory_follow_tests.rs": {
     "jobs": [
       "fmt-app-file-explorer",
@@ -128,25 +137,6 @@
       "check-app-file-explorer"
     ]
   },
-  "properties_view.rs": {
-    "jobs": [
-      "fmt-app-file-explorer",
-      "build-rust-app-file-explorer",
-      "clippy-app-file-explorer",
-      "tests-app-file-explorer",
-      "build-app-file-explorer",
-      "check-app-file-explorer"
-    ]
-  },
-  "properties_view_tests.rs": {
-    "jobs": [
-      "fmt-app-file-explorer",
-      "build-rust-app-file-explorer",
-      "clippy-app-file-explorer",
-      "tests-app-file-explorer"
-    ],
-    "flake": true
-  },
   "resource_choice_window_tests.rs": {
     "jobs": [
       "fmt-app-file-explorer",
@@ -186,6 +176,60 @@
     ]
   },
   "startup_state_tests.rs": {
+    "jobs": [
+      "fmt-app-file-explorer",
+      "build-rust-app-file-explorer",
+      "clippy-app-file-explorer",
+      "tests-app-file-explorer"
+    ],
+    "flake": true
+  },
+  "pinned_window_tests.rs": {
+    "jobs": [
+      "fmt-app-file-explorer",
+      "build-rust-app-file-explorer",
+      "clippy-app-file-explorer",
+      "tests-app-file-explorer"
+    ],
+    "flake": true
+  },
+  "hover_window_tests.rs": {
+    "jobs": [
+      "fmt-app-file-explorer",
+      "build-rust-app-file-explorer",
+      "clippy-app-file-explorer",
+      "tests-app-file-explorer"
+    ],
+    "flake": true
+  },
+  "reading_window_tests.rs": {
+    "jobs": [
+      "fmt-app-file-explorer",
+      "build-rust-app-file-explorer",
+      "clippy-app-file-explorer",
+      "tests-app-file-explorer"
+    ],
+    "flake": true
+  },
+  "properties_window_tests.rs": {
+    "jobs": [
+      "fmt-app-file-explorer",
+      "build-rust-app-file-explorer",
+      "clippy-app-file-explorer",
+      "tests-app-file-explorer"
+    ],
+    "flake": true
+  },
+  "conflict_window_tests.rs": {
+    "jobs": [
+      "fmt-app-file-explorer",
+      "build-rust-app-file-explorer",
+      "clippy-app-file-explorer",
+      "tests-app-file-explorer"
+    ],
+    "flake": true
+  },
+  "marquee_window_tests.rs": {
     "jobs": [
       "fmt-app-file-explorer",
       "build-rust-app-file-explorer",

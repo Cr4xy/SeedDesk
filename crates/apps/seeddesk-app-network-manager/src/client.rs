@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use seeddesk_app_services::dbus::{Connection, Error, Message, Value};
 
 use crate::dbus_util;
-use crate::model::{Machine, Saved, Security};
+use crate::model::{Counters, Machine, Saved, Security};
 use crate::nm::{
     self, Objects, CONNECTION_INTERFACE, DEVICE_INTERFACE, MANAGER_INTERFACE, MANAGER_PATH,
     NO_OBJECT, OBJECT_MANAGER_PATH, SERVICE, WIRELESS_INTERFACE,
@@ -154,6 +154,9 @@ pub enum Command {
     Networking(bool),
     Wireless(bool),
     Reread,
+    /// Follow the machine, or stop asking about it while nobody is looking.
+    /// It is the host's own order ([`super::host::Host::watch`]).
+    Watch(bool),
     SignIn,
     CheckConnectivity,
     Radios(super::radio::Action),
@@ -197,7 +200,7 @@ impl Command {
             Self::Networking(false) => "switch networking off",
             Self::Wireless(true) => "switch the radio on",
             Self::Wireless(false) => "switch the radio off",
-            Self::Reread => "ask about this machine's networks",
+            Self::Reread | Self::Watch(_) => "ask about this machine's networks",
             Self::SignIn => "open network sign-in",
             Self::CheckConnectivity => "check internet access",
             Self::Radios(_) => "change radio mode",
@@ -216,6 +219,7 @@ impl Command {
         !matches!(
             self,
             Self::Reread
+                | Self::Watch(_)
                 | Self::SignIn
                 | Self::CheckConnectivity
                 | Self::Sharing(_)
@@ -229,10 +233,21 @@ impl Command {
     }
 }
 
+/// Read what each device has carried, when there is a window to show it in.
+fn count_traffic(machine: &mut Machine, for_window: bool, mut read: impl FnMut(&str) -> Counters) {
+    if !for_window {
+        return;
+    }
+    for device in &mut machine.devices {
+        device.counters = read(&device.interface);
+    }
+}
+
 pub struct Client {
     pub(super) connection: Connection,
     pub(super) agent: crate::enterprise_client::Agent,
-    configuration_enabled: bool,
+    /// Whether a Settings window is following this machine.
+    for_window: bool,
     pub(super) profile_cache: BTreeMap<String, super::profile_client::CachedProfile>,
     pub(super) configuration_events: Vec<super::configuration::Event>,
     pub(super) enterprise_events: Vec<crate::enterprise_client::Event>,
@@ -255,7 +270,7 @@ impl Client {
         Ok(Self {
             connection,
             agent: Default::default(),
-            configuration_enabled: false,
+            for_window: false,
             profile_cache: BTreeMap::new(),
             configuration_events: Vec::new(),
             enterprise_events: Vec::new(),
@@ -276,9 +291,16 @@ impl Client {
         self.enterprise_custody.is_some()
     }
 
-    /// Profile inventory belongs to an open settings window, not the session watcher.
-    pub fn set_configuration_enabled(&mut self, enabled: bool) {
-        self.configuration_enabled = enabled;
+    /// Whether NetworkManager may ask this client for a secret, on the bus.
+    #[must_use]
+    pub fn answers_for_secrets(&self) -> bool {
+        !self.agent.owner.is_empty()
+    }
+
+    /// The profile inventory and the traffic readout belong to a Settings
+    /// window; the session watcher uses neither.
+    pub fn set_for_window(&mut self, window: bool) {
+        self.for_window = window;
     }
 
     pub fn describe(&mut self) -> Result<Machine, Error> {
@@ -295,7 +317,7 @@ impl Client {
             ));
         }
         self.read_settings(&objects, &owner);
-        if self.configuration_enabled {
+        if self.for_window {
             self.describe_configuration(&objects, &owner);
         }
         let mut machine = nm::machine_of(&objects, &self.settings);
@@ -316,9 +338,7 @@ impl Client {
             }
         }
         self.settle_custody(&machine);
-        for device in &mut machine.devices {
-            device.counters = traffic::counters(&device.interface);
-        }
+        count_traffic(&mut machine, self.for_window, traffic::counters);
         Ok(machine)
     }
 
@@ -403,7 +423,7 @@ impl Client {
                 Ok(())
             }
             Command::CancelEnterprise { token } => self.cancel_enterprise(*token),
-            Command::Reread => Ok(()),
+            Command::Reread | Command::Watch(_) => Ok(()),
             Command::SignIn => self.captive(super::captive::Action::SignIn).map(|_| ()),
             Command::CheckConnectivity => self.captive(super::captive::Action::Check).map(|_| ()),
             Command::Connect {
@@ -761,8 +781,32 @@ fn remote_meaning(name: &str) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{refusal, Command, Intent, Profile};
-    use crate::model::{Saved, Security, WirelessMode};
+    use super::{count_traffic, refusal, Command, Intent, Profile};
+    use crate::model::{Counters, Saved, Security, WirelessMode};
+
+    #[test]
+    fn only_a_window_reads_what_each_interface_has_carried() {
+        let carried = Counters {
+            received: 7,
+            sent: 9,
+        };
+        let mut machine = crate::fixture::described();
+        for device in &mut machine.devices {
+            device.counters = Counters::default();
+        }
+        let mut session = machine.clone();
+        count_traffic(&mut session, false, |interface| {
+            panic!("the session watcher read {interface}")
+        });
+        assert_eq!(session, machine);
+        let mut read = Vec::new();
+        count_traffic(&mut machine, true, |interface| {
+            read.push(interface.to_owned());
+            carried
+        });
+        assert!(machine.devices.iter().all(|d| d.counters == carried));
+        assert_eq!(read.len(), machine.devices.len());
+    }
 
     #[test]
     fn a_wifi_row_starts_only_an_ordinary_profile_for_exactly_its_network() {

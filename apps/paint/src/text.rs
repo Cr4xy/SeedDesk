@@ -46,6 +46,7 @@ mod tests {
         // and size meanings) absent from static label tables.
         let mut app = crate::app::App::start().expect("a window");
         app.resized(1100, 760, 1);
+        app.choose_tool(crate::tool::Tool::Rectangle);
         let layout = app.layout();
         let mut targets: Vec<crate::app::Target> = layout
             .commands

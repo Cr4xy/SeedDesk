@@ -34,6 +34,15 @@ pub const UNREAD_JPEG_KIND: &str =
 pub const UNBOUNDED_SOUND: &str = "does not record how long it plays, which SeedDesk must \
     know before it plays a sound; save it with its length recorded.";
 
+pub const UNSUPPORTED_BACKGROUND_IMAGE: &str =
+    "is not a non-interlaced PNG image; save theme background images as non-interlaced PNG.";
+
+pub const UNSUPPORTED_BUNDLE_FONT: &str =
+    "is a compressed web font that SeedDesk does not draw directly; save theme fonts as TrueType or OpenType (.ttf, .otf, or .ttc).";
+
+pub const UNSUPPORTED_SAMPLE_AUDIO: &str =
+    "is not a 16-bit PCM or 32-bit float WAV sound; save theme sound samples as 16-bit PCM or 32-bit float WAV.";
+
 impl AssetCheckError {
     pub fn new(message: impl Into<String>) -> Self {
         Self {
@@ -105,7 +114,7 @@ pub fn count_text(count: u64) -> String {
     text
 }
 
-fn seconds_text(ms: u64) -> String {
+pub(crate) fn seconds_text(ms: u64) -> String {
     let whole = ms / 1000;
     let fraction = ms % 1000;
     if fraction == 0 {
@@ -292,6 +301,55 @@ fn png_dimensions(bytes: &[u8]) -> Result<(ImageFormat, u32, u32)> {
         "the PNG dimensions exceed the format's own limit"
     );
     Ok((ImageFormat::Png, width, height))
+}
+
+/// Validates that `bytes` is a non-interlaced PNG image within `budgets`.
+/// Theme background images are decoded by SeedDesk's non-interlaced PNG decoder,
+/// so other image formats and Adam7-interlaced PNGs are refused up front.
+pub fn validate_background_image_png(
+    bytes: &[u8],
+    budgets: &AssetDecodeBudgets,
+) -> Result<ImageHeaderInfo> {
+    let info = validate_image_header(bytes, budgets)?;
+    ensure_allowed!(
+        info.format == ImageFormat::Png,
+        UNSUPPORTED_BACKGROUND_IMAGE,
+        "the theme background image is {:?}, not PNG",
+        info.format
+    );
+    // Signature (8), IHDR length (4), "IHDR" (4), width (4), height (4),
+    // bit_depth (1), color_type (1), compression (1), filter (1), interlace (1), CRC (4).
+    ensure!(bytes.len() >= 33, "the PNG header is truncated");
+    let bit_depth = bytes[24];
+    let color_type = bytes[25];
+    let compression = bytes[26];
+    let filter = bytes[27];
+    let interlace = bytes[28];
+    ensure!(
+        compression == 0 && filter == 0,
+        "the PNG header uses an unsupported compression or filter method"
+    );
+    let valid_depth = match color_type {
+        0 => matches!(bit_depth, 1 | 2 | 4 | 8 | 16),
+        2 | 4 | 6 => matches!(bit_depth, 8 | 16),
+        3 => matches!(bit_depth, 1 | 2 | 4 | 8),
+        _ => false,
+    };
+    ensure!(
+        valid_depth,
+        "the PNG header declares an unsupported colour type {color_type} and bit depth {bit_depth}"
+    );
+    if interlace == 1 {
+        return Err(AssetCheckError::refused(
+            "the PNG theme background image is interlaced, which is not supported",
+            UNSUPPORTED_BACKGROUND_IMAGE,
+        ));
+    }
+    ensure!(
+        interlace == 0,
+        "the PNG header declares an unknown interlace method {interlace}"
+    );
+    Ok(info)
 }
 
 fn jpeg_dimensions(bytes: &[u8]) -> Result<(ImageFormat, u32, u32)> {
@@ -649,6 +707,73 @@ pub fn validate_font_header(bytes: &[u8], budgets: &AssetDecodeBudgets) -> Resul
     Ok(())
 }
 
+/// Validates that `bytes` is a parseable TrueType/OpenType/TTC font face within
+/// `budgets` (refusing compressed WOFF/WOFF2 web fonts, corrupt font tables,
+/// empty character maps, and extreme/non-finite vertical line metrics).
+pub fn validate_bundle_font(bytes: &[u8], budgets: &AssetDecodeBudgets) -> Result<()> {
+    validate_font_header(bytes, budgets)?;
+    ensure_allowed!(
+        !matches!(&bytes[0..4], b"wOFF" | b"wOF2"),
+        UNSUPPORTED_BUNDLE_FONT,
+        "the font is compressed WOFF/WOFF2, which cannot be shaped directly"
+    );
+    let id = seeddesk_text::text_layout::fonts::identity(bytes, 0);
+    let Some(face) = seeddesk_text::text_layout::FontFace::from_bytes(id, bytes, 0) else {
+        bail!("the font could not be parsed as a valid TrueType or OpenType face");
+    };
+    let upem = face.units_per_em();
+    ensure!(
+        (16..=16_384).contains(&upem),
+        "the font declares unitsPerEm={upem}, outside the supported 16..=16384 range"
+    );
+    ensure!(face.has_charmap(), "the font declares no character map");
+    const PROBE_SIZE: f32 = 16.0;
+    let Some(metrics) = face.line_metrics(PROBE_SIZE) else {
+        bail!("the font has invalid or non-finite vertical line metrics");
+    };
+    let ink_height = metrics.ascent - metrics.descent;
+    let line_height = ink_height + metrics.line_gap;
+    ensure!(
+        (PROBE_SIZE * 0.2..=PROBE_SIZE * 4.0).contains(&metrics.ascent)
+            && (-PROBE_SIZE * 4.0..=PROBE_SIZE * 0.5).contains(&metrics.descent)
+            && (-PROBE_SIZE..=PROBE_SIZE * 4.0).contains(&metrics.line_gap)
+            && (PROBE_SIZE * 0.25..=PROBE_SIZE * 4.0).contains(&ink_height)
+            && (PROBE_SIZE * 0.25..=PROBE_SIZE * 4.0).contains(&line_height),
+        "the font's vertical line metrics are out of bounds for UI text layout"
+    );
+    Ok(())
+}
+
+/// Validates that `bytes` is a decodable 16-bit PCM or 32-bit IEEE float WAV
+/// file (mono or stereo) with finite samples and duration within
+/// `max_duration_ms` and `budgets`.
+pub fn validate_wav_audio(
+    bytes: &[u8],
+    budgets: &AssetDecodeBudgets,
+    max_duration_ms: u64,
+) -> Result<AudioHeaderInfo> {
+    let info = validate_audio_header(bytes, budgets)?;
+    ensure_allowed!(
+        info.format == AudioFormat::Wav,
+        UNSUPPORTED_SAMPLE_AUDIO,
+        "the audio clip is {:?}, not WAV",
+        info.format
+    );
+    let max_ms = max_duration_ms.min(budgets.max_audio_duration_ms);
+    super::sound_wav::validate_wav_pcm(bytes, budgets.max_audio_bytes, max_ms)?;
+    Ok(info)
+}
+
+/// Validates that `bytes` is a decodable WAV sound sample suitable for
+/// `sounds::Sound::Sample` (16-bit PCM or 32-bit float, mono or stereo, finite
+/// samples, and duration within `sounds::MAX_MILLISECONDS` and `budgets`).
+pub fn validate_sample_audio_wav(
+    bytes: &[u8],
+    budgets: &AssetDecodeBudgets,
+) -> Result<AudioHeaderInfo> {
+    validate_wav_audio(bytes, budgets, u64::from(super::sounds::MAX_MILLISECONDS))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum AudioFormat {
     Wav,
@@ -819,6 +944,200 @@ pub fn validate_wasm_header(bytes: &[u8], budgets: &AssetDecodeBudgets) -> Resul
     Ok(())
 }
 
+/// Validates a plain UTF-8 text bundle asset: enforces the text byte budget, valid UTF-8, and
+/// rejects embedded NUL bytes (`\0`).
+pub fn validate_text_asset<'a>(bytes: &'a [u8], budgets: &AssetDecodeBudgets) -> Result<&'a str> {
+    check_file_bytes(bytes, budgets.max_text_bytes, "text document")?;
+    let text = std::str::from_utf8(bytes).context("the text document is not UTF-8")?;
+    ensure!(!bytes.contains(&0), "the text document contains a NUL byte");
+    Ok(text)
+}
+
+/// Computes FIPS 180-4 SHA-256 over a sequence of slices without allocating a
+/// concatenated buffer or depending on external crates.
+#[must_use]
+pub(crate) fn sha256_chunks(chunks: &[&[u8]]) -> [u8; 32] {
+    const INITIAL: [u32; 8] = [
+        0x6a09_e667,
+        0xbb67_ae85,
+        0x3c6e_f372,
+        0xa54f_f53a,
+        0x510e_527f,
+        0x9b05_688c,
+        0x1f83_d9ab,
+        0x5be0_cd19,
+    ];
+    const ROUND_CONSTANTS: [u32; 64] = [
+        0x428a_2f98,
+        0x7137_4491,
+        0xb5c0_fbcf,
+        0xe9b5_dba5,
+        0x3956_c25b,
+        0x59f1_11f1,
+        0x923f_82a4,
+        0xab1c_5ed5,
+        0xd807_aa98,
+        0x1283_5b01,
+        0x2431_85be,
+        0x550c_7dc3,
+        0x72be_5d74,
+        0x80de_b1fe,
+        0x9bdc_06a7,
+        0xc19b_f174,
+        0xe49b_69c1,
+        0xefbe_4786,
+        0x0fc1_9dc6,
+        0x240c_a1cc,
+        0x2de9_2c6f,
+        0x4a74_84aa,
+        0x5cb0_a9dc,
+        0x76f9_88da,
+        0x983e_5152,
+        0xa831_c66d,
+        0xb003_27c8,
+        0xbf59_7fc7,
+        0xc6e0_0bf3,
+        0xd5a7_9147,
+        0x06ca_6351,
+        0x1429_2967,
+        0x27b7_0a85,
+        0x2e1b_2138,
+        0x4d2c_6dfc,
+        0x5338_0d13,
+        0x650a_7354,
+        0x766a_0abb,
+        0x81c2_c92e,
+        0x9272_2c85,
+        0xa2bf_e8a1,
+        0xa81a_664b,
+        0xc24b_8b70,
+        0xc76c_51a3,
+        0xd192_e819,
+        0xd699_0624,
+        0xf40e_3585,
+        0x106a_a070,
+        0x19a4_c116,
+        0x1e37_6c08,
+        0x2748_774c,
+        0x34b0_bcb5,
+        0x391c_0cb3,
+        0x4ed8_aa4a,
+        0x5b9c_ca4f,
+        0x682e_6ff3,
+        0x748f_82ee,
+        0x78a5_636f,
+        0x84c8_7814,
+        0x8cc7_0208,
+        0x90be_fffa,
+        0xa450_6ceb,
+        0xbef9_a3f7,
+        0xc671_78f2,
+    ];
+
+    fn compress(state: &mut [u32; 8], block: &[u8; 64]) {
+        let mut w = [0_u32; 64];
+        for (i, word) in w.iter_mut().take(16).enumerate() {
+            let offset = i * 4;
+            *word = u32::from_be_bytes([
+                block[offset],
+                block[offset + 1],
+                block[offset + 2],
+                block[offset + 3],
+            ]);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = *state;
+        for i in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let temp1 = h
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(ROUND_CONSTANTS[i])
+                .wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let temp2 = s0.wrapping_add(maj);
+            h = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(temp1);
+            d = c;
+            c = b;
+            b = a;
+            a = temp1.wrapping_add(temp2);
+        }
+        let delta = [a, b, c, d, e, f, g, h];
+        for (slot, add) in state.iter_mut().zip(delta) {
+            *slot = slot.wrapping_add(add);
+        }
+    }
+
+    let mut state = INITIAL;
+    let mut block = [0_u8; 64];
+    let mut filled = 0_usize;
+    let mut total_bytes = 0_u64;
+    for chunk in chunks {
+        total_bytes = total_bytes.wrapping_add(chunk.len() as u64);
+        let mut rest = *chunk;
+        if filled > 0 {
+            let take = (64 - filled).min(rest.len());
+            block[filled..filled + take].copy_from_slice(&rest[..take]);
+            filled += take;
+            rest = &rest[take..];
+            if filled == 64 {
+                compress(&mut state, &block);
+                filled = 0;
+            }
+        }
+        let (full_blocks, remainder) = rest.as_chunks::<64>();
+        for full in full_blocks {
+            compress(&mut state, full);
+        }
+        if !remainder.is_empty() {
+            block[..remainder.len()].copy_from_slice(remainder);
+            filled = remainder.len();
+        }
+    }
+    let mut tail = [0_u8; 64];
+    tail[..filled].copy_from_slice(&block[..filled]);
+    tail[filled] = 0x80;
+    if filled >= 56 {
+        compress(&mut state, &tail);
+        tail = [0_u8; 64];
+    }
+    let bit_len = total_bytes.wrapping_mul(8);
+    tail[56..64].copy_from_slice(&bit_len.to_be_bytes());
+    compress(&mut state, &tail);
+
+    let mut digest = [0_u8; 32];
+    for (i, word) in state.into_iter().enumerate() {
+        digest[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
+    }
+    digest
+}
+
+/// Computes lowercase hexadecimal FIPS 180-4 SHA-256 over `bytes` without
+/// external crate dependencies so asset-repository apps keep unchanged lockfiles.
+#[must_use]
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+
+    let digest = sha256_chunks(&[bytes]);
+    let mut out = String::with_capacity(64);
+    for byte in digest {
+        let _ = write!(&mut out, "{byte:02x}");
+    }
+    out
+}
+
 /// Tracks cumulative Theme Bundle 2.0 budgets; a refused asset leaves totals unchanged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BundleBudgetTracker {
@@ -826,6 +1145,7 @@ pub struct BundleBudgetTracker {
     asset_count: usize,
     total_bytes: u64,
     texture_ram_bytes: u64,
+    text_bytes: u64,
 }
 
 impl BundleBudgetTracker {
@@ -835,6 +1155,7 @@ impl BundleBudgetTracker {
             asset_count: 0,
             total_bytes: 0,
             texture_ram_bytes: 0,
+            text_bytes: 0,
         }
     }
 
@@ -852,6 +1173,10 @@ impl BundleBudgetTracker {
 
     pub fn texture_ram_bytes(&self) -> u64 {
         self.texture_ram_bytes
+    }
+
+    pub fn text_bytes(&self) -> u64 {
+        self.text_bytes
     }
 
     pub fn add_asset(&mut self, file_bytes: u64, decoded_texture_bytes: u64) -> Result<()> {
@@ -927,6 +1252,22 @@ impl BundleBudgetTracker {
                 self.add_asset(len, 0)?;
                 Ok(CheckedBundleAsset::Mesh)
             }
+            BundleAssetKind::Text => {
+                let text = validate_text_asset(bytes, &budgets)?;
+                let next_text_bytes = self
+                    .text_bytes
+                    .checked_add(len)
+                    .filter(|total| *total <= self.budgets.max_bundle_text_bytes)
+                    .ok_or_else(|| {
+                        AssetCheckError::over_limit(format!(
+                            "the bundle's text documents together hold more than {}",
+                            size_text(self.budgets.max_bundle_text_bytes)
+                        ))
+                    })?;
+                self.add_asset(len, 0)?;
+                self.text_bytes = next_text_bytes;
+                Ok(CheckedBundleAsset::Text(text))
+            }
         }
     }
 }
@@ -940,6 +1281,7 @@ pub enum CheckedBundleAsset<'a> {
     Font,
     Audio(AudioHeaderInfo),
     Mesh,
+    Text(&'a str),
 }
 
 fn check_file_bytes(bytes: &[u8], limit: u64, what: &str) -> Result<()> {
@@ -1397,5 +1739,134 @@ mod tests {
         );
         flac[8 + 17] = 1;
         assert!(validate_audio_header(&flac, &budgets).is_ok());
+    }
+
+    #[test]
+    fn text_assets_enforce_utf8_no_nul_and_byte_budget() {
+        let budgets = AssetDecodeBudgets::DEFAULT;
+        let sample = "Once upon a midnight dreary,\nKōhaku — 鯉.\n";
+        assert_eq!(validate_text_asset(sample.as_bytes(), &budgets), Ok(sample));
+
+        let invalid_utf8 = [0x68, 0x69, 0xFF, 0xFE];
+        let err = validate_text_asset(&invalid_utf8, &budgets).unwrap_err();
+        assert_eq!(err.kind(), AssetCheckKind::Damaged);
+        assert!(err.to_string().contains("UTF-8"), "{err}");
+
+        let with_nul = b"hello\0world";
+        let err = validate_text_asset(with_nul, &budgets).unwrap_err();
+        assert_eq!(err.kind(), AssetCheckKind::Damaged);
+        assert!(err.to_string().contains("NUL"), "{err}");
+
+        let tight = AssetDecodeBudgets {
+            max_text_bytes: 8,
+            max_bundle_text_bytes: 10,
+            ..budgets
+        };
+        assert_eq!(validate_text_asset(b"12345678", &tight), Ok("12345678"));
+        let err = validate_text_asset(b"123456789", &tight).unwrap_err();
+        assert_eq!(err.kind(), AssetCheckKind::OverLimit);
+
+        let mut tracker = BundleBudgetTracker::new(tight);
+        let count: SvgPathCommands = |_, _| Ok(0);
+        assert_eq!(
+            tracker.add_bundle_asset(BundleAssetKind::Text, b"hello", count),
+            Ok(CheckedBundleAsset::Text("hello"))
+        );
+        assert_eq!(tracker.asset_count(), 1);
+        assert_eq!(tracker.total_bytes(), 5);
+        assert_eq!(tracker.text_bytes(), 5);
+        assert_eq!(tracker.texture_ram_bytes(), 0);
+        assert!(tracker
+            .add_bundle_asset(BundleAssetKind::Text, b"bad\0text", count)
+            .is_err());
+        assert_eq!(tracker.asset_count(), 1);
+        assert_eq!(tracker.total_bytes(), 5);
+        assert_eq!(tracker.text_bytes(), 5);
+        // Cumulative text budget cap rejects the next text asset without mutating totals.
+        let over = tracker
+            .add_bundle_asset(BundleAssetKind::Text, b"123456", count)
+            .unwrap_err();
+        assert_eq!(over.kind(), AssetCheckKind::OverLimit);
+        assert_eq!(tracker.asset_count(), 1);
+        assert_eq!(tracker.total_bytes(), 5);
+        assert_eq!(tracker.text_bytes(), 5);
+        assert_eq!(
+            tracker.add_bundle_asset(BundleAssetKind::Text, b"world", count),
+            Ok(CheckedBundleAsset::Text("world"))
+        );
+        assert_eq!(tracker.text_bytes(), 10);
+    }
+
+    #[test]
+    fn sha256_hex_matches_fips_180_4_vectors_and_shipped_koi() {
+        assert_eq!(
+            sha256_hex(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(
+            sha256_hex(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
+            "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+        );
+        // 56-byte message exercises the two-block padding boundary.
+        assert_eq!(
+            sha256_hex(&[b'a'; 56]),
+            "b35439a4ac6f0948b6d6f9e3c6af0f5f590ce20f1bde7090ef7970686ec6738a"
+        );
+        let koi = super::super::shipped_bundle_file("kohaku", "assets/koi.png")
+            .expect("kohaku carries koi.png");
+        assert_eq!(
+            sha256_hex(koi),
+            "e6904da55d4bb8559adabad6cd5648a51a8ea0debbfcfc2c666e0fa22fd56035"
+        );
+    }
+
+    #[test]
+    fn background_image_png_validator_requires_non_interlaced_png() {
+        let budgets = AssetDecodeBudgets::DEFAULT;
+        let png_with_ihdr =
+            |width: u32, height: u32, bit_depth: u8, color_type: u8, interlace: u8| {
+                let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+                png.extend_from_slice(&13_u32.to_be_bytes());
+                png.extend_from_slice(b"IHDR");
+                png.extend_from_slice(&width.to_be_bytes());
+                png.extend_from_slice(&height.to_be_bytes());
+                png.extend_from_slice(&[bit_depth, color_type, 0, 0, interlace, 0, 0, 0, 0]);
+                png
+            };
+
+        let ok = png_with_ihdr(16, 8, 8, 6, 0);
+        let info = validate_background_image_png(&ok, &budgets).unwrap();
+        assert_eq!(info.format, ImageFormat::Png);
+        assert_eq!((info.width, info.height), (16, 8));
+
+        let interlaced = png_with_ihdr(16, 8, 8, 6, 1);
+        let err = validate_background_image_png(&interlaced, &budgets).unwrap_err();
+        assert_eq!(
+            err.kind(),
+            AssetCheckKind::Refused(UNSUPPORTED_BACKGROUND_IMAGE),
+            "{err}"
+        );
+
+        let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xC0, 0, 11, 8];
+        jpeg.extend(16_u16.to_be_bytes());
+        jpeg.extend(16_u16.to_be_bytes());
+        jpeg.extend([1, 1, 0x11, 0]);
+        let err = validate_background_image_png(&jpeg, &budgets).unwrap_err();
+        assert_eq!(
+            err.kind(),
+            AssetCheckKind::Refused(UNSUPPORTED_BACKGROUND_IMAGE),
+            "{err}"
+        );
+
+        let strict_oversized = png_with_ihdr(2049, 1, 8, 6, 0);
+        assert!(validate_background_image_png(&strict_oversized, &budgets).is_ok());
+        let err =
+            validate_background_image_png(&strict_oversized, &AssetDecodeBudgets::STRICT_UNTRUSTED)
+                .unwrap_err();
+        assert_eq!(err.kind(), AssetCheckKind::OverLimit);
     }
 }

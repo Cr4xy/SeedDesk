@@ -29,6 +29,9 @@ use crate::desktop_protocol::{
 };
 use serde_json::json;
 
+#[path = "power_disturbance.rs"]
+mod disturbance;
+
 /// Linux's `KEY_BRIGHTNESSUP`.
 const BRIGHTNESS_UP: u32 = 225;
 const MICROSECOND: Duration = Duration::from_micros(1);
@@ -233,6 +236,95 @@ fn profile_settings_select_once_and_external_changes_survive_generation_restore(
         [PowerProfile::PowerSaver],
         "restore replayed a manual choice"
     );
+}
+
+/// Settings' Power & Battery page over its real service relay: a kept choice is in the settings
+/// file once the desktop says it has settled, a hardware choice reaches the machine, and what was
+/// kept survives a reload of the desktop. Another program is refused.
+#[test]
+fn the_power_page_in_settings_reaches_the_store_and_the_hardware() {
+    seeddesk_test_seal::seal_test!();
+    let mut session = start_from(
+        HeadlessStart::default_display()
+            .application(launches::StandIn::seedterm())
+            .application(launches::StandIn::settings())
+            .broker_effective_uid(unsafe { libc::geteuid() }),
+    );
+    session.wait_for("the complete power inventory", |session| {
+        session.power().power_profiles.is_some()
+            && session
+                .power()
+                .brightness_controls
+                .iter()
+                .any(|control| control.kind == BrightnessKind::Keyboard)
+    });
+    let terminal = super::private_bus::launch_terminal(&mut session);
+    session.tap(keys::LEFT_META);
+    session.type_text("settings");
+    let entry = session.start_menu_entry("Settings");
+    session.click(entry);
+    let settings = session
+        .launches()
+        .iter()
+        .filter_map(launches::HeadlessLaunch::started)
+        .find(|launch| launch.application_id == "settings")
+        .expect("the menu launched Settings")
+        .clone();
+    let query = json!({"service": "power_settings", "version": 1, "operation": "query"});
+    let set = |change: serde_json::Value| json!({"service": "power_settings", "version": 1, "operation": "set", "change": change});
+
+    let answer: serde_json::Value = session.ask_desktop_service(&settings, &query);
+    assert_eq!(answer["battery"]["status"], "discharging", "{answer}");
+    assert_eq!(answer["battery"]["percent"], 75);
+    assert_eq!(answer["profiles"]["active"], "balanced");
+    let panel = answer["backlights"]["selected"].clone();
+    let keyboard = answer["lights"][0].clone();
+    assert_eq!(keyboard["kind"], "keyboard");
+
+    let refused: serde_json::Value = session.ask_desktop_service(
+        &terminal,
+        &set(json!({"setting": "lock_after", "seconds": 60})),
+    );
+    assert_eq!(refused["result"], "refused");
+
+    for change in [
+        json!({"setting": "lock_after", "seconds": 1800}),
+        json!({"setting": "idle", "supply": "battery", "step": "blank", "seconds": 60}),
+        json!({"setting": "lid", "place": "ac", "action": "lock"}),
+        json!({"setting": "power_profile", "profile": "power_saver"}),
+        json!({"setting": "panel_brightness", "device": panel, "percent": 20}),
+        json!({"setting": "device_brightness", "device": keyboard["id"], "level": 2}),
+    ] {
+        let answer: serde_json::Value = session.ask_desktop_service(&settings, &set(change));
+        assert_eq!(answer["result"], "power_settings", "{answer}");
+        assert_eq!(answer["settling"], true);
+        let mut settled = answer;
+        session.wait_for("the change to be carried out and saved", |session| {
+            settled = session.ask_desktop_service(&settings, &query);
+            settled["settling"] == false
+        });
+        assert_eq!(settled["problems"], json!([]));
+    }
+    let stored = session.stored().expect("the settings file");
+    for (place, value) in [
+        ("/generation/lock_after_seconds", json!(1800)),
+        ("/generation/power/blank_battery_seconds", json!(60)),
+        ("/generation/power/lid_ac", json!("lock")),
+    ] {
+        assert_eq!(stored.pointer(place), Some(&value), "{place}");
+    }
+    assert_eq!(
+        session.services().profile_choices(),
+        [PowerProfile::PowerSaver]
+    );
+    assert_eq!(session.services().keyboard_brightness(), 2);
+    assert_eq!(session.services().brightness(), (PANEL_MAX / 5).to_string());
+
+    session.reload_canonical_generation("power-page-restored", "");
+    let answer: serde_json::Value = session.ask_desktop_service(&settings, &query);
+    assert_eq!(answer["lock"]["after_seconds"], 1800);
+    assert_eq!(answer["idle"]["battery"]["blank"], 60);
+    assert_eq!(answer["lid"]["ac"], "lock");
 }
 
 #[test]
@@ -1252,7 +1344,9 @@ fn withheld_hibernation_is_never_requested(answer: &'static str) {
         HeadlessStart::default_display().broker_effective_uid(unsafe { libc::geteuid() }),
     );
     session.services().withhold_hibernation(answer);
-    session.advance_through_wakes(Duration::from_secs(6));
+    session
+        .runtime
+        .handle_power_operation(PowerOperation::AskSleepModes);
     session.wait_for("the unavailable hibernation modes", |s| {
         !s.power().hibernate_available && !s.power().suspend_then_hibernate_available
     });

@@ -4,8 +4,8 @@
 //! character.
 
 use super::*;
-use seeddesk_core::desktop_protocol::{DisplayPower, KeyInputSource};
-use seeddesk_ui::appearance::theme::sounds::Keystroke;
+use seeddesk_core::desktop_protocol::{DisplayPower, KeyInputSource, ThemeSynthVoice};
+use seeddesk_ui::appearance::theme::sounds::{Keystroke, SynthVoice, SynthWaveform};
 
 pub(super) fn paused(state: &DesktopState) -> bool {
     let generation = generation_state(state);
@@ -22,6 +22,40 @@ pub(super) fn settle_theme_audio(state: &DesktopState) {
         typing: seeddesk_ui::appearance::typing_sounds(),
         paused: paused(state),
     });
+    crate::theme_audio::allow_synth_voices(synth_voices_allowed(state));
+}
+
+/// Whether the voices of the theme's world module may be heard: never over the lock screen, a
+/// password prompt or a dark screen, nor with Event sounds off.
+fn synth_voices_allowed(state: &DesktopState) -> bool {
+    !paused(state)
+        && generation_state(state).authentication.is_none()
+        && seeddesk_ui::appearance::event_sounds()
+}
+
+/// Plays what the theme's world module asked for, where it may be heard by now. A waveform this build does not know is left out.
+pub(super) fn sound_synth_voices(state: &DesktopState, voices: &[ThemeSynthVoice]) {
+    // Judged by today's wishes, not by whatever the previous request left behind.
+    settle_theme_audio(state);
+    if !synth_voices_allowed(state) {
+        return;
+    }
+    let voices: Vec<SynthVoice> = voices
+        .iter()
+        .filter_map(|voice| {
+            Some(SynthVoice {
+                waveform: SynthWaveform::from_i32(i32::from(voice.waveform))?,
+                frequency_hz: voice.frequency_hz,
+                duration_ms: voice.duration_ms,
+                gain: voice.gain,
+                attack_ms: voice.attack_ms,
+                decay_ms: voice.decay_ms,
+                brightness: voice.brightness,
+                pan: voice.pan,
+            })
+        })
+        .collect();
+    crate::theme_audio::play_synth_voices(&voices);
 }
 
 pub(super) fn typing_keystroke(key: &KeyPress, source: &KeyInputSource) -> Option<Keystroke> {
@@ -64,17 +98,4 @@ pub(super) fn sound_keystroke(
         return;
     }
     crate::theme_audio::keystroke(kind);
-}
-
-/// Physical contacts are short, optional event sounds. They do not start a
-/// stream of their own, and today's playback settings apply to each strike.
-pub(super) fn sound_mechanism(
-    state: &DesktopState,
-    model: &seeddesk_ui::appearance::theme::reactions::mechanism::Mechanism,
-    strike: seeddesk_ui::appearance::theme::reactions::mechanism::Strike,
-) {
-    if paused(state) || model.gain == 0.0 || !seeddesk_ui::appearance::event_sounds() {
-        return;
-    }
-    crate::sound::play_theme(strike.name(), model.sound(strike), Default::default());
 }

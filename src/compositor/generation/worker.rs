@@ -3278,8 +3278,7 @@ impl DesktopWorker {
             Ok(line) => authentication::PrivateBytes(line),
             Err(error) => {
                 self.exchange_usable = false;
-                self.protection_interrupted =
-                    error.downcast_ref::<SessionProtectionInterrupt>().is_some();
+                self.protection_interrupted = yielded_to_session_protection(&error);
                 return Err(error);
             }
         };
@@ -3353,8 +3352,7 @@ impl DesktopWorker {
         .context("write desktop generation request");
         if let Err(error) = written {
             self.exchange_usable = false;
-            self.protection_interrupted =
-                error.downcast_ref::<SessionProtectionInterrupt>().is_some();
+            self.protection_interrupted = yielded_to_session_protection(&error);
             return Err(error);
         }
         Ok(deadline)
@@ -3530,6 +3528,12 @@ impl std::fmt::Display for SessionProtectionInterrupt {
     }
 }
 impl std::error::Error for SessionProtectionInterrupt {}
+
+/// Whether `error` ended an exchange because session protection was asked for, rather than because
+/// the generation failed.
+pub(super) fn yielded_to_session_protection(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<SessionProtectionInterrupt>().is_some()
+}
 
 /// silent_until resets on progress so huge valid responses (~82 MB) do not hit the 10s silence
 /// timeout, while outer stays absolute.

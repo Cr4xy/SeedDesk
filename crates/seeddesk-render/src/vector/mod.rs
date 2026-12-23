@@ -16,10 +16,11 @@ pub use budgets::{
     BundleBudgetTracker, ImageFormat, ImageHeaderInfo, SvgValidationSummary,
 };
 pub use raster::{
-    cache_scene_vector, quantize_vector_scale, rasterize_and_cache_vector, rasterize_vector_path,
-    vector_cache_key, vector_paint_bounds, vector_tile_layout, CachedVector, RasterizedVector,
-    VectorCacheStats, VectorRasterRequest, VectorTileLayout, MAX_VECTOR_SCALE,
-    MAX_VECTOR_TILE_DIMENSION, MIN_VECTOR_SCALE,
+    cache_scene_vector, cache_scene_vector_tiles, quantize_vector_scale,
+    rasterize_and_cache_vector, rasterize_vector_path, vector_cache_key, vector_paint_bounds,
+    vector_tile_layout, CachedVector, RasterizedVector, VectorCacheStats, VectorRasterRequest,
+    VectorTileLayout, MAX_VECTOR_SCALE, MAX_VECTOR_TILES_PER_PATH, MAX_VECTOR_TILE_DIMENSION,
+    MIN_VECTOR_SCALE,
 };
 pub use svg_document::{
     rasterize_svg_document, rasterize_svg_document_admitted, RasterizedSvgDocument,

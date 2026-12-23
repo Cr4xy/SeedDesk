@@ -104,6 +104,10 @@ pub fn browser_nodes_in(app: &App, layout: &Layout, hierarchy: &mut Hierarchy, x
                 Some(crate::app::MenuAbout::Selection) => {
                     ui::text("Menu for the chosen items").to_owned()
                 }
+                Some(crate::app::MenuAbout::Sidebar) => ui::format(
+                    "Menu for {name}",
+                    &[("name", app.sidebar_menu_name().unwrap_or_default())],
+                ),
                 Some(crate::app::MenuAbout::Directory) | None => {
                     ui::text("Menu for this directory").to_owned()
                 }
@@ -420,6 +424,50 @@ fn sidebar_network_nodes(
     false
 }
 
+fn pinned_nodes(app: &App, layout: &Layout, hierarchy: &mut Hierarchy, x: f64, y: f64) -> bool {
+    let sidebar = &layout.sidebar;
+    let passive = &[crate::pinned::PINNED_DEFINITION, SIDEBAR_DRAW];
+    for (area, label, role) in [
+        (
+            sidebar.pinned_heading,
+            ui::text("pinned.heading"),
+            "heading",
+        ),
+        (sidebar.pinned_hint, ui::text("pinned.hint"), "text"),
+    ] {
+        if area.holds(x, y) {
+            hierarchy.push_rect(label, role, false, area, passive);
+            return true;
+        }
+    }
+    let Some((row, pin)) = sidebar
+        .pinned
+        .iter()
+        .zip(app.pins())
+        .find(|(row, _)| row.area.holds(x, y))
+    else {
+        return false;
+    };
+    let name = pin.name();
+    hierarchy.push_rect(
+        if app.pin_available(pin) {
+            name
+        } else {
+            format!("{name} — {}", ui::text("Unavailable"))
+        },
+        // One that is not there can still be pressed, to hear why.
+        "list-item",
+        true,
+        row.area,
+        &hit(
+            crate::pinned::PINNED_DEFINITION,
+            SIDEBAR_DRAW,
+            App::PINNED_ACTION,
+        ),
+    );
+    true
+}
+
 fn sidebar_place_nodes(
     app: &App,
     layout: &Layout,
@@ -523,6 +571,9 @@ fn sidebar_place_nodes(
                 );
             }
         }
+        return;
+    }
+    if pinned_nodes(app, layout, hierarchy, x, y) {
         return;
     }
     if let Some(folders) = &layout.sidebar.folders {
@@ -648,6 +699,7 @@ fn list_nodes(app: &App, layout: &Layout, hierarchy: &mut Hierarchy, x: f64, y: 
         role: "list",
         placed: &[LIST_DEFINITION, LIST_DRAW],
         sort: Some(App::SORT_ACTION),
+        resize: Some(App::COLUMN_WIDTH_ACTION),
         scroll: Some(App::SCROLL_ACTION),
         ..table::Described::new(&table, ui::text("Files and directories"))
     };
@@ -708,17 +760,35 @@ fn list_nodes(app: &App, layout: &Layout, hierarchy: &mut Hierarchy, x: f64, y: 
                 .position(|column| *column == want)
                 .map(|column| list.table.cell(column, rect))
         };
-        let location = column_cell(crate::files::Column::Location);
+        let trash = app.in_trash();
+        let location = column_cell(if trash {
+            crate::files::Column::Original
+        } else {
+            crate::files::Column::Location
+        });
         let size =
             column_cell(crate::files::Column::Size).unwrap_or_else(|| list.table.cell(1, rect));
-        let modified =
-            column_cell(crate::files::Column::Modified).unwrap_or_else(|| list.table.cell(2, rect));
+        let modified = column_cell(if trash {
+            crate::files::Column::Deleted
+        } else {
+            crate::files::Column::Modified
+        })
+        .unwrap_or_else(|| list.table.cell(2, rect));
         if modified.holds(x, y) {
             hierarchy.push_rect(
-                entry.modified.map_or_else(
-                    || ui::text("no modification time").to_owned(),
-                    |at| crate::localtime::format(at, &app.zone),
-                ),
+                if trash {
+                    let deleted = app.deleted_text(entry);
+                    if deleted.is_empty() {
+                        ui::text("trash.deleted.unknown").to_owned()
+                    } else {
+                        deleted
+                    }
+                } else {
+                    entry.modified.map_or_else(
+                        || ui::text("no modification time").to_owned(),
+                        |at| crate::localtime::format(at, &app.zone),
+                    )
+                },
                 "text",
                 false,
                 modified,
@@ -734,7 +804,11 @@ fn list_nodes(app: &App, layout: &Layout, hierarchy: &mut Hierarchy, x: f64, y: 
             );
         } else if let Some(location) = location.filter(|area| area.holds(x, y)) {
             hierarchy.push_rect(
-                app.entry_location(entry),
+                if trash {
+                    app.original_location_text(entry)
+                } else {
+                    app.entry_location(entry)
+                },
                 "text",
                 false,
                 location,
@@ -884,8 +958,10 @@ fn dialog_nodes(app: &App, layout: &layout::Dialog, hierarchy: &mut Hierarchy, x
     let mut button_sources = hit(DIALOG_DEFINITION, DIALOG_DRAW, App::DIALOG_ACTION).to_vec();
     if view.holders.is_some() {
         button_sources.push(App::HOLDERS_ACTION);
-    } else if view.permissions.is_some() {
-        button_sources.push(App::PERMISSIONS_ACTION);
+    } else if view.properties.is_some() {
+        button_sources.extend([App::PERMISSIONS_ACTION, App::PROPERTIES_ACTION]);
+    } else if dialog.conflict().is_some() {
+        button_sources.push(App::CONFLICT_ACTION);
     }
     if crate::dialog::inspect(
         hierarchy,
@@ -1022,6 +1098,28 @@ fn dialog_nodes(app: &App, layout: &layout::Dialog, hierarchy: &mut Hierarchy, x
             return;
         }
     }
+    if let Some(label) = dialog.apply_all_label() {
+        if layout.checkbox_union().holds(x, y) {
+            hierarchy.push_rect(
+                label,
+                "checkbox",
+                app.dialog_control_enabled(Target::DialogCheckbox),
+                layout.checkbox_union(),
+                &hit(DIALOG_DEFINITION, DIALOG_DRAW, App::DIALOG_ACTION),
+            );
+            return;
+        }
+    }
+    if let Some(index) = crate::choice::hit(&layout.formats, x, y) {
+        hierarchy.push_rect(
+            crate::archive::CREATION_PRESETS[index],
+            "radio",
+            app.dialog_control_enabled(Target::ArchiveFormat(index)),
+            layout.formats[index],
+            &hit(DIALOG_DEFINITION, DIALOG_DRAW, App::ARCHIVE_FORMAT_ACTION),
+        );
+        return;
+    }
     if layout.auto_lock.holds(x, y) {
         hierarchy.push_rect(
             ui::text("auto-lock.label"),
@@ -1114,6 +1212,9 @@ pub fn inventory_points_in(app: &App, layout: &Layout) -> Vec<(f64, f64)> {
         for (area, _) in &dialog.rows {
             probe!(&mut points, window, *area);
         }
+        for area in &dialog.formats {
+            probe!(&mut points, window, *area);
+        }
         if let Some(grid) = &dialog.permissions {
             for area in grid
                 .facts
@@ -1165,6 +1266,8 @@ pub fn inventory_points_in(app: &App, layout: &Layout) -> Vec<(f64, f64)> {
         side.places_checking,
         side.places_line,
         side.places_retry,
+        side.pinned_heading,
+        side.pinned_hint,
         side.volumes_heading,
         side.volumes_empty,
         side.transfers_heading,
@@ -1181,6 +1284,9 @@ pub fn inventory_points_in(app: &App, layout: &Layout) -> Vec<(f64, f64)> {
         for row in &tree.rows {
             probe!(&mut points, window, row.visible, row.disclosure);
         }
+    }
+    for row in &side.pinned {
+        probe!(&mut points, window, row.area);
     }
     for row in &side.volumes {
         probe!(
@@ -1251,6 +1357,14 @@ pub fn inventory_interaction_in(app: &App, layout: &Layout, node: &PointNode) ->
             }
         }
     }
+    if node.role == "list-item" {
+        for (row, pin) in layout.sidebar.pinned.iter().zip(app.pins()) {
+            if is_rect!(node, row.area) {
+                state.selected = Some(pin.path == app.directory);
+                state.focused = Some(app.pin_has_keys(row.id));
+            }
+        }
+    }
     if node.role == crate::split_pane::ROLE && is_rect!(node, layout.split.grip) {
         return crate::split_pane::interaction(app.sidebar_split.has_keys());
     }
@@ -1316,24 +1430,43 @@ pub fn inventory_interaction_in(app: &App, layout: &Layout, node: &PointNode) ->
                 }
             }
         }
-        if let Some(open) = app.dialog.as_ref().filter(|open| {
+        if app.dialog.as_ref().is_some_and(|open| {
             matches!(
                 open.kind,
-                DialogKind::FilePermissions | DialogKind::VolumeHolders
+                DialogKind::Properties | DialogKind::VolumeHolders | DialogKind::Conflict { .. }
             )
         }) {
             for (index, area) in dialog.frame.buttons.iter().enumerate() {
                 if node.role == "button" && is_rect!(node, *area) {
                     state.enabled(app.dialog_control_enabled(Target::DialogButton(index)));
-                    state.focused = Some(open.settings_focused == Some(index));
                 }
+            }
+        }
+        let stop = app.dialog.as_ref().and_then(crate::app::Dialog::key_stop);
+        if let Some(open) = &app.dialog {
+            for (index, area) in dialog.frame.buttons.iter().enumerate() {
+                if node.role == "button" && is_rect!(node, *area) {
+                    state.focused = Some(open.focused_answer() == Some(index));
+                }
+            }
+        }
+        for (index, area) in dialog.formats.iter().enumerate() {
+            if node.role == "radio" && is_rect!(node, *area) {
+                state.enabled(app.dialog_control_enabled(Target::ArchiveFormat(index)));
+                state.checked = Some(app.archive_format() == Some(index));
+                state.focused = Some(
+                    stop == Some(crate::app::DialogStop::ArchiveFormat)
+                        && app.archive_format().unwrap_or(0) == index,
+                );
             }
         }
         if is_rect!(node, dialog.field) && state.interactive {
             state.focused = Some(
-                !app.dialog
-                    .as_ref()
-                    .is_some_and(|dialog| dialog.auto_lock_focused),
+                stop.is_none()
+                    && !app
+                        .dialog
+                        .as_ref()
+                        .is_some_and(|dialog| dialog.auto_lock_focused),
             );
         }
         if is_rect!(node, dialog.auto_lock) && state.interactive {
@@ -1342,6 +1475,17 @@ pub fn inventory_interaction_in(app: &App, layout: &Layout, node: &PointNode) ->
                     .as_ref()
                     .is_some_and(|dialog| dialog.auto_lock_focused),
             );
+        }
+        if let Some(open) = app
+            .dialog
+            .as_ref()
+            .filter(|open| open.apply_all_label().is_some())
+        {
+            if node.role == "checkbox" && is_rect!(node, dialog.checkbox_union()) {
+                state.enabled(app.dialog_control_enabled(Target::DialogCheckbox));
+                state.checked = Some(open.apply_all);
+                state.focused = Some(stop == Some(crate::app::DialogStop::Checkbox));
+            }
         }
         if let Some(chooser) = app.dialog.as_ref().and_then(|open| open.chooser.as_ref()) {
             for (area, row) in &dialog.rows {
@@ -1354,6 +1498,7 @@ pub fn inventory_interaction_in(app: &App, layout: &Layout, node: &PointNode) ->
             if is_rect!(node, dialog.checkbox_union()) && state.interactive {
                 state.enabled(chooser.can_remember());
                 state.checked = Some(chooser.always);
+                state.focused = Some(stop == Some(crate::app::DialogStop::Checkbox));
             }
         }
     }
@@ -1426,12 +1571,35 @@ pub fn inventory(app: &App, max_nodes: u32) -> Inventory {
                         state,
                     }),
             ));
-        } else if app.network.panel_open() {
-            // In front of the browser the panel owns every other node, and
-            // attach_network_inventory names each by what it is. Nothing here
-            // may claim one for the dialog the panel stands in front of.
-            continue;
-        } else if inventory::is_semantic() && matches!(node.role.as_str(), "file" | "folder") {
+        }
+    }
+    attach_all_inventory_in(app, &layout, &mut answer);
+    answer.bound();
+    answer
+}
+
+/// Names and values every control of the browser that was collected with
+/// `layout`, whichever window it stands in.
+pub fn attach_all_inventory_in(app: &App, layout: &Layout, answer: &mut Inventory) {
+    attach_entry_and_dialog_inventory_in(app, layout, answer);
+    attach_browser_inventory_in(app, layout, answer);
+    attach_device_inventory_in(app, layout, answer);
+    attach_transfer_inventory_in(app, layout, answer);
+    attach_network_inventory_in(app, Some(layout), answer);
+    attach_permission_holder_inventory_in(app, layout, answer);
+}
+
+/// The rows by their exact paths, and the browser's own question with its
+/// fields. A host's own dialogs and fields around the browser stay the host's.
+fn attach_entry_and_dialog_inventory_in(app: &App, layout: &Layout, answer: &mut Inventory) {
+    // In front of the browser the network panel owns every node, and
+    // attach_network_inventory names each by what it is. Nothing here may
+    // claim one for the dialog the panel stands in front of.
+    if app.network.panel_open() {
+        return;
+    }
+    for node in &mut answer.nodes {
+        if inventory::is_semantic() && matches!(node.role.as_str(), "file" | "folder") {
             for (area, index) in &layout.list.rows {
                 if is_rect!(node, area.intersect(layout.list.body)) {
                     if let Some(entry) = app.row(*index) {
@@ -1448,49 +1616,32 @@ pub fn inventory(app: &App, max_nodes: u32) -> Inventory {
                     break;
                 }
             }
-        } else if node.role == "dialog" && app.dialog.is_some() {
-            node.control_id = app
-                .dialog
-                .as_ref()
-                .map(|dialog| format!("dialog-{}", dialog.identity()));
-        } else if let Some(placed) = layout.dialog.as_ref().filter(|_| node.role == "text-field") {
+            continue;
+        }
+        let (Some(dialog), Some(placed)) = (&app.dialog, &layout.dialog) else {
+            continue;
+        };
+        if node.role == "dialog" && is_rect!(node, placed.frame.panel) {
+            node.control_id = Some(format!("dialog-{}", dialog.identity()));
+        } else if node.role == "text-field" {
             let auto_lock = is_rect!(node, placed.auto_lock);
-            if let Some(field) = app.dialog.as_ref().and_then(|dialog| {
-                if auto_lock {
-                    dialog.auto_lock_field()
+            let field = if auto_lock {
+                dialog.auto_lock_field()
+            } else if is_rect!(node, placed.field) {
+                dialog.passphrase_field()
+            } else {
+                None
+            };
+            if let Some(field) = field {
+                let id = if auto_lock {
+                    "dialog-auto-lock"
                 } else {
-                    dialog.passphrase_field()
-                }
-            }) {
-                node.control_id = Some(
-                    if auto_lock {
-                        "dialog-auto-lock"
-                    } else {
-                        "dialog-field"
-                    }
-                    .to_owned(),
-                );
+                    "dialog-field"
+                };
+                node.control_id = Some(id.to_owned());
                 node.value = field.inventory_value();
             }
         }
-    }
-    attach_all_inventory_in(app, &layout, &mut answer, true);
-    answer.bound();
-    answer
-}
-
-pub(crate) fn attach_all_inventory_in(
-    app: &App,
-    layout: &Layout,
-    answer: &mut Inventory,
-    include_permission_holders: bool,
-) {
-    attach_browser_inventory_in(app, layout, answer);
-    attach_device_inventory_in(app, layout, answer);
-    attach_transfer_inventory_in(app, layout, answer);
-    attach_network_inventory_in(app, Some(layout), answer);
-    if include_permission_holders {
-        attach_permission_holder_inventory_in(app, layout, answer);
     }
 }
 
@@ -1572,7 +1723,7 @@ fn attach_permission_holder_inventory_in(app: &App, geometry: &Layout, answer: &
     };
     if !matches!(
         open.kind,
-        DialogKind::FilePermissions | DialogKind::VolumeHolders
+        DialogKind::Properties | DialogKind::VolumeHolders
     ) {
         return;
     }
@@ -1585,16 +1736,16 @@ fn attach_permission_holder_inventory_in(app: &App, geometry: &Layout, answer: &
             for (index, area) in placed.frame.buttons.iter().enumerate() {
                 if is_rect!(node, *area) {
                     let action = if Some(index) == open.confirm_index() {
-                        if placed.permissions.is_some() {
+                        if open.kind == DialogKind::Properties {
                             "apply"
                         } else {
                             "close"
                         }
                     } else if Some(index) == open.alternative_index() {
-                        if placed.permissions.is_some() {
-                            "refresh"
-                        } else {
-                            "stop"
+                        match open.kind {
+                            DialogKind::Properties if app.properties_lead_on() => "open-target",
+                            DialogKind::Properties => "refresh",
+                            _ => "stop",
                         }
                     } else {
                         "close"

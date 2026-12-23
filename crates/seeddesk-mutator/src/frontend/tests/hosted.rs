@@ -717,6 +717,9 @@ pub(super) fn select(headless: &mut HeadlessMutator, identity: &str) -> usize {
                 )
         })
     });
+    // An earlier press can have left the pointer on the sidebar, which holds
+    // back the rows of chats that arrived since.
+    headless.point_away();
     let index = headless.chat_index_of(identity);
     let row = chat_row(headless, index);
     headless.click(row);

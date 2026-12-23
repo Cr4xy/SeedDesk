@@ -6,10 +6,11 @@
 //!   the pre-connected `SOCK_SEQPACKET` channel and the sealed 4 MiB `SceneRing`
 //!   memfd; every DRM, libseat, and Wayland client descriptor stays closed across
 //!   `exec`).
-//! - Broker-allocated 3-slot scanout swapchains in either zero-copy `DmaBuf`
+//! - Broker-allocated 3-slot swapchains in either zero-copy `DmaBuf`
 //!   (GBM `SCANOUT | RENDERING` with modifiers negotiated between the primary
 //!   plane and the renderer, `DRM_FORMAT_MOD_LINEAR` last and forced only for a
-//!   foreign render node) or bounded `MemfdShm` (`HeadlessSession`,
+//!   foreign render node; `RENDERING` alone, negotiated with the broker's own
+//!   renderer, for a rotated or mirrored display) or bounded `MemfdShm` (`HeadlessSession`,
 //!   VKMS, `lavapipe`, and Tier 0 software mode).
 //! - Warmup-before-swap hot reload (`begin_candidate_reload` /
 //!   `commit_candidate_on_vblank`) that replays live outputs, color transforms,
@@ -40,14 +41,21 @@ use anyhow::{bail, ensure, Context, Result};
 use rustix::io::fcntl_dupfd_cloexec;
 use rustix::net::{socketpair, AddressFamily, SocketFlags, SocketType};
 use seeddesk_core::clock::Watchdog;
+use seeddesk_core::desktop_protocol::CustomParticleSprite;
 use seeddesk_core::pixel_region::{PixelRect, PixelRegion};
 use seeddesk_core::renderer_protocol::{
-    encode_frame_particles, encode_transfer_luts_blob, ClientBufferBacking, ClientBufferDamage,
-    CompositedSurfacePlacement, DamageRectF, DmaBufPlaneDesc, DrmFormatModifier, FrameParticle,
-    FrameStatus, RecvEvent, RendererBackendKind, RendererMessage, RendererPassTimings, RingSlice,
-    ScenePlaneKind, SealedMemfd, SeqpacketEndpoint, SwapchainSlotDesc, ThemeBundleTrustMode,
-    TransportKind, MAX_RASTER_IMAGES, MAX_RENDERER_MESSAGE_FDS, MAX_SHM_UPLOAD_SLOTS,
-    RENDERER_FRAME_PARTICLES_MINOR, RENDERER_PROTOCOL_MINOR, RENDER_TIER_FLAG, SCENE_RING_BYTES,
+    configure_seqpacket_buffers, encode_frame_particles, encode_frame_particles_with_sprites,
+    encode_transfer_luts_blob, frame_surfaces_wire_upper_bound, renderer_message_fits_limit,
+    ClientBufferBacking, ClientBufferDamage, CompositedSurfacePlacement, DamageRectF,
+    DmaBufPlaneDesc, DrmFormatModifier, FrameParticle, FrameParticleSprite, FrameStatus, RecvEvent,
+    RendererBackendKind, RendererMessage, RendererPassTimings, RingSlice, ScenePlaneKind,
+    SealedMemfd, SeqpacketEndpoint, SurfaceDeformLattice, SwapchainSlotDesc, ThemeBundleTrustMode,
+    TransportKind, WireWorldEvent, MAX_RASTER_IMAGES, MAX_RENDERER_MESSAGE_BYTES,
+    MAX_RENDERER_MESSAGE_FDS, MAX_SHM_UPLOAD_SLOTS, RENDERER_BACKGROUND_ONLY_MINOR,
+    RENDERER_CHROME_SLOTS_MINOR, RENDERER_COMBINED_SURFACE_EFFECTS_MINOR,
+    RENDERER_CUSTOM_PARTICLES_MINOR, RENDERER_FRAME_PARTICLES_MINOR, RENDERER_MORPH_CHROME_MINOR,
+    RENDERER_PROTOCOL_MINOR, RENDERER_SURFACE_EFFECTS_MINOR, RENDERER_WHOLE_WINDOW_EFFECT_MINOR,
+    RENDERER_WINDOW_CHROME_MINOR, RENDERER_WORLD_VM_MINOR, RENDER_TIER_FLAG, SCENE_RING_BYTES,
 };
 use smithay::backend::allocator::{
     dmabuf::AsDmabuf,
@@ -64,6 +72,7 @@ use tracing::{info, warn};
 pub(in crate::compositor) mod reload;
 #[path = "daemon_warmup.rs"]
 mod warmup;
+use super::world_feed::{WorldAnswer, WorldFacts, WorldFeed};
 use warmup::{ReplayItem, ReplayKey, WarmupOutcome, WarmupRequest};
 
 /// Maximum time the broker's loop waits for one answer the render daemon owes
@@ -369,6 +378,22 @@ pub(in crate::compositor) fn spawn_renderer_subprocess(
     binary: &Path,
     extra_args: &[String],
 ) -> Result<DaemonConnection> {
+    spawn_renderer(binary, |command, socket, ring| {
+        command
+            .arg("--seeddesk-renderer-fd")
+            .arg(socket.to_string())
+            .arg("--seeddesk-ring-fd")
+            .arg(ring.to_string())
+            .args(extra_args);
+    })
+}
+
+/// [`spawn_renderer_subprocess`], whose arguments `name` adds from the
+/// numbers the socket and the ring have in the child.
+pub(in crate::compositor) fn spawn_renderer(
+    binary: &Path,
+    name: impl FnOnce(&mut Command, RawFd, RawFd),
+) -> Result<DaemonConnection> {
     // Use plain OwnedFd (not EndOnDrop) so dropping parent's child_sock_fd calls close(2), not
     // shutdown(SHUT_RDWR).
     let (parent_sock_fd, child_sock_fd) = socketpair(
@@ -380,6 +405,7 @@ pub(in crate::compositor) fn spawn_renderer_subprocess(
     .context("create Broker <-> Renderer SOCK_SEQPACKET pair")?;
 
     let child_sock_fd = ensure_non_stdio_fd(child_sock_fd)?;
+    configure_seqpacket_buffers(child_sock_fd.as_fd());
     let endpoint = DaemonEndpoint::from_owned_fd(parent_sock_fd)
         .context("adopt parent SOCK_SEQPACKET endpoint")?;
 
@@ -398,12 +424,8 @@ pub(in crate::compositor) fn spawn_renderer_subprocess(
     );
 
     let mut command = Command::new(binary);
+    name(&mut command, sock_raw, ring_raw);
     command
-        .arg("--seeddesk-renderer-fd")
-        .arg(sock_raw.to_string())
-        .arg("--seeddesk-ring-fd")
-        .arg(ring_raw.to_string())
-        .args(extra_args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::inherit());
@@ -498,7 +520,8 @@ pub(in crate::compositor) struct MemfdSlotBacking {
 
 #[derive(Debug)]
 pub(in crate::compositor) enum SwapchainBacking {
-    /// 3 broker-allocated GBM BOs (`GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING`)
+    /// 3 broker-allocated GBM BOs ([`SCANOUT_SWAPCHAIN_FLAGS`], or
+    /// [`OFFSCREEN_SWAPCHAIN_FLAGS`] on a display that never scans them out)
     /// in a negotiated modifier; `linear_fallback` records that the swapchain
     /// ended up `DRM_FORMAT_MOD_LINEAR`.
     DmaBuf {
@@ -557,19 +580,32 @@ impl SwapchainBacking {
         width: u32,
         height: u32,
         candidates: &[ScanoutFormatCandidate],
+        flags: GbmBufferFlags,
     ) -> Result<Self> {
         ensure!(
             width > 0 && height > 0,
             "GBM swapchain dimensions must be positive, got {width}x{height}"
         );
-        let attempts = gbm_allocation_attempts(candidates);
+        Self::allocate_by_attempts(candidates, flags, |attempt| {
+            create_gbm_slot(allocator, width, height, attempt)
+        })
+    }
+
+    /// Walks the attempts for `candidates` until one yields a whole swapchain
+    /// from `create_slot`, the driver's answer for one buffer.
+    fn allocate_by_attempts(
+        candidates: &[ScanoutFormatCandidate],
+        flags: GbmBufferFlags,
+        mut create_slot: impl FnMut(&GbmAllocationAttempt) -> Result<DmaBufSlotBacking>,
+    ) -> Result<Self> {
+        let attempts = gbm_allocation_attempts(candidates, flags);
         ensure!(
             !attempts.is_empty(),
-            "no scanout format and modifier is shared by the display plane and the renderer"
+            "the renderer shares no format and modifier with what its frames are shown by"
         );
         let mut failures = Vec::with_capacity(attempts.len());
         for attempt in &attempts {
-            match allocate_gbm_slots(allocator, width, height, attempt) {
+            match allocate_slots(attempt, &mut create_slot) {
                 Ok(slots) => {
                     if !failures.is_empty() {
                         info!(
@@ -577,7 +613,7 @@ impl SwapchainBacking {
                             fourcc = ?attempt.fourcc,
                             linear = attempt.linear,
                             refused = %failures.join("; "),
-                            "GBM scanout swapchain allocated after earlier attempts were refused"
+                            "GBM swapchain allocated after earlier attempts were refused"
                         );
                     }
                     return Self::from_dmabuf_slots(slots, attempt.linear);
@@ -585,17 +621,21 @@ impl SwapchainBacking {
                 Err(error) => failures.push(format!(
                     "{:?} {} modifiers {:?}: {error:#}",
                     attempt.fourcc,
-                    if attempt.flags.contains(GbmBufferFlags::LINEAR) {
-                        "SCANOUT|RENDERING|LINEAR"
-                    } else {
-                        "SCANOUT|RENDERING"
-                    },
+                    [
+                        (GbmBufferFlags::SCANOUT, "SCANOUT"),
+                        (GbmBufferFlags::RENDERING, "RENDERING"),
+                        (GbmBufferFlags::LINEAR, "LINEAR"),
+                    ]
+                    .into_iter()
+                    .filter_map(|(flag, name)| attempt.flags.contains(flag).then_some(name))
+                    .collect::<Vec<_>>()
+                    .join("|"),
                     attempt.modifiers
                 )),
             }
         }
         bail!(
-            "every GBM scanout allocation attempt was refused: {}",
+            "every GBM allocation attempt was refused: {}",
             failures.join("; ")
         )
     }
@@ -885,13 +925,22 @@ pub(in crate::compositor) struct GbmAllocationAttempt {
     pub(in crate::compositor) linear: bool,
 }
 
-/// Exhausts each format before the next: optimal modifiers (`SCANOUT | RENDERING`), `Linear` with
+/// What a swapchain KMS scans out is allocated for.
+pub(in crate::compositor) const SCANOUT_SWAPCHAIN_FLAGS: GbmBufferFlags =
+    GbmBufferFlags::SCANOUT.union(GbmBufferFlags::RENDERING);
+
+/// What a swapchain only the broker's renderer samples is allocated for: a
+/// rotated or mirrored display never scans out the daemon's upright picture.
+pub(in crate::compositor) const OFFSCREEN_SWAPCHAIN_FLAGS: GbmBufferFlags =
+    GbmBufferFlags::RENDERING;
+
+/// Exhausts each format before the next: optimal modifiers (`base_flags`), `Linear` with
 /// same flags, `Linear` + `GBM_BO_USE_LINEAR` (needed by some drivers, refused by NVIDIA), then
 /// implicit layout.
 pub(in crate::compositor) fn gbm_allocation_attempts(
     candidates: &[ScanoutFormatCandidate],
+    base_flags: GbmBufferFlags,
 ) -> Vec<GbmAllocationAttempt> {
-    let base_flags = GbmBufferFlags::SCANOUT | GbmBufferFlags::RENDERING;
     let mut attempts = Vec::new();
     for candidate in candidates {
         if !candidate.optimal_modifiers.is_empty() {
@@ -928,62 +977,71 @@ pub(in crate::compositor) fn gbm_allocation_attempts(
     attempts
 }
 
-fn allocate_gbm_slots(
+fn allocate_slots(
+    attempt: &GbmAllocationAttempt,
+    create_slot: &mut impl FnMut(&GbmAllocationAttempt) -> Result<DmaBufSlotBacking>,
+) -> Result<Vec<DmaBufSlotBacking>> {
+    let mut slots = Vec::with_capacity(SWAPCHAIN_SLOT_COUNT);
+    for slot_idx in 0..SWAPCHAIN_SLOT_COUNT {
+        let slot =
+            create_slot(attempt).with_context(|| format!("GBM scanout BO slot {slot_idx}"))?;
+        let modifier = Modifier::from(slot.modifier);
+        ensure!(
+            slot.fourcc == attempt.fourcc as u32 && attempt.modifiers.contains(&modifier),
+            "GBM scanout BO slot {slot_idx} came back as {:#010x}/{modifier:?}, which was not requested",
+            slot.fourcc
+        );
+        slots.push(slot);
+    }
+    Ok(slots)
+}
+
+fn create_gbm_slot(
     allocator: &mut GbmAllocator<DrmDeviceFd>,
     width: u32,
     height: u32,
     attempt: &GbmAllocationAttempt,
-) -> Result<Vec<DmaBufSlotBacking>> {
-    let mut slots = Vec::with_capacity(SWAPCHAIN_SLOT_COUNT);
-    for slot_idx in 0..SWAPCHAIN_SLOT_COUNT {
-        let bo = allocator
-            .create_buffer_with_flags(
-                width,
-                height,
-                attempt.fourcc,
-                &attempt.modifiers,
-                attempt.flags,
-            )
-            .with_context(|| format!("allocate GBM scanout BO slot {slot_idx}"))?;
-        let dmabuf = bo
-            .export()
-            .map_err(|err| anyhow::anyhow!("export GBM scanout BO slot {slot_idx}: {err}"))?;
-        let fmt = dmabuf.format();
-        ensure!(
-            fmt.code == attempt.fourcc && attempt.modifiers.contains(&fmt.modifier),
-            "GBM scanout BO slot {slot_idx} came back as {:?}/{:?}, which was not requested",
-            fmt.code,
-            fmt.modifier
-        );
-        let mut fds = Vec::with_capacity(dmabuf.num_planes());
-        let mut planes = Vec::with_capacity(dmabuf.num_planes());
-        for (plane_idx, ((handle, offset), stride)) in dmabuf
-            .handles()
-            .zip(dmabuf.offsets())
-            .zip(dmabuf.strides())
-            .enumerate()
-        {
-            let dup_fd = fcntl_dupfd_cloexec(handle, 0)
-                .with_context(|| format!("dup exported DMA-BUF plane {plane_idx} FD"))?;
-            fds.push(dup_fd);
-            planes.push(DmaBufPlaneDesc {
-                fd_index: plane_idx as u32,
-                offset,
-                stride,
-            });
-        }
-        slots.push(DmaBufSlotBacking {
+) -> Result<DmaBufSlotBacking> {
+    let bo = allocator
+        .create_buffer_with_flags(
             width,
             height,
-            fourcc: fmt.code as u32,
-            modifier: u64::from(fmt.modifier),
-            planes,
-            fds,
-            _gbm_bo: Some(bo),
-            framebuffer: None,
+            attempt.fourcc,
+            &attempt.modifiers,
+            attempt.flags,
+        )
+        .context("allocate")?;
+    let dmabuf = bo
+        .export()
+        .map_err(|err| anyhow::anyhow!("export: {err}"))?;
+    let fmt = dmabuf.format();
+    let mut fds = Vec::with_capacity(dmabuf.num_planes());
+    let mut planes = Vec::with_capacity(dmabuf.num_planes());
+    for (plane_idx, ((handle, offset), stride)) in dmabuf
+        .handles()
+        .zip(dmabuf.offsets())
+        .zip(dmabuf.strides())
+        .enumerate()
+    {
+        let dup_fd = fcntl_dupfd_cloexec(handle, 0)
+            .with_context(|| format!("dup exported DMA-BUF plane {plane_idx} FD"))?;
+        fds.push(dup_fd);
+        planes.push(DmaBufPlaneDesc {
+            fd_index: plane_idx as u32,
+            offset,
+            stride,
         });
     }
-    Ok(slots)
+    Ok(DmaBufSlotBacking {
+        width,
+        height,
+        fourcc: fmt.code as u32,
+        modifier: u64::from(fmt.modifier),
+        planes,
+        fds,
+        _gbm_bo: Some(bo),
+        framebuffer: None,
+    })
 }
 
 #[derive(Debug)]
@@ -1207,12 +1265,23 @@ pub(in crate::compositor) struct SourceColorState {
     pub(in crate::compositor) premultiplied: bool,
 }
 
+/// What the daemon draws into for one display: the upright picture's own
+/// pixels and scale, which on a rotated display are its mode's turned, and on
+/// a mirror its source's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::compositor) struct OutputShape {
+    pub(in crate::compositor) width: u32,
+    pub(in crate::compositor) height: u32,
+    pub(in crate::compositor) refresh_mhz: u32,
+    pub(in crate::compositor) scale_percent: u16,
+    /// KMS may show the slots as they are. Two shapes of one size differ in
+    /// this after a half turn, and need different buffers.
+    pub(in crate::compositor) scans_out: bool,
+}
+
 #[derive(Debug)]
 struct TrackedOutput {
-    width: u32,
-    height: u32,
-    refresh_mhz: u32,
-    scale_percent: u16,
+    shape: OutputShape,
     backing: SwapchainBacking,
     next_slot: u32,
     output_color: Option<OutputColorState>,
@@ -1221,6 +1290,10 @@ struct TrackedOutput {
     displayed_slot: Option<u32>,
     /// Slot queued in an atomic commit whose flip has not completed yet.
     pending_slot: Option<u32>,
+    /// Slot holding the background the broker drew its own last frame over.
+    /// The GPU may read it until that frame's flip, so the next background
+    /// goes elsewhere, or names it again when nothing in it changed.
+    background_slot: Option<u32>,
     /// Old swapchain kept alive until a new frame displays, because destroying an active KMS FB
     /// turns the plane off.
     retired: Option<SwapchainBacking>,
@@ -1230,13 +1303,16 @@ struct TrackedOutput {
 }
 
 impl TrackedOutput {
-    /// The next ring slot that is neither on screen nor queued for the next
-    /// flip. With three slots at most two are pinned, so one is always free.
+    /// The next ring slot that is neither on screen, queued for the next flip
+    /// nor behind the broker's own last frame. With three slots at most two
+    /// are pinned, so one is always free: the broker draws no frame while a
+    /// flip is queued.
     fn next_free_slot(&mut self) -> u32 {
         let slot_count = (self.backing.slot_count() as u32).max(1);
         for step in 0..slot_count {
             let candidate = (self.next_slot + step) % slot_count;
-            if Some(candidate) != self.displayed_slot && Some(candidate) != self.pending_slot {
+            let pinned = [self.displayed_slot, self.pending_slot, self.background_slot];
+            if !pinned.contains(&Some(candidate)) {
                 self.next_slot = (candidate + 1) % slot_count;
                 return candidate;
             }
@@ -1353,6 +1429,9 @@ pub(in crate::compositor) struct FrameSubmitRequest<'a> {
     pub(in crate::compositor) scene_delta_bytes: &'a [u8],
     /// Broker-simulated particle snapshots for this output's frame, front to back.
     pub(in crate::compositor) frame_particles: &'a [FrameParticle],
+    /// Deduplicated custom particle sprite templates referenced by `frame_particles`.
+    /// Only sprites absent or changed on the active daemon session are copied into `SDP2`.
+    pub(in crate::compositor) frame_particle_sprites: &'a [CustomParticleSprite],
     pub(in crate::compositor) background_rgba: [f32; 4],
     pub(in crate::compositor) pointer_pos: [f32; 2],
     pub(in crate::compositor) pointer_vel: [f32; 2],
@@ -1361,6 +1440,10 @@ pub(in crate::compositor) struct FrameSubmitRequest<'a> {
     pub(in crate::compositor) screen_effects_off: bool,
     /// Whether a window shown on any output shows one of SeedDesk's own cards.
     pub(in crate::compositor) host_card_shown: bool,
+    /// Asks for the desktop's background layer alone, which the broker puts
+    /// behind a frame it draws itself. Only for a daemon that
+    /// [draws such frames](RenderDaemonHost::supports_background_only).
+    pub(in crate::compositor) background_only: bool,
 }
 
 #[derive(Debug)]
@@ -1377,6 +1460,7 @@ pub(in crate::compositor) enum FrameOutcome {
         has_active_animations: bool,
         reused_idle_frame: bool,
         timings: RendererPassTimings,
+        world: WorldAnswer,
     },
     /// Nothing presented; caller falls back to the broker renderer (which draws the lock screen on
     /// `Exclusive` so no normal-plane pixel shows and no Wayland client disconnects). Failed daemon
@@ -1545,6 +1629,22 @@ struct RefusedReplay {
     reason: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct UploadedCustomParticleSprite {
+    width: u32,
+    height: u32,
+    tumble_shade: bool,
+    digest: u64,
+}
+
+fn custom_particle_sprite_digest(rgba: &[u8]) -> u64 {
+    let mut digest: u64 = 0xcbf2_9ce4_8422_2325;
+    for &byte in rgba {
+        digest = (digest ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    digest
+}
+
 struct DaemonInstance {
     binary: PathBuf,
     conn: DaemonConnection,
@@ -1554,6 +1654,11 @@ struct DaemonInstance {
     protocol_minor: u16,
     next_seq: u64,
     ring: RingWriter,
+    /// Custom particle sprite bitmaps guaranteed present on this daemon session (`SDP2` minor 16).
+    /// Maintained as an inductive subset `H ⊆ D` of the daemon's 16-entry cache: cleared on any
+    /// `Rejected` frame, narrowed to `active_ids` whenever new/changed sprites are uploaded, and
+    /// reset automatically when a fresh daemon replaces this instance.
+    uploaded_custom_particle_sprites: BTreeMap<u64, UploadedCustomParticleSprite>,
     /// The daemon was sent a request carrying another source's content (a
     /// client buffer or desktop raster) and has not answered
     /// it yet. A daemon that dies or hangs meanwhile died of that content.
@@ -1663,6 +1768,7 @@ impl DaemonInstance {
             protocol_minor: 0,
             next_seq: 1,
             ring,
+            uploaded_custom_particle_sprites: BTreeMap::new(),
             content_request_in_flight: false,
             refused_replays: Vec::new(),
             frame_wake: None,
@@ -1723,6 +1829,10 @@ impl DaemonInstance {
                 bytes.len()
             ))
         })
+    }
+
+    fn max_payload_bytes(&self) -> usize {
+        self.conn.endpoint.max_payload_bytes()
     }
 
     fn send_one_way(&mut self, msg: &RendererMessage) -> Result<()> {
@@ -2132,6 +2242,13 @@ struct WarmupJob {
     abandoned: bool,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+struct SentFrameSurfaces {
+    shell_above_clients: bool,
+    surfaces: Vec<CompositedSurfacePlacement>,
+    deform_lattices: Vec<SurfaceDeformLattice>,
+}
+
 /// Broker-side host managing the active `seeddesk-renderer` daemon, staged
 /// hot-reload candidate, 3-slot scanout swapchains, and crash/watchdog fallback.
 pub(in crate::compositor) struct RenderDaemonHost {
@@ -2211,9 +2328,9 @@ pub(in crate::compositor) struct RenderDaemonHost {
     /// Unchanged buffers are not re-offered, and displays showing them fall back to the broker's
     /// renderer (which imports every `zwp_linux_dmabuf_v1` buffer).
     refused_client_buffers: BTreeMap<u64, String>,
-    /// Last `(shell_above_clients, surfaces)` sent per `(output_id, plane)` to
+    /// Last `(shell_above_clients, surfaces, deform_lattices)` sent per `(output_id, plane)` to
     /// the current active daemon, so an unchanged frame costs no IPC.
-    sent_frame_surfaces: BTreeMap<(u32, ScenePlaneKind), (bool, Vec<CompositedSurfacePlacement>)>,
+    sent_frame_surfaces: BTreeMap<(u32, ScenePlaneKind), SentFrameSurfaces>,
     /// The theme bundle every daemon is asked to draw with, replayed into
     /// every candidate or respawned daemon during warmup.
     active_theme_bundle: Option<TrackedThemeBundle>,
@@ -2245,6 +2362,17 @@ pub(in crate::compositor) struct RenderDaemonHost {
     /// loop watches ([`Self::frame_wake`]); `None` only when no epoll set
     /// could be created.
     frame_wake: Option<FrameWakeRelay>,
+    /// What the active daemon's world module is told. Nothing of it goes to a
+    /// staged candidate, whose own world begins once it takes over.
+    world: WorldFeed,
+    /// Displays whose last frame the active daemon drew.
+    drawn_outputs: BTreeSet<u32>,
+    /// Displays whose last daemon frame the active daemon holds against its
+    /// world, for what it showed, until told otherwise.
+    lockdown_outputs: BTreeSet<u32>,
+    /// Displays cleared of that since, which the daemon was not told because no world ran that
+    /// could be held back.
+    stale_outputs: BTreeSet<u32>,
 }
 
 impl std::fmt::Debug for RenderDaemonHost {
@@ -2315,6 +2443,10 @@ impl RenderDaemonHost {
             total_failures: 0,
             total_hot_reloads: 0,
             swapchain_generations: 0,
+            world: WorldFeed::default(),
+            drawn_outputs: BTreeSet::new(),
+            lockdown_outputs: BTreeSet::new(),
+            stale_outputs: BTreeSet::new(),
             frame_wake: FrameWakeRelay::new()
                 .inspect_err(|error| {
                     warn!(
@@ -2607,14 +2739,16 @@ impl RenderDaemonHost {
                         let (slots, fds) = output.backing.to_wire()?;
                         items.push(ReplayItem::Output(warmup::OutputReplay {
                             output_id,
-                            width: output.width,
-                            height: output.height,
-                            refresh_mhz: output.refresh_mhz,
-                            scale_percent: output.scale_percent,
+                            width: output.shape.width,
+                            height: output.shape.height,
+                            refresh_mhz: output.shape.refresh_mhz,
+                            scale_percent: output.shape.scale_percent,
                             slots,
                             fds: warmup::duplicate_fds(&fds)?,
                             color: output.output_color.clone(),
                         }));
+                    } else {
+                        items.push(ReplayItem::DropOutput(output_id));
                     }
                 }
                 ReplayKey::OutputColor(output_id) => {
@@ -2861,6 +2995,189 @@ impl RenderDaemonHost {
     }
 
     #[must_use]
+    pub(in crate::compositor) fn supports_custom_particle_sprites(&self) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|active| active.protocol_minor >= RENDERER_CUSTOM_PARTICLES_MINOR)
+    }
+
+    /// Whether the daemon draws the desktop's background layer alone
+    /// ([`FrameSubmitRequest::background_only`]).
+    #[must_use]
+    pub(in crate::compositor) fn supports_background_only(&self) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|active| active.protocol_minor >= RENDERER_BACKGROUND_ONLY_MINOR)
+    }
+
+    /// Whether the daemon renders per-surface deformation lattices and window effects directly
+    /// (`CompositedSurfacePlacement::deform` / `effect`).
+    #[must_use]
+    pub(in crate::compositor) fn supports_surface_effects(&self) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|active| active.protocol_minor >= RENDERER_SURFACE_EFFECTS_MINOR)
+    }
+
+    /// Whether the daemon draws a deformation and a window effect together on one surface. An
+    /// earlier one refuses a placement carrying both, so the broker draws such a window itself.
+    #[must_use]
+    pub(in crate::compositor) fn supports_combined_surface_effects(&self) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|active| active.protocol_minor >= RENDERER_COMBINED_SURFACE_EFFECTS_MINOR)
+    }
+
+    /// Whether the daemon draws a window's chrome with the window, moved, faded or bent
+    /// (`CompositedSurfacePlacement::chrome`). Enabled for any daemon supporting
+    /// [`RENDERER_WINDOW_CHROME_MINOR`], whether or not the active theme runs a world module,
+    /// so non-world themes with window transitions and `effect_material` keep SSD windows on
+    /// the daemon instead of falling back to `ShellArtPresented`.
+    #[must_use]
+    pub(in crate::compositor) fn moves_window_chrome(&self) -> bool {
+        self.active_protocol_minor()
+            .is_some_and(|minor| minor >= RENDERER_WINDOW_CHROME_MINOR)
+    }
+
+    /// Whether the daemon applies `SurfaceWindowChrome::{clip, opacity}` for native morph-crop
+    /// transitions regardless of whether the active theme runs a world module.
+    #[must_use]
+    pub(in crate::compositor) fn clips_window_chrome(&self) -> bool {
+        self.active_protocol_minor()
+            .is_some_and(|minor| minor >= RENDERER_MORPH_CHROME_MINOR)
+    }
+
+    /// Whether the daemon runs a window effect over the whole window it is told of
+    /// (`SurfaceWindowEffect::frame`): the surface with its carried chrome composited into the
+    /// shader's window, that chrome drawn nowhere else.
+    #[must_use]
+    pub(in crate::compositor) fn effects_whole_windows(&self) -> bool {
+        self.active_protocol_minor()
+            .is_some_and(|minor| minor >= RENDERER_WHOLE_WINDOW_EFFECT_MINOR)
+    }
+
+    /// Effective maximum serialized JSON payload bytes the active daemon socket accepts for one
+    /// `SetFrameSurfaces` datagram (`<= MAX_RENDERER_MESSAGE_BYTES` and `<= SO_SNDBUF` headroom).
+    #[must_use]
+    pub(in crate::compositor) fn max_frame_surfaces_payload_bytes(&self) -> usize {
+        self.active
+            .as_ref()
+            .map_or(MAX_RENDERER_MESSAGE_BYTES, |active| {
+                active.max_payload_bytes()
+            })
+    }
+
+    /// Whether the active daemon runs a theme's world module, as its last frame said. Nothing about
+    /// the session is gathered or sent for one while this is `false`.
+    #[must_use]
+    pub(in crate::compositor) fn runs_world(&self) -> bool {
+        self.world.active() && self.active.is_some()
+    }
+
+    /// The world module's input, for the events that arrive between frames.
+    pub(in crate::compositor) fn world_mut(&mut self) -> &mut WorldFeed {
+        &mut self.world
+    }
+
+    /// Whether `output_id` shows, or is about to show, a frame the active daemon drew.
+    #[must_use]
+    pub(in crate::compositor) fn drew_output(&self, output_id: u32) -> bool {
+        self.drawn_outputs.contains(&output_id)
+    }
+
+    /// Tells the world module how the session stands, ahead of the `SubmitFrame` that steps it.
+    /// Sends nothing without a world module, nor when it knows all of it already. Answers whether
+    /// one more frame is owed.
+    pub(in crate::compositor) fn send_world_step(&mut self, facts: &WorldFacts) -> Result<bool> {
+        if !self.runs_world() {
+            return Ok(false);
+        }
+        if !facts.withheld && !facts.pointer_withheld {
+            for output_id in std::mem::take(&mut self.stale_outputs) {
+                self.send_to_active(&RendererMessage::ClearOutputLockdown { output_id })?;
+            }
+        }
+        let (message, owes) = self.world.step(facts);
+        let Some(mut message) = message else {
+            return Ok(owes);
+        };
+        if self
+            .active_protocol_minor()
+            .is_some_and(|minor| minor < RENDERER_WINDOW_CHROME_MINOR)
+        {
+            if let RendererMessage::WorldStepInput {
+                lattice_requests, ..
+            } = &mut message
+            {
+                for request in lattice_requests {
+                    request.toward = None;
+                }
+            }
+        }
+        // A daemon before chrome slots could neither confine a control's changing to themes
+        // granted linking controls nor draw a slot: it is told of neither.
+        if self
+            .active_protocol_minor()
+            .is_none_or(|minor| minor < RENDERER_CHROME_SLOTS_MINOR)
+        {
+            if let RendererMessage::WorldStepInput {
+                events,
+                chrome_slots,
+                allow_link_controls,
+                allow_window_title_slots,
+                ..
+            } = &mut message
+            {
+                events.retain(|event| !matches!(event, WireWorldEvent::ControlStateChanged { .. }));
+                chrome_slots.clear();
+                *allow_link_controls = false;
+                *allow_window_title_slots = false;
+            }
+        }
+        message.validate()?;
+        let max_payload = self.max_frame_surfaces_payload_bytes();
+        let fitted = self.world.fit(message, |message| {
+            renderer_message_fits_limit(message, max_payload)
+        })?;
+        let Some(message) = fitted else {
+            // What withholds is short and always fits, so the daemon keeps no
+            // permission it should have lost.
+            warn!(
+                event = "render_daemon_world_step_dropped",
+                max_payload, "a theme's world was not told of one frame's input, too long to send"
+            );
+            return Ok(owes);
+        };
+        self.send_to_active(&message)?;
+        Ok(owes)
+    }
+
+    /// `output_id` is drawn without the daemon from now on: by direct scanout or by the broker's
+    /// own renderer. The daemon keeps holding the world back for what its last frame there showed,
+    /// until that is known to be gone: only a display that is `unprotected`, showing nothing any
+    /// protection may apply to, has its lockdown cleared. The swapchain stays for its return.
+    /// Answers whether the world on the other displays was told and they owe a frame.
+    pub(in crate::compositor) fn output_left_daemon(
+        &mut self,
+        output_id: u32,
+        unprotected: bool,
+    ) -> bool {
+        self.world.output_gone(output_id);
+        if self.drawn_outputs.remove(&output_id) {
+            self.world.withhold_pointer();
+        }
+        if !unprotected || !self.lockdown_outputs.remove(&output_id) {
+            return false;
+        }
+        if !self.runs_world() {
+            self.stale_outputs.insert(output_id);
+            return false;
+        }
+        self.send_to_active(&RendererMessage::ClearOutputLockdown { output_id })
+            .is_ok()
+    }
+
+    #[must_use]
     pub(in crate::compositor) fn active_protocol_minor(&self) -> Option<u16> {
         self.active.as_ref().map(|active| active.protocol_minor)
     }
@@ -2948,17 +3265,11 @@ impl RenderDaemonHost {
     pub(in crate::compositor) fn output_matches(
         &self,
         output_id: u32,
-        width: u32,
-        height: u32,
-        refresh_mhz: u32,
-        scale_percent: u16,
+        shape: &OutputShape,
     ) -> bool {
-        self.outputs.get(&output_id).is_some_and(|o| {
-            o.width == width
-                && o.height == height
-                && o.refresh_mhz == refresh_mhz
-                && o.scale_percent == scale_percent
-        })
+        self.outputs
+            .get(&output_id)
+            .is_some_and(|output| output.shape == *shape)
     }
 
     #[must_use]
@@ -3045,14 +3356,14 @@ impl RenderDaemonHost {
     pub(in crate::compositor) fn configure_output_swapchain(
         &mut self,
         output_id: u32,
-        width: u32,
-        height: u32,
-        refresh_mhz: u32,
-        scale_percent: u16,
+        shape: OutputShape,
         backing: SwapchainBacking,
     ) -> Result<()> {
         ensure!(
-            width > 0 && height > 0 && scale_percent >= 1 && backing.slot_count() > 0,
+            shape.width > 0
+                && shape.height > 0
+                && shape.scale_percent >= 1
+                && backing.slot_count() > 0,
             "invalid output swapchain configuration for output {output_id}"
         );
         self.note_changed(ReplayKey::Output(output_id));
@@ -3061,15 +3372,13 @@ impl RenderDaemonHost {
             .get(&output_id)
             .and_then(|prev| prev.output_color.clone());
         let output = TrackedOutput {
-            width,
-            height,
-            refresh_mhz,
-            scale_percent,
+            shape,
             backing,
             next_slot: 0,
             output_color: preserved_color,
             displayed_slot: None,
             pending_slot: None,
+            background_slot: None,
             retired: None,
             generation: {
                 self.swapchain_generations = self.swapchain_generations.wrapping_add(1);
@@ -3217,8 +3526,36 @@ impl RenderDaemonHost {
     /// `output_id`.
     /// Releases buffers immediately instead of waiting for daemon replacement, and prevents
     /// respawns from reconfiguring it.
+    ///
+    /// Every daemon that could hold the display is told to let go of it, so none keeps its buffers,
+    /// nor its lock screen against the world on the displays that remain.
     pub(in crate::compositor) fn remove_output_swapchain(&mut self, output_id: u32) {
-        self.outputs.remove(&output_id);
+        let known = self.outputs.remove(&output_id).is_some();
+        self.drawn_outputs.remove(&output_id);
+        self.lockdown_outputs.remove(&output_id);
+        self.stale_outputs.remove(&output_id);
+        if known {
+            self.note_changed(ReplayKey::Output(output_id));
+            let message = RendererMessage::DropOutput { output_id };
+            if self
+                .active_protocol_minor()
+                .is_some_and(|minor| minor >= RENDERER_WORLD_VM_MINOR)
+            {
+                // A daemon that cannot take it is replaced, and its successor
+                // never hears of the display.
+                let _ = self.send_to_active(&message);
+            }
+            self.fan_out_to_candidate(
+                format_args!("the removal of output {output_id}"),
+                |candidate| {
+                    if candidate.protocol_minor < RENDERER_WORLD_VM_MINOR {
+                        return Ok(());
+                    }
+                    candidate.send_one_way(&message)
+                },
+            );
+        }
+        self.world.output_gone(output_id);
         self.output_viewports.remove(&output_id);
         self.submitted_capture_revisions.remove(&output_id);
         self.submitted_scene_revisions
@@ -3266,6 +3603,10 @@ impl RenderDaemonHost {
         self.refused_rasters.clear();
         self.refused_client_buffers.clear();
         self.sent_frame_surfaces.clear();
+        self.world.daemon_replaced();
+        self.drawn_outputs.clear();
+        self.lockdown_outputs.clear();
+        self.stale_outputs.clear();
         // The daemon that goes may still be read from by its last frames, and
         // its successor cannot say so: their memory is never written again.
         self.client_shm_uploads.clear();
@@ -3558,6 +3899,7 @@ impl RenderDaemonHost {
         // Retained before sending, so a daemon respawned for a failed send
         // warms up with it.
         self.active_theme_bundle = Some(next.clone());
+        self.world.theme_staged();
         self.note_changed(ReplayKey::Theme);
         let sent = if let Some(active) = self.active.as_mut() {
             // Validated with the request; Original always is valid.
@@ -3713,37 +4055,93 @@ impl RenderDaemonHost {
 
     /// Sets the ordered live Wayland surface placements composited on
     /// `(output_id, plane)`. The same list sent again costs no IPC; an
-    /// `Exclusive` plane always carries none.
+    /// `Exclusive` plane always carries none. Refuses an oversized message
+    /// (> `MAX_RENDERER_MESSAGE_BYTES`) before socket send so a healthy daemon
+    /// is never killed or respawned for a crowded frame.
     pub(in crate::compositor) fn set_frame_surfaces(
         &mut self,
         output_id: u32,
         plane: ScenePlaneKind,
         shell_above_clients: bool,
         surfaces: Vec<CompositedSurfacePlacement>,
+        deform_lattices: Vec<SurfaceDeformLattice>,
     ) -> Result<()> {
-        let surfaces = if plane == ScenePlaneKind::Exclusive {
-            Vec::new()
-        } else {
-            surfaces
-        };
-        let key = (output_id, plane);
-        if self
-            .sent_frame_surfaces
-            .get(&key)
-            .is_some_and(|(above, sent)| *above == shell_above_clients && *sent == surfaces)
-        {
-            return Ok(());
-        }
         let Some(active) = self.active.as_mut() else {
             return Ok(());
         };
+        let mut surfaces = surfaces;
+        if active.protocol_minor < RENDERER_WINDOW_CHROME_MINOR {
+            for placement in &mut surfaces {
+                placement.chrome = None;
+            }
+        }
+        if active.protocol_minor < RENDERER_MORPH_CHROME_MINOR {
+            for placement in &mut surfaces {
+                if let Some(chrome) = placement.chrome.as_mut() {
+                    chrome.clip = None;
+                    chrome.opacity = None;
+                }
+                if let Some(effect) = placement.effect.as_mut() {
+                    effect.morph_reach = None;
+                }
+            }
+        }
+        if active.protocol_minor < RENDERER_WHOLE_WINDOW_EFFECT_MINOR {
+            for effect in surfaces
+                .iter_mut()
+                .filter_map(|placement| placement.effect.as_mut())
+            {
+                effect.frame = None;
+            }
+        }
+        let (surfaces, deform_lattices) = if plane == ScenePlaneKind::Exclusive {
+            (Vec::new(), Vec::new())
+        } else if active.protocol_minor < RENDERER_SURFACE_EFFECTS_MINOR {
+            let stripped = surfaces
+                .into_iter()
+                .map(|mut placement| {
+                    placement.deform = None;
+                    placement.effect = None;
+                    placement
+                })
+                .collect();
+            (stripped, Vec::new())
+        } else {
+            // Reading both on one placement would end such a daemon.
+            ensure!(
+                active.protocol_minor >= RENDERER_COMBINED_SURFACE_EFFECTS_MINOR
+                    || !surfaces
+                        .iter()
+                        .any(|placement| placement.deform.is_some() && placement.effect.is_some()),
+                "this render daemon does not combine a deformation with a window effect"
+            );
+            (surfaces, deform_lattices)
+        };
+        let key = (output_id, plane);
+        if self.sent_frame_surfaces.get(&key).is_some_and(|sent| {
+            sent.shell_above_clients == shell_above_clients
+                && sent.surfaces == surfaces
+                && sent.deform_lattices == deform_lattices
+        }) {
+            return Ok(());
+        }
+        let max_payload = active.max_payload_bytes();
+        let needs_exact_check =
+            frame_surfaces_wire_upper_bound(&surfaces, &deform_lattices) > max_payload;
         let message = RendererMessage::SetFrameSurfaces {
             output_id,
             plane,
             shell_above_clients,
             surfaces,
+            deform_lattices,
         };
         message.validate()?;
+        if needs_exact_check {
+            ensure!(
+                renderer_message_fits_limit(&message, max_payload)?,
+                "SetFrameSurfaces payload exceeds effective socket limit ({max_payload} bytes)"
+            );
+        }
         if let Err(err) = active.send_one_way(&message) {
             self.fail_active_daemon_and_respawn();
             return Err(err);
@@ -3751,14 +4149,41 @@ impl RenderDaemonHost {
         let RendererMessage::SetFrameSurfaces {
             shell_above_clients,
             surfaces,
+            deform_lattices,
             ..
         } = message
         else {
             unreachable!("message was built as SetFrameSurfaces");
         };
-        self.sent_frame_surfaces
-            .insert(key, (shell_above_clients, surfaces));
+        self.sent_frame_surfaces.insert(
+            key,
+            SentFrameSurfaces {
+                shell_above_clients,
+                surfaces,
+                deform_lattices,
+            },
+        );
         Ok(())
+    }
+
+    /// Takes back the surfaces the last whole frame of `(output_id, plane)`
+    /// placed, before a frame of its background alone.
+    ///
+    /// The daemon reads where private windows stand from them, so left behind
+    /// they would hold a theme's world back for a card that closed since. What
+    /// shows now is told with the frame (`FrameSubmitRequest::host_card_shown`),
+    /// and under a repository's theme a display showing something private asks
+    /// for no background, which leaves its last lockdown standing.
+    fn take_back_frame_surfaces(&mut self, output_id: u32, plane: ScenePlaneKind) {
+        let placed = self
+            .sent_frame_surfaces
+            .get(&(output_id, plane))
+            .is_some_and(|sent| !sent.surfaces.is_empty());
+        if placed {
+            // A daemon that cannot take it is replaced, and the frame then
+            // answers that none runs.
+            let _ = self.set_frame_surfaces(output_id, plane, false, Vec::new(), Vec::new());
+        }
     }
 
     /// Updates an output's SDR color transform and retains it for hot-reload replay.
@@ -4026,10 +4451,9 @@ impl RenderDaemonHost {
             .map(|pool| (pool.size_bytes(), pool.slots.len()))
     }
 
-    /// Exports the DMA-BUF of a swapchain slot for KMS atomic scanout after
-    /// `FrameOutcome::Presented` and `render_done_fence` signal; KMS scans out
-    /// `swapchain_slot_framebuffer` exported once per slot.
-    #[cfg(test)]
+    /// Exports the DMA-BUF of a swapchain slot, which the broker's renderer
+    /// samples a background from; KMS scans out
+    /// `swapchain_slot_framebuffer`, exported once per slot.
     pub(in crate::compositor) fn swapchain_slot_dmabuf(
         &self,
         output_id: u32,
@@ -4434,6 +4858,9 @@ impl RenderDaemonHost {
         request: FrameSubmitRequest<'_>,
     ) -> Result<FrameOutcome> {
         self.serve_restart();
+        if request.background_only {
+            self.take_back_frame_surfaces(request.output_id, request.plane);
+        }
         let (slot, shown_slot) = {
             let output = self
                 .outputs
@@ -4451,16 +4878,40 @@ impl RenderDaemonHost {
                 }
                 None => output.next_free_slot(),
             };
-            // A queued flip is about to replace what is displayed.
-            let shown_slot = output
-                .displayed_slot
-                .filter(|_| request.reshows_displayed && output.pending_slot.is_none());
+            let shown_slot = if request.background_only {
+                output.background_slot
+            } else {
+                // A queued flip is about to replace what is displayed.
+                output
+                    .displayed_slot
+                    .filter(|_| request.reshows_displayed && output.pending_slot.is_none())
+            };
             (chosen_slot, shown_slot)
         };
 
         let attempt = self.try_submit_frame_active(&request, slot, shown_slot);
         match attempt {
             Ok((outcome, theme_settled)) => {
+                if matches!(
+                    outcome,
+                    FrameOutcome::Presented { status, .. } if status != FrameStatus::Rejected
+                ) {
+                    self.stale_outputs.remove(&request.output_id);
+                    self.lockdown_outputs.insert(request.output_id);
+                    self.drawn_outputs.insert(request.output_id);
+                }
+                if let Some(output) = self.outputs.get_mut(&request.output_id) {
+                    output.background_slot = match &outcome {
+                        FrameOutcome::Presented {
+                            swapchain_slot,
+                            status,
+                            ..
+                        } if request.background_only && *status != FrameStatus::Rejected => {
+                            Some(*swapchain_slot)
+                        }
+                        _ => None,
+                    };
+                }
                 // Only clear the unverified mark once the daemon reports the
                 // staged theme request settled (prepared, committed on vblank,
                 // and drawn on a `Normal` frame, or cleanly refused/cleared).
@@ -4491,11 +4942,57 @@ impl RenderDaemonHost {
         let Some(active) = self.active.as_mut() else {
             return Err(DaemonFailureReason::NotRunning);
         };
-        let particle_bytes = if !request.frame_particles.is_empty()
-            && active.protocol_minor >= RENDERER_FRAME_PARTICLES_MINOR
-        {
-            encode_frame_particles(request.frame_particles)
-                .map_err(|err| DaemonFailureReason::ProtocolError(format!("{err:#}")))?
+        let send_particles = !request.frame_particles.is_empty()
+            && request.plane == ScenePlaneKind::Normal
+            && !request.background_only
+            && active.protocol_minor >= RENDERER_FRAME_PARTICLES_MINOR;
+        let needs_custom_sprites = request
+            .frame_particles
+            .iter()
+            .any(|p| p.custom_sprite_id != 0);
+        let mut newly_uploaded_sprites: Vec<(u64, UploadedCustomParticleSprite)> = Vec::new();
+        let particle_bytes = if send_particles {
+            if needs_custom_sprites {
+                if active.protocol_minor >= RENDERER_CUSTOM_PARTICLES_MINOR {
+                    let mut needed_ids = BTreeSet::new();
+                    for p in request.frame_particles {
+                        if p.custom_sprite_id != 0 {
+                            needed_ids.insert(p.custom_sprite_id);
+                        }
+                    }
+                    let mut unsent_sprites: Vec<FrameParticleSprite> = Vec::new();
+                    let mut seen_unsent = BTreeSet::new();
+                    for sprite in request.frame_particle_sprites {
+                        if !needed_ids.contains(&sprite.id) || !seen_unsent.insert(sprite.id) {
+                            continue;
+                        }
+                        let meta = UploadedCustomParticleSprite {
+                            width: sprite.width,
+                            height: sprite.height,
+                            tumble_shade: sprite.tumble_shade,
+                            digest: custom_particle_sprite_digest(&sprite.rgba),
+                        };
+                        if active.uploaded_custom_particle_sprites.get(&sprite.id) == Some(&meta) {
+                            continue;
+                        }
+                        unsent_sprites.push(FrameParticleSprite {
+                            id: sprite.id,
+                            width: sprite.width,
+                            height: sprite.height,
+                            tumble_shade: sprite.tumble_shade,
+                            rgba: sprite.rgba.to_vec(),
+                        });
+                        newly_uploaded_sprites.push((sprite.id, meta));
+                    }
+                    encode_frame_particles_with_sprites(request.frame_particles, &unsent_sprites)
+                        .map_err(|err| DaemonFailureReason::ProtocolError(format!("{err:#}")))?
+                } else {
+                    Vec::new()
+                }
+            } else {
+                encode_frame_particles(request.frame_particles)
+                    .map_err(|err| DaemonFailureReason::ProtocolError(format!("{err:#}")))?
+            }
         } else {
             Vec::new()
         };
@@ -4522,6 +5019,7 @@ impl RenderDaemonHost {
             host_card_shown: request.host_card_shown,
             shown_slot,
             particles_ring_slice,
+            background_only: request.background_only,
         };
         let (reply_msg, mut reply_fds) =
             active.request_frame_reply(&msg, &[], watchdog, "FrameReady")?;
@@ -4537,6 +5035,9 @@ impl RenderDaemonHost {
                 reused_idle_frame,
                 timings,
                 theme_settled,
+                synth_voices,
+                world_wake_after_ms,
+                world_active,
             } => {
                 // The slot on screen answers for the frame only where it was
                 // named and nothing was drawn.
@@ -4554,6 +5055,28 @@ impl RenderDaemonHost {
                 if status == FrameStatus::DeviceLost {
                     return Err(DaemonFailureReason::DeviceLost);
                 }
+                if status == FrameStatus::Rejected {
+                    // Clear host-side upload tracking on any rejected frame so H = ∅ ⊆ D.
+                    active.uploaded_custom_particle_sprites.clear();
+                } else if !newly_uploaded_sprites.is_empty() {
+                    // Whenever uploading new/changed bitmaps, conservatively retain only this
+                    // frame's active sprite IDs so H ⊆ D holds inductively even when prior
+                    // rejections left H a strict subset of the daemon's 16-entry cache.
+                    let mut active_ids: BTreeSet<u64> = request
+                        .frame_particles
+                        .iter()
+                        .filter_map(|p| (p.custom_sprite_id != 0).then_some(p.custom_sprite_id))
+                        .collect();
+                    for &(id, _) in &newly_uploaded_sprites {
+                        active_ids.insert(id);
+                    }
+                    active
+                        .uploaded_custom_particle_sprites
+                        .retain(|id, _| active_ids.contains(id));
+                    for (id, meta) in newly_uploaded_sprites {
+                        active.uploaded_custom_particle_sprites.insert(id, meta);
+                    }
+                }
                 let render_done_fence = if has_render_done_fence {
                     if reply_fds.len() != 1 {
                         return Err(DaemonFailureReason::ProtocolError(format!(
@@ -4565,6 +5088,10 @@ impl RenderDaemonHost {
                 } else {
                     None
                 };
+                // A rejected frame was never looked at and says nothing about the world.
+                let world_active = world_active && active.protocol_minor >= RENDERER_WORLD_VM_MINOR;
+                let began = status != FrameStatus::Rejected
+                    && self.world.answered(world_active, theme_settled);
                 Ok((
                     FrameOutcome::Presented {
                         output_id,
@@ -4575,6 +5102,11 @@ impl RenderDaemonHost {
                         has_active_animations,
                         reused_idle_frame,
                         timings,
+                        world: WorldAnswer {
+                            synth_voices,
+                            wake_after_ms: world_wake_after_ms,
+                            began,
+                        },
                     },
                     theme_settled,
                 ))
@@ -4837,9 +5369,9 @@ fn send_configure_tracked_output(
     send_configure_output(
         instance,
         output_id,
-        (output.width, output.height),
-        output.refresh_mhz,
-        output.scale_percent,
+        (output.shape.width, output.shape.height),
+        output.shape.refresh_mhz,
+        output.shape.scale_percent,
         slots,
         &fds,
         output.backing.slot_count(),
@@ -5216,6 +5748,13 @@ mod test_seams {
             match self {
                 Self::Socket(ep) => ep.as_fd(),
                 Self::Sync(_) => panic!("as_socket_fd called on a synchronous mock endpoint"),
+            }
+        }
+
+        pub(super) fn max_payload_bytes(&self) -> usize {
+            match self {
+                Self::Socket(ep) => ep.max_payload_bytes(),
+                Self::Sync(_) => MAX_RENDERER_MESSAGE_BYTES,
             }
         }
     }

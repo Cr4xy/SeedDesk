@@ -44,7 +44,12 @@ corrected line instead:
   SeedDesk in its own directory and links configured asset repositories below
   `app-repositories/<repo>`, so workspace sibling paths do not exist there;
 - an `EXPORT` (`--export`) that is not exactly one folder below `.artifacts/`:
-  the pool brings that folder back whole, and SDScheduler refuses any other.
+  the pool brings that folder back whole, and SDScheduler refuses any other;
+- a command reading a file of this checkout that Git ignores, such as a script
+  below `.artifacts/`: the worker starts from a Git snapshot, which takes
+  untracked files along but no ignored one. Only a file that exists here and
+  that no earlier command in the line may write is judged, and no output
+  option's value, file a worker keeps itself (`target/`) or diagnostic input.
 
 A line is judged only where its meaning is certain. A word the shell would
 expand (`$`, a glob, a command substitution), a subshell, a here-document or
@@ -73,6 +78,7 @@ from pathlib import Path
 import posixpath
 import re
 import shlex
+import subprocess
 import sys
 import tomllib
 
@@ -170,6 +176,30 @@ SEPARATORS = frozenset(("&&", "||", ";", ";;", "&", "|", "\n"))
 # Reserved words that may open a command without changing what it runs.
 LEADING_RESERVED = frozenset(("if", "then", "else", "elif", "do", "while", "until", "!", "{"))
 CLOSING_RESERVED = frozenset(("fi", "done", "esac", "}"))
+
+
+# Commands whose arguments name no file they read, or only files they write.
+READS_NO_ARGUMENT = frozenset((
+    ":", "[", "echo", "false", "git", "gmake", "make", "mkdir", "printf", "rm", "rmdir", "tee", "test",
+    "touch", "true",
+))
+# Commands whose last argument is where they write.
+WRITES_LAST_ARGUMENT = frozenset(("cp", "install", "ln", "mv", "rsync"))
+# Commands that write no file, so a file a later command reads must be there already.
+WRITES_NOTHING = frozenset((
+    ":", "[", "cat", "chmod", "cmp", "diff", "echo", "export", "false", "grep", "head", "ls", "printf", "pwd",
+    "set", "sleep", "stat", "tail", "test", "true", "wc",
+))
+# An option one of whose words is here names where a command writes.
+OUTPUT_OPTION_WORDS = frozenset((
+    "o", "out", "output", "outfile", "outdir", "dest", "destination", "dir", "directory", "export", "json",
+    "junit", "log", "logfile", "profile", "record", "records", "report", "result", "results", "save", "trace",
+    "write",
+))
+# Ignored places a worker fills itself.
+WORKER_OWNED = ("app-repositories/", "tests/vm/cache/")
+# scripts/focused.sh runs a line naming one of these in the checkout itself.
+RUN_IN_THE_CHECKOUT = ("scripts/test_job_gate" + ".py", "scripts/quick_check" + ".py")
 
 
 class Unparsed(Exception):
@@ -1693,10 +1723,114 @@ def _without_manifest(options: list[str]) -> list[str]:
     return kept
 
 
-def refusals(root: Path, line: str, *, environment: Mapping[str, str] | None = None) -> list[Refusal]:
+def _names_an_output(option: str) -> bool:
+    return not OUTPUT_OPTION_WORDS.isdisjoint(option.lstrip("-").lower().replace("_", "-").split("-"))
+
+
+def _input_words(words: list[Word]) -> list[Word]:
+    """The words of one command that may name a file it reads, its program included."""
+
+    program = os.path.basename(words[0].text)
+    if program in READS_NO_ARGUMENT:
+        return [words[0]]
+    found: list[Word] = []
+    output = False
+    for word in words:
+        option, equals, value = word.text.partition("=")
+        if output:
+            output = False
+        elif not option.startswith("-"):
+            found.append(word)
+        elif not equals:
+            output = _names_an_output(option)
+        elif not _names_an_output(option):
+            found.append(Word(value, word.dynamic))
+    return found[:-1] if program in WRITES_LAST_ARGUMENT else found
+
+
+def _commands_until_one_writes(line: str) -> list[list[Word]]:
+    """The line's commands up to and including the first that may write a file a later one reads."""
+
+    commands: list[list[Word]] = []
+    words: list[Word] = []
+    redirected = False
+    tokens = iter([*_tokens(line), "\n"])
+    for token in tokens:
+        if isinstance(token, Word):
+            words.append(token)
+        elif token == "redirect":
+            target = next(tokens)
+            redirected |= not (isinstance(target, Word) and (
+                target.text in ("/dev/null", "-") or target.text.isdigit()))
+        elif words:
+            while words and words[0].text in LEADING_RESERVED:
+                words = words[1:]
+            while words and (words[0].text in ("exec", "env", "/usr/bin/env") or ASSIGNMENT.match(words[0].text)):
+                words = words[1:]
+            if words and (words[0].dynamic or words[0].text in ("for", "case", "function")):
+                return commands
+            if words:
+                commands.append(words)
+                program = os.path.basename(words[0].text)
+                if redirected or program not in WRITES_NOTHING | {"cd"}:
+                    return commands
+            words, redirected = [], False
+    return commands
+
+
+def _ignored_input_refusals(line: Line, text: str, export: str) -> list[Refusal]:
+    if any(script in text for script in RUN_IN_THE_CHECKOUT):
+        return []
+    try:
+        commands = _commands_until_one_writes(text)
+    except Unparsed:
+        return []
+    root = str(line.root)
+    line.directory = root
+    named: dict[str, list[Word]] = {}
+    for words in commands:
+        if words[0].text == "cd":
+            line._change_directory(words[1:])
+            continue
+        for word in _input_words(words):
+            path = line._join_known_word(line.directory, word)
+            if path is None or not path.startswith(root + "/"):
+                continue
+            relative = path[len(root) + 1:]
+            if "target" in relative.split("/")[:-1] or relative.startswith(WORKER_OWNED) \
+                    or (export and relative.startswith(export + "/")):
+                continue
+            if os.path.isfile(path):
+                named.setdefault(relative, words)
+    if not named:
+        return []
+    try:
+        answer = subprocess.run(
+            ["/usr/bin/git", "--no-optional-locks", "-C", root, "check-ignore", "-z", "--stdin"],
+            input=b"\0".join(os.fsencode(path) for path in named), stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, timeout=10, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if answer.returncode != 0:
+        # 1: none is ignored. Anything else: Git could not say, so the line runs.
+        return []
+    return [
+        Refusal(
+            _join_words([], list(named[path])),
+            f"{path} is ignored by Git, and git-ignored files are not sent to a gate runner server, so the "
+            "command would not find it. Put it in an untracked file Git does not ignore, which is sent along "
+            "uncommitted, or send it with INPUTS=.",
+        )
+        for path in map(os.fsdecode, answer.stdout.split(b"\0")) if path
+    ]
+
+
+def refusals(root: Path, line: str, *, environment: Mapping[str, str] | None = None,
+             export: str = "") -> list[Refusal]:
     """Every reason the line would fail at once, in the order it would run."""
 
-    return Line(root.resolve(), environment=environment).refusals(line)
+    judged = Line(root.resolve(), environment=environment)
+    return judged.refusals(line) + _ignored_input_refusals(judged, line, export)
 
 
 #: make focused EXPORT=FOLDER folder below .artifacts/ returned whole; carried at the head of the
@@ -1739,7 +1873,7 @@ def main() -> int:
     if arguments.export and (refused := export_refusal(arguments.caller, arguments.export)):
         print(refused, file=sys.stderr)
         return 1
-    found = refusals(arguments.root, line[0])
+    found = refusals(arguments.root, line[0], export=arguments.export)
     if not found:
         return 0
     print(report(arguments.caller, found), file=sys.stderr)

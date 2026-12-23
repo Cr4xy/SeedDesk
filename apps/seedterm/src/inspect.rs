@@ -11,6 +11,7 @@ use crate::screen;
 use seeddesk_app_drawing::widget::{Hierarchy, WidgetInspectionPayload};
 use seeddesk_app_services::regional;
 use seeddesk_app_widgets::find_bar;
+use seeddesk_app_widgets::menu;
 use seeddesk_app_widgets::tabs::Described;
 
 /// Describe what stands at one surface-local logical point.
@@ -45,6 +46,22 @@ fn describe(app: &App, layout: &Layout, nodes: &mut Hierarchy, x: f64, y: f64) {
     if let Some(dialog) = &layout.dialog {
         confirm(app, dialog, nodes, x, y);
         return;
+    }
+    if let Some(open) = &layout.menu {
+        if open.device.holds(x, y) {
+            let sources = [layout::MENU_LAYOUT, paint::MENU_DRAW];
+            menu::inspect(
+                nodes,
+                &open.device,
+                &open.rows,
+                crate::locale::text(app.menu_title()),
+                x,
+                y,
+                &sources,
+                |_| vec![paint::MENU_DRAW, app::CONTROL_HIT_TEST, app::MENU_ACTION],
+            );
+            return;
+        }
     }
     if layout.strip.holds(x, y) {
         strip(app, layout, nodes, x, y);
@@ -331,6 +348,12 @@ pub fn inventory(app: &App, max_nodes: u32) -> seeddesk_app_ui::inventory::Inven
     }
     if let Some(area) = layout.retry {
         probe!(&mut points, window, area);
+    }
+    if let Some(open) = &layout.menu {
+        probe!(&mut points, window, open.device.panel);
+        for area in &open.device.rows {
+            probe!(&mut points, window, *area);
+        }
     }
     if let Some(dialog) = &layout.dialog {
         for area in dialog.device.areas() {

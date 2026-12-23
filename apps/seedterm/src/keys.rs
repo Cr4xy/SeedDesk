@@ -7,7 +7,7 @@
 //! two of the terminal's modes — which is what lets every one of its rules be
 //! tested without a compositor, a shell, or a window.
 
-use crate::screen::Modes;
+use crate::screen::{Modes, KITTY_DISAMBIGUATE};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
@@ -36,8 +36,9 @@ pub enum Key {
 pub use seeddesk_ui::TextFieldModifiers as Modifiers;
 
 /// The parameter xterm spells a modifier combination with: one plus a bit for
-/// each of shift, alt and control. `1` means none of them, and a sequence
-/// carrying it is written without the parameter at all.
+/// each of shift, alt and control (plus super/logo = 8 for Kitty CSI u).
+/// `1` means none of them, and a sequence carrying it is written without the
+/// parameter at all.
 #[must_use]
 const fn parameter(modifiers: Modifiers) -> u16 {
     1 + if modifiers.shift { 1 } else { 0 }
@@ -45,16 +46,88 @@ const fn parameter(modifiers: Modifiers) -> u16 {
         + if modifiers.control { 4 } else { 0 }
 }
 
+#[must_use]
+const fn kitty_parameter(modifiers: Modifiers) -> u16 {
+    parameter(modifiers) + if modifiers.logo { 8 } else { 0 }
+}
+
 const fn modified(modifiers: Modifiers) -> bool {
     parameter(modifiers) != 1
 }
 
+const fn kitty_modified(modifiers: Modifiers) -> bool {
+    kitty_parameter(modifiers) != 1
+}
+
+fn csi_u(codepoint: u32, modifiers: Modifiers) -> Vec<u8> {
+    let param = kitty_parameter(modifiers);
+    if param == 1 {
+        format!("\x1b[{codepoint}u").into_bytes()
+    } else {
+        format!("\x1b[{codepoint};{param}u").into_bytes()
+    }
+}
+
+fn modify_other_key(codepoint: u32, modifiers: Modifiers) -> Vec<u8> {
+    format!("\x1b[27;{};{codepoint}~", parameter(modifiers)).into_bytes()
+}
+
+fn kitty_base_char(modifiers: Modifiers, typed: &str) -> Option<char> {
+    let mut characters = typed.chars();
+    let character = characters.next()?;
+    if characters.next().is_some() {
+        return None;
+    }
+    if modifiers.shift {
+        Some(character.to_lowercase().next().unwrap_or(character))
+    } else {
+        Some(character)
+    }
+}
+
 #[must_use]
 pub fn encode(key: Key, modifiers: Modifiers, typed: Option<&str>, modes: &Modes) -> Vec<u8> {
+    let kitty = modes.kitty_keyboard & KITTY_DISAMBIGUATE != 0;
     match key {
-        Key::Character => character(modifiers, typed),
-        Key::Enter => meta(modifiers, b"\r".to_vec()),
+        Key::Character => {
+            if kitty && (modifiers.control || modifiers.alt || modifiers.logo) {
+                if let Some(character) = typed.and_then(|text| kitty_base_char(modifiers, text)) {
+                    return csi_u(u32::from(character), modifiers);
+                }
+            }
+            if !kitty && modes.modify_other_keys > 0 && modified(modifiers) {
+                if let Some(text) = typed {
+                    let mut chars = text.chars();
+                    if let (Some(ch), None) = (chars.next(), chars.next()) {
+                        let wants = match modes.modify_other_keys {
+                            1 => modifiers.control && control_byte(text).is_none(),
+                            2 => modifiers.control || modifiers.alt,
+                            _ => false,
+                        };
+                        if wants {
+                            return modify_other_key(u32::from(ch), modifiers);
+                        }
+                    }
+                }
+            }
+            character(modifiers, typed)
+        }
+        Key::Enter => {
+            if kitty && kitty_modified(modifiers) {
+                return csi_u(13, modifiers);
+            }
+            if !kitty && modes.modify_other_keys > 0 && (modifiers.shift || modifiers.control) {
+                return modify_other_key(13, modifiers);
+            }
+            meta(modifiers, b"\r".to_vec())
+        }
         Key::KeypadEnter => {
+            if kitty && kitty_modified(modifiers) {
+                return csi_u(57414, modifiers);
+            }
+            if !kitty && modes.modify_other_keys > 0 && (modifiers.shift || modifiers.control) {
+                return modify_other_key(13, modifiers);
+            }
             if modes.application_keypad {
                 meta(modifiers, b"\x1bOM".to_vec())
             } else {
@@ -65,17 +138,31 @@ pub fn encode(key: Key, modifiers: Modifiers, typed: Option<&str>, modes: &Modes
         // shell's `stty erase` is set to it. Control turns it into the other
         // one, which is what a program reading `^H` is waiting for.
         Key::Backspace => {
+            if kitty && kitty_modified(modifiers) {
+                return csi_u(127, modifiers);
+            }
             let byte = if modifiers.control { b"\x08" } else { b"\x7f" };
             meta(modifiers, byte.to_vec())
         }
         Key::Tab => {
+            if kitty && kitty_modified(modifiers) {
+                return csi_u(9, modifiers);
+            }
+            if !kitty && modes.modify_other_keys > 0 && modifiers.control {
+                return modify_other_key(9, modifiers);
+            }
             if modifiers.shift {
                 b"\x1b[Z".to_vec()
             } else {
                 meta(modifiers, b"\t".to_vec())
             }
         }
-        Key::Escape => meta(modifiers, b"\x1b".to_vec()),
+        Key::Escape => {
+            if kitty {
+                return csi_u(27, modifiers);
+            }
+            meta(modifiers, b"\x1b".to_vec())
+        }
         Key::Up => cursor(b'A', modifiers, modes),
         Key::Down => cursor(b'B', modifiers, modes),
         Key::Right => cursor(b'C', modifiers, modes),
@@ -118,8 +205,11 @@ fn control_byte(text: &str) -> Option<u8> {
     let upper = character.to_ascii_uppercase();
     match upper {
         ' ' | '@'..='_' => Some((upper as u8) & 0x1f),
-        // Control and `?` is delete, which is the one that does not follow
-        // from clearing the two top bits.
+        // Standard xterm/VT control aliases: `Ctrl+/` is `^_` (undo in bash/emacs),
+        // `Ctrl+6` is `^^` (vim alternate buffer on layouts where `^` is a dead key),
+        // and `Ctrl+?` is `DEL`.
+        '/' => Some(0x1f),
+        '6' => Some(0x1e),
         '?' => Some(0x7f),
         _ => None,
     }
@@ -206,6 +296,9 @@ pub struct PasteEncoder {
     bracketed: bool,
     opened: bool,
     done: bool,
+    /// True right after `\r` so a following `\n` from CRLF input collapses into
+    /// a single `\r` rather than pressing Enter twice.
+    skip_lf: bool,
     pub bytes: Vec<u8>,
     pub sent: usize,
 }
@@ -227,6 +320,7 @@ impl PasteEncoder {
             bracketed,
             opened: false,
             done: false,
+            skip_lf: false,
             bytes,
             sent: 0,
         })
@@ -271,6 +365,15 @@ impl PasteEncoder {
             };
             self.at += consumed;
             used += consumed;
+            if self.skip_lf {
+                self.skip_lf = false;
+                if character == '\n' {
+                    continue;
+                }
+            }
+            if character == '\r' {
+                self.skip_lf = true;
+            }
             let mut encoded = [0; 4];
             self.bytes
                 .extend_from_slice(pasted(character).encode_utf8(&mut encoded).as_bytes());
@@ -285,7 +388,20 @@ impl PasteEncoder {
 #[cfg(test)]
 #[must_use]
 pub fn paste(text: &str, modes: &Modes) -> Vec<u8> {
-    let converted: String = text.chars().map(pasted).collect();
+    let mut converted = String::with_capacity(text.len());
+    let mut skip_lf = false;
+    for ch in text.chars() {
+        if skip_lf {
+            skip_lf = false;
+            if ch == '\n' {
+                continue;
+            }
+        }
+        if ch == '\r' {
+            skip_lf = true;
+        }
+        converted.push(pasted(ch));
+    }
     if !modes.bracketed_paste {
         return converted.into_bytes();
     }
@@ -298,7 +414,7 @@ pub fn paste(text: &str, modes: &Modes) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::{encode, paste, Key, Modifiers};
-    use crate::screen::Modes;
+    use crate::screen::{Modes, KITTY_DISAMBIGUATE};
     use crate::test_support::{alt, control, plain, shift};
 
     fn bracketed_modes() -> Modes {
@@ -339,6 +455,8 @@ mod tests {
             "\u{1c}"
         );
         assert_eq!(sent(Key::Character, control(), Some("?"), &modes), "\u{7f}");
+        assert_eq!(sent(Key::Character, control(), Some("/"), &modes), "\u{1f}");
+        assert_eq!(sent(Key::Character, control(), Some("6"), &modes), "\u{1e}");
         assert_eq!(
             sent(Key::Character, control(), Some("5"), &modes),
             "5",
@@ -554,7 +672,80 @@ mod tests {
 
     #[test]
     fn pasted_tabs_and_line_ends_arrive_as_typed() {
-        assert_eq!(paste("a\tb\r\nc\n", &Modes::default()), b"a\tb\r\rc\r");
+        assert_eq!(paste("a\tb\r\nc\n", &Modes::default()), b"a\tb\rc\r");
+        assert_eq!(paste("a\r\n\r\nb", &Modes::default()), b"a\r\rb");
+        for quantum in 1..=8 {
+            let mut encoder = super::PasteEncoder::new(b"a\r\nb\r\r\nc\n".to_vec(), false).unwrap();
+            let mut output = Vec::new();
+            while !encoder.finished() {
+                encoder.fill(quantum);
+                output.extend_from_slice(&encoder.bytes[encoder.sent..]);
+                encoder.sent = encoder.bytes.len();
+            }
+            assert_eq!(output, b"a\rb\r\rc\r", "quantum {quantum}");
+        }
+    }
+
+    #[test]
+    fn kitty_disambiguate_and_modify_other_keys_encode_modified_keys() {
+        let kitty = Modes {
+            kitty_keyboard: KITTY_DISAMBIGUATE,
+            ..Modes::default()
+        };
+        assert_eq!(sent(Key::Enter, plain(), None, &kitty), "\r");
+        assert_eq!(sent(Key::Enter, shift(), None, &kitty), "\x1b[13;2u");
+        assert_eq!(sent(Key::Enter, control(), None, &kitty), "\x1b[13;5u");
+        assert_eq!(
+            sent(Key::KeypadEnter, shift(), None, &kitty),
+            "\x1b[57414;2u"
+        );
+        assert_eq!(sent(Key::Tab, plain(), None, &kitty), "\t");
+        assert_eq!(sent(Key::Tab, shift(), None, &kitty), "\x1b[9;2u");
+        assert_eq!(sent(Key::Tab, control(), None, &kitty), "\x1b[9;5u");
+        assert_eq!(sent(Key::Backspace, plain(), None, &kitty), "\x7f");
+        assert_eq!(sent(Key::Backspace, control(), None, &kitty), "\x1b[127;5u");
+        assert_eq!(sent(Key::Escape, plain(), None, &kitty), "\x1b[27u");
+        assert_eq!(sent(Key::Escape, shift(), None, &kitty), "\x1b[27;2u");
+        assert_eq!(sent(Key::Character, plain(), Some("a"), &kitty), "a");
+        assert_eq!(sent(Key::Character, shift(), Some("A"), &kitty), "A");
+        assert_eq!(
+            sent(Key::Character, control(), Some("i"), &kitty),
+            "\x1b[105;5u"
+        );
+        assert_eq!(
+            sent(Key::Character, control(), Some("m"), &kitty),
+            "\x1b[109;5u"
+        );
+        assert_eq!(
+            sent(Key::Character, control(), Some("["), &kitty),
+            "\x1b[91;5u"
+        );
+        assert_eq!(
+            sent(Key::Character, control(), Some("."), &kitty),
+            "\x1b[46;5u"
+        );
+        assert_eq!(sent(Key::Character, alt(), Some("a"), &kitty), "\x1b[97;3u");
+        let ctrl_shift = Modifiers {
+            control: true,
+            shift: true,
+            ..Modifiers::default()
+        };
+        assert_eq!(
+            sent(Key::Character, ctrl_shift, Some("A"), &kitty),
+            "\x1b[97;6u"
+        );
+
+        let mok = Modes {
+            modify_other_keys: 2,
+            ..Modes::default()
+        };
+        assert_eq!(sent(Key::Enter, shift(), None, &mok), "\x1b[27;2;13~");
+        assert_eq!(sent(Key::Enter, control(), None, &mok), "\x1b[27;5;13~");
+        assert_eq!(sent(Key::Tab, control(), None, &mok), "\x1b[27;5;9~");
+        assert_eq!(
+            sent(Key::Character, control(), Some("i"), &mok),
+            "\x1b[27;5;105~"
+        );
     }
 
     #[test]

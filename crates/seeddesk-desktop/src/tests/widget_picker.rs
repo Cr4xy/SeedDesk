@@ -1312,7 +1312,7 @@ fn the_switcher_is_inspected_above_settings_and_settings_stays_reachable_outside
     .find(|point| settings.contains(*point) && !layout.panel.contains(*point))
     .expect("Settings has a point outside the switcher");
     let inspection = shell_hierarchy_at(&state, outside);
-    assert_eq!(inspection.nodes[1].label, "Settings");
+    assert_eq!(inspection.nodes[1].label, "Displays & Power");
 }
 
 #[test]

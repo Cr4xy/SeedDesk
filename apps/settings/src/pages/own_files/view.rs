@@ -150,4 +150,9 @@ impl Model for OwnFiles {
         self.controller.refresh();
         self.synchronize_tokens();
     }
+
+    /// Read as the page opens or comes back into view, by its own changes and by Refresh.
+    fn refresh_within(&self) -> Option<std::time::Duration> {
+        None
+    }
 }

@@ -1,17 +1,19 @@
-//! Ordinary-window service and metadata workers. The properties panel
-//! ([`crate::properties_view`]) reads the Host and closes its exact lifetime.
+//! Ordinary-window service for other programs' requests to show folders, files and their
+//! properties. The shared browser shows all of them, in its own dialog where that is one.
 use super::*;
-use seeddesk_app_file_browser::{file_manager, file_properties};
+use seeddesk_app_file_browser::file_manager;
 
 pub(super) enum Event {
     Intent(file_manager::Event),
     Acknowledged(u64, Result<(), String>),
-    PropertiesReady,
 }
 
 pub(super) struct Connection {
     pub host: file_manager::Host,
-    properties: Option<file_properties::Worker>,
+    /// The properties request the last frame drew the dialog of.
+    painted: Option<u64>,
+    /// The one the host has been told is shown.
+    reported: Option<u64>,
     acknowledgments: Option<file_manager::Acknowledgments>,
     listener: Option<file_manager::Listener>,
 }
@@ -20,12 +22,13 @@ impl Connection {
     pub fn start(desk: &mut Desk<Explorer>) -> Result<Self, Box<dyn std::error::Error>> {
         let mut connection = Self {
             host: file_manager::Host::default(),
-            properties: None,
+            painted: None,
+            reported: None,
             acknowledgments: None,
             listener: None,
         };
-        // Tests inject completions and intents directly, with no session
-        // subscription or metadata race participating in their assertions.
+        // Tests inject intents directly, with no session subscription
+        // participating in their assertions.
         if cfg!(test) {
             return Ok(connection);
         }
@@ -37,10 +40,6 @@ impl Connection {
                 }
             })
             .map_err(|error| format!("cannot listen for file-manager requests: {error}"))?;
-        let ready = events.clone();
-        connection.properties = Some(file_properties::Worker::spawn(move || {
-            let _ = ready.send(Event::PropertiesReady);
-        })?);
         let answered = events.clone();
         connection.acknowledgments =
             Some(file_manager::Acknowledgments::spawn(move |id, answer| {
@@ -55,14 +54,6 @@ impl Connection {
     }
 
     fn apply(&self, update: &file_manager::Update) {
-        if let Some(worker) = &self.properties {
-            if let Some(lifetime) = update.cancel_properties {
-                worker.cancel(lifetime);
-            }
-            if let Some(request) = &update.properties {
-                worker.submit(request.clone());
-            }
-        }
         if let (Some(id), Some(worker)) = (update.acknowledge, &self.acknowledgments) {
             if let Err(reason) = worker.submit(id) {
                 eprintln!("file-explorer: {reason}");
@@ -70,39 +61,40 @@ impl Connection {
         }
     }
 
-    fn poll(&mut self) -> bool {
-        self.properties
-            .as_ref()
-            .and_then(file_properties::Worker::poll)
-            .is_some_and(|completion| self.host.properties_completed(completion))
+    /// A frame was drawn with the dialog answering `lifetime`, or with none.
+    pub fn painted(&mut self, lifetime: Option<u64>) {
+        self.painted = lifetime;
+        if lifetime.is_none() {
+            self.reported = None;
+        }
     }
 
-    /// Call after the panel is shown, on this exact window surface.
-    pub fn properties_shown(&mut self, desk: &mut Desk<Explorer>, window: WindowId, lifetime: u64) {
-        if let Some(token) = self.host.properties_shown(lifetime) {
+    /// Whether the loop has to turn again to report a dialog just drawn.
+    pub fn report_waits(&self) -> bool {
+        self.painted.is_some()
+            && self.painted != self.reported
+            && self.painted == self.host.properties_request()
+    }
+
+    /// After the frame that drew a request's dialog, tell the host it is shown, once. The host
+    /// hands back the focus the asking program passed on, for this exact window.
+    pub fn report_shown(&mut self, desk: &mut Desk<Explorer>, window: WindowId) {
+        if !self.report_waits() {
+            return;
+        }
+        self.reported = self.painted;
+        let shown = self
+            .painted
+            .and_then(|lifetime| self.host.properties_shown(lifetime));
+        if let Some(token) = shown {
             desk.activate_with_token(window, &token);
         }
     }
 
-    /// Close is GUI-neutral: the panel calls this with the lifetime it
-    /// displayed. A late close never dismisses the next properties request.
-    pub fn close_properties(&mut self, lifetime: u64) -> bool {
-        if !self.host.close_properties(lifetime) {
-            return false;
-        }
-        if let Some(worker) = &self.properties {
-            worker.cancel(lifetime);
-        }
-        true
-    }
-
     pub fn close(&mut self) {
-        if let (Some(lifetime), Some(worker)) = (self.host.close(), &self.properties) {
-            worker.cancel(lifetime);
-        }
+        self.host.close();
         self.listener.take();
         self.acknowledgments.take();
-        self.properties.take();
     }
 }
 
@@ -117,12 +109,10 @@ impl Explorer {
                 eprintln!("file-explorer: file-manager acknowledgment {id}: {reason}");
                 return;
             }
-            Event::Acknowledged(_, Ok(())) | Event::PropertiesReady => {
-                file_manager::Update::default()
-            }
+            Event::Acknowledged(_, Ok(())) => file_manager::Update::default(),
         };
         connection.apply(&update);
-        self.dirty |= update.changed | connection.poll();
+        self.dirty |= update.changed;
         if let Some(token) = update.activation_token {
             desk.activate_with_token(self.window, &token);
         }
@@ -139,7 +129,7 @@ impl Explorer {
         };
         let update = connection.host.settle(app);
         connection.apply(&update);
-        self.dirty |= update.changed | connection.poll();
+        self.dirty |= update.changed;
         if let Some(token) = update.activation_token {
             desk.activate_with_token(self.window, &token);
         }

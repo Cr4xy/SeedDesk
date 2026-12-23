@@ -13,18 +13,28 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, ensure, Context, Result};
 use seeddesk_appearance::appearance::theme::bundle::validate_relative_asset_path;
 use seeddesk_appearance::appearance::theme::{
-    BundleAssetKind, BundleMaterialRole, Theme, WasmDecorationLayer, WasmTrustContext,
+    BundleAssetKind, BundleMaterialRole, BundlePingPongFormat, BundleWasmModule, Theme,
+    WasmDecorationLayer, WasmOriginPolicy, WasmTrustContext,
 };
 use seeddesk_scene::{ResourceId, ShaderId};
 use sha2::{Digest, Sha256};
 
-use super::preparation::{ContentAnswer, ContentRequest, ThemeContentPreparer};
+use super::preparation::{
+    ContentAnswer, ContentRequest, MaterialBudget, MaterialSource, ThemeContentPreparer,
+};
 use crate::effects::BuiltinEffect;
 use crate::engine::SceneRenderer;
 use crate::pass3d::pingpong::VerifiedMaterialShader;
-use crate::sandbox::{DecorationLayer, SandboxMaterial, ThemeSandboxConfig, ThemeSandboxFactory};
-use crate::theme_readability::{evaluate_theme_readability, ThemeReadabilityReport};
-use crate::vector::budgets::{validate_wasm_header, BundleBudgetTracker, CheckedBundleAsset};
+use crate::pass3d::PingPongFormat;
+use crate::sandbox::{
+    DecorationLayer, EventModes, SandboxMaterial, ThemeSandboxConfig, ThemeSandboxFactory,
+    WorldVmFactory,
+};
+use crate::theme_readability::{evaluate_theme_readability_with_materials, ThemeReadabilityReport};
+use crate::vector::budgets::{
+    validate_background_image_png, validate_bundle_font, validate_sample_audio_wav,
+    validate_wasm_header, validate_wav_audio, BundleBudgetTracker, CheckedBundleAsset,
+};
 use crate::wgsl::CompiledShader;
 
 /// Re-exported from seeddesk-appearance so theme installation, preview, and this loader enforce
@@ -190,14 +200,26 @@ pub fn derive_bundle_resource_id(theme_name: &str, asset_id: &str) -> ResourceId
     ))
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PreparedBundleMaterial {
     pub id: String,
     pub shader_id: ShaderId,
     pub role: BundleMaterialRole,
     pub ping_pong_id: Option<u64>,
+    /// How the simulation `ping_pong_id` names holds its state; `Rgba8` for every other role.
+    pub ping_pong_format: PingPongFormat,
+    /// The simulation's targets as a fraction of the display each way; `1.0` for every other
+    /// role.
+    pub ping_pong_scale: f32,
+    /// The simulation of the same bundle this material reads as `input0` without writing it.
+    pub read_ping_pong_id: Option<u64>,
+    /// The sixteen uniforms the bundle declares, which a module's pass starts from.
+    pub uniforms: [f32; 16],
     pub quality_cost: u16,
     pub kept_under_reduce_motion: bool,
+    pub uses_clock: bool,
+    pub uses_rain: bool,
+    pub reads_screen: bool,
     pub wgsl_source: String,
     /// The compiled shader, checked against the material-pass interface, so
     /// registering it compiles nothing.
@@ -216,9 +238,11 @@ pub struct PreparedBundleAsset {
     pub resource_id: ResourceId,
     pub kind: BundleAssetKind,
     pub bytes_len: u64,
-    /// Straight RGBA8 (w, h, rows) for rasterized SVG emblems; None for header-only encoded images
-    /// or empty SVGs.
+    /// Straight RGBA8 (w, h, rows) for rasterized SVG emblems; None for header-only encoded images,
+    /// text documents, or empty SVGs.
     pub decoded_rgba: Option<(u32, u32, Vec<u8>)>,
+    /// Validated UTF-8 text for [`BundleAssetKind::Text`] assets; `None` for other asset kinds.
+    pub text: Option<String>,
 }
 
 /// A theme with everything its bundle brings, checked and ready to go live
@@ -228,14 +252,39 @@ pub struct PreparedThemeBundle {
     pub trust: WasmTrustContext,
     pub assets: Vec<PreparedBundleAsset>,
     pub materials: Vec<PreparedBundleMaterial>,
-    /// The theme's WebAssembly module, checked to start. Only the
+    /// The theme's legacy per-output (`tick`) WebAssembly module, checked to start. Only the
     /// validated module is kept: the renderer starts one instance per output
     /// when it goes live, so no instance's memory is held before then.
     pub module: Option<ThemeSandboxFactory>,
+    /// The theme's session-wide (`world_step` + `world_render_output`) WebAssembly module,
+    /// checked to start and populated with verified bundled text assets. Mutually exclusive with
+    /// [`Self::module`].
+    pub world_module: Option<WorldVmFactory>,
     pub readability_normal: ThemeReadabilityReport,
     pub readability_high_contrast: ThemeReadabilityReport,
     /// The encoded bytes every asset holds together.
     pub total_asset_bytes: u64,
+}
+
+impl PreparedThemeBundle {
+    /// Whether this theme carries either a legacy per-output module or a session-wide world module.
+    #[must_use]
+    pub const fn has_module(&self) -> bool {
+        self.module.is_some() || self.world_module.is_some()
+    }
+
+    /// Decoration layers allowed for whichever WebAssembly module this bundle carries (empty when
+    /// it carries none).
+    #[must_use]
+    pub fn allowed_module_layers(&self) -> &[DecorationLayer] {
+        if let Some(world) = &self.world_module {
+            &world.config().allowed_layers
+        } else if let Some(legacy) = &self.module {
+            &legacy.config().allowed_layers
+        } else {
+            &[]
+        }
+    }
 }
 
 impl std::fmt::Debug for PreparedThemeBundle {
@@ -247,6 +296,7 @@ impl std::fmt::Debug for PreparedThemeBundle {
             .field("assets", &self.assets.len())
             .field("materials", &self.materials.len())
             .field("module", &self.module.is_some())
+            .field("world_module", &self.world_module.is_some())
             .field("total_asset_bytes", &self.total_asset_bytes)
             .finish()
     }
@@ -276,6 +326,18 @@ fn check_digest(bytes: &[u8], expected: &str, what: &str) -> Result<()> {
     Ok(())
 }
 
+/// The SHA-256 of a module's `bytes`, which must be the one the bundle names. Only a module built
+/// into SeedDesk, in one of SeedDesk's own themes, may be named by none: its bytes come compiled
+/// into this very program.
+fn module_digest(bytes: &[u8], wasm: &BundleWasmModule, trust: WasmTrustContext) -> Result<String> {
+    let built_in =
+        trust == WasmTrustContext::BuiltInTheme && wasm.origin == WasmOriginPolicy::BuiltIn;
+    if !(wasm.sha256.is_empty() && built_in) {
+        check_digest(bytes, &wasm.sha256, "the WebAssembly module")?;
+    }
+    Ok(bundle_file_sha256(bytes))
+}
+
 const fn decoration_layer(layer: WasmDecorationLayer) -> DecorationLayer {
     match layer {
         WasmDecorationLayer::Background => DecorationLayer::Background,
@@ -296,6 +358,21 @@ impl ThemeBundleLoader {
         preparer: &dyn ThemeContentPreparer,
         renderer: &mut SceneRenderer,
     ) -> Result<PreparedThemeBundle> {
+        Self::prepare_withholding(theme, &[], trust, source, preparer, renderer)
+    }
+
+    /// As [`Self::prepare`], for a theme whose bundle lost the materials it declared at the places
+    /// `withheld` names (indices into its own list of materials) to permissions not granted. Its
+    /// module still finds every remaining material at the place its bundle declares it, and finds
+    /// nothing at a withheld one.
+    pub fn prepare_withholding(
+        theme: Theme,
+        withheld: &[usize],
+        trust: WasmTrustContext,
+        source: &dyn BundleAssetSource,
+        preparer: &dyn ThemeContentPreparer,
+        renderer: &mut SceneRenderer,
+    ) -> Result<PreparedThemeBundle> {
         theme.validate().map_err(anyhow::Error::msg)?;
         let name = theme.name.clone();
         let refused = |what: &str| format!("the theme {name:?} cannot be applied: {what}");
@@ -303,6 +380,7 @@ impl ThemeBundleLoader {
         let mut assets = Vec::new();
         let mut materials = Vec::new();
         let mut module = None;
+        let mut world_module = None;
 
         if let Some(bundle) = &theme.bundle {
             if !matches!(trust, WasmTrustContext::BuiltInTheme) {
@@ -311,13 +389,22 @@ impl ThemeBundleLoader {
                     .map_err(anyhow::Error::msg)
                     .with_context(|| refused("it claims what only SeedDesk's own themes may"))?;
             }
-            let (read_assets, emblems) = read_assets(&name, bundle, source, &mut tracker)
-                .with_context(|| refused("one of its files was refused"))?;
+            let (read_assets, emblems) =
+                read_assets(&name, bundle, &theme.sounds, source, &mut tracker)
+                    .with_context(|| refused("one of its files was refused"))?;
             let sources = read_materials(bundle, source)
                 .with_context(|| refused("one of its materials was refused"))?;
             let request = ContentRequest {
                 budgets: *tracker.budgets(),
-                materials: sources.clone(),
+                materials: bundle
+                    .materials
+                    .iter()
+                    .zip(&sources)
+                    .map(|(material, wgsl)| MaterialSource {
+                        wgsl: wgsl.clone(),
+                        budget: MaterialBudget::of(material.role),
+                    })
+                    .collect(),
                 emblems: emblems.iter().map(|emblem| emblem.bytes.clone()).collect(),
                 planned: emblems
                     .iter()
@@ -354,15 +441,16 @@ impl ThemeBundleLoader {
                 let bytes = source
                     .read_asset(&wasm.path, budgets.max_wasm_bytes)
                     .and_then(|bytes| {
-                        check_digest(&bytes, &wasm.sha256, "the WebAssembly module")?;
                         validate_wasm_header(&bytes, budgets)?;
                         Ok(bytes)
                     })
                     .with_context(|| refused("its WebAssembly module was refused"))?;
+                let digest = module_digest(&bytes, wasm, trust)
+                    .with_context(|| refused("its WebAssembly module was refused"))?;
                 // Asked again of the bytes about to run, whatever the theme
                 // declares for them.
                 wasm.origin
-                    .check_allowed(trust, &bundle_file_sha256(&bytes))
+                    .check_allowed(trust, &digest)
                     .map_err(anyhow::Error::msg)
                     .with_context(|| refused("its WebAssembly module may not load"))?;
                 let config = ThemeSandboxConfig {
@@ -376,9 +464,17 @@ impl ThemeBundleLoader {
                         .collect(),
                     allowed_materials: materials
                         .iter()
-                        .map(|m| SandboxMaterial {
+                        .zip((0..).filter(|place| !withheld.contains(place)))
+                        .map(|(m, declared_index)| SandboxMaterial {
                             shader_id: m.shader_id,
+                            declared_index,
                             ping_pong_id: m.ping_pong_id,
+                            read_ping_pong_id: m.read_ping_pong_id,
+                            default_uniforms: m.uniforms,
+                            living_background: m.role == BundleMaterialRole::LivingBackground,
+                            kept_under_reduce_motion: m.kept_under_reduce_motion,
+                            ping_pong_scale: m.ping_pong_scale,
+                            ping_pong_format: m.ping_pong_format,
                             quality_cost: m.quality_cost,
                             measured_cost: m.compiled().cost,
                         })
@@ -387,20 +483,42 @@ impl ThemeBundleLoader {
                 };
                 let factory = ThemeSandboxFactory::new(&bytes, config)
                     .with_context(|| refused("its WebAssembly module cannot start"))?;
-                // Started once to prove it starts, then let go.
-                drop(
-                    factory
-                        .instantiate()
-                        .with_context(|| refused("its WebAssembly module cannot start"))?,
-                );
-                module = Some(factory);
+                // Dispatch automatically by exports: `world_step` + `world_render_output` runs
+                // through the 1x session-wide `WorldVmRunner`, while `tick`-only modules run
+                // through the legacy per-output `ThemeModuleRunner`.
+                if let Some(world_factory) = WorldVmFactory::new(&factory, EventModes::default())
+                    .with_context(|| refused("its WebAssembly module cannot start"))?
+                {
+                    let mut world_factory = world_factory
+                        .with_prepared_text_assets(&assets)
+                        .with_context(|| refused("its bundled text assets were refused"))?;
+                    // Only a module whose theme declares it bends windows is asked to; the
+                    // daemon has already struck that word where bending windows is not granted.
+                    if !wasm.deforms_windows {
+                        world_factory = world_factory.without_window_bends();
+                    }
+                    world_factory
+                        .probe_instantiate()
+                        .with_context(|| refused("its WebAssembly module cannot start"))?;
+                    world_module = Some(world_factory);
+                } else {
+                    // Started once to prove it starts, then let go.
+                    drop(
+                        factory
+                            .instantiate()
+                            .with_context(|| refused("its WebAssembly module cannot start"))?,
+                    );
+                    module = Some(factory);
+                }
             }
         }
 
-        let readability_normal = evaluate_theme_readability(renderer, &theme, false)
-            .with_context(|| refused("its colours could not be measured"))?;
-        let readability_high_contrast = evaluate_theme_readability(renderer, &theme, true)
-            .with_context(|| refused("its colours could not be measured"))?;
+        let readability_normal =
+            evaluate_theme_readability_with_materials(renderer, &theme, false, &materials)
+                .with_context(|| refused("its colours could not be measured"))?;
+        let readability_high_contrast =
+            evaluate_theme_readability_with_materials(renderer, &theme, true, &materials)
+                .with_context(|| refused("its colours could not be measured"))?;
         // Every theme reads with High contrast on, so the person's own
         // setting holds; ordinary contrast is held only for SeedDesk's own
         // themes, which promise it (THEMING.md, "What every theme is held to").
@@ -428,6 +546,7 @@ impl ThemeBundleLoader {
             assets,
             materials,
             module,
+            world_module,
             readability_normal,
             readability_high_contrast,
             total_asset_bytes: tracker.total_bytes(),
@@ -447,6 +566,7 @@ struct PlannedEmblem {
 fn read_assets(
     theme_name: &str,
     bundle: &seeddesk_appearance::appearance::theme::ThemeBundleSpec,
+    sounds: &seeddesk_appearance::appearance::theme::sounds::Sounds,
     source: &dyn BundleAssetSource,
     tracker: &mut BundleBudgetTracker,
 ) -> Result<(Vec<PreparedBundleAsset>, Vec<PlannedEmblem>)> {
@@ -463,13 +583,41 @@ fn read_assets(
                 &bytes,
                 seeddesk_scene::count_svg_path_commands,
             )?;
-            if let CheckedBundleAsset::Svg(Some(plan)) = found {
-                emblems.push(PlannedEmblem {
-                    asset: index,
-                    width: plan.width,
-                    height: plan.height,
-                    bytes: bytes.clone(),
-                });
+            if bundle
+                .background_image
+                .as_ref()
+                .is_some_and(|bg| bg.asset == asset.id)
+            {
+                validate_background_image_png(&bytes, tracker.budgets())?;
+            }
+            if asset.kind == BundleAssetKind::Font {
+                validate_bundle_font(&bytes, tracker.budgets())?;
+            }
+            if asset.kind == BundleAssetKind::Audio {
+                if sounds.references_sample_asset(&asset.id) {
+                    validate_sample_audio_wav(&bytes, tracker.budgets())?;
+                } else if bytes.starts_with(b"RIFF") {
+                    validate_wav_audio(
+                        &bytes,
+                        tracker.budgets(),
+                        tracker.budgets().max_audio_duration_ms,
+                    )?;
+                }
+            }
+            let mut text = None;
+            match found {
+                CheckedBundleAsset::Svg(Some(plan)) => {
+                    emblems.push(PlannedEmblem {
+                        asset: index,
+                        width: plan.width,
+                        height: plan.height,
+                        bytes: bytes.clone(),
+                    });
+                }
+                CheckedBundleAsset::Text(validated) => {
+                    text = Some(validated.to_owned());
+                }
+                _ => {}
             }
             let resource_id = derive_bundle_resource_id(theme_name, &asset.id);
             ensure!(
@@ -482,6 +630,7 @@ fn read_assets(
                 kind: asset.kind,
                 bytes_len: len,
                 decoded_rgba: None,
+                text,
             })
         };
         prepared.push(checked().with_context(|| format!("the bundle file {:?}", asset.id))?);
@@ -522,6 +671,15 @@ fn read_materials(
     Ok(sources)
 }
 
+/// The renderer's state format for the one a bundle declares.
+pub fn ping_pong_format(format: BundlePingPongFormat) -> PingPongFormat {
+    match format {
+        BundlePingPongFormat::Rgba8 => PingPongFormat::Rgba8,
+        BundlePingPongFormat::Rgba16f => PingPongFormat::Rgba16f,
+        BundlePingPongFormat::Rgba32f => PingPongFormat::Rgba32f,
+    }
+}
+
 fn finish_materials(
     theme_name: &str,
     bundle: &seeddesk_appearance::appearance::theme::ThemeBundleSpec,
@@ -536,6 +694,22 @@ fn finish_materials(
             .map_err(anyhow::Error::msg)
             .with_context(what)?
             .into_verified();
+        // A material reading a simulation of its own bundle finds it in `input0`.
+        ensure!(
+            !(material.role == BundleMaterialRole::ScreenPost
+                && !material.reads_screen
+                && material.read_ping_pong_id.is_none()
+                && verified.reads_input0()),
+            "{}: samples input0 without declaring `reads_screen: true`",
+            what()
+        );
+        ensure!(
+            !(material.role == BundleMaterialRole::WindowEffect
+                && !material.reads_screen
+                && verified.reads_input1()),
+            "{}: samples input1 without declaring `reads_screen: true`",
+            what()
+        );
         let shader_id = derive_bundle_shader_id(theme_name, &material.id);
         ensure!(
             shader_ids.insert(shader_id),
@@ -547,8 +721,17 @@ fn finish_materials(
             shader_id,
             role: material.role,
             ping_pong_id: material.ping_pong_id,
+            ping_pong_format: ping_pong_format(material.ping_pong_format.unwrap_or_default()),
+            ping_pong_scale: material
+                .ping_pong_scale
+                .map_or(1.0, crate::pass3d::clamp_ping_pong_scale),
+            read_ping_pong_id: material.read_ping_pong_id,
+            uniforms: material.uniforms,
             quality_cost: material.quality_cost,
             kept_under_reduce_motion: material.kept_under_reduce_motion,
+            uses_clock: material.uses_clock,
+            uses_rain: material.uses_rain,
+            reads_screen: material.reads_screen,
             wgsl_source,
             verified,
         });

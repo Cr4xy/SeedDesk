@@ -832,6 +832,8 @@ fn plain_lines(
             advance: &advance,
             code_advance: &advance,
             line_box: &line_box,
+            fences: Default::default(),
+            captions: crate::markdown_captions(),
         },
     )
 }
@@ -1652,6 +1654,8 @@ impl QuestionSheet {
             advance: &advance,
             code_advance: &code_advance,
             line_box: &crate::message_line_box,
+            fences: Default::default(),
+            captions: crate::markdown_captions(),
         };
         let lines = crate::markdown::layout(
             &question.text,
@@ -2646,15 +2650,31 @@ pub(crate) fn render_question_sheet(
     );
 }
 
-fn sheet_hint(panel: &QuestionPanel) -> &'static str {
-    if panel.card.wishlist.is_some() {
-        panel_text("question.hint_accept")
-    } else if panel.all_given() || panel.answers.len() == 1 {
-        panel_text("question.hint_send")
-    } else if panel.answers[panel.page].given() {
-        panel_text("question.hint_next")
+/// What the keyboard does on the shown question, the keys that pick one of
+/// its choices first while none is picked.
+fn sheet_hint(panel: &QuestionPanel) -> String {
+    let keys = panel_text(sheet_hint_key(panel));
+    let choices = panel.card.questions[panel.page].options.len().min(9);
+    if panel.card.wishlist.is_some() || choices == 0 || panel.answers[panel.page].choice.is_some() {
+        return keys.to_owned();
+    }
+    let picks = if choices == 1 {
+        "Alt+1".to_owned()
     } else {
-        panel_text("question.hint_tabs")
+        format!("Alt+1–{choices}")
+    };
+    panel_format("question.hint_pick", &[("keys", &picks), ("rest", keys)])
+}
+
+fn sheet_hint_key(panel: &QuestionPanel) -> &'static str {
+    if panel.card.wishlist.is_some() {
+        "question.hint_accept"
+    } else if panel.all_given() || panel.answers.len() == 1 {
+        "question.hint_send"
+    } else if panel.answers[panel.page].given() {
+        "question.hint_next"
+    } else {
+        "question.hint_tabs"
     }
 }
 
@@ -4058,6 +4078,7 @@ impl Mutator {
             .active_entry()
             .and_then(|e| e.shared.questions.iter().find(|c| c.key == panel.card.key));
         let state = current.map_or(&QuestionState::Disconnected, |c| &c.state);
+        let hint = sheet_hint(panel);
         let status = match (&panel.error, current) {
             (Some(error), _) => error.as_str(),
             (None, Some(card)) if panel.submitted && *state == QuestionState::Pending => {
@@ -4072,7 +4093,7 @@ impl Mutator {
             {
                 question_card_caption(card)
             }
-            (None, Some(_)) if *state == QuestionState::Pending => sheet_hint(panel),
+            (None, Some(_)) if *state == QuestionState::Pending => &hint,
             (None, Some(card)) => question_card_caption(card),
             (None, None) => question_state_caption(state),
         };
@@ -5437,6 +5458,48 @@ mod tests {
     }
 
     #[test]
+    fn the_card_says_which_keys_pick_its_choices_until_one_is_picked() {
+        use seeddesk_locale::{presentation::with_preferences, Language, Preferences};
+        seeddesk_test_seal::seal_test!();
+        let (mut window, index) = window_with_a_draft("00000000000000000000000000000136");
+        let mut asked = card();
+        asked.questions[0].options = ["Left", "Right", "Ahead"]
+            .map(|label| QuestionOption {
+                label: label.into(),
+                description: String::new(),
+            })
+            .to_vec();
+        window.snapshot_questions(index, vec![asked]);
+        window.click_question(QuestionControl::Open(0, 0));
+        let hint =
+            |window: &HeadlessMutator| sheet_hint(window.mutator.shown_question_panel().unwrap());
+        assert_eq!(
+            hint(&window),
+            "Alt+1–3 picks a choice · \
+             Enter sends · Shift+Enter adds a line · Esc keeps it for later"
+        );
+        with_preferences(
+            &Preferences {
+                language: Language::German,
+                ..Preferences::default()
+            },
+            || {
+                assert!(hint(&window).starts_with("Alt+1–3 wählt eine Antwort aus · Enter"));
+            },
+        );
+        window.shortcut_with(
+            Keysym::_2,
+            Modifiers {
+                alt: true,
+                ..Modifiers::default()
+            },
+        );
+        let panel = window.mutator.shown_question_panel().unwrap();
+        assert_eq!(panel.answers[0].choice, Some(1));
+        assert!(hint(&window).starts_with("Enter sends"));
+    }
+
+    #[test]
     fn several_questions_go_on_with_enter_and_are_sent_together() {
         seeddesk_test_seal::seal_test!();
         let (mut window, index) = window_with_a_draft("00000000000000000000000000000133");
@@ -5944,7 +6007,7 @@ mod tests {
                     ready: true,
                     takes_answers: true,
                     hovered: Some(QuestionControl::Choice(1)),
-                    status: sheet_hint(&panel),
+                    status: &sheet_hint(&panel),
                     failed: false,
                 },
             );

@@ -568,9 +568,14 @@ matching instructions; mixed chats adopt them at next handover. Recorded
 changes emit one durable notice with resumed input (first recording is
 baseline).
 
-**Spawn.** Open and commit the coordinator's SeedDesk worktree first; children
-get only committed work, starting at that branch tip unless another start
-commit is selected. Tool descriptions specify required fields and optional gate
+**Spawn.** Children get only committed work, starting at the coordinator's
+branch tip unless another start commit is selected; commit what they need
+first. A coordinator without a SeedDesk worktree may spawn too: its children
+start where its own `open_worktree` would (a root's at canonical's newest
+commit, a child coordinator's at its recorded base) or at `start_commit`. Their
+base branch is still the coordinator's private branch, measured from the start
+commit until that branch exists; the coordinator opens its worktree to merge
+their work. Tool descriptions specify required fields and optional gate
 mode, coordinator permissions, and keep choice. Preparation records the child
 before a window submits its opening without focus. Durable
 `.child-start-taken` obligation preserves one opening across windows/retries;
@@ -654,7 +659,12 @@ report their combined branch the same way.
 waking on unhanded report, unreported rest, takeover, or unrequested archive of
 unintegrated work; existing archives, integrated auto-archives, and requested
 archives do not wake it. Full report delivers once; ordinary messages cover
-arrivals between parks. Integration alone never wakes. A child counts only
+arrivals between parks. News already ready from several children at admission or
+wake is one message, one change per child, at most
+`MAX_CHILD_CHANGES_PER_WAKE`; the rest wakes the next park. The first change
+still wakes at once: nothing waits for more to arrive. The saved wait holds
+every change before any receipt is written, so a restart hands the same
+message once. Integration alone never wakes. A child counts only
 while able to bring news itself: unhanded report, or not rested since latest
 handed final report or rest (interim report or non-informational
 `message_children`/`message_chat` follow-up gives it work again). Admission,
@@ -681,7 +691,9 @@ appends archived rows in identity order (`offset`:
 `next_offset` as `offset` with the same archive setting; each call reads
 current fleet, so restart if children were added/archived/restored between
 pages. `limit` (1–32) sets page size. Rows share 64 KiB (<=4 KiB/child); if
-details are omitted, try `limit` <=16 for full row budget. Missing facts remain
+details are omitted, try `limit` <=16 for full row budget. Each row has the
+child's `title` and the start of its latest report's `summary`, the first detail
+omitted. Missing facts remain
 unknown and give no deadlock evidence. Deadline-limited collection returns
 completed facts (`partial: true`), cancelling unfinished work. Snapshot,
 steering, and Stop stay available; results fence to request, provider, turn,
@@ -1262,7 +1274,8 @@ shared durable `<chat>.done-v1` records it. Host refuses with reasons for dirty
 worktrees, running gate/Flake Gate/diagnostic, unanswered own question/trusted card,
 active subagents, open plan items, or controlled unarchived children still working or
 reporting unmerged work. Task completeness stays the agent's claim (identified as
-such). Agent marks are hollow while work remains to land and fill when range empties
+such), judged by [When a task is done](../mutator.md#when-a-task-is-done). Agent
+marks are hollow while work remains to land and fill when range empties
 against canonical/parent or a window observes manager landing of exact marked commit
 (discussion/empty-range chats fill immediately). Lifecycle-claimed replacement
 prevents late landing restoring a removed flag. Any input reaching agent (person/chat
@@ -1477,6 +1490,19 @@ find any already-prepared chat. Recorded via `.prepared-from-app-build-failure`,
 counting toward the 16 unopened automatic investigations.
 ## Provider waits and queued wakes
 
+When choosing or resuming a chat, a current, nonempty Codex model list excludes
+accounts missing the requested model. Empty, failed or stale lists leave ordinary
+access unknown. Security models still require positive access evidence.
+
+An explicit provider refusal naming the selected model and account or plan
+records that model as unavailable on that login. Managed Codex, Claude and
+Gemini chats continue on an eligible account with the same model, waiting if
+none can take the turn. The wait survives host restart. A refused submission
+keeps its queued input, while an accepted turn continues from history.
+Ordinary usage refreshes and repeated listings cannot undo a refusal. Access
+can return after a change of login, a verified sign-in or the model appearing
+in the account's list. Quarantine reviews keep their original account.
+
 Codex `429 Too Many Requests` (including `exceeded retry limit`) auto-retries with increasing delay up to a fixed cap, reset by a completed answer; the transcript records the retry delay, the wait survives host restart, and Stop cancels it. Explicit account usage limits keep their own reset waits.
 
 Quarantine reviews are the exception: they run only on their first-start provider account and never wait for an account. Usage or sign-in refusals (like any failed turn) end the provider and leave the review stopped with a notice, marking no account in the shared list. The person's next message restarts the same account, copies its current sign-in into the cell, and resumes the conversation; if that account is turned off, removed, or lacks model access, start is refused with that reason and the message returns to the message field. Full-model/temporary-error retries and take-up after a SeedDesk restart work as in every chat.
@@ -1556,9 +1582,11 @@ python3 scripts/chat_transcript.py <identity>
 python3 scripts/chat_transcript.py <identity> --answers-only --last 1
 python3 scripts/chat_transcript.py chat:<identity> --since '2026-10-03 22:00'
 python3 scripts/chat_transcript.py CHAT_ID_PREFIX --notices --progress
+python3 scripts/chat_transcript.py <identity> <identity> --answers-only --last 1 --max-chars 2000
+python3 scripts/chat_transcript.py <identity> --grep 'flaky|timed out' --json
 ```
 
-Accepts an exact 32-character identity, `chat:` link, or unique ≥8-character prefix, reading `SEEDDESK_MUTATOR_CHAT_LOGS` or `<git-common-dir>/seeddesk/mutator-chats`. Replay matches app semantics: streamed pieces appear once with final text, rewritten notices update in place, crash resends do not duplicate, repeated failures collapse, mixed answers keep their model, and unknown kinds/unfinished final lines are skipped. Headers give identity, model, creation, branch/base, directory, and archive status; speaker/time lines distinguish user, agent, and Mutator instructions/failures. `--notices` adds host notices, `--progress` progress, `--answers-only` keeps answers, `--since` takes local dates/date-times/today's time (legacy undated single-chat messages inherit the preceding timed message), and `--last N` applies after filtering (`--answers-only --last 1` gives the final report rather than a later wake). Activity journals are separate.
+Accepts an exact 32-character identity, `chat:` link, or unique ≥8-character prefix, reading `SEEDDESK_MUTATOR_CHAT_LOGS` or `<git-common-dir>/seeddesk/mutator-chats`. Replay matches app semantics: streamed pieces appear once with final text, rewritten notices update in place, crash resends do not duplicate, repeated failures collapse, mixed answers keep their model, and unknown kinds/unfinished final lines are skipped. Headers give identity, model, creation, branch/base, directory, and archive status; speaker/time lines distinguish user, agent, and Mutator instructions/failures. `--notices` adds host notices, `--progress` progress, `--answers-only` keeps answers, `--since` takes local dates/date-times/today's time (legacy undated single-chat messages inherit the preceding timed message), and `--last N` applies after filtering (`--answers-only --last 1` gives the final report rather than a later wake). Several chats are read one after another in the order named, `--last N` counting in each; `--grep REGEX` keeps messages whose text matches, ignoring case; `--max-chars N` bounds each message with truncation marked; `--json` prints one object per message with the fields described below. `--grep` works with `--all` and `--person-only` too. Activity journals are separate.
 
 ### Finding the person's messages across chats by date
 
@@ -2110,6 +2138,18 @@ for predecessor exit under same instruction identity (owning delegation/hand-bac
 remain allowed through that fence; successful hand-back cancels unnecessary
 escalation). Refusals show immediately: pre-dispatch means unsent; lost response
 remains uncertain.
+
+A validation repair's instruction also names the failed Test Jobs, bounded
+excerpts of their framed diagnostics, and each batched proposal's title, chat and
+commit. The manager records these once at registration (`failure_context.rs`), so
+replays read alike. A follow-on repair in the same chat continues its attempt
+count; a new chat starts over.
+
+**When repairs stop.** One model is told at most twice in a row why its result was
+not taken; the next refusal hands the repair, with that reason, to the next model.
+Every fifth genuine gate failure since work last merged registers its repair but
+blocks the manager with a plain explanation until a person runs `resume` (below),
+which carries on with that repair for up to five more failures.
 
 Repair instructions treat all read inputs—gate output/logs, merged
 commits/conflicts, asset-repo files, commit messages, build output—as diagnostic

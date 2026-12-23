@@ -915,3 +915,348 @@ fn the_cursor_and_resize_arrows_stay_small_enough_to_draw_every_frame() {
         }
     }
 }
+
+fn adopt_pointer_theme(
+    edit: impl FnOnce(
+        &mut seeddesk_ui::appearance::Snapshot,
+        &mut seeddesk_ui::appearance::theme::Theme,
+    ),
+) -> impl Drop {
+    struct Restore(seeddesk_ui::appearance::Snapshot);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            seeddesk_ui::appearance::adopt(self.0.clone());
+        }
+    }
+    let restore = Restore(seeddesk_ui::appearance::current());
+    let mut theme = seeddesk_ui::appearance::theme::Theme::original();
+    let mut snapshot = seeddesk_ui::appearance::Snapshot::default();
+    edit(&mut snapshot, &mut theme);
+    theme
+        .icons
+        .validate()
+        .expect("test pointer theme must validate");
+    snapshot.theme = Some(std::sync::Arc::new(
+        seeddesk_ui::appearance::theme::Published {
+            accent: snapshot.preferences.accent,
+            theme,
+        },
+    ));
+    seeddesk_ui::appearance::adopt(snapshot);
+    restore
+}
+
+fn ink_signature(ink: &[CursorInk]) -> Vec<(InkShape, bool)> {
+    ink.iter()
+        .map(|piece| (piece.shape.clone(), piece.cut))
+        .collect()
+}
+
+#[test]
+fn custom_cursor_pack_composes_badges_rotations_fallbacks_and_invalidates_wayland_cache() {
+    use seeddesk_ui::appearance::theme::icons::CursorPack;
+
+    let pack_a: CursorPack = serde_json::from_str(
+        r#"{
+            "line_style": "cut",
+            "roles": {
+                "arrow": {
+                    "shapes": [
+                        { "kind": "path", "d": "M 0 0 L 13 13 L 6 12 L 0 19 Z" }
+                    ]
+                },
+                "text": {
+                    "shapes": [
+                        { "kind": "polygon", "points": [[-1.5, -8.0], [1.5, -8.0], [1.5, 8.0], [-1.5, 8.0]] }
+                    ]
+                },
+                "double_arrow": {
+                    "shapes": [
+                        { "kind": "polygon", "points": [[-10.0, 0.0], [-5.0, -4.0], [-5.0, -1.5], [5.0, -1.5], [5.0, -4.0], [10.0, 0.0], [5.0, 4.0], [5.0, 1.5], [-5.0, 1.5], [-5.0, 4.0]] },
+                        { "kind": "polygon", "points": [[-3.0, -0.6], [3.0, -0.6], [3.0, 0.6], [-3.0, 0.6]], "cut": true }
+                    ]
+                }
+            }
+        }"#,
+    )
+    .expect("pack A parses");
+    let pack_b: CursorPack = serde_json::from_str(
+        r#"{
+            "line_style": "round",
+            "roles": {
+                "arrow": {
+                    "shapes": [
+                        { "kind": "path", "d": "M 0 0 L 15 10 L 6 11 L 0 20 Z" }
+                    ]
+                },
+                "help": {
+                    "shapes": [
+                        { "kind": "circle", "center": [3.0, 3.0], "radius": 5.0 }
+                    ]
+                }
+            }
+        }"#,
+    )
+    .expect("pack B parses");
+    pack_a.validate().expect("pack A validates");
+    pack_b.validate().expect("pack B validates");
+
+    // 1. VerticalText auto-rotates custom Text 90 deg.
+    let expected_vtext = placed_ink(
+        &cursor_ink_for_pack(PointerCursor::Text, &pack_a),
+        1.0,
+        CURSOR_QUARTER_TURN,
+        (0.0, 0.0),
+    );
+    assert_eq!(
+        ink_signature(&cursor_ink_for_pack(PointerCursor::VerticalText, &pack_a)),
+        ink_signature(&expected_vtext)
+    );
+
+    // 2. Action badge cursors compose custom arrow with standard badges unless overridden.
+    let custom_arrow = cursor_ink_for_pack(PointerCursor::Default, &pack_a);
+    for badged in [
+        PointerCursor::Progress,
+        PointerCursor::Help,
+        PointerCursor::DndAsk,
+        PointerCursor::Copy,
+        PointerCursor::Alias,
+        PointerCursor::ContextMenu,
+        PointerCursor::NoDrop,
+    ] {
+        let ink = cursor_ink_for_pack(badged, &pack_a);
+        assert!(
+            ink.len() > custom_arrow.len(),
+            "{badged:?} must add its badge"
+        );
+        assert_eq!(
+            ink_signature(&ink[..custom_arrow.len()]),
+            ink_signature(&custom_arrow),
+            "{badged:?} must start with the custom arrow"
+        );
+    }
+    // Explicit `help` override in pack B replaces badge composition.
+    let explicit_help = cursor_ink_for_pack(PointerCursor::Help, &pack_b);
+    assert_eq!(explicit_help.len(), 1);
+    assert!(matches!(explicit_help[0].shape, InkShape::Disc { .. }));
+
+    // 3. Asymmetric cut in double_arrow emits BOTH 0 deg and 90 deg cuts in Move.
+    let move_ink = cursor_ink_for_pack(PointerCursor::Move, &pack_a);
+    let cut_count = move_ink.iter().filter(|piece| piece.cut).count();
+    assert_eq!(
+        cut_count, 2,
+        "asymmetric double_arrow cut must cross in Move"
+    );
+
+    // 4. Unoverridden roles fall back to standard with line_style applied.
+    assert_eq!(
+        ink_signature(&cursor_ink_for_pack(PointerCursor::Pointer, &pack_a)),
+        ink_signature(&cursor_ink_for_pack(
+            PointerCursor::Pointer,
+            &angular_cursor_pack()
+        )),
+        "unoverridden role in cut pack falls back to cut-styled standard"
+    );
+    assert_eq!(
+        ink_signature(&cursor_ink_for_pack(PointerCursor::Pointer, &pack_b)),
+        ink_signature(&cursor_ink_in(
+            PointerCursor::Pointer,
+            PointerShapes::Standard
+        )),
+        "unoverridden role in round pack falls back to standard"
+    );
+
+    // 5. Wayland cursor_art cache switches cleanly across Standard -> Pack A -> Pack B -> Standard.
+    let grid = scaled_grid(100);
+    let standard_spans = cursor_spans(grid, 0, PointerCursor::Default);
+    let spans_a = {
+        let _guard = adopt_pointer_theme(|_, theme| {
+            theme.icons.pointer.pack = Some(pack_a.clone());
+        });
+        cursor_spans(grid, 0, PointerCursor::Default)
+    };
+    let spans_b = {
+        let _guard = adopt_pointer_theme(|_, theme| {
+            theme.icons.pointer.pack = Some(pack_b.clone());
+        });
+        cursor_spans(grid, 0, PointerCursor::Default)
+    };
+    let restored_standard = cursor_spans(grid, 0, PointerCursor::Default);
+    assert_ne!(spans_a, standard_spans);
+    assert_ne!(spans_b, standard_spans);
+    assert_ne!(spans_a, spans_b);
+    assert_eq!(restored_standard, standard_spans);
+}
+
+#[test]
+fn custom_cursor_pack_preserves_visibility_and_contrast_under_high_contrast() {
+    let pack = cathedral_cursor_pack();
+    let grid = scaled_grid(100);
+
+    // Even when a theme requests a zero outline in normal mode, enabling High Contrast enforces
+    // at least the standard visible outline so fill + outline contrast survives on any background.
+    let look_normal = {
+        let _guard = adopt_pointer_theme(|snapshot, theme| {
+            snapshot.preferences.high_contrast = false;
+            theme.icons.pointer.outline = 0.0;
+            theme.icons.pointer.pack = Some(pack.clone());
+        });
+        assert_eq!(cursor_outline(), 0.0);
+        PointerLook::current()
+    };
+
+    let _guard = adopt_pointer_theme(|snapshot, theme| {
+        snapshot.preferences.high_contrast = true;
+        theme.icons.pointer.outline = 0.0;
+        theme.icons.pointer.pack = Some(pack.clone());
+    });
+    let look_hc = PointerLook::current();
+    assert!(
+        look_hc.outline() >= seeddesk_ui::appearance::theme::icons::Pointer::ORIGINAL.outline,
+        "High Contrast must keep a visible cursor outline (got {})",
+        look_hc.outline()
+    );
+    assert_ne!(
+        look_hc, look_normal,
+        "High Contrast outline floor must produce a distinct PointerLook cache key"
+    );
+
+    let fill = cursor_fill_rgba();
+    let outline = cursor_outline_rgba();
+    for cursor in every_drawn_cursor() {
+        let spans = cursor_spans(grid, 0, cursor);
+        assert!(
+            !spans.is_empty(),
+            "{cursor:?} must draw under High Contrast"
+        );
+        assert!(
+            spans.iter().any(|span| span.rgba == fill),
+            "{cursor:?} must keep solid fill pixels under High Contrast"
+        );
+        assert!(
+            spans.iter().any(|span| span.rgba == outline),
+            "{cursor:?} must keep solid contrasting outline pixels under High Contrast"
+        );
+    }
+}
+
+#[test]
+fn hostile_zigzag_and_wide_pack_at_max_scale_never_refuse_broker_migration() {
+    use seeddesk_ui::appearance::theme::icons::{
+        CursorDrawing, CursorLineStyle, CursorPack, CursorRole, CursorShape,
+    };
+    use seeddesk_ui::appearance::CursorSize;
+
+    // 1. Valid multi-bar slanted grating pack that passes CursorPack validation (20 vertices,
+    // 23.7 x 24.5 px with outline, bar 2 covering (0, 0) hotspot, clear of badge core), yet its
+    // 3.3 px gaps keep outlines separated so 400% display scale x 300% cursor size x 3x shake
+    // generates >> MAX_CURSOR_SPANS (8192) raw spans and exercises cursor_art's runtime fallback.
+    let slanted_bars: Vec<CursorShape> = (0..5)
+        .map(|index| {
+            let x0 = -10.0 + index as f32 * 4.5;
+            CursorShape::Polygon {
+                points: vec![
+                    [x0, 0.0],
+                    [x0 + 1.2, 0.0],
+                    [x0 + 3.2, 22.0],
+                    [x0 + 2.0, 22.0],
+                ],
+                cut: false,
+            }
+        })
+        .collect();
+    let zigzag_pack = CursorPack {
+        line_style: CursorLineStyle::Round,
+        roles: std::collections::BTreeMap::from([(
+            CursorRole::Arrow,
+            CursorDrawing {
+                hotspot: [0.0, 0.0],
+                shapes: slanted_bars,
+            },
+        )]),
+    };
+    zigzag_pack
+        .validate_with_outline(1.25)
+        .expect("slanted grating pack within 28x28 bounds validates");
+
+    let max_grid = scaled_grid(MAX_DISPLAY_SCALE_PERCENT);
+    {
+        let _guard = adopt_pointer_theme(|snapshot, theme| {
+            snapshot.preferences.cursor_size =
+                CursorSize::from_percent(CursorSize::MAXIMUM_PERCENT);
+            theme.icons.pointer.pack = Some(zigzag_pack.clone());
+        });
+        let raw_sampled = cursor_sampling(MAX_DISPLAY_SCALE_PERCENT, CURSOR_SIZE_STEPS);
+        let raw_spans = cursor_spans_of(
+            &ink_runs_in(
+                cursor_ink_for_pack(PointerCursor::Default, &zigzag_pack),
+                raw_sampled,
+                PointerLook::current(),
+            ),
+            MAX_DISPLAY_SCALE_PERCENT,
+        );
+        assert!(
+            !cursor_spans_valid_for_broker(&raw_spans),
+            "hostile zigzag must actually exceed broker limits ({} spans) to test runtime fallback",
+            raw_spans.len()
+        );
+
+        let safe_spans = cursor_spans(max_grid, CURSOR_SIZE_STEPS, PointerCursor::Default);
+        assert!(
+            cursor_spans_valid_for_broker(&safe_spans),
+            "cursor_art must fall back cleanly to broker-valid spans ({} spans)",
+            safe_spans.len()
+        );
+        let before = click_focus_state();
+        let mut after = before.clone();
+        after.appearance.cursor = safe_spans;
+        validate_migration(&before, &after)
+            .expect("runtime fallback spans must pass broker migration validation");
+    }
+
+    // 2. Unvalidated wide-bar pack injected directly (bypassing parse validation) still falls
+    // back cleanly when span width exceeds MAX_CURSOR_EXTENT (256 logical px) at 9x scale.
+    let wide_bar_pack = CursorPack {
+        line_style: CursorLineStyle::Round,
+        roles: std::collections::BTreeMap::from([(
+            CursorRole::Arrow,
+            CursorDrawing {
+                hotspot: [0.0, 0.0],
+                shapes: vec![CursorShape::Polygon {
+                    points: vec![[-25.0, -2.0], [25.0, -2.0], [25.0, 2.0], [-25.0, 2.0]],
+                    cut: false,
+                }],
+            },
+        )]),
+    };
+    assert!(
+        wide_bar_pack.validate().is_err(),
+        "50 px wide bar must be rejected at validation too"
+    );
+    struct Restore(seeddesk_ui::appearance::Snapshot);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            seeddesk_ui::appearance::adopt(self.0.clone());
+        }
+    }
+    let _restore = Restore(seeddesk_ui::appearance::current());
+    let mut theme = seeddesk_ui::appearance::theme::Theme::original();
+    theme.icons.pointer.pack = Some(wide_bar_pack);
+    let mut snapshot = seeddesk_ui::appearance::Snapshot::default();
+    snapshot.preferences.cursor_size = CursorSize::from_percent(CursorSize::MAXIMUM_PERCENT);
+    snapshot.theme = Some(std::sync::Arc::new(
+        seeddesk_ui::appearance::theme::Published {
+            accent: snapshot.preferences.accent,
+            theme,
+        },
+    ));
+    seeddesk_ui::appearance::adopt(snapshot);
+
+    let safe_wide_spans = cursor_spans(max_grid, CURSOR_SIZE_STEPS, PointerCursor::Default);
+    assert!(cursor_spans_valid_for_broker(&safe_wide_spans));
+    let before = click_focus_state();
+    let mut after = before.clone();
+    after.appearance.cursor = safe_wide_spans;
+    validate_migration(&before, &after)
+        .expect("wide-bar runtime fallback must pass broker migration validation");
+}

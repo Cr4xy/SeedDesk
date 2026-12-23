@@ -9,7 +9,7 @@ use seeddesk_app_storage::test_support::Directory;
 use seeddesk_app_ui::inventory::{Value, WorkState};
 use seeddesk_app_widgets::theme;
 use seeddesk_settings_ui::test_support::{
-    inspect::inventory_by_id as inventory_node, rect_centre, PLAIN,
+    inspect::inventory_by_id as inventory_node, rect_centre, CTRL, PLAIN,
 };
 
 struct Reset;
@@ -35,6 +35,7 @@ fn model(preferences: Preferences, width: i32, height: i32) -> App {
         snapshot,
         None,
     );
+    app.page = Page::Background;
     app.resized(width, height);
     app
 }
@@ -116,7 +117,7 @@ fn fail_query(app: &mut App, requests: &mpsc::Receiver<TestRequest>) {
 fn live_catalogue_actions_and_focus_keep_their_references_when_entries_move_or_disappear() {
     let _reset = Reset;
     let mut app = model(serif(), 420, 480);
-    app.page = Page::Appearance;
+    app.page = Page::Themes;
     let name = "repository:example-assets-with-a-long-source-name:paper";
     app.adopt_catalogue(catalogue(&["paper", "warm"]));
     let action = Action::theme(name);
@@ -179,12 +180,12 @@ fn zooming_over_the_number_field_keeps_the_next_wheel_step_on_it() {
             width,
             1400,
         );
-        app.page = Page::Appearance;
+        app.page = Page::Colors;
         let extent = layout::compute(&app).extent;
         app.resized(width, app.height + extent.furthest() as i32);
         let (x, y) = pointer_over_text_size(&app);
         for (notches, percent) in [(-1, 125), (2, 115), (-1, 120)] {
-            assert!(app.wheel_at(x, y, notches, 3 * notches as isize));
+            assert!(app.wheel_at(x, y, Wheel::notches(notches)));
             assert_eq!(app.draft.text_size, TextSize::from_percent(percent));
             assert_eq!(
                 layout::compute(&app).hit(x, y),
@@ -197,7 +198,7 @@ fn zooming_over_the_number_field_keeps_the_next_wheel_step_on_it() {
 }
 
 #[test]
-fn changing_size_does_not_fold_the_catalogue_between_wheel_steps() {
+fn changing_size_keeps_the_number_under_the_wheel_and_the_sample_in_view() {
     let _reset = Reset;
     let mut app = model(
         Preferences {
@@ -207,15 +208,13 @@ fn changing_size_does_not_fold_the_catalogue_between_wheel_steps() {
         900,
         700,
     );
-    app.page = Page::Appearance;
+    app.page = Page::Colors;
     let (x, y) = pointer_over_text_size(&app);
-    assert!(controls(&app).contains(&Action::ToggleThemeList));
     for (notches, percent) in [(-1, 100), (1, 95)] {
-        assert!(app.wheel_at(x, y, notches, 3 * notches as isize));
+        assert!(app.wheel_at(x, y, Wheel::notches(notches)));
         assert_eq!(app.draft.text_size, TextSize::from_percent(percent));
         let after = layout::compute(&app);
         assert_eq!(after.hit(x, y), Some(Action::TextSize));
-        assert!(controls(&app).contains(&Action::ToggleThemeList));
         assert!(
             after.preview.intersect(after.body).height
                 >= layout::PREVIEW_TOP_INSET + crate::pages::appearance::theme::row_height()
@@ -225,10 +224,10 @@ fn changing_size_does_not_fold_the_catalogue_between_wheel_steps() {
 }
 
 #[test]
-fn a_long_catalogue_keeps_fonts_visible_and_every_theme_reachable() {
+fn a_long_catalogue_shows_every_theme_as_a_card_the_keys_bring_into_view() {
     let _reset = Reset;
     let mut app = model(serif(), 900, 660);
-    app.page = Page::Appearance;
+    app.page = Page::Themes;
     app.adopt_catalogue(catalogue(&[
         "alpha", "beta", "gamma", "paper", "warm", "winter",
     ]));
@@ -241,54 +240,39 @@ fn a_long_catalogue_keeps_fonts_visible_and_every_theme_reachable() {
             .iter()
             .find(|c| c.action == action)
             .unwrap()
-            .area;
+            .shown;
         let (x, y) = rect_centre(area);
         assert_eq!(layout.hit(x, y), Some(action));
         app.press(x, y);
         app.release(x, y);
     };
-    let folded = |app: &App, selected: Action| {
-        let visible = controls(app);
-        assert_eq!(app.scroll.offset(), 0);
-        for action in [
-            selected,
-            Action::ToggleThemeList,
-            Action::TextSize,
-            Action::Font,
-            Action::Mono,
-        ] {
-            assert!(visible.contains(&action), "{action:?} must be visible");
-        }
-        let commands: Vec<_> = app
-            .command_targets()
-            .into_iter()
-            .map(|(action, _)| action)
-            .filter(|action| matches!(action, Action::Theme(_)))
-            .collect();
-        assert_eq!(commands, Group::Theme.answers(&app.themes));
-    };
-    folded(&app, first);
-    assert!(!controls(&app).contains(&last));
+    let cards: Vec<_> = layout::command_controls(&app)
+        .into_iter()
+        .filter(|control| matches!(control.action, Action::Theme(_)))
+        .collect();
+    assert_eq!(
+        cards.iter().map(|card| card.action).collect::<Vec<_>>(),
+        Group::Theme.answers(&app.themes),
+        "the catalogue, in its own order"
+    );
+    for card in &cards {
+        assert_eq!(
+            (card.area.width, card.area.height),
+            (cards[0].area.width, cards[0].area.height),
+            "every card is as large as the others"
+        );
+    }
     app.focus = Some(first);
     app.key(Key::Field(TextFieldKey::End), PLAIN, None);
-    folded(&app, last);
     assert_eq!(app.focus, Some(last));
     assert_eq!(app.selected(last), Some(true));
-    click(&mut app, Action::ToggleThemeList);
-    assert_eq!(
-        app.selected(last),
-        Some(true),
-        "opening the list only browses"
-    );
+    assert!(app.scroll.offset() > 0, "the last card was under the fold");
+    assert_eq!(named(&app, last).shown, named(&app, last).area);
+    app.key(Key::Field(TextFieldKey::Home), PLAIN, None);
     click(&mut app, first);
     assert!(app.draft.theme.is_original());
-    click(&mut app, Action::ToggleThemeList);
-    folded(&app, first);
-    assert!(!controls(&app).contains(&Action::ThemePermissions));
     for shipped in appearance::theme::SHIPPED {
-        let theme = shipped.name;
-        app.activate(Action::theme(theme));
-        folded(&app, Action::theme(theme));
+        app.activate(Action::theme(shipped.name));
         assert!(!controls(&app).contains(&Action::ThemePermissions));
         app.activate(Action::ThemePermissions);
         assert!(app.review_theme.is_none());
@@ -313,7 +297,8 @@ fn a_long_catalogue_keeps_fonts_visible_and_every_theme_reachable() {
     });
     app.adopt_catalogue(themes);
     app.activate(Action::theme(reference));
-    folded(&app, Action::theme(reference));
+    app.scroll_by(isize::MIN / 1000);
+    draw(&mut app);
     click(&mut app, Action::ThemePermissions);
     assert_eq!(app.review_theme.take().as_deref(), Some(reference));
     assert!(app.apply_expected.is_none());
@@ -323,7 +308,7 @@ fn a_long_catalogue_keeps_fonts_visible_and_every_theme_reachable() {
 fn repository_theme_choices_wrap_scroll_and_paint_at_large_text_in_a_small_window() {
     let _reset = Reset;
     let mut app = model(serif(), 420, 480);
-    app.page = Page::Appearance;
+    app.page = Page::Themes;
     app.adopt_catalogue(catalogue(&[
         "alpha", "beta", "gamma", "paper", "warm", "winter",
     ]));
@@ -420,7 +405,7 @@ fn actual_preview_glyphs_reject_blank_stale_and_wrong_typography() {
     let _reset = Reset;
     for preferences in [Preferences::default(), serif()] {
         let mut app = model(preferences.clone(), 900, 1400);
-        app.page = Page::Appearance;
+        app.page = Page::Colors;
         let layout = layout::compute(&app);
         assert!(layout.preview.bottom() <= layout.body.bottom());
         let pixels = draw(&mut app);
@@ -497,7 +482,7 @@ fn actual_preview_clips_before_the_apply_footer_at_the_opening_size() {
     let _reset = Reset;
     for preferences in [Preferences::default(), serif()] {
         let mut app = model(preferences, 900, 700);
-        app.page = Page::Appearance;
+        app.page = Page::Colors;
         let layout = layout::compute(&app);
         let apply = layout
             .controls
@@ -721,7 +706,7 @@ fn inventory_reports_the_pending_apply_and_exact_public_draft_without_paths() {
         unknown
     );
     app.draft.outputs.clear();
-    app.page = Page::Appearance;
+    app.page = Page::Colors;
     app.resized(900, 700);
     assert!(
         crate::pages::appearance::inspect::inventory(&app, 192)
@@ -838,7 +823,7 @@ fn repository_catalogue() -> std::sync::Arc<appearance::theme::repository::Avail
 fn a_repository_theme_is_applied_at_once() {
     let _reset = Reset;
     let mut app = model(Preferences::default(), 900, 900);
-    app.page = Page::Appearance;
+    app.page = Page::Themes;
     app.adopt_catalogue(repository_catalogue());
     let name = "repository:example-assets-with-a-long-source-name:dusk";
     app.activate(Action::theme(name));
@@ -913,8 +898,8 @@ fn an_opening_page_takes_no_edits_and_asks_nothing_until_its_clients_are_made() 
     assert!(live && catalogue, "one bootstrap makes both clients");
     assert!(app.busy, "the page shows it is preparing");
     let _ = draw(&mut app);
-    app.activate(Action::Page(Page::Appearance));
-    assert_eq!(app.page, Page::Appearance, "navigation remains usable");
+    app.activate(Action::Page(Page::Colors));
+    assert_eq!(app.page, Page::Colors, "navigation remains usable");
     assert!(!app.authoritative);
     assert!(matches!(app.preclose(), crate::page::Preclose::Clean));
     app.activate(Action::Apply);
@@ -1022,7 +1007,7 @@ fn a_stopped_bootstrap_still_asks_the_desktop_and_nothing_is_applied_unread() {
     );
     assert!(!app.action_enabled(Action::Apply));
     assert!(app.action_enabled(Action::Retry));
-    assert!(app.action_enabled(Action::Page(Page::Appearance)));
+    assert!(app.action_enabled(Action::Page(Page::Colors)));
     app.resized(900, 700);
     let inventory = crate::pages::appearance::inspect::inventory(&app, 192);
     let apply = inventory_node(&inventory, "appearance-apply");
@@ -1228,7 +1213,12 @@ fn the_builtin_preview_shows_the_print_only_on_the_desktop() {
     );
     let empty = draw(&mut app);
     app.prepare_print_preview();
-    assert_eq!(app.preview_asset, Some(Preview::Print(DesktopPrint::Koi)));
+    let expected = appearance::theme::ThemeBackgroundImage::current()
+        .expect("kohaku carries a bundle background image");
+    assert_eq!(expected.theme_name, "kohaku");
+    assert_eq!(expected.asset_id, "koi");
+    assert!(expected.rotate_portrait);
+    assert_eq!(app.preview_asset, Some(Preview::ThemeImage(expected)));
     let painted = draw(&mut app);
     assert!(
         painted != empty,
@@ -1247,7 +1237,11 @@ fn changing_to_a_solid_while_a_preview_loads_discards_the_late_picture() {
     let mut app = model(Preferences::default(), 1000, 760);
     let (tx, rx) = mpsc::sync_channel(1);
     app.preview_result = Some(rx);
-    app.preview_asset = Some(Preview::Print(DesktopPrint::Koi));
+    let kohaku_bg = appearance::theme::ThemeBackgroundImage::for_theme(
+        &appearance::theme::named("kohaku").unwrap(),
+    )
+    .unwrap();
+    app.preview_asset = Some(Preview::ThemeImage(kohaku_bg));
     app.draft.background = Background::Solid { rgb: [32, 45, 67] };
     tx.send(Ok(appearance::Image {
         width: 1,
@@ -1283,4 +1277,363 @@ fn kohaku_print_preview_paints_consistently_at_hidpi_scale() {
         pixels.iter().any(|&px| px != first),
         "HiDPI Kōhaku print preview should paint non-uniform pixels"
     );
+}
+
+#[test]
+fn the_background_preview_is_sampled_once_until_something_it_shows_changes() {
+    let _reset = Reset;
+    let mut app = model(Preferences::default(), 1000, 760);
+    let personal = |position| Background::Image {
+        asset: "picture".into(),
+        placement: appearance::Placement::Fill,
+        position,
+        backing: [0; 3],
+    };
+    app.draft.background = personal([500, 500]);
+    app.preview_asset = app.preview_source();
+    // Twice as wide as any screen, so its position shows.
+    let pixels = (0..64_u32)
+        .flat_map(|at| [(at % 16 * 16) as u8, (at / 16 * 60) as u8, 90, 255])
+        .collect();
+    app.preview_image = Some(appearance::Image {
+        width: 16,
+        height: 4,
+        pixels,
+    });
+    let sampled = |app: &App| app.preview_samples.borrow().as_ref().unwrap().serial;
+    let first = draw(&mut app);
+    assert_eq!(sampled(&app), 1);
+    assert!(
+        draw(&mut app) == first,
+        "the kept samples paint the same picture"
+    );
+    app.pointer_moved(10.0, 10.0);
+    draw(&mut app);
+    assert_eq!(sampled(&app), 1, "following the pointer samples nothing");
+
+    app.draft.background = personal([0, 500]);
+    let moved = draw(&mut app);
+    assert_eq!(sampled(&app), 2);
+    assert!(moved != first);
+    app.outputs = vec![Output {
+        name: "A-1".into(),
+        x: 0,
+        y: 0,
+        width: 1000,
+        height: 1600,
+        pixel_width: 1000,
+        pixel_height: 1600,
+        scale_percent: 100,
+        selected: false,
+    }];
+    draw(&mut app);
+    assert_eq!(
+        sampled(&app),
+        3,
+        "the small picture has another screen's shape"
+    );
+}
+
+#[test]
+fn applying_the_text_size_keeps_the_previewed_theme() {
+    let _reset = Reset;
+    let mut app = model(Preferences::default(), 1000, 760);
+    app.draft.theme = appearance::theme::ThemeName::new("kohaku").unwrap();
+    app.page = Page::Colors;
+    app.focus = Some(Action::TextSize);
+    app.text_size.set_value(120.0);
+    assert!(app.run_table_command(10_000));
+    let shown = appearance::current();
+    assert_eq!(shown.preferences.text_size, TextSize::from_percent(120));
+    assert_eq!(
+        shown.theme.expect("the preview names its theme").theme.name,
+        "kohaku"
+    );
+}
+
+#[test]
+fn resetting_a_half_typed_colour_or_size_leaves_nothing_unsaved() {
+    use crate::page::Preclose;
+    use crate::pages::appearance::picker::Target;
+    let _reset = Reset;
+    let mut app = model(Preferences::default(), 1000, 760);
+    app.page = Page::Colors;
+    for (field, typed, reset) in [
+        (Action::ColorHex(Target::Primary), "#12", Action::ResetColor),
+        (Action::TextSize, "1 2", Action::ResetTextSize),
+    ] {
+        app.focus = Some(field);
+        app.key(Key::Field(TextFieldKey::SelectAll), CTRL, None);
+        app.key(Key::Character, PLAIN, Some(typed));
+        assert!(matches!(app.preclose(), Preclose::Unsaved(_)), "{field:?}");
+        app.activate(reset);
+        assert_eq!(app.preclose(), Preclose::Clean, "{field:?}");
+    }
+    assert_eq!(app.text_size.text(), "100");
+    assert_eq!(
+        app.primary_hex.text(),
+        appearance::hex_rgb(appearance::ORIGINAL_ACCENT_RGB)
+    );
+}
+
+#[test]
+fn resizing_keeps_the_place_on_the_page_as_far_as_it_reaches() {
+    let _reset = Reset;
+    let mut app = model(Preferences::default(), 900, 400);
+    app.page = Page::Colors;
+    let extent = crate::pages::appearance::layout::compute(&app).extent;
+    app.scroll.set(40, extent);
+    assert_eq!(app.scroll.offset(), 40);
+    app.resized(900, 410);
+    assert_eq!(app.scroll.offset(), 40);
+    app.resized(1400, 4000);
+    assert_eq!(app.scroll.offset(), 0, "everything fits");
+}
+
+fn named(app: &App, action: Action) -> layout::Control {
+    layout::compute(app)
+        .controls
+        .into_iter()
+        .find(|control| control.action == action)
+        .unwrap_or_else(|| panic!("{action:?} is in view"))
+}
+
+#[test]
+fn the_pages_scrollbar_is_drawn_beside_the_rows_and_drags_them() {
+    let _reset = Reset;
+    for (preferences, width, height) in [
+        (Preferences::default(), 900, 660),
+        (Preferences::default(), 2600, 700),
+        (serif(), 420, 480),
+        (
+            Preferences {
+                high_contrast: true,
+                ..Preferences::default()
+            },
+            900,
+            660,
+        ),
+    ] {
+        let mut app = model(preferences, width, height);
+        app.page = Page::Colors;
+        let placed = layout::compute(&app);
+        let bar = placed.bar;
+        assert!(bar.is_shown(), "{width}x{height} has more than fits");
+        assert!(bar.track.right() <= width && bar.track.x > placed.body.right());
+        assert!(bar.track.width >= appearance::metric(8));
+        for control in placed.controls.iter().filter(|control| control.scrolls) {
+            assert!(control.area.right() <= placed.body.right());
+        }
+        let pixels = draw(&mut app);
+        let ground = crop(
+            &pixels,
+            width,
+            Rect::new(placed.body.right(), bar.thumb.centre_y(), 1, 1),
+        );
+        assert_ne!(
+            crop(
+                &pixels,
+                width,
+                Rect::new(bar.thumb.centre_x(), bar.thumb.centre_y(), 1, 1)
+            ),
+            ground,
+            "the thumb is drawn"
+        );
+
+        let (x, y) = rect_centre(bar.thumb);
+        assert!(app.press(x, y));
+        assert_eq!(app.scroll.offset(), 0, "taking hold moves nothing");
+        let travel = f64::from(bar.track.height - bar.thumb.height);
+        app.pointer_moved(x + 400.0, y + travel / 2.0);
+        assert!(app.scroll.offset() > 0 && app.scroll.offset() < placed.extent.furthest());
+        draw(&mut app);
+        app.pointer_moved(x, y + travel);
+        assert_eq!(app.scroll.offset(), placed.extent.furthest());
+        app.release(x, y + travel);
+        app.pointer_moved(x, y);
+        assert_eq!(app.scroll.offset(), placed.extent.furthest(), "let go");
+        assert_eq!(app.focus, None, "nothing under it was pressed");
+        draw(&mut app);
+    }
+    let mut tall = model(Preferences::default(), 900, 2400);
+    tall.page = Page::Colors;
+    let placed = layout::compute(&tall);
+    assert!(!placed.bar.is_shown());
+    tall.resized(900, 660);
+    assert_eq!(
+        layout::compute(&tall).body.width,
+        placed.body.width,
+        "the gutter is kept whether or not there is anything to scroll"
+    );
+}
+
+/// A control crossing the top or bottom of the page is cut off there, drawn and pressed as far as
+/// it shows, rather than left out whole.
+#[test]
+fn a_control_crossing_the_pages_edge_is_cut_off_there() {
+    let _reset = Reset;
+    let mut app = model(Preferences::default(), 900, 420);
+    app.page = Page::Colors;
+    let body = layout::compute(&app).body;
+    let font = layout::command_controls(&app)
+        .into_iter()
+        .find(|control| control.action == Action::Font)
+        .unwrap();
+    let cut = font.area.height / 2;
+    app.scroll.set(
+        usize::try_from(font.area.y + cut - body.y).unwrap(),
+        layout::compute(&app).extent,
+    );
+    let font = named(&app, Action::Font);
+    assert_eq!(font.area.y + cut, body.y);
+    assert_eq!(
+        font.shown,
+        Rect::new(font.area.x, body.y, font.area.width, font.area.height - cut)
+    );
+    let placed = layout::compute(&app);
+    let x = f64::from(font.area.centre_x());
+    assert_eq!(placed.hit(x, f64::from(body.y)), Some(Action::Font));
+    assert_ne!(placed.hit(x, f64::from(body.y - 1)), Some(Action::Font));
+    let inspected = crate::pages::appearance::inspect::payload(&app, x, f64::from(body.y + 1))
+        .expect("the part that shows answers");
+    assert_eq!(inspected.nodes.last().unwrap().label, font.label);
+
+    let pixels = draw(&mut app);
+    let row = |y: i32| crop(&pixels, app.width, Rect::new(body.x, y, body.width, 1));
+    let plain = |row: &[u8]| {
+        row.as_chunks::<4>()
+            .0
+            .iter()
+            .all(|pixel| pixel[..] == row[..4])
+    };
+    assert!(!plain(&row(body.y)), "its lower half is drawn");
+    assert!(
+        plain(&row(body.y - 1)),
+        "and nothing of it above where the page begins"
+    );
+
+    let before = app.draft.interface_font;
+    app.press(x, f64::from(body.y + 2));
+    app.release(x, f64::from(body.y + 2));
+    assert_ne!(
+        app.draft.interface_font, before,
+        "what shows can be pressed"
+    );
+}
+
+#[test]
+fn a_long_message_has_a_scrollbar_of_its_own() {
+    use seeddesk_app_widgets::status_line::Words;
+    let _reset = Reset;
+    let mut app = model(Preferences::default(), 900, 480);
+    app.notice.say(Words::trouble(
+        "Read the complete storage error without losing the current choices. ".repeat(120),
+    ));
+    app.activate(Action::Notice);
+    let placed = layout::compute(&app);
+    let bar = placed.bar;
+    assert!(bar.is_shown() && bar.track.x > placed.body.right());
+    let pixels = draw(&mut app);
+    assert_ne!(
+        crop(
+            &pixels,
+            app.width,
+            Rect::new(bar.thumb.centre_x(), bar.thumb.centre_y(), 1, 1)
+        ),
+        crop(
+            &pixels,
+            app.width,
+            Rect::new(placed.body.right(), bar.thumb.centre_y(), 1, 1)
+        ),
+    );
+    let (x, y) = rect_centre(bar.thumb);
+    app.press(x, y);
+    app.pointer_moved(x, f64::from(app.height));
+    assert_eq!(app.notice_scroll.offset(), placed.extent.furthest());
+    assert_eq!(app.scroll.offset(), 0, "the page behind it stays");
+    app.release(x, f64::from(app.height));
+    assert!(app.notice_details, "letting go presses nothing");
+    draw(&mut app);
+}
+
+#[test]
+fn a_touchpad_moves_the_page_by_the_pixel() {
+    let _reset = Reset;
+    let mut app = model(Preferences::default(), 900, 660);
+    app.page = Page::Colors;
+    let body = layout::compute(&app).body;
+    let (x, y) = (f64::from(body.x + 2), f64::from(body.y + 2));
+    assert!(app.wheel_at(x, y, Wheel::pixels(5.0)));
+    assert_eq!(app.scroll.offset(), 5);
+    assert!(!app.wheel_at(x, y, Wheel::pixels(0.5)));
+    assert!(app.wheel_at(x, y, Wheel::pixels(0.5)), "halves add up");
+    assert_eq!(app.scroll.offset(), 6);
+}
+
+/// Every tab in the window around it, at the size the window opens at and at its smallest, with
+/// ordinary and 125% text and in high contrast: its first controls are all in view, whole, and
+/// nothing on it reaches past the room it was given.
+#[test]
+fn every_tab_stands_in_the_window_at_every_size_and_contrast() {
+    let _reset = Reset;
+    for (percent, high_contrast) in [(100, false), (125, false), (100, true)] {
+        let preferences = Preferences {
+            text_size: TextSize::from_percent(percent),
+            high_contrast,
+            ..Preferences::default()
+        };
+        let mut app = model(preferences.clone(), 900, 700);
+        app.outputs = vec![Output {
+            name: "A-1".into(),
+            x: 0,
+            y: 0,
+            width: 2560,
+            height: 1440,
+            pixel_width: 2560,
+            pixel_height: 1440,
+            scale_percent: 100,
+            selected: true,
+        }];
+        let minimum = crate::shell::layout::minimum_window();
+        let mut window = crate::test_support::open_page_window(
+            1280,
+            800,
+            crate::page::PageId::Appearance,
+            Box::new(crate::pages::appearance::AppearancePage::from_app(app)),
+            true,
+        );
+        window.change_appearance(Snapshot {
+            preferences,
+            ..Snapshot::default()
+        });
+        for (width, height) in [(1280, 800), (minimum.0 as i32, minimum.1 as i32)] {
+            window.resize(width, height);
+            for page in Page::ALL {
+                let app =
+                    crate::test_support::page_mut::<crate::pages::appearance::AppearancePage>(
+                        &mut window,
+                        crate::page::PageId::Appearance,
+                    )
+                    .app_mut();
+                app.activate(Action::Page(page));
+                let placed = layout::compute(app);
+                let what = format!("{page:?} at {width}x{height}, {percent}%");
+                let first = placed
+                    .controls
+                    .iter()
+                    .find(|control| control.scrolls)
+                    .expect("the tab has controls");
+                assert_eq!(first.shown, first.area, "{what}");
+                assert!(
+                    placed
+                        .controls
+                        .iter()
+                        .all(|control| control.shown.right() <= app.width
+                            && control.shown.bottom() <= app.height),
+                    "{what}"
+                );
+                window.repaint();
+            }
+        }
+    }
 }

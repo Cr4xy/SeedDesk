@@ -9,7 +9,7 @@ pub(super) const ACTIVATION_SERVICE_VERSION: u32 = 1;
 
 /// Known section names; apps ignore unknown names while still raising their window. Settings
 /// handles all of them (including sound outputs/inputs and keyboard shortcuts).
-pub(super) const SECTION_APPEARANCE: &str = "appearance";
+pub(super) const SECTION_BACKGROUND: &str = "appearance-background";
 pub(super) const SECTION_TIME: &str = "time";
 pub(super) const SECTION_KEYBOARD: &str = "keyboard";
 pub(super) const SECTION_SHORTCUTS: &str = "shortcuts";
@@ -17,6 +17,9 @@ pub(super) const SECTION_OUTPUTS: &str = "outputs";
 pub(super) const SECTION_INPUTS: &str = "inputs";
 pub(super) const SECTION_NETWORK: &str = "network";
 pub(super) const SECTION_BLUETOOTH: &str = "bluetooth";
+pub(super) const SECTION_POWER: &str = "power";
+pub(super) const SECTION_DISPLAYS: &str = "displays";
+pub(super) const SECTION_DISPLAY_COLOR: &str = "display-color";
 
 pub(super) const MAX_SECTION_BYTES: usize = 256;
 

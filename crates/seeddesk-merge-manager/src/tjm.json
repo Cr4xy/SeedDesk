@@ -435,5 +435,17 @@
       "build-runtime-merge-manager",
       "tests-merge-manager-others"
     ]
+  },
+  "failure_context.rs": {
+    "jobs": [
+      "fmt-seeddesk-merge-manager",
+      "clippy-seeddesk-merge-manager",
+      "build-rust-merge-manager",
+      "build-rust-merge-manager-fault",
+      "build-runtime-merge-manager",
+      "tests-merge-manager-repair",
+      "tests-merge-manager-others",
+      "py-gate-records"
+    ]
   }
 }

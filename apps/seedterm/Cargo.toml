@@ -39,6 +39,9 @@ seeddesk-app-ui = { version = "*", registry = "seeddesk-app-api" }
 # Point at... responses use SeedDesk's bounded JSON schema.
 serde = { version = "=1.0.228", features = ["derive"] }
 serde_json = "=1.0.157"
+# Cell widths follow Unicode Standard East Asian Width and combining marks so
+# shells and TUIs agree with SeedTerm on cursor columns (including modern emoji).
+unicode-width = "=0.2.3"
 # The pseudoterminal itself: `pty` opens the pair, `process` makes the child a
 # session leader holding the slave as its controlling terminal, and `termios`
 # tells the line discipline how large the window is, and `fs` supports it.

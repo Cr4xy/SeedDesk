@@ -212,4 +212,116 @@ mod tests {
             .collect::<BTreeMap<_, _>>();
         assert_eq!(env["WGPU_POWER_PREF"], "low");
     }
+
+    fn adapter(vendor: u32, device: u32, pci: &str) -> seeddesk_gpu::wgpu::AdapterInfo {
+        use seeddesk_gpu::wgpu::{AdapterInfo, Backend, DeviceType};
+        AdapterInfo {
+            vendor,
+            device,
+            device_pci_bus_id: pci.into(),
+            name: "Laptop fixture".into(),
+            device_type: DeviceType::Other,
+            driver: "fixture".into(),
+            driver_info: String::new(),
+            backend: Backend::Vulkan,
+            subgroup_min_size: 1,
+            subgroup_max_size: 1,
+            transient_saves_memory: None,
+            limit_bucket: None,
+        }
+    }
+
+    /// A laptop with two cards: programs are sent to whichever ranks first,
+    /// and through NVIDIA's offloading only when that is the NVIDIA card.
+    #[test]
+    fn a_hybrid_laptop_offloads_to_nvidia_only_while_nvidia_ranks_first() {
+        use seeddesk_gpu::Preference::{Performance, PowerSaving};
+        const INTEGRATED: &str = "0000:00:02.0";
+        const DISCRETE: &str = "0000:01:00.0";
+        const NVIDIA_OFFLOAD: [&str; 2] =
+            ["__NV_PRIME_RENDER_OFFLOAD", "__GLX_VENDOR_LIBRARY_NAME"];
+        let intel = adapter(0x8086, 0x46a6, INTEGRATED);
+        let nvidia = adapter(0x10de, 0x2520, DISCRETE);
+        let amd_integrated = adapter(0x1002, 0x1681, INTEGRATED);
+        let amd_discrete = adapter(0x1002, 0x73ff, DISCRETE);
+        for (preference, first, second, prime, select, offload, power) in [
+            (
+                Performance,
+                &nvidia,
+                &intel,
+                "pci-0000_01_00_0",
+                "10de:2520",
+                true,
+                "high",
+            ),
+            (
+                PowerSaving,
+                &intel,
+                &nvidia,
+                "pci-0000_00_02_0",
+                "8086:46a6",
+                false,
+                "low",
+            ),
+            (
+                Performance,
+                &amd_discrete,
+                &amd_integrated,
+                "pci-0000_01_00_0",
+                "1002:73ff",
+                false,
+                "high",
+            ),
+            (
+                PowerSaving,
+                &amd_integrated,
+                &nvidia,
+                "pci-0000_00_02_0",
+                "1002:1681",
+                false,
+                "low",
+            ),
+        ] {
+            let order = format!("{} {}", first.device_pci_bus_id, second.device_pci_bus_id);
+            let env = launch_environment(&order, Some(first), preference)
+                .into_iter()
+                .collect::<BTreeMap<_, _>>();
+            assert_eq!(env["DRI_PRIME"], prime);
+            assert_eq!(env["MESA_VK_DEVICE_SELECT"], select);
+            assert_eq!(env["WGPU_POWER_PREF"], power);
+            assert_eq!(
+                env[seeddesk_gpu::ORDER_ENV],
+                order,
+                "both cards stay usable"
+            );
+            for name in NVIDIA_OFFLOAD {
+                assert_eq!(env.contains_key(name), offload, "{name} for {select}");
+            }
+            // A session started from a terminal that set any of these must
+            // not hand its programs both choices.
+            for name in env.keys() {
+                assert!(is_selection_variable(name), "{name} is inherited");
+            }
+        }
+        for name in NVIDIA_OFFLOAD {
+            assert!(is_selection_variable(name), "{name} is inherited");
+        }
+    }
+
+    /// A card on no PCI bus, as on many ARM boards, is still preferred by its
+    /// identity, and no malformed address reaches a program.
+    #[test]
+    fn a_card_without_a_pci_address_is_named_by_its_identity_alone() {
+        for pci in ["", "0000:01:00", "0000:01:00.0 ", "pci-0000_01_00_0"] {
+            let env = launch_environment(
+                "",
+                Some(&adapter(0x1002, 0x73ff, pci)),
+                seeddesk_gpu::Preference::Performance,
+            )
+            .into_iter()
+            .collect::<BTreeMap<_, _>>();
+            assert!(!env.contains_key("DRI_PRIME"), "{pci:?}");
+            assert_eq!(env["MESA_VK_DEVICE_SELECT"], "1002:73ff");
+        }
+    }
 }

@@ -2753,7 +2753,7 @@ fn supervise_sdscheduler_service(
                 let mut child = match command.spawn() {
                     Ok(child) => child,
                     Err(error) => {
-                        let _ = crate::test_jobs::record_service_stopped(&shared);
+                        let _ = seeddesk_workflow::sdscheduler_ipc::record_service_stopped(&shared);
                         readiness.set(SchedulerPhase::Ended {
                             why: format!("it could not be started: {error}"),
                         });
@@ -2832,7 +2832,7 @@ fn supervise_sdscheduler_service(
                     }
                 } else {
                     let status = child.wait().ok();
-                    let _ = crate::test_jobs::record_service_stopped(&shared);
+                    let _ = seeddesk_workflow::sdscheduler_ipc::record_service_stopped(&shared);
                     readiness.set(SchedulerPhase::Ended {
                         why: status.map_or_else(
                             || "it ended".to_owned(),
@@ -2920,7 +2920,8 @@ pub fn run_mutator_guardian_recovery(
         ));
     }
     // Started here rather than supervise_frontends so headless tests do not run the user's real
-    // asset-repository keeper.
+    // toolchain sync or asset-repository keeper.
+    crate::rust_toolchain_sync::start(registry.project_root.clone());
     let keeper_stop = seeddesk_wait::Flag::new()
         .map(Arc::new)
         .map_err(|error| {

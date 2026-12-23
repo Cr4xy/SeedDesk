@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use crate::highlight::{
     capitalised, is_name_byte, is_name_start, name_end, number_end, quoted_end, triple_quoted_end,
-    Carry, Syntax, Token,
+    Carry, Fence, Syntax, Token,
 };
 
 type Pieces = Vec<(Range<usize>, Token)>;
@@ -34,6 +34,8 @@ pub struct Grammar {
     triple_quotes: bool,
     /// Text between backticks runs on to later lines.
     templates: bool,
+    /// A backslash between backticks escapes nothing.
+    raw_templates: bool,
     /// `[[ … ]]` and `--[[ … ]]` run on to later lines.
     long_brackets: bool,
     /// A backslash inside `'…'` escapes nothing.
@@ -53,6 +55,11 @@ pub struct Grammar {
     literals: &'static [&'static str],
     /// A name before `(` is a call, and a capitalised one a type.
     code: bool,
+    /// A capitalised name before `(` is a call as well.
+    capital_calls: bool,
+    /// The words above, which are written small there, count however they are written. How a name
+    /// is written then says nothing about it.
+    ignore_case: bool,
 }
 
 const BASE: Grammar = Grammar {
@@ -62,6 +69,7 @@ const BASE: Grammar = Grammar {
     quotes: b"\"'",
     triple_quotes: false,
     templates: false,
+    raw_templates: false,
     long_brackets: false,
     raw_single_quotes: false,
     name_bytes: b"",
@@ -73,6 +81,8 @@ const BASE: Grammar = Grammar {
     types: &[],
     literals: &["false", "true"],
     code: false,
+    capital_calls: false,
+    ignore_case: false,
 };
 
 const BRACES: Grammar = Grammar {
@@ -358,7 +368,7 @@ static WGSL: Grammar = Grammar {
     ..BRACES
 };
 
-static JAVASCRIPT: Grammar = Grammar {
+const JAVASCRIPT: Grammar = Grammar {
     templates: true,
     name_bytes: b"$",
     marker: Some((b'@', false)),
@@ -405,6 +415,322 @@ static JAVASCRIPT: Grammar = Grammar {
         "yield",
     ],
     literals: &["Infinity", "NaN", "false", "null", "true", "undefined"],
+    ..BRACES
+};
+
+/// JavaScript's words and the ones TypeScript adds to them.
+static TYPESCRIPT: Grammar = Grammar {
+    keywords: &[
+        "abstract",
+        "accessor",
+        "as",
+        "asserts",
+        "async",
+        "await",
+        "break",
+        "case",
+        "catch",
+        "class",
+        "const",
+        "continue",
+        "debugger",
+        "declare",
+        "default",
+        "delete",
+        "do",
+        "else",
+        "enum",
+        "export",
+        "extends",
+        "finally",
+        "for",
+        "from",
+        "function",
+        "get",
+        "if",
+        "implements",
+        "import",
+        "in",
+        "infer",
+        "instanceof",
+        "interface",
+        "is",
+        "keyof",
+        "let",
+        "module",
+        "namespace",
+        "new",
+        "of",
+        "out",
+        "override",
+        "private",
+        "protected",
+        "public",
+        "readonly",
+        "return",
+        "satisfies",
+        "set",
+        "static",
+        "super",
+        "switch",
+        "this",
+        "throw",
+        "try",
+        "type",
+        "typeof",
+        "unique",
+        "using",
+        "var",
+        "void",
+        "while",
+        "with",
+        "yield",
+    ],
+    types: &[
+        "any", "bigint", "boolean", "never", "number", "object", "string", "symbol", "unknown",
+    ],
+    ..JAVASCRIPT
+};
+
+static GO: Grammar = Grammar {
+    templates: true,
+    raw_templates: true,
+    capital_calls: true,
+    keywords: &[
+        "break",
+        "case",
+        "chan",
+        "const",
+        "continue",
+        "default",
+        "defer",
+        "else",
+        "fallthrough",
+        "for",
+        "func",
+        "go",
+        "goto",
+        "if",
+        "import",
+        "interface",
+        "map",
+        "package",
+        "range",
+        "return",
+        "select",
+        "struct",
+        "switch",
+        "type",
+        "var",
+    ],
+    types: &[
+        "any",
+        "bool",
+        "byte",
+        "comparable",
+        "complex128",
+        "complex64",
+        "error",
+        "float32",
+        "float64",
+        "int",
+        "int16",
+        "int32",
+        "int64",
+        "int8",
+        "rune",
+        "string",
+        "uint",
+        "uint16",
+        "uint32",
+        "uint64",
+        "uint8",
+        "uintptr",
+    ],
+    literals: &["false", "iota", "nil", "true"],
+    ..BRACES
+};
+
+/// The words most databases share. A backslash in a string is a character like any other, as the
+/// standard has it.
+static SQL: Grammar = Grammar {
+    line_comments: &["--"],
+    quotes: b"\"'`",
+    raw_single_quotes: true,
+    marker: Some((b'@', false)),
+    ignore_case: true,
+    keywords: &[
+        "add",
+        "all",
+        "alter",
+        "analyze",
+        "and",
+        "any",
+        "as",
+        "asc",
+        "begin",
+        "between",
+        "by",
+        "cascade",
+        "case",
+        "cast",
+        "check",
+        "collate",
+        "column",
+        "commit",
+        "conflict",
+        "constraint",
+        "create",
+        "cross",
+        "current",
+        "database",
+        "declare",
+        "default",
+        "delete",
+        "desc",
+        "distinct",
+        "do",
+        "drop",
+        "each",
+        "else",
+        "end",
+        "escape",
+        "except",
+        "exec",
+        "execute",
+        "exists",
+        "explain",
+        "fetch",
+        "first",
+        "following",
+        "for",
+        "foreign",
+        "from",
+        "full",
+        "function",
+        "grant",
+        "group",
+        "having",
+        "if",
+        "ignore",
+        "ilike",
+        "in",
+        "index",
+        "inner",
+        "insert",
+        "instead",
+        "intersect",
+        "into",
+        "is",
+        "isnull",
+        "join",
+        "key",
+        "language",
+        "last",
+        "lateral",
+        "left",
+        "like",
+        "limit",
+        "loop",
+        "materialized",
+        "merge",
+        "natural",
+        "no",
+        "not",
+        "nothing",
+        "notnull",
+        "nulls",
+        "of",
+        "offset",
+        "on",
+        "only",
+        "or",
+        "order",
+        "outer",
+        "over",
+        "partition",
+        "preceding",
+        "primary",
+        "procedure",
+        "recursive",
+        "references",
+        "rename",
+        "replace",
+        "restrict",
+        "return",
+        "returning",
+        "returns",
+        "revoke",
+        "right",
+        "rollback",
+        "row",
+        "rows",
+        "savepoint",
+        "schema",
+        "select",
+        "sequence",
+        "set",
+        "similar",
+        "some",
+        "table",
+        "temp",
+        "temporary",
+        "then",
+        "to",
+        "transaction",
+        "trigger",
+        "truncate",
+        "unbounded",
+        "union",
+        "unique",
+        "update",
+        "using",
+        "values",
+        "view",
+        "when",
+        "where",
+        "window",
+        "with",
+        "without",
+    ],
+    types: &[
+        "bigint",
+        "binary",
+        "bit",
+        "blob",
+        "boolean",
+        "bytea",
+        "char",
+        "character",
+        "date",
+        "datetime",
+        "decimal",
+        "double",
+        "float",
+        "int",
+        "integer",
+        "interval",
+        "json",
+        "jsonb",
+        "money",
+        "nchar",
+        "numeric",
+        "nvarchar",
+        "precision",
+        "real",
+        "serial",
+        "smallint",
+        "text",
+        "time",
+        "timestamp",
+        "timestamptz",
+        "tinyint",
+        "uuid",
+        "varbinary",
+        "varchar",
+        "varying",
+    ],
+    literals: &["false", "null", "true"],
     ..BRACES
 };
 
@@ -504,6 +830,9 @@ fn grammar(syntax: Syntax) -> Option<&'static Grammar> {
         Syntax::Glsl => &GLSL,
         Syntax::Wgsl => &WGSL,
         Syntax::JavaScript => &JAVASCRIPT,
+        Syntax::TypeScript => &TYPESCRIPT,
+        Syntax::Go => &GO,
+        Syntax::Sql => &SQL,
         Syntax::Lua => &LUA,
         Syntax::Ini => &INI,
         Syntax::Yaml => &YAML,
@@ -554,12 +883,34 @@ fn run(
     end.ok_or(open)
 }
 
-fn resume(line: &str, carry: Carry, pieces: &mut Pieces) -> Result<usize, Carry> {
+/// Where text between backticks whose first character stands at `from` ends on this line.
+fn template_end(grammar: &Grammar, line: &str, from: usize) -> Option<usize> {
+    if grammar.raw_templates {
+        find(line, from, "`")
+    } else {
+        closed(quoted_end(line.as_bytes(), from, b'`'))
+    }
+}
+
+/// Whether a backslash inside a string of these quotes escapes what follows it.
+fn escapes(grammar: &Grammar, quote: u8) -> bool {
+    !(grammar.raw_single_quotes && quote == b'\'')
+}
+
+fn resume(
+    grammar: &Grammar,
+    line: &str,
+    carry: Carry,
+    pieces: &mut Pieces,
+) -> Result<usize, Carry> {
     let bytes = line.as_bytes();
     let (end, token) = match carry {
         Carry::BlockComment(_) => (find(line, 0, "*/"), Token::Comment),
-        Carry::TripleQuoted(quote) => (triple_quoted_end(bytes, 0, quote), Token::String),
-        Carry::Template => (closed(quoted_end(bytes, 0, b'`')), Token::String),
+        Carry::TripleQuoted(quote) => (
+            triple_quoted_end(bytes, 0, quote, escapes(grammar, quote)),
+            Token::String,
+        ),
+        Carry::Template => (template_end(grammar, line, 0), Token::String),
         Carry::LongBracket { comment: true } => (find(line, 0, "]]"), Token::Comment),
         Carry::LongBracket { comment: false } => (find(line, 0, "]]"), Token::String),
         _ => return Ok(0),
@@ -588,7 +939,7 @@ fn scan_pieces(
     let bytes = line.as_bytes();
     let length = bytes.len();
     let indent = indent_of(bytes);
-    let mut at = resume(line, carry, pieces)?.max(from);
+    let mut at = resume(grammar, line, carry, pieces)?.max(from);
     if grammar.sections && carry == Carry::Nothing && bytes.get(indent) == Some(&b'[') && at == 0 {
         at = line.rfind(']').map_or(length, |index| index + 1);
         // A comment after the section can hold a bracket of its own.
@@ -654,14 +1005,15 @@ fn scan_pieces(
                 open,
             )?;
         } else if grammar.templates && byte == b'`' {
-            let end = closed(quoted_end(bytes, at + 1, b'`'));
+            let end = template_end(grammar, line, at + 1);
             at = run(pieces, at, end, length, Token::String, Carry::Template)?;
         } else if grammar.quotes.contains(&byte)
-            // `1'000` and the apostrophe of a word open nothing.
-            && !(byte == b'\'' && before.is_some_and(is_name_byte))
+            // `1'000` and the apostrophe of a word open nothing. SQL writes neither, and puts a
+            // letter before a string of another kind: `E'…'`.
+            && (grammar.ignore_case || !(byte == b'\'' && before.is_some_and(is_name_byte)))
         {
             if grammar.triple_quotes && bytes[at..].starts_with(&[byte; 3]) {
-                let end = triple_quoted_end(bytes, at + 3, byte);
+                let end = triple_quoted_end(bytes, at + 3, byte, escapes(grammar, byte));
                 at = run(
                     pieces,
                     at,
@@ -672,10 +1024,10 @@ fn scan_pieces(
                 )?;
                 continue;
             }
-            let end = if grammar.raw_single_quotes && byte == b'\'' {
-                find(line, at + 1, "'").unwrap_or(length)
-            } else {
+            let end = if escapes(grammar, byte) {
                 quoted_end(bytes, at + 1, byte).0
+            } else {
+                find(line, at + 1, "'").unwrap_or(length)
             };
             let token = if is_key(grammar, bytes, at, end, leading) {
                 Token::Key
@@ -748,19 +1100,33 @@ fn is_key(grammar: &Grammar, bytes: &[u8], start: usize, end: usize, leading: bo
     }
 }
 
+/// Whether one of a grammar's sorted word lists holds `name`.
+fn lists(grammar: &Grammar, words: &[&str], name: &str) -> bool {
+    words
+        .binary_search_by(|word| {
+            if grammar.ignore_case {
+                word.bytes()
+                    .cmp(name.bytes().map(|byte| byte.to_ascii_lowercase()))
+            } else {
+                (*word).cmp(name)
+            }
+        })
+        .is_ok()
+}
+
 fn word(grammar: &Grammar, line: &str, range: Range<usize>, leading: bool) -> Option<Token> {
     let bytes = line.as_bytes();
     let name = &line[range.clone()];
     if is_key(grammar, bytes, range.start, range.end, leading) {
         return Some(Token::Key);
     }
-    if grammar.keywords.binary_search(&name).is_ok() {
+    if lists(grammar, grammar.keywords, name) {
         return Some(Token::Keyword);
     }
-    if grammar.literals.binary_search(&name).is_ok() {
+    if lists(grammar, grammar.literals, name) {
         return Some(Token::Literal);
     }
-    if grammar.types.binary_search(&name).is_ok() {
+    if lists(grammar, grammar.types, name) {
         return Some(Token::Type);
     }
     if !grammar.code {
@@ -768,7 +1134,14 @@ fn word(grammar: &Grammar, line: &str, range: Range<usize>, leading: bool) -> Op
         return (grammar.variables && line[range.end..].starts_with("()"))
             .then_some(Token::Function);
     }
-    capitalised(name).or_else(|| (bytes.get(range.end) == Some(&b'(')).then_some(Token::Function))
+    let call = (bytes.get(range.end) == Some(&b'(')).then_some(Token::Function);
+    if grammar.ignore_case {
+        return call;
+    }
+    if grammar.capital_calls {
+        return call.or_else(|| capitalised(name));
+    }
+    capitalised(name).or(call)
 }
 
 /// Where the variable whose `$` stands at `at` ends: `$x`, `${x}`, `$(X)`,
@@ -915,7 +1288,7 @@ fn xml_name_end(bytes: &[u8], from: usize) -> usize {
 }
 
 /// A line of Markdown's own characters. A fenced block's lines are coloured
-/// as the language its fence names, each on its own.
+/// as the language its fence names, which can leave something open from one to the next.
 fn markdown_line(line: &str, carry: Carry, pieces: &mut Pieces) -> Carry {
     let bytes = line.as_bytes();
     let indent = indent_of(bytes);
@@ -923,30 +1296,32 @@ fn markdown_line(line: &str, carry: Carry, pieces: &mut Pieces) -> Carry {
     let mark = text.bytes().next().unwrap_or(0);
     let run = text.bytes().take_while(|byte| *byte == mark).count();
     let fence = matches!(mark, b'`' | b'~') && run >= 3;
-    if let Carry::Fence {
-        mark: open,
-        length,
-        syntax,
-    } = carry
-    {
-        if fence && mark == open && run >= usize::from(length) && text[run..].trim().is_empty() {
+    if let Carry::Fence(open) = carry {
+        if fence
+            && mark == open.mark
+            && run >= usize::from(open.length)
+            && text[run..].trim().is_empty()
+        {
             pieces.push((indent..bytes.len(), Token::Punctuation));
             return Carry::Nothing;
         }
-        if syntax != Syntax::Markdown {
-            pieces.extend(crate::highlight::line(syntax, line, Carry::Nothing).0);
+        if open.syntax == Syntax::Markdown {
+            return carry;
         }
-        return carry;
+        let (found, next) = open.line(line);
+        pieces.extend(found);
+        return Carry::Fence(next);
     }
     // Code between backticks on one line is no fence.
     if fence && !(mark == b'`' && text[run..].contains('`')) {
         pieces.push((indent..indent + run, Token::Punctuation));
         pieces.push((indent + run..bytes.len(), Token::Annotation));
-        return Carry::Fence {
+        return Carry::Fence(Fence {
             mark,
             length: u8::try_from(run).unwrap_or(u8::MAX),
             syntax: Syntax::of_language(&text[run..]),
-        };
+            inside: Carry::Nothing,
+        });
     }
     if mark == b'#' && run <= 6 && matches!(text.as_bytes().get(run), None | Some(b' ')) {
         pieces.push((indent..bytes.len(), Token::Function));
@@ -1008,33 +1383,10 @@ mod tests {
     use super::*;
     use crate::test_support::{highlight_of as of, highlight_pieces as pieces};
 
-    const EVERY: &[Syntax] = &[
-        Syntax::Json,
-        Syntax::Markdown,
-        Syntax::Rust,
-        Syntax::Python,
-        Syntax::Toml,
-        Syntax::Shell,
-        Syntax::C,
-        Syntax::Glsl,
-        Syntax::Wgsl,
-        Syntax::Make,
-        Syntax::Ini,
-        Syntax::Xml,
-        Syntax::JavaScript,
-        Syntax::Diff,
-        Syntax::Lua,
-        Syntax::Footage,
-        Syntax::Reel,
-        Syntax::Yaml,
-        Syntax::Settings,
-        Syntax::Comments,
-    ];
-
     #[test]
     fn the_word_lists_are_sorted_so_a_word_is_found_in_them() {
-        for syntax in EVERY {
-            let Some(grammar) = grammar(*syntax) else {
+        for syntax in Syntax::ALL {
+            let Some(grammar) = grammar(syntax) else {
                 continue;
             };
             for list in [grammar.keywords, grammar.types, grammar.literals] {
@@ -1049,16 +1401,16 @@ mod tests {
         let parts = [
             "é", "\\", "\"", "'", "`", "```", "[[", "]]", "--[[", "/*", "*/", "<", "<!--", "</",
             ">", "&#", "&é;", "$", "${", "$(", "$é", "#", "@", "**", "[", "](", "=", ":", " ",
-            "\t", "a", "1", "-", ";", "\"\"\"", "", "中",
+            "\t", "a", "1", "-", ";", "\"\"\"", "", "中", "'''", "{", "}", "url(", "!", ".", ")",
         ];
-        for syntax in EVERY {
+        for syntax in Syntax::ALL {
             let mut carry = Carry::Nothing;
             for one in parts {
                 for two in parts {
                     for three in parts {
                         let text = format!("{one}{two}{three}");
-                        pieces(*syntax, &text, Carry::Nothing);
-                        carry = pieces(*syntax, &text, carry).1;
+                        pieces(syntax, &text, Carry::Nothing);
+                        carry = pieces(syntax, &text, carry).1;
                     }
                 }
             }
@@ -1175,6 +1527,199 @@ mod tests {
             pieces(Syntax::JavaScript, "y` + null", open).0,
             [("y`", String), ("null", Literal)]
         );
+    }
+
+    #[test]
+    fn typescript_adds_its_words_to_javascript_s() {
+        use Token::{Annotation, Comment, Function, Keyword, Literal, String, Type};
+        assert_eq!(
+            of(
+                Syntax::TypeScript,
+                "export abstract class Box<T> implements Open { private readonly x: unknown = null; } // c"
+            ),
+            [
+                ("export", Keyword),
+                ("abstract", Keyword),
+                ("class", Keyword),
+                ("Box", Type),
+                ("T", Type),
+                ("implements", Keyword),
+                ("Open", Type),
+                ("private", Keyword),
+                ("readonly", Keyword),
+                ("unknown", Type),
+                ("null", Literal),
+                ("// c", Comment),
+            ]
+        );
+        assert_eq!(
+            of(
+                Syntax::TypeScript,
+                "@wired() type Keys = keyof any satisfies never"
+            ),
+            [
+                ("@wired", Annotation),
+                ("type", Keyword),
+                ("Keys", Type),
+                ("keyof", Keyword),
+                ("any", Type),
+                ("satisfies", Keyword),
+                ("never", Type),
+            ]
+        );
+        let (found, open) = pieces(Syntax::TypeScript, "f(`a ${b}", Carry::Nothing);
+        assert_eq!(found, [("f", Function), ("`a ${b}", String)]);
+        assert_eq!(open, Carry::Template);
+        assert_eq!(
+            of(Syntax::JavaScript, "interface"),
+            [],
+            "JavaScript has no such word"
+        );
+    }
+
+    #[test]
+    fn go_is_coloured() {
+        use Token::{Comment, Function, Keyword, Literal, Number, String, Type};
+        assert_eq!(
+            of(
+                Syntax::Go,
+                "func (s *Server) Run(n int) error { return fmt.Errorf(\"x\", nil, '\\'', 1) } // c"
+            ),
+            [
+                ("func", Keyword),
+                ("Server", Type),
+                ("Run", Function),
+                ("int", Type),
+                ("error", Type),
+                ("return", Keyword),
+                ("Errorf", Function),
+                ("\"x\"", String),
+                ("nil", Literal),
+                ("'\\''", String),
+                ("1", Number),
+                ("// c", Comment),
+            ]
+        );
+        assert_eq!(
+            of(Syntax::Go, r"a := `\` + iota"),
+            [(r"`\`", String), ("iota", Literal)],
+            "a backslash between backticks is one character"
+        );
+        let (_, open) = pieces(Syntax::Go, "a := `one", Carry::Nothing);
+        assert_eq!(
+            pieces(Syntax::Go, r"two \` + nil", open).0,
+            [(r"two \`", String), ("nil", Literal)]
+        );
+        let (_, open) = pieces(Syntax::Go, "/* a", Carry::Nothing);
+        assert_eq!(open, Carry::BlockComment(1));
+    }
+
+    #[test]
+    fn sql_s_words_count_however_they_are_written() {
+        use Token::{Comment, Function, Keyword, Literal, Number, String, Type};
+        for (select, from, null) in [("SELECT", "FROM", "NULL"), ("select", "From", "null")] {
+            assert_eq!(
+                of(
+                    Syntax::Sql,
+                    &format!("{select} count(id), 'it''s \\' {from} Users {null} -- c")
+                ),
+                [
+                    (select, Keyword),
+                    ("count", Function),
+                    ("'it'", String),
+                    ("'s \\'", String),
+                    (from, Keyword),
+                    (null, Literal),
+                    ("-- c", Comment),
+                ]
+            );
+        }
+        assert_eq!(
+            of(
+                Syntax::Sql,
+                "CREATE TABLE t (id INTEGER PRIMARY KEY, n VARCHAR(20));"
+            ),
+            [
+                ("CREATE", Keyword),
+                ("TABLE", Keyword),
+                ("INTEGER", Type),
+                ("PRIMARY", Keyword),
+                ("KEY", Keyword),
+                ("VARCHAR", Type),
+                ("20", Number),
+            ]
+        );
+        assert_eq!(
+            of(Syntax::Sql, "E'a b' || x"),
+            [("'a b'", String)],
+            "a letter before a quote names the kind of string"
+        );
+        let (_, open) = pieces(Syntax::Sql, "/* a", Carry::Nothing);
+        assert_eq!(
+            pieces(Syntax::Sql, "b */ END", open).0,
+            [("b */", Comment), ("END", Keyword)]
+        );
+    }
+
+    #[test]
+    fn a_toml_string_in_three_single_quotes_takes_backslashes_as_they_are() {
+        use Token::{Comment, Key, String};
+        let (found, open) = pieces(Syntax::Toml, r"x = '''C:\''' # c", Carry::Nothing);
+        assert_eq!(
+            found,
+            [("x", Key), (r"'''C:\'''", String), ("# c", Comment)]
+        );
+        assert_eq!(open, Carry::Nothing);
+        let (_, open) = pieces(Syntax::Toml, "x = '''", Carry::Nothing);
+        assert_eq!(open, Carry::TripleQuoted(b'\''));
+        assert_eq!(
+            pieces(Syntax::Toml, r"C:\''' # c", open),
+            (vec![(r"C:\'''", String), ("# c", Comment)], Carry::Nothing)
+        );
+        assert_eq!(
+            pieces(Syntax::Toml, r#"x = """a\""""#, Carry::Nothing).1,
+            Carry::TripleQuoted(b'"'),
+            "in three double quotes a backslash escapes"
+        );
+    }
+
+    #[test]
+    fn a_fenced_block_keeps_what_its_language_has_open_from_line_to_line() {
+        use Token::{Comment, Keyword, String};
+        for (language, lines, inside, after) in [
+            ("rust", ["/* one", "let two", "*/ let a"], Comment, "let"),
+            ("rust", ["r#\"one", "let \"two", "\"# let a"], String, "let"),
+            (
+                "python",
+                ["\"\"\"one", "if two", "\"\"\" if a"],
+                String,
+                "if",
+            ),
+            ("js", ["`one", "let two", "` let a"], String, "let"),
+            ("css", ["/* one", "two", "*/ @media"], Comment, "@media"),
+        ] {
+            let mut open = pieces(Syntax::Markdown, &format!("~~~{language}"), Carry::Nothing).1;
+            for (index, line) in lines.into_iter().enumerate() {
+                let (found, next) = pieces(Syntax::Markdown, line, open);
+                open = next;
+                if index == 1 {
+                    assert_eq!(found, [(line, inside)], "{language}");
+                } else if index == 2 {
+                    assert_eq!(found[0].1, inside, "{language}");
+                    assert_eq!(found[1], (after, Keyword), "{language}");
+                }
+            }
+            assert_eq!(
+                pieces(Syntax::Markdown, "~~~", open).1,
+                Carry::Nothing,
+                "{language}"
+            );
+        }
+        let open = pieces(Syntax::Markdown, "```rust", Carry::Nothing).1;
+        let open = pieces(Syntax::Markdown, "/* never closed", open).1;
+        let (found, open) = pieces(Syntax::Markdown, "```", open);
+        assert_eq!(found, [("```", Token::Punctuation)]);
+        assert_eq!(open, Carry::Nothing, "the fence ends whatever it held");
     }
 
     #[test]

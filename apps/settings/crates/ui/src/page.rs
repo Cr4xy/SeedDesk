@@ -237,6 +237,8 @@ pub struct Tab {
     pub section: &'static str,
     /// The settings on this tab, which a search result names to show it.
     pub settings: &'static [&'static str],
+    /// Other words for what is on this tab, which a search finds it by but never shows.
+    pub synonyms: &'static [&'static str],
 }
 
 #[derive(Clone, Copy)]

@@ -103,17 +103,18 @@ pub(super) fn run_profile_work(
     cancel: &AtomicBool,
 ) -> ProfileCompletion {
     match work {
-        ProfileWork::Import { path, retained } => {
-            ProfileCompletion::Imported((|| {
-                let bytes = bounded_profile_read(&path, cancel)?;
-                let compiled = CompiledDisplayProfile::from_icc(&bytes).map_err(|error| format!("This profile cannot be used: {error}. Choose an RGB matrix/TRC ICC profile."))?;
-                if cancel.load(Ordering::Acquire) {
-                    return Err("Profile import cancelled.".to_owned());
-                }
-                retain_profile_bytes(root, &bytes, compiled.fingerprint(), &retained, cancel)?;
-                Ok(Box::new(compiled))
-            })())
-        }
+        ProfileWork::Import { path, retained } => ProfileCompletion::Imported((|| {
+            let bytes = bounded_profile_read(&path, cancel)?;
+            let compiled = CompiledDisplayProfile::from_icc(&bytes).map_err(|error| {
+                    eprintln!("display_profile_not_used reason={error:#}");
+                    "This profile cannot be used. Choose an ICC profile made for an RGB display (matrix/TRC).".to_owned()
+                })?;
+            if cancel.load(Ordering::Acquire) {
+                return Err("Profile import cancelled.".to_owned());
+            }
+            retain_profile_bytes(root, &bytes, compiled.fingerprint(), &retained, cancel)?;
+            Ok(Box::new(compiled))
+        })()),
         ProfileWork::Load { references } => ProfileCompletion::Loaded(
             references
                 .into_iter()

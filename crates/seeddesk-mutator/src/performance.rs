@@ -10,6 +10,8 @@ fn layout(source: &str) -> usize {
         advance: &|_, size| size / 2.0,
         code_advance: &|_, size| size * 0.6,
         line_box: &|size| ((size * 1.375) as i32, size as i32),
+        fences: Default::default(),
+        captions: Default::default(),
     };
     markdown::layout(source, markdown::Room::of(800), &metrics).len()
 }

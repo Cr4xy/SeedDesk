@@ -856,6 +856,8 @@ pub(super) fn test_repair_record(
         exhausted_terminal_models: Vec::new(),
         unknown_usage_terminal_failures: Vec::new(),
         clean_validation_retry: false,
+        returned_results: 0,
+        failure: None,
         before_oid: oid.to_owned(),
         target_oid: oid.to_owned(),
         resulting_oid: None,

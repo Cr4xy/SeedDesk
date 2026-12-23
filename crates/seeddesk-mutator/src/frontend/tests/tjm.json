@@ -189,6 +189,16 @@
     ],
     "flake": true
   },
+  "everyday.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
   "gate_runners.rs": {
     "jobs": [
       "fmt-seeddesk-mutator",
@@ -360,6 +370,16 @@
     "flake": true
   },
   "keyboard_ring.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-frontend"
+    ],
+    "flake": true
+  },
+  "live_lists.rs": {
     "jobs": [
       "fmt-seeddesk-mutator",
       "build-rust-mutator",

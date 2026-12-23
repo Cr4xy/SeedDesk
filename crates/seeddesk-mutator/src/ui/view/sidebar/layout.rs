@@ -720,6 +720,10 @@ pub(crate) fn flake_hunt_button_area(sidebar: i32, height: u32) -> Area {
     sidebar_row_halves(manager_row_area(sidebar, height))[0]
 }
 
+/// What Release Gate's button says where its whole name does not fit. The "R"
+/// keeps it apart from the gates a chat runs.
+pub(crate) const RELEASE_GATE_SHORT_LABEL: &str = "R-Gate";
+
 pub(crate) const RELEASE_GATE_OWN_ROW_FROM: u32 = 540;
 
 pub(crate) const RELEASE_GATE_SQUARE_GAP: i32 = 8;

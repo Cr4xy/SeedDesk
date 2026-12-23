@@ -3,10 +3,12 @@
 //! duplicated here).
 //! Runs on its own actor, never on the window's thread, so slow desktop replies hold up nothing.
 
-use crate::localization::{message, plural, text as t, Failure};
+use crate::localization::{message, plural, text as t, Failure, Failures};
 use seeddesk_app_services::desktop_service::NoAnswer;
-use seeddesk_control_ui::{Action, Model, Row, View};
+use seeddesk_control_ui::{Action, Model, Row, UnsavedForm, View};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::time::Duration;
 
 const SERVICE: &str = "clipboard_history";
 const SERVICE_VERSION: u32 = 1;
@@ -87,15 +89,18 @@ const ADD: &str = "clipboard-history-add";
 const REMOVE: &str = "clipboard-history-remove:";
 const FORGET_ALL: &str = "clipboard-history-forget-all";
 const REFRESH: &str = "clipboard-history-refresh";
+/// Saves everything typed but not applied yet, as the window closes: the
+/// number and the program each have a button of their own.
+const SAVE_TYPED: &str = "clipboard-history-save-typed";
 
 pub struct ClipboardHistory {
     relay: Relay,
     preferences: Option<Preferences>,
     /// Buffered until applied so intermediate keystrokes (e.g. "1" on the way to "100") do not
-    /// truncate kept history.
+    /// truncate kept history. Nothing while the field holds no number.
     draft_keep: Option<i64>,
     adding: String,
-    error: Option<Failure>,
+    failures: Failures,
 }
 
 impl Default for ClipboardHistory {
@@ -116,7 +121,7 @@ impl ClipboardHistory {
             preferences: None,
             draft_keep: None,
             adding: String::new(),
-            error: None,
+            failures: Failures::default(),
         }
     }
 
@@ -125,14 +130,17 @@ impl ClipboardHistory {
         match self.answer(request, changes) {
             Ok(preferences) => {
                 self.preferences = Some(preferences);
-                self.error = None;
+                // Every answer states the whole of what is kept now.
+                self.failures.read(Ok(()));
                 true
             }
+            Err(failure) if changes => {
+                self.failures.refuse(failure);
+                false
+            }
             Err(failure) => {
-                if !changes {
-                    self.preferences = None;
-                }
-                self.error = Some(failure);
+                self.preferences = None;
+                self.failures.read(Err(failure));
                 false
             }
         }
@@ -216,17 +224,37 @@ impl ClipboardHistory {
     /// Clamps the kept copy count to what the desktop accepts.
     /// The shared number field clamps typed input itself, so this enforces the same bounds for
     /// values arriving any other way.
-    fn described_keep(
-        &self,
-        preferences: &Preferences,
-        fields: &std::collections::BTreeMap<String, String>,
-    ) -> u32 {
+    fn described_keep(&self, preferences: &Preferences, fields: &BTreeMap<String, String>) -> u32 {
         let value = fields
             .get(KEEP)
             .and_then(|text| text.trim().parse::<i64>().ok())
             .unwrap_or_else(|| self.shown_keep(preferences));
         u32::try_from(value.clamp(1, i64::from(preferences.maximum)))
             .expect("a value held between two u32 limits")
+    }
+
+    /// The number typed, where it is not the one in force.
+    fn drafted_keep(&self) -> Option<i64> {
+        self.draft_keep.filter(|draft| {
+            self.preferences
+                .as_ref()
+                .is_none_or(|preferences| *draft != i64::from(preferences.keep))
+        })
+    }
+
+    fn apply_keep(&mut self, preferences: &Preferences, fields: &BTreeMap<String, String>) {
+        let keep = self.described_keep(preferences, fields);
+        if self.set(|wanted| wanted.keep = keep) {
+            self.draft_keep = None;
+        }
+    }
+
+    fn add_typed(&mut self, fields: &BTreeMap<String, String>) {
+        let typed = fields
+            .get(NEW)
+            .cloned()
+            .unwrap_or_else(|| self.adding.clone());
+        self.add(&typed);
     }
 
     fn add(&mut self, typed: &str) {
@@ -239,14 +267,14 @@ impl ClipboardHistory {
         };
         let held = |name: &String| name.eq_ignore_ascii_case(&program);
         if preferences.never_remember.iter().any(held) {
-            self.error = Some(Failure::owned(
+            self.failures.refuse(Failure::owned(
                 "clipboard-history-already-added",
                 &[("program", &program)],
             ));
             return;
         }
         if preferences.always_excluded.iter().any(held) {
-            self.error = Some(Failure::owned(
+            self.failures.refuse(Failure::owned(
                 "clipboard-history-already-excluded",
                 &[("program", &program)],
             ));
@@ -302,13 +330,10 @@ impl Model for ClipboardHistory {
         );
         keep.enabled = loaded && preferences.remember;
         rows.push(keep);
-        let drafted = self
-            .draft_keep
-            .is_some_and(|draft| draft != i64::from(preferences.keep));
         rows.push(Row::button(
             APPLY,
             t("Keep this many"),
-            loaded && preferences.remember && drafted,
+            loaded && preferences.remember && self.drafted_keep().is_some(),
         ));
         rows.push(Row::text(
             "clipboard-history-keep-explained",
@@ -384,18 +409,17 @@ impl Model for ClipboardHistory {
         View {
             title: t("Clipboard").into(),
             rows,
-            notice: self.error.as_ref().map(Failure::render),
+            notice: self.failures.notice(),
         }
     }
 
     fn action(&mut self, action: Action) {
+        self.failures.acted();
         match action {
             Action::Edit { id, value } => match id.as_str() {
-                KEEP => {
-                    if let Ok(value) = value.trim().parse::<i64>() {
-                        self.draft_keep = Some(value);
-                    }
-                }
+                // Text that says no number drafts none, rather than leaving
+                // the number typed before it to be applied.
+                KEEP => self.draft_keep = value.trim().parse().ok(),
                 NEW => self.adding = value,
                 _ => {}
             },
@@ -412,18 +436,13 @@ impl Model for ClipboardHistory {
                         let on = !preferences.remember;
                         self.set(|wanted| wanted.remember = on);
                     }
-                    APPLY => {
-                        let keep = self.described_keep(&preferences, &fields);
-                        if self.set(|wanted| wanted.keep = keep) {
-                            self.draft_keep = None;
+                    APPLY => self.apply_keep(&preferences, &fields),
+                    ADD => self.add_typed(&fields),
+                    SAVE_TYPED => {
+                        if self.drafted_keep().is_some() {
+                            self.apply_keep(&preferences, &fields);
                         }
-                    }
-                    ADD => {
-                        let typed = fields
-                            .get(NEW)
-                            .cloned()
-                            .unwrap_or_else(|| self.adding.clone());
-                        self.add(&typed);
+                        self.add_typed(&fields);
                     }
                     FORGET_ALL => {
                         self.call(&Request::ForgetAll {
@@ -449,6 +468,18 @@ impl Model for ClipboardHistory {
             service: SERVICE,
             version: SERVICE_VERSION,
         });
+    }
+
+    /// Read as the page opens or comes back into view, by its own changes and by Refresh.
+    fn refresh_within(&self) -> Option<Duration> {
+        None
+    }
+
+    fn unsaved(&self) -> Option<UnsavedForm> {
+        (self.drafted_keep().is_some() || !self.adding.trim().is_empty()).then(|| UnsavedForm {
+            what: t("the clipboard settings").into(),
+            save: SAVE_TYPED.into(),
+        })
     }
 }
 
@@ -693,5 +724,77 @@ mod tests {
             .view()
             .notice
             .is_some_and(|notice| notice.contains("did not confirm")));
+    }
+
+    #[test]
+    fn a_number_cleared_again_leaves_nothing_to_apply() {
+        let (mut page, sent) = desktop();
+        page.refresh();
+        assert_eq!(page.refresh_within(), None);
+        assert!(page.unsaved().is_none());
+        edit(&mut page, KEEP, "5");
+        assert!(page.unsaved().is_some());
+        edit(&mut page, KEEP, "");
+        assert!(!row(&page, APPLY).enabled);
+        assert!(page.unsaved().is_none());
+        press(&mut page, APPLY, &[(KEEP, "")]);
+        assert!(
+            sent.lock()
+                .unwrap()
+                .last()
+                .unwrap()
+                .contains(r#""keep":100,"#),
+            "never the number typed before"
+        );
+        edit(&mut page, KEEP, "100");
+        assert!(page.unsaved().is_none(), "that many are kept already");
+    }
+
+    #[test]
+    fn closing_saves_the_typed_number_and_program_together() {
+        let (mut page, sent) = desktop();
+        page.refresh();
+        edit(&mut page, KEEP, "50");
+        edit(&mut page, NEW, "org.example.Vault");
+        let unsaved = page.unsaved().expect("both are only typed");
+        let fields = [(KEEP, "50"), (NEW, "org.example.Vault")];
+        press(&mut page, &unsaved.save, &fields);
+        assert_eq!(
+            sent.lock().unwrap().last().unwrap(),
+            r#"{"operation":"set","service":"clipboard_history","version":1,"remember":true,"keep":50,"never_remember":["org.example.Vault"]}"#
+        );
+        assert!(page.unsaved().is_none());
+
+        let count = sent.lock().unwrap().len();
+        edit(&mut page, NEW, "Bitwarden");
+        let unsaved = page.unsaved().expect("a program is typed");
+        press(
+            &mut page,
+            &unsaved.save,
+            &[(KEEP, "50"), (NEW, "Bitwarden")],
+        );
+        assert_eq!(sent.lock().unwrap().len(), count);
+        assert!(page.unsaved().is_some(), "a refused name is still there");
+        assert!(page.view().notice.is_some(), "and why is said");
+    }
+
+    #[test]
+    fn a_refused_program_is_explained_until_the_person_acts_again() {
+        let (mut page, _) = desktop();
+        page.refresh();
+        press(&mut page, ADD, &[(NEW, "bitwarden")]);
+        let said = page.view().notice.expect("the refusal");
+        page.refresh();
+        assert_eq!(
+            page.view().notice,
+            Some(said),
+            "a reading takes nothing away"
+        );
+        edit(&mut page, NEW, "bitwarde");
+        assert!(page.view().notice.is_none());
+        press(&mut page, ADD, &[(NEW, "bitwarden")]);
+        assert!(page.view().notice.is_some());
+        press(&mut page, REFRESH, &[]);
+        assert!(page.view().notice.is_none());
     }
 }

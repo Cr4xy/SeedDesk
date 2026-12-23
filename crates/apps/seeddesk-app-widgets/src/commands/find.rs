@@ -1,6 +1,6 @@
 //! Command metadata for the shared find bar, using its own configured key policy.
 use super::{Command, KeyName, Shortcut, Table};
-use crate::find_bar::{Asked, FindBar, Part, Toggle, Toward};
+use crate::find_bar::{Asked, FindBar, Part, Replacing, Toggle, Toward};
 use crate::icon::Common;
 use crate::keys::Key;
 use seeddesk_ui::TextFieldModifiers;
@@ -17,6 +17,10 @@ pub const fn find_id(asked: Asked) -> u32 {
             Asked::Toggle(Toggle::WholeWord) => 4,
             Asked::Close => 5,
             Asked::Leave => 6,
+            Asked::Replacing(Replacing::One) => 7,
+            Asked::Replacing(Replacing::All) => 8,
+            Asked::Replacing(Replacing::Scope) => 9,
+            Asked::Replacing(Replacing::SwitchBox) => 10,
         }
 }
 
@@ -29,6 +33,10 @@ pub fn find_action(action: u32) -> Option<Asked> {
         4 => Asked::Toggle(Toggle::WholeWord),
         5 => Asked::Close,
         6 => Asked::Leave,
+        7 => Asked::Replacing(Replacing::One),
+        8 => Asked::Replacing(Replacing::All),
+        9 => Asked::Replacing(Replacing::Scope),
+        10 => Asked::Replacing(Replacing::SwitchBox),
         _ => return None,
     })
 }
@@ -77,6 +85,33 @@ pub fn find_commands(bar: &FindBar, name: &str) -> Table<Asked> {
         )
         .enabled(bar.has_keys()),
     ]);
+    if bar.replace_is_open() {
+        let entry = |asked, label, icon| {
+            Command::new(
+                Asked::Replacing(asked),
+                crate::localization::text(label),
+                icon,
+            )
+        };
+        table.commands.extend([
+            entry(Replacing::One, "Replace", Common::Search).enabled(bar.enabled(Part::ReplaceOne)),
+            entry(Replacing::All, "Replace all", Common::Search)
+                .enabled(bar.enabled(Part::ReplaceAll)),
+            entry(
+                Replacing::Scope,
+                "Replace only in the selection",
+                Common::Grip,
+            )
+            .enabled(bar.enabled(Part::ReplaceScope))
+            .checked(bar.checked(Part::ReplaceScope) == Some(true)),
+            entry(
+                Replacing::SwitchBox,
+                "Switch between Find and Replace",
+                Common::Grip,
+            )
+            .enabled(bar.has_keys()),
+        ]);
+    }
     let candidates = [
         Shortcut::letter('f').ctrl(),
         Shortcut::letter('f').ctrl().shift(),
@@ -84,6 +119,7 @@ pub fn find_commands(bar: &FindBar, name: &str) -> Table<Asked> {
         Shortcut::function(3).shift(),
         Shortcut::named(Key::Enter),
         Shortcut::named(Key::Enter).shift(),
+        Shortcut::named(Key::Enter).ctrl().alt(),
         Shortcut::named(Key::Up),
         Shortcut::named(Key::Up).shift(),
         Shortcut::named(Key::Down),

@@ -247,6 +247,13 @@ impl Canvas<'_> {
         self.clip
     }
 
+    /// Whether anything drawn in logical `area` could land in what is being painted. Rows of a list
+    /// ask this first, so that a frame repainting one of them does not measure the words of all the
+    /// others. What they say is still known from the frame that painted them.
+    pub const fn reaches(&self, area: Rect) -> bool {
+        !self.device(area).intersect(self.clip).is_empty()
+    }
+
     /// One logical box as the buffer pixels it covers.
     pub const fn device(&self, rect: Rect) -> Rect {
         Rect::new(
@@ -1087,6 +1094,10 @@ impl Canvas<'_> {
         if visible.is_empty() {
             return;
         }
+        if (box_.width, box_.height) == (picture.width(), picture.height()) {
+            self.picture_as_it_is(box_, visible, picture);
+            return;
+        }
         // Precompute source column spans once per column rather than per pixel; avoids two
         // divisions per pixel (~half the draw cost on thumbnail grids).
         let mut columns = std::mem::take(&mut self.columns);
@@ -1135,31 +1146,15 @@ impl Canvas<'_> {
                     }
                     continue;
                 }
-                let mut red = 0_u64;
-                let mut green = 0_u64;
-                let mut blue = 0_u64;
-                let mut opacity = 0_u64;
-                let mut counted = 0_u64;
-                for sample_y in top..bottom {
-                    for pixel in picture.span(sample_y, left, right).iter().copied() {
-                        let alpha = u64::from((pixel >> 24) & 0xff);
-                        red += u64::from((pixel >> 16) & 0xff) * alpha;
-                        green += u64::from((pixel >> 8) & 0xff) * alpha;
-                        blue += u64::from(pixel & 0xff) * alpha;
-                        opacity += alpha;
-                        counted += 1;
-                    }
-                }
-                if opacity == 0 || counted == 0 {
+                let rows = (top..bottom).map(|row| picture.span(row, left, right));
+                let (colour, opacity) = averaged(rows);
+                if opacity <= 0.0 {
                     continue;
                 }
-                let channel = |sum: u64| ((sum / opacity) & 0xff) as u32;
-                let colour =
-                    0xff00_0000 | (channel(red) << 16) | (channel(green) << 8) | channel(blue); // theme-ratchet: content
-                if opacity == counted * 255 {
+                if opacity >= 1.0 {
                     drawn.copy_from_slice(&colour.to_le_bytes());
                 } else {
-                    laid_over(drawn, colour, opacity as f64 / (counted as f64 * 255.0));
+                    laid_over(drawn, colour, opacity);
                 }
                 if !content {
                     mark_trusted_pixel(
@@ -1172,6 +1167,75 @@ impl Canvas<'_> {
             }
         }
         self.columns = columns;
+    }
+
+    /// [`Canvas::picture`] for one that has a pixel for every pixel of its
+    /// box: each row is laid down whole wherever it is opaque.
+    fn picture_as_it_is(&mut self, box_: Rect, visible: Rect, picture: &crate::picture::Picture) {
+        let buffer_key = self.bytes.as_ptr() as usize;
+        let (width, height, content) = (self.width, self.height, self.content);
+        for y in visible.y..visible.bottom() {
+            let Some((start, row)) = self.row_unmarked(y, visible.x, visible.right()) else {
+                continue;
+            };
+            let pixels = picture.span(y - box_.y, visible.x - box_.x, visible.right() - box_.x);
+            let row = row.as_chunks_mut::<4>().0.iter_mut().zip(pixels);
+            if pixels.iter().fold(u32::MAX, |all, pixel| all & pixel) >> 24 == 0xff {
+                for (drawn, pixel) in row {
+                    *drawn = pixel.to_le_bytes();
+                }
+                if !content {
+                    mark_trusted_span(buffer_key, width, height, start, pixels.len());
+                }
+                continue;
+            }
+            for (index, (drawn, pixel)) in row.enumerate() {
+                let alpha = pixel >> 24;
+                if alpha == 0 {
+                    continue;
+                }
+                let colour = 0xff00_0000 | (pixel & 0x00ff_ffff); // theme-ratchet: content
+                if alpha == 0xff {
+                    *drawn = colour.to_le_bytes();
+                } else {
+                    laid_over(drawn, colour, f64::from(alpha) / 255.0);
+                }
+                if !content {
+                    mark_trusted_pixel(buffer_key, width, height, start + index);
+                }
+            }
+        }
+    }
+
+    /// `picture` as [`Canvas::picture`] would draw it in a box of `width` by
+    /// `height` buffer pixels, for a window that draws it there in many
+    /// frames to work out once.
+    #[must_use]
+    pub fn fitted_picture(
+        picture: &crate::picture::Picture,
+        width: i32,
+        height: i32,
+    ) -> Option<crate::picture::Picture> {
+        let (across, down) = (picture.width(), picture.height());
+        if width <= 0 || height <= 0 {
+            return None;
+        }
+        let columns: Vec<_> = (0..width).map(|x| source_span(x, width, across)).collect();
+        let mut pixels = Vec::with_capacity(usize::try_from(width * height).ok()?);
+        for y in 0..height {
+            let (top, bottom) = source_span(y, height, down);
+            for &(left, right) in &columns {
+                let rows = (top..bottom).map(|row| picture.span(row, left, right));
+                let (colour, opacity) = averaged(rows);
+                let alpha = (opacity * 255.0).round() as u32;
+                pixels.push(if alpha == 0 {
+                    0
+                } else {
+                    (alpha << 24) | (colour & 0x00ff_ffff)
+                });
+            }
+        }
+        crate::picture::Picture::new(width, height, pixels)
     }
 
     /// Blend a width-wide glyph coverage mask in `colour` at buffer pixels (`x`, `y`).
@@ -1189,7 +1253,7 @@ impl Canvas<'_> {
         colour: u32,
         alpha: f64,
     ) {
-        self.inked(Ink::Text, |canvas| {
+        self.with_default_ink(Ink::Text, |canvas| {
             if width <= 0 || alpha <= 0.0 {
                 return;
             }
@@ -1442,6 +1506,31 @@ fn upright_distance(x: f64, y: f64, line_x: f64, top: f64, bottom: f64) -> f64 {
 
 /// Source pixel range `[first, last)` covered by one destination pixel along an axis; clamped to at
 /// least 1 pixel so upscaling repeats rather than skipping.
+/// The one colour `rows` of pixels average to, each counting as much as it is opaque, and how
+/// opaque they are together.
+fn averaged<'a>(rows: impl Iterator<Item = &'a [u32]>) -> (u32, f64) {
+    let (mut red, mut green, mut blue) = (0_u64, 0_u64, 0_u64);
+    let (mut opacity, mut counted) = (0_u64, 0_u64);
+    for pixel in rows.flatten().copied() {
+        let alpha = u64::from((pixel >> 24) & 0xff);
+        red += u64::from((pixel >> 16) & 0xff) * alpha;
+        green += u64::from((pixel >> 8) & 0xff) * alpha;
+        blue += u64::from(pixel & 0xff) * alpha;
+        opacity += alpha;
+        counted += 1;
+    }
+    if opacity == 0 {
+        return (0, 0.0);
+    }
+    let channel = |sum: u64| ((sum / opacity) & 0xff) as u32;
+    let colour = 0xff00_0000 | (channel(red) << 16) | (channel(green) << 8) | channel(blue); // theme-ratchet: content
+    if opacity == counted * 255 {
+        (colour, 1.0)
+    } else {
+        (colour, opacity as f64 / (counted as f64 * 255.0))
+    }
+}
+
 fn source_span(offset: i32, span: i32, source: i32) -> (i32, i32) {
     let span = span.max(1);
     let first = (offset * source / span).clamp(0, (source - 1).max(0));
@@ -2160,6 +2249,47 @@ mod tests {
     /// A clip narrower than the box must not slide the picture along: the
     /// span each drawn column covers is the column's, not the clip's.
     #[test]
+    fn a_picture_fitted_beforehand_draws_what_it_would_have_drawn() {
+        let plain: Vec<u32> = (0..40 * 30)
+            .map(|at| 0xff00_0000 | (at * 7919) & 0x00ff_ffff)
+            .collect();
+        let opaque = crate::picture::Picture::new(40, 30, plain).unwrap();
+        for (picture, slack) in [(opaque, 0), (dappled(), 1)] {
+            for (width, height) in [(13, 9), (40, 30), (61, 47), (1, 1)] {
+                let area = Rect::new(3, 2, width, height);
+                let paint = |picture: &crate::picture::Picture| {
+                    let mut bytes = buffer(80, 60);
+                    let mut canvas = Canvas::new(&mut bytes, 80, 60, 1);
+                    canvas.fill(Rect::new(0, 0, 80, 60), 0xff20_4060);
+                    canvas.picture(area, picture);
+                    bytes
+                };
+                let fitted = Canvas::fitted_picture(&picture, width, height).unwrap();
+                assert_eq!((fitted.width(), fitted.height()), (width, height));
+                let (straight, beforehand) = (paint(&picture), paint(&fitted));
+                let worst = straight
+                    .iter()
+                    .zip(&beforehand)
+                    .map(|(a, b)| a.abs_diff(*b));
+                assert!(worst.max().unwrap() <= slack, "{width} by {height} differs");
+            }
+        }
+        assert!(Canvas::fitted_picture(&dappled(), 0, 4).is_none());
+    }
+
+    #[test]
+    fn only_what_meets_the_clip_is_reached() {
+        let mut bytes = buffer(40, 40);
+        let mut canvas = Canvas::new(&mut bytes, 40, 40, 2);
+        assert!(canvas.reaches(Rect::new(0, 0, 5, 5)));
+        canvas.clipped(Rect::new(0, 10, 20, 5), |canvas| {
+            assert!(!canvas.reaches(Rect::new(0, 5, 20, 5)));
+            assert!(canvas.reaches(Rect::new(0, 14, 20, 5)));
+            assert!(!canvas.reaches(Rect::new(0, 15, 20, 5)));
+        });
+    }
+
+    #[test]
     fn a_clipped_picture_draws_the_same_pixels_it_would_unclipped() {
         let mut whole = buffer(16, 16);
         let mut canvas = Canvas::new(&mut whole, 16, 16, 1);
@@ -2870,5 +3000,40 @@ mod frame_clock_tests {
         assert!(super::take_trusted_mask(&content_bytes, 8, 8).is_none());
         let ui_mask = super::take_trusted_mask(&ui_bytes, 8, 8).expect("ui mask recorded");
         assert!(ui_mask.iter().all(|&b| b == 0));
+    }
+
+    #[test]
+    fn stamp_respects_enclosing_ink_under_high_contrast() {
+        use seeddesk_ui::appearance::{self, Ink, Snapshot};
+
+        struct Restore(Snapshot);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                appearance::adopt(self.0.clone());
+            }
+        }
+        let _restore = Restore(appearance::current());
+        let mut high_contrast = Snapshot::default();
+        high_contrast.preferences.high_contrast = true;
+        appearance::adopt(high_contrast);
+
+        let mut bytes = [0u8; 4 * 4 * 4];
+        let mut canvas = super::Canvas::new(&mut bytes, 4, 4, 1);
+        canvas.clear(0xff00_0000);
+        // Default stamp keeps Ink::Text (pushed bright in dark high contrast).
+        canvas.stamp(0, 0, 1, &[255], 0xff29_2f3a);
+        // Explicit enclosing Ink::Fill keeps dark fill ink instead of overriding with Ink::Text.
+        canvas.inked(Ink::Fill, |canvas| {
+            canvas.stamp(1, 0, 1, &[255], 0xff29_2f3a);
+        });
+        assert_eq!(
+            canvas.pixel(0, 0),
+            appearance::presented_argb(0xff29_2f3a, Ink::Text)
+        );
+        assert_eq!(
+            canvas.pixel(1, 0),
+            appearance::presented_argb(0xff29_2f3a, Ink::Fill)
+        );
+        assert_ne!(canvas.pixel(0, 0), canvas.pixel(1, 0));
     }
 }

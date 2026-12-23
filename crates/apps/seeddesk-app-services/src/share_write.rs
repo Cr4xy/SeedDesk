@@ -131,6 +131,43 @@ pub fn upload(
     destination: &wire::ObjectRef,
     progress: &mut dyn FnMut(u64) -> bool,
 ) -> Result<PathBuf, Presented> {
+    upload_resolved(
+        source,
+        into,
+        destination,
+        &mut |_, _, _, _| Ok(Place::Number),
+        progress,
+    )
+    .map(|landed| landed.expect("an upload nobody is asked about leaves nothing out"))
+}
+
+/// What to do about the name an uploaded item needs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// Nothing is known to have it.
+    Free,
+    /// Take the first free copy name.
+    Number,
+    /// Leave the item out.
+    Skip,
+    /// Put what the folder holds into the one already there.
+    Merge,
+}
+
+/// Answers for one item going into a folder, given as the share's object and the path it is shown
+/// under. The last argument is true when the share itself just refused the name as taken.
+pub type Resolve<'a> =
+    dyn FnMut(&Path, &wire::ObjectRef, &Path, bool) -> Result<Place, String> + 'a;
+
+/// [`upload`], asking `resolve` about every name that could be taken. `None` when the item was
+/// left out.
+pub fn upload_resolved(
+    source: &Path,
+    into: &Path,
+    destination: &wire::ObjectRef,
+    resolve: &mut Resolve<'_>,
+    progress: &mut dyn FnMut(u64) -> bool,
+) -> Result<Option<PathBuf>, Presented> {
     let name = source
         .file_name()
         .and_then(|name| name.to_str())
@@ -141,7 +178,7 @@ pub fn upload(
             ))
         })?
         .to_owned();
-    upload_named(source, into, destination, &name, progress).map_err(Presented::from)
+    upload_named(source, into, destination, &name, Some(resolve), progress).map_err(Presented::from)
 }
 
 fn upload_named(
@@ -149,8 +186,17 @@ fn upload_named(
     into: &Path,
     destination: &wire::ObjectRef,
     name: &str,
+    mut resolve: Option<&mut Resolve<'_>>,
     progress: &mut dyn FnMut(u64) -> bool,
-) -> Result<PathBuf, String> {
+) -> Result<Option<PathBuf>, String> {
+    // Inside a folder this upload made, nothing can be in the way.
+    let mut place = match &mut resolve {
+        Some(resolve) => resolve(source, destination, into, false)?,
+        None => Place::Number,
+    };
+    if place == Place::Skip {
+        return Ok(None);
+    }
     let metadata = std::fs::symlink_metadata(source)
         .map_err(|error| format!("{name} could not be read: {error}"))?;
     if metadata.file_type().is_symlink() {
@@ -159,9 +205,23 @@ fn upload_named(
         ));
     }
     if metadata.is_dir() {
-        let (landed, folder) = claim(into, name, |candidate| {
-            change(child(destination, candidate)?, wire::Change::MakeDirectory).map_err(Claim::from)
-        })?;
+        let (landed, folder) = loop {
+            if place == Place::Merge {
+                break (into.join(name), name.to_owned());
+            }
+            let made = claim(into, name, place, |candidate| {
+                change(child(destination, candidate)?, wire::Change::MakeDirectory)
+                    .map_err(Claim::from)
+            })?;
+            match (made, &mut resolve) {
+                (Some(made), _) => break made,
+                (None, Some(resolve)) => place = resolve(source, destination, into, true)?,
+                (None, None) => place = Place::Number,
+            }
+            if place == Place::Skip {
+                return Ok(None);
+            }
+        };
         let mut entries = std::fs::read_dir(source)
             .map_err(|error| format!("{name} could not be read: {error}"))?
             .map(|entry| entry.map(|entry| entry.path()))
@@ -169,6 +229,7 @@ fn upload_named(
             .map_err(|error| format!("{name} could not be read: {error}"))?;
         entries.sort();
         let folder = child(destination, &folder)?;
+        let mut resolve = resolve.filter(|_| place == Place::Merge);
         for entry in entries {
             let inner = entry
                 .file_name()
@@ -180,9 +241,12 @@ fn upload_named(
                     )
                 })?
                 .to_owned();
-            upload_named(&entry, &landed, &folder, &inner, progress)?;
+            let resolve = resolve
+                .as_mut()
+                .map(|resolve| &mut **resolve as &mut Resolve<'_>);
+            upload_named(&entry, &landed, &folder, &inner, resolve, progress)?;
         }
-        return Ok(landed);
+        return Ok(Some(landed));
     }
     if !metadata.is_file() {
         return Err(format!(
@@ -200,23 +264,31 @@ fn upload_named(
         .len();
     let temporary = child(destination, &temporary_name())?;
     write(temporary.clone(), &mut file, length, progress).map_err(|why| refused(why, name))?;
-    let placed = claim(into, name, |candidate| {
-        change(
-            temporary.clone(),
-            wire::Change::Move {
-                to: child(destination, candidate)?.relative_path,
-                replace: false,
-            },
-        )
-        .map_err(Claim::from)
-    });
-    match placed {
-        Ok((landed, _)) => Ok(landed),
-        Err(error) => {
-            let _ = change(temporary, wire::Change::Delete);
-            Err(error)
+    let mut put = || loop {
+        let placed = claim(into, name, place, |candidate| {
+            change(
+                temporary.clone(),
+                wire::Change::Move {
+                    to: child(destination, candidate)?.relative_path,
+                    replace: false,
+                },
+            )
+            .map_err(Claim::from)
+        })?;
+        match (placed, &mut resolve) {
+            (Some((landed, _)), _) => return Ok(Some(landed)),
+            (None, Some(resolve)) => place = resolve(source, destination, into, true)?,
+            (None, None) => place = Place::Number,
         }
+        if place == Place::Skip {
+            return Ok(None);
+        }
+    };
+    let placed = put();
+    if !matches!(placed, Ok(Some(_))) {
+        let _ = change(temporary, wire::Change::Delete);
     }
+    placed
 }
 
 /// Create the empty file `name` in the share folder `into`, whose share
@@ -309,16 +381,19 @@ impl From<String> for Claim {
     }
 }
 
-/// Try `name` and then its copy names until `take` claims one. The share
-/// decides each claim, so a name taken meanwhile by someone else is skipped.
+/// Try `name` and, where it may be numbered, its copy names until `take` claims one. The share
+/// decides each claim, so a name taken meanwhile by someone else is skipped. `None` when only the
+/// name itself would do and it is taken.
 fn claim(
     into: &Path,
     name: &str,
+    place: Place,
     mut take: impl FnMut(&str) -> Result<(), Claim>,
-) -> Result<(PathBuf, String), String> {
+) -> Result<Option<(PathBuf, String)>, String> {
     for candidate in crate::files::free_name_candidates(name) {
         match take(&candidate) {
-            Ok(()) => return Ok((into.join(&candidate), candidate)),
+            Ok(()) => return Ok(Some((into.join(&candidate), candidate))),
+            Err(Claim::Taken) if place != Place::Number => return Ok(None),
             Err(Claim::Taken) => continue,
             Err(Claim::Failed(text)) => return Err(text),
         }

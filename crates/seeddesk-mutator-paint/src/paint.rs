@@ -138,11 +138,17 @@ pub struct GlyphMetrics {
     pub advance_width: f32,
 }
 
+enum BundleFaceSource {
+    Live,
+    Captured(Option<seeddesk_ui::text_layout::OwnedFace>),
+}
+
 /// Ordinary text face layered behind the theme/user face and ahead of bundled emoji, math, and CJK
 /// fallbacks. Must resolve glyph indices before measuring or drawing so layout and rendering pick
 /// the same face instead of .notdef boxes.
 pub struct Font {
     shape: seeddesk_ui::text_layout::OwnedFace,
+    bundle_source: BundleFaceSource,
     layouts: Mutex<text_layout::Layouts>,
     role: FaceRole,
     rasters: Mutex<GlyphRasters>,
@@ -162,8 +168,25 @@ impl Font {
     }
 
     fn of(shape: seeddesk_ui::text_layout::OwnedFace, role: FaceRole) -> Self {
+        Self::with_bundle_source(shape, role, BundleFaceSource::Live)
+    }
+
+    fn of_worker(
+        shape: seeddesk_ui::text_layout::OwnedFace,
+        role: FaceRole,
+        captured: Option<seeddesk_ui::text_layout::OwnedFace>,
+    ) -> Self {
+        Self::with_bundle_source(shape, role, BundleFaceSource::Captured(captured))
+    }
+
+    fn with_bundle_source(
+        shape: seeddesk_ui::text_layout::OwnedFace,
+        role: FaceRole,
+        bundle_source: BundleFaceSource,
+    ) -> Self {
         Self {
             shape,
+            bundle_source,
             layouts: Mutex::new(text_layout::Layouts::default()),
             role,
             rasters: Mutex::new(GlyphRasters::default()),
@@ -172,6 +195,21 @@ impl Font {
             heading: OnceLock::new(),
             display: OnceLock::new(),
             code: OnceLock::new(),
+        }
+    }
+
+    /// Returns the active verified theme bundle face for this font's role, or
+    /// `None` on protected surfaces (`TrustedSurface`), Original, user font
+    /// overrides, or themes without a bundled font for this role.
+    pub(super) fn active_bundle_face(&self) -> Option<seeddesk_ui::text_layout::OwnedFace> {
+        if seeddesk_ui::appearance::TrustedSurface::active() {
+            return None;
+        }
+        match &self.bundle_source {
+            BundleFaceSource::Live => {
+                seeddesk_ui::appearance::theme::current_bundle_face(self.role)
+            }
+            BundleFaceSource::Captured(captured) => captured.clone(),
         }
     }
 
@@ -236,8 +274,27 @@ impl Font {
         }
         (ordinary, 0)
     }
+    /// Resolves `(FaceId, glyph)` for `character`, consulting any active
+    /// verified theme bundle font first (never on `TrustedSurface`).
+    pub fn glyph_id(&self, character: char) -> (seeddesk_ui::text_layout::FaceId, u16) {
+        if let Some(bundled) = self.active_bundle_face() {
+            if let Some(glyph) = bundled.glyph_index(character).filter(|g| *g != 0) {
+                return (bundled.id(), glyph);
+            }
+        }
+        let (face, glyph) = self.glyph(character);
+        (face.id, glyph)
+    }
+
     pub fn chosen_face(&self) -> Face {
         seeddesk_ui::appearance::face(self.role)
+    }
+
+    pub fn chosen_face_key(&self) -> seeddesk_ui::appearance::theme::FaceKey {
+        seeddesk_ui::appearance::theme::FaceKey {
+            face: self.chosen_face(),
+            bundle: self.active_bundle_face().map(|face| face.id()),
+        }
     }
     pub fn line_metrics(&self, size: f32) -> (f32, f32) {
         self.run(size).line()
@@ -258,8 +315,8 @@ impl Font {
             .map_or((size * 0.8, size * 0.2), |m| (m.ascent, m.descent.abs()))
     }
     pub fn rasterize(&self, character: char, size: f32) -> (GlyphMetrics, Arc<[u8]>) {
-        let (face, glyph) = self.glyph(character);
-        self.rasterize_indexed(face.id, glyph, size)
+        let (face, glyph) = self.glyph_id(character);
+        self.rasterize_indexed(face, glyph, size)
     }
 }
 
@@ -334,6 +391,9 @@ pub enum ScrollBand {
     NewAppDescription,
     TemplateMessage,
     ManagerEvent,
+    /// The releases on the Merge Manager's dependency approval card, which
+    /// count themselves.
+    DependencyApproval,
     /// The harness wishlist, which counts its listed entries or, once one is
     /// opened, that entry's wrapped display rows.
     Wishlist,
@@ -374,7 +434,7 @@ pub enum ScrollBand {
 impl ScrollBand {
     /// Hit-test order for scroll bands; Transcript is last because placing its scrollbar requires a
     /// full layout, so cheaper bands decline the press first.
-    pub const ALL: [ScrollBand; 26] = [
+    pub const ALL: [ScrollBand; 27] = [
         ScrollBand::QuestionUpper,
         ScrollBand::ContentSurface,
         ScrollBand::PreparedChat,
@@ -385,6 +445,7 @@ impl ScrollBand {
         ScrollBand::NewAppDescription,
         ScrollBand::TemplateMessage,
         ScrollBand::ManagerEvent,
+        ScrollBand::DependencyApproval,
         ScrollBand::Wishlist,
         ScrollBand::TestJobs,
         ScrollBand::SettingsServers,
@@ -1851,8 +1912,12 @@ pub fn blend_faded_shape(
             return;
         }
         let scale = canvas.scale.max(f32::MIN_POSITIVE);
-        for pixel_y in top..bottom {
-            for pixel_x in left..right {
+        // Nothing off the window is measured, however far a shape reaches past it.
+        let shown = DeviceRect::new(left, top, right, bottom).clamped(canvas.bounds());
+        for pixel_y in shown.top..shown.bottom {
+            let mut start = shown.left;
+            let mut held = 0;
+            for pixel_x in shown.left..shown.right {
                 let logical_x = (pixel_x as f32 + 0.5) / scale;
                 let logical_y = (pixel_y as f32 + 0.5) / scale;
                 let coverage = shape_coverage(canvas.device_f32(distance(logical_x, logical_y)));
@@ -1861,12 +1926,29 @@ pub fn blend_faded_shape(
                 } else {
                     ((u16::from(coverage) * u16::from(opacity) + 127) / 255) as u8
                 };
-                if coverage > 0 {
-                    blend_pixel(canvas, pixel_x, pixel_y, color, coverage);
+                if coverage != held {
+                    blend_span(canvas, pixel_y, start, pixel_x, color, held);
+                    (start, held) = (pixel_x, coverage);
                 }
             }
+            blend_span(canvas, pixel_y, start, shown.right, color, held);
         }
     });
+}
+
+/// Blends a level run of equally covered device pixels: one rectangle for the graphics card, where
+/// a pixel each would fill its scene with thousands.
+fn blend_span(canvas: &mut Canvas<'_>, y: i32, left: i32, right: i32, color: Color, alpha: u8) {
+    if alpha == 0 || left >= right {
+        return;
+    }
+    let span = DeviceRect::new(left, y, right, y.saturating_add(1));
+    if canvas.gpu_rect(span, canvas.bounds(), color, alpha, 0.0) {
+        return;
+    }
+    for x in left..right {
+        blend_pixel(canvas, x, y, color, alpha);
+    }
 }
 
 /// Convert signed edge distance (negative inside, in device pixels from pixel center) to 8-bit

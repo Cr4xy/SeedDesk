@@ -11,6 +11,7 @@ Dictation is not an input method: the helper never sees `zwp_input_method_v2` or
 - Returned words are sanitized to characters (line breaks and tabs become spaces, other control characters dropped, max 16 KiB) and typed via `InputRoutingAction::InsertText` (the emoji picker's path) in `MAX_INSERTED_TEXT_BYTES` chunks against that lease: `zwp_text_input_v3` fields (and X11 programs through their bridge while an input method is chosen) get one commit; anything else gets exact character keys as for emoji. Return, Backspace, Escape, and modifiers can never be expressed.
 - If the lease is stale on arrival, text falls back to the clipboard (where other apps in the session can read it while it stays there) and the overlay says so. Locking ends the session in the lock answer that raises the curtain; nothing is typed or copied behind it.
 - Turning dictation off, or **Turn off and delete the speech model**, answers the watch with `quit` (closing it) and refuses later helper requests.
+- With dictation off no helper runs, and the desktop can ask only a running helper to delete its model. Settings then offers **Delete the speech model** while one is on disk and removes the account's models directory itself (`look_at_models` in `apps/settings/src/pages/dictation.rs`), after asking the desktop again that dictation is still off. It also removes what a helper told to quit and delete left behind. If the files cannot be removed the page says so and the button stays.
 
 ## Generation policy
 
@@ -40,6 +41,8 @@ Auto-stop at 2 minutes ensures speech past the ceiling is never silently discard
 - `models.rs` pins three onnx-community Whisper exports (MIT-licensed weights, 8-bit quantized encoder and merged decoder, plus `tokenizer.json`) by Hugging Face revision, size, and SHA-256: `tiny` 43 MB (Fast), `base` 79 MB (Balanced, default), `small` 252 MB (Accurate).
 - Nothing downloads until dictation is turned on. Files write as `*.part` under `$XDG_DATA_HOME/seeddesk/dictation/<model>/`, hashed as bytes arrive, renamed only when size and SHA-256 match under a lock file; once complete, other models' directories are removed. Unopenable models are deleted so **Try again** downloads afresh. Uses the shared HTTP client's `Response::save` (1-hour patience, published size limit).
 - RTen reads ONNX through `rten-onnx` 0.26.0, admitted by the audit SeedDesk's maintainer approved in `supply-chain/audits.toml`. Locked RTen crates build with release overflow checks ([why and how](APP_TEXT_FROM_PICTURE_HARDENING.md#ocr-model-arithmetic-hardening)).
+
+- `models.rs` also pins two wav2vec2 models that write the letters heard, German and English (`LetterModel`, Apache-2.0), and `letters.rs` reads a recording with them. Dictation uses neither: they are for apps that cut a voice and need what was said rather than what was meant. Any set of files is `Published`, which the store downloads, verifies and keeps the same way.
 
 ## Costs
 

@@ -10,7 +10,7 @@ use seeddesk_app_file_browser::controls::{self, CheckBoxStyle};
 use seeddesk_app_file_browser::geom::Rect;
 use seeddesk_app_file_browser::owned_work::RunWorkers;
 use seeddesk_app_file_browser::resource_choice::{Handler, Question, Remember, Resource};
-use seeddesk_app_file_browser::scroll_view::{ScrollView, Wheel, WheelAccumulator};
+use seeddesk_app_file_browser::scroll_view::{Extent, ScrollView, Wheel};
 use seeddesk_app_file_browser::shell::{
     self, calloop::channel, Application, CursorShape, Desk, Frame, Key, NoFields, PointerEvent,
     PointerEventKind, Shell, WindowId, BTN_LEFT,
@@ -18,11 +18,14 @@ use seeddesk_app_file_browser::shell::{
 use seeddesk_app_file_browser::text::Text;
 use seeddesk_app_file_browser::widget::{Hierarchy, WidgetInspectionPayload, WidgetSource};
 use seeddesk_app_file_browser::{
-    choice, dialog, hidden_characters, regional, theme, widget_source,
+    choice, dialog, hidden_characters,
+    scrollbar::{self, Scrollbar},
+    theme, widget_source,
 };
 use seeddesk_app_ui::inventory::InventoryAnswer;
 use seeddesk_ui::ButtonState;
 
+use crate::chooser_locale as locale;
 use crate::resource_choice_backend::{Backend, Command, State};
 
 #[cfg(test)]
@@ -42,8 +45,8 @@ const ACTION: WidgetSource = widget_source!(Action);
 
 pub fn run(ticket: &str) -> Result<(), Box<dyn std::error::Error>> {
     let workers = RunWorkers::default();
-    let window =
-        shell::Window::new("Open with", WIDTH, HEIGHT).minimum(MINIMUM_WIDTH, MINIMUM_HEIGHT);
+    let window = shell::Window::new(locale::text("Open with"), WIDTH, HEIGHT)
+        .minimum(MINIMUM_WIDTH, MINIMUM_HEIGHT);
     let ticket = ticket.to_owned();
     let owned = workers.clone();
     let result = shell::run(
@@ -97,8 +100,7 @@ pub struct ChoiceWindow {
     focus: Focus,
     hovered: Option<Hit>,
     pressed: Option<Hit>,
-    first: usize,
-    wheel: WheelAccumulator,
+    programs: ScrollView,
     message: ScrollView,
     /// Whether a program was ever asked for, so a later cancel cannot
     /// promise that nothing was opened.
@@ -140,8 +142,7 @@ impl ChoiceWindow {
             focus: Focus::Programs,
             hovered: None,
             pressed: None,
-            first: 0,
-            wheel: WheelAccumulator::new(),
+            programs: ScrollView::new(),
             message: ScrollView::new(),
             handed_off: false,
             last_release: None,
@@ -181,15 +182,22 @@ impl ChoiceWindow {
         let open = |enabled| {
             (
                 Answer::Open,
-                dialog::Button::primary("Open").enabled(enabled),
+                dialog::Button::primary(locale::text("Open")).enabled(enabled),
             )
         };
-        let cancel = (Answer::Cancel, dialog::Button::plain("Cancel"));
-        let close = vec![(Answer::Close, dialog::Button::primary("Close"))];
+        let cancel = (
+            Answer::Cancel,
+            dialog::Button::plain(locale::text("Cancel")),
+        );
+        let close = vec![(
+            Answer::Close,
+            dialog::Button::primary(locale::text("Close")),
+        )];
+        let said = |key| locale::text(key).to_owned();
         let (title, message, note, complaint, answers) = match &self.backend.state {
             State::Loading => (
                 "Open with",
-                "Reading what is to be opened…".to_owned(),
+                said("Reading what is to be opened…"),
                 None,
                 None,
                 vec![cancel, open(false)],
@@ -200,7 +208,7 @@ impl ChoiceWindow {
                 "Open with",
                 describe(question),
                 if question.handlers.is_empty() {
-                    Some("No installed program says it can open this.".to_owned())
+                    Some(said("No installed program says it can open this."))
                 } else {
                     left_out(question)
                 },
@@ -210,7 +218,7 @@ impl ChoiceWindow {
             State::HandingOff { question } => (
                 "Opening…",
                 describe(question),
-                Some("Handing it to the program you chose…".to_owned()),
+                Some(said("Handing it to the program you chose…")),
                 None,
                 vec![cancel, open(false)],
             ),
@@ -220,41 +228,39 @@ impl ChoiceWindow {
                 warning,
             } => (
                 "Handed over",
-                if *saved {
-                    format!(
-                        "SeedDesk handed it to {application}. Your choice is saved for these \
-                         from now on."
-                    )
-                } else {
-                    format!("SeedDesk handed it to {application}.")
-                },
+                locale::format(
+                    if *saved {
+                        "SeedDesk handed it to {application}. Your choice is saved for these from now on."
+                    } else {
+                        "SeedDesk handed it to {application}."
+                    },
+                    &[("application", application)],
+                ),
                 None,
                 warning.clone(),
                 close,
             ),
             State::Cancelled => (
                 "Cancelled",
-                if self.handed_off {
-                    "Cancelled. The program may already have been handed it, and may still \
-                     open it."
-                        .to_owned()
+                said(if self.handed_off {
+                    "Cancelled. The program may already have been handed it, and may still open it."
                 } else {
-                    "Nothing was handed to a program.".to_owned()
-                },
+                    "Nothing was handed to a program."
+                }),
                 None,
                 None,
                 close,
             ),
             State::Failed { reason } => (
                 "Open with",
-                "This did not finish as asked:".to_owned(),
+                said("This did not finish as asked:"),
                 None,
                 Some(reason.clone()),
                 close,
             ),
         };
         Words {
-            title,
+            title: locale::text(title),
             message,
             note,
             complaint: self.refused.clone().or(complaint),
@@ -268,7 +274,7 @@ impl ChoiceWindow {
         };
         let row = theme::row_height();
         let count = i32::try_from(question.handlers.len()).unwrap_or(i32::MAX / row.max(1));
-        let check = row + theme::role_gap();
+        let check = self.remember_room();
         dialog::Content::between(
             row * count.min(3) + check,
             row.saturating_mul(count) + check,
@@ -302,27 +308,51 @@ impl ChoiceWindow {
         body(&words, &spec, &placed)
     }
 
-    fn shown(content: Rect) -> usize {
-        let row = theme::row_height().max(1);
-        let list = content.height - row - theme::role_gap();
-        usize::try_from(list / row).unwrap_or(0).max(1)
+    /// What the box under the programs takes, which is nothing where it is not offered.
+    fn remember_room(&self) -> i32 {
+        if self.offers_remember() {
+            theme::row_height() + theme::role_gap()
+        } else {
+            0
+        }
+    }
+
+    /// The programs, and the room beside them for the scrollbar, which is kept either way.
+    fn list(&self, content: Rect) -> (Rect, Rect) {
+        let (list, _) = content.split_bottom(self.remember_room());
+        list.split_right(theme::role_scrollbar_width())
+    }
+
+    fn extent(&self, content: Rect) -> Extent {
+        let shown = self.list(content).0.height / theme::row_height().max(1);
+        Extent::new(
+            self.question()
+                .map_or(0, |question| question.handlers.len()),
+            usize::try_from(shown).unwrap_or(0).max(1),
+        )
+    }
+
+    fn program_bar(&self, content: Rect) -> Scrollbar {
+        let extent = self.extent(content);
+        if extent.scrolls() {
+            self.programs.bar(self.list(content).1, extent).inset(2)
+        } else {
+            Scrollbar::NONE
+        }
     }
 
     fn program_rows(&self, content: Rect) -> Vec<(usize, Rect)> {
-        let Some(question) = self.question() else {
-            return Vec::new();
-        };
         let row = theme::row_height();
-        let count = question.handlers.len();
-        let shown = Self::shown(content);
-        let first = self.first.min(count.saturating_sub(shown));
-        (first..count)
-            .take(shown)
+        let list = self.list(content).0;
+        let extent = self.extent(content);
+        let first = self.programs.within(extent);
+        (first..extent.content)
+            .take(extent.viewport)
             .zip(0..)
             .map(|(index, line)| {
                 (
                     index,
-                    Rect::new(content.x, content.y + line * row, content.width, row),
+                    Rect::new(list.x, list.y + line * row, list.width, row),
                 )
             })
             .collect()
@@ -394,12 +424,8 @@ impl ChoiceWindow {
     }
 
     fn keep_in_view(&mut self, index: usize) {
-        let shown = self.with_layout(|_, _, placed| Self::shown(placed.content));
-        if index < self.first {
-            self.first = index;
-        } else if index >= self.first + shown {
-            self.first = index + 1 - shown;
-        }
+        let extent = self.with_layout(|_, _, placed| self.extent(placed.content));
+        self.programs.reveal(index, 1, extent);
     }
 
     fn toggle_remember(&mut self) {
@@ -507,17 +533,6 @@ impl ChoiceWindow {
         self.highlight(index);
     }
 
-    fn scroll_by(&mut self, lines: isize) {
-        let Some(count) = self.question().map(|q| q.handlers.len()) else {
-            return;
-        };
-        let shown = self.with_layout(|_, _, placed| Self::shown(placed.content));
-        self.first = self
-            .first
-            .saturating_add_signed(lines)
-            .min(count.saturating_sub(shown));
-    }
-
     fn paint_content(&self, canvas: &mut Canvas, content: Rect) {
         let Some(question) = self.question() else {
             return;
@@ -538,6 +553,16 @@ impl ChoiceWindow {
                 &choice::RadioStyle::standard().focused(self.focus == Focus::Programs && chosen),
             );
         }
+        let bar = self.program_bar(content);
+        let style = scrollbar::Look::standard();
+        bar.paint(
+            canvas,
+            if self.programs.held() {
+                style.lit()
+            } else {
+                style
+            },
+        );
         if let Some(area) = self.remember_row(content) {
             controls::styled_check_box(
                 canvas,
@@ -610,8 +635,10 @@ impl Application for ChoiceWindow {
         let mut canvas = frame.canvas();
         self.size = canvas.size();
         self.text.set_scale(canvas.scale());
-        let extent = self.with_layout(|_, _, placed| placed.message_extent);
+        let (extent, programs) =
+            self.with_layout(|_, _, placed| (placed.message_extent, self.extent(placed.content)));
         self.message.clamp(extent);
+        self.programs.clamp(programs);
         canvas.fill(
             Rect::new(0, 0, self.size.0, self.size.1),
             theme::role_background(),
@@ -642,6 +669,21 @@ impl Application for ChoiceWindow {
         self.size = (width, height);
     }
 
+    fn appearance_changed(&mut self, desk: &mut Desk<Self>, layout_changed: bool) {
+        desk.set_title(self.window, locale::text("Open with"));
+        if layout_changed {
+            // Whatever the pointer was over or held may have moved from under it.
+            self.hovered = None;
+            self.pressed = None;
+            self.message.release();
+            self.programs.release();
+            if let Some(index) = self.selected() {
+                self.keep_in_view(index);
+            }
+        }
+        desk.redraw(self.window);
+    }
+
     fn scale_changed(&mut self, _: &mut Desk<Self>, _: WindowId, scale: i32) {
         self.text.set_scale(scale);
     }
@@ -659,21 +701,26 @@ impl Application for ChoiceWindow {
         const PAGE_UP: u32 = 0xff55;
         const PAGE_DOWN: u32 = 0xff56;
         const END: u32 = 0xff57;
-        let page = self.with_layout(|_, _, placed| Self::shown(placed.content));
+        let page = self.with_layout(|_, _, placed| self.extent(placed.content).viewport);
         let page = isize::try_from(page).unwrap_or(1);
         match key.keysym() {
             TAB | BACK_TAB => {
                 self.step_focus(key.modifiers.shift || key.keysym() == BACK_TAB);
             }
             ESCAPE if !key.repeat => self.leave(desk),
-            RETURN | KEYPAD_ENTER if !key.repeat => match self.focus {
-                Focus::Answer(index) => {
+            RETURN | KEYPAD_ENTER | SPACE
+                if !key.repeat && matches!(self.focus, Focus::Answer(_)) =>
+            {
+                if let Focus::Answer(index) = self.focus {
                     if let Some((answer, button)) = self.words().answers.get(index).copied() {
                         if button.enabled {
                             self.answer(desk, answer);
                         }
                     }
                 }
+            }
+            RETURN | KEYPAD_ENTER if !key.repeat => match self.focus {
+                Focus::Answer(_) => {}
                 Focus::Remember => self.toggle_remember(),
                 Focus::Programs if self.finished() => self.leave(desk),
                 Focus::Programs => self.confirm(desk),
@@ -694,6 +741,12 @@ impl Application for ChoiceWindow {
     fn pointer(&mut self, desk: &mut Desk<Self>, window: WindowId, event: &PointerEvent) -> bool {
         let (x, y) = event.position;
         let hit = self.hit(x, y);
+        let (programs_bar, programs) = self.with_layout(|_, _, placed| {
+            (
+                self.program_bar(placed.content),
+                self.extent(placed.content),
+            )
+        });
         let (message, bar, extent, line) = self.with_layout(|_, _, placed| {
             (
                 placed.message,
@@ -708,13 +761,22 @@ impl Application for ChoiceWindow {
             {
                 self.pressed = None;
             }
+            PointerEventKind::Press { button, .. }
+                if *button == BTN_LEFT && self.programs.press(programs_bar, x, y, programs) =>
+            {
+                self.pressed = None;
+            }
             PointerEventKind::Motion { .. } if self.message.held() => {
                 self.message.drag(bar, x, y, extent);
             }
+            PointerEventKind::Motion { .. } if self.programs.held() => {
+                self.programs.drag(programs_bar, x, y, programs);
+            }
             PointerEventKind::Release { button, .. }
-                if *button == BTN_LEFT && self.message.release() => {}
+                if *button == BTN_LEFT && (self.message.release() || self.programs.release()) => {}
             PointerEventKind::Leave { .. } => {
                 self.message.release();
+                self.programs.release();
                 self.hovered = None;
                 self.pressed = None;
             }
@@ -764,12 +826,12 @@ impl Application for ChoiceWindow {
                     .wheel_lines(Wheel::of(vertical), 3, line, extent);
             }
             PointerEventKind::Axis { vertical, .. } => {
-                let rows = self.wheel.distance(
+                self.programs.wheel(
                     Wheel::of(vertical),
                     1,
                     f64::from(theme::row_height().max(1)),
+                    programs,
                 );
-                self.scroll_by(rows);
             }
             _ => return false,
         }
@@ -862,51 +924,75 @@ impl Application for ChoiceWindow {
 /// of view. Displays resource single-line with hidden characters named (and middle-elided paths)
 /// while keeping exact bytes in `question`.
 fn describe(question: &Question) -> String {
-    let (what, label, shown, file) = match &question.resource {
+    let (opened, label, shown, file) = match &question.resource {
         // A link is shown whole: its start is what it is judged by, and its
         // end may be the end of a long host name.
         Resource::Uri { uri } => {
             let uri = String::from_utf8_lossy(uri);
             let shown = hidden_characters::on_one_line(&uri).into_owned();
-            ("this link", "Link", shown, false)
+            (
+                [
+                    "The sandboxed program {application} asked to open this link.",
+                    "You opened this link.",
+                    "A program asked to open this link.",
+                ],
+                "Link:",
+                shown,
+                false,
+            )
         }
         Resource::File { path, directory } => {
             let shown = shown_keeping_end(&String::from_utf8_lossy(path));
             if *directory {
-                ("this folder", "Folder", shown, false)
+                (
+                    [
+                        "The sandboxed program {application} asked to open this folder.",
+                        "You opened this folder.",
+                        "A program asked to open this folder.",
+                    ],
+                    "Folder:",
+                    shown,
+                    false,
+                )
             } else {
-                ("this file", "File", shown, true)
+                (
+                    [
+                        "The sandboxed program {application} asked to open this file.",
+                        "You opened this file.",
+                        "A program asked to open this file.",
+                    ],
+                    "File:",
+                    shown,
+                    true,
+                )
             }
         }
     };
     let mut lines = vec![match &question.remember {
         Remember::Caller { application } => {
-            format!("The sandboxed program {application} asked to open {what}.")
+            locale::format(opened[0], &[("application", application)])
         }
-        Remember::ThisFile => format!("You opened {what}."),
-        Remember::Default | Remember::Never => format!("A program asked to open {what}."),
+        Remember::ThisFile => locale::text(opened[1]).to_owned(),
+        Remember::Default | Remember::Never => locale::text(opened[2]).to_owned(),
     }];
     match question.remember {
         Remember::Never => lines.push(
-            "Opening this file can run it as a program, so SeedDesk asks every \
-             time a program wants a file of this kind opened."
+            locale::text("Opening this file can run it as a program, so SeedDesk asks every time a program wants a file of this kind opened.")
                 .to_owned(),
         ),
         Remember::ThisFile => lines.push(
-            "The program that opens a file of this kind runs it, so SeedDesk asks \
-             which one to use. The program you pick opens this same file next time \
-             without asking, until the file is moved, copied, replaced or changed."
+            locale::text("The program that opens a file of this kind runs it, so SeedDesk asks which one to use. The program you pick opens this same file next time without asking, until the file is moved, copied, replaced or changed.")
                 .to_owned(),
         ),
         Remember::Default | Remember::Caller { .. } => {}
     }
     if file {
-        lines.push(format!("Kind: {}", question.mime_type));
+        lines.push(format!("{} {}", locale::text("Kind:"), question.mime_type));
         if question.writable {
-            lines.push("The program you choose may change this file.".to_owned());
+            lines.push(locale::text("The program you choose may change this file.").to_owned());
         }
     }
-    lines.push(format!("{label}: {shown}"));
+    lines.push(format!("{} {shown}", locale::text(label)));
     lines.join("\n")
 }
 
@@ -945,12 +1031,7 @@ fn shown_keeping_end(path: &str) -> String {
 }
 
 fn left_out(question: &Question) -> Option<String> {
-    (question.omitted > 0).then(|| {
-        format!(
-            "{} more programs were left out of this list.",
-            regional::integer(question.omitted)
-        )
-    })
+    (question.omitted > 0).then(|| locale::plural("choice.omitted", question.omitted))
 }
 
 /// One program as the list offers it: its name, and its exact identity,
@@ -963,35 +1044,40 @@ fn program_label(handler: &Handler) -> String {
     }
     let mut notes = vec![handler.association_id()];
     if handler.default {
-        notes.push("set to open these now".to_owned());
+        notes.push(locale::text("set to open these now").to_owned());
     }
     if !handler.claims {
-        notes.push("does not say it opens these".to_owned());
+        notes.push(locale::text("does not say it opens these").to_owned());
     }
     if handler.sandbox.is_some() {
-        notes.push("runs in a sandbox".to_owned());
+        notes.push(locale::text("runs in a sandbox").to_owned());
     }
     label.push_str(&format!(" ({})", notes.join(", ")));
     label
 }
 
 fn remember_label(question: &Question) -> String {
+    let kind = question.mime_type.as_str();
     match &question.resource {
-        Resource::Uri { .. } => match question.mime_type.strip_prefix("x-scheme-handler/") {
-            Some(scheme) => format!("Always open {scheme}: links with this program"),
-            None => "Always open links like this with this program".to_owned(),
+        Resource::Uri { .. } => match kind.strip_prefix("x-scheme-handler/") {
+            Some(scheme) => locale::format(
+                "Always open {scheme}: links with this program",
+                &[("scheme", scheme)],
+            ),
+            None => locale::text("Always open links like this with this program").to_owned(),
         },
         Resource::File {
             directory: true, ..
-        } => "Always open folders with this program".to_owned(),
+        } => locale::text("Always open folders with this program").to_owned(),
         Resource::File { .. } => match &question.remember {
-            Remember::Caller { application } => format!(
-                "Always open {} files from {application} with this program",
-                question.mime_type
+            Remember::Caller { application } => locale::format(
+                "Always open {kind} files from {application} with this program",
+                &[("kind", kind), ("application", application)],
             ),
-            Remember::Default | Remember::Never | Remember::ThisFile => {
-                format!("Always open {} files with this program", question.mime_type)
-            }
+            Remember::Default | Remember::Never | Remember::ThisFile => locale::format(
+                "Always open {kind} files with this program",
+                &[("kind", kind)],
+            ),
         },
     }
 }

@@ -29,5 +29,6 @@
   "unconfirmed": "A área de trabalho não respondeu a tempo, então não se sabe se sua última alteração foi feita. Atualize para ver o que vale agora.",
   "invalid-reply": "Não foi possível ler a resposta da área de trabalho. Atualize para tentar novamente.",
   "invalid-selection": "Essa escolha não corresponde mais ao que a área de trabalho mostra. Atualize e escolha novamente.",
-  "desktop-problem": "A área de trabalho relatou um problema com as escolhas de notificação:"
+  "desktop-problem": "A área de trabalho relatou um problema com as escolhas de notificação:",
+  "unsaved-what": "as escolhas de notificações"
 }

@@ -222,14 +222,16 @@ fn a_repaint_matches_a_whole_redraw_through_every_kind_of_change() {
         // again.
         let asking = WindowQuestion::Archive(ArchiveConfirmation {
             scroll: 0,
-            chat: chats[0].identity().to_owned(),
-            title: chats[0].chat.title(),
-            concerns: vec![
-                ArchiveConcern::Working,
-                ArchiveConcern::Uncommitted,
-                ArchiveConcern::Unmerged,
-            ],
-            keeps_worktree: false,
+            chats: vec![crate::ConcernedChat {
+                chat: chats[0].identity().to_owned(),
+                title: chats[0].chat.title(),
+                concerns: vec![
+                    ArchiveConcern::Working,
+                    ArchiveConcern::Uncommitted,
+                    ArchiveConcern::Unmerged,
+                ],
+                keeps_worktree: false,
+            }],
         });
         let mut archiving = base(&chats);
         archiving.window_question = Some(&asking);

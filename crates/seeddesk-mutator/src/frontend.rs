@@ -14,14 +14,16 @@ use crate::approve_dependency_release;
 use crate::archive_concerns;
 use crate::archive_confirmation_layout;
 use crate::archive_confirmation_press;
+use crate::archive_menu_item;
 use crate::archive_toggle_area;
 use crate::archive_view_toggle_area;
 use crate::archive_workspace_filter_area;
 use crate::archive_workspace_filter_band;
 use crate::arrows_walk_the_message_history;
-use crate::attention_badge_area;
 use crate::attention_events;
+use crate::attention_press_area;
 use crate::attention_sign_shown;
+use crate::attention_snapshot;
 use crate::attention_snapshot_published;
 use crate::authoritative_gate_status_text;
 use crate::background_tasks_stop_area;
@@ -161,12 +163,11 @@ use crate::landed_chat_identities;
 use crate::layout_transcript;
 use crate::listed_chat_positions;
 use crate::manager_back_area;
-use crate::manager_banner;
 use crate::manager_decision_layout;
 use crate::manager_dependency_approve_label;
 use crate::manager_dependency_decline_label;
 use crate::manager_dependency_draft_text;
-use crate::manager_dependency_layout;
+use crate::manager_dependency_layout_from;
 use crate::manager_detail_layout;
 use crate::manager_entry_identity;
 use crate::manager_entry_text;
@@ -387,6 +388,7 @@ use crate::ClickTarget;
 use crate::CodeCopyView;
 use crate::CodeHit;
 use crate::Color;
+use crate::ConcernedChat;
 use crate::ConversationCore;
 use crate::CoordinatorDecisionWire;
 use crate::Damage;
@@ -735,6 +737,7 @@ use merge_repair::{
     MERGE_REPAIR_STEP_HOLD,
 };
 mod header_panel;
+mod held_lists;
 mod manager_operations;
 mod navigation;
 pub(crate) mod notice;
@@ -770,9 +773,9 @@ mod window_control;
 pub(crate) use clipboard::{
     bounded_settings_path_text, composed_pasted_draft, copy_clipboard_bytes,
     editor_bytes_after_replacement, offered_mime_summary, preferred_paste_form,
-    prepare_pasted_picture, read_clipboard_content, read_dropped_file_uri, split_pasted_references,
-    try_attachment_message_text, PastedDraftReferences, PastedReference, PastedRun,
-    PreparedWishlist,
+    prepare_pasted_picture, read_clipboard_content, read_dropped_file_uris,
+    split_pasted_references, try_attachment_message_text, PastedDraftReferences, PastedReference,
+    PastedRun, PreparedWishlist,
 };
 #[cfg(test)]
 use clipboard::{decode_wishlist_clipboard, wishlist_snapshot};
@@ -824,8 +827,8 @@ pub(crate) use changed_files::{
 };
 pub(crate) use changed_files::{
     ChangedFile, ChangedFilesOperation, ChangedFilesOperationOutput, ChangedFilesOperationRequest,
-    ChangedFilesOperationResult, ChangedFilesRepository, PendingChangedFilesOperation,
-    PendingChangedFilesOperationKind,
+    ChangedFilesOperationResult, ChangedFilesRepository, ChangedLines,
+    PendingChangedFilesOperation, PendingChangedFilesOperationKind,
 };
 mod auxiliary;
 mod directory_open;
@@ -916,8 +919,8 @@ mod subagent_limits;
 use changed_files::{
     changed_file_diff, changed_file_diff_with, chat_work, describe_chat_work, describe_file_review,
     numstat_lines, own_commit_counts, own_commit_statuses, parse_branch_reflog, untracked_lines,
-    BranchHistoryFacts, ChangeReview, ChangedLines, ChatWork, DiffContext, FileChange,
-    RebaseRecord, WorktreeChange, BINARY_SNIFF_BYTES,
+    BranchHistoryFacts, ChangeReview, ChatWork, DiffContext, FileChange, RebaseRecord,
+    WorktreeChange, BINARY_SNIFF_BYTES,
 };
 #[cfg(test)]
 use chat_catalog::{
@@ -964,7 +967,8 @@ pub(crate) use state::{
     WindowMenuEntry,
 };
 use state::{
-    named_cursor, FrontendWorkers, HeaderReveal, SettlingChatDrop, WorkspaceCleanupInputs,
+    named_cursor, DroppedFiles, FrontendWorkers, HeaderReveal, SettlingChatDrop,
+    WorkspaceCleanupInputs,
 };
 pub(crate) use usage_wait::UsageWaitHosts;
 

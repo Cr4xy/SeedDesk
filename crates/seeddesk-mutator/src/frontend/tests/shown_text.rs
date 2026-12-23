@@ -455,3 +455,39 @@ fn a_sweep_over_the_conversation_keeps_its_own_selection_and_copy() {
         "{copied:?} is the swept part of {expected:?}"
     );
 }
+
+#[test]
+fn a_code_block_s_language_is_text_to_select_and_no_part_of_the_code() {
+    seeddesk_test_seal::seal_test!();
+    let (mut window, index) = window_with_a_chat();
+    window.mutator.chats[index].chat.messages.push(test_message(
+        Speaker::Agent,
+        "```python\nprint(1)\nprint(2)\n```",
+    ));
+    window.mutator.chats[index].chat.invalidate_layout();
+    window.mutator.frames.invalidate();
+    window.draw();
+    let language = shown_line(&window, "python");
+    let (from, to) = (
+        point_at(&window, &language, 0),
+        point_at(&window, &language, "python".len()),
+    );
+    let Some(target @ ClickTarget::TranscriptCode(hit)) = window.mutator.click_target(from) else {
+        panic!("the bar is a part of the code block");
+    };
+    assert!(hit.bar && !hit.control);
+    assert_eq!(target.text_role(), crate::TextRole::Plain);
+    let copy = ClickTarget::TranscriptCode(crate::CodeHit {
+        control: true,
+        ..hit
+    });
+    assert_eq!(copy.text_role(), crate::TextRole::Control);
+
+    window.sweep(from, to);
+    window.ctrl_key(Keysym::c);
+    assert_eq!(window.copied_text().as_deref(), Some("python"));
+    assert!(
+        window.mutator.chats[index].chat.selection.is_none(),
+        "sweeping the bar selected the code under it"
+    );
+}

@@ -31,6 +31,8 @@ pub struct Link {
     pub start: Spot,
     pub end: Spot,
     pub address: String,
+    /// True for explicit `OSC 8` hyperlinks whose display text can differ from `address`.
+    pub explicit: bool,
 }
 
 impl Link {
@@ -53,11 +55,14 @@ struct Placed {
 /// word-boundary character, avoiding wasted reads beyond any reachable address.
 const READ_AROUND: usize = MAX_ADDRESS_CHARACTERS + 2;
 
-/// Returns the address at (line, column), reading only visible, non-concealed cells so a clicked
-/// link never exceeds what the person can see.
+/// Returns the address at (line, column), preferring explicit `OSC 8` hyperlinks and falling back
+/// to visible plain-text http/https URLs. Concealed cells never yield links.
 #[must_use]
 pub fn at(screen: &Screen, line: u64, column: usize) -> Option<Link> {
     let row = screen.row_of(line)?;
+    if let Some(link) = explicit_at(screen, row, line, column) {
+        return Some(link);
+    }
     let (first, last, unread_before, unread_after) = wrapped_rows(screen, row)?;
     let mut clusters = Vec::new();
     let mut here = None;
@@ -132,6 +137,97 @@ pub fn at(screen: &Screen, line: u64, column: usize) -> Option<Link> {
         start: placed[start].start,
         end: placed[end - 1].end,
         address: characters[start..end].iter().collect(),
+        explicit: false,
+    })
+}
+
+fn explicit_at(screen: &Screen, row: usize, line: u64, column: usize) -> Option<Link> {
+    let first_visible = screen.first_visible_row();
+    let visible_end = (first_visible + screen.rows).min(screen.total_rows());
+    if row < first_visible || row >= visible_end {
+        return None;
+    }
+    let content = screen.line(row)?;
+    if column >= content.logical_columns()
+        || content
+            .cell(column)
+            .style
+            .attributes
+            .holds(Attributes::HIDDEN)
+    {
+        return None;
+    }
+    let link_id = content.link_at(column);
+    let target = screen.link_target(link_id)?;
+    let matches_link = |other_id: u32| -> bool {
+        if other_id == 0 {
+            return false;
+        }
+        if other_id == link_id {
+            return true;
+        }
+        target.id.is_some() && screen.link_target(other_id) == Some(target)
+    };
+
+    let (mut start_row, mut start_col) = (row, column);
+    while start_col > 0 && matches_link(content.link_at(start_col - 1)) {
+        start_col -= 1;
+    }
+    if start_col == 0 {
+        while start_row > first_visible {
+            let prev = screen.line(start_row - 1)?;
+            let prev_cols = prev.logical_columns();
+            if !prev.wrapped || prev_cols == 0 || !matches_link(prev.link_at(prev_cols - 1)) {
+                break;
+            }
+            start_row -= 1;
+            let mut col = prev_cols - 1;
+            while col > 0 && matches_link(prev.link_at(col - 1)) {
+                col -= 1;
+            }
+            start_col = col;
+            if start_col > 0 {
+                break;
+            }
+        }
+    }
+
+    let (mut end_row, mut end_col) = (row, column + 1);
+    let cols = content.logical_columns();
+    while end_col < cols && matches_link(content.link_at(end_col)) {
+        end_col += 1;
+    }
+    if end_col == cols && content.wrapped {
+        while end_row + 1 < visible_end {
+            let next = screen.line(end_row + 1)?;
+            let next_cols = next.logical_columns();
+            if next_cols == 0 || !matches_link(next.link_at(0)) {
+                break;
+            }
+            end_row += 1;
+            let mut col = 1;
+            while col < next_cols && matches_link(next.link_at(col)) {
+                col += 1;
+            }
+            end_col = col;
+            if end_col < next_cols || !next.wrapped {
+                break;
+            }
+        }
+    }
+
+    let _ = line;
+    Some(Link {
+        start: Spot {
+            line: screen.number_of(start_row),
+            column: start_col,
+        },
+        end: Spot {
+            line: screen.number_of(end_row),
+            column: end_col,
+        },
+        address: target.uri.clone(),
+        explicit: true,
     })
 }
 
@@ -219,14 +315,16 @@ fn address_end(characters: &[char], start: usize) -> Option<usize> {
         }
     }
     // Counts excess closing over opening delimiters once so trailing-bracket trimming stays O(n).
-    let (mut parentheses, mut brackets) = characters[start..end].iter().fold(
-        (0_isize, 0_isize),
-        |(parentheses, brackets), character| match character {
-            '(' => (parentheses - 1, brackets),
-            ')' => (parentheses + 1, brackets),
-            '[' => (parentheses, brackets - 1),
-            ']' => (parentheses, brackets + 1),
-            _ => (parentheses, brackets),
+    let (mut parentheses, mut brackets, mut braces) = characters[start..end].iter().fold(
+        (0_isize, 0_isize, 0_isize),
+        |(parentheses, brackets, braces), character| match character {
+            '(' => (parentheses - 1, brackets, braces),
+            ')' => (parentheses + 1, brackets, braces),
+            '[' => (parentheses, brackets - 1, braces),
+            ']' => (parentheses, brackets + 1, braces),
+            '{' => (parentheses, brackets, braces - 1),
+            '}' => (parentheses, brackets, braces + 1),
+            _ => (parentheses, brackets, braces),
         },
     );
     while end > start {
@@ -235,6 +333,7 @@ fn address_end(characters: &[char], start: usize) -> Option<usize> {
             '.' | ',' | ':' | ';' | '!' | '?' | '"' | '\'' | '*' | '_' | '~' => true,
             ')' => parentheses > 0,
             ']' => brackets > 0,
+            '}' => braces > 0,
             _ => false,
         };
         if !sentences {
@@ -243,6 +342,7 @@ fn address_end(characters: &[char], start: usize) -> Option<usize> {
         match last {
             ')' => parentheses -= 1,
             ']' => brackets -= 1,
+            '}' => braces -= 1,
             _ => {}
         }
         end -= 1;
@@ -262,7 +362,7 @@ fn address_end(characters: &[char], start: usize) -> Option<usize> {
 /// holding a space is what a terminal writes where a program wrote nothing,
 /// and the angle brackets are how an address is set apart in prose.
 fn separates(character: char) -> bool {
-    character.is_whitespace() || character.is_control() || matches!(character, '<' | '>')
+    character.is_whitespace() || character.is_control() || matches!(character, '<' | '>' | '`')
 }
 
 #[cfg(test)]
@@ -358,6 +458,18 @@ mod tests {
         assert_eq!(
             found("<https://example.com/@a>"),
             Some("https://example.com/a".to_owned())
+        );
+        assert_eq!(
+            found("`https://example.com/@a`"),
+            Some("https://example.com/a".to_owned())
+        );
+        assert_eq!(
+            found("{url: https://example.com/@a}"),
+            Some("https://example.com/a".to_owned())
+        );
+        assert_eq!(
+            found("https://example.com/{i@d}"),
+            Some("https://example.com/{id}".to_owned())
         );
     }
 
@@ -603,5 +715,22 @@ mod tests {
             );
         }
         assert_eq!(at(&screen, 0, 10), None);
+    }
+
+    #[test]
+    fn explicit_osc8_links_resolve_custom_labels_wrapped_spans_and_ignore_concealed() {
+        let mut screen = Screen::new(10, 4);
+        screen.feed(
+            b"see \x1b]8;;https://seeddesk.example/guide\x1b\\the long label\x1b]8;;\x1b\\ end\r\n\x1b[8m\x1b]8;;https://hidden.example\x1b\\secret\x1b]8;;\x1b\\\x1b[0m",
+        );
+        let link = at(&screen, 0, 5).expect("explicit OSC 8 link");
+        assert!(link.explicit);
+        assert_eq!(link.address, "https://seeddesk.example/guide");
+        assert_eq!(link.start, Spot { line: 0, column: 4 });
+        assert_eq!(link.end, Spot { line: 1, column: 8 });
+        // Second row of the wrapped link resolves to the same full span.
+        assert_eq!(at(&screen, 1, 2), Some(link));
+        // Concealed OSC 8 link is never exposed.
+        assert_eq!(at(&screen, 2, 1), None);
     }
 }

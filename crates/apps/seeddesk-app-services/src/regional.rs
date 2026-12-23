@@ -1,6 +1,7 @@
 //! The person's display formats, read by the shell or a background session
 //! and refreshed away from painters. Files, identifiers and protocols keep
 //! their fixed forms.
+pub use seeddesk_locale::messages::untranslated;
 pub use seeddesk_locale::presentation::{
     initialize, layout_direction, preferences, preferences_available, with_layout_direction,
     with_preferences,

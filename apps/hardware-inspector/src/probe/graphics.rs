@@ -10,7 +10,7 @@
 use crate::format;
 use crate::machine::Machine;
 use crate::probe::util::{self, PciIdentity};
-use crate::report::{Category, Group};
+use crate::report::{Category, Group, Tone};
 use seeddesk_app_drawing::widget::WidgetSource;
 use seeddesk_app_drawing::widget_source;
 
@@ -116,12 +116,14 @@ pub fn adapter(machine: &Machine, card: &str) -> Group {
         "Graphics translation table",
         "gtt",
     );
-    group.optional(
-        crate::locale::label("Busy"),
-        machine
-            .number(&format!("{directory}/gpu_busy_percent"))
-            .map(|busy| format::percent(busy as f64 / 100.0)),
-    );
+    if let Some(busy) = machine.number(&format!("{directory}/gpu_busy_percent")) {
+        let fraction = busy as f64 / 100.0;
+        group.bar(
+            crate::locale::label("Busy"),
+            format::percent(fraction),
+            fraction,
+        );
+    }
     group.optional(
         crate::locale::label("Video engine busy"),
         machine
@@ -148,24 +150,35 @@ pub fn adapter(machine: &Machine, card: &str) -> Group {
     // Whatever the card's own sensors say, which is where a graphics card's
     // temperature really lives.
     for sensors in util::hwmon_directories(machine, &directory) {
-        group.optional(
-            crate::locale::label("Temperature"),
-            machine
-                .signed(&format!("{sensors}/temp1_input"))
-                .map(format::millidegrees),
-        );
-        group.optional(
-            crate::locale::label("Junction temperature"),
-            machine
-                .signed(&format!("{sensors}/temp2_input"))
-                .map(format::millidegrees),
-        );
-        group.optional(
-            crate::locale::label("Memory temperature"),
-            machine
-                .signed(&format!("{sensors}/temp3_input"))
-                .map(format::millidegrees),
-        );
+        for index in 1..=3 {
+            let Some(temp) = machine.signed(&format!("{sensors}/temp{index}_input")) else {
+                continue;
+            };
+            let formatted = format::millidegrees(temp);
+            let label = machine.line(&format!("{sensors}/temp{index}_label"));
+            match label.as_deref().map(str::to_ascii_lowercase).as_deref() {
+                Some("edge") => group.row(crate::locale::label("Temperature"), formatted),
+                Some("junction") => {
+                    group.row(crate::locale::label("Junction temperature"), formatted)
+                }
+                Some("mem" | "memory") => {
+                    group.row(crate::locale::label("Memory temperature"), formatted)
+                }
+                Some(_) => group.explained(
+                    label.unwrap_or_default(),
+                    formatted,
+                    Tone::Normal,
+                    crate::help::sensor("temp"),
+                ),
+                None if index == 1 => group.row(crate::locale::label("Temperature"), formatted),
+                None => group.explained(
+                    format!("temp{index}"),
+                    formatted,
+                    Tone::Normal,
+                    crate::help::sensor("temp"),
+                ),
+            }
+        }
         group.optional(
             crate::locale::label("Fan"),
             machine
@@ -176,6 +189,7 @@ pub fn adapter(machine: &Machine, card: &str) -> Group {
             crate::locale::label("Power draw"),
             machine
                 .signed(&format!("{sensors}/power1_average"))
+                .or_else(|| machine.signed(&format!("{sensors}/power1_input")))
                 .map(format::microwatts),
         );
         group.optional(
@@ -367,6 +381,39 @@ mod tests {
         );
         let category = category(&scratch.machine());
         assert_eq!(category.summary, "AMD (ATI) \u{b7} amdgpu");
+    }
+
+    #[test]
+    fn gpu_reads_power1_input_fallback_and_uses_real_temperature_labels() {
+        let scratch = Scratch::new("graphics-rdna3-sensors");
+        scratch.write_under(
+            "sys/class/drm/card0/device",
+            &[
+                ("vendor", "0x1002\n"),
+                ("device", "0x744c\n"),
+                ("uevent", "DRIVER=amdgpu\n"),
+                ("hwmon/hwmon4/temp1_input", "44000\n"),
+                ("hwmon/hwmon4/temp1_label", "edge\n"),
+                ("hwmon/hwmon4/temp2_input", "59000\n"),
+                ("hwmon/hwmon4/temp2_label", "junction\n"),
+                ("hwmon/hwmon4/temp3_input", "51000\n"),
+                ("hwmon/hwmon4/temp3_label", "soc\n"),
+                ("hwmon/hwmon4/power1_input", "42500000\n"),
+            ],
+        );
+        let category = category(&scratch.machine());
+        let card = &category.groups[0];
+        assert_eq!(value(card, "Temperature"), "44.0 \u{b0}C");
+        assert_eq!(value(card, "Junction temperature"), "59.0 \u{b0}C");
+        assert_eq!(value(card, "soc"), "51.0 \u{b0}C");
+        assert!(
+            !card
+                .rows
+                .iter()
+                .any(|row| row.label == "Memory temperature"),
+            "non-memory sensor labels must not be renamed to Memory temperature"
+        );
+        assert_eq!(value(card, "Power draw"), "42.50 W");
     }
 
     #[test]

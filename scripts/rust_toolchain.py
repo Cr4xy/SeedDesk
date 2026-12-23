@@ -2,7 +2,7 @@
 """The exact Rust release SeedDesk builds with, and what Rust has released since.
 
 `rust-toolchain.toml` at the top of a checkout names one stable release, the
-profile it is installed with and its extra components. `scripts/cargo.sh`
+profile it is installed with, its extra components and any extra targets. `scripts/cargo.sh`
 reads the same `channel` line and names that release in every rustup call, so
 the compiler is part of the commit rather than of whichever machine builds it:
 a gate keys its proofs on the compiler its own tree pins, and a newer release
@@ -18,9 +18,9 @@ by both.
 This module is the one reader and writer of that file for Python, and owns the
 rest of what a pinned toolchain needs:
 
-- `install` installs the checkout's pinned release with its profile and
-  components, beside every other installed toolchain. `scripts/cargo.sh
-  install-toolchain` runs it, so a fresh machine gets exactly the pin.
+- `install` installs the checkout's pinned release with its profile,
+  components and targets, and the staged targets (`STAGED_TARGETS`), beside
+  every other installed toolchain. `scripts/cargo.sh install-toolchain` runs it.
 - `scan` is what the Mutator's background scan runs over the canonical
   checkout: it compares the pin with the newest stable release Rust has
   published and writes the notice the desktop shows as a warning, whose press
@@ -57,7 +57,7 @@ from __future__ import annotations
 # fixture-dependency: config/rustup-selector.json
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 import os
 from pathlib import Path
@@ -108,6 +108,14 @@ CHANNEL_LINE = re.compile(r'^channel = "([0-9]+\.[0-9]+\.[0-9]+)"$', re.MULTILIN
 RELEASE = re.compile(r"\A([0-9]+)\.([0-9]+)\.([0-9]+)\Z")
 PROFILES = frozenset({"minimal", "default", "complete"})
 COMPONENT = re.compile(r"\A[a-z0-9][a-z0-9-]{0,63}\Z")
+TARGET = re.compile(r"\A[a-z0-9][a-z0-9_-]{0,63}\Z")
+#: Targets every installation adds although no pin names them yet. A gate reads
+#: the account's store read-only, so a commit that pins a new target can pass
+#: only where that target is already installed: a target is listed here first,
+#: launches install it on every machine that builds, and the commit that pins it
+#: empties this list again. Only installing reads it. No check, build or proof
+#: key asks for a target the pin does not name.
+STAGED_TARGETS: tuple[str, ...] = ()
 
 #: Where rustup itself reads what the `stable` channel currently is.
 #: rolling by design: it names whichever release is current.
@@ -275,6 +283,19 @@ class Pin:
     release: str
     profile: str
     components: tuple[str, ...]
+    targets: tuple[str, ...] = ()
+
+
+def desired_targets(pin: Pin) -> tuple[str, ...]:
+    """What an installation adds: the pin's targets, then the staged ones it does not name."""
+
+    return tuple(dict.fromkeys((*pin.targets, *STAGED_TARGETS)))
+
+
+def staged_pin(pin: Pin) -> Pin:
+    """`pin` with every target an installation adds, for asking whether one is still due."""
+
+    return replace(pin, targets=desired_targets(pin))
 
 
 def release_key(release: str) -> tuple[int, int, int]:
@@ -299,7 +320,7 @@ def parse_pin(text: str) -> Pin:
     if set(document) != {"toolchain"} or not isinstance(document["toolchain"], dict):
         raise PinError(f"{PIN_FILE} must hold exactly one [toolchain] table")
     table = document["toolchain"]
-    unknown = set(table) - {"channel", "profile", "components"}
+    unknown = set(table) - {"channel", "profile", "components", "targets"}
     if unknown:
         raise PinError(f"{PIN_FILE} names settings SeedDesk does not use: {', '.join(sorted(unknown))}")
     channel = table.get("channel")
@@ -319,7 +340,15 @@ def parse_pin(text: str) -> Pin:
         raise PinError(f"{PIN_FILE} components must be a list of rustup component names")
     if len(set(components)) != len(components):
         raise PinError(f"{PIN_FILE} names a component twice")
-    return Pin(release=channel, profile=profile, components=tuple(components))
+    targets = table.get("targets", [])
+    # rustup target add treats "all" as a wildcard installing every available target.
+    if not isinstance(targets, list) or not all(
+        isinstance(target, str) and TARGET.match(target) and target != "all" for target in targets
+    ):
+        raise PinError(f"{PIN_FILE} targets must be a list of rustup target names")
+    if len(set(targets)) != len(targets):
+        raise PinError(f"{PIN_FILE} names a target twice")
+    return Pin(release=channel, profile=profile, components=tuple(components), targets=tuple(targets))
 
 
 def read_pin(root: Path) -> Pin:
@@ -418,6 +447,18 @@ def has_toolchain_store(home: Path) -> bool:
     return True
 
 
+def has_rustup_store(environment: dict[str, str] | None = None) -> bool:
+    """Whether the selected rustup store already has its settings file."""
+
+    if environment is None:
+        return has_toolchain_store(trusted_home())
+    if "RUSTUP_HOME" in environment:
+        return (Path(environment["RUSTUP_HOME"]) / "settings.toml").is_file()
+    if "HOME" in environment:
+        return (Path(environment["HOME"]) / ".rustup" / "settings.toml").is_file()
+    return True
+
+
 def installed_release(toolchain: str, environment: dict[str, str] | None = None) -> str | None:
     """Returns the actual `rustc` release for `toolchain` or None; sets RUSTUP_AUTO_INSTALL=0 so
     probing never auto-installs or mutates the store.
@@ -441,27 +482,122 @@ def installed_release(toolchain: str, environment: dict[str, str] | None = None)
     return match.group(1)
 
 
+def installed_targets(toolchain: str, environment: dict[str, str] | None = None) -> frozenset[str] | None:
+    """Returns the targets installed for `toolchain`, or None when the store or toolchain is
+    absent. Never creates or mutates a rustup store.
+    """
+
+    if not has_rustup_store(environment):
+        return None
+    environment = dict(rustup_environment() if environment is None else environment)
+    environment["RUSTUP_AUTO_INSTALL"] = "0"
+    try:
+        completed = subprocess.run(
+            rustup_command("target", "list", "--installed", "--toolchain", toolchain),
+            cwd="/", env=environment, stdin=subprocess.DEVNULL, capture_output=True,
+            text=True, timeout=RUSTUP_ANSWER_SECONDS, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise ToolchainError(f"rustup could not list targets for Rust {toolchain}: {error}") from error
+    if completed.returncode != 0:
+        return None
+    return frozenset(line.strip() for line in completed.stdout.splitlines() if line.strip())
+
+
+def missing_targets(pin: Pin, environment: dict[str, str] | None = None, *,
+                    release: str | None = None) -> tuple[str, ...]:
+    """Pinned targets absent from `release` (defaulting to `pin.release`), in pin order."""
+
+    if not pin.targets:
+        return ()
+    target_release = pin.release if release is None else release
+    installed = installed_targets(target_release, environment)
+    if installed is None:
+        return pin.targets
+    return tuple(target for target in pin.targets if target not in installed)
+
+
+def pin_problem(pin: Pin, environment: dict[str, str] | None = None, *,
+                release: str | None = None) -> str | None:
+    """Plain reason why `release` (defaulting to `pin.release`) and `pin.targets` are incomplete
+    in the selected rustup store, or None when ready. Never creates or mutates a store.
+    """
+
+    target_release = pin.release if release is None else release
+    if not has_rustup_store(environment):
+        return f"this account has not installed Rust {target_release}, the release SeedDesk pins"
+    if installed_release(target_release, environment) != target_release:
+        return f"this account has not installed Rust {target_release}, the release SeedDesk pins"
+    missing = missing_targets(pin, environment, release=target_release)
+    if missing:
+        return f"Rust {target_release} is missing pinned target(s) {', '.join(missing)}"
+    return None
+
+
+def pin_complete(pin: Pin, environment: dict[str, str] | None = None, *,
+                 release: str | None = None) -> bool:
+    """Whether `release` (defaulting to `pin.release`) and every target in `pin.targets` are
+    installed in the selected rustup store, without creating or mutating any store.
+    """
+
+    return pin_problem(pin, environment, release=release) is None
+
+
 def install_command(pin: Pin, release: str) -> list[str]:
 
     release_key(release)
     command = rustup_command("toolchain", "install", release, "--profile", pin.profile, "--no-self-update")
     for component in pin.components:
         command += ["--component", component]
+    for target in pin.targets:
+        command += ["--target", target]
     return command
 
 
 def prepare_toolchain(pin: Pin, release: str, environment: dict[str, str], run_command) -> None:
-    """Ensures `release` and `pin.components` are installed, delegating execution to `run_command`
-    so scripted turns keep their log and cancel handling.
+    """Ensures `release`, `pin.components` and every desired target are installed, delegating
+    execution to `run_command` so scripted turns keep their log and cancel handling.
     """
+    _prepare(staged_pin(pin), release, environment, run_command)
+
+
+def _prepare(pin: Pin, release: str, environment: dict[str, str], run_command) -> None:
     if installed_release(release, environment) == release:
         if pin.components:
             run_command(f"completing Rust {release}'s components",
                         rustup_command("component", "add", "--toolchain", release, *pin.components))
+        if pin.targets:
+            run_command(f"completing Rust {release}'s targets",
+                        rustup_command("target", "add", "--toolchain", release, *pin.targets))
     else:
         run_command(f"installing Rust {release}", install_command(pin, release))
     if installed_release(release, environment) != release:
         raise ToolchainError(f"Rust {release} still does not run after preparing it")
+    if pin.targets:
+        missing = missing_targets(pin, environment, release=release)
+        if missing:
+            raise ToolchainError(
+                f"Rust {release} is still missing target(s) {', '.join(missing)} after preparing it"
+            )
+
+
+def prepare_for_launch(pin: Pin, environment: dict[str, str], run_command) -> None:
+    """Prepares what the pin names, then any staged target still missing. No build uses a staged
+    target yet, so one that cannot be installed is reported and stops no launch.
+    """
+
+    _prepare(pin, pin.release, environment, run_command)
+    if staged_pin(pin) == pin:
+        return
+    staged = missing_targets(staged_pin(pin), environment)
+    if not staged:
+        return
+    try:
+        run_command(f"adding {', '.join(staged)} to Rust {pin.release}",
+                    rustup_command("target", "add", "--toolchain", pin.release, *staged))
+    except ToolchainError as error:
+        print(f"{error}. Nothing SeedDesk builds needs it yet; the next launch tries again.",
+              file=sys.stderr, flush=True)
 
 
 def installed_releases(environment: dict[str, str] | None = None) -> list[str]:
@@ -722,9 +858,9 @@ def revision_pin(root: Path, revision: str) -> Pin | None:
 
 
 def install(root: Path, revision: str | None = None) -> None:
-    """Prepares the pinned release (or `revision`'s pin) and components; with `revision`, prints one
-    status sentence to stdout and sends rustup output to stderr because Mutator reads stdout as the
-    chat's voice.
+    """Prepares the pinned release (or `revision`'s pin), components and targets; with `revision`,
+    prints one status sentence to stdout and sends rustup output to stderr because Mutator reads
+    stdout as the chat's voice.
     """
     if revision is None:
         pin = read_pin(root)
@@ -743,7 +879,7 @@ def install(root: Path, revision: str | None = None) -> None:
         if completed.returncode != 0:
             raise ToolchainError(f"rustup failed while {step}")
 
-    prepare_toolchain(pin, pin.release, environment, run_command)
+    prepare_for_launch(pin, environment, run_command)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -756,6 +892,10 @@ def main(argv: list[str] | None = None) -> int:
     scan_parser.add_argument("--root", type=Path, required=True)
     scan_parser.add_argument("--notification", type=Path, required=True)
     scan_parser.add_argument("--record", type=Path, required=True)
+    targets_parser = commands.add_parser("targets", help="print the checkout's pinned rustup targets")
+    targets_parser.add_argument("--root", type=Path, required=True)
+    check_parser = commands.add_parser("check", help="verify the checkout's pinned release and targets are installed")
+    check_parser.add_argument("--root", type=Path, required=True)
     commands.add_parser("selector", help="print the verified rustup selector for scripts/cargo.sh")
     arguments = parser.parse_args(argv)
     if arguments.command == "selector":
@@ -769,6 +909,14 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if arguments.command == "install":
             install(root, arguments.revision)
+        elif arguments.command == "targets":
+            for target in read_pin(root).targets:
+                print(target)
+        elif arguments.command == "check":
+            problem = pin_problem(read_pin(root))
+            if problem is not None:
+                print(problem, file=sys.stderr)
+                return 1
         else:
             scan(root, arguments.notification, arguments.record)
     except (PinError, ToolchainError, OSError) as error:

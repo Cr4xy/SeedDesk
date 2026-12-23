@@ -1813,6 +1813,7 @@ impl Runtime {
                 background_layer: (!self.effects_disabled
                     && self.wayland.desktop_appearance.scene_plane != ScenePlane::Exclusive)
                     .then(|| (&mut background_layer, crate::clock::drawing_monotonic())),
+                daemon_background: None,
                 windows: &windows,
                 held_desktop: None,
                 // Captures and recordings show no particles, as no screen effect.
@@ -2362,6 +2363,7 @@ impl Runtime {
                 background_layer: (!self.effects_disabled
                     && self.wayland.desktop_appearance.scene_plane != ScenePlane::Exclusive)
                     .then(|| (&mut background_layer, crate::clock::drawing_monotonic())),
+                daemon_background: None,
                 windows: &windows,
                 held_desktop: None,
                 // Captures and recordings show no particles, as no screen effect.
@@ -2834,13 +2836,11 @@ impl Runtime {
             ));
         }
         // Uses the scanout glass helpers so fitted captures scale onto black identically to
-        // scanout, while `no_effects` omits any ongoing window transition effects.
-        let no_effects = GpuPrograms::default();
+        // scanout.
         if include_popups {
             for popup in &snapshot.popups {
                 elements.extend(window_popup_elements(
                     device.renderer,
-                    (&no_effects, &[]),
                     &snapshot,
                     popup,
                     live_region,
@@ -2850,7 +2850,6 @@ impl Runtime {
         }
         elements.extend(window_surface_elements(
             device.renderer,
-            (&no_effects, &[]),
             &snapshot,
             live_region,
             scale,

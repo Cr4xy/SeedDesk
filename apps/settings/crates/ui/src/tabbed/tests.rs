@@ -13,6 +13,8 @@ use seeddesk_app_drawing::text::Text;
 use seeddesk_app_widgets::commands::{Command, Table};
 use seeddesk_app_widgets::field_input::{Clipboard, Input};
 use seeddesk_app_widgets::keys::{self, KeyPress};
+use seeddesk_app_window::shell::Key;
+use seeddesk_ui::accessibility::pointer::{PointerOperation, PointerRectangle, PointerTarget};
 use seeddesk_ui::ButtonState;
 use serde_json::Value;
 use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym, Modifiers};
@@ -29,11 +31,13 @@ const ENTRY: TabbedEntry = TabbedEntry {
             title: "Connections",
             section: "one",
             settings: &["Setting of one"],
+            synonyms: &[],
         },
         Tab {
             title: "Network activity",
             section: "two",
             settings: &["Setting of two"],
+            synonyms: &[],
         },
     ],
 };
@@ -53,6 +57,9 @@ enum Told {
     Polled(bool),
     Shown(String),
     Revealed(String),
+    Assistance(bool),
+    Assisted(PointerTarget, PointerOperation, (f64, f64)),
+    BeforeCommands(Keysym),
 }
 
 type Log = Rc<RefCell<Vec<(usize, Told)>>>;
@@ -69,7 +76,42 @@ impl Fake {
     }
 }
 
+/// The one control every fake tab offers, in the tab's own coordinates.
+fn fake_target() -> PointerTarget {
+    PointerTarget {
+        identity: "button".into(),
+        revision: 3,
+        rectangle: PointerRectangle {
+            x: 10,
+            y: 0,
+            width: 80,
+            height: 30,
+        },
+        operations: PointerOperation::PrimaryClick.capability(),
+        control: Default::default(),
+    }
+}
+
 impl Page for Fake {
+    fn observe_pointer_assistance(&mut self, enabled: bool) {
+        self.tell(Told::Assistance(enabled));
+    }
+    fn pointer_target(&self, x: f64, y: f64) -> Option<PointerTarget> {
+        Some(fake_target()).filter(|target| target.rectangle.contains(x, y))
+    }
+    fn assist_pointer(
+        &mut self,
+        target: &PointerTarget,
+        operation: PointerOperation,
+        position: (f64, f64),
+    ) -> bool {
+        self.tell(Told::Assisted(target.clone(), operation, position));
+        true
+    }
+    fn key_before_commands(&mut self, _: &mut Input, key: &Key<'_>) -> bool {
+        self.tell(Told::BeforeCommands(key.event.keysym));
+        key.repeat
+    }
     fn commands(&self) -> Table<u32> {
         Table::new([Command::new(7, "Fake action", Common::Grip)])
     }
@@ -613,4 +655,105 @@ fn visibility_follows_outer_page_and_selected_tab_without_reactivating_hidden_ta
     assert_eq!(harness.visibility.take(), vec![(0, true), (1, false)]);
     harness.page.closing();
     assert_eq!(harness.visibility.take(), vec![(0, false), (1, false)]);
+}
+
+#[test]
+fn an_assisted_pointer_reaches_the_chosen_tabs_control_where_the_page_shows_it() {
+    let mut harness = Harness::new();
+    let (x, y) = (20.0, top() + 5.0);
+    let target = harness
+        .page
+        .pointer_target(x, y)
+        .expect("the tab's control");
+    assert_eq!(
+        target.rectangle,
+        PointerRectangle {
+            y: strip_height(),
+            ..fake_target().rectangle
+        }
+    );
+    harness.told();
+    assert!(harness
+        .page
+        .assist_pointer(&target, PointerOperation::PrimaryClick, (x, y)));
+    assert_eq!(
+        harness.told(),
+        [(
+            0,
+            Told::Assisted(fake_target(), PointerOperation::PrimaryClick, (x, 5.0))
+        )],
+        "the tab is handed back its own target, in its own coordinates"
+    );
+    assert_eq!(
+        harness.page.pointer_target(x, top() - 1.0),
+        None,
+        "the strip is not the tab's"
+    );
+
+    harness.show("two");
+    harness.told();
+    assert_ne!(
+        harness
+            .page
+            .pointer_target(x, y)
+            .map(|other| other.identity),
+        Some(target.identity.clone()),
+        "a control of another tab in the same place is another target"
+    );
+    assert!(!harness
+        .page
+        .assist_pointer(&target, PointerOperation::PrimaryClick, (x, y)));
+    assert_eq!(harness.told(), [], "the first tab is no longer shown");
+}
+
+#[test]
+fn only_the_chosen_tab_is_told_the_pointer_is_assisted() {
+    let mut harness = Harness::new();
+    harness.told();
+    harness.page.choose(1);
+    assert_eq!(harness.told(), [], "nobody follows the pointer yet");
+    harness.page.observe_pointer_assistance(true);
+    assert_eq!(harness.told(), [(1, Told::Assistance(true))]);
+    harness.page.choose(0);
+    assert_eq!(
+        harness.told(),
+        [(1, Told::Assistance(false)), (0, Told::Assistance(true))]
+    );
+    harness.page.observe_pointer_assistance(false);
+    assert_eq!(harness.told(), [(0, Told::Assistance(false))]);
+}
+
+#[test]
+fn the_chosen_tab_sees_a_key_before_the_windows_commands() {
+    let mut harness = Harness::new();
+    harness.show("two");
+    harness.told();
+    let event = KeyEvent {
+        time: 0,
+        raw_code: 0,
+        keysym: Keysym::space,
+        utf8: None,
+    };
+    let mut key = Key {
+        event: &event,
+        modifiers: Default::default(),
+        seat: Default::default(),
+        repeat: false,
+        command: None,
+    };
+    assert!(
+        !harness.page.key_before_commands(&mut harness.input, &key),
+        "a key the tab leaves alone goes on to the commands"
+    );
+    assert_eq!(
+        harness.told(),
+        [
+            (0, Told::Focus(false)),
+            (1, Told::Focus(true)),
+            (1, Told::BeforeCommands(Keysym::space)),
+        ]
+    );
+    key.repeat = true;
+    assert!(harness.page.key_before_commands(&mut harness.input, &key));
+    assert_eq!(harness.told(), [(1, Told::BeforeCommands(Keysym::space))]);
 }

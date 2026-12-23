@@ -235,7 +235,9 @@ pub fn enabled(app: &App, target: Target) -> bool {
     let model = &app.characters;
     let open = model.is_open();
     match target {
-        Target::FindCharacter => !open,
+        // Under an open shortcut list the search would take every key
+        // without ever being seen.
+        Target::FindCharacter => !open && !app.shortcuts.open,
         Target::CharacterClose | Target::CharacterSearch | Target::CharacterScrollbar => open,
         // Rows still on the window while a fresh answer is awaited stay
         // visible but cannot be chosen.

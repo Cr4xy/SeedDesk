@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+pub use seeddesk_filesystem::remove::Watch;
+
 /// Display paths retained across preparation and reply delivery. Request and
 /// event clones share the allocation; its final owner retires the whole list.
 #[derive(Clone, Debug)]
@@ -156,9 +158,15 @@ pub struct Target {
     path: PathBuf,
 }
 impl Target {
-    pub fn remove(&self) -> Result<(), ui::Presented> {
-        seeddesk_filesystem::remove::remove_at(self.parent.as_fd(), &self.name, &self.path)
-            .map_err(|error| crate::files::deletion_error(&self.path, error))
+    /// Delete the entry and everything below it, stopped and followed by `watch`.
+    pub fn remove(&self, watch: &mut Watch<'_>) -> Result<(), ui::Presented> {
+        seeddesk_filesystem::remove::remove_at_watched(
+            self.parent.as_fd(),
+            &self.name,
+            &self.path,
+            watch,
+        )
+        .map_err(|error| crate::files::deletion_error(&self.path, error))
     }
 }
 

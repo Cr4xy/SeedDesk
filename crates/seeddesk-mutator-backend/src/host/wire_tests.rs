@@ -731,6 +731,149 @@ fn brokered_build_reapplies_provider_state_masked_by_a_dev_null_bind() {
     assert!(status.success());
 }
 
+/// One command of every kind, each free text the same word, so only the tags tell them apart.
+fn one_command_of_every_kind() -> Vec<ChatHostWireCommand> {
+    type Cmd = ChatHostWireCommand;
+    let word = || "grant".to_owned();
+    let agent = || ChatAgent::chosen(AgentModel::ClaudeOpus);
+    let model = AgentModel::ClaudeOpus;
+    vec![
+        Cmd::WindowControl {
+            request: seeddesk_core::window_access::WindowSessionCommand::Pick,
+        },
+        snapshot_command(),
+        Cmd::Submit {
+            text: word(),
+            agent: None,
+        },
+        Cmd::Instruction { text: word() },
+        Cmd::Failure { text: word() },
+        Cmd::SystemNote { text: word() },
+        Cmd::Handover {
+            text: word(),
+            model,
+            fed: 0,
+        },
+        Cmd::Merge {
+            source: MergeSource::Canonical,
+        },
+        Cmd::BrowseAsAgent,
+        Cmd::ResolveProposalConflict {
+            conflict: proposal_conflict("grant", "grant", word(), word(), None),
+        },
+        Cmd::CarryMergeRepair {
+            repair: MergeRepairInstruction {
+                operation_id: word(),
+                instruction_id: word(),
+                operation:
+                    seeddesk_workflow::merge_manager_protocol::GitOperationKind::MergeCanonical,
+                base_oid: word(),
+                incoming_oid: None,
+                validation_output_path: None,
+                model,
+                attempt: 1,
+                notice: None,
+                repositories: Vec::new(),
+                failure: None,
+            },
+        },
+        Cmd::ToMixed,
+        Cmd::ToSolo { model },
+        Cmd::Candidate {
+            action: CandidateAction::Try,
+            merge_manager_socket: None,
+            request: CandidateRequest::Ordinary,
+            repair_operation: None,
+        },
+        Cmd::Duplicate {
+            agent: agent(),
+            chat_id: 0,
+        },
+        Cmd::Dispatch { text: word() },
+        Cmd::QuestionReply {
+            key: word(),
+            answers: None,
+        },
+        Cmd::DiagnosticReview {
+            diagnostic_request_id: word(),
+            digest: word(),
+        },
+        Cmd::DiagnosticDecision {
+            diagnostic_request_id: word(),
+            digest: word(),
+            decision: DiagnosticDecisionWire::ShareOnce,
+        },
+        Cmd::SoakDecision {
+            operation_id: word(),
+            digest: word(),
+            decision: SoakDecisionWire::Start,
+        },
+        Cmd::FlakeSignOff {
+            targets: vec![crate::flake_gate::FlakeSignOffTarget {
+                identity: word(),
+                fingerprint: word(),
+                name: word(),
+            }],
+            scope: crate::flake_gate::FlakeSignOffScope::Tests,
+        },
+        Cmd::DiagnosticAttachSafe,
+        Cmd::DiagnosticAttachRecentJournal,
+        Cmd::VmControl {
+            action: VmControlActionWire::Grant,
+        },
+        Cmd::CoordinatorDecision {
+            decision: CoordinatorDecisionWire::SwitchOn,
+        },
+        Cmd::KeepGoingMerge {
+            step: crate::keep_going::KeepGoingMergeStep::ApproveKept {
+                proposal_id: word(),
+            },
+            merge_manager_socket: None,
+        },
+        Cmd::VmScreen,
+        Cmd::PreparedChatDecision {
+            prepared_chat_request_id: word(),
+            decision: PreparedChatDecisionWire::Cancel,
+        },
+        Cmd::Retire {
+            expected_revision: 0,
+        },
+        Cmd::StopBackgroundTasks,
+        Cmd::WindowBadgeAnswered { presses: 0 },
+        Cmd::WithdrawQueued { item: word() },
+        Cmd::CoordinatorStop { parent: word() },
+        Cmd::Stop,
+    ]
+}
+
+/// A receipt answers a repeated request by its fingerprint, so two kinds that could share one
+/// would let a report of a failure be answered as the person's VM grant.
+#[test]
+fn no_two_kinds_of_command_share_a_fingerprint() {
+    let commands = one_command_of_every_kind();
+    let covered: std::collections::BTreeSet<_> =
+        commands.iter().map(ChatHostWireCommand::kind).collect();
+    assert_eq!(
+        covered,
+        CHAT_HOST_COMMAND_KINDS.iter().copied().collect(),
+        "a new kind of command needs a sample here"
+    );
+    let mut seen = std::collections::BTreeMap::new();
+    for command in &commands {
+        if let Some(other) = seen.insert(chat_host_wire_fingerprint(command), command.kind()) {
+            panic!("{other} and {} share a fingerprint", command.kind());
+        }
+    }
+    for action in [VmControlActionWire::Grant, VmControlActionWire::Release] {
+        assert_ne!(
+            chat_host_wire_fingerprint(&ChatHostWireCommand::Failure {
+                text: action.wire().to_owned()
+            }),
+            chat_host_wire_fingerprint(&ChatHostWireCommand::VmControl { action })
+        );
+    }
+}
+
 #[test]
 fn person_vm_commands_keep_their_json_and_fingerprint() {
     for action in [VmControlActionWire::Grant, VmControlActionWire::Release] {

@@ -11,9 +11,7 @@
       "clippy-seeddesk-mutator",
       "tests-mutator-ui",
       "tests-mutator-frontend",
-      "theme-ratchet",
-      "build-rust-mutator-backend",
-      "clippy-seeddesk-mutator-backend"
+      "theme-ratchet"
     ]
   },
   "catalog.rs": {
@@ -28,9 +26,7 @@
       "clippy-seeddesk-mutator",
       "tests-mutator-ui",
       "tests-mutator-frontend",
-      "theme-ratchet",
-      "build-rust-mutator-backend",
-      "clippy-seeddesk-mutator-backend"
+      "theme-ratchet"
     ]
   },
   "fleet.rs": {
@@ -45,9 +41,7 @@
       "clippy-seeddesk-mutator",
       "tests-mutator-ui",
       "tests-mutator-frontend",
-      "theme-ratchet",
-      "build-rust-mutator-backend",
-      "clippy-seeddesk-mutator-backend"
+      "theme-ratchet"
     ]
   },
   "history.rs": {
@@ -62,9 +56,7 @@
       "clippy-seeddesk-mutator",
       "tests-mutator-ui",
       "tests-mutator-frontend",
-      "theme-ratchet",
-      "build-rust-mutator-backend",
-      "clippy-seeddesk-mutator-backend"
+      "theme-ratchet"
     ]
   },
   "test_support.rs": {
@@ -78,7 +70,9 @@
       "clippy-seeddesk-mutator",
       "tests-mutator-ui",
       "tests-mutator-frontend",
-      "tests-mutator-gate"
+      "tests-mutator-gate",
+      "build-rust-mutator-backend",
+      "clippy-seeddesk-mutator-backend"
     ]
   },
   "tests.rs": {

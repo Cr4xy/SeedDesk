@@ -6,10 +6,13 @@
 
 mod app;
 mod art;
+mod callout;
 mod commands;
+mod coverage;
 mod exports;
 mod follow;
 mod formats;
+mod history;
 mod image;
 mod inspect;
 #[cfg(test)]
@@ -22,6 +25,8 @@ mod printing;
 mod qr;
 mod qr_panel;
 mod recovery;
+mod repaint;
+mod saves;
 mod smooth;
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -36,7 +41,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use seeddesk_app_ui::clipboard::{
-    Clipboard, PasteFailure, Received, Want, MAX_FILE_LIST_BYTES, PICTURE, PICTURE_TYPES,
+    Clipboard, CopyIntent, PasteFailure, Received, Want, MAX_FILE_LIST_BYTES, PICTURE_TYPES,
 };
 use seeddesk_app_ui::inventory::InventoryAnswer;
 use seeddesk_app_window::shell::{
@@ -47,6 +52,7 @@ use seeddesk_app_window::shell::{
 use crate::app::{App, Effect, FieldHost};
 use crate::geom::Rect;
 use crate::text::Text;
+use seeddesk_app_widgets::keys;
 
 /// The window label, which matches the catalog title.
 pub const TITLE: &str = "Paint";
@@ -62,12 +68,28 @@ const INITIAL_HEIGHT: i32 = 760;
 const MINIMUM_WIDTH: u32 = 560;
 const MINIMUM_HEIGHT: u32 = 420;
 
-/// What Paint will take a paste or a drop as, best first: a picture, and
-/// after it a list of files. Dragging a picture out of the file manager and
-/// copying one there both carry the list rather than the picture itself.
-const PASTED_FORMS: [&str; 3] = [
+/// The pictures Paint takes from a paste or a drop, best first: the one form every program of this
+/// desktop copies a picture as, which also keeps transparency, and then whatever else browsers and
+/// other programs offer that Paint reads.
+const PICTURES: [&str; 7] = [
     PICTURE_TYPES[0],
     PICTURE_TYPES[1],
+    "image/webp",
+    "image/jpeg",
+    "image/bmp",
+    "image/x-ms-bmp",
+    "image/gif",
+];
+/// What Paint will take a paste or a drop as, best first: a picture, and
+/// failing that a list of files whose first is opened.
+const PASTED_FORMS: [&str; 8] = [
+    PICTURES[0],
+    PICTURES[1],
+    PICTURES[2],
+    PICTURES[3],
+    PICTURES[4],
+    PICTURES[5],
+    PICTURES[6],
     seeddesk_app_ui::file_exchange::URI_LIST,
 ];
 // Whether a drag over the window offers anything Paint would take. A drop or
@@ -76,7 +98,7 @@ const PASTED_FORMS: [&str; 3] = [
 const PICTURE_OR_FILES: Want = Want::unbounded(&PASTED_FORMS);
 /// A picture is the person's own content: limited by representation and
 /// available memory, never by a fixed clipboard byte budget.
-const PICTURE_FORMS: Want = Want::unbounded(&PICTURE_TYPES);
+const PICTURE_FORMS: Want = Want::unbounded(&PICTURES);
 /// A list of files is read up to the shared bound every app reads one with.
 /// Paint opens only its first file, so the bound can only leave out paths
 /// Paint would never use, and a source that never stops writing is refused.
@@ -124,6 +146,11 @@ fn run(path: Option<PathBuf>) -> Result<(), Box<dyn std::error::Error>> {
         window,
         |desk, window| {
             let mut app = App::start()?;
+            // A worker that finishes rings, and the turn of the loop that brings reads its answer.
+            let (bell, rung) = shell::calloop::ping::make_ping()?;
+            desk.handle().insert_source(rung, |(), (), _| {})?;
+            let wake: work::Wake = std::sync::Arc::new(move || bell.ping());
+            app.wake_with(&wake);
             app.resized(INITIAL_WIDTH, INITIAL_HEIGHT, 1);
             if let Some(path) = path.as_deref() {
                 app.open_path(path);
@@ -146,11 +173,12 @@ fn run(path: Option<PathBuf>) -> Result<(), Box<dyn std::error::Error>> {
             Ok(Paint {
                 pending_paste: Default::default(),
                 pending_drop: None,
+                copy_intent: None,
                 follower,
                 app,
                 text: Text::new()?,
                 window,
-                opened: Instant::now(),
+                opened: desk.now(),
             })
         },
     )
@@ -163,6 +191,9 @@ struct Paint {
     /// arrives belongs to the document that took it, not to one started
     /// while it was arriving.
     pending_drop: Option<(WindowId, u64, Taking)>,
+    /// The press that asked for the copy being made ready, by the copy's number: what the
+    /// clipboard is offered it under, whichever window has the keyboard by then.
+    copy_intent: Option<(u64, CopyIntent)>,
     follower: Option<follow::Follower>,
     app: App,
     text: Text,
@@ -175,8 +206,36 @@ impl Paint {
         u64::try_from(now.saturating_duration_since(self.opened).as_millis()).unwrap_or(u64::MAX)
     }
 
-    fn changed(&mut self) -> bool {
-        std::mem::take(&mut self.app.redraw)
+    /// Have painted again what the last event changed, and no more than that.
+    fn show_changes(&mut self, desk: &mut Desk<Self>) {
+        self.note_copy(desk);
+        let (changed, looks) = self.app.repaint.take();
+        desk.damage(self.window, changed);
+        desk.damage_look(self.window, looks);
+    }
+
+    /// Keep hold of the press that just asked for a copy.
+    fn note_copy(&mut self, desk: &mut Desk<Self>) {
+        let mut asked = None;
+        self.app.effects.retain(|effect| match effect {
+            Effect::IntendCopy(id) => {
+                asked = Some(*id);
+                false
+            }
+            _ => true,
+        });
+        if let Some(id) = asked {
+            self.copy_intent = desk.clipboard().intend_copy().map(|intent| (id, intent));
+        }
+    }
+
+    /// What the pointer would do changed with a key rather than with the pointer, so its shape is
+    /// asked for now instead of when it next moves.
+    fn refresh_cursor(&self, desk: &mut Desk<Self>, window: WindowId) {
+        let shape = self.cursor(window);
+        if self.app.pointer_on_canvas() && desk.cursor_shape() != shape {
+            desk.show_cursor(shape);
+        }
     }
 
     fn settle_effects(&mut self, desk: &mut Desk<Self>) {
@@ -185,10 +244,16 @@ impl Paint {
                 follower.follow(path, generation);
             }
         }
+        self.note_copy(desk);
         for effect in std::mem::take(&mut self.app.effects) {
             match effect {
-                Effect::OfferClipboard(id, picture) => {
-                    let accepted = desk.clipboard().copy_as(vec![(PICTURE, picture)]);
+                // Taken note of above, before anything else.
+                Effect::IntendCopy(_) => {}
+                Effect::OfferClipboard(id) => {
+                    let intent = self.copy_intent.take_if(|(of, _)| *of == id);
+                    let accepted = intent.zip(self.app.take_prepared_copy(id)).is_some_and(
+                        |((_, intent), prepared)| desk.clipboard().offer_prepared(intent, prepared),
+                    );
                     self.app.clipboard_offered(id, accepted);
                 }
                 Effect::OfferQrCopy(target) => {
@@ -294,7 +359,8 @@ impl Application for Paint {
     }
 
     fn paint(&mut self, _: WindowId, frame: &mut Frame<'_>) {
-        view::paint(&self.app, &self.text, &mut frame.canvas());
+        let now = self.app.now();
+        view::paint(&self.app, &self.text, &mut frame.canvas().at_time(now));
         self.app.paint_qr_panel(&self.text, &mut frame.canvas());
         // **Save changes?** is the shared document flow's, drawn over the
         // very same bytes after the window, so it lands over the picture
@@ -303,10 +369,20 @@ impl Application for Paint {
         self.app
             .document
             .paint(&mut frame.canvas(), Rect::new(0, 0, width, height));
+        self.app.paint_asked(&mut frame.canvas(), &self.text);
         self.app.print.paint(&mut frame.canvas());
     }
 
+    fn paint_foreground(&mut self, _: WindowId, frame: &mut Frame<'_>) {
+        // The shell has just painted the command toolbar, so the signs that
+        // stand on its buttons are drawn over it here.
+        if self.app.shell_toolbar().is_some() {
+            view::paint_toolbar_badges(&self.app, &self.app.layout(), &mut frame.canvas());
+        }
+    }
+
     fn resized(&mut self, desk: &mut Desk<Self>, window: WindowId, width: i32, height: i32) {
+        self.app.set_clock(desk.now());
         self.app.resized(width, height, desk.scale(window));
     }
 
@@ -322,16 +398,7 @@ impl Application for Paint {
         &self,
         _: WindowId,
     ) -> Option<seeddesk_app_documents::commands::ToolbarArea> {
-        if self.app.print.active() || self.app.qr_open() {
-            return None;
-        }
-        if self.app.command_table().commands.iter().all(|c| !c.enabled) {
-            return None;
-        }
-        Some(seeddesk_app_documents::commands::ToolbarArea {
-            area: self.app.layout().toolbar.inset(4),
-            icons_only: true,
-        })
+        self.app.shell_toolbar()
     }
     fn commands(&self, _: WindowId) -> seeddesk_app_documents::commands::Table<u32> {
         if !self.app.print.active() && self.app.qr_open() {
@@ -339,14 +406,17 @@ impl Application for Paint {
         }
         seeddesk_app_documents::commands::printing(self.app.window_commands(), &self.app.print)
     }
-    fn command(&mut self, _: &mut Desk<Self>, _: WindowId, action: u32) -> bool {
+    fn command(&mut self, desk: &mut Desk<Self>, _: WindowId, action: u32) -> bool {
+        self.app.set_clock(desk.now());
         if let Some(handled) = self.app.print.window_command(action) {
             return handled;
         }
         if self.app.qr_open() {
             return self.app.qr_panel_command(action);
         }
-        self.app.run_window_command(action)
+        let handled = self.app.run_window_command(action);
+        self.note_copy(desk);
+        handled
     }
 
     fn key_before_fields(
@@ -355,6 +425,7 @@ impl Application for Paint {
         window: WindowId,
         key: &shell::Key<'_>,
     ) -> bool {
+        self.app.set_clock(desk.now());
         if self.app.print.active() {
             let taken = self.app.print.key(key);
             desk.redraw(window);
@@ -377,7 +448,12 @@ impl Application for Paint {
             }
             return true;
         }
-        false
+        let taken = self.app.lettering_key(&key.press());
+        if taken {
+            self.refresh_cursor(desk, window);
+            self.show_changes(desk);
+        }
+        taken
     }
 
     fn appearance_changed(&mut self, _: &mut Desk<Self>, layout_changed: bool) {
@@ -390,14 +466,58 @@ impl Application for Paint {
         }
     }
 
-    fn key(&mut self, _: &mut Desk<Self>, _: WindowId, key: &Key<'_>) -> bool {
+    fn key(&mut self, desk: &mut Desk<Self>, window: WindowId, key: &Key<'_>) -> bool {
         if self.app.print.active() || self.app.qr_open() {
             return true;
         }
+        let press = key.press();
         // A held key keeps acting, as every key always has here: a held arrow
-        // keeps nudging what floats, or the picture.
-        self.app.key(&key.press());
-        self.changed()
+        // keeps nudging what floats, or the picture. Only a control of a panel
+        // is pressed once, however long its key is held.
+        if key.repeat && self.app.on_a_panel_control() && press.named != Some(keys::Key::Tab) {
+            return false;
+        }
+        self.app.key(&press);
+        self.refresh_cursor(desk, window);
+        self.show_changes(desk);
+        false
+    }
+
+    fn key_released(&mut self, desk: &mut Desk<Self>, window: WindowId, key: &Key<'_>) -> bool {
+        self.app.key_released(&key.press());
+        self.refresh_cursor(desk, window);
+        self.show_changes(desk);
+        false
+    }
+
+    fn modifiers_changed(
+        &mut self,
+        desk: &mut Desk<Self>,
+        modifiers: shell::Modifiers,
+        _: u32,
+    ) -> bool {
+        self.app.set_modifiers(keys::modifiers(modifiers));
+        self.refresh_cursor(desk, self.window);
+        self.show_changes(desk);
+        false
+    }
+
+    fn keyboard_focus(&mut self, desk: &mut Desk<Self>, window: WindowId, focused: bool) -> bool {
+        if focused {
+            self.app.set_modifiers(desk.modifiers());
+        } else {
+            self.app.release_held_keys();
+        }
+        self.refresh_cursor(desk, window);
+        // The caret and the focus marks come and go with the keyboard.
+        true
+    }
+
+    fn keyboard_removed(&mut self, desk: &mut Desk<Self>) -> bool {
+        self.app.release_held_keys();
+        self.refresh_cursor(desk, self.window);
+        self.show_changes(desk);
+        false
     }
 
     fn pointer_before_fields(
@@ -406,6 +526,7 @@ impl Application for Paint {
         window: WindowId,
         event: &PointerEvent,
     ) -> bool {
+        self.app.set_clock(desk.now());
         if self.app.print.active() {
             let taken = self.app.print.pointer(event);
             desk.redraw(window);
@@ -416,6 +537,15 @@ impl Application for Paint {
             desk.redraw(window);
             return true;
         }
+        if self.app.words_take_keys() {
+            self.app.aim_at_words(event.position.1);
+            if matches!(event.kind, shell::PointerEventKind::Axis { .. }) {
+                // All the lines of the words are shown at once, so the wheel over them turns the
+                // picture larger and smaller as it does beside them.
+                self.pointer(desk, window, event);
+                return true;
+            }
+        }
         false
     }
 
@@ -425,7 +555,8 @@ impl Application for Paint {
         }
         self.app
             .pointer_event(event.position, &event.kind, desk.modifiers());
-        self.changed()
+        self.show_changes(desk);
+        false
     }
 
     fn tablet_tool(
@@ -434,6 +565,7 @@ impl Application for Paint {
         window: WindowId,
         event: shell::TabletToolEvent,
     ) -> bool {
+        self.app.set_clock(desk.now());
         if self.app.print.active()
             && matches!(event.kind, shell::TabletToolEventKind::ProximityIn { .. })
         {
@@ -443,34 +575,29 @@ impl Application for Paint {
             || (desk.pointer_input_occupied()
                 && !self.app.tablet_controls_own(event.tool)
                 && !desk.tablet_tool_owns_input(event.tool));
-        if let Some(area) = self.app.tablet_tool_owned(event, occupied) {
-            desk.damage(window, seeddesk_app_drawing::frames::Damage::Area(area));
-        }
+        self.app.tablet_tool_owned(event, occupied);
         for pointer in self.app.take_tablet_pointers() {
             desk.forward_pointer(window, pointer);
         }
-        if self.changed() {
-            desk.redraw(window);
-        }
+        self.show_changes(desk);
         true
     }
 
-    fn pinch(&mut self, _: &mut Desk<Self>, _: WindowId, pinch: &Pinch) -> bool {
+    fn pinch(&mut self, desk: &mut Desk<Self>, _: WindowId, pinch: &Pinch) -> bool {
         if self.app.print.active() || self.app.qr_open() {
             return true;
         }
+        self.app.set_clock(desk.now());
         self.app.pinch(pinch);
-        self.changed()
+        self.show_changes(desk);
+        false
     }
 
     fn cursor(&self, _: WindowId) -> CursorShape {
         if self.app.qr_open() {
             return CursorShape::for_button(self.app.qr_panel.hovered_state(&self.app));
         }
-        self.app
-            .view
-            .cursor()
-            .unwrap_or_else(|| CursorShape::for_button(self.app.hovered_button_state()))
+        self.app.cursor()
     }
 
     fn wait(&self, now: Instant) -> Option<Duration> {
@@ -488,19 +615,19 @@ impl Application for Paint {
         for heard in self.follower.iter().flat_map(follow::Follower::heard) {
             self.app.file_heard(heard);
         }
+        self.app.set_clock(now);
         self.app.tick(self.clock(now));
         // What the status line shows of exporting follows what the tick
         // brought in: a copy written, and the buttons of a failed one.
         self.app.follow_exports();
         self.settle_effects(desk);
         desk.set_title(self.window, &self.app.window_title());
-        if self.changed() {
-            desk.redraw(self.window);
-        }
+        self.show_changes(desk);
         seeddesk_app_window::footage::hold_while(self.app.recording_waits());
     }
 
     fn close_requested(&mut self, desk: &mut Desk<Self>, window: WindowId) {
+        self.app.set_clock(desk.now());
         // Close dismisses a print dialog still being prepared and continues closing in the same
         // turn, but keeps the dialog and aborts close if the printing service already holds the
         // job.
@@ -519,6 +646,7 @@ impl Application for Paint {
     }
 
     fn pasted(&mut self, desk: &mut Desk<Self>, pasted: Result<Received, PasteFailure>) {
+        self.app.set_clock(desk.now());
         self.receive_paste(desk.clipboard(), pasted);
     }
 
@@ -556,10 +684,11 @@ impl Application for Paint {
 
     fn drop_received(
         &mut self,
-        _: &mut Desk<Self>,
+        desk: &mut Desk<Self>,
         window: WindowId,
         dropped: Result<Received, PasteFailure>,
     ) {
+        self.app.set_clock(desk.now());
         // Whatever arrives, success or failure, answers the drop that was
         // taken; one for a document replaced meanwhile says nothing to the
         // document that replaced it.
@@ -615,7 +744,18 @@ impl Application for Paint {
             return Some(false);
         }
         if let seeddesk_app_window::accessibility::Action::Value(value) = action {
-            let accepted = target.label == "Hue" && self.app.set_picker_hue(*value);
+            // The strip is known by where it stands: its name follows the
+            // interface language.
+            let strip = self
+                .app
+                .picking()
+                .and_then(|picking| self.app.layout().picker(picking.choosing))
+                .map(|places| places.strip);
+            let on_strip = target.role == "slider"
+                && strip
+                    .zip(target.point())
+                    .is_some_and(|(strip, (x, y))| strip.holds(x, y));
+            let accepted = on_strip && self.app.set_picker_hue(*value);
             if accepted {
                 desk.redraw(window);
             }
@@ -649,6 +789,7 @@ mod tests {
     use crate::test_support::{
         chose_file, open_window as window, plain_recovery_copy, AppearanceGuard,
     };
+    use seeddesk_app_ui::clipboard::PICTURE;
     use seeddesk_app_window::shell::test::TestWindow;
 
     #[test]
@@ -906,7 +1047,7 @@ mod tests {
     #[test]
     fn only_a_list_of_files_is_bounded_and_a_picture_never_is() {
         assert!(!PICTURE_FORMS.is_bounded());
-        assert_eq!(PICTURE_FORMS.formats(), &PICTURE_TYPES[..]);
+        assert_eq!(PICTURE_FORMS.formats(), &PICTURES[..]);
         assert!(FILE_LIST.is_bounded());
         assert_eq!(
             FILE_LIST.formats(),
@@ -1012,6 +1153,101 @@ mod tests {
             });
             assert_eq!(window.app().app.status.text(), crate::messages::text(said));
             assert!(window.app().app.status.is_trouble());
+        }
+    }
+
+    /// The same two pixels in every form a browser or another program may offer them in.
+    fn forms() -> Vec<(&'static str, Vec<u8>)> {
+        use seeddesk_app_media::picture::jpeg;
+        let red = 0xffff_0000;
+        let png = formats::encode(&image::Image::new(16, 8, red).unwrap()).unwrap();
+        let jpeg = jpeg::encode(16, 8, &[red; 128], 95).unwrap();
+        let mut bmp = Vec::from(*b"BM");
+        bmp.extend_from_slice(&[0; 8]);
+        bmp.extend_from_slice(&54_u32.to_le_bytes());
+        bmp.extend_from_slice(&40_u32.to_le_bytes());
+        bmp.extend_from_slice(&16_i32.to_le_bytes());
+        bmp.extend_from_slice(&8_i32.to_le_bytes());
+        bmp.extend_from_slice(&1_u16.to_le_bytes());
+        bmp.extend_from_slice(&24_u16.to_le_bytes());
+        bmp.extend_from_slice(&[0; 24]);
+        bmp.extend([0, 0, 255].repeat(128));
+        vec![
+            ("image/png", png.clone()),
+            ("image/x-png", png),
+            ("image/jpeg", jpeg),
+            ("image/bmp", bmp.clone()),
+            ("image/x-ms-bmp", bmp),
+        ]
+    }
+
+    #[test]
+    fn pictures_other_programs_offer_are_pasted_and_dropped_whatever_their_form() {
+        for (form, bytes) in forms() {
+            let mut window = window();
+            window.put_on_clipboard(vec![
+                ("text/html".to_owned(), b"<img>".to_vec()),
+                (form.to_owned(), bytes.clone()),
+            ]);
+            paste(&mut window);
+            let pasted = &window.app().app.image;
+            assert_eq!((pasted.width(), pasted.height()), (16, 8), "{form}");
+            assert!(pasted.pixel(8, 4) >> 16 & 0xff > 0xf0, "{form}");
+
+            let mut window = self::window();
+            assert!(window.drag_over(5.0, 5.0, &["text/html", form]).is_some());
+            let offered = vec![(form.to_owned(), bytes)];
+            let taking = window.drop_at(5.0, 5.0, offered, DndAction::Copy);
+            assert!(matches!(taking, DropTaking::Read(want) if want == PICTURE_FORMS));
+            assert_eq!(window.app().app.image.width(), 16, "{form}");
+        }
+        // Where a program offers several, the one that keeps transparency and every pixel wins.
+        let offered = |forms: &[&str]| -> Vec<String> {
+            forms.iter().map(|form| (*form).to_owned()).collect()
+        };
+        for (forms, read) in [
+            (&["image/jpeg", "image/webp", "image/png"][..], "image/png"),
+            (&["image/gif", "image/jpeg"], "image/jpeg"),
+            (&["text/uri-list", "image/webp"], "image/webp"),
+            (&["image/gif"], "image/gif"),
+        ] {
+            assert_eq!(PICTURE_OR_FILES.choose(&offered(forms)), Some(read));
+        }
+    }
+
+    #[test]
+    fn a_copy_made_ready_later_is_offered_for_the_press_that_asked_unless_a_newer_one_was() {
+        use crate::test_support::hold_work;
+        use seeddesk_app_window::shell::test::CTRL;
+        use seeddesk_app_window::shell::Keysym;
+        let copied = |window: &TestWindow<Paint>| {
+            let bytes = window.copied("image/png")?;
+            Some(formats::decode(&bytes).expect("a picture"))
+        };
+        for newer in [false, true] {
+            let mut window = window();
+            window.app_mut().app.image = image::Image::new(5, 4, 0xffff_0000).unwrap();
+            let held = hold_work(window.app_mut().app.copy_work_for_test());
+            window.chord(CTRL, Keysym::c);
+            assert!(window.app().copy_intent.is_some(), "taken at the press");
+            assert!(copied(&window).is_none());
+            // The keyboard goes to another window before the picture is ready.
+            window.focus(false);
+            if newer {
+                window.put_text_on_clipboard("copied there since");
+            }
+            let (job, reply) = held.borrow_mut().remove(0);
+            reply.send(app::work_copy(job)).unwrap();
+            window.turn();
+            let status = window.app().app.status.text().to_owned();
+            if newer {
+                assert_eq!(window.copied_text().as_deref(), Some("copied there since"));
+                assert!(window.app().app.status.is_trouble(), "{status}");
+            } else {
+                assert_eq!(copied(&window).map(|picture| picture.width()), Some(5));
+                assert!(!window.app().app.status.is_trouble(), "{status}");
+            }
+            assert!(window.app().copy_intent.is_none());
         }
     }
 
@@ -1169,6 +1405,132 @@ mod tests {
                 assert!(window.app().app.floating.is_none());
             }
         }
+    }
+
+    /// The shell paints and describes the toolbar; Paint only marks the button
+    /// whose work is under way, over it.
+    #[test]
+    fn the_toolbar_is_the_shells_and_a_waiting_open_still_shows_on_its_button() {
+        let mut window = window();
+        let layout = window.app.layout();
+        let button = |command| {
+            let area = layout.commands.iter().find(|(shown, _)| *shown == command);
+            area.unwrap().1
+        };
+        let (open, resize) = (button(app::Command::Open), button(app::Command::Resize));
+        let badge = Rect::new(open.right() - 13, open.bottom() - 13, 10, 10);
+        let idle = window.frame();
+        let described = window
+            .inspect(resize.middle().0, resize.middle().1)
+            .unwrap()
+            .to_string();
+        assert_eq!(described.matches("\"role\":\"toolbar\"").count(), 1);
+        assert!(described.contains("Resize"), "{described}");
+
+        let _reads = window.app_mut().app.withhold_reads_for_test();
+        window.with(|paint, desk| {
+            paint.app.open_path(std::path::Path::new("waiting.png"));
+            desk.redraw(paint.window);
+        });
+        assert!(window.app.opening());
+        let busy = window.frame();
+        let differs = |area: Rect| {
+            (area.y..area.bottom())
+                .flat_map(|y| (area.x..area.right()).map(move |x| (x, y)))
+                .any(|(x, y)| idle.at(x, y) != busy.at(x, y))
+        };
+        assert!(differs(badge), "the sign that it is opening shows");
+        assert!(!differs(resize), "no other button changed");
+        // Behind a modal the shell withholds the toolbar, and it stays in view.
+        window.with(|paint, desk| {
+            paint.app.run(app::Command::Resize);
+            desk.redraw(paint.window);
+        });
+        let behind = window.frame();
+        assert!(behind.colours(resize.inset(4)).len() > 1);
+    }
+
+    #[test]
+    fn the_hue_answers_a_screen_reader_in_every_language() {
+        use seeddesk_app_services::regional::{self, Language, Preferences};
+        use seeddesk_app_window::accessibility::{Action, Target};
+        for language in [Language::English, Language::German] {
+            let preferences = Preferences {
+                language,
+                ..Preferences::default()
+            };
+            regional::with_preferences(&preferences, || {
+                let mut window = window();
+                let layout = window.app.layout();
+                window.click_in(layout.primary);
+                let places = layout.picker(app::Choosing::First).unwrap();
+                let target = |window: &TestWindow<Paint>, area: Rect| {
+                    let (x, y) = area.middle();
+                    let answer = inspect::payload(&window.app, &window.text, x, y).unwrap();
+                    let node = serde_json::to_value(answer.nodes.last().unwrap()).unwrap();
+                    Target {
+                        window: 0,
+                        control_id: None,
+                        role: node["role"].as_str().unwrap().into(),
+                        label: node["label"].as_str().unwrap().into(),
+                        region: serde_json::from_value(node["region"].clone()).unwrap(),
+                        sources: Vec::new(),
+                    }
+                };
+                let strip = target(&window, places.strip);
+                let square = target(&window, places.square);
+                window.with(|paint, desk| {
+                    let id = paint.window;
+                    let value = Action::Value(200.0);
+                    let set = |paint: &mut Paint, desk: &mut _, target| {
+                        paint.accessibility_action(desk, id, target, &value)
+                    };
+                    assert_eq!(set(paint, desk, &square), Some(false));
+                    assert_eq!(set(paint, desk, &strip), Some(true), "{}", strip.label);
+                    let hue = paint.app.picking().unwrap().picker.hue();
+                    assert!((hue - 200.0).abs() < 0.01, "{hue}");
+                });
+            });
+        }
+    }
+
+    /// The question is drawn over the window, described whole, answered with
+    /// the pointer, and keeps every other command from running meanwhile.
+    #[test]
+    fn the_changed_file_question_stands_over_the_whole_window() {
+        use seeddesk_app_storage::test_support::Directory;
+        let directory = Directory::new("paint-question-window");
+        let path = directory.path.join("holiday.png");
+        let write = |colour| {
+            let picture = image::Image::new(60, 40, colour).unwrap();
+            seeddesk_atomic_file::write(&path, formats::encode(&picture).unwrap()).unwrap();
+        };
+        write(0xffff_0000);
+        let mut window = window();
+        window.app_mut().app.drive_saves_for_test();
+        window.app_mut().app.open_path(&path);
+        let at = window.app.placement().window_point(20.5, 20.5);
+        window.click(at.0, at.1);
+        write(0xff00_00ff);
+        let before = window.frame();
+        window.chord(
+            seeddesk_app_window::shell::test::CTRL,
+            shell::Keysym::new(u32::from('s')),
+        );
+        assert!(window.app.standing());
+        let shown = window.frame();
+        assert_ne!(shown.at(3, 755), before.at(3, 755), "the window is dimmed");
+        let described = window.inspect(550.0, 380.0).unwrap().to_string();
+        assert!(described.contains("Another program changed this file"));
+        let inventory = crate::inspect::inventory(&window.app, &window.text, 256);
+        for label in ["Cancel", "Save as…", "Replace"] {
+            assert!(inventory.nodes.iter().any(|node| node.label == label));
+        }
+        let commands = Application::commands(window.app(), window.window());
+        let enabled = commands.commands.iter().filter(|entry| entry.enabled);
+        assert_eq!(enabled.count(), 3, "only its answers run");
+        window.press_key(seeddesk_app_widgets::keys::Key::Escape);
+        assert!(!window.app.standing() && window.app.document.unsaved());
     }
 }
 

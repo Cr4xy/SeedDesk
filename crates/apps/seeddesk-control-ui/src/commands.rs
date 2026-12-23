@@ -170,9 +170,7 @@ impl App {
         let action = self.command_table().matching(press, keysym)?.action;
         if press.named == Some(crate::shared::keys::Key::Enter) {
             if let Some((index, Role::Activate)) = self.resolve(action) {
-                if Some(&self.view.rows[index].id) == self.focus.as_ref()
-                    && !self.layout().iter().any(|(i, _)| *i == index)
-                {
+                if Some(&self.view.rows[index].id) == self.focus.as_ref() && !self.shown(index) {
                     self.scroll_to(index);
                     self.pressed = None;
                     return Some(true);
@@ -203,9 +201,7 @@ impl App {
         };
         // Revealing the row also keeps the form's ordinary visibility and
         // changed-row guards on every command activation.
-        if !self.layout().iter().any(|(i, _)| *i == index) {
-            self.scroll_to(index);
-        }
+        self.scroll_to(index);
         match role {
             Role::Dropdown => {
                 let id = self.view.rows[index].id.clone();

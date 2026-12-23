@@ -225,6 +225,10 @@ struct MaterialPass {
     pointer: vec4<f32>,
     input0_size: vec4<f32>,
     input1_size: vec4<f32>,
+    env: vec4<f32>,
+    base_color: vec4<f32>,
+    window_rect: vec4<f32>,
+    window_size: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> mp: MaterialPass;

@@ -2,18 +2,38 @@ use super::generation_primitives::{builders, reference::*};
 use super::*;
 use crate::desktop_protocol::state::state;
 
-const IDENTITY_EFFECT: &str =
-    "vec4 seeddesk_window_effect(vec2 point, vec4 colour) { return colour; }";
+fn window_effect_material(shader: u64) -> WindowEffectMaterial {
+    WindowEffectMaterial {
+        shader,
+        uniforms: [0; WINDOW_EFFECT_UNIFORM_COUNT],
+        margin: None,
+        reads_backdrop: false,
+        quality_cost: 0,
+    }
+}
 
 fn window_effect(progress: u16, frame: [i32; 4], time_ms: u32) -> WindowEffect {
     WindowEffect {
-        program: 0,
-        parameters: [0; WINDOW_EFFECT_PARAMETER_COUNT],
-        more_parameters: [0; WINDOW_EFFECT_MORE_PARAMETER_COUNT],
         progress,
         frame,
         time_ms,
-        overlay: None,
+        material: Some(window_effect_material(7)),
+        morph: None,
+    }
+}
+
+fn morph_effect(
+    progress: u16,
+    frame: [i32; 4],
+    reach: [i32; 2],
+    stagger: [u16; 2],
+) -> WindowEffect {
+    WindowEffect {
+        progress,
+        frame,
+        time_ms: 0,
+        material: None,
+        morph: Some(WindowMorphCrop { reach, stagger }),
     }
 }
 
@@ -51,6 +71,7 @@ fn retained_payload(
         is_full_reset: active,
         has_active_animations: active,
         delta_bytes: Arc::from(delta_bytes),
+        chrome_windows: Vec::new(),
     }
 }
 
@@ -224,11 +245,29 @@ fn retained_scene_indices_deltas_and_payload_bounds() {
     for invalid in [
         retained_payload(1, 1, false, &[]),
         retained_payload(0, 1, false, &[9]),
+        RetainedScenePayload {
+            chrome_windows: vec![5, 3],
+            ..retained_payload(1, 1, false, &[9])
+        },
+        RetainedScenePayload {
+            chrome_windows: vec![4, 4],
+            ..retained_payload(1, 1, false, &[9])
+        },
+        RetainedScenePayload {
+            chrome_windows: (0..=MAX_RETAINED_CHROME_WINDOWS as u64).collect(),
+            ..retained_payload(1, 1, false, &[9])
+        },
     ] {
         let mut bad = st.clone();
         bad.appearance.gpu_scene.retained_scene = Some(invalid);
         assert!(validate_migration(&bad, &bad).is_err());
     }
+    let mut grouped = st;
+    grouped.appearance.gpu_scene.retained_scene = Some(RetainedScenePayload {
+        chrome_windows: vec![2, 9],
+        ..retained_payload(1, 2, true, &[1, 2])
+    });
+    validate_migration(&grouped, &grouped).unwrap();
 }
 
 fn rectangle() -> SceneRect {
@@ -357,62 +396,92 @@ fn window_effects_tracks_interpolation_and_validation() {
     tr.effect = Some(window_effect(500, [0, 0, 64 * 1024, 48 * 1024], 0));
     assert!(!tr.is_identity());
     st.appearance.gpu_scene.windows = vec![tr];
-    assert!(validate_migration(&st, &st).is_err());
-    st.appearance.gpu_scene.window_effects = vec![IDENTITY_EFFECT.into()];
     validate_migration(&st, &st).unwrap();
     for mutate in [
-        (|e: &mut WindowEffect| e.program = 1) as fn(&mut WindowEffect),
+        (|e: &mut WindowEffect| {
+            e.material = None;
+            e.morph = None;
+        }) as fn(&mut WindowEffect),
+        |e| e.material.as_mut().unwrap().shader = 0,
         |e| e.progress = 1001,
         |e| e.frame[2] = 0,
         |e| e.frame[0] = i32::MAX,
+        |e| e.time_ms = MAX_WINDOW_EFFECT_TIME_MS + 1,
+        |e| e.material.as_mut().unwrap().margin = Some([-1, 0, 0, 0]),
+        |e| {
+            e.material.as_mut().unwrap().margin =
+                Some([0, (MAX_WINDOW_OVERLAY_MARGIN + 1) * 1024, 0, 0])
+        },
+        |e| {
+            e.morph = Some(WindowMorphCrop {
+                reach: [-1, 1024],
+                stagger: [0, 0],
+            })
+        },
+        |e| {
+            e.morph = Some(WindowMorphCrop {
+                reach: [MAX_MORPH_REACH_FIXED + 1, 1024],
+                stagger: [0, 0],
+            })
+        },
+        |e| {
+            e.morph = Some(WindowMorphCrop {
+                reach: [1024, 1024],
+                stagger: [0, MAX_MORPH_STAGGER_PER_MILLE + 1],
+            })
+        },
     ] {
         assert!(effect_change_rejected(&st, mutate));
     }
-    for effects in [
-        vec!["void main() {}".into()],
-        vec!["a".into(); MAX_WINDOW_EFFECTS + 1],
-    ] {
-        let mut sources = st.clone();
-        sources.appearance.gpu_scene.window_effects = effects;
-        assert!(validate_migration(&sources, &sources).is_err());
-    }
     let written = serde_json::to_value(builders::window_transform(9)).unwrap();
     assert!(written.get("effect").is_none() && written.get("track").is_none());
-    assert!(!serde_json::to_string(&GpuScene::default())
-        .unwrap()
-        .contains("window_effects"));
 
-    let legacy_json = serde_json::json!({"program": 0, "parameters": [1, 2, 3, 4, 5, 6, 7, 8], "progress": 250, "frame": [0, 0, 1024, 1024]});
-    let effect: WindowEffect = serde_json::from_value(legacy_json.clone()).unwrap();
-    assert_eq!(
-        (effect.more_parameters, effect.time_ms, effect.overlay),
-        ([0; WINDOW_EFFECT_MORE_PARAMETER_COUNT], 0, None)
-    );
-    assert_eq!(serde_json::to_value(&effect).unwrap(), legacy_json);
+    let compact_json = serde_json::json!({
+        "progress": 250,
+        "frame": [0, 0, 1024, 1024],
+        "morph": {"reach": [512, 1024], "stagger": [0, 400]}
+    });
+    let effect: WindowEffect = serde_json::from_value(compact_json.clone()).unwrap();
+    assert_eq!((effect.time_ms, &effect.material), (0, &None));
+    assert_eq!(serde_json::to_value(&effect).unwrap(), compact_json);
+
+    // Morph encoding, decoding, stagger travel, and crop_rect match morph semantics.
+    let (h0, s0) = morph_decoded(morph_progress(true, 1.0));
+    assert!(h0 && (s0 - 1.0).abs() < 1e-4);
+    let (h1, s1) = morph_decoded(morph_progress(true, 0.0));
+    assert!(h1 && s1.abs() < 1e-4);
+    let (h2, s2) = morph_decoded(morph_progress(false, 0.5));
+    assert!(!h2 && (s2 - 0.5).abs() < 1e-4);
+    assert_eq!(morph_travelled(0.2, 0.4), 0.0);
+    assert!((morph_travelled(0.7, 0.4) - 0.5).abs() < 1e-5);
+
+    let crop = WindowMorphCrop {
+        reach: [512, 256],
+        stagger: [0, 500],
+    };
+    let frame = [10 * 1024, 20 * 1024, 200 * 1024, 100 * 1024];
+    let (hold_flag, hold_shown, hold_rect) = crop.crop_rect(250, frame);
+    assert!(hold_flag && hold_shown > 0.0);
+    assert_eq!(hold_rect, [10.0, 20.0, 100.0, 25.0]);
+    let (mid_flag, mid_shown, mid_rect) = crop.crop_rect(750, frame);
+    assert!(!mid_flag && (mid_shown - 0.5).abs() < 1e-5);
+    assert!((mid_rect[2] - 150.0).abs() < 1e-3 && (mid_rect[3] - 25.0).abs() < 1e-3);
+    let (end_flag, end_shown, end_rect) = crop.crop_rect(1000, frame);
+    assert!(!end_flag && (end_shown - 1.0).abs() < 1e-5);
+    assert_eq!(end_rect, [10.0, 20.0, 200.0, 100.0]);
 
     let mut ov = state();
     let mut ov_tr = builders::window_transform(9);
+    let mut mat = window_effect_material(42);
+    mat.uniforms = [9; WINDOW_EFFECT_UNIFORM_COUNT];
+    mat.margin = Some([0, 96 * 1024, 0, MAX_WINDOW_OVERLAY_MARGIN * 1024]);
     ov_tr.effect = Some(WindowEffect {
-        more_parameters: [9; WINDOW_EFFECT_MORE_PARAMETER_COUNT],
         time_ms: MAX_WINDOW_EFFECT_TIME_MS,
-        overlay: Some([0, 96 * 1024, 0, MAX_WINDOW_OVERLAY_MARGIN * 1024]),
+        material: Some(mat),
         ..effect
     });
     ov.appearance.gpu_scene.windows = vec![ov_tr];
-    ov.appearance.gpu_scene.window_effects = vec![IDENTITY_EFFECT.into()];
-    assert!(validate_migration(&ov, &ov).is_err());
-    ov.appearance.gpu_scene.window_effects = vec![format!(
-        "{IDENTITY_EFFECT}\nvec4 seeddesk_window_overlay(vec2 point) {{ return vec4(0.0); }}"
-    )];
     validate_migration(&ov, &ov).unwrap();
-    for mutate in [
-        (|e: &mut WindowEffect| e.time_ms = MAX_WINDOW_EFFECT_TIME_MS + 1) as fn(&mut WindowEffect),
-        |e| e.overlay = Some([-1, 0, 0, 0]),
-        |e| e.overlay = Some([0, (MAX_WINDOW_OVERLAY_MARGIN + 1) * 1024, 0, 0]),
-    ] {
-        assert!(effect_change_rejected(&ov, mutate));
-    }
-    assert!(!effect_change_rejected(&ov, |e| e.overlay = None));
 
     let mut clocked = builders::window_transform(9);
     clocked.effect = Some(window_effect(0, [0, 0, 1024, 1024], 40));
@@ -470,8 +539,10 @@ fn window_effects_tracks_interpolation_and_validation() {
 
     let mut resolved_src = builders::window_transform(9);
     resolved_src.pivot = [10, 20];
+    let mut mat3 = window_effect_material(99);
+    mat3.uniforms = [3; WINDOW_EFFECT_UNIFORM_COUNT];
     resolved_src.effect = Some(WindowEffect {
-        parameters: [3; WINDOW_EFFECT_PARAMETER_COUNT],
+        material: Some(mat3),
         ..window_effect(0, [0, 0, 64 * 1024, 48 * 1024], 0)
     });
     resolved_src.track = Some(t.clone());
@@ -489,8 +560,8 @@ fn window_effects_tracks_interpolation_and_validation() {
     );
     let eff = resolved.effect.unwrap();
     assert_eq!(
-        (eff.progress, eff.parameters),
-        (400, [3; WINDOW_EFFECT_PARAMETER_COUNT])
+        (eff.progress, eff.material.unwrap().uniforms),
+        (400, [3; WINDOW_EFFECT_UNIFORM_COUNT])
     );
     let run = ScenePresentation {
         pivot: [5, 5],
@@ -534,8 +605,10 @@ fn window_effects_tracks_interpolation_and_validation() {
         }],
         ..GpuScene::default()
     };
+    // Scene presentation rejects a shader material, accepts a morph-only effect.
     assert!(gpu.validate(&[], &[]).is_err());
-    gpu.window_effects = vec![IDENTITY_EFFECT.into()];
+    gpu.scene_presentations[0].effect =
+        Some(morph_effect(500, [0, 0, 1024, 1024], [512, 512], [0, 0]));
     gpu.validate(&[], &[]).unwrap();
     gpu.scene_presentations[0]
         .track

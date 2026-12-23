@@ -107,7 +107,6 @@ fn the_mutator_marks_its_window_as_showing_a_card_from_its_next_commit() {
 fn local_renderer_draws_a_card_without_screen_effect_or_window_transform() {
     use crate::desktop_protocol::GpuScene;
     use crate::generation_primitives::builders;
-    use seeddesk_ui::appearance::effect;
 
     seeddesk_test_seal::seal_test!();
     let output = "Virtual-1";
@@ -119,10 +118,10 @@ fn local_renderer_draws_a_card_without_screen_effect_or_window_transform() {
     let area = session.client_rectangle(id);
     let card = settings.host_card(window);
     let ink = [200, 40, 80, 255];
-    let program = effect::program(&[effect::example("scanlines").unwrap()], true)
-        .unwrap()
-        .unwrap();
-    let effect = builders::full_screen_effect(program.source, program.parameters);
+    let effect = builders::full_screen_effect(
+        "vec4 seeddesk_effect(vec2 uv,vec4 c){return vec4(vec3(1.0)-c.rgb,c.a);}",
+        [0; 16],
+    );
     let mut faded = builders::window_transform(id);
     faded.opacity = 0;
     for (decision, field) in CARD_AND_FIELD {
@@ -531,17 +530,16 @@ fn two_displays() -> HeadlessSession {
 fn a_card_pauses_the_screen_effect_only_on_its_own_display() {
     use crate::desktop_protocol::GpuScene;
     use crate::generation_primitives::builders;
-    use seeddesk_ui::appearance::effect;
 
     seeddesk_test_seal::seal_test!();
     let mut session = two_displays();
     let (mut settings, window) =
         session.open_window_as(ProbeIdentity::new("settings", 1), "Settings", (300, 200));
     let card = settings.host_card(window);
-    let program = effect::program(&[effect::example("scanlines").unwrap()], true)
-        .unwrap()
-        .unwrap();
-    let effect = builders::full_screen_effect(program.source, program.parameters);
+    let effect = builders::full_screen_effect(
+        "vec4 seeddesk_effect(vec2 uv,vec4 c){return vec4(vec3(1.0)-c.rgb,c.a);}",
+        [0; 16],
+    );
     let displays = session
         .runtime
         .virtual_outputs
@@ -729,12 +727,10 @@ fn a_card_leaves_the_pointer_swinging_while_exclusive_stills_it() {
 #[test]
 fn a_card_withholds_window_shaders_only_from_its_own_display() {
     use crate::desktop_protocol::{
-        GpuScene, WindowEffect, WindowVisualTransform, WINDOW_EFFECT_MORE_PARAMETER_COUNT,
-        WINDOW_EFFECT_PARAMETER_COUNT,
+        GpuScene, WindowEffect, WindowEffectMaterial, WindowVisualTransform,
+        WINDOW_EFFECT_UNIFORM_COUNT,
     };
     use crate::generation_primitives::builders;
-    const EFFECT: &str = "vec4 seeddesk_window_effect(vec2 point, vec4 colour) {\n\
-         return point.x < 0.5 ? colour : vec4(0.0);\n}";
 
     seeddesk_test_seal::seal_test!();
     let mut session = two_displays();
@@ -763,18 +759,21 @@ fn a_card_withholds_window_shaders_only_from_its_own_display() {
                     theme_hint: hint,
                     windows: vec![WindowVisualTransform {
                         effect: Some(WindowEffect {
-                            program: 0,
-                            parameters: [0; WINDOW_EFFECT_PARAMETER_COUNT],
-                            more_parameters: [0; WINDOW_EFFECT_MORE_PARAMETER_COUNT],
                             progress: 1000,
                             frame: [content.x, content.y, content.width, content.height]
                                 .map(|value| value * SCENE_UNITS_PER_PIXEL),
                             time_ms: 0,
-                            overlay: None,
+                            material: Some(WindowEffectMaterial {
+                                shader: 0x5eb5_0000_0000_0042,
+                                uniforms: [0; WINDOW_EFFECT_UNIFORM_COUNT],
+                                margin: None,
+                                reads_backdrop: false,
+                                quality_cost: 1,
+                            }),
+                            morph: None,
                         }),
                         ..builders::window_transform(painted)
                     }],
-                    window_effects: vec![EFFECT.into()],
                     ..GpuScene::default()
                 })
                 .unwrap();

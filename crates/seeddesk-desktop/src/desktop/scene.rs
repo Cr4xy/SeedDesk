@@ -31,6 +31,9 @@ pub(super) struct PendingRasterSceneElement {
     pub(super) rectangle: SceneRect,
     pub(super) image: Arc<RasterImage>,
     pub(super) pointer_opaque: bool,
+    /// The output whose panel bar it lies on. Its place among the solids does
+    /// not tell: a bar that ends in boxes shares it with the next one.
+    pub(super) on_bar_of: Option<u32>,
     #[cfg(test)]
     pub(super) trusted: bool,
 }
@@ -47,6 +50,7 @@ impl PendingRasterSceneElement {
             rectangle,
             image,
             pointer_opaque,
+            on_bar_of: None,
             #[cfg(test)]
             trusted: TrustedSurface::active(),
         }
@@ -106,8 +110,8 @@ impl TrustedRun {
 
 #[derive(Clone)]
 pub(super) struct SceneComposition {
-    /// Clipped spare slots only. Capture never receives their images.
-    pub(super) prints: kinegram::Slots,
+    /// The unused chrome this composition found for the theme's module.
+    pub(super) chrome_slots: Vec<seeddesk_core::desktop_protocol::DesktopChromeSlot>,
     /// Actual controller geometry for this candidate only. Cost/capture
     /// composition must never publish input targets while painting.
     pub(super) dwell_controller: Option<DwellControllerMap>,
@@ -129,8 +133,6 @@ pub(super) struct SceneComposition {
     /// unlike sharing indicators and notices in the same built-in style which leave pointer play
     /// active.
     private_overlay: bool,
-    /// Only passive status marks and their captions use the trusted style.
-    status_only: bool,
     pub(super) elements: Vec<SolidSceneElement>,
     pub(super) rasters: Vec<PendingRasterSceneElement>,
     /// The shaped boxes and backdrops the skins handed the broker, in
@@ -196,7 +198,6 @@ impl SceneComposition {
             });
         }
         if protect_controls || self.elements.len() != start || has_preview {
-            self.status_only = false;
             self.trusted_from.get_or_insert(start);
         }
         if protect_controls || self.elements.len() != prompts || has_preview {
@@ -261,6 +262,46 @@ impl SceneComposition {
                 value: placed.value.clone(),
                 clip: placed.clip.clone(),
             })
+            .collect()
+    }
+
+    /// The windows' chrome among `elements`, front to back, each run naming
+    /// its solids, boxes, backdrops and rasters in the front-to-back lists the
+    /// broker is handed.
+    pub(super) fn window_chrome(&self) -> Vec<retained_scene::WindowChrome> {
+        let placed = &self.placements;
+        let range = |total: usize, from: usize, to: usize| {
+            total.saturating_sub(to)..total.saturating_sub(from)
+        };
+        placed
+            .chrome
+            .iter()
+            .rev()
+            .map(|run| retained_scene::WindowChrome {
+                owner: retained_scene::ChromeOwner::Window(run.window, run.part),
+                solids: range(self.elements.len(), run.from.solids, run.to.solids),
+                boxes: range(placed.boxes.len(), run.from.boxes, run.to.boxes),
+                backdrops: range(placed.backdrops.len(), run.from.backdrops, run.to.backdrops),
+                // No raster belongs to a window's chrome: what a theme draws
+                // in a title bar's spare room is its module's, not the scene's.
+                rasters: Vec::new(),
+            })
+            .chain(placed.bars.iter().rev().map(|run| {
+                retained_scene::WindowChrome {
+                    owner: retained_scene::ChromeOwner::PanelBar(run.output),
+                    solids: range(self.elements.len(), run.from.solids, run.to.solids),
+                    boxes: range(placed.boxes.len(), run.from.boxes, run.to.boxes),
+                    backdrops: range(placed.backdrops.len(), run.from.backdrops, run.to.backdrops),
+                    rasters: self
+                        .rasters
+                        .iter()
+                        .rev()
+                        .enumerate()
+                        .filter(|(_, raster)| raster.on_bar_of == Some(run.output))
+                        .map(|(index, _)| index)
+                        .collect(),
+                }
+            }))
             .collect()
     }
 
@@ -606,14 +647,12 @@ pub(super) struct SceneRungs {
     pub(super) chrome: MovingChrome,
 }
 
-/// Detail for moved-solid window chrome (MovingChromeScope): drops pixel-by-pixel glow first
-/// (costliest), then
-/// solid-splitting window effect. Broker-drawn chrome is identical across all levels.
+/// Detail for moved-solid window chrome (MovingChromeScope): drops pixel-by-pixel glow when the
+/// element budget overflows. Broker-drawn chrome is identical across both levels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum MovingChrome {
     Whole,
     WithoutGlow,
-    Plain,
 }
 
 impl MovingChrome {
@@ -621,15 +660,10 @@ impl MovingChrome {
         matches!(self, Self::Whole)
     }
 
-    pub(super) const fn takes_effect(self) -> bool {
-        matches!(self, Self::Whole | Self::WithoutGlow)
-    }
-
     const fn lower(self) -> Option<Self> {
         match self {
             Self::Whole => Some(Self::WithoutGlow),
-            Self::WithoutGlow => Some(Self::Plain),
-            Self::Plain => None,
+            Self::WithoutGlow => None,
         }
     }
 }
@@ -900,8 +934,7 @@ fn scene_pointer_inputs(state: &mut DesktopState) -> ScenePointerInputs {
     let shown_text_cursor = shown_text::cursor(state);
     let needs_exact = resize_zone.is_some()
         || (title_bar_hit.is_some() && !generation_state(state).tab_groups.is_empty())
-        || pointer_in_any_bar_or_strip(state)
-        || puppet::watching(state);
+        || pointer_in_any_bar_or_strip(state);
     let exact_pointer =
         needs_exact.then_some((state.pointer.x.to_bits(), state.pointer.y.to_bits()));
     ScenePointerInputs {
@@ -1678,7 +1711,6 @@ fn presented_runs_fit(
         capture_backdrops: capture_scene.backdrops_as_protocol(),
         scene_presentations: scene.presentations_as_protocol(),
         capture_presentations: capture_scene.presentations_as_protocol(),
-        effect: screen_effect::chosen(screen_effect::on_battery(state)),
         ..seeddesk_core::desktop_protocol::GpuScene::default()
     }
     .validate_texture_budget(&state.outputs, &state.displays)
@@ -1849,11 +1881,7 @@ pub(super) fn compose_desktop(state: &mut DesktopState, resize_zone: Option<Resi
     // While a text selection's press is held, a composition that would
     // change what is selected is not shown: what the broker shows now is
     // kept to be put back.
-    let published = shown_text::holding().then(|| {
-        let mut held = PublishedComposition::of(state);
-        window_bend::flatten_held_concertina(&mut held.gpu_scene);
-        held
-    });
+    let published = shown_text::holding().then(|| PublishedComposition::of(state));
     shown_text::begin_composing();
     // Where every transition stands is decided once for the whole answer,
     // however many times the ladder below composes it.
@@ -1889,37 +1917,7 @@ pub(super) fn compose_desktop(state: &mut DesktopState, resize_zone: Option<Resi
         let detail = rungs.standing;
         let (mut scene, mut capture_scene) =
             compose_scene_pair_at(state, resize_zone, rungs, behind_prompt);
-        let mut trusted = scene.overlay_portals(state, detail, trusted_overlay);
-        // Some private controls are known only when painted. For exclusive
-        // surfaces and repository themes, drop the sheet before publication
-        // and remake just the affected layers flat, including chrome already
-        // lowered to solids.
-        let redraw = if effect_shell_plane
-            || (repository_theme
-                && (trusted.is_some()
-                    || scene.shows_dialog()
-                    || shown_text::client_private_unplaced(state)))
-        {
-            window_bend::discard_fabric() | window_bend::discard_concertina()
-        } else if effect_client_private {
-            // A desktop switch folds every display at once; a draped window
-            // bends only where it stands.
-            window_bend::discard_fabric_where(|window| {
-                state.windows.iter().any(|shown| {
-                    shown.id == window
-                        && shown_text::client_private_reaches_display_of(state, shown.rectangle)
-                })
-            }) | window_bend::discard_concertina()
-        } else {
-            window_bend::concertina_missing_chrome(&scene, &capture_scene)
-                && window_bend::discard_concertina()
-        };
-        if redraw {
-            drop(trusted);
-            (scene, capture_scene) =
-                compose_scene_pair_at(state, resize_zone, rungs, behind_prompt);
-            trusted = scene.overlay_portals(state, detail, trusted_overlay);
-        }
+        let trusted = scene.overlay_portals(state, detail, trusted_overlay);
         let effect_private_plane = effect_private_plane || (repository_theme && trusted.is_some());
         let effect_dialog = repository_theme && scene.shows_dialog();
         // Lock and shutdown scenes are already behind their controls.
@@ -2021,7 +2019,6 @@ pub(super) fn compose_desktop(state: &mut DesktopState, resize_zone: Option<Resi
             (scene, capture_scene, background) = compose_at(rungs);
         }
         if unpresented.is_none() && !presented_runs_fit(&scene, &capture_scene, state) {
-            window_bend::discard_concertina();
             unpresented = Some(UnpresentedScope::enter());
             continue;
         }
@@ -2033,8 +2030,8 @@ pub(super) fn compose_desktop(state: &mut DesktopState, resize_zone: Option<Resi
     // the runs no more than two pixels across — light; text is drawn as
     // rasters and goes light where it is drawn, and pictures keep their
     // colours. Apply it before writing the foreground copy so the copy takes
-    // the finished colours, and before `bar::settle_mechanism` or a withheld
-    // composition can remove rasters or return early.
+    // the finished colours, and before a withheld composition can return
+    // early.
     if seeddesk_ui::appearance::high_contrast() {
         scene.apply_contrast();
         capture_scene.apply_contrast();
@@ -2065,45 +2062,20 @@ pub(super) fn compose_desktop(state: &mut DesktopState, resize_zone: Option<Resi
                 || scene.shows_private_dialog()
                 || shown_text::client_private_unplaced(state)));
     let effect_notices = repository_theme && factual_notices;
-    bar::settle_mechanism(state, effect_private_input, &mut scene, &mut capture_scene);
-    // Bar marks can stay up for the entire session. For repository themes they
-    // still suppress overlays; for built-in themes, non-exclusive surfaces
-    // leave effects running.
-    let status_only = scene.status_only && !factual_shell_private && !factual_private_plane;
-    let background_private =
-        effect_private_input && !(status_only && theme_access::built_in_window_ground(state));
-    let access = theme_access::for_composition(state, background_private);
-    // Retire held artwork even when a selected line has changed. Publish
-    // the actual authority of the replacement so its own revocation can
-    // still displace that selection before release.
-    let retiring = contours::retiring()
-        || braid::retiring()
-        || growth::retiring()
-        || flock::retiring()
-        || inlay::retiring()
-        || photogram::retiring()
-        || magnetism::retiring();
-    let candidate_access = if retiring { &None } else { &access };
-    if !shown_text::composed(shown, factual_private_input, candidate_access) {
+    let access = theme_access::for_composition(state, effect_private_input);
+    // Publish the actual authority of the replacement so its own revocation
+    // can still displace a held selection before release.
+    if !shown_text::composed(shown, factual_private_input, &access) {
         drop(unpresented);
         end_motion_frame(state);
-        window_bend::discard_concertina();
-        strings::forget_contact();
-        backgrounds::discard_on_hold();
         if let Some(published) = published {
             published.restore(state);
         }
         return;
     }
-    // A held selection may reject the scene. Reconstruct title artwork
-    // only for the composition that will actually be shown.
-    kinegram::finish(
-        state,
-        effect_private_input,
-        &mut scene,
-        &mut capture_scene,
-        &background.elements,
-    );
+    // A held selection may reject the scene. Hand on chrome slots only for
+    // the composition that will actually be shown.
+    chrome_slots::settle(state, effect_private_input, &mut scene, &mut capture_scene);
     journal_rung(rungs, refused, || {
         SceneCost::of(&scene, &capture_scene, &background.elements, &state.outputs)
     });
@@ -2117,6 +2089,7 @@ pub(super) fn compose_desktop(state: &mut DesktopState, resize_zone: Option<Resi
         .rev()
         .map(|&[start, end]| [(count - end) as u32, (count - start) as u32])
         .collect();
+    let window_chrome = scene.window_chrome();
     state.appearance.gpu_scene.scene_boxes = scene.boxes_as_protocol();
     state.appearance.gpu_scene.capture_boxes = capture_scene.boxes_as_protocol();
     state.appearance.gpu_scene.scene_backdrops = scene.backdrops_as_protocol();
@@ -2132,15 +2105,6 @@ pub(super) fn compose_desktop(state: &mut DesktopState, resize_zone: Option<Resi
     );
     state.appearance.gpu_scene.scene = std::mem::take(&mut scene.primitives);
     state.appearance.gpu_scene.capture = std::mem::take(&mut capture_scene.primitives);
-    living_background::advance_waves(state, background_private);
-    route::advance(state, background_private);
-    puppet::advance(state, effect_private_input);
-    growth::advance(state, background_private);
-    let plucks = strings::advance(state, background_private);
-    granular::advance(state, background_private);
-    photogram::advance(state, background_private);
-    flock::advance(state, background_private);
-    inlay::advance(state, background_private);
     let draw_flair = !exclusive_or_auth
         && !effect_private_plane
         && !(repository_theme && scene.shows_dialog())
@@ -2190,12 +2154,6 @@ pub(super) fn compose_desktop(state: &mut DesktopState, resize_zone: Option<Resi
             forget_typing_sparks();
         }
     }
-    state.appearance.gpu_scene.effect = if effect_shell_private || effect_notices {
-        None
-    } else {
-        screen_effect::chosen(screen_effect::on_battery(state))
-    };
-    state.appearance.gpu_scene.background_program = living_background::chosen(state);
     let scene_drawn = std::mem::take(&mut scene.drawn);
     let capture_drawn = std::mem::take(&mut capture_scene.drawn);
     #[cfg(test)]
@@ -2215,7 +2173,6 @@ pub(super) fn compose_desktop(state: &mut DesktopState, resize_zone: Option<Resi
         state.scene_id,
         factual_private_input,
         factual_shell_private,
-        status_only,
         shown_text::client_private_areas(state),
         access,
     );
@@ -2234,20 +2191,6 @@ pub(super) fn compose_desktop(state: &mut DesktopState, resize_zone: Option<Resi
         state.background_rasters = desktop_background_art(state, &mut solids);
         state.background = solids;
     }
-    flow_print::lay_out(state, effect_private_input);
-    dimensions::append(state, effect_private_input);
-    route::append(state);
-    puppet::append(state);
-    optics::append(state, background_private);
-    contours::append(state, background_private);
-    magnetism::append(state, background_private);
-    braid::append(state, background_private);
-    growth::append(state);
-    strings::append(state, plucks);
-    granular::append(state);
-    flock::append(state);
-    inlay::append(state);
-    photogram::append(state);
     state.background_id = if state.background.len() == background.elements.len()
         && state.background_rasters.is_empty()
     {
@@ -2255,11 +2198,12 @@ pub(super) fn compose_desktop(state: &mut DesktopState, resize_zone: Option<Resi
     } else {
         composition_identity(&state.background, &state.background_rasters)
     };
-    retained_scene::emit_desktop_scenes(
+    retained_scene::emit_composed_scenes(
         state,
         &scene_drawn,
         &capture_drawn,
         background.drawn.as_slice(),
+        &window_chrome,
     );
     // A prefetch can complete during composition too. Schedule from the
     // targets actually drawn, after the last layout pass observed them.
@@ -2620,6 +2564,7 @@ fn compose_scene_drawing(
     let detail = rungs.standing;
     let _chrome = MovingChromeRung::enter(rungs.chrome);
     let _measured = measured(SAMPLE_SCENE_COMPOSE);
+    chrome_slots::begin_composition();
     // Ensure one status reading exists before composing: live requests already took it,
     // while cost-model passes, tests, and diagnostics need it populated here.
     settle_first_status_reading(state);
@@ -2640,14 +2585,13 @@ fn compose_scene_drawing(
             );
         }
         return SceneComposition {
-            prints: kinegram::Slots::default(),
+            chrome_slots: Vec::new(),
             dwell_controller: None,
             decorations: Vec::new(),
             trusted_runs: Vec::new(),
             trusted_from: None,
             notice_runs: Vec::new(),
             private_overlay: false,
-            status_only: false,
             elements,
             rasters,
             primitives: Vec::new(),
@@ -2673,11 +2617,20 @@ fn compose_scene_drawing(
     let curtain =
         generation.locked() || matches!(generation.shutdown, Some(ShutdownState::Confirmation(_)));
     let mut trusted = (curtain || held_picture).then(|| (0, TrustedSurface::enter()));
+    // The captions stand beside controls on the bar as this composition draws it, so they are
+    // placed before any protected layer above the bar (the keyboard, a snip) measures in
+    // SeedDesk's own appearance and order of the bar.
+    let status_tips = if !held_picture && detail.draws_controls() {
+        side_recording_notes(state)
+            .into_iter()
+            .chain(status_tip_layout(state))
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
     let mut trusted_runs = Vec::new();
-    let mut status_runs = 0;
     let mut notice_runs = Vec::new();
     let mut microphone_slots = Vec::new();
-    let mut prints = kinegram::Slots::default();
     if let (Some(_), Some(ShutdownState::Confirmation(confirmation))) =
         (generation.lock, generation.shutdown.as_ref())
     {
@@ -2803,7 +2756,7 @@ fn compose_scene_drawing(
         );
         // Below every bar, menu, and panel composed after this, and above the
         // windows the whole list stands over.
-        prints = push_window_title_bars(&mut elements, state, detail);
+        push_window_title_bars(&mut elements, state, detail);
         // A window that is on its way stands over the windows that are here,
         // as it will when it arrives, and under the shell's own furniture.
         push_launch_placeholders(&mut elements, state, detail);
@@ -2812,7 +2765,6 @@ fn compose_scene_drawing(
         // title bars so neighboring window chrome cannot cut a gap across it; follows the window
         // during drags.
         push_focus_border(&mut elements, state);
-        push_window_flourishes(&mut elements, state);
         // Draw desktop-tile hover here (4 elements) rather than in the cached desktop grid to avoid
         // re-sending all grid names on every pointer motion; suppressed under windows or desktop
         // menus.
@@ -2855,6 +2807,11 @@ fn compose_scene_drawing(
                 continue;
             }
             if output.shows_bar() {
+                // The bar, its controls and what is drawn in its spare room form one run of the
+                // shell's chrome, in a group of the output's own, under everything drawn after
+                // it.
+                let bar_drawn = drawn_so_far(&elements);
+                let bar_rasters = rasters.len();
                 let notices = push_bar(
                     SceneLayers::new(&mut elements, &mut rasters, true),
                     OutputGrid::of(state, index),
@@ -2907,6 +2864,11 @@ fn compose_scene_drawing(
                     &listed,
                     detail,
                 );
+                let output_index = index as u32;
+                for raster in &mut rasters[bar_rasters..] {
+                    raster.on_bar_of = Some(output_index);
+                }
+                claim_panel_bar(&elements, bar_drawn, output_index);
                 push_bar_focus_seam(&mut elements, state, index, output);
                 let start = elements.len();
                 let (notice_trusted, microphone_slot) = notices.draw(
@@ -2925,7 +2887,6 @@ fn compose_scene_drawing(
                         notice_runs.push(start..elements.len());
                     }
                     if trusted.is_none() {
-                        status_runs += notice_trusted.len();
                         trusted_runs.extend(notice_trusted);
                     }
                 }
@@ -3239,10 +3200,7 @@ fn compose_scene_drawing(
     // stands over the windows the bar is drawn on, and under everything the
     // keys below put on the screen.
     if !held_picture && detail.draws_controls() {
-        for (index, layout) in side_recording_notes(state)
-            .into_iter()
-            .chain(status_tip_layout(state))
-        {
+        for (index, layout) in status_tips {
             let start = elements.len();
             let tip_guard = layout.protected.then(TrustedSurface::enter);
             if layout.protected {
@@ -3257,7 +3215,6 @@ fn compose_scene_drawing(
                 notice_runs.push(start..elements.len());
             }
             if trusted.is_none() && tip_guard.is_some() {
-                status_runs += 1;
                 trusted_runs.push(TrustedRun::dark(start..elements.len()));
             }
         }
@@ -3334,11 +3291,6 @@ fn compose_scene_drawing(
             state,
         );
     }
-    let status_only = status_runs > 0
-        && status_runs == trusted_runs.len()
-        && trusted_from.is_none()
-        && generation.recording.is_none()
-        && elements.len() == notices;
     notice_runs.push(notices..elements.len());
     if elements.len() != notices || !trusted_runs.is_empty() {
         // Keep later overlays, including keyboard focus, protected too.
@@ -3348,11 +3300,10 @@ fn compose_scene_drawing(
         dwell_controller: None,
         decorations: Vec::new(),
         trusted_runs,
-        prints,
+        chrome_slots: chrome_slots::gathered(),
         trusted_from,
         notice_runs,
         private_overlay: false,
-        status_only,
         elements,
         rasters,
         primitives: sink.map(PrimitiveSink::close).unwrap_or_default(),
@@ -3948,6 +3899,7 @@ pub(super) fn push_focus_border(elements: &mut Vec<SolidSceneElement>, state: &D
     if RING_IN_CHROME_RUN.with(std::cell::Cell::get) == Some(window.id) {
         return;
     }
+    let drawn = drawn_so_far(elements);
     let run = begin_chrome_run(elements, state, window.id);
     let from = elements.len();
     push_window_ring(elements, state, window, run.is_none());
@@ -3955,6 +3907,7 @@ pub(super) fn push_focus_border(elements: &mut Vec<SolidSceneElement>, state: &D
         Some(run) => end_chrome_run(elements, run, state, window.id),
         None => present_window_chrome(elements, from, state, window.id),
     }
+    claim_window_chrome(elements, drawn, window.id, WindowChromePart::Ring);
 }
 
 thread_local! {
@@ -4012,8 +3965,7 @@ pub(super) fn push_window_title_bars(
     elements: &mut Vec<SolidSceneElement>,
     state: &DesktopState,
     detail: SceneDetail,
-) -> kinegram::Slots {
-    let mut prints = kinegram::Slots::default();
+) {
     // Which control is lit is asked of the desktop once, the same way a press
     // is: a control the pointer stands on is a control the pointer could press
     // it, and a bar under another window is neither.
@@ -4035,35 +3987,20 @@ pub(super) fn push_window_title_bars(
         // A window growing to fill its screen, or going back, first holds
         // where it stood: the chrome it wore there stands there meanwhile.
         if let Some(held) = held_window(state, window.id) {
-            push_title_bar_of(
-                (elements, &mut prints),
-                state,
-                index,
-                &held,
-                None,
-                detail,
-                true,
-            );
+            push_title_bar_of(elements, state, index, &held, None, detail, true);
         }
-        push_title_bar_of(
-            (elements, &mut prints),
-            state,
-            index,
-            window,
-            lit,
-            detail,
-            false,
-        );
+        let drawn = drawn_so_far(elements);
+        push_title_bar_of(elements, state, index, window, lit, detail, false);
+        claim_window_chrome(elements, drawn, window.id, WindowChromePart::Bar);
         shown_text::cover(
             window.presentation.frame.inset(window.rectangle),
             elements.len(),
         );
     }
-    prints
 }
 
 fn push_title_bar_of(
-    (elements, prints): (&mut Vec<SolidSceneElement>, &mut kinegram::Slots),
+    elements: &mut Vec<SolidSceneElement>,
     state: &DesktopState,
     index: usize,
     window: &DesktopWindow,
@@ -4088,7 +4025,6 @@ fn push_title_bar_of(
         } else {
             begin_chrome_run(elements, state, window.id)
         };
-        let mut plate = kinegram::Plate::default();
         for (output_index, output) in state.outputs.iter().copied().enumerate() {
             let visible = spans_on(output, cast.as_deref().unwrap_or(&spans));
             if visible.is_empty() {
@@ -4112,7 +4048,7 @@ fn push_title_bar_of(
                     && !as_solids
                     && !state.outputs[..output_index].contains(&output)
             }) {
-                plate.place(state, window, grid, strip, &spans, elements.len());
+                chrome_slots::offer_title_bar(state, window, output_index, strip, &visible);
             }
             if run.is_none() {
                 if held {
@@ -4122,9 +4058,7 @@ fn push_title_bar_of(
                 }
             }
         }
-        prints.admit(plate);
-        let ringed =
-            state.focused_window == Some(window.id) && !window_fills_its_screen(state, window);
+        let ringed = wears_the_focus(state, window.id) && !window_fills_its_screen(state, window);
         match run {
             Some(run) if held => {
                 if ringed {
@@ -4510,7 +4444,7 @@ pub(super) fn push_window_title_bar(
             badge: badge
                 .as_ref()
                 .map_or(0, |badge| badge.rectangle.width + title_bar_padding()),
-            focused: state.focused_window == Some(window.id),
+            focused: wears_the_focus(state, window.id),
             maximized: window.presentation.maximized,
             controls: window.decoration == WindowDecoration::Server,
             live: Some(TitleBarLive {
@@ -4568,7 +4502,7 @@ fn push_window_badge(
         return;
     }
     let font = body_font();
-    let ink = if state.focused_window == Some(window.id) {
+    let ink = if wears_the_focus(state, window.id) {
         text_rgba()
     } else {
         shell_rgba(|p| p.title_text_idle)
@@ -4595,7 +4529,7 @@ fn push_tabs(
 ) {
     let theme = shell_theme();
     let look = desktop_button_look();
-    let focused = state.focused_window == Some(window.id);
+    let focused = wears_the_focus(state, window.id);
     let ink = if focused {
         text_rgba()
     } else {
@@ -4733,32 +4667,31 @@ pub(super) fn push_title_bar_face(
     // Gated on draws_entry_names() rather than control marks because client titles are
     // the largest per-window text and a bar's position still identifies its window without them.
     if detail.draws_entry_names() && !face.title.is_empty() {
-        if let Some(label) = title_bar_label(bar, &controls)
-            .map(|label| Rect {
-                width: label.width - kept - face.badge,
-                ..label
-            })
-            .filter(|label| label.width > 0)
+        let align = title_bar_layout().title_align;
+        if let Some(label) = title_name_strip(bar, &controls, kept)
+            .and_then(|strip| title_text_room(strip, face.badge, align))
         {
             let font = heading_font();
             let text = fitted_text(font, face.title, label.width);
             if !text.is_empty() {
                 let from = elements.len();
                 let line = shell_line(font, &text);
+                let advance = (line.width.ceil() as i32).min(label.width);
+                let x = title_text_x(bar, label, advance, align);
                 push_text_line(
                     elements,
                     grid,
                     font,
                     &line,
                     (&text, None),
-                    (label.x, label.y + (label.height - font.line_height) / 2),
+                    (x, label.y + (label.height - font.line_height) / 2),
                     ink,
                 );
-                if !controls.is_empty() && kinegram::accepts(&theme, detail) {
-                    return kinegram::spare(
+                if !controls.is_empty() && chrome_slots::title_bars_wanted(&theme, detail) {
+                    return chrome_slots::title_bar_spare(
                         bar,
                         label,
-                        line.width.ceil() as i32,
+                        (x, advance),
                         &elements[from..],
                     );
                 }
@@ -5255,10 +5188,25 @@ pub(super) fn cursor_art(
         return spans;
     }
     let sampled = cursor_sampling(scale_percent, key.2);
-    let spans = Rc::new(cursor_spans_of(
+    let mut spans = cursor_spans_of(
         &ink_runs_in(cursor_ink_in(cursor, key.4.shapes), sampled, key.4),
         scale_percent,
-    ));
+    );
+    if key.4.shapes.pack_hash().is_some() && !cursor_spans_valid_for_broker(&spans) {
+        let fallback_look = key.4.with_standard_shapes();
+        spans = cursor_spans_of(
+            &ink_runs_in(standard_cursor_ink(cursor), sampled, fallback_look),
+            scale_percent,
+        );
+        if !cursor_spans_valid_for_broker(&spans) {
+            let resting = cursor_sampling(scale_percent, 0);
+            spans = cursor_spans_of(
+                &ink_runs_in(standard_cursor_ink(cursor), resting, fallback_look),
+                scale_percent,
+            );
+        }
+    }
+    let spans = Rc::new(spans);
     CURSOR_ART.with(|cache| {
         let mut cache = cache.borrow_mut();
         if cache.len() >= MAX_CURSOR_ART {

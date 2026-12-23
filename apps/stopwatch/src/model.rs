@@ -371,6 +371,25 @@ impl Timer {
             self.set
         }
     }
+
+    /// Start a ringing countdown again for its remembered duration (`set`),
+    /// falling back to the finished run's total when `set` is zero so a
+    /// `+1 min` snooze never overwrites the remembered length.
+    pub fn restart(&mut self, now: Moment) -> bool {
+        if !self.countdown.is_ringing() {
+            return false;
+        }
+        let total = if self.set > 0 {
+            self.set
+        } else {
+            self.countdown.total()
+        };
+        if total == 0 {
+            return false;
+        }
+        self.countdown = Countdown::started(total, now);
+        true
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -560,6 +579,7 @@ impl Countdown {
 
     /// Start this countdown again from the beginning, at whatever it was set
     /// for. This is what makes a rung alarm one keystroke from another round.
+    #[cfg(test)]
     pub fn restart(&mut self, now: Moment) -> bool {
         let total = self.total();
         if total == 0 {
@@ -1079,5 +1099,22 @@ mod tests {
         watch.lap(60).unwrap();
         cache.update(&watch.laps, 180);
         assert_eq!(cache.extremes(), Some((1, 2)), "ties retain the first lap");
+    }
+
+    #[test]
+    fn timer_restart_restores_original_set_duration_after_snooze() {
+        let mut timer = Timer::new("Tea", 10 * MINUTE);
+        timer.countdown = Countdown::started(10 * MINUTE, 1_000);
+        assert!(timer.countdown.settle(1_000 + 10 * MINUTE).is_some());
+        assert!(timer.countdown.is_ringing());
+        assert!(timer.countdown.extend(MINUTE, 1_000 + 10 * MINUTE));
+        assert_eq!(timer.countdown.total(), MINUTE);
+        assert!(timer.countdown.settle(1_000 + 11 * MINUTE).is_some());
+        assert!(timer.restart(1_000 + 11 * MINUTE + 500));
+        assert_eq!(
+            timer.countdown.total(),
+            10 * MINUTE,
+            "Restart restores the configured 10-minute duration, not the 1-minute snooze"
+        );
     }
 }

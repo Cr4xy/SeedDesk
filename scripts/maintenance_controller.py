@@ -134,21 +134,29 @@ def send(path, output):
 
 def ensure_account_toolchain(root):
     """
-    Installs the checkout's pinned account Rust release via scripts/cargo.sh install-toolchain when
-    it differs from root/rust-toolchain.toml, before building the account controller.
-    Already-installed releases and Merge Manager's protected store (SEEDDESK_MERGE_TOOLCHAIN_ROOT)
-    are left untouched.
+    Installs the checkout's pinned account Rust release and targets via
+    scripts/cargo.sh install-toolchain when incomplete, before building the account controller,
+    then brings the staged targets and every enabled gate runner server up to the same pin.
+    Already-complete pins and Merge Manager's protected store (SEEDDESK_MERGE_TOOLCHAIN_ROOT)
+    are left untouched, and a Test Worker Pool job (SEEDDESK_JOB_ID) reaches no server.
     """
     if os.environ.get('SEEDDESK_MERGE_TOOLCHAIN_ROOT'):
         return
     import rust_toolchain
     pin = rust_toolchain.read_pin(root)
-    if (rust_toolchain.has_toolchain_store(rust_toolchain.trusted_home())
-            and rust_toolchain.installed_release(pin.release) == pin.release):
+    if not rust_toolchain.pin_complete(pin):
+        print(f'Preparing Rust {pin.release}, the release this checkout pins, as the account.',
+              file=sys.stderr, flush=True)
+        subprocess.run(['./scripts/cargo.sh', 'install-toolchain'], cwd=root, stdout=sys.stderr, check=True)
+    if os.environ.get('SEEDDESK_JOB_ID'):
         return
-    print(f'Preparing Rust {pin.release}, the release this checkout pins, as the account.',
-          file=sys.stderr, flush=True)
-    subprocess.run(['./scripts/cargo.sh', 'install-toolchain'], cwd=root, stdout=sys.stderr, check=True)
+    # Standard output carries only the controller's path to this program's caller.
+    synced = subprocess.run(
+        ['/usr/bin/python3', '-I', '-B', str(root / 'scripts/rust_toolchain_hosts.py'), '--root', str(root),
+         '--pinned', '--cached', '--best-effort-servers'], cwd=root, stdout=sys.stderr, check=False)
+    if synced.returncode != 0:
+        print("The gate runner servers' Rust toolchain could not be checked; the next launch tries again.",
+              file=sys.stderr, flush=True)
 
 
 def main(argv=None):

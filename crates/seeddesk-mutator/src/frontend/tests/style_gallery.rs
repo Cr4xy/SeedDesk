@@ -288,11 +288,13 @@ fn style_gallery_mutator_surfaces() {
         window.mutator.close_template_dialog();
 
         window.mutator.window_question = Some(WindowQuestion::Archive(ArchiveConfirmation {
-            chat: window.mutator.chats[index].identity().to_owned(),
-            title: window.mutator.chats[index].chat.title(),
             scroll: 0,
-            concerns: vec![ArchiveConcern::Working],
-            keeps_worktree: false,
+            chats: vec![crate::ConcernedChat {
+                chat: window.mutator.chats[index].identity().to_owned(),
+                title: window.mutator.chats[index].chat.title(),
+                concerns: vec![ArchiveConcern::Working],
+                keeps_worktree: false,
+            }],
         }));
         window.mutator.frames.invalidate();
         window.keep_frame(&format!("archive-{profile}"));
@@ -365,6 +367,10 @@ fn style_gallery_mutator_surfaces() {
         window.keep_frame(&format!("release-gate-run-hover-{profile}"));
         window.move_pointer_through(&[(1.0, 1.0)]);
         window.mutator.release_gate.panel.open_runs = None;
+        window.mutator.release_gate.panel.scroll = usize::MAX;
+        window.mutator.frames.invalidate();
+        window.keep_frame(&format!("release-gate-hardware-{profile}"));
+        window.mutator.release_gate.panel.scroll = 0;
         window.resize(900, 1000);
         window.mutator.frames.invalidate();
         window.keep_frame(&format!("release-gate-narrow-{profile}"));
@@ -482,9 +488,27 @@ fn gallery_release_gate() -> crate::release_checks::ReleaseGateView {
                 )
             })
             .collect(),
+        hardware: Some(gallery_hardware(&head)),
         canonical: Some(head),
         home: PathBuf::from("/opt/seeddesk/gallery/release-checks"),
     }
+}
+
+/// A build behind canonical that worked on the displays and failed with X11
+/// programs, so the section shows every tone.
+fn gallery_hardware(head: &str) -> crate::hardware_evidence::HardwareEvidence {
+    use crate::hardware_evidence::{Freshness, HardwareEvidence, Verdict};
+    let mut build = crate::observed_hardware(
+        &"b".repeat(40),
+        Freshness::Another {
+            changed: vec![format!("{head}/outputs.rs")],
+        },
+    );
+    build.xwayland.verdict = Verdict::Problem;
+    build.xwayland.implicit = 12;
+    build.crashes.verdict = Verdict::NoEvidence;
+    build.crashes.reports_read = false;
+    HardwareEvidence::Observed(Box::new(build))
 }
 
 /// High contrast darkens every surface; a status that only its colour and
@@ -547,6 +571,38 @@ fn release_gate_statuses_stand_out_with_and_without_high_contrast() {
                 y,
             );
         }
+
+        // The hardware evidence stands below the cards, on bands of its own.
+        window.mutator.release_gate.panel.scroll = usize::MAX;
+        window.mutator.frames.invalidate();
+        window.draw();
+        let layout = window.mutator.release_gate_layout().unwrap();
+        let frame = window.window_frame();
+        let at = |x: i32, y: i32| {
+            let (crate::Color(red, green, blue), _) = frame.pixel(x as u32, y as u32);
+            [red, green, blue]
+        };
+        assert_eq!(
+            layout
+                .evidence
+                .iter()
+                .map(|(_, colour)| *colour)
+                .collect::<Vec<_>>(),
+            [
+                crate::release_checks::Colour::Yellow,
+                crate::release_checks::Colour::Red,
+                crate::release_checks::Colour::Grey
+            ]
+        );
+        for (disc, colour) in &layout.evidence {
+            let middle = disc.y + disc.height / 2;
+            let ratio = appearance::contrast_ratio(at(disc.x + 1, middle), at(disc.x - 6, middle));
+            assert!(
+                ratio >= appearance::theme::readability::MARK,
+                "{colour:?}'s disc reads {ratio:.2}:1, high contrast {contrast}"
+            );
+        }
+        window.mutator.release_gate.panel.scroll = 0;
     }
 }
 

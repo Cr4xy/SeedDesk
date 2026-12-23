@@ -11,7 +11,7 @@ use crate::machine::Machine;
 use crate::probe::cpu::CpuInfo;
 use crate::probe::util;
 use crate::probe::{displays, graphics, memory, network, pci, sound, storage, system, usb};
-use crate::report::{Category, Group, Report};
+use crate::report::{Category, Group, Report, Tone};
 use seeddesk_app_drawing::widget::WidgetSource;
 use seeddesk_app_drawing::widget_source;
 
@@ -100,7 +100,7 @@ pub fn hardware(machine: &Machine, report: &Report) -> Group {
         .position("processor")
         .and_then(|index| report.categories.get(index))
     {
-        group.row(crate::locale::label("Processor"), processor.summary.clone());
+        group.row(crate::locale::label("Processor"), processor.summary_label());
     }
     let memory_info = memory::MemInfo::read(machine);
     if let Some(total) = memory_info.bytes("MemTotal") {
@@ -174,6 +174,28 @@ pub fn hardware(machine: &Machine, report: &Report) -> Group {
         })
         .collect();
     group.optional(crate::locale::label("Network up"), util::list(&up, 4));
+    if !group.rows.is_empty() {
+        if let Some(readiness) = report
+            .position("readiness")
+            .and_then(|index| report.categories.get(index))
+        {
+            let tone = if readiness
+                .groups
+                .iter()
+                .any(|group| group.rows.iter().any(|row| row.tone == Tone::Bad))
+            {
+                Tone::Bad
+            } else {
+                Tone::Good
+            };
+            group.linked(
+                crate::locale::label("Drivers and firmware"),
+                readiness.summary_label(),
+                tone,
+                "readiness",
+            );
+        }
+    }
     group
 }
 
@@ -307,6 +329,29 @@ mod tests {
             !devices.rows.iter().any(|row| row.label == "Sound cards"),
             "a machine with no sound cards is not given a count of zero"
         );
+    }
+
+    #[test]
+    fn overview_localizes_processor_summary_and_links_readiness() {
+        use seeddesk_app_services::regional;
+        let scratch = desktop("localized-overview");
+        scratch.write(
+            "proc/cpuinfo",
+            "processor\t: 0\nmodel name\t: Test CPU\n\nprocessor\t: 1\nmodel name\t: Test CPU\n",
+        );
+        let (machine, cpu, report) = built(&scratch);
+        let category = category(&machine, &cpu, &report);
+        let hardware = &category.groups[1];
+        let processor = crate::scratch::row(hardware, "Processor");
+        regional::with_preferences(&crate::scratch::german(), || {
+            assert!(
+                processor.display_value().starts_with("Prozessor mit"),
+                "overview processor value should follow the active language: {}",
+                processor.display_value()
+            );
+        });
+        let readiness = crate::scratch::row(hardware, "Drivers and firmware");
+        assert_eq!(readiness.target, Some("readiness"));
     }
 
     #[test]

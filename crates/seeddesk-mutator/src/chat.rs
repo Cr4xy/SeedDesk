@@ -731,6 +731,25 @@ impl Chat {
         self.invalidate_geometry();
     }
 
+    /// Take a finished thumbnail, or its absence, and lay out again only the
+    /// messages that show it. False when nobody waits for it any more.
+    pub(crate) fn adopt_thumbnail(
+        &self,
+        generation: uuid::Uuid,
+        path: &std::path::Path,
+        thumbnail: Option<crate::DrawnPicture>,
+    ) -> bool {
+        let adopted = self
+            .picture_cache
+            .borrow_mut()
+            .complete_video(generation, path, thumbnail);
+        if adopted {
+            self.markdown_cache.borrow_mut().release_picture(path);
+            self.invalidate_geometry();
+        }
+        adopted
+    }
+
     pub(crate) fn invalidate_geometry(&self) {
         self.layout_revision
             .set(self.layout_revision.get().wrapping_add(1).max(1));

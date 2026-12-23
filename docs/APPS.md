@@ -48,7 +48,8 @@ and the countdown keeps ticking there.
 the last few hours on disk, including the names of the busiest programs.
 If the desktop slowed to a crawl a minute ago while you drained the pasta,
 press `Ctrl+Shift+Esc`, open **Performance** and point at the spike in a
-graph to see which programs were busy at that moment.
+graph to see which programs were busy at that moment. Choose **3 h** to look
+further back, and press the space bar to hold everything still while you read.
 
 If the problem is a piece of hardware that won't work at all, try
 **Hardware Inspector** to track down missing drivers and firmware (the

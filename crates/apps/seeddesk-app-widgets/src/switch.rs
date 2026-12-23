@@ -179,7 +179,9 @@ pub fn track_alone(
             theme,
             looks::area(track),
             &look,
-            looks::state(state).selected(on),
+            looks::state(state)
+                .selected(on)
+                .focused(state != ButtonState::Disabled && looks::shows_focus(edge)),
         );
     });
 }

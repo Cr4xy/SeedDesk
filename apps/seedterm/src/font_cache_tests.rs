@@ -29,6 +29,7 @@ fn remember(fonts: &mut Fonts, character: char, capacity: usize) -> GlyphKey {
                 glyph: Glyph {
                     metrics: Metrics::default(),
                     coverage,
+                    color: None,
                 },
                 demand: fonts.demand,
                 owner: fonts.paint_owner,
@@ -44,7 +45,7 @@ fn assert_accounted(fonts: &Fonts) {
         fonts
             .glyphs
             .values()
-            .map(|entry| entry.glyph.coverage.capacity())
+            .map(|entry| entry.glyph.allocated_bytes())
             .sum::<usize>()
     );
 }

@@ -3,9 +3,74 @@
 //! progress, archive password prompts).
 
 use super::App;
+use crate::files::Entry;
+use crate::layout;
+use crate::sizes::Measured;
+use crate::status_line::Words;
 use crate::worker::Event;
 
+/// Everything a reading of the open folder can change in the window while
+/// nothing else is going on.
+#[derive(PartialEq)]
+struct Shown {
+    rows: Vec<(Entry, bool, Option<Measured>)>,
+    count: usize,
+    scrolled: usize,
+    cursor: Option<usize>,
+    unavailable: usize,
+    menu: bool,
+    message: Words,
+    summary: String,
+    nothing: Option<String>,
+}
+
 impl App {
+    /// Whether `event` is the answer to a reading of the folder already
+    /// shown, which as a rule finds it as it was: nobody navigated, and no
+    /// choice, look or tab waits for the rows.
+    fn confirms_the_rows(&self, event: &Event) -> bool {
+        let asked = match event {
+            Event::DirectoryListed { request, .. }
+            | Event::RemoteListed { request, .. }
+            | Event::TrashListed { request, .. } => self.pending_listing_request == Some(*request),
+            Event::ListingReady(_) => self.listing_refreshing(),
+            _ => false,
+        };
+        asked
+            && !self.unread()
+            && !self.showing_remembered
+            && self.dialog.is_none()
+            && self.look_step.is_none()
+            && self.tab_restore.is_none()
+            && self.listing_selection.is_none()
+            && self.empty_trash_when_listed.is_none()
+    }
+
+    fn shown(&self) -> Shown {
+        let summary = self.summary();
+        Shown {
+            rows: layout::table(self)
+                .drawn()
+                .filter_map(|index| self.row(index).map(|entry| (index, entry)))
+                .map(|(index, entry)| {
+                    (
+                        entry.clone(),
+                        self.is_selected(index),
+                        self.folder_size(&entry.path).cloned(),
+                    )
+                })
+                .collect(),
+            count: self.row_count(),
+            scrolled: self.scroll.offset(),
+            cursor: self.selected,
+            unavailable: self.trash_unavailable.len(),
+            menu: self.context_menu.is_some(),
+            message: crate::paint::status_message_or(self, || summary.clone()),
+            nothing: (self.row_count() == 0).then(|| crate::paint::empty_list_message(self)),
+            summary,
+        }
+    }
+
     /// Applies one worker event and returns whether the view changed. Event::OwnedPathInspected and
     /// Event::ReplacementsInspected belong to Chooser and are intentionally ignored here.
     pub fn worker_event(&mut self, event: Event) -> bool {
@@ -13,7 +78,13 @@ impl App {
         // or the status bar's busy-volume offer usable, which the person did
         // not just do.
         let offer = self.holder_offer_controls();
-        let changed = self.guarding_permission_controls(|app| app.dispatch_worker_event(event));
+        // A folder nothing can follow is read again from time to time, and
+        // most of those readings have nothing to show.
+        let before = self.confirms_the_rows(&event).then(|| self.shown());
+        let mut changed = self.guarding_permission_controls(|app| app.dispatch_worker_event(event));
+        if let Some(before) = before {
+            changed &= self.shown() != before;
+        }
         self.guard_holder_offer(offer) | changed
     }
 
@@ -29,6 +100,7 @@ impl App {
             Event::HolderCancellation { identity, result } => {
                 self.holder_cancellation_event(identity, *result)
             }
+            Event::Properties(found) => self.properties_found(found),
             Event::FilePermissionsInspected {
                 inspection,
                 path,
@@ -97,6 +169,7 @@ impl App {
                 reading,
             } => self.git_read(request, path, reading),
             Event::PlacesDiscovered(found) => self.places_discovered(found),
+            Event::Pinned(found) => self.pinned_found(found),
             Event::NavigationInspected {
                 request,
                 path,
@@ -107,6 +180,7 @@ impl App {
                 path,
                 result,
             } => self.preview_read(request, &path, result),
+            Event::FreeNameFound { request, name } => self.free_name_found(request, name),
             Event::DestinationInspected {
                 request,
                 path,
@@ -148,7 +222,9 @@ impl App {
             Event::FilePermissionsApplied { .. }
             | Event::RemoteImport(_)
             | Event::CrossVolumeNeedsConsent { .. }
-            | Event::TransferProgress { .. }
+            | Event::Conflict(_)
+            | Event::TransferProgress(_)
+            | Event::Deleted { .. }
             | Event::ArchivePasswordNeeded { .. }
             | Event::Progress { .. } => false,
             Event::Done(outcome) => {

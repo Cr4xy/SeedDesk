@@ -1,5 +1,5 @@
-//! Tests for desktop/window_bend.rs: theme window/chrome deformers, drag wobble, and desktop-switch
-//! transitions driven on the manual clock.
+//! Tests for desktop/window_bend.rs: desktop-switch transitions driven on the manual clock, and
+//! that the desktop itself bends no window on its way under Original or reduced motion.
 use super::*;
 use seeddesk_core::desktop_protocol::{Deformation, WindowVisualTransform};
 use seeddesk_ui::appearance::theme::named;
@@ -65,100 +65,6 @@ fn every_bend(state: &DesktopState) -> Vec<Deformation> {
         .collect()
 }
 
-/// A window opening under Conversation Pit lands like jelly: its bend rides
-/// the window's own track, changes on its way, ends flat, takes no input,
-/// and the title bar drawn for it is bent alike on the same track.
-#[test]
-fn an_opening_window_is_bent_on_its_own_track_with_its_chrome() {
-    let _theme = choosing("conversation-pit", false);
-    let opening = named("conversation-pit")
-        .expect("Conversation Pit ships")
-        .motion
-        .window_open
-        .expect("it opens windows with a transition");
-    assert!(opening.deform.is_some(), "it bends them");
-    let mut state = framed_state();
-    refresh_scene(&mut state);
-    let mut window = state.windows[0].clone();
-    window.id = 7;
-    window.rectangle = rect(1000, 600, 500, 300);
-    let state = arrive(state, window);
-    let transform = transform_of(&state, 7).expect("the new window opens");
-    let track = transform.track.clone().expect("on a track");
-    let deform = transform.deform.clone().expect("bent on its way");
-    assert!(deform.frames.len() > 2, "the bend changes on its way");
-    assert!(deform.duration_micros() <= track.duration_micros() + u64::from(deform.step_micros));
-    assert!(!deform.keeps_input);
-    assert!(!state.appearance.gpu_scene.accepts_window_input(7));
-    let last = deform.frames.last().expect("lattices");
-    assert!(
-        last.offsets.iter().all(|offset| *offset == [0, 0]),
-        "it ends standing flat"
-    );
-    assert!(
-        deform.frames[0]
-            .offsets
-            .iter()
-            .any(|offset| *offset != [0, 0]),
-        "it starts bent"
-    );
-    let chrome = state
-        .appearance
-        .gpu_scene
-        .scene_presentations
-        .iter()
-        .find(|run| run.track.as_ref().is_some_and(|run| run.id == track.id))
-        .expect("its title bar goes along the window's own track");
-    assert_eq!(chrome.deform.as_ref(), Some(&deform), "bent alike");
-    let state = woken(state, opening.transition().duration_micros());
-    assert_eq!(transform_of(&state, 7), None);
-    assert!(every_bend(&state).is_empty());
-    assert_eq!(state.wake_after_micros, None);
-}
-
-#[test]
-fn every_playful_theme_bends_its_windows_on_their_way() {
-    for theme in ["paper", "sci-fi", "conversation-pit"] {
-        let _theme = choosing(theme, false);
-        let state = arriving(desktop());
-        assert!(
-            bend_of(&state, 7).is_some(),
-            "{theme} bends an opening window"
-        );
-        let (state, _, _) = press_key(desktop(), alt(), CLOSE_WINDOW_EVDEV_CODE);
-        assert!(
-            bend_of(&state, 1).is_some(),
-            "{theme} bends a closing window"
-        );
-        let mut state = desktop();
-        minimize_window(&mut state, 1);
-        refresh_scene(&mut state);
-        let minimising = bend_of(&state, 1).expect("{theme} bends a minimising window");
-        let state = woken(state, seeddesk_ui::appearance::motion::frame_micros() * 4);
-        assert!(
-            bend_of(&state, 1).is_some(),
-            "{theme} still bends it on its way"
-        );
-        assert!(minimising.frames.len() > 1);
-    }
-}
-
-/// Paper crumples a window it closes into a creased ball while it burns:
-/// facets light and dark, the window drawn in toward its middle.
-#[test]
-fn paper_crumples_a_window_it_closes() {
-    let _theme = choosing("paper", false);
-    let (state, _, _) = press_key(desktop(), alt(), CLOSE_WINDOW_EVDEV_CODE);
-    let crumpling = bend_of(&state, 1).expect("crumpled on its way");
-    let last = crumpling.frames.last().expect("lattices");
-    assert!(last.shade.iter().any(|shade| *shade > 100));
-    assert!(last.shade.iter().any(|shade| *shade < -100));
-    let corner = last.offsets[0];
-    assert!(corner[0] > 0 && corner[1] > 0, "its corner is drawn in");
-    let transform = transform_of(&state, 1).expect("closing");
-    assert!(transform.effect.is_some(), "and still burns");
-}
-
 #[test]
 fn original_and_reduced_motion_bend_nothing() {
     for (theme, reduced) in [
@@ -199,70 +105,6 @@ fn dragged(mut state: DesktopState, by: [i32; 2]) -> DesktopState {
         refresh_scene(&mut state);
     }
     state
-}
-
-/// Dragged under Conversation Pit, a window wobbles: the parts away from
-/// where it is held lag behind on springs, it goes on taking input while it
-/// does, and once let go it settles and asks for nothing more.
-#[test]
-fn a_dragged_window_wobbles_keeps_its_input_and_settles() {
-    {
-        let _theme = choosing("kintsugi", false);
-        let moving = dragged(desktop(), [120, 40]);
-        let bend = bend_of(&moving, 1).expect("Kintsugi bends a held window");
-        assert_eq!(bend.frames.len(), 4);
-        assert!(every_bend(&moving).iter().all(|b| b.frames.len() <= 4));
-        let pause = woken(moving, bend.duration_micros());
-        let tail = bend_of(&pause, 1).expect("a pause still springs back");
-        assert!(tail.frames.len() > bend.frames.len());
-        assert!(pause.appearance.gpu_scene.accepts_window_input(1));
-        let settled = woken(pause, 2_000_000);
-        assert!(bend_of(&settled, 1).is_none());
-    }
-    let _theme = choosing("conversation-pit", false);
-    let state = dragged(desktop(), [120, 40]);
-    let transform = transform_of(&state, 1).expect("a wobbling window is presented");
-    let deform = transform.deform.clone().expect("bent");
-    assert!(
-        deform.keeps_input,
-        "a wobble never takes the window's input"
-    );
-    assert!(state.appearance.gpu_scene.accepts_window_input(1));
-    assert!(transform.takes_input());
-    assert!(deform.frames.len() > 1, "it settles along its track");
-    let lagging = deform.frames[0]
-        .offsets
-        .iter()
-        .map(|offset| offset[0].abs())
-        .max()
-        .expect("points");
-    assert!(lagging > 0, "its far side lags behind");
-    let last = deform.frames.last().expect("lattices");
-    let settled = last
-        .offsets
-        .iter()
-        .map(|offset| offset[0].abs())
-        .max()
-        .expect("points");
-    assert!(settled < lagging, "it springs back");
-    assert!(
-        state.wake_after_micros.is_some(),
-        "it asks to be looked at again once its wobble has run"
-    );
-    let validated = woken(state.clone(), 1_000);
-    let again = transform_of(&validated, 1).expect("still wobbling");
-    assert_eq!(
-        again.track.as_ref().map(|track| track.id),
-        transform.track.as_ref().map(|track| track.id),
-        "an answer that moves nothing goes on along the same track"
-    );
-    let mut state = validated;
-    update_generation_state(&mut state, |generation| generation.drag = None);
-    refresh_scene(&mut state);
-    let state = woken(state, 1_000_000);
-    let state = woken(state, 1_000_000);
-    assert_eq!(transform_of(&state, 1), None, "settled, it stands");
-    assert_eq!(state.wake_after_micros, None);
 }
 
 fn theme_desks() -> DesktopState {
@@ -437,38 +279,39 @@ fn paper_slides_desktops_and_sci_fi_warps_them() {
     }
 }
 
-/// Paper's close effect (burn with overflow flames, crumple, and front-riding embers/ash/smoke)
-/// must all run on the window's single track and pass broker validation.
+/// Paper's close effect (burn with overflow flames and front-riding ash and smoke) must all run on
+/// the window's single track, the sheet flat, and pass broker validation.
 #[test]
-fn paper_burns_crumples_and_scatters_a_closing_window_on_one_track() {
+fn paper_burns_a_closing_window_flat_and_scatters_its_ash_on_one_track() {
     let _theme = choosing_whole("paper", false, true);
     let (state, _, _) = press_key(desktop(), alt(), CLOSE_WINDOW_EVDEV_CODE);
     let state = woken(state, 20_000);
     let transform = transform_of(&state, 1).expect("closing");
     let track = transform.track.clone().expect("on the window's own track");
     let effect = transform.effect.expect("it burns");
-    let deform = transform.deform.clone().expect("it crumples");
-    assert!(deform.duration_micros() <= track.duration_micros() + u64::from(deform.step_micros));
-    // Its title bar goes along the same track, bent alike; the flames past
-    // the frame stand on exactly one of the two, in front of both.
+    assert_eq!(transform.deform, None, "the sheet lies flat as it burns");
+    // Its title bar goes along the same track; the flames past the frame
+    // are declared once on the window's WGSL burn material.
     let chrome = state
         .appearance
         .gpu_scene
         .scene_presentations
         .iter()
         .find(|run| run.track.as_ref().is_some_and(|run| run.id == track.id));
-    if let Some(chrome) = chrome {
-        assert_eq!(
-            chrome.deform.as_ref(),
-            Some(&deform),
-            "its title bar is bent alike"
-        );
-    }
-    let overlays = std::iter::once(&effect)
-        .chain(chrome.and_then(|chrome| chrome.effect.as_ref()))
-        .filter(|effect| effect.overlay.is_some())
-        .count();
-    assert_eq!(overlays, 1, "its flames stand past its frame, drawn once");
+    let material = effect
+        .material
+        .as_ref()
+        .expect("its flames stand on its WGSL material");
+    assert!(
+        material
+            .margin
+            .is_some_and(|margins| margins[1] > 100 * SCENE_UNITS_PER_PIXEL),
+        "its flames stand past its frame"
+    );
+    assert!(
+        chrome.is_none_or(|chrome| chrome.effect.is_none()),
+        "its title bar carries no duplicate burn effect"
+    );
     let riding = state
         .appearance
         .gpu_scene
@@ -478,7 +321,23 @@ fn paper_burns_crumples_and_scatters_a_closing_window_on_one_track() {
         .collect::<Vec<_>>();
     assert!(!riding.is_empty(), "particles ride the burn");
     for carrier in riding {
-        assert_eq!(carrier.pivot, transform.pivot, "carried as the window is");
+        // Opened out round the close button as far as the ring has come.
+        let scales = carrier
+            .track
+            .samples
+            .iter()
+            .map(|sample| sample.scale[0])
+            .collect::<Vec<_>>();
+        assert!(scales.is_sorted(), "the ring only grows: {scales:?}");
+        assert!(
+            scales[0] <= 1 && *scales.last().expect("samples") >= 900,
+            "from where it was lit to the far corner: {scales:?}"
+        );
+        assert!(
+            carrier.pivot[0] > transform.pivot[0] && carrier.pivot[1] < transform.pivot[1],
+            "round the top right: {:?}",
+            carrier.pivot
+        );
         assert_eq!(carrier.track.step_micros, track.step_micros);
         assert_eq!(
             carrier.track.samples.len(),
@@ -486,66 +345,6 @@ fn paper_burns_crumples_and_scatters_a_closing_window_on_one_track() {
             "sampled along the window's own way"
         );
     }
-}
-
-/// The desktop once the program of `window` has drawn it at the size it now
-/// stands at, as the broker reports while the window moves apart.
-fn caught_up(state: DesktopState, window: u64) -> DesktopState {
-    let standing = state
-        .windows
-        .iter()
-        .find(|candidate| candidate.id == window)
-        .cloned()
-        .expect("the window stands");
-    let client = standing.presentation.frame.inset(standing.rectangle);
-    let before = state.clone();
-    let (state, _) = expect_updated(answered_event(
-        state,
-        DesktopEvent::WindowRedrawn {
-            window,
-            width: client.width,
-            height: client.height,
-        },
-    ));
-    validate_migration(&before, &state).expect("the broker adopts what a redraw changes");
-    state
-}
-
-/// During a Sci-Fi maximize morph, the window stays bent in place even past the theme hold until
-/// its program draws the new size, then bends along a new track and ends flat.
-#[test]
-fn a_bent_morph_waits_for_its_program_and_bends_along_the_track_it_then_travels() {
-    let _theme = choosing("sci-fi", false);
-    let maximise = named("sci-fi")
-        .expect("Sci-Fi ships")
-        .motion
-        .window_maximise
-        .expect("Sci-Fi moves a window growing to fill its screen");
-    assert!(maximise.deform.is_some(), "it bends the window on its way");
-    let mut state = desktop();
-    maximize_window(&mut state, 1);
-    refresh_scene(&mut state);
-    let held = transform_of(&state, 1).expect("on its way");
-    assert!(held.deform.is_some(), "bent from the start");
-    let held_track = held.track.expect("on a track");
-    let state = woken(
-        state,
-        maximise.hold_micros() + maximise.duration_micros() / 2,
-    );
-    let waiting = transform_of(&state, 1).expect("still on its way, waiting");
-    assert!(waiting.deform.is_some(), "still bent while it waits");
-    let state = caught_up(state, 1);
-    let travelling = transform_of(&state, 1).expect("on its way to its new place");
-    let track = travelling.track.expect("on a track of its own");
-    assert_ne!(track.id, held_track.id, "a new track, for the travel");
-    let deform = travelling.deform.expect("bent as it travels");
-    assert!(
-        deform.duration_micros() <= track.duration_micros() + u64::from(deform.step_micros),
-        "its bend rides the new track"
-    );
-    let state = woken(state, maximise.hold_micros() + maximise.duration_micros());
-    assert_eq!(transform_of(&state, 1), None, "it stands in its new place");
-    assert!(every_bend(&state).is_empty(), "flat");
 }
 
 /// Three misaligned screens (wide top, large finely scaled bottom-right, third beside it) with

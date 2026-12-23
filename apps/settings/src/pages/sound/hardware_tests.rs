@@ -329,3 +329,26 @@ fn a_driver_stating_something_outside_the_bounds_is_let_go() {
     offers(&mut server, peer, 0, &broken);
     assert!(rig.report_of(0).devices.is_empty());
 }
+
+#[test]
+fn the_usb_devices_of_the_cards_are_looked_up_once_for_each_card() {
+    let mut world = machine_with_microphone();
+    let built_in = world
+        .cards
+        .iter()
+        .position(|card| card.index != MICROPHONE_CARD);
+    world.cards[built_in.unwrap()]
+        .properties
+        .push(("alsa.card".to_owned(), "0".to_owned()));
+    let looked = std::cell::Cell::new(0);
+    let found = usb_devices(&world.cards, &|card| {
+        looked.set(looked.get() + 1);
+        usb_of_cards(card)
+    });
+    assert_eq!(looked.get(), 2, "each card the kernel numbers, once");
+    assert_eq!(
+        found.keys().copied().collect::<Vec<_>>(),
+        [MICROPHONE_CARD],
+        "a card on no USB device has none"
+    );
+}

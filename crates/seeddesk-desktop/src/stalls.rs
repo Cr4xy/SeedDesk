@@ -138,6 +138,7 @@ fn event_trigger(event: &DesktopEvent) -> FrameTrigger {
         | DesktopEvent::ApplicationLaunchFailed { .. }
         | DesktopEvent::LaunchWaitsForAnswer { .. }
         | DesktopEvent::OperationalNotice { .. }
+        | DesktopEvent::ThemeSynthVoices { .. }
         | DesktopEvent::ApplicationExited { .. }
         | DesktopEvent::ApplicationSessionControlChanged
         | DesktopEvent::PreparedExecutablesChanged

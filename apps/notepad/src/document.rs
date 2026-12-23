@@ -4,6 +4,10 @@
 #[path = "text_journal.rs"]
 mod text_journal;
 
+#[path = "line_edits.rs"]
+mod line_edits;
+pub use line_edits::Occurrence;
+
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::ops::Range;
@@ -12,7 +16,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static NEXT_DOCUMENT: AtomicU64 = AtomicU64::new(1);
 
 /// Identity of one admitted text snapshot, independent of another buffer's local revision.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Version {
     pub document: u64,
     pub revision: u64,
@@ -29,9 +33,12 @@ pub enum ApplyRefusal {
 
 pub const TAB_WIDTH: usize = 4;
 
-/// Undo depth of 512 entries is cheap because each entry stores only replaced and inserted text
-/// deltas rather than full snapshots.
+/// How many steps Undo goes back. Each keeps only the text it replaced and inserted, never the
+/// whole document; [`UNDO_BYTES`] bounds what large steps hold together.
 const UNDO_DEPTH: usize = 512;
+
+/// What the steps Undo can take back weigh together, as [`change_bytes`] measures them.
+const UNDO_BYTES: usize = 32 * 1024 * 1024;
 
 /// Normalize incoming edits before their byte lengths become caret/history
 /// offsets. A lone carriage return remains document content.
@@ -102,7 +109,23 @@ struct Change {
     batched: bool,
     before: Vec<Cursor>,
     after: Vec<Cursor>,
+    /// How the file was written before and after, when a reload changed it.
+    form: Option<(Form, Form)>,
 }
+
+/// What a step weighs against [`UNDO_BYTES`]. One step counts for at most half of that, so an
+/// edit or reload larger than the whole budget can still be undone after typing goes on.
+fn change_bytes(change: &Change) -> usize {
+    change
+        .splices
+        .iter()
+        .map(|splice| size_of::<Splice>() + splice.removed.len() + splice.inserted.len())
+        .sum::<usize>()
+        .min(UNDO_BYTES / 2)
+}
+
+/// How a file writes its text: its line endings and its encoding.
+type Form = (LineEnding, crate::representation::Encoding);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Cursor {
@@ -227,8 +250,49 @@ pub const fn advance_column(column: usize, character: char) -> usize {
     }
 }
 
+/// The part of a text that Replace keeps to, which moves along with every change to the text.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum KeptRange {
+    #[default]
+    Whole,
+    At(Range<usize>),
+    /// The part was replaced together with text around it, so nothing of it can be told any more.
+    Lost,
+}
+
+impl KeptRange {
+    /// `edited` became `inserted` bytes. Text put right at either end belongs to the part, so that
+    /// taking a replacement there back gives the part back whole.
+    fn follow(&mut self, edited: &Range<usize>, inserted: usize) {
+        let Self::At(part) = self else {
+            return;
+        };
+        let moved = |offset: usize| offset - edited.len() + inserted;
+        *self = if edited.end < part.start {
+            Self::At(moved(part.start)..moved(part.end))
+        } else if edited.start > part.end {
+            return;
+        } else if edited.start >= part.start && edited.end <= part.end {
+            Self::At(part.start..moved(part.end))
+        } else if edited.start <= part.start && edited.end >= part.end {
+            Self::Lost
+        } else if edited.start > part.start {
+            Self::At(part.start..edited.start)
+        } else {
+            Self::At(edited.start + inserted..moved(part.end))
+        };
+    }
+
+    fn lose(&mut self) {
+        if matches!(self, Self::At(_)) {
+            *self = Self::Lost;
+        }
+    }
+}
+
 pub struct Document {
     identity: u64,
+    kept: KeptRange,
     text_access: text_journal::Journal,
     text: String,
     caret: usize,
@@ -248,6 +312,9 @@ pub struct Document {
     /// stored text leaves the buffer exactly as it was saved.
     digest: Cell<Option<u64>>,
     saved_digest: Option<(usize, u64)>,
+    /// How what was last stored is written, which undoing a reload can differ
+    /// from while the text is the same.
+    saved_form: Form,
     longest: usize,
     longest_line: usize,
     #[cfg(test)]
@@ -289,6 +356,7 @@ impl Document {
         let text_access = text_journal::Journal::new(&text);
         let mut document = Self {
             text_access,
+            kept: KeptRange::Whole,
             identity: NEXT_DOCUMENT.fetch_add(1, Ordering::Relaxed),
             text,
             caret: 0,
@@ -297,12 +365,13 @@ impl Document {
             lines: Vec::new(),
             ending,
             encoding: Default::default(),
-            history: History::new(UNDO_DEPTH),
+            history: History::new(UNDO_DEPTH).with_bytes(UNDO_BYTES, change_bytes),
             typing: EditRun::default(),
             revision: 0,
             selection_revision: 0,
             digest: Cell::new(None),
             saved_digest: None,
+            saved_form: (ending, Default::default()),
             longest: 0,
             longest_line: 0,
             #[cfg(test)]
@@ -329,6 +398,15 @@ impl Document {
         &self.text
     }
 
+    pub const fn kept_range(&self) -> &KeptRange {
+        &self.kept
+    }
+
+    /// Keep Replace to `part`, or to nothing less than the whole text.
+    pub fn keep_range(&mut self, part: Option<Range<usize>>) {
+        self.kept = part.map_or(KeptRange::Whole, KeptRange::At);
+    }
+
     pub fn text_control_id(&self) -> String {
         format!("notepad-document-{}", self.identity)
     }
@@ -353,8 +431,14 @@ impl Document {
     pub const fn encoding(&self) -> crate::representation::Encoding {
         self.encoding
     }
+    /// Say how the file this text came from is encoded.
     pub fn set_encoding(&mut self, encoding: crate::representation::Encoding) {
         self.encoding = encoding;
+        self.saved_form.1 = encoding;
+    }
+
+    const fn form(&self) -> Form {
+        (self.ending, self.encoding)
     }
 
     pub const fn line_ending(&self) -> LineEnding {
@@ -414,12 +498,15 @@ impl Document {
     }
 
     pub fn is_modified(&self) -> bool {
-        self.saved_digest
-            .is_none_or(|(length, digest)| length != self.text.len() || digest != self.digest())
+        self.saved_form != self.form()
+            || self
+                .saved_digest
+                .is_none_or(|(length, digest)| length != self.text.len() || digest != self.digest())
     }
 
     pub fn mark_saved(&mut self) {
         self.saved_digest = Some((self.text.len(), self.digest()));
+        self.saved_form = self.form();
     }
 
     /// Record that what is stored no longer matches, without touching the
@@ -754,7 +841,7 @@ impl Document {
             .iter()
             .map(|cursor| (cursor.range(), text.to_owned()))
             .collect();
-        self.apply(edits, single);
+        self.apply(edits, single.then_some(EditKind::Typing));
     }
 
     /// Insert a deliberate external edit as its own Undo entry, independent
@@ -767,7 +854,7 @@ impl Document {
             .iter()
             .map(|cursor| (cursor.range(), text.as_ref().to_owned()))
             .collect();
-        self.apply(edits, false);
+        self.apply(edits, None);
         self.end_typing();
     }
 
@@ -796,9 +883,9 @@ impl Document {
                 } else {
                     cursor.range()
                 };
-                edits.push((range, commit.clone()));
+                edits.push((range, insertion_text(commit).into_owned()));
             }
-            self.apply_ranges(edits, false, false);
+            self.apply_ranges(edits, None, false);
         } else if !plan.replacements.is_empty() {
             let before = self.cursors();
             let mut after = before.clone();
@@ -815,7 +902,7 @@ impl Document {
             }
             after[0].caret = plan.cursor;
             after[0].anchor = plan.anchor;
-            self.record(splices, before, after, false);
+            self.record(splices, before, after, None, false);
         }
         self.end_typing();
         Ok(plan)
@@ -843,7 +930,7 @@ impl Document {
                 insertion_text(&pieces[rank]).into_owned(),
             );
         }
-        self.apply(edits, false);
+        self.apply(edits, None);
     }
 
     /// Breaks the line and copies the leading indentation remaining above the break, recorded as a
@@ -859,7 +946,7 @@ impl Document {
                 (range, text)
             })
             .collect();
-        self.apply(edits, false);
+        self.apply(edits, None);
     }
 
     /// Returns leading spaces/tabs before offset (empty if breaking at line start so existing
@@ -885,8 +972,16 @@ impl Document {
     }
 
     fn delete_direction(&mut self, forward: bool, word: bool) {
-        let edits = self
-            .cursors()
+        let cursors = self.cursors();
+        let kind = match cursors.as_slice() {
+            [cursor] if !word && cursor.selection().is_none() => Some(if forward {
+                EditKind::Delete
+            } else {
+                EditKind::Backspace
+            }),
+            _ => None,
+        };
+        let edits = cursors
             .iter()
             .map(|cursor| {
                 if let Some(selection) = cursor.selection() {
@@ -910,7 +1005,7 @@ impl Document {
                 (range, String::new())
             })
             .collect();
-        self.apply(edits, false);
+        self.apply(edits, kind);
     }
 
     pub fn delete_selections(&mut self) {
@@ -919,10 +1014,11 @@ impl Document {
             .iter()
             .map(|cursor| (cursor.range(), String::new()))
             .collect();
-        self.apply(edits, false);
+        self.apply(edits, None);
     }
 
     fn reset_after_replace(&mut self) {
+        self.kept.lose();
         self.extra.clear();
         self.caret = self.floor_boundary(self.caret.min(self.text.len()));
         self.anchor = self.caret;
@@ -969,7 +1065,70 @@ impl Document {
         self.longest_line = prepared.longest_line;
         self.digest = prepared.digest;
         self.saved_digest = prepared.saved_digest;
+        self.saved_form = prepared.saved_form;
         self.reset_after_replace();
+    }
+
+    /// Whether this document would be written to a file as `other` would.
+    pub fn same_file(&self, other: &Self) -> bool {
+        self.form() == other.form() && self.text == other.text
+    }
+
+    /// Adopts a worker-built Document as [`Document::replace_prepared`] does, but as one undo step
+    /// that brings back the text, carets, line endings and encoding it replaced. Answers whether
+    /// there was anything to replace; the same content only takes over what counts as saved.
+    pub fn reload_prepared(&mut self, prepared: Self) -> bool {
+        self.end_typing();
+        let form = (self.form(), prepared.form());
+        let same_text = self.text == prepared.text;
+        self.saved_digest = prepared.saved_digest;
+        self.saved_form = prepared.saved_form;
+        if same_text && form.0 == form.1 {
+            return false;
+        }
+        let before = self.cursors();
+        let mut splices = Vec::new();
+        if !same_text {
+            self.text_access
+                .splice(&self.text, 0..self.text.len(), &prepared.text);
+            self.kept.lose();
+            let inserted = prepared.text.clone();
+            let mut removed = std::mem::replace(&mut self.text, prepared.text);
+            removed.shrink_to_fit();
+            splices.push(Splice {
+                at: 0,
+                removed,
+                inserted,
+            });
+            self.lines = prepared.lines;
+            self.longest = prepared.longest;
+            self.longest_line = prepared.longest_line;
+            self.digest = prepared.digest;
+        }
+        (self.ending, self.encoding) = form.1;
+        let after = vec![Cursor::at(self.floor_boundary(self.caret))];
+        self.history.record(Change {
+            splices,
+            batched: false,
+            before,
+            after: after.clone(),
+            form: Some(form),
+        });
+        self.revision = self.revision.wrapping_add(1);
+        self.store_cursors(after);
+        true
+    }
+
+    /// The most memory [`Document::reload_prepared`] keeps for Undo and then needs to take it
+    /// back: both texts, and one of them built again with its line index while its storage grows.
+    /// The replaced text is already held, so counting it again is the margin left free.
+    pub fn reload_bytes(&self, prepared: &Self) -> u64 {
+        let built = |document: &Self| {
+            document_bytes(document.text.len() as u64, document.lines.len() as u64)
+        };
+        (self.text.len() as u64)
+            .saturating_add(prepared.text.len() as u64)
+            .saturating_add(built(self).max(built(prepared)).saturating_mul(2))
     }
 
     /// Moves every touched line (including the caret's line when a selection ends at column 0) up
@@ -1060,7 +1219,7 @@ impl Document {
                 inserted: text,
             });
         }
-        self.record(splices, before, after, false);
+        self.record(splices, before, after, None, false);
         true
     }
 
@@ -1087,6 +1246,9 @@ impl Document {
                 let end = splice.at + splice.inserted.len();
                 self.splice(splice.at..end, &splice.removed);
             }
+        }
+        if let Some((before, _)) = change.form {
+            (self.ending, self.encoding) = before;
         }
         self.revision = self.revision.wrapping_add(1);
         let before: Vec<Cursor> = change
@@ -1125,6 +1287,9 @@ impl Document {
                 let end = splice.at + splice.removed.len();
                 self.splice(splice.at..end, &splice.inserted);
             }
+        }
+        if let Some((_, after)) = change.form {
+            (self.ending, self.encoding) = after;
         }
         self.revision = self.revision.wrapping_add(1);
         self.store_cursors(change.after.clone());
@@ -1203,20 +1368,21 @@ impl Document {
         }
         self.splice(start..end, &replacement);
         // Keep only changed bytes in history, even for sparse replacements.
-        self.record_kind(splices, before, after, false, true);
+        self.record(splices, before, after, None, true);
         Ok(plan.affected)
     }
 
     /// Applies one (range, text) edit per caret (primary first) as one undo step, leaving each
     /// caret just past its inserted text.
-    fn apply(&mut self, edits: Vec<(Range<usize>, String)>, coalescable: bool) {
-        self.apply_ranges(edits, coalescable, true);
+    /// A `run` lets the step join the keystrokes of the same kind just before it.
+    fn apply(&mut self, edits: Vec<(Range<usize>, String)>, run: Option<EditKind>) {
+        self.apply_ranges(edits, run, true);
     }
 
     fn apply_ranges(
         &mut self,
         edits: Vec<(Range<usize>, String)>,
-        coalescable: bool,
+        run: Option<EditKind>,
         graphemes: bool,
     ) {
         let before = self.cursors();
@@ -1292,7 +1458,7 @@ impl Document {
             });
         }
 
-        self.record(splices, before, after_cursors, coalescable);
+        self.record(splices, before, after_cursors, run, false);
     }
 
     fn record(
@@ -1300,17 +1466,7 @@ impl Document {
         splices: Vec<Splice>,
         before: Vec<Cursor>,
         after_cursors: Vec<Cursor>,
-        coalescable: bool,
-    ) {
-        self.record_kind(splices, before, after_cursors, coalescable, false);
-    }
-
-    fn record_kind(
-        &mut self,
-        splices: Vec<Splice>,
-        before: Vec<Cursor>,
-        after_cursors: Vec<Cursor>,
-        coalescable: bool,
+        run: Option<EditKind>,
         batched: bool,
     ) {
         let change = Change {
@@ -1318,43 +1474,32 @@ impl Document {
             batched,
             before,
             after: after_cursors.clone(),
+            form: None,
         };
-        let character = coalescable
-            .then(|| change.splices.first()?.inserted.chars().next())
-            .flatten();
-        if let Some(character) = character {
-            let starts = self.typing.starts_step(
-                EditKind::Typing,
-                change.before[0].caret,
-                change
+        let keystroke = run.and_then(|kind| {
+            let splice = change.splices.first()?;
+            let text = match kind {
+                EditKind::Typing => &splice.inserted,
+                EditKind::Backspace | EditKind::Delete => &splice.removed,
+            };
+            Some((kind, text.chars().next()?))
+        });
+        if let Some((kind, character)) = keystroke {
+            let replaces = kind == EditKind::Typing
+                && change
                     .splices
                     .iter()
-                    .any(|splice| !splice.removed.is_empty()),
-                character,
-            );
+                    .any(|splice| !splice.removed.is_empty());
+            let starts = self
+                .typing
+                .starts_step(kind, change.before[0].caret, replaces, character);
             if starts {
                 self.history.end_typing();
             }
             self.typing
-                .record(EditKind::Typing, change.after[0].caret, character, starts);
-            self.history.record_typing(change, |last, next| {
-                let joins = next.splices.iter().all(|splice| splice.removed.is_empty())
-                    && last.after == next.before
-                    && last.splices.iter().all(|splice| splice.removed.is_empty());
-                if !joins {
-                    return Err(next);
-                }
-                let contiguous = last.splices.len() == 1
-                    && next.splices.len() == 1
-                    && last.splices[0].at + last.splices[0].inserted.len() == next.splices[0].at;
-                if contiguous {
-                    last.splices[0].inserted.push_str(&next.splices[0].inserted);
-                } else {
-                    last.splices.extend(next.splices);
-                }
-                last.after = next.after;
-                Ok(())
-            });
+                .record(kind, change.after[0].caret, character, starts);
+            self.history
+                .record_typing(change, |last, next| join_keystroke(kind, last, next));
         } else {
             self.typing.end();
             self.history.record(change);
@@ -1441,6 +1586,7 @@ impl Document {
         let end = self.lines[last].end.saturating_add_signed(delta);
         let longest_touched = (first..=last).contains(&self.longest_line);
         self.text_access.splice(&self.text, range.clone(), inserted);
+        self.kept.follow(&range, inserted.len());
         self.text.replace_range(range, inserted);
         self.digest.set(None);
         let mut changed = Vec::new();
@@ -1490,43 +1636,98 @@ impl Document {
         seeddesk_ui::text_layout::next_grapheme_boundary(&self.text, offset)
     }
 
+    /// The character class of one grapheme cluster, or nothing for a line break.
+    fn cluster_class(&self, cluster: Range<usize>) -> Option<Class> {
+        let cluster = &self.text[cluster];
+        (!cluster.ends_with('\n')).then(|| cluster.chars().next().map_or(Class::Space, class_of))
+    }
+
+    /// Where a word motion to the left stops: past the blanks before the caret and the one run of
+    /// word characters or of symbols before those, but never past a line break unless the caret
+    /// stands right behind it.
     fn word_boundary_before(&self, offset: usize) -> usize {
-        let mut offset = self.floor_boundary(offset);
-        let mut seen_word = false;
+        let start = self.floor_boundary(offset);
+        let mut offset = start;
+        let mut run = None;
         while offset > 0 {
             let previous = self.previous_boundary(offset);
-            let character = self.text[previous..offset].chars().next().unwrap_or(' ');
-            let class = class_of(character);
-            if class == Class::Space && seen_word {
+            let Some(class) = self.cluster_class(previous..offset) else {
+                return if offset == start { previous } else { offset };
+            };
+            if run.is_some_and(|run| run != class) {
                 break;
             }
             if class != Class::Space {
-                seen_word = true;
+                run = Some(class);
             }
             offset = previous;
-            if seen_word && character == '\n' {
-                break;
-            }
         }
         offset
     }
 
+    /// [`Document::word_boundary_before`] to the right.
     fn word_boundary_after(&self, offset: usize) -> usize {
-        let mut offset = self.floor_boundary(offset);
-        let mut seen_word = false;
+        let start = self.floor_boundary(offset);
+        let mut offset = start;
+        let mut run = None;
         while offset < self.text.len() {
-            let character = self.text[offset..].chars().next().unwrap_or(' ');
-            let class = class_of(character);
-            if class == Class::Space && seen_word {
+            let next = self.next_boundary(offset);
+            let Some(class) = self.cluster_class(offset..next) else {
+                return if offset == start { next } else { offset };
+            };
+            if run.is_some_and(|run| run != class) {
                 break;
             }
             if class != Class::Space {
-                seen_word = true;
+                run = Some(class);
             }
-            offset = self.next_boundary(offset);
+            offset = next;
         }
         offset
     }
+}
+
+/// Fold one keystroke into the step its run already has, or hand it back to be a step of its own.
+fn join_keystroke(kind: EditKind, last: &mut Change, next: Change) -> Result<(), Change> {
+    if last.after != next.before {
+        return Err(next);
+    }
+    if kind == EditKind::Typing {
+        let inserts = |change: &Change| {
+            change
+                .splices
+                .iter()
+                .all(|splice| splice.removed.is_empty())
+        };
+        if !inserts(last) || !inserts(&next) {
+            return Err(next);
+        }
+        let contiguous = last.splices.len() == 1
+            && next.splices.len() == 1
+            && last.splices[0].at + last.splices[0].inserted.len() == next.splices[0].at;
+        if contiguous {
+            last.splices[0].inserted.push_str(&next.splices[0].inserted);
+        } else {
+            last.splices.extend(next.splices);
+        }
+    } else {
+        let ([run], [key]) = (last.splices.as_mut_slice(), next.splices.as_slice()) else {
+            return Err(next);
+        };
+        if !run.inserted.is_empty() || !key.inserted.is_empty() {
+            return Err(next);
+        }
+        if kind == EditKind::Delete && key.at == run.at {
+            run.removed.push_str(&key.removed);
+        } else if kind == EditKind::Backspace && key.at + key.removed.len() == run.at {
+            run.removed.insert_str(0, &key.removed);
+            run.at = key.at;
+        } else {
+            return Err(next);
+        }
+    }
+    last.after = next.after;
+    Ok(())
 }
 
 fn shift_cursors(cursors: &mut [Cursor], range: &Range<usize>, inserted_len: usize) {
@@ -1628,6 +1829,56 @@ mod tests {
         assert_metadata(&document, None);
         document.replace_all("replacement\n", LineEnding::Lf);
         assert_metadata(&document, Some("replacement\n"));
+    }
+
+    #[test]
+    fn a_kept_part_moves_with_the_text_and_is_lost_only_with_it() {
+        use super::KeptRange::{At, Lost, Whole};
+        let text = "one two three";
+        for (select, insert, kept) in [
+            (0..0, "x", At(5..8)),
+            (9..13, "", At(4..7)),
+            (5..6, "ww", At(4..8)),
+            (4..7, "", At(4..4)),
+            (4..4, "x", At(4..8)),
+            (7..7, "x", At(4..8)),
+            (2..5, "", At(2..4)),
+            (6..9, "xy", At(4..6)),
+            (0..13, "x", Lost),
+        ] {
+            let mut document = document(text);
+            assert_eq!(document.kept_range(), &Whole);
+            document.keep_range(Some(4..7));
+            document.select_range(select.clone());
+            if insert.is_empty() {
+                document.delete_selections();
+            } else {
+                document.insert(insert);
+            }
+            assert_eq!(document.kept_range(), &kept, "{select:?}");
+        }
+
+        let mut document = document(text);
+        document.keep_range(Some(4..13));
+        let edits = [(4..7, "2"), (8..13, "3")].map(|(range, text)| crate::authoring::Edit {
+            range,
+            replacement: text.into(),
+        });
+        let plan = crate::authoring::EditPlan {
+            affected: 2,
+            edits: edits.into(),
+            scope: 4..13,
+        };
+        document.apply_authoring(document.version(), plan).unwrap();
+        assert_eq!(document.kept_range(), &At(4..7));
+        document.undo();
+        assert_eq!(document.kept_range(), &At(4..13), "Undo gives it back");
+        document.redo();
+        assert_eq!(document.kept_range(), &At(4..7));
+        document.reload_prepared(Document::new("new", LineEnding::Lf));
+        assert_eq!(document.kept_range(), &Lost);
+        document.keep_range(None);
+        assert_eq!(document.kept_range(), &Whole);
     }
 
     #[test]
@@ -1822,6 +2073,149 @@ mod tests {
     }
 
     #[test]
+    fn a_run_of_backspaces_is_undone_a_word_at_a_time() {
+        let text = "one tw\u{f6}e\u{301}";
+        let mut document = document(text);
+        document.place_caret(text.len(), false);
+        for _ in 0..6 {
+            document.delete_backward(false);
+        }
+        assert_eq!(document.text(), "on");
+        assert!(document.undo());
+        assert_eq!(document.text(), "one ", "the blank starts the second step");
+        assert_eq!(document.cursors(), vec![Cursor::at(4)]);
+        assert!(document.undo());
+        assert_eq!(document.text(), text);
+        assert_eq!(document.cursors(), vec![Cursor::at(text.len())]);
+        assert!(!document.undo());
+        assert!(document.redo());
+        assert!(document.redo());
+        assert_eq!(document.text(), "on");
+        assert_eq!(document.cursors(), vec![Cursor::at(2)]);
+        assert_metadata(&document, Some(text));
+    }
+
+    #[test]
+    fn a_run_of_deletes_is_undone_a_word_at_a_time() {
+        let mut document = document("ab cd\nef");
+        document.place_caret(0, false);
+        for _ in 0..7 {
+            document.delete_forward(false);
+        }
+        assert_eq!(document.text(), "f");
+        for text in ["ef", "\nef", " cd\nef", "ab cd\nef"] {
+            assert!(document.undo());
+            assert_eq!(document.text(), text);
+            assert_eq!(document.cursors(), vec![Cursor::at(0)]);
+        }
+        assert!(!document.undo());
+        while document.redo() {}
+        assert_eq!(document.text(), "f");
+    }
+
+    #[test]
+    fn deletions_of_another_kind_or_place_are_steps_of_their_own() {
+        let steps = |document: &Document| document.history.undo_steps();
+        let mut document = document("abcdefgh");
+        document.place_caret(4, false);
+        document.insert("x");
+        document.delete_backward(false);
+        assert_eq!(steps(&document), 2, "typing, then Backspace");
+        document.delete_backward(false);
+        assert_eq!(steps(&document), 2);
+        document.delete_forward(false);
+        assert_eq!(steps(&document), 3, "then Delete");
+        document.insert("y");
+        assert_eq!(steps(&document), 4, "then typing again");
+        document.place_caret(2, false);
+        document.delete_backward(false);
+        document.place_caret(1, false);
+        document.delete_backward(false);
+        assert_eq!(steps(&document), 6, "the caret moved between them");
+        document.delete_backward(false);
+        assert_eq!(steps(&document), 6, "nothing stands before the caret");
+
+        document.select_range(0..1);
+        document.delete_backward(false);
+        document.delete_forward(false);
+        assert_eq!(steps(&document), 8, "a selection is deleted on its own");
+        document.set_cursors(vec![Cursor::at(1), Cursor::at(2)]);
+        document.delete_backward(false);
+        document.undo();
+        assert_eq!(document.cursor_count(), 2);
+        while document.undo() {}
+        assert_eq!(document.text(), "abcdefgh");
+
+        document.set_cursors(vec![Cursor::at(4), Cursor::at(8)]);
+        document.delete_backward(false);
+        document.delete_backward(false);
+        assert_eq!(document.text(), "abef");
+        assert_eq!(steps(&document), 2, "several carets delete step by step");
+    }
+
+    #[test]
+    fn large_steps_push_old_ones_out_but_the_newest_stays() {
+        let limited = |text: &str, bytes: usize| {
+            let mut document = document(text);
+            document.history =
+                super::History::new(super::UNDO_DEPTH).with_bytes(bytes, super::change_bytes);
+            document
+        };
+        let step = size_of::<super::Splice>() + 100;
+        let paste = "x".repeat(100);
+        let mut document = limited("", 2 * step);
+        for _ in 0..3 {
+            document.insert_grouped(&paste);
+        }
+        assert_eq!(document.history.undo_steps(), 2);
+        assert_eq!(document.history.bytes(), 2 * step);
+        while document.undo() {}
+        assert_eq!(document.text(), paste, "the oldest step was dropped");
+        while document.redo() {}
+        assert_eq!(document.text().len(), 300);
+
+        let mut document = limited("", 10);
+        document.insert_grouped(&paste);
+        assert!(
+            document.undo(),
+            "the newest step is kept whatever it weighs"
+        );
+        assert_eq!(document.text(), "");
+
+        let mut document = limited("mine", 10);
+        assert!(document.reload_prepared(Document::from_file_text(&paste)));
+        assert!(document.undo());
+        assert_eq!(document.text(), "mine");
+        assert!(document.redo());
+        assert_eq!(document.text(), paste);
+    }
+
+    #[test]
+    fn every_document_bounds_its_history_and_a_huge_reload_outlives_later_typing() {
+        let mut live = document("mine");
+        live.insert_grouped("!");
+        assert_eq!(
+            live.history.bytes(),
+            size_of::<super::Splice>() + 1,
+            "a new document weighs its steps"
+        );
+        let loaded = "x".repeat(super::UNDO_BYTES + 1);
+        assert!(live.reload_prepared(Document::from_file_text(&loaded)));
+        assert_eq!(
+            live.history.bytes(),
+            super::UNDO_BYTES / 2 + size_of::<super::Splice>() + 1
+        );
+        live.insert("a");
+        live.insert_grouped("b");
+        for _ in 0..3 {
+            assert!(live.undo());
+        }
+        assert_eq!(live.text(), "!mine");
+        assert!(live.undo());
+        assert_eq!(live.text(), "mine");
+    }
+
+    #[test]
     fn moving_the_caret_ends_a_run_of_typing() {
         let mut document = document("");
         document.insert("ab");
@@ -1877,6 +2271,102 @@ mod tests {
         assert_eq!(document.caret(), 10);
         document.move_caret(Motion::WordLeft, false);
         assert_eq!(document.caret(), 6);
+    }
+
+    /// Every place a word motion stops at on its way through the whole text.
+    fn word_stops(text: &str, motion: Motion) -> Vec<usize> {
+        let mut document = document(text);
+        let mut at = if motion == Motion::WordLeft {
+            text.len()
+        } else {
+            0
+        };
+        document.place_caret(at, false);
+        let mut stops = Vec::new();
+        loop {
+            document.move_caret(motion, false);
+            if document.caret() == at {
+                return stops;
+            }
+            at = document.caret();
+            stops.push(at);
+        }
+    }
+
+    #[test]
+    fn word_motion_stops_between_names_and_punctuation() {
+        let text = "foo.bar(baz_qux, 1)";
+        assert_eq!(
+            word_stops(text, Motion::WordRight),
+            [3, 4, 7, 8, 15, 16, 18, 19]
+        );
+        assert_eq!(
+            word_stops(text, Motion::WordLeft),
+            [18, 17, 15, 8, 7, 4, 3, 0]
+        );
+        assert_eq!(word_stops("a  =>  b", Motion::WordRight), [1, 5, 8]);
+        assert_eq!(word_stops("a  =>  b", Motion::WordLeft), [7, 3, 0]);
+    }
+
+    #[test]
+    fn word_motion_steps_over_one_line_break_at_a_time() {
+        let text = "one  \n\n  two\n";
+        assert_eq!(word_stops(text, Motion::WordRight), [3, 5, 6, 7, 12, 13]);
+        assert_eq!(word_stops(text, Motion::WordLeft), [12, 9, 7, 6, 5, 0]);
+    }
+
+    #[test]
+    fn word_motion_keeps_clusters_whole() {
+        let text = "e\u{301}te\u{301}.👩‍💻👍🏽 x";
+        let word = "e\u{301}te\u{301}".len();
+        let symbols = text.find(' ').unwrap();
+        assert_eq!(
+            word_stops(text, Motion::WordRight),
+            [word, symbols, text.len()]
+        );
+        assert_eq!(word_stops(text, Motion::WordLeft), [symbols + 1, word, 0]);
+        // A carriage return before a line break is one cluster with it.
+        let mut joined = document("a\r");
+        joined.place_caret(2, false);
+        joined.insert("\n");
+        joined.insert("b");
+        joined.place_caret(0, false);
+        for stop in [1, 3, 4] {
+            joined.move_caret(Motion::WordRight, false);
+            assert_eq!(joined.caret(), stop);
+        }
+        for stop in [3, 1, 0] {
+            joined.move_caret(Motion::WordLeft, false);
+            assert_eq!(joined.caret(), stop);
+        }
+    }
+
+    #[test]
+    fn word_deletion_takes_one_run_and_never_the_line_above() {
+        let mut document = document("foo.bar(\n\n  next");
+        document.place_caret(8, false);
+        for left in ["foo.bar", "foo.", "foo", ""] {
+            document.delete_backward(true);
+            assert_eq!(document.text(), format!("{left}\n\n  next"));
+        }
+        for left in ["\n  next", "  next", "", ""] {
+            document.delete_forward(true);
+            assert_eq!(document.text(), left);
+        }
+        for text in ["  next", "\n  next", "\n\n  next", "foo\n\n  next"] {
+            assert!(document.undo(), "each word is a step of its own");
+            assert_eq!(document.text(), text);
+        }
+
+        document.set_cursors(vec![Cursor::at(3), Cursor::at(5)]);
+        document.delete_backward(true);
+        assert_eq!(
+            document.text(),
+            "\n  next",
+            "a word at one caret, the line break at the other"
+        );
+        assert!(document.undo());
+        assert_eq!(document.cursors(), vec![Cursor::at(3), Cursor::at(5)]);
     }
 
     #[test]
@@ -2159,6 +2649,120 @@ mod tests {
             assert!(!live.can_redo());
             assert!(!live.is_modified());
         }
+    }
+
+    #[test]
+    fn a_reload_is_one_undo_step_with_its_carets_line_endings_and_encoding() {
+        use crate::representation::Encoding;
+        use seeddesk_app_window::accessibility::TextChange;
+        let mut live = Document::new("old text\nlonger", LineEnding::Lf);
+        live.insert_grouped("mine ");
+        live.set_cursors(vec![Cursor::at(14), Cursor::selecting(2, 9)]);
+        live.enable_text_access(true);
+        let (cursors, version) = (live.cursors(), live.version());
+        let mut prepared = Document::from_file_text("e\u{301}界\r\nx\r\n");
+        prepared.set_encoding(Encoding::Utf16Le);
+        let (text, lines) = (prepared.text.as_ptr(), prepared.lines.as_ptr());
+        live.hashed_bytes.set(0);
+
+        assert!(live.reload_prepared(prepared));
+        assert_eq!(
+            (live.text.as_ptr(), live.lines.as_ptr()),
+            (text, lines),
+            "what the worker built is adopted, not built again"
+        );
+        let reloaded = |live: &Document| {
+            assert_metadata(live, Some("e\u{301}界\nx\n"));
+            assert_eq!(live.text(), "e\u{301}界\nx\n");
+            assert_eq!(live.line_ending(), LineEnding::CrLf);
+            assert_eq!(live.encoding(), Encoding::Utf16Le);
+            assert!(!live.is_modified());
+        };
+        assert!(!live.is_modified());
+        assert_eq!(live.hashed_bytes.get(), 0, "reuse the worker's digest");
+        reloaded(&live);
+        let after = live.cursors();
+        assert_eq!(after, vec![Cursor::at(9)], "kept inside the shorter text");
+        assert_eq!(live.version().document, version.document);
+        assert_ne!(live.version(), version);
+        let update = live.take_text_update().unwrap();
+        assert_eq!(
+            update.changes,
+            vec![
+                TextChange::Delete {
+                    offset: 0,
+                    text: "mine old text\nlonger".into()
+                },
+                TextChange::Insert {
+                    offset: 0,
+                    text: "e\u{301}界\nx\n".into()
+                },
+            ]
+        );
+
+        for _ in 0..2 {
+            assert!(live.undo());
+            assert_eq!(live.text(), "mine old text\nlonger");
+            assert_metadata(&live, None);
+            assert_eq!(live.cursors(), cursors);
+            assert_eq!(live.line_ending(), LineEnding::Lf);
+            assert_eq!(live.encoding(), Encoding::Utf8);
+            assert!(live.is_modified(), "the file on disk says something else");
+            assert!(live.redo());
+            reloaded(&live);
+            assert_eq!(live.cursors(), after);
+        }
+        live.insert("a");
+        assert!(live.undo());
+        reloaded(&live);
+        assert!(live.undo());
+        assert!(live.undo(), "what was typed before the reload is there too");
+        assert_eq!(live.text(), "old text\nlonger");
+        assert!(!live.can_undo());
+    }
+
+    #[test]
+    fn a_reload_moves_the_caret_off_the_middle_of_a_character() {
+        let mut live = document("abcdef");
+        live.place_caret(1, false);
+        assert!(live.reload_prepared(Document::from_file_text("e\u{301}x")));
+        assert_eq!(live.cursors(), vec![Cursor::at(0)]);
+    }
+
+    #[test]
+    fn reloading_the_same_content_takes_no_undo_step() {
+        let mut live = document("same");
+        live.insert("!");
+        live.undo();
+        live.mark_unsaved();
+        live.place_caret(3, false);
+        let version = live.version();
+        assert!(live.is_modified());
+        assert!(!live.reload_prepared(Document::from_file_text("same")));
+        assert!(!live.is_modified());
+        assert_eq!(live.version(), version);
+        assert_eq!(live.caret(), 3);
+        assert!(!live.can_undo());
+        assert!(live.can_redo(), "what was undone can still be done again");
+    }
+
+    #[test]
+    fn a_reload_changing_only_how_the_file_is_written_is_undone_too() {
+        use crate::representation::Encoding;
+        let mut live = document("a\nb");
+        let mut prepared = Document::from_file_text("a\r\nb");
+        prepared.set_encoding(Encoding::Utf8Bom);
+        assert!(live.reload_prepared(prepared));
+        assert!(!live.is_modified());
+        assert_eq!(live.file_text(), "a\r\nb");
+        assert!(live.undo());
+        assert_eq!(live.file_text(), "a\nb");
+        assert_eq!(live.encoding(), Encoding::Utf8);
+        assert!(live.is_modified(), "saving would rewrite the file");
+        assert!(live.redo());
+        assert_eq!(live.file_text(), "a\r\nb");
+        assert_eq!(live.encoding(), Encoding::Utf8Bom);
+        assert!(!live.is_modified());
     }
 
     #[test]

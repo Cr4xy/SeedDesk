@@ -844,6 +844,10 @@ pub struct DurableLandingWait {
     pub coordinator: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub child_change: Option<crate::children_wait::ChildChange>,
+    /// Further changes of other children that were ready with `child_change`, handed in the same
+    /// wake. A single change leaves this out, as a record from before it existed does.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub child_changes: Vec<crate::children_wait::ChildChange>,
     pub id: String,
     pub model: AgentModel,
     #[serde(default, skip_serializing_if = "WakeOn::is_all")]
@@ -861,6 +865,17 @@ pub struct DurableLandingWait {
 }
 
 impl DurableLandingWait {
+    /// Every child change this wake hands over, each of a different child.
+    pub fn all_child_changes(&self) -> impl Iterator<Item = &crate::children_wait::ChildChange> {
+        self.child_change.iter().chain(&self.child_changes)
+    }
+
+    pub fn set_child_changes(&mut self, changes: Vec<crate::children_wait::ChildChange>) {
+        let mut changes = changes.into_iter();
+        self.child_change = changes.next();
+        self.child_changes = changes.collect();
+    }
+
     pub fn submission(&self) -> Option<&Submission> {
         self.chats.first().and_then(|chat| chat.submission.as_ref())
     }
@@ -899,12 +914,25 @@ impl DurableLandingWait {
                 self.chats.is_empty(),
                 "a child wait follows the current children"
             );
-            if let Some(change) = &self.child_change {
+            ensure!(
+                self.child_change.is_some() || self.child_changes.is_empty(),
+                "further child changes follow a first one"
+            );
+            let mut changed = std::collections::BTreeSet::new();
+            for change in self.all_child_changes() {
                 change.validate()?;
+                ensure!(
+                    changed.insert(change.chat()),
+                    "a child wait hands over one change of each child"
+                );
             }
+            ensure!(
+                changed.len() <= crate::children_wait::MAX_CHILD_CHANGES_PER_WAKE,
+                "a child wait hands over a bounded number of changes"
+            );
         } else {
             ensure!(
-                self.child_change.is_none(),
+                self.child_change.is_none() && self.child_changes.is_empty(),
                 "only a child wait carries a child change"
             );
             validate_chat_list(&chats)?;
@@ -1434,6 +1462,8 @@ mod tests {
             exhausted_terminal_models: Vec::new(),
             unknown_usage_terminal_failures: Vec::new(),
             clean_validation_retry: false,
+            returned_results: 0,
+            failure: None,
             before_oid: "a".repeat(40),
             target_oid: "b".repeat(40),
             resulting_oid: None,
@@ -1604,6 +1634,7 @@ mod tests {
             coordinator: false,
             children: false,
             child_change: None,
+            child_changes: Vec::new(),
             id: "a".repeat(32),
             model: AgentModel::ClaudeOpus,
             wake_on: WakeOn::All,
@@ -1701,6 +1732,7 @@ mod tests {
             coordinator: false,
             children: false,
             child_change: None,
+            child_changes: Vec::new(),
             id: "a".repeat(32),
             model: AgentModel::ClaudeOpus,
             wake_on: WakeOn::Any,
@@ -1786,6 +1818,7 @@ mod tests {
             coordinator: false,
             children: false,
             child_change: None,
+            child_changes: Vec::new(),
             id: "a".repeat(32),
             model: AgentModel::ClaudeOpus,
             wake_on: WakeOn::Any,
@@ -1855,6 +1888,7 @@ mod tests {
             coordinator: false,
             children: false,
             child_change: None,
+            child_changes: Vec::new(),
             id: "a".repeat(32),
             model: AgentModel::ClaudeOpus,
             wake_on: crate::landing_wait::WakeOn::All,
@@ -2129,6 +2163,7 @@ mod tests {
             coordinator: false,
             children: false,
             child_change: None,
+            child_changes: Vec::new(),
             id: "a".repeat(32),
             model: AgentModel::ClaudeOpus,
             wake_on: WakeOn::Any,
@@ -2168,6 +2203,7 @@ mod tests {
             coordinator: false,
             children: false,
             child_change: None,
+            child_changes: Vec::new(),
             id: "a".repeat(32),
             model: AgentModel::ClaudeOpus,
             wake_on: crate::landing_wait::WakeOn::All,
@@ -2188,6 +2224,7 @@ mod tests {
             coordinator: false,
             children: false,
             child_change: None,
+            child_changes: Vec::new(),
             chats: vec![WaitedChat::waiting(FIRST), WaitedChat::waiting(FIRST)],
             ..wait
         };
@@ -2204,6 +2241,7 @@ mod tests {
             coordinator: false,
             children: false,
             child_change: None,
+            child_changes: Vec::new(),
             id: "a".repeat(32),
             model: AgentModel::ClaudeOpus,
             wake_on: crate::landing_wait::WakeOn::All,
@@ -2245,6 +2283,7 @@ mod tests {
             coordinator: false,
             children: false,
             child_change: None,
+            child_changes: Vec::new(),
             chats: vec![
                 WaitedChat::with_standing(FIRST, &Standing::Stopped(ring.clone())),
                 WaitedChat::waiting(SECOND),
@@ -2276,6 +2315,7 @@ mod tests {
             coordinator: false,
             children: false,
             child_change: None,
+            child_changes: Vec::new(),
             chats: vec![
                 WaitedChat::with_standing(FIRST, &Standing::Stopped(stopped)),
                 WaitedChat::waiting(SECOND),

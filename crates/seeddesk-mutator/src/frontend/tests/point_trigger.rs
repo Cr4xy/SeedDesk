@@ -38,10 +38,12 @@ fn the_point_control_is_declared_as_the_press_trigger_that_starts_the_pick() {
     // stands and named again once it is gone.
     window.mutator.window_question = Some(WindowQuestion::Archive(ArchiveConfirmation {
         scroll: 0,
-        chat: window.mutator.chats[chat].identity().to_owned(),
-        title: window.mutator.chats[chat].chat.title(),
-        concerns: vec![ArchiveConcern::Working],
-        keeps_worktree: false,
+        chats: vec![crate::ConcernedChat {
+            chat: window.mutator.chats[chat].identity().to_owned(),
+            title: window.mutator.chats[chat].chat.title(),
+            concerns: vec![ArchiveConcern::Working],
+            keeps_worktree: false,
+        }],
     }));
     window.mutator.frames.invalidate();
     assert_eq!(

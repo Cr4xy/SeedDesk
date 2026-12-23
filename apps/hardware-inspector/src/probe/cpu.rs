@@ -166,7 +166,7 @@ pub fn identity(machine: &Machine, info: &CpuInfo) -> Group {
     );
     group.maybe(
         crate::locale::label("Cores"),
-        core_count(machine, info).map(regional::integer),
+        total_cores(machine, info).map(regional::integer),
     );
     group.maybe(
         crate::locale::label("Threads"),
@@ -303,11 +303,11 @@ pub fn frequency(machine: &Machine, info: &CpuInfo) -> Group {
     );
     group.optional(
         crate::locale::label("Hardware range"),
-        frequency_range(machine, policy, "cpuinfo_min_freq", "cpuinfo_max_freq"),
+        frequency_range(machine, "cpuinfo_min_freq", "cpuinfo_max_freq"),
     );
     group.optional(
         crate::locale::label("Allowed range"),
-        frequency_range(machine, policy, "scaling_min_freq", "scaling_max_freq"),
+        frequency_range(machine, "scaling_min_freq", "scaling_max_freq"),
     );
     group.optional(
         crate::locale::label("Boost"),
@@ -332,9 +332,22 @@ pub fn frequency(machine: &Machine, info: &CpuInfo) -> Group {
     group
 }
 
-fn frequency_range(machine: &Machine, policy: &str, low: &str, high: &str) -> Option<String> {
-    let low = machine.number(&format!("{policy}/{low}"))?;
-    let high = machine.number(&format!("{policy}/{high}"))?;
+/// Spans the minimum and maximum across all CPUs so hybrid (P/E or big.LITTLE) processors report
+/// the full clock envelope rather than CPU 0's alone.
+fn frequency_range(machine: &Machine, low_attr: &str, high_attr: &str) -> Option<String> {
+    let cpus = cpu_entries(machine);
+    let mut lowest: Option<u64> = None;
+    let mut highest: Option<u64> = None;
+    for cpu in &cpus {
+        let base = format!("sys/devices/system/cpu/{cpu}/cpufreq");
+        if let Some(low) = machine.number(&format!("{base}/{low_attr}")) {
+            lowest = Some(lowest.map_or(low, |current| current.min(low)));
+        }
+        if let Some(high) = machine.number(&format!("{base}/{high_attr}")) {
+            highest = Some(highest.map_or(high, |current| current.max(high)));
+        }
+    }
+    let (low, high) = (lowest?, highest?);
     Some(format!(
         "{} to {}",
         format::kilohertz(low),
@@ -346,7 +359,7 @@ fn frequency_range(machine: &Machine, policy: &str, low: &str, high: &str) -> Op
 /// core's clock unrepresentative.
 fn current_frequencies(machine: &Machine) -> Option<(u64, u64, u64)> {
     let mut readings = Vec::new();
-    for cpu in machine.entries_starting("sys/devices/system/cpu", "cpu") {
+    for cpu in cpu_entries(machine) {
         if let Some(khz) = machine.number(&format!(
             "sys/devices/system/cpu/{cpu}/cpufreq/scaling_cur_freq"
         )) {
@@ -390,7 +403,7 @@ struct Cache {
 pub fn caches(machine: &Machine, info: &CpuInfo) -> Group {
     let mut group = Group::new(crate::locale::label("Caches"), CACHES);
     let mut levels: BTreeMap<(u64, String, String), Cache> = BTreeMap::new();
-    for cpu in machine.entries_starting("sys/devices/system/cpu", "cpu") {
+    for cpu in cpu_entries(machine) {
         let base = format!("sys/devices/system/cpu/{cpu}/cache");
         for index in machine.entries_starting(&base, "index") {
             let directory = format!("{base}/{index}");
@@ -597,22 +610,26 @@ fn online_count(machine: &Machine) -> Option<usize> {
         .filter(|count| *count > 0)
 }
 
+/// Logical CPU directories under `/sys/devices/system/cpu`, excluding siblings like `cpufreq` and
+/// `cpuidle`.
+fn cpu_entries(machine: &Machine) -> Vec<String> {
+    machine
+        .entries_starting("sys/devices/system/cpu", "cpu")
+        .into_iter()
+        .filter(|name| name.len() > 3 && name[3..].bytes().all(|byte| byte.is_ascii_digit()))
+        .collect()
+}
+
 fn thread_count(machine: &Machine, info: &CpuInfo) -> usize {
     online_count(machine)
         .unwrap_or(0)
         .max(info.processors())
-        .max(
-            machine
-                .entries_starting("sys/devices/system/cpu", "cpu")
-                .iter()
-                .filter(|name| name[3..].chars().all(|c| c.is_ascii_digit()))
-                .count(),
-        )
+        .max(cpu_entries(machine).len())
 }
 
 fn distinct_topology(machine: &Machine, attribute: &str) -> Option<usize> {
     let mut values = BTreeSet::new();
-    for cpu in machine.entries_starting("sys/devices/system/cpu", "cpu") {
+    for cpu in cpu_entries(machine) {
         if let Some(value) = machine.line(&format!(
             "sys/devices/system/cpu/{cpu}/topology/{attribute}"
         )) {
@@ -625,7 +642,7 @@ fn distinct_topology(machine: &Machine, attribute: &str) -> Option<usize> {
 /// Dies are identified within a package, just as cores are.
 fn die_count(machine: &Machine) -> Option<usize> {
     let mut dies = BTreeSet::new();
-    for cpu in machine.entries_starting("sys/devices/system/cpu", "cpu") {
+    for cpu in cpu_entries(machine) {
         let topology = format!("sys/devices/system/cpu/{cpu}/topology");
         let Some(die) = machine.line(&format!("{topology}/die_id")) else {
             continue;
@@ -645,22 +662,11 @@ fn package_count(machine: &Machine, info: &CpuInfo) -> Option<usize> {
     })
 }
 
-/// How many cores one package has, as `/proc/cpuinfo` states it.
-fn core_count(machine: &Machine, info: &CpuInfo) -> Option<usize> {
-    info.field("cpu cores")
-        .and_then(|cores| cores.parse().ok())
-        .or_else(|| {
-            let total = total_cores(machine, info)?;
-            let packages = package_count(machine, info).unwrap_or(1).max(1);
-            Some(total / packages)
-        })
-}
-
 /// How many cores the whole machine has, counted as distinct core identities
 /// within each package.
 fn total_cores(machine: &Machine, info: &CpuInfo) -> Option<usize> {
     let mut cores = BTreeSet::new();
-    for cpu in machine.entries_starting("sys/devices/system/cpu", "cpu") {
+    for cpu in cpu_entries(machine) {
         let topology = format!("sys/devices/system/cpu/{cpu}/topology");
         let Some(core) = machine.line(&format!("{topology}/core_id")) else {
             continue;
@@ -678,9 +684,48 @@ fn total_cores(machine: &Machine, info: &CpuInfo) -> Option<usize> {
 }
 
 fn threads_per_core(machine: &Machine, info: &CpuInfo) -> Option<String> {
+    let mut per_core_counts: BTreeSet<u64> = BTreeSet::new();
+    let mut by_core: BTreeMap<(String, String), u64> = BTreeMap::new();
+    for cpu in cpu_entries(machine) {
+        let topology = format!("sys/devices/system/cpu/{cpu}/topology");
+        if let Some(siblings) = machine.line(&format!("{topology}/thread_siblings_list")) {
+            let count = cpu_list_count(&siblings);
+            if count > 0 {
+                per_core_counts.insert(count);
+                continue;
+            }
+        }
+        if let Some(core) = machine.line(&format!("{topology}/core_id")) {
+            let package = machine
+                .line(&format!("{topology}/physical_package_id"))
+                .unwrap_or_default();
+            *by_core.entry((package, core)).or_insert(0) += 1;
+        }
+    }
+    if per_core_counts.is_empty() {
+        per_core_counts.extend(by_core.into_values());
+    }
+    if let (Some(&low), Some(&high)) = (
+        per_core_counts.iter().next(),
+        per_core_counts.iter().next_back(),
+    ) {
+        return Some(if low == high {
+            low.to_string()
+        } else {
+            format!("{low}\u{2013}{high}")
+        });
+    }
     let threads = thread_count(machine, info);
     let cores = total_cores(machine, info)?;
-    (cores > 0 && threads > 0).then(|| (threads.div_ceil(cores)).to_string())
+    (cores > 0 && threads > 0).then(|| {
+        let low = threads / cores;
+        let high = threads.div_ceil(cores);
+        if low == high {
+            low.to_string()
+        } else {
+            format!("{low}\u{2013}{high}")
+        }
+    })
 }
 
 #[cfg(test)]
@@ -972,9 +1017,59 @@ cpu cores\t: 2
         let machine = Machine::at(scratch.path());
         let group = super::load(&machine, &CpuInfo::read(&machine));
         assert_eq!(value(&group, "Last minute"), "1.24");
-        assert_eq!(group.rows[0].bar, Some(0.31), "1.24 across four threads");
+        assert_eq!(
+            group.rows[0].bar,
+            Some(crate::report::Bar {
+                fraction: 0.31,
+                scale: crate::report::BarScale::Load,
+            }),
+            "1.24 across four threads"
+        );
         assert_eq!(value(&group, "Runnable tasks"), "2/1843");
         assert_eq!(value(&group, "Context switches"), "123,456,789");
+    }
+
+    #[test]
+    fn hybrid_processors_report_the_full_clock_range_and_mixed_threads_per_core() {
+        let scratch = Scratch::new("cpu-hybrid");
+        // Two 2-thread P-cores (CPUs 0-1 on core 0, 2-3 on core 1) and two 1-thread E-cores
+        // (CPU 4 on core 2, CPU 5 on core 3), with E-cores on a lower clock range than P-cores.
+        scratch.write("sys/devices/system/cpu/online", "0-5\n");
+        for (cpu, core, siblings, min_khz, max_khz, cur_khz) in [
+            (0, 0, "0-1", 800_000, 5_200_000, 4_800_000),
+            (1, 0, "0-1", 800_000, 5_200_000, 4_800_000),
+            (2, 1, "2-3", 800_000, 5_200_000, 4_600_000),
+            (3, 1, "2-3", 800_000, 5_200_000, 4_600_000),
+            (4, 2, "4", 400_000, 3_600_000, 2_400_000),
+            (5, 3, "5", 400_000, 3_600_000, 2_400_000),
+        ] {
+            scratch.write_under(
+                &format!("sys/devices/system/cpu/cpu{cpu}"),
+                &[
+                    ("topology/physical_package_id", "0\n"),
+                    ("topology/core_id", &format!("{core}\n")),
+                    ("topology/thread_siblings_list", &format!("{siblings}\n")),
+                    ("cpufreq/cpuinfo_min_freq", &format!("{min_khz}\n")),
+                    ("cpufreq/cpuinfo_max_freq", &format!("{max_khz}\n")),
+                    ("cpufreq/scaling_min_freq", &format!("{min_khz}\n")),
+                    ("cpufreq/scaling_max_freq", &format!("{max_khz}\n")),
+                    ("cpufreq/scaling_cur_freq", &format!("{cur_khz}\n")),
+                ],
+            );
+        }
+        let machine = Machine::at(scratch.path());
+        let info = CpuInfo::default();
+        let topology = super::topology(&machine, &info);
+        assert_eq!(value(&topology, "Cores in total"), "4");
+        assert_eq!(value(&topology, "Threads in total"), "6");
+        assert_eq!(value(&topology, "Threads per core"), "1\u{2013}2");
+
+        let clock = frequency(&machine, &info);
+        assert_eq!(
+            value(&clock, "Hardware range"),
+            "400 MHz to 5.20 GHz",
+            "spans the slowest E-core minimum to the fastest P-core maximum"
+        );
     }
 
     #[test]

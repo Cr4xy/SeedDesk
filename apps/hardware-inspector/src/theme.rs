@@ -2,6 +2,7 @@
 //! ARGB8888 (matching wl_shm) and measurements are surface-local logical pixels.
 
 use crate::canvas::mix;
+use crate::report::BarScale;
 /// A reading nobody has is still read, so it is quiet rather than disabled.
 pub use seeddesk_app_widgets::theme::role_text_muted as role_text_absent;
 pub use seeddesk_app_widgets::theme::{
@@ -105,20 +106,47 @@ pub const INITIAL_HEIGHT: i32 = 700;
 pub const MINIMUM_WIDTH: u32 = 600;
 pub const MINIMUM_HEIGHT: u32 = 380;
 
-pub fn bar(fraction: f64) -> u32 {
-    if fraction >= 0.9 {
-        palette(|p| p.app_hardware_inspector_bar_high)
-    } else if fraction >= 0.7 {
-        palette(|p| p.app_hardware_inspector_bar_middle)
-    } else {
-        palette(|p| p.app_hardware_inspector_bar_low)
+pub fn bar(fraction: f64, scale: BarScale) -> u32 {
+    match scale {
+        BarScale::Load => {
+            if fraction >= 0.9 {
+                palette(|p| p.app_hardware_inspector_bar_high)
+            } else if fraction >= 0.7 {
+                palette(|p| p.app_hardware_inspector_bar_middle)
+            } else {
+                palette(|p| p.app_hardware_inspector_bar_low)
+            }
+        }
+        BarScale::Charge => {
+            if !fraction.is_finite() {
+                palette(|p| p.app_hardware_inspector_bar_low)
+            } else if fraction <= 0.15 {
+                palette(|p| p.app_hardware_inspector_bar_high)
+            } else if fraction <= 0.30 {
+                palette(|p| p.app_hardware_inspector_bar_middle)
+            } else {
+                palette(|p| p.app_hardware_inspector_bar_low)
+            }
+        }
+        BarScale::Health => {
+            if !fraction.is_finite() {
+                palette(|p| p.app_hardware_inspector_bar_low)
+            } else if fraction < 0.60 {
+                palette(|p| p.app_hardware_inspector_bar_high)
+            } else if fraction < 0.80 {
+                palette(|p| p.app_hardware_inspector_bar_middle)
+            } else {
+                palette(|p| p.app_hardware_inspector_bar_low)
+            }
+        }
+        BarScale::Neutral => seeddesk_app_widgets::theme::progress(),
     }
 }
 
 /// Mixes the bar color over role_bar_track() at 0.42 alpha so value text drawn on top of the bar
 /// remains legible.
-pub fn bar_fill(fraction: f64) -> u32 {
-    mix(role_bar_track(), bar(fraction), 0.42)
+pub fn bar_fill(fraction: f64, scale: BarScale) -> u32 {
+    mix(role_bar_track(), bar(fraction, scale), 0.42)
 }
 
 pub fn role_panel() -> u32 {
@@ -140,21 +168,47 @@ pub fn role_padding() -> i32 {
 #[cfg(test)]
 mod tests {
     use super::{bar, bar_fill, BAR_HIGH, BAR_LOW, BAR_MIDDLE, BAR_TRACK};
+    use crate::report::BarScale;
 
     #[test]
     fn a_reading_warms_up_as_it_fills() {
-        assert_eq!(bar(0.0), BAR_LOW);
-        assert_eq!(bar(0.69), BAR_LOW);
-        assert_eq!(bar(0.7), BAR_MIDDLE);
-        assert_eq!(bar(0.89), BAR_MIDDLE);
-        assert_eq!(bar(0.9), BAR_HIGH);
-        assert_eq!(bar(2.0), BAR_HIGH, "and stays there past full");
-        assert_eq!(bar(f64::NAN), BAR_LOW, "an answerless figure stays quiet");
+        assert_eq!(bar(0.0, BarScale::Load), BAR_LOW);
+        assert_eq!(bar(0.69, BarScale::Load), BAR_LOW);
+        assert_eq!(bar(0.7, BarScale::Load), BAR_MIDDLE);
+        assert_eq!(bar(0.89, BarScale::Load), BAR_MIDDLE);
+        assert_eq!(bar(0.9, BarScale::Load), BAR_HIGH);
+        assert_eq!(
+            bar(2.0, BarScale::Load),
+            BAR_HIGH,
+            "and stays there past full"
+        );
+        assert_eq!(
+            bar(f64::NAN, BarScale::Load),
+            BAR_LOW,
+            "an answerless figure stays quiet"
+        );
+    }
+
+    #[test]
+    fn charge_health_and_neutral_bars_colour_in_the_right_direction() {
+        assert_eq!(bar(1.0, BarScale::Charge), BAR_LOW);
+        assert_eq!(bar(0.5, BarScale::Charge), BAR_LOW);
+        assert_eq!(bar(0.25, BarScale::Charge), BAR_MIDDLE);
+        assert_eq!(bar(0.15, BarScale::Charge), BAR_HIGH);
+        assert_eq!(bar(0.05, BarScale::Charge), BAR_HIGH);
+
+        assert_eq!(bar(0.95, BarScale::Health), BAR_LOW);
+        assert_eq!(bar(0.75, BarScale::Health), BAR_MIDDLE);
+        assert_eq!(bar(0.55, BarScale::Health), BAR_HIGH);
+
+        let neutral = seeddesk_app_widgets::theme::progress();
+        assert_eq!(bar(0.1, BarScale::Neutral), neutral);
+        assert_eq!(bar(1.0, BarScale::Neutral), neutral);
     }
 
     #[test]
     fn a_bar_is_its_colour_laid_over_the_track_rather_than_the_colour_itself() {
-        let fill = bar_fill(0.2);
+        let fill = bar_fill(0.2, BarScale::Load);
         assert_ne!(fill, BAR_LOW);
         assert_ne!(fill, BAR_TRACK);
         assert_eq!(fill & 0xff00_0000, 0xff00_0000, "and it is opaque");

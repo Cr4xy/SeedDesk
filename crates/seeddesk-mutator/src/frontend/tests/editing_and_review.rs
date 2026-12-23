@@ -325,8 +325,9 @@ fn code_block_copy_controls_layout_and_painting() {
         let panels = code_block_panels(&layout, width);
         assert_eq!(panels.len(), 1);
         let panel = panels[0].panel;
-        let area = code_copy_area(panel).expect("room for control");
-        for label in [CODE_COPY_LABEL, CODE_COPY_HELD_LABEL] {
+        let bar = panels[0].bar.expect("a conversation stands a bar");
+        let area = code_copy_area(bar, &panels[0].fence).expect("room for control");
+        for label in [false, true].map(code_copy_label) {
             assert_eq!(
                 fit_text_prefix(
                     &font,
@@ -339,6 +340,17 @@ fn code_block_copy_controls_layout_and_painting() {
         }
         assert_eq!(area.x + area.width, panel.x + panel.width - CODE_COPY_INSET);
         assert_eq!(area.y, panel.y + CODE_COPY_INSET);
+        assert_eq!((bar.x, bar.y, bar.width), (panel.x, panel.y, panel.width));
+        assert_eq!(panels[0].fence.language.as_deref(), Some("rust"));
+        // The code's first line is drawn under the whole bar.
+        let block = &layout.blocks[0];
+        let first = &block.lines[1];
+        assert_eq!(first.text, "fn main() {");
+        let ascent = font.code().metrics('f', first.size);
+        assert!(
+            panel.y + first.baseline - ascent.ymin - ascent.height as i32 >= bar.y + bar.height,
+            "the first line is drawn under the bar"
+        );
 
         let (x, y) = middle(area);
         let hit = hit_at(&layout, &chat, width, x, y).expect("on control");
@@ -357,6 +369,7 @@ fn code_block_copy_controls_layout_and_painting() {
         )
         .expect("on block");
         assert_eq!(below.block, hit.block);
+        assert!(hit.bar && !below.bar);
         assert!(!below.control && !ClickTarget::TranscriptCode(below).is_button());
     }
 
@@ -427,10 +440,14 @@ fn code_block_copy_controls_layout_and_painting() {
         assert_eq!(panels.len(), 1);
         let panel = panels[0].panel;
         assert!(panel.y >= layout.band_top && panel.y + panel.height <= layout.band_bottom);
-        assert!(code_copy_area(panel).unwrap().y >= layout.band_top);
+        // The end of the block is shown, its first line is not: the bar stands
+        // at the top of the band over what is left of it.
+        let bar = panels[0].bar.unwrap();
+        assert_eq!(bar.y, layout.band_top);
+        assert!(code_copy_area(bar, &panels[0].fence).unwrap().y >= layout.band_top);
     }
 
-    // Control paints only on hover, lights on control hover, and shows held state only for matching clipboard text.
+    // Control stands without a pointer, lights on control hover, and shows held state only for matching clipboard text.
     {
         let code = "fn main() {\n    println!(\"hi\");\n}";
         let (font, chat) = code_block_conversation(&format!("Here:\n```rust\n{code}\n```"));
@@ -445,7 +462,7 @@ fn code_block_copy_controls_layout_and_painting() {
             f64::from(panel.panel.y + 2),
         )
         .unwrap();
-        let area = code_copy_area(panel.panel).unwrap();
+        let area = code_copy_area(panel.bar.unwrap(), &panel.fence).unwrap();
         drop(layout);
 
         let painted = |code_copy: CodeCopyView<'_>| {
@@ -501,12 +518,10 @@ fn code_block_copy_controls_layout_and_painting() {
             (resting, lit, written)
         };
 
-        assert_eq!(
-            (
-                painted(CodeCopyView::default()).0,
-                painted(CodeCopyView::default()).1
-            ),
-            (0, 0)
+        let (resting, lit, writing) = painted(CodeCopyView::default());
+        assert!(
+            resting > 0 && lit == 0 && writing > 0,
+            "the control stands with no pointer near it"
         );
         let hovered = CodeCopyView {
             hovered: Some(CodeHit {
@@ -809,7 +824,8 @@ fn changed_files_card_vm_screen_viewer_and_input_bounds() {
         assert_eq!(panel.text_lines(), 5);
         assert_eq!(
             changed_files_line_text(&panel, 0).unwrap(),
-            "3 changed files"
+            "3 changed files  +1058  -22",
+            "the heading adds up what every file with lines adds and removes"
         );
         assert!(changed_files_line_text(&panel, 1).unwrap().starts_with(
             "What this chat did since 3aa5513b63: 2 commits and uncommitted changes · "

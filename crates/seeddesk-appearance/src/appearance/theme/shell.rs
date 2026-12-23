@@ -235,6 +235,17 @@ impl ShellPalette {
         status: ShellStatus::ORIGINAL,
     };
 
+    /// Built-in dark-ink marks for protected bar notices on light bars and
+    /// high-contrast light grounds, defined beside [`Self::ORIGINAL`] so light
+    /// bars never look up an optional packaged theme in `SHIPPED`.
+    pub const LIGHT_BAR_NOTICE_WARNING: Color = Color::rgb(0x6c, 0x49, 0x00);
+    pub const LIGHT_BAR_NOTICE_ON_WARNING: Color = Color::rgb(0xee, 0xea, 0xe5);
+    pub const LIGHT_BAR_NOTICE_RECORDING: Color = Color::rgb(0xae, 0x2b, 0x23);
+    pub const LIGHT_BAR_NOTICE_TEXT: Color = Color::rgb(0x1b, 0x18, 0x13);
+    /// Clears 3:1 across light bar and hover shades as well as high-contrast white.
+    pub const LIGHT_BAR_NOTICE_MUTED: Color = Color::rgb(0x50, 0x4c, 0x47);
+    pub const LIGHT_BAR_NOTICE_BUTTON_HOVER: Color = Color::rgb(0xcb, 0xc0, 0xac);
+
     /// The colour of tint `tint` of the Mutator's concurrent window
     /// sessions; one out of range wears the first.
     #[must_use]
@@ -661,7 +672,7 @@ pub struct ShellElevation {
     /// what falls inside a window falls over what its program drew.
     pub window: Shadow,
     /// Blur radius in logical pixels for frosted veils (prompts, snipping tool, widget picker,
-    /// appearance-settling dim); ignored unless the theme draws veils `frosted`.
+    /// appearance-settling dim); used where the theme's veil recipe blurs by the look's blur.
     pub veil_blur: i32,
 }
 

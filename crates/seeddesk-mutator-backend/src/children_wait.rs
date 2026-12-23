@@ -15,6 +15,9 @@ pub const BACKGROUND_COMMAND_REST_REASON: &str =
 /// Reason a window sends when a child came to rest without reporting work and without a turn
 /// error or overdue background command. Starts with [`crate::landing_wait::AGENT_STOPPED_REASON`].
 pub const PLAIN_REST_REASON: &str = "its agent stopped without reporting work";
+/// The most children whose ready news one wake hands over. It bounds the saved wait, so any
+/// further news stays unacknowledged and wakes the next park at once.
+pub const MAX_CHILD_CHANGES_PER_WAKE: usize = 8;
 pub fn schema() -> Value {
     json!({"type": "object", "properties": {}, "additionalProperties": false})
 }
@@ -76,6 +79,11 @@ impl ChildChange {
         Ok(())
     }
     pub fn acknowledge(&self, store: &ChatStore) -> Result<()> {
+        // A child deleted since has no receipt to keep, and must not hold back the news of the
+        // others handed with it.
+        if store.read_child_setting(self.chat())?.is_none() {
+            return Ok(());
+        }
         store.change_child_setting(self.chat(), |setting| match self {
             Self::Report { report, .. } => {
                 setting.acknowledged = Some(report.reported_unix_ms);
@@ -255,6 +263,7 @@ mod tests {
                 chat: "1".repeat(32),
                 report,
             }),
+            child_changes: Vec::new(),
             id: "a".repeat(32),
             model: crate::AgentModel::ClaudeOpus,
             wake_on: crate::landing_wait::WakeOn::Any,
@@ -274,6 +283,77 @@ mod tests {
             serde_json::from_slice::<crate::landing_wait::DurableLandingWait>(&bytes).unwrap(),
             wait
         );
+    }
+
+    #[test]
+    fn a_saved_wait_keeps_every_change_and_reads_records_that_held_one() {
+        let (_temporary, store) = crate::tests_prelude::test_chat_store();
+        let identity = "00000000000000000000000000000009";
+        // Exactly what a host that saved one change at most wrote.
+        let single = json!({
+            "children": true,
+            "child_change": {"kind": "rest", "chat": "1".repeat(32)},
+            "id": "a".repeat(32),
+            "model": crate::AgentModel::ClaudeOpus,
+            "wake_on": "any",
+            "chats": [],
+            "woke": "landed",
+        });
+        let mut wait: crate::landing_wait::DurableLandingWait =
+            serde_json::from_value(single.clone()).unwrap();
+        wait.validate().unwrap();
+        assert!(wait.child_changes.is_empty());
+        assert_eq!(wait.all_child_changes().count(), 1);
+        // One change is still written that way.
+        assert_eq!(serde_json::to_value(&wait).unwrap(), single);
+
+        // As many of the longest reports as one wake hands over fit the saved wait.
+        let largest = |chat: String| {
+            let mut report = ChildReport {
+                evidence_manifest: None,
+                mode: crate::ChildReportMode::Implementation,
+                interim: false,
+                reviewed_revision: None,
+                commit: Some("b".repeat(64)),
+                repositories: Vec::new(),
+                summary: "s".repeat(1700),
+                verified: "v".repeat(768),
+                open_risks: "r".repeat(700),
+                accepted: false,
+                reported_unix_ms: u64::MAX,
+            };
+            let spare =
+                crate::MAX_CHILD_REPORT_RECORD_BYTES - serde_json::to_vec(&report).unwrap().len();
+            report.summary.push_str(&"x".repeat(spare));
+            report.validate().unwrap();
+            ChildChange::Report { chat, report }
+        };
+        let changes = |count: usize| {
+            (0..count)
+                .map(|n| largest(format!("{n:032x}")))
+                .collect::<Vec<_>>()
+        };
+        wait.set_child_changes(changes(MAX_CHILD_CHANGES_PER_WAKE));
+        store.write_landing_wait(identity, &wait).unwrap();
+        assert_eq!(
+            store.read_landing_wait(identity).unwrap(),
+            Some(wait.clone())
+        );
+
+        wait.set_child_changes(changes(MAX_CHILD_CHANGES_PER_WAKE + 1));
+        assert!(wait.validate().is_err(), "more than one wake hands over");
+        let rest = || ChildChange::Rest {
+            chat: "1".repeat(32),
+            reason: None,
+        };
+        wait.set_child_changes(vec![rest(), rest()]);
+        assert!(wait.validate().is_err(), "one child twice");
+        wait.child_change = None;
+        wait.child_changes = vec![rest()];
+        assert!(wait.validate().is_err(), "further changes without a first");
+        wait.set_child_changes(vec![rest()]);
+        wait.children = false;
+        assert!(wait.validate().is_err(), "a named wait carries no changes");
     }
 
     #[test]

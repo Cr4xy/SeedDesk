@@ -18,7 +18,7 @@ fn style_gallery_main_window() {
             seeddesk_app_file_browser::text::Text::new().unwrap(),
             scratch.path.clone(),
             scratch.path.clone(),
-            None,
+            &super::Kept::default(),
         );
         super::finish_fixture_listing(&mut app);
         assert_eq!(app.row_count(), 2, "the fixture's directory is loaded");

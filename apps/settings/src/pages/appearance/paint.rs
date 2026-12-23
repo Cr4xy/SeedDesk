@@ -1,6 +1,6 @@
 use crate::localization::text as t;
 use crate::pages::appearance::{
-    app::{Action, App, Group, Page, Preview},
+    app::{Action, App, Group, Page, Preview, PreviewSamples, PreviewView},
     geom::Rect,
     layout,
     picker::Target,
@@ -13,9 +13,11 @@ use seeddesk_app_widgets::colour_picker::swatch::{self, SwatchStyle};
 use seeddesk_app_widgets::colour_picker::{self, opaque};
 use seeddesk_app_widgets::controls::{button, ButtonStyle, Look};
 use seeddesk_app_widgets::number_field::{self, NumberStyle};
+use seeddesk_app_widgets::scrollbar;
 use seeddesk_app_widgets::theme;
 use seeddesk_ui::appearance::skin;
 use seeddesk_ui::{appearance::Background, ButtonState};
+use std::cell::Ref;
 
 pub const WINDOW_DRAW: crate::pages::appearance::widget::WidgetSource = widget_source!(Draw);
 pub const SCREENS_DRAW: crate::pages::appearance::widget::WidgetSource = widget_source!(Draw);
@@ -63,6 +65,7 @@ pub fn frame(canvas: &mut Canvas, app: &mut App) {
                 theme::role_text_error(),
             );
         }
+        layout.bar.paint(canvas, scrollbar::Look::standard());
         let _control = seeddesk_app_drawing::shown_text::control();
         let close = &layout.controls[0];
         let face = looks::widget()
@@ -108,99 +111,111 @@ pub fn frame(canvas: &mut Canvas, app: &mut App) {
             picker(canvas, app, target, square, strip, swatch);
         }
         preview(canvas, app, &layout, size);
+        // The rows end where the body does, so a control crossing its edge is cut off there.
+        for row in layout.controls.iter().filter(|control| control.scrolls) {
+            control(canvas, app, &layout, row, size);
+        }
     });
-    for control in &layout.controls {
-        let focused = app.focus == Some(control.action);
-        match control.action {
-            // The tabs are drawn as a strip above, the screens as the screens
-            // they stand for, and the picker inside the body above.
-            Action::Page(_)
-            | Action::Screen(_)
-            | Action::ColorSquare(_)
-            | Action::ColorStrip(_) => {}
-            action if action.is_check_box() => {
-                if focused {
-                    canvas.fill_outlined(
-                        control.area,
-                        theme::role_radius(),
-                        1,
-                        theme::field_edge_focused(),
-                        crate::theme::role_background(),
-                    );
-                }
-                seeddesk_app_widgets::controls::check_box(
-                    canvas,
-                    &app.text,
-                    check_box_area(control.area),
-                    &control.label,
-                    app.selected(action).unwrap_or(false),
-                    app.action_enabled(action),
+    for fixed in layout.controls.iter().filter(|control| !control.scrolls) {
+        control(canvas, app, &layout, fixed, size);
+    }
+    layout.bar.paint(canvas, scrollbar::Look::standard());
+    layout.status.paint(canvas, &app.text);
+}
+
+fn control(
+    canvas: &mut Canvas,
+    app: &App,
+    layout: &layout::Layout,
+    control: &layout::Control,
+    size: f32,
+) {
+    let focused = app.focus == Some(control.action);
+    match control.action {
+        // The tabs are drawn as a strip above, the screens as the screens
+        // they stand for, and the picker inside the body above.
+        Action::Page(_) | Action::Screen(_) | Action::ColorSquare(_) | Action::ColorStrip(_) => {}
+        action if action.is_check_box() => {
+            if focused {
+                canvas.fill_outlined(
+                    control.area,
+                    theme::role_radius(),
+                    1,
+                    theme::field_edge_focused(),
+                    crate::theme::role_background(),
                 );
             }
-            Action::Theme(reference) => theme_answer(canvas, app, control, reference, size),
-            // A row of answers is one shared segmented row, drawn once, where
-            // its first answer stands.
-            action if action.group().is_some() => {
-                let group = action.group().unwrap();
-                if layout
-                    .controls
-                    .iter()
-                    .find(|other| other.action.group() == Some(group))
-                    .is_some_and(|first| first.action == action)
-                {
-                    segmented_row(canvas, app, &layout, group);
-                }
-            }
-            Action::TextSize => number_field::paint(
+            seeddesk_app_widgets::controls::check_box(
                 canvas,
                 &app.text,
-                &app.text_size_layout(control.area),
-                &app.text_size,
-                number_field::Look {
-                    enabled: !app.editing_blocked(),
-                    focused,
-                    hovered: app.text_size_hovered,
-                    pressed: app.text_size_pressed,
-                },
-                &NumberStyle::standard(),
-            ),
-            action => {
-                if let Some(field) = app.field_of(action) {
-                    let hint = if action == Action::Path {
-                        t("Picture file")
-                    } else {
-                        ""
-                    };
-                    seeddesk_app_widgets::controls::field_box(
-                        canvas,
-                        &app.text,
-                        control.area,
-                        control.area.inset_xy(8, 0),
-                        field,
-                        focused,
-                        hint,
-                    );
+                check_box_area(control.area),
+                &control.label,
+                app.selected(action).unwrap_or(false),
+                app.action_enabled(action),
+            );
+        }
+        Action::Theme(reference) => theme_answer(canvas, app, control, reference, size),
+        // A row of answers is one shared segmented row, drawn once, where
+        // its first answer stands.
+        action if action.group().is_some() => {
+            let group = action.group().unwrap();
+            if layout
+                .controls
+                .iter()
+                .find(|other| other.action.group() == Some(group))
+                .is_some_and(|first| first.action == action)
+            {
+                segmented_row(canvas, app, layout, group);
+            }
+        }
+        Action::TextSize => number_field::paint(
+            canvas,
+            &app.text,
+            &app.text_size_layout(control.area),
+            &app.text_size,
+            number_field::Look {
+                enabled: !app.editing_blocked(),
+                focused,
+                hovered: app.text_size_hovered,
+                pressed: app.text_size_pressed,
+            },
+            &NumberStyle::standard(),
+        ),
+        action => {
+            if let Some(field) = app.field_of(action) {
+                let hint = if action == Action::Path {
+                    t("Picture file")
                 } else {
-                    let selected =
-                        app.selected(action).unwrap_or(false) || matches!(action, Action::Apply);
-                    let look = if selected { Look::Primary } else { Look::Plain };
-                    button(
-                        canvas,
-                        &app.text,
-                        control.area,
-                        &control.label,
-                        &ButtonStyle {
-                            label_size: size,
-                            ..ButtonStyle::standard(look)
-                        }
-                        .focused(focused),
-                        app.button_state(action),
-                    );
-                }
+                    ""
+                };
+                seeddesk_app_widgets::controls::field_box(
+                    canvas,
+                    &app.text,
+                    control.area,
+                    control.area.inset_xy(8, 0),
+                    field,
+                    focused,
+                    hint,
+                );
+            } else {
+                let selected =
+                    app.selected(action).unwrap_or(false) || matches!(action, Action::Apply);
+                let look = if selected { Look::Primary } else { Look::Plain };
+                button(
+                    canvas,
+                    &app.text,
+                    control.area,
+                    &control.label,
+                    &ButtonStyle {
+                        label_size: size,
+                        ..ButtonStyle::standard(look)
+                    }
+                    .focused(focused),
+                    app.button_state(action),
+                );
             }
         }
     }
-    layout.status.paint(canvas, &app.text);
 }
 
 fn theme_answer(
@@ -227,15 +242,11 @@ fn theme_answer(
         &style,
         state,
         |canvas, room, ink| {
-            let height = if sample.source.is_some() {
-                (room.height - 6)
-                    .min(seeddesk_ui::appearance::metric(38))
-                    .max(4)
-            } else {
-                (room.height - 6).max(4)
-            };
+            let height = (room.height - 6)
+                .min(seeddesk_ui::appearance::metric(44))
+                .max(4);
             let window = Rect::new(
-                room.x,
+                room.x + 8,
                 room.y + (room.height - height) / 2,
                 (height * 2).min(room.width / 2),
                 height,
@@ -276,32 +287,35 @@ fn theme_answer(
                 (room.right() - window.right() - 8).max(1),
                 room.height,
             );
-            if let Some(source) = &sample.source {
-                let title_height = words.height * 2 / 3;
-                let lines = seeddesk_app_drawing::text::wrap_lines(
-                    &app.text,
-                    &sample.label,
-                    words.width,
+            let title_height = match sample.source {
+                Some(_) => words.height * 2 / 3,
+                None => words.height,
+            };
+            let lines = seeddesk_app_drawing::text::wrap_lines(
+                &app.text,
+                &sample.label,
+                words.width,
+                size,
+                2,
+            );
+            let line_height = app.text.line_height(size);
+            let start = words.y + (title_height - lines.len() as i32 * line_height).max(0) / 2;
+            for (index, line) in lines.iter().enumerate() {
+                app.text.draw_in(
+                    canvas,
+                    Rect::new(
+                        words.x,
+                        start + index as i32 * line_height,
+                        words.width,
+                        line_height,
+                    ),
+                    Align::Left,
+                    line,
                     size,
-                    2,
+                    ink,
                 );
-                let line_height = app.text.line_height(size);
-                let start = words.y + (title_height - lines.len() as i32 * line_height).max(0) / 2;
-                for (index, line) in lines.iter().enumerate() {
-                    app.text.draw_in(
-                        canvas,
-                        Rect::new(
-                            words.x,
-                            start + index as i32 * line_height,
-                            words.width,
-                            line_height,
-                        ),
-                        Align::Left,
-                        line,
-                        size,
-                        ink,
-                    );
-                }
+            }
+            if let Some(source) = &sample.source {
                 app.text.draw_in(
                     canvas,
                     Rect::new(
@@ -315,9 +329,6 @@ fn theme_answer(
                     size * 0.85,
                     ink,
                 );
-            } else {
-                app.text
-                    .draw_in(canvas, words, Align::Left, &sample.label, size, ink);
             }
         },
     );
@@ -505,6 +516,86 @@ fn picker(canvas: &mut Canvas, app: &App, target: Target, square: Rect, strip: R
     }
 }
 
+/// The small picture's colours, sampled again only when something it shows changed.
+fn preview_samples<'a>(
+    app: &'a App,
+    image: &seeddesk_ui::appearance::Image,
+    view: PreviewView,
+) -> Ref<'a, [u32]> {
+    let stale = app
+        .preview_samples
+        .borrow()
+        .as_ref()
+        .is_none_or(|kept| kept.view != view);
+    if stale {
+        let (w, h) = view.size;
+        // Where each small pixel stands on the screen, or on an ordinary one when none is known.
+        let spread = |count: i32, edge: u32, scale: u32| -> Vec<u32> {
+            (0..count as u64)
+                .map(|at| (at * u64::from(edge) * u64::from(scale) / (100 * count as u64)) as u32)
+                .collect()
+        };
+        let (width, height, scale) = view.screen.unwrap_or((1920, 1080, 100));
+        let target = [width, height]
+            .map(|edge| ((u64::from(edge) * u64::from(scale) + 50) / 100).max(1) as u32);
+        let columns = spread(w, width, scale);
+        let mut pixels = Vec::with_capacity(columns.len() * h as usize);
+        for y in spread(h, height, scale) {
+            for &x in &columns {
+                let rgb = match &view.source {
+                    Preview::ThemeImage(background_image) => {
+                        background_image.sample(image, target, [x, y])
+                    }
+                    Preview::Personal(_) => image.sample(&view.background, target, [x, y]),
+                };
+                pixels.push(u32::from_be_bytes([255, rgb[0], rgb[1], rgb[2]]));
+            }
+        }
+        #[cfg(test)]
+        let serial = app
+            .preview_samples
+            .borrow()
+            .as_ref()
+            .map_or(1, |kept| kept.serial + 1);
+        app.preview_samples.replace(Some(PreviewSamples {
+            view,
+            pixels,
+            #[cfg(test)]
+            serial,
+        }));
+    }
+    Ref::map(app.preview_samples.borrow(), |kept| {
+        kept.as_ref().map_or(&[][..], |kept| &kept.pixels)
+    })
+}
+
+fn paint_samples(canvas: &mut Canvas, picture: Rect, samples: &[u32]) {
+    let rows = samples.chunks_exact(picture.width.max(1) as usize);
+    if seeddesk_ui::appearance::high_contrast() {
+        // Through the canvas, which adapts every colour it fills.
+        for (row, y) in rows.zip(picture.y..) {
+            for (&colour, x) in row.iter().zip(picture.x..) {
+                canvas.fill(Rect::new(x, y, 1, 1), colour);
+            }
+        }
+        return;
+    }
+    let scale = canvas.scale();
+    let left = picture.x * scale;
+    let right = picture.right() * scale;
+    for (row, y) in rows.zip(picture.y..) {
+        for device_y in y * scale..(y + 1) * scale {
+            let Some((first, pixels)) = canvas.device_row(device_y, left, right) else {
+                continue;
+            };
+            for (index, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                let x = (first + index as i32 - left) / scale;
+                *pixel = row[x as usize].to_le_bytes();
+            }
+        }
+    }
+}
+
 fn preview(canvas: &mut Canvas, app: &App, layout: &layout::Layout, size: f32) {
     let area = layout.preview;
     canvas.fill(area, theme::role_chrome());
@@ -535,108 +626,17 @@ fn preview(canvas: &mut Canvas, app: &App, layout: &layout::Layout, size: f32) {
                         .as_ref()
                         .filter(|_| source.is_some() && source == app.preview_asset)
                     {
-                        let target_size = display.map_or([1920, 1080], |d| {
-                            [
-                                ((u64::from(d.width) * u64::from(d.scale_percent) + 50) / 100)
-                                    .max(1) as u32,
-                                ((u64::from(d.height) * u64::from(d.scale_percent) + 50) / 100)
-                                    .max(1) as u32,
-                            ]
-                        });
-                        let scale = canvas.scale();
-                        let high_contrast = seeddesk_ui::appearance::high_contrast();
-                        if high_contrast {
-                            for y in 0..h {
-                                let pos_y = display.map_or(y as u32 * 1080 / h as u32, |d| {
-                                    (y as u64 * u64::from(d.height) * u64::from(d.scale_percent)
-                                        / (100 * h as u64))
-                                        as u32
-                                });
-                                for x in 0..w {
-                                    let pos_x = display.map_or(x as u32 * 1920 / w as u32, |d| {
-                                        (x as u64 * u64::from(d.width) * u64::from(d.scale_percent)
-                                            / (100 * w as u64))
-                                            as u32
-                                    });
-                                    let rgb = match source {
-                                        Some(Preview::Print(print)) => {
-                                            print.sample(image, target_size, [pos_x, pos_y])
-                                        }
-                                        _ => image.sample(background, target_size, [pos_x, pos_y]),
-                                    };
-                                    canvas.fill(
-                                        Rect::new(picture.x + x, picture.y + y, 1, 1),
-                                        u32::from_be_bytes([255, rgb[0], rgb[1], rgb[2]]),
-                                    );
-                                }
-                            }
-                        } else {
-                            let sample_x: Vec<u32> = (0..w)
-                                .map(|x| {
-                                    display.map_or(x as u32 * 1920 / w as u32, |d| {
-                                        (x as u64 * u64::from(d.width) * u64::from(d.scale_percent)
-                                            / (100 * w as u64))
-                                            as u32
-                                    })
-                                })
-                                .collect();
-                            let dev_left = picture.x * scale;
-                            let dev_right = (picture.x + w) * scale;
-                            let mut row_bytes = Vec::new();
-                            for y in 0..h {
-                                let dev_y0 = (picture.y + y) * scale;
-                                let dev_y1 = dev_y0 + scale;
-                                let mut row_filled = false;
-                                for dy in dev_y0..dev_y1 {
-                                    let Some((first_col, dst_row)) =
-                                        canvas.device_row(dy, dev_left, dev_right)
-                                    else {
-                                        continue;
-                                    };
-                                    if !row_filled {
-                                        let pos_y =
-                                            display.map_or(y as u32 * 1080 / h as u32, |d| {
-                                                (y as u64
-                                                    * u64::from(d.height)
-                                                    * u64::from(d.scale_percent)
-                                                    / (100 * h as u64))
-                                                    as u32
-                                            });
-                                        row_bytes.resize(dst_row.len(), 0);
-                                        let mut cached_x = i32::MIN;
-                                        let mut cached_pixel = [0_u8; 4];
-                                        for (index, dst) in
-                                            row_bytes.as_chunks_mut::<4>().0.iter_mut().enumerate()
-                                        {
-                                            let lx = (first_col + index as i32 - dev_left) / scale;
-                                            if lx != cached_x {
-                                                cached_x = lx;
-                                                let pos_x = sample_x[lx as usize];
-                                                let rgb = match source {
-                                                    Some(Preview::Print(print)) => print.sample(
-                                                        image,
-                                                        target_size,
-                                                        [pos_x, pos_y],
-                                                    ),
-                                                    _ => image.sample(
-                                                        background,
-                                                        target_size,
-                                                        [pos_x, pos_y],
-                                                    ),
-                                                };
-                                                cached_pixel = u32::from_be_bytes([
-                                                    255, rgb[0], rgb[1], rgb[2],
-                                                ])
-                                                .to_le_bytes();
-                                            }
-                                            dst.copy_from_slice(&cached_pixel);
-                                        }
-                                        row_filled = true;
-                                    }
-                                    dst_row.copy_from_slice(&row_bytes);
-                                }
-                            }
-                        }
+                        let samples = preview_samples(
+                            app,
+                            image,
+                            PreviewView {
+                                source: source.clone().expect("the image has a source"),
+                                background: background.clone(),
+                                screen: display.map(|d| (d.width, d.height, d.scale_percent)),
+                                size: (w, h),
+                            },
+                        );
+                        paint_samples(canvas, picture, &samples);
                     }
                 }
             }
@@ -669,7 +669,7 @@ fn preview(canvas: &mut Canvas, app: &App, layout: &layout::Layout, size: f32) {
                 );
             }
         }
-        Page::Appearance => {
+        Page::Themes | Page::Colors => {
             let h = crate::pages::appearance::theme::row_height();
             let left = area.x + 10;
             let top = area.y + layout::PREVIEW_TOP_INSET;
@@ -736,12 +736,14 @@ mod tests {
 
     fn model() -> App {
         seeddesk_ui::appearance::adopt(seeddesk_ui::appearance::Snapshot::default());
-        App::model(
+        let mut app = App::model(
             Text::new().unwrap(),
             Text::monospace().unwrap(),
             seeddesk_ui::appearance::Snapshot::default(),
             None,
-        )
+        );
+        app.page = Page::Background;
+        app
     }
 
     fn drawn(app: &mut App, width: i32, height: i32) -> Frame {
@@ -779,11 +781,12 @@ mod tests {
         let (width, height) = (900, 700);
         let mut app = model();
         app.page = Page::Background;
-        app.hovered = Some(Action::Page(Page::Appearance));
+        app.hovered = Some(Action::Page(Page::Colors));
         let frame = drawn(&mut app, width, height);
         let style = crate::pages::appearance::theme::tab_strip();
         let strip = layout::compute(&app).tabs.area.height;
-        let centres = [width / 4, width * 3 / 4];
+        // The second tab and the third.
+        let centres = [width / 2, width * 5 / 6];
         let ground = |x: i32| frame.pixel(x, strip / 4);
         let (showing, hovered) = (ground(centres[0]), ground(centres[1]));
         assert_eq!(showing, seeddesk_app_widgets::tabs::chosen_face());
@@ -941,7 +944,7 @@ mod tests {
     fn the_text_size_is_drawn_as_a_number_with_its_unit() {
         let (width, height) = (900, 1200);
         let mut app = model();
-        app.page = Page::Appearance;
+        app.page = Page::Colors;
         let style = NumberStyle::standard();
         let frame = drawn(&mut app, width, height);
         let number = app.text_size_layout(control_area(&app, Action::TextSize));
@@ -985,7 +988,7 @@ mod tests {
     fn the_square_gives_back_the_color_it_draws_under_the_pointer() {
         let (width, height) = (900, 1200);
         let mut app = model();
-        app.page = Page::Appearance;
+        app.page = Page::Colors;
         drawn(&mut app, width, height);
         let square = control_area(&app, Action::ColorSquare(Target::Primary));
         for (across, down) in [(0.25, 0.25), (0.5, 0.5), (0.9, 0.1)] {

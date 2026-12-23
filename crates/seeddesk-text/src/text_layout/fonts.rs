@@ -242,16 +242,37 @@ pub fn face(id: FaceId) -> Option<&'static FontFace<'static>> {
         .find(|(_, entry)| **entry == id)?;
     parsed(i, id)
 }
+/// Top-byte namespace mask and tag reserved exclusively for theme-bundled
+/// faces derived from verified SHA-256 digests. Built-in fallback constants
+/// (`0xb8`, `0x72`, `0x2c`, `0x14`), `LEGACY_BASE` (`0xff`), and [`identity`]
+/// (which clears `0xfe` / `0xffff_ffff`) are mathematically disjoint from this
+/// tag so a bundled theme font can never forge a built-in face identity.
+pub const BUNDLE_FACE_ID_MASK: u64 = 0xff00_0000_0000_0000;
+pub const BUNDLE_FACE_ID_TAG: u64 = 0xfe00_0000_0000_0000;
+
+/// Whether `id` lies in the reserved theme-bundled face namespace.
+#[must_use]
+pub const fn is_bundle_face_id(id: FaceId) -> bool {
+    (id.0 & BUNDLE_FACE_ID_MASK) == BUNDLE_FACE_ID_TAG
+}
+
 /// Deterministic identity for an application-owned immutable default face.
 /// Compute once when adopting its bytes, not on every frame. Bundled fallback
 /// ids above are the first 64 bits of their documented SHA-256 hashes.
 pub fn identity(bytes: &[u8], index: u32) -> FaceId {
-    let hash = bytes
+    let mut hash = bytes
         .iter()
         .chain(index.to_le_bytes().iter())
         .fold(0xcbf29ce484222325u64, |h, b| {
             (h ^ u64::from(*b)).wrapping_mul(0x100000001b3)
         });
+    if (hash & BUNDLE_FACE_ID_MASK) == BUNDLE_FACE_ID_TAG
+        || (hash & 0xffff_ffff_0000_0000) == 0xffff_ffff_0000_0000
+    {
+        // Clear bit 62 (0xfe -> 0xbe, 0xff -> 0xbf) so built-in and app faces
+        // are always disjoint from BUNDLE_FACE_ID_TAG and LEGACY_BASE.
+        hash &= !(1_u64 << 62);
+    }
     FaceId(hash)
 }
 

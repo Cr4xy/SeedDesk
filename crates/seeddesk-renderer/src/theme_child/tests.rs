@@ -9,8 +9,11 @@ use std::sync::atomic::AtomicU64;
 
 use seeddesk_render::pass3d::MATERIAL_PASS_PRELUDE_WGSL;
 use seeddesk_render::theme_bundle::preparation::{
-    encode_answer, encode_request, read_answer, AnswerLimits, ContentRequest, ThemeContentPreparer,
-    VulkanShaderFacts,
+    encode_answer, encode_request, read_answer, AnswerLimits, ContentRequest, MaterialBudget,
+    MaterialSource, ThemeContentPreparer, VulkanShaderFacts,
+};
+use seeddesk_render::theme_bundle::{
+    shipped_bundle_source, BundleAssetSource, MAX_MATERIAL_WGSL_BYTES,
 };
 use seeddesk_render::vector::svg_document::rasterize_svg_document;
 use seeddesk_render::vector::AssetDecodeBudgets;
@@ -173,7 +176,13 @@ fn request(materials: Vec<String>) -> ContentRequest {
     let planned = rasterize_svg_document(EMBLEM, &budgets).unwrap().unwrap();
     ContentRequest {
         budgets,
-        materials,
+        materials: materials
+            .into_iter()
+            .map(|wgsl| MaterialSource {
+                wgsl,
+                budget: MaterialBudget::Standard,
+            })
+            .collect(),
         emblems: vec![EMBLEM.to_vec()],
         planned: vec![(planned.width, planned.height)],
         vulkan: None,
@@ -407,4 +416,23 @@ fn the_renderer_binary_runs_as_a_preparation_child_by_its_argument() {
         crate::CliAction::PrepareTheme { answer_fd: 7 }
     );
     assert!(crate::parse_cli_args(args(&[super::PREPARE_THEME_ARGUMENT, "2"])).is_err());
+}
+
+/// A repository theme's window effect is compiled under its role's own budget in the child too,
+/// and the same shader under any other role is refused.
+#[test]
+fn the_child_holds_each_material_to_the_budget_of_its_role() {
+    let costly = String::from_utf8(
+        shipped_bundle_source("paper")
+            .unwrap()
+            .read_asset("materials/paper-burn.wgsl", MAX_MATERIAL_WGSL_BYTES)
+            .unwrap(),
+    )
+    .unwrap();
+    let mut asked = request(vec![costly.clone(), costly]);
+    asked.materials[1].budget = MaterialBudget::WindowEffect;
+    let (answer, _) = served(&asked);
+    let refusal = answer.materials[0].as_ref().unwrap_err();
+    assert!(refusal.contains("exceeding limit 2048"), "{refusal}");
+    assert!(answer.materials[1].is_ok(), "{:?}", answer.materials[1]);
 }

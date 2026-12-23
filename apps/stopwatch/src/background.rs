@@ -35,6 +35,9 @@ pub(crate) struct Watch {
     /// A finished countdown's notification the desktop never took, by its
     /// slot, with why. Said until that countdown is no longer ringing.
     undelivered: Option<(String, String)>,
+    /// Maps each posted finished notification slot to the exact `(timer_id, at)`
+    /// occurrence so stale notification buttons never touch a later run.
+    notification_targets: std::collections::BTreeMap<String, (u64, Moment)>,
     #[cfg(test)]
     test_complaints: std::collections::VecDeque<String>,
     #[cfg(test)]
@@ -60,6 +63,7 @@ impl Watch {
             last_sound: None,
             reported_complaints: Default::default(),
             undelivered: None,
+            notification_targets: Default::default(),
             #[cfg(test)]
             test_complaints: Default::default(),
             #[cfg(test)]
@@ -120,19 +124,35 @@ impl Watch {
                 timers
                     .iter()
                     .position(|timer| timer == id)
-                    .map(|index| &session.countdowns[index])
+                    .map(|index| (*id, &session.countdowns[index]))
             }),
             !session.muted,
         );
     }
     pub(crate) fn owner_completions(&mut self, finished: &[crate::clock::Finished], ringing: bool) {
-        self.finished(finished.iter().map(|finished| &finished.completed), ringing);
+        self.finished(
+            finished
+                .iter()
+                .map(|finished| (finished.timer, &finished.completed)),
+            ringing,
+        );
     }
-    fn finished<'a>(&mut self, timers: impl IntoIterator<Item = &'a Timer>, ringing: bool) {
+    pub(crate) fn take_notification_target(&mut self, slot: &str) -> Option<(u64, Moment)> {
+        self.notification_targets.remove(slot)
+    }
+    pub(crate) fn forget_notification(&mut self, slot: &str) {
+        self.notification_targets.remove(slot);
+    }
+    fn finished<'a>(&mut self, timers: impl IntoIterator<Item = (u64, &'a Timer)>, ringing: bool) {
         let mut any_finished = false;
-        for timer in timers {
+        for (id, timer) in timers {
             any_finished = true;
-            self.show_note(crate::desktop::finished(timer, &self.zone));
+            let (slot, note) = crate::desktop::finished(timer, &self.zone);
+            if let Countdown::Ringing(ran_out) = timer.countdown {
+                self.notification_targets
+                    .insert(slot.clone(), (id, ran_out.at));
+            }
+            self.show_note((slot, note));
             self.last_finished = Some(timer.clone());
         }
         if any_finished && ringing {

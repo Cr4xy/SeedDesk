@@ -549,6 +549,20 @@ fn the_sidebar_status_buttons_read_whole_at_the_default_width() {
         crate::manager_row_label_room(hunt),
         label
     ));
+    let gate = crate::release_gate_row_area(crate::frontend::DEFAULT_SIDEBAR_WIDTH, 760);
+    assert!(fits(
+        crate::RELEASE_GATE_SHORT_LABEL,
+        crate::manager_row_label_room(gate) - 4,
+        label
+    ));
+    let square = crate::release_gate_row_area(
+        crate::frontend::DEFAULT_SIDEBAR_WIDTH,
+        crate::RELEASE_GATE_OWN_ROW_FROM - 1,
+    );
+    assert!(
+        fits(crate::RELEASE_GATE_SHORT_LABEL, square.width - 2, status),
+        "a short window's square holds the whole short name"
+    );
     assert_eq!(
         crate::fit_text_forms(
             &font,

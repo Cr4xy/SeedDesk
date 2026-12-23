@@ -246,31 +246,6 @@ impl Choices<'_> {
                 }
             });
             if selected {
-                // This hint describes the recipe. Only the independently
-                // checked offer above supplies controls and grants.
-                if let Some(theme) = review
-                    .and_then(|reference| self.themes.find(reference))
-                    .map(|entry| &entry.theme)
-                {
-                    let key_hint = if theme.motion.window_fabric.is_some() {
-                        Some("repository.permissions.fabric")
-                    } else if theme.reactions.mechanism.is_some() {
-                        Some("repository.permissions.gears")
-                    } else if theme.wave_field.is_some() {
-                        Some("repository.permissions.waves")
-                    } else if theme.route.is_some() {
-                        Some("repository.permissions.train")
-                    } else {
-                        None
-                    };
-                    if let Some(hint) = key_hint {
-                        rows.push(Row::text(&format!("{key}:try"), service_locale::text(hint)));
-                        rows.push(Row::text(
-                            &format!("{key}:motion"),
-                            service_locale::text("repository.permissions.motion"),
-                        ));
-                    }
-                }
                 first = rows;
             } else {
                 groups.push(rows);

@@ -62,7 +62,7 @@ mod appearance;
 mod automatic_display;
 mod autoscroll;
 mod autostart;
-mod background_program_tests;
+pub(in crate::compositor) mod background_daemon;
 mod bend_tests;
 mod broker_descriptors;
 mod bus_client;
@@ -80,6 +80,7 @@ mod composition_tests;
 pub(super) mod converters;
 pub(super) mod credentials;
 mod daemon_frames;
+mod daemon_wake_tests;
 mod desktop_settings;
 mod desktop_tools;
 mod dictation;
@@ -89,7 +90,6 @@ mod display_confirmation;
 mod display_recovery;
 mod dmabuf;
 mod dynamic_launchers;
-mod effect_tests;
 mod executable_lease_images;
 mod file_chooser;
 mod fitted_pictures;
@@ -104,6 +104,7 @@ mod global_shortcuts;
 mod gpu_primitive_tests;
 mod handed_activation;
 mod helpers;
+mod theme_background_tests;
 use helpers::{logical, point};
 mod host;
 mod host_card;
@@ -185,6 +186,7 @@ mod source_color;
 mod source_protocol;
 mod stalled_generation;
 mod system_status;
+mod theme_world;
 mod themed_shell;
 mod time;
 mod time_region;
@@ -195,8 +197,6 @@ mod user_applications;
 pub(super) mod virtual_capture;
 mod widget_picker;
 mod window_control;
-mod window_effect_engine_tests;
-mod window_effect_tests;
 mod window_menu;
 mod window_motion;
 mod window_process;
@@ -1056,6 +1056,7 @@ impl HeadlessSession {
             device_paths: HashMap::new(),
             devices: HashMap::new(),
             effects_disabled: false,
+            virtual_world: None,
             background_steps_armed: false,
             cursor_sleep_armed: false,
             cursor_companion_steps_armed: false,
@@ -2368,6 +2369,7 @@ impl Runtime {
                 overlay_art: ShellArtState::scene(),
                 unmagnified_art: ShellArtState::unmagnified(),
                 daemon_upload: None,
+                daemon_background: Default::default(),
                 overlay_planes: 0,
                 cursor_planes: 0,
                 scanout: None,
@@ -2377,6 +2379,7 @@ impl Runtime {
                 flip_cadence: FlipCadence::default(),
                 pending_lock_frame: false,
                 daemon_had_particles: false,
+                daemon_owes_frame: false,
             },
         );
         Ok(())

@@ -138,6 +138,86 @@ fn read_listed_repositories(path: &Path) -> Option<BTreeSet<String>> {
     Some(names.into_iter().collect())
 }
 
+/// Returns whether `repository` is explicitly configured as a co-developed
+/// repository in `~/.config/seeddesk/app-repositories.json`. Fails closed to
+/// `false` (external/untrusted) whenever the file is missing, unreadable,
+/// malformed, or does not list `repository` as `co_dev`.
+pub(super) fn is_co_dev_repository(home: &Path, repository: &str) -> bool {
+    #[derive(Deserialize)]
+    struct Schema {
+        schema: u32,
+    }
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Document<E> {
+        #[allow(dead_code)]
+        schema: u32,
+        repositories: Vec<E>,
+    }
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct LegacyEntry {
+        name: String,
+        #[allow(dead_code)]
+        url: serde::de::IgnoredAny,
+        #[allow(dead_code)]
+        #[serde(default)]
+        branch: Option<serde::de::IgnoredAny>,
+    }
+    #[derive(Deserialize, PartialEq, Eq)]
+    #[serde(rename_all = "snake_case")]
+    enum Trust {
+        External,
+        CoDev,
+    }
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Entry {
+        name: String,
+        #[allow(dead_code)]
+        url: serde::de::IgnoredAny,
+        #[allow(dead_code)]
+        #[serde(default)]
+        branch: Option<serde::de::IgnoredAny>,
+        trust: Trust,
+        #[allow(dead_code)]
+        #[serde(default)]
+        approved_commit: Option<serde::de::IgnoredAny>,
+    }
+    let path = repository_list_path(home);
+    let Ok(file) = File::open(path) else {
+        return false;
+    };
+    if !file.metadata().is_ok_and(|metadata| metadata.is_file()) {
+        return false;
+    }
+    let mut bytes = Vec::new();
+    if file
+        .take(MAX_REPOSITORY_LIST_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .is_err()
+        || bytes.len() as u64 > MAX_REPOSITORY_LIST_BYTES
+    {
+        return false;
+    }
+    let Ok(schema) = serde_json::from_slice::<Schema>(&bytes) else {
+        return false;
+    };
+    match schema.schema {
+        1 => serde_json::from_slice::<Document<LegacyEntry>>(&bytes).is_ok_and(|doc| {
+            doc.repositories
+                .iter()
+                .any(|entry| entry.name == repository)
+        }),
+        2 => serde_json::from_slice::<Document<Entry>>(&bytes).is_ok_and(|doc| {
+            doc.repositories
+                .iter()
+                .any(|entry| entry.name == repository && entry.trust == Trust::CoDev)
+        }),
+        _ => false,
+    }
+}
+
 /// Whether `commit` is a commit's full name, 40 or 64 lowercase hexadecimal
 /// digits, as the list's owner writes an approved commit.
 pub(super) fn names_a_commit(commit: &str) -> bool {
@@ -501,13 +581,101 @@ impl AvailableThemes {
         self.themes.iter().any(|entry| entry.reference == reference)
     }
 }
-thread_local! { static AVAILABLE: RefCell<Arc<AvailableThemes>> = RefCell::new(Arc::new(AvailableThemes::default())); }
+thread_local! {
+    static AVAILABLE: RefCell<Arc<AvailableThemes>> = RefCell::new(Arc::new(AvailableThemes::default()));
+    static BUNDLE_HOME: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+}
+
+/// Process-wide session home adopted by desktop generations (which the broker
+/// launches with `env_clear` and no `HOME` environment variable), so every
+/// thread in the desktop process resolves materialized Asset Repository theme
+/// bundles without relying on `$HOME`.
+static SESSION_BUNDLE_HOME: std::sync::RwLock<Option<PathBuf>> = std::sync::RwLock::new(None);
+
 pub fn available() -> Arc<AvailableThemes> {
     AVAILABLE.with(|held| Arc::clone(&held.borrow()))
 }
 pub fn adopt_available(snapshot: Arc<AvailableThemes>) {
     AVAILABLE.with(|held| *held.borrow_mut() = snapshot);
     super::recheck();
+}
+
+/// Adopts the session's home directory process-wide for materialized Asset
+/// Repository theme bundle lookups across every thread (used by processes
+/// launched with an empty environment, such as desktop generations).
+pub fn adopt_session_home(home: &Path) {
+    let mut slot = SESSION_BUNDLE_HOME
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *slot = Some(home.to_path_buf());
+    drop(slot);
+    super::recheck();
+}
+
+fn adopted_bundle_home() -> Option<PathBuf> {
+    BUNDLE_HOME.with(|held| held.borrow().clone()).or_else(|| {
+        SESSION_BUNDLE_HOME
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    })
+}
+
+/// Home directory used by this thread when resolving materialized Asset
+/// Repository theme bundles: thread-local override ([`adopt_bundle_home`]),
+/// then process-wide session home ([`adopt_session_home`]), falling back to
+/// the `HOME` environment variable for standalone apps and CLI tools.
+#[must_use]
+pub fn bundle_home() -> Option<PathBuf> {
+    adopted_bundle_home().or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+}
+
+#[cfg(test)]
+pub(crate) fn bundle_home_without_env() -> Option<PathBuf> {
+    adopted_bundle_home()
+}
+
+#[cfg(test)]
+pub(crate) fn swap_session_home_for_test(home: Option<PathBuf>) -> Option<PathBuf> {
+    let mut slot = SESSION_BUNDLE_HOME
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let previous = std::mem::replace(&mut *slot, home);
+    drop(slot);
+    super::recheck();
+    previous
+}
+
+/// Overrides the bundle lookup home directory for this thread (or clears the
+/// override when `None`), invalidating cached theme/bundle resolutions.
+pub fn adopt_bundle_home(home: Option<PathBuf>) {
+    BUNDLE_HOME.with(|held| *held.borrow_mut() = home);
+    super::recheck();
+}
+
+/// Resolves an installed or previewed repository theme entry from this
+/// thread's adopted [`available`] catalogue first, falling back to a
+/// stamp-checked [`CatalogueCache`] under `home` for processes (such as
+/// standalone apps, portal service, or Stopwatch workers) that do not drive
+/// their own catalogue loop.
+pub(crate) fn resolve_entry_with_home(
+    reference: &str,
+    home: Option<&Path>,
+) -> Option<AvailableTheme> {
+    if let Some(entry) = available().find(reference) {
+        return Some(entry.clone());
+    }
+    let home = home?;
+    static FALLBACK_CACHE: std::sync::Mutex<Option<CatalogueCache>> = std::sync::Mutex::new(None);
+    let mut held = FALLBACK_CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let cache = match &mut *held {
+        Some(cache) if cache.home == home => cache,
+        slot => slot.insert(CatalogueCache::new(home.to_path_buf())),
+    };
+    let _ = cache.refresh();
+    cache.snapshot().find(reference).cloned()
 }
 
 type Stamp = Option<(u64, u64, u64, i64, i64, i64, i64)>;

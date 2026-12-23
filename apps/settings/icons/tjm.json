@@ -193,6 +193,24 @@
       "check-app-settings"
     ]
   },
+  "displays.argb": {
+    "jobs": [
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings",
+      "build-app-settings",
+      "check-app-settings"
+    ]
+  },
+  "power.argb": {
+    "jobs": [
+      "build-rust-app-settings",
+      "clippy-app-settings",
+      "tests-app-settings",
+      "build-app-settings",
+      "check-app-settings"
+    ]
+  },
   "graphics.argb": {
     "jobs": [
       "build-rust-app-settings",

@@ -578,6 +578,7 @@ fn built_in() -> World {
                 ("device.bus".to_owned(), "pci".to_owned()),
             ],
         }],
+        usb_devices: std::collections::BTreeMap::new(),
         unreadable: Vec::new(),
         applied: 0,
     }

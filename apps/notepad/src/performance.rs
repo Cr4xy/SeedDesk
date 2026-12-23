@@ -166,7 +166,12 @@ fn type_into_an_ordinary_large_wrapped_document() {
     }
     let mut document = crate::document::Document::new(&text, crate::document::LineEnding::Lf);
     let fonts = Fonts::load().unwrap();
-    let font = fonts.editor_font();
+    let fit = crate::wrap::Fit {
+        columns: 80,
+        pixels: 640,
+        size: 15,
+        font: fonts.editor_font(),
+    };
     let cache = std::cell::RefCell::new(crate::editor::Cache::default());
     let mut rows = crate::wrap::Rows::new();
     performance::measure(
@@ -174,7 +179,7 @@ fn type_into_an_ordinary_large_wrapped_document() {
             document.insert("x");
             cache.borrow_mut().clear();
             rows.measure(&document, Some(80));
-            rows.measure_shaped(&document, 80, &font, 15, 640, &cache);
+            rows.measure_shaped(&document, &fit, &cache);
             let count = rows.count(&document);
             assert!(count >= document.line_count());
             assert!(document.undo());
@@ -230,5 +235,83 @@ fn highlight_the_end_of_an_ordinary_large_source_file_after_an_edit() {
             tokens.len() as u64
         },
         text.len(),
+    );
+}
+
+/// A medium document: fewer lines than the window has rows, but more rows than
+/// that once its lines are broken to fit, so the window has to find out whether
+/// the scrollbar takes room from the text. Nothing changes between the passes,
+/// which is what an idle or scrolled frame, and each of the several layouts one
+/// key asks for, costs.
+#[test]
+#[ignore = "opt-in performance workload"]
+fn lay_out_an_unchanged_medium_wrapped_document_again() {
+    let (width, height) = window();
+    let (mut app, _scratch) = App::scratch("performance-medium-wrap");
+    app.resized(width * SCALE, height * SCALE, SCALE);
+    app.wrap = true;
+    let mut fonts = Fonts::load().expect("the embedded face is a font");
+    let visible = view::layout(&mut app, &mut fonts).visible_rows();
+    let lines = visible.saturating_sub(2).max(1);
+    // One line is wider than any window this sweep opens, so every line is
+    // broken whatever the scale.
+    let line = "The quick brown fox jumps over the lazy dog and writes about it. ".repeat(12);
+    let text = (0..lines)
+        .map(|index| format!("{index}: {line}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    app.active_tab_mut()
+        .unwrap()
+        .document
+        .replace_all(&text, crate::document::LineEnding::Lf);
+    let layout = view::layout(&mut app, &mut fonts);
+    let tab = app.active_tab().unwrap();
+    assert!(tab.document.line_count() <= layout.visible_rows());
+    assert!(tab.row_count() > layout.visible_rows());
+    performance::measure(
+        || {
+            let layout = view::layout(&mut app, &mut fonts);
+            assert!(layout.vertical.is_some());
+            layout.text.width as u64
+        },
+        text.len(),
+    );
+}
+
+/// A side-by-side comparison painted again, with a changed line in every other
+/// row of both sides: what scrolling over it, or moving the pointer across it,
+/// costs.
+#[test]
+#[ignore = "opt-in performance workload"]
+fn redraw_a_side_by_side_comparison() {
+    let (width, height) = window();
+    let side = |changed: &str| {
+        (0..400)
+            .map(|line| {
+                let word = if line % 2 == 0 { changed } else { "same" };
+                format!("    let value_{line} = compute({word}, {line}) + offset_{line}; // note")
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let (mut app, _scratch, _path) = crate::test_support::comparing_app(
+        "performance-comparison",
+        "compared.rs",
+        &side("before"),
+        &side("after"),
+    );
+    app.resized(width * SCALE, height * SCALE, SCALE);
+    let mut fonts = Fonts::load().expect("the embedded face is a font");
+    let layout = view::layout(&mut app, &mut fonts);
+    assert!(layout.comparison.is_some());
+    let (width, height) = (width * SCALE, height * SCALE);
+    let mut bytes = buffer(width, height);
+    performance::measure(
+        || {
+            let mut canvas = Canvas::new(&mut bytes, width, height, 1);
+            view::paint(&app, &layout, &mut fonts, &mut canvas);
+            u64::from(canvas.pixel(width / 2, height / 2))
+        },
+        usize::try_from(width * height).expect("a window of a sane size"),
     );
 }

@@ -15,13 +15,9 @@ use sha2::{Digest, Sha256};
 fn control_id(action: Action) -> Option<String> {
     let static_id = match action {
         Action::ThemePermissions => "appearance-theme-permissions",
-        Action::ToggleThemeList => "appearance-toggle-theme-list",
         Action::Theme(reference) => {
             return Some(match reference.as_str() {
                 "original" => "appearance-theme-1".to_owned(),
-                "paper" => "appearance-theme-2".to_owned(),
-                "sci-fi" => "appearance-theme-3".to_owned(),
-                "conversation-pit" => "appearance-theme-4".to_owned(),
                 reference => {
                     let digest: String = Sha256::digest(reference.as_bytes())
                         .iter()
@@ -128,7 +124,7 @@ pub fn payload(app: &App, x: f64, y: f64) -> Option<WidgetInspectionPayload> {
         if let Some(control) = layout
             .controls
             .iter()
-            .find(|control| control.action == Action::Notice && control.area.holds(x, y))
+            .find(|control| control.action == Action::Notice && control.shown.holds(x, y))
         {
             nodes.push_rect(
                 &control.label,
@@ -146,14 +142,14 @@ pub fn payload(app: &App, x: f64, y: f64) -> Option<WidgetInspectionPayload> {
         .controls
         .iter()
         .rev()
-        .find(|control| control.area.holds(x, y))
+        .find(|control| control.shown.holds(x, y))
     {
         // A screen is one choice out of the set rather than something to
         // press, so it is reported inside the map it stands in, as a page is
         // inside the strip of tabs above.
         let (group, draw) = match control.action {
             Action::Screen(_) => (
-                Some((t("Screens"), layout.screens.area)),
+                Some((t("Screens"), layout.screens.area.intersect(layout.body))),
                 paint::SCREENS_DRAW,
             ),
             Action::ColorSquare(_) | Action::ColorStrip(_) => {
@@ -168,7 +164,7 @@ pub fn payload(app: &App, x: f64, y: f64) -> Option<WidgetInspectionPayload> {
             &control.label,
             role(control.action),
             app.action_enabled(control.action),
-            control.area,
+            control.shown,
             &[
                 layout::DEFINITION,
                 draw,
@@ -186,7 +182,7 @@ pub fn payload(app: &App, x: f64, y: f64) -> Option<WidgetInspectionPayload> {
                         label,
                         number_field::ARROW_ROLE,
                         !app.busy && app.text_size.can_step(part),
-                        area,
+                        area.intersect(layout.body),
                         &[
                             layout::DEFINITION,
                             number_field::DRAW,
@@ -196,12 +192,12 @@ pub fn payload(app: &App, x: f64, y: f64) -> Option<WidgetInspectionPayload> {
                 }
             }
         }
-    } else if !layout.screens.area.is_empty() && layout.screens.area.holds(x, y) {
+    } else if layout.screens.area.intersect(layout.body).holds(x, y) {
         nodes.push_rect(
             t("Screens"),
             "group",
             false,
-            layout.screens.area,
+            layout.screens.area.intersect(layout.body),
             &[layout::DEFINITION, paint::SCREENS_DRAW],
         );
     } else if layout.preview.intersect(layout.body).holds(x, y) {
@@ -234,10 +230,16 @@ pub fn inventory(app: &App, max_nodes: u32) -> seeddesk_app_ui::inventory::Inven
         .controls
         .iter()
         .find(|control| control.action == Action::TextSize)
-        .map(|control| app.text_size_layout(control.area));
+        .map(|control| {
+            let number = app.text_size_layout(control.area);
+            [
+                (Part::Up, number.up.intersect(layout.body)),
+                (Part::Down, number.down.intersect(layout.body)),
+            ]
+        });
     let points = std::iter::once(layout.window)
-        .chain(layout.controls.iter().map(|control| control.area))
-        .chain(arrows.iter().flat_map(|number| [number.up, number.down]))
+        .chain(layout.controls.iter().map(|control| control.shown))
+        .chain(arrows.iter().flatten().map(|(_, area)| *area))
         .chain([layout.preview.intersect(layout.body)])
         .chain(layout.status.areas())
         .chain(app.notice_details.then_some(layout.body))
@@ -261,7 +263,7 @@ pub fn inventory(app: &App, max_nodes: u32) -> seeddesk_app_ui::inventory::Inven
             let control = layout
                 .controls
                 .iter()
-                .find(|control| seeddesk_app_ui::inventory_is_rect!(node, control.area));
+                .find(|control| seeddesk_app_ui::inventory_is_rect!(node, control.shown));
             let enabled = control.map_or(!app.editing_blocked(), |control| {
                 app.action_enabled(control.action)
             });
@@ -276,10 +278,7 @@ pub fn inventory(app: &App, max_nodes: u32) -> seeddesk_app_ui::inventory::Inven
                 }
             }
             if node.role == number_field::ARROW_ROLE {
-                for (part, area) in arrows
-                    .iter()
-                    .flat_map(|number| [(Part::Up, number.up), (Part::Down, number.down)])
-                {
+                for (part, area) in arrows.iter().flatten().copied() {
                     if seeddesk_app_ui::inventory_is_rect!(node, area) {
                         return facts(number_field::arrow_interaction(
                             &app.text_size,
@@ -324,7 +323,7 @@ pub fn inventory(app: &App, max_nodes: u32) -> seeddesk_app_ui::inventory::Inven
         let Some(control) = layout
             .controls
             .iter()
-            .find(|control| seeddesk_app_ui::inventory_is_rect!(node, control.area))
+            .find(|control| seeddesk_app_ui::inventory_is_rect!(node, control.shown))
         else {
             continue;
         };
@@ -403,6 +402,7 @@ mod tests {
         appearance::adopt(appearance::Snapshot::default());
         let (t, m) = (Text::new().unwrap(), Text::monospace().unwrap());
         let mut a = App::model(t, m, appearance::Snapshot::default(), None);
+        a.page = Page::Background;
         a.resized(900, 1400);
         a
     }
@@ -524,7 +524,7 @@ mod tests {
         };
         let avail = std::sync::Arc::new(AvailableThemes::of(&cat, None));
         let mut app = model();
-        app.page = Page::Appearance;
+        app.page = Page::Themes;
         app.resized(900, 1800);
         app.adopt_catalogue(avail.clone());
         let mut seen = BTreeSet::new();
@@ -555,6 +555,7 @@ mod tests {
             Some("appearance-theme-1")
         );
 
+        app.activate(Action::Page(Page::Colors));
         for (act, k) in [
             (Action::Font, "interface-font"),
             (Action::Mono, "monospace-font"),
@@ -622,7 +623,7 @@ mod tests {
     fn text_size_arrows_utf8_editors_visibility_and_focus_release() {
         let _reset = AppearanceGuard::reset_to_default();
         let mut app = model();
-        click(&mut app, Action::Page(Page::Appearance));
+        click(&mut app, Action::Page(Page::Colors));
         let sz = an(&app, "text-size");
         assert!(sz.role == "text-field" && sz.label == "100" && app.text_size.text() == "100");
         assert_eq!(sz.value, app.text_size.inventory_value());
@@ -688,7 +689,7 @@ mod tests {
 
         click(&mut ed, Action::Kind(Kind::Solid));
         assert!(!has(&ed, "image-path") && has(&ed, "solid-hex"));
-        click(&mut ed, Action::Page(Page::Appearance));
+        click(&mut ed, Action::Page(Page::Colors));
         assert!(!has(&ed, "image-path") && !has(&ed, "solid-hex"));
         let b = fields(&ed);
         assert!(b.len() == 3 && b["#74b266"] == Some(false) && b["100"] == Some(false));
@@ -736,7 +737,7 @@ mod tests {
         assert_ne!(an(&ed, "preview-field").label, orig_lbl);
         click(&mut ed, Action::Page(Page::Background));
         assert!(!has(&ed, "preview-field"));
-        click(&mut ed, Action::Page(Page::Appearance));
+        click(&mut ed, Action::Page(Page::Colors));
         val(&ed, "preview-field", "é文", 5, 5);
         assert_eq!(an(&ed, "preview-field").interaction.focused, Some(false));
         say(&mut ed, "ignored");

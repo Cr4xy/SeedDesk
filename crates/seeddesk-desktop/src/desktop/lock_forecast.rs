@@ -1862,8 +1862,6 @@ struct DesktopWeather {
     worker: Option<CardWorker<Option<bool>>>,
     started: bool,
     raining: bool,
-    #[cfg(test)]
-    held: Option<bool>,
 }
 
 thread_local! {
@@ -1876,10 +1874,6 @@ thread_local! {
 pub(super) fn raining_now() -> bool {
     DESKTOP_WEATHER.with(|cell| {
         let mut weather = cell.borrow_mut();
-        #[cfg(test)]
-        if let Some(held) = weather.held {
-            return held;
-        }
         if !weather.started {
             let Some(home) = session_home() else {
                 return false;
@@ -1901,11 +1895,6 @@ pub(super) fn raining_now() -> bool {
         }
         weather.raining
     })
-}
-
-#[cfg(test)]
-pub(super) fn hold_desktop_rain(raining: Option<bool>) {
-    DESKTOP_WEATHER.with(|cell| cell.borrow_mut().held = raining);
 }
 
 impl LockForecastSource {

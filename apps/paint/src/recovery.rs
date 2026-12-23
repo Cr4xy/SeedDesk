@@ -1,7 +1,10 @@
 //! Versioned recovery envelope (metadata + length-delimited PNGs) keeping floating pieces separate
 //! and decoding into temporary state before adoption.
-//! Version 3 stores lifted/origin selection shape masks as in-bounds bytes; versions 1 and 2 fall
-//! back to bounding boxes.
+//! Version 5 is a copy whose piece floats over two canvases, the one before the latest resize
+//! included, and was lifted off one picture: that picture is written once, for both.
+//! Version 4 is every copy with a draft: words may have several lines, be bold and stand on a box.
+//! Version 3 stores lifted/origin selection shape masks as in-bounds bytes; the others fall back to
+//! bounding boxes. Version 2 held drafts before words had more than one line.
 use crate::{
     app::Floating,
     formats,
@@ -50,12 +53,16 @@ pub enum Draft {
 }
 
 impl Draft {
-    fn validate(&self) -> Result<(), Notice> {
+    fn validate(&self, version: u32) -> Result<(), Notice> {
         let (settings, points) = match self {
             Self::Lettering {
                 at, text, settings, ..
             } => {
-                if text.chars().any(char::is_control) {
+                let ends_a_line = |letter| version >= 4 && letter == '\n';
+                if text
+                    .chars()
+                    .any(|letter| letter.is_control() && !ends_a_line(letter))
+                {
                     return Err(messages::plain("The recovery file has invalid lettering"));
                 }
                 (settings, std::slice::from_ref(at))
@@ -74,6 +81,7 @@ impl Draft {
             || settings.tolerance > 255
             || settings.text_size == 0
             || settings.text_size > i32::MAX as u32 / 4
+            || !(1..=crate::image::MAX_DIMENSION).contains(&settings.callout_size)
             || points.iter().any(|(x, y)| {
                 !(-1_073_741_824..=1_073_741_824).contains(x)
                     || !(-1_073_741_824..=1_073_741_824).contains(y)
@@ -122,6 +130,9 @@ struct Piece {
     origin: Option<[i32; 4]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     origin_shape: Option<Mask>,
+    /// Whether the picture it was lifted off is the one the current piece was, written there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    shares_origin: bool,
 }
 
 /// Where a shape's membership stands: the size of the picture it was
@@ -140,26 +151,15 @@ fn invalid_shape() -> Notice {
     messages::plain("The recovery file has an invalid selection shape")
 }
 
+fn missing_origin() -> Notice {
+    messages::plain("The recovery file is missing the picture before the move")
+}
+
 fn mask_of(area: &FloodArea) -> Result<(Mask, Vec<u8>), Notice> {
-    let (share, bounds, target, width) = area.parts();
-    let columns = usize::try_from(width).map_err(|_| invalid_shape())?;
-    if columns == 0 || share.len() % columns != 0 {
-        return Err(invalid_shape());
-    }
-    let height = i32::try_from(share.len() / columns).map_err(|_| invalid_shape())?;
-    let inside = |value: i32| usize::try_from(value).map_err(|_| invalid_shape());
-    let (left, top) = (inside(bounds.x)?, inside(bounds.y)?);
-    let (across, down) = (inside(bounds.width)?, inside(bounds.height)?);
-    let count = across.checked_mul(down).ok_or_else(invalid_shape)?;
+    let (share, bounds, target, (width, height)) = area.parts();
     let mut bytes = Vec::new();
-    crate::image::room(&mut bytes, count, (width, height))?;
-    for row in top..top + down {
-        let start = row
-            .checked_mul(columns)
-            .and_then(|start| start.checked_add(left))
-            .ok_or_else(invalid_shape)?;
-        bytes.extend_from_slice(share.get(start..start + across).ok_or_else(invalid_shape)?);
-    }
+    crate::image::room(&mut bytes, share.len(), (width, height))?;
+    bytes.extend_from_slice(share);
     Ok((
         Mask {
             width,
@@ -174,36 +174,15 @@ fn mask_of(area: &FloodArea) -> Result<(Mask, Vec<u8>), Notice> {
 fn read_mask(input: &mut &[u8], mask: Mask) -> Result<Arc<FloodArea>, Notice> {
     let bytes = read_part(input)?;
     let bounds = rect(mask.bounds).map_err(|_| invalid_shape())?;
-    if mask.width <= 0
-        || mask.height <= 0
-        || bounds.x < 0
-        || bounds.y < 0
-        || bounds.right() > mask.width
-        || bounds.bottom() > mask.height
-    {
+    let count = i64::from(bounds.width) * i64::from(bounds.height);
+    if i64::try_from(bytes.len()) != Ok(count) {
         return Err(invalid_shape());
     }
-    let columns = mask.width as usize;
-    let (left, top) = (bounds.x as usize, bounds.y as usize);
-    let across = bounds.width as usize;
-    let count = across
-        .checked_mul(bounds.height as usize)
-        .ok_or_else(invalid_shape)?;
-    if bytes.len() != count {
-        return Err(invalid_shape());
-    }
-    let total = columns
-        .checked_mul(mask.height as usize)
-        .filter(|total| isize::try_from(*total).is_ok())
-        .ok_or_else(invalid_shape)?;
+    let size = (mask.width, mask.height);
     let mut share = Vec::new();
-    crate::image::room(&mut share, total, (mask.width, mask.height))?;
-    share.resize(total, 0);
-    for (row, line) in bytes.chunks_exact(across).enumerate() {
-        let start = (top + row) * columns + left;
-        share[start..start + across].copy_from_slice(line);
-    }
-    FloodArea::from_parts(share, bounds, mask.target, mask.width)
+    crate::image::room(&mut share, bytes.len(), size)?;
+    share.extend_from_slice(bytes);
+    FloodArea::from_parts(share, bounds, mask.target, size)
         .map(Arc::new)
         .map_err(|_| invalid_shape())
 }
@@ -233,6 +212,7 @@ fn state(
     floating: Option<&Floating>,
     shape: Option<&FloodArea>,
     origin_shape: Option<&FloodArea>,
+    shares_origin: bool,
 ) -> Result<(State, Vec<Vec<u8>>), Notice> {
     let mut masks = Vec::new();
     // A shape carried wholly off its picture takes nothing, and keeps no
@@ -258,6 +238,7 @@ fn state(
                 lifted: f.lifted.map(rect_numbers),
                 origin: f.origin.as_ref().map(|(_, area)| rect_numbers(*area)),
                 origin_shape,
+                shares_origin,
             }),
             shape,
         },
@@ -289,11 +270,12 @@ fn write_state(
     image: &Image,
     floating: Option<&Floating>,
     masks: &[Vec<u8>],
+    shares_origin: bool,
 ) -> Result<(), Notice> {
     write_part(output, &formats::encode(image)?)?;
     if let Some(f) = floating {
         write_part(output, &formats::encode(&f.image)?)?;
-        if let Some((origin, _)) = &f.origin {
+        if let Some((origin, _)) = f.origin.as_ref().filter(|_| !shares_origin) {
             write_part(output, &formats::encode(origin)?)?;
         }
     }
@@ -322,7 +304,12 @@ fn read_part<'a>(input: &mut &'a [u8]) -> Result<&'a [u8], Notice> {
 /// One state, and the shape putting its lifted piece back restores.
 type ReadState = (Before, Option<Arc<FloodArea>>);
 
-fn read_state(input: &mut &[u8], state: State) -> Result<ReadState, Notice> {
+/// `shared` is the picture the current piece was lifted off, for the state before it to share.
+fn read_state(
+    input: &mut &[u8],
+    state: State,
+    shared: Option<&Arc<Image>>,
+) -> Result<ReadState, Notice> {
     let image = formats::decode(read_part(input)?)?;
     let selection = state.selection.map(rect).transpose()?;
     // Only a lifted selection carries a shape; nothing else was kept with one.
@@ -346,23 +333,25 @@ fn read_state(input: &mut &[u8], state: State) -> Result<ReadState, Notice> {
         }
         let lifted = piece.lifted.map(rect).transpose()?;
         if lifted.is_some() != piece.origin.is_some() {
-            return Err(messages::plain(
-                "The recovery file is missing the picture before the move",
-            ));
+            return Err(missing_origin());
         }
         if piece.origin_shape.is_some() && piece.origin.is_none() {
             return Err(invalid_shape());
         }
         let origin = if let Some(area) = piece.origin {
-            let original = formats::decode(read_part(input)?)?;
+            let original = if piece.shares_origin {
+                Arc::clone(shared.ok_or_else(missing_origin)?)
+            } else {
+                Arc::new(formats::decode(read_part(input)?)?)
+            };
             let area = rect(area)?;
             if area.intersect(original.bounds()) != area {
                 return Err(messages::plain(
                     "The recovery file has an invalid original selection",
                 ));
             }
-            origin_shape = piece.origin_shape.map(|mask| (mask, original.clone()));
-            Some((Arc::new(original), area))
+            origin_shape = piece.origin_shape.map(|mask| (mask, Arc::clone(&original)));
+            Some((original, area))
         } else {
             None
         };
@@ -411,21 +400,40 @@ impl Copy {
             self.floating.as_ref(),
             self.shape.as_deref(),
             self.origin_shape.as_deref(),
+            false,
         )?;
+        // Resizing the canvas under a lifted piece leaves both states holding the same pixels it
+        // was lifted off, as many as the whole canvas has.
+        let origin = |floating: &Option<Floating>| {
+            let (origin, _) = floating.as_ref()?.origin.as_ref()?;
+            Some(origin.storage_identity())
+        };
+        let shares_origin = self
+            .before
+            .as_ref()
+            .and_then(|before| origin(&before.floating))
+            .is_some_and(|before| origin(&self.floating) == Some(before));
         let (before, before_masks) = match &self.before {
             Some(b) => {
-                let (state, masks) =
-                    state(b.selection, b.floating.as_ref(), b.shape.as_deref(), None)?;
+                let (state, masks) = state(
+                    b.selection,
+                    b.floating.as_ref(),
+                    b.shape.as_deref(),
+                    None,
+                    shares_origin,
+                )?;
                 (Some(state), masks)
             }
             None => (None, Vec::new()),
         };
         let shaped = !current_masks.is_empty() || !before_masks.is_empty();
         let header = Header {
-            version: if shaped {
+            version: if shares_origin {
+                5
+            } else if shaped {
                 3
             } else if self.draft.is_some() {
-                2
+                4
             } else {
                 1
             },
@@ -441,6 +449,7 @@ impl Copy {
             &self.image,
             self.floating.as_ref(),
             &current_masks,
+            false,
         )?;
         if let Some(before) = &self.before {
             write_state(
@@ -448,6 +457,7 @@ impl Copy {
                 &before.image,
                 before.floating.as_ref(),
                 &before_masks,
+                shares_origin,
             )?;
         }
         Ok(output)
@@ -475,13 +485,13 @@ impl Copy {
                 text.clone(),
             )
         })?;
-        if !(1..=3).contains(&header.version) {
+        if !(1..=5).contains(&header.version) {
             return Err(messages::plain(
                 "This Paint recovery version is not supported",
             ));
         }
-        // Version 3 is exactly the copies that keep a shape, and only the
-        // current piece keeps the shape it was lifted with.
+        // Version 3 is exactly the copies that keep a shape and share no
+        // picture, and only the current piece keeps the shape it was lifted with.
         let declares_shape = |state: &State| {
             state.shape.is_some()
                 || state
@@ -489,9 +499,9 @@ impl Copy {
                     .as_ref()
                     .is_some_and(|piece| piece.origin_shape.is_some())
         };
-        if (header.version == 3)
-            != (declares_shape(&header.current)
-                || header.before.as_ref().is_some_and(declares_shape))
+        let shaped =
+            declares_shape(&header.current) || header.before.as_ref().is_some_and(declares_shape);
+        if (header.version != 5 && (header.version == 3) != shaped)
             || header
                 .before
                 .as_ref()
@@ -500,20 +510,38 @@ impl Copy {
         {
             return Err(invalid_shape());
         }
+        // Version 5 is exactly the copies whose earlier state shares the picture.
+        let shares = |state: &State| {
+            state
+                .piece
+                .as_ref()
+                .is_some_and(|piece| piece.shares_origin)
+        };
+        if shares(&header.current)
+            || (header.version == 5) != header.before.as_ref().is_some_and(shares)
+        {
+            return Err(missing_origin());
+        }
         if header.draft.is_some()
-            && (header.version != 2 || header.current.piece.is_some() || header.before.is_some())
+            && (!matches!(header.version, 2 | 4)
+                || header.current.piece.is_some()
+                || header.before.is_some())
         {
             return Err(messages::plain(
                 "The recovery file has incompatible draft state",
             ));
         }
         if let Some(draft) = &header.draft {
-            draft.validate()?;
+            draft.validate(header.version)?;
         }
-        let (current, origin_shape) = read_state(&mut input, header.current)?;
+        let (current, origin_shape) = read_state(&mut input, header.current, None)?;
+        let shared = current.floating.as_ref().and_then(|f| f.origin.as_ref());
         let before = header
             .before
-            .map(|state| read_state(&mut input, state).map(|(before, _)| before))
+            .map(|state| {
+                read_state(&mut input, state, shared.map(|(origin, _)| origin))
+                    .map(|(before, _)| before)
+            })
             .transpose()?;
         if !input.is_empty() {
             return Err(messages::plain(
@@ -535,13 +563,12 @@ impl Copy {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::RED;
 
     fn partial() -> Arc<FloodArea> {
-        let mut share = vec![0; 30];
-        share[7] = 255;
-        share[8] = 128;
-        share[13] = 1;
-        Arc::new(FloodArea::from_parts(share, Rect::new(1, 1, 2, 2), 0xffff_ffff, 6).unwrap())
+        let share = vec![255, 128, 1, 0];
+        let area = FloodArea::from_parts(share, Rect::new(1, 1, 2, 2), 0xffff_ffff, (6, 5));
+        Arc::new(area.unwrap())
     }
 
     fn lifted(shape: Option<Arc<FloodArea>>, origin_shape: Option<Arc<FloodArea>>) -> Copy {
@@ -612,6 +639,145 @@ mod tests {
         assert!(back.shape.is_none() && back.origin_shape.is_none());
         assert!(back.floating.unwrap().lifted.is_some());
     }
+    #[test]
+    fn the_picture_both_states_were_lifted_off_is_written_once_and_shared_again() {
+        let header = |bytes: &[u8]| -> serde_json::Value {
+            let mut parts = bytes.strip_prefix(MAGIC).unwrap();
+            serde_json::from_slice(read_part(&mut parts).unwrap()).unwrap()
+        };
+        for shape in [None, Some(partial())] {
+            let mut copy = lifted(shape.clone(), shape.clone());
+            let (origin, area) = copy.floating.as_ref().unwrap().origin.clone().unwrap();
+            let mut earlier = copy.floating.clone();
+            earlier.as_mut().unwrap().x = 1;
+            copy.before = Some(Before {
+                image: Image::new(6, 4, RED).unwrap(),
+                selection: None,
+                floating: earlier.clone(),
+                shape: shape.clone(),
+            });
+            let shared = copy.encode().unwrap();
+            assert_eq!(header(&shared)["version"], 5);
+            let back = Copy::decode(&shared).unwrap();
+            assert_eq!(back.floating, copy.floating);
+            assert_eq!(back.origin_shape.is_some(), shape.is_some());
+            let before = back.before.unwrap();
+            assert_eq!(before.floating, earlier);
+            assert_eq!(before.shape.is_some(), shape.is_some());
+            let held = |floating: Option<Floating>| floating.unwrap().origin.unwrap().0;
+            assert!(
+                Arc::ptr_eq(&held(before.floating), &held(back.floating)),
+                "and is held once again"
+            );
+
+            // The same pixels held twice over are written twice, as every earlier Paint reads.
+            let twice = Image::from_argb(6, 5, origin.argb().to_vec()).unwrap();
+            let before = copy.before.as_mut().unwrap();
+            before.floating.as_mut().unwrap().origin = Some((Arc::new(twice), area));
+            let apart = copy.encode().unwrap();
+            assert_eq!(
+                header(&apart)["version"],
+                if shape.is_some() { 3 } else { 1 }
+            );
+            assert!(apart.len() > shared.len());
+            assert_eq!(Copy::decode(&apart).unwrap().floating, copy.floating);
+
+            for damaged in [
+                described(&shared, |h| h["version"] = 3.into()),
+                described(&shared, |h| h["version"] = 1.into()),
+                described(&apart, |h| h["version"] = 5.into()),
+                described(&shared, |h| {
+                    h["current"]["piece"]["shares_origin"] = true.into();
+                }),
+                described(&shared, |h| {
+                    h["current"]["piece"]["lifted"] = serde_json::Value::Null;
+                    h["current"]["piece"]["origin"] = serde_json::Value::Null;
+                }),
+                described(&shared, |h| {
+                    h["before"]["piece"]["origin"] = serde_json::json!([5, 4, 3, 3]);
+                }),
+                shared[..shared.len() - 1].to_vec(),
+            ] {
+                assert!(Copy::decode(&damaged).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn words_of_several_lines_are_kept_and_drafts_from_before_they_could_be_still_read() {
+        use crate::tool::{Corners, Settings};
+        let settings = Settings {
+            bold: true,
+            backed: true,
+            corners: Corners::Round,
+            callout_size: 44,
+            ..Settings::default()
+        };
+        let words = |text: &str, settings| Copy {
+            draft: Some(Draft::Lettering {
+                at: (7, 9),
+                text: text.into(),
+                secondary: true,
+                settings,
+                second: 0xff12_3456,
+            }),
+            ..crate::test_support::plain_recovery_copy(
+                Image::new(4, 3, crate::image::WHITE).unwrap(),
+            )
+        };
+        let bytes = words("two\nlines", settings).encode().unwrap();
+        let version = |bytes: &[u8]| {
+            let mut parts = bytes.strip_prefix(MAGIC).unwrap();
+            let header: serde_json::Value =
+                serde_json::from_slice(read_part(&mut parts).unwrap()).unwrap();
+            header["version"].clone()
+        };
+        assert_eq!(version(&bytes), 4);
+        let Some(Draft::Lettering {
+            text,
+            settings: read,
+            at,
+            ..
+        }) = Copy::decode(&bytes).unwrap().draft
+        else {
+            panic!("the words are gone");
+        };
+        assert_eq!((text.as_str(), at), ("two\nlines", (7, 9)));
+        assert!(read == settings);
+
+        // What an earlier Paint wrote says nothing of what came since.
+        let older = |text: &str| {
+            let bytes = words(text, Settings::default()).encode().unwrap();
+            described(&bytes, |header| {
+                header["version"] = 2.into();
+                let settings = header["draft"]["Lettering"]["settings"]
+                    .as_object_mut()
+                    .unwrap();
+                for since in ["bold", "backed", "corners", "callout_size"] {
+                    settings.remove(since).expect("a setting");
+                }
+            })
+        };
+        let back = Copy::decode(&older("one line")).unwrap();
+        let Some(Draft::Lettering { settings: read, .. }) = back.draft else {
+            panic!("the words are gone");
+        };
+        assert!(read == Settings::default());
+        for damaged in [
+            older("two\nlines"),
+            described(&bytes, |h| h["version"] = 3.into()),
+            described(&bytes, |h| h["version"] = 5.into()),
+            described(&bytes, |h| {
+                h["draft"]["Lettering"]["text"] = "bell\u{7}".into();
+            }),
+            described(&bytes, |h| {
+                h["draft"]["Lettering"]["settings"]["callout_size"] = 0.into();
+            }),
+        ] {
+            assert!(Copy::decode(&damaged).is_err());
+        }
+    }
+
     #[test]
     fn a_draftless_floating_copy_keeps_the_legacy_header_shape() {
         let copy = Copy {

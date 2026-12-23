@@ -173,7 +173,14 @@ fn valid_theme_wasm_emits_sanitized_decorations_in_reserved_id_range() {
     let config = ThemeSandboxConfig {
         allowed_materials: vec![SandboxMaterial {
             shader_id: ShaderId(42),
+            declared_index: 0,
             ping_pong_id: Some(7),
+            read_ping_pong_id: None,
+            default_uniforms: [0.0; 16],
+            living_background: false,
+            kept_under_reduce_motion: false,
+            ping_pong_scale: 1.0,
+            ping_pong_format: crate::pass3d::PingPongFormat::Rgba8,
             quality_cost: 2,
             measured_cost: ShaderCostReport::default(),
         }],
@@ -648,6 +655,8 @@ fn sanitize_decorations_strips_forbidden_kinds_bogus_ids_and_disallowed_layers()
 
     let injected = vec![
         EmittedDecoration {
+            chrome_slot: None,
+            material: crate::sandbox::MaterialPassTraits::default(),
             layer: DecorationLayer::Background,
             parent_id: None,
             node: SceneNode::new(
@@ -664,6 +673,8 @@ fn sanitize_decorations_strips_forbidden_kinds_bogus_ids_and_disallowed_layers()
             ),
         },
         EmittedDecoration {
+            chrome_slot: None,
+            material: crate::sandbox::MaterialPassTraits::default(),
             layer: DecorationLayer::Background,
             parent_id: None,
             node: SceneNode::new(
@@ -678,6 +689,8 @@ fn sanitize_decorations_strips_forbidden_kinds_bogus_ids_and_disallowed_layers()
             ),
         },
         EmittedDecoration {
+            chrome_slot: None,
+            material: crate::sandbox::MaterialPassTraits::default(),
             layer: DecorationLayer::Background,
             parent_id: None,
             node: SceneNode::new(
@@ -693,6 +706,8 @@ fn sanitize_decorations_strips_forbidden_kinds_bogus_ids_and_disallowed_layers()
             ),
         },
         EmittedDecoration {
+            chrome_slot: None,
+            material: crate::sandbox::MaterialPassTraits::default(),
             layer: DecorationLayer::Background,
             parent_id: None,
             node: SceneNode::new(
@@ -706,6 +721,8 @@ fn sanitize_decorations_strips_forbidden_kinds_bogus_ids_and_disallowed_layers()
             ),
         },
         EmittedDecoration {
+            chrome_slot: None,
+            material: crate::sandbox::MaterialPassTraits::default(),
             layer: DecorationLayer::Background,
             parent_id: None,
             node: SceneNode::new(
@@ -721,17 +738,23 @@ fn sanitize_decorations_strips_forbidden_kinds_bogus_ids_and_disallowed_layers()
             ),
         },
         EmittedDecoration {
+            chrome_slot: None,
+            material: crate::sandbox::MaterialPassTraits::default(),
             layer: DecorationLayer::Background,
             parent_id: None,
             node: smuggled_text_box,
         },
         EmittedDecoration {
+            chrome_slot: None,
+            material: crate::sandbox::MaterialPassTraits::default(),
             layer: DecorationLayer::Background,
             parent_id: None,
             node: smuggled_anchor_box,
         },
         // Disallowed layer (only Background is allowed below)
         EmittedDecoration {
+            chrome_slot: None,
+            material: crate::sandbox::MaterialPassTraits::default(),
             layer: DecorationLayer::AmbientForeground,
             parent_id: None,
             node: SceneNode::new(
@@ -747,6 +770,8 @@ fn sanitize_decorations_strips_forbidden_kinds_bogus_ids_and_disallowed_layers()
             ),
         },
         EmittedDecoration {
+            chrome_slot: None,
+            material: crate::sandbox::MaterialPassTraits::default(),
             layer: DecorationLayer::Background,
             parent_id: None,
             node: SceneNode::new(
@@ -832,7 +857,14 @@ fn unbreakable_accessibility_overrides_govern_sandbox_output() {
     let config = ThemeSandboxConfig {
         allowed_materials: vec![SandboxMaterial {
             shader_id: ShaderId(1),
+            declared_index: 0,
             ping_pong_id: None,
+            read_ping_pong_id: None,
+            default_uniforms: [0.0; 16],
+            living_background: false,
+            kept_under_reduce_motion: false,
+            ping_pong_scale: 1.0,
+            ping_pong_format: crate::pass3d::PingPongFormat::Rgba8,
             quality_cost: 1,
             measured_cost: ShaderCostReport::default(),
         }],
@@ -862,7 +894,6 @@ fn unbreakable_accessibility_overrides_govern_sandbox_output() {
                 high_contrast: true,
                 reduce_motion: false,
                 screen_effects_off: false,
-                protected_wallpaper: false,
             },
             ..SandboxFrameInput::default()
         },
@@ -879,7 +910,6 @@ fn unbreakable_accessibility_overrides_govern_sandbox_output() {
                 high_contrast: false,
                 reduce_motion: false,
                 screen_effects_off: true,
-                protected_wallpaper: false,
             },
             ..SandboxFrameInput::default()
         },
@@ -899,7 +929,6 @@ fn unbreakable_accessibility_overrides_govern_sandbox_output() {
                 high_contrast: false,
                 reduce_motion: true,
                 screen_effects_off: false,
-                protected_wallpaper: false,
             },
             ..SandboxFrameInput::default()
         },
@@ -945,7 +974,14 @@ fn shader_and_resource_allowlists_refuse_undeclared_ids() {
     let cfg = ThemeSandboxConfig {
         allowed_materials: vec![SandboxMaterial {
             shader_id: ShaderId(7),
+            declared_index: 0,
             ping_pong_id: None,
+            read_ping_pong_id: None,
+            default_uniforms: [0.0; 16],
+            living_background: false,
+            kept_under_reduce_motion: false,
+            ping_pong_scale: 1.0,
+            ping_pong_format: crate::pass3d::PingPongFormat::Rgba8,
             quality_cost: 1,
             measured_cost: ShaderCostReport::default(),
         }],
@@ -1026,7 +1062,14 @@ fn a_material_steps_only_the_simulation_its_bundle_names() {
     let config = ThemeSandboxConfig {
         allowed_materials: vec![SandboxMaterial {
             shader_id: ShaderId(7),
+            declared_index: 0,
             ping_pong_id: Some(3),
+            read_ping_pong_id: None,
+            default_uniforms: [0.0; 16],
+            living_background: false,
+            kept_under_reduce_motion: false,
+            ping_pong_scale: 1.0,
+            ping_pong_format: crate::pass3d::PingPongFormat::Rgba8,
             quality_cost: 1,
             measured_cost: ShaderCostReport::default(),
         }],
@@ -1047,6 +1090,210 @@ fn a_material_steps_only_the_simulation_its_bundle_names() {
         .collect();
     // Its own simulation, and none; never another's (9) or a malformed id.
     assert_eq!(simulations, vec![Some(3), None]);
+}
+
+/// A module finds the bundle's materials by where the bundle lists them, so it never needs the
+/// ids its theme's name derives. A pass of a material reading a simulation reads it as `input0`
+/// and steps nothing; every pass starts from the bundle's uniforms and the module gives only the
+/// first four.
+#[test]
+fn materials_are_found_in_bundle_order_and_read_the_simulation_they_declare() {
+    let mut b = WasmBuilder::default();
+    let fn_mat = import_emit_material_pass(&mut b);
+    let fn_id = b.import_func(
+        HOST_MODULE_NAME,
+        "host_material_id",
+        &[ValType::I32],
+        &[ValType::I64],
+    );
+    let mut body = Vec::new();
+    // (index whose id is asked, ping-pong id): the simulation stepping its own state, the
+    // display reading it, the display trying to step it, and past the last material.
+    // Last, the display drawn over the windows, where it is no background, at whichever of its
+    // two places it was declared.
+    let layers = [DecorationLayer::Background; 5]
+        .into_iter()
+        .chain([DecorationLayer::AmbientForeground; 2]);
+    let calls = [(0, 1), (1, 0), (1, 1), (2, 0), (-1, 0), (1, 0), (2, 0)];
+    for ((index, ping_pong), layer) in calls.into_iter().zip(layers) {
+        op_i64_const(0, &mut body);
+        op_i32_const(index, &mut body);
+        op_call(fn_id, &mut body);
+        for v in [0.0, 0.0, 64.0, 64.0, 0.25, 0.5, 0.75, 1.0] {
+            op_f32_const(v, &mut body);
+        }
+        op_i64_const(ping_pong, &mut body);
+        op_i32_const(layer as i32, &mut body);
+        op_call(fn_mat, &mut body);
+        op_drop(&mut body);
+    }
+    b.add_func(&[], &[], &[], body, Some("tick"));
+
+    let mut palette = [0.0; 16];
+    for (at, value) in palette.iter_mut().enumerate() {
+        *value = 10.0 + at as f32;
+    }
+    let material = |declared_index, shader: u64, ping_pong_id, read_ping_pong_id| SandboxMaterial {
+        shader_id: ShaderId(shader),
+        declared_index,
+        ping_pong_id,
+        read_ping_pong_id,
+        default_uniforms: palette,
+        // The simulation steps at a quarter size; the background showing it is kept still.
+        living_background: ping_pong_id.is_none(),
+        kept_under_reduce_motion: ping_pong_id.is_none(),
+        ping_pong_scale: if ping_pong_id.is_some() { 0.25 } else { 1.0 },
+        ping_pong_format: crate::pass3d::PingPongFormat::Rgba8,
+        quality_cost: 1,
+        measured_cost: ShaderCostReport::default(),
+    };
+    // Whatever ids the theme's name derives, the module's calls are the same.
+    // A material withheld at place 1 (a screen post without the overlay permission) leaves the
+    // display at its declared place 2: asking for place 1 finds nothing, place 2 finds it.
+    for (sim, show, shown_at) in [
+        (0x7e57_0001, 0x7e57_0002, 1),
+        (0x0bad_cafe, 0x1234_5678, 1),
+        (0x7e57_0001, 0x7e57_0002, 2),
+    ] {
+        let config = ThemeSandboxConfig {
+            allowed_materials: vec![
+                material(0, sim, Some(1), None),
+                material(shown_at, show, None, Some(1)),
+            ],
+            ..ThemeSandboxConfig::default()
+        };
+        let mut sandbox = ThemeSandbox::new(&b.finish(), config).unwrap();
+        let res = sandbox.tick(
+            &SandboxFrameInput::default(),
+            &HostProtectedZones::default(),
+        );
+        assert!(!res.quarantined);
+        let passes: Vec<_> = res
+            .decorations
+            .iter()
+            .map(|dec| match &dec.node.kind {
+                NodeKind::MaterialPass {
+                    shader_id,
+                    uniforms,
+                    inputs,
+                    ping_pong_id,
+                    ..
+                } => (*shader_id, *uniforms, inputs.clone(), *ping_pong_id),
+                other => panic!("expected MaterialPass, got {other:?}"),
+            })
+            .collect();
+        let mut drawn = palette;
+        drawn[..4].copy_from_slice(&[0.25, 0.5, 0.75, 1.0]);
+        let state = vec![seeddesk_scene::MaterialInput::PingPong(1)];
+        assert_eq!(
+            passes,
+            vec![
+                (ShaderId(sim), drawn, state.clone(), Some(1)),
+                (ShaderId(show), drawn, state.clone(), None),
+                (ShaderId(show), drawn, state, None),
+            ],
+            "only the step and the display twice; nothing past the materials"
+        );
+        let traits: Vec<_> = res.decorations.iter().map(|dec| dec.material).collect();
+        assert_eq!(
+            traits,
+            [
+                MaterialPassTraits {
+                    pixel_share: 0.0625,
+                    ..MaterialPassTraits::default()
+                },
+                MaterialPassTraits {
+                    kept_under_reduce_motion: true,
+                    background: true,
+                    pixel_share: 1.0,
+                    shown: true,
+                },
+                MaterialPassTraits {
+                    kept_under_reduce_motion: true,
+                    ..MaterialPassTraits::default()
+                },
+            ]
+        );
+    }
+}
+
+/// A module finds the bundle's image assets by where the bundle lists them, so it never needs the
+/// resource ids derived from its theme's name; out-of-range or negative indices answer 0.
+#[test]
+fn assets_are_found_in_bundle_order_regardless_of_derived_ids() {
+    let mut b = WasmBuilder::default();
+    let fn_img = b.import_func(
+        HOST_MODULE_NAME,
+        "emit_image_asset",
+        &[
+            ValType::I64,
+            ValType::I64,
+            ValType::F32,
+            ValType::F32,
+            ValType::F32,
+            ValType::F32,
+            ValType::F32,
+            ValType::F32,
+            ValType::F32,
+            ValType::F32,
+            ValType::I32,
+        ],
+        &[ValType::I64],
+    );
+    let fn_asset_id = b.import_func(
+        HOST_MODULE_NAME,
+        "host_asset_id",
+        &[ValType::I32],
+        &[ValType::I64],
+    );
+    let mut body = Vec::new();
+    for index in [0, 1, 2, -1] {
+        op_i64_const(0, &mut body);
+        op_i32_const(index, &mut body);
+        op_call(fn_asset_id, &mut body);
+        for v in [8.0, 12.0, 32.0, 32.0, 1.0, 1.0, 1.0, 1.0] {
+            op_f32_const(v, &mut body);
+        }
+        op_i32_const(DecorationLayer::Background as i32, &mut body);
+        op_call(fn_img, &mut body);
+        op_drop(&mut body);
+    }
+    b.add_func(&[], &[], &[], body, Some("tick"));
+    let wasm = b.finish();
+
+    for (first, second) in [
+        (0x5eba_0001_u64, 0x5eba_0002_u64),
+        (0x5eba_cafe_1111, 0x5eba_beef_2222),
+    ] {
+        let config = ThemeSandboxConfig {
+            allowed_resource_ids: vec![ResourceId(first), ResourceId(second)],
+            ..ThemeSandboxConfig::default()
+        };
+        let mut sandbox = ThemeSandbox::new(&wasm, config).unwrap();
+        let res = sandbox.tick(
+            &SandboxFrameInput::default(),
+            &HostProtectedZones::default(),
+        );
+        assert!(!res.quarantined);
+        let ids: Vec<ResourceId> = res
+            .decorations
+            .iter()
+            .map(|dec| match dec.node.kind {
+                NodeKind::Image { resource_id, .. } => resource_id,
+                ref other => panic!("expected Image, got {other:?}"),
+            })
+            .collect();
+        assert_eq!(ids, vec![ResourceId(first), ResourceId(second)]);
+    }
+
+    // Empty bundle asset list: every lookup returns 0 and emits nothing.
+    let mut empty = ThemeSandbox::new(&wasm, ThemeSandboxConfig::default()).unwrap();
+    let res = empty.tick(
+        &SandboxFrameInput::default(),
+        &HostProtectedZones::default(),
+    );
+    assert!(!res.quarantined);
+    assert!(res.decorations.is_empty());
 }
 
 #[test]
@@ -1073,7 +1320,14 @@ fn a_materials_fill_weight_is_its_declared_or_measured_cost_whichever_is_dearer(
     }
     let material = |quality_cost: u16, cost_score: u32| SandboxMaterial {
         shader_id: ShaderId(1),
+        declared_index: 0,
         ping_pong_id: None,
+        read_ping_pong_id: None,
+        default_uniforms: [0.0; 16],
+        living_background: false,
+        kept_under_reduce_motion: false,
+        ping_pong_scale: 1.0,
+        ping_pong_format: crate::pass3d::PingPongFormat::Rgba8,
         quality_cost,
         measured_cost: scored(cost_score),
     };
@@ -1102,13 +1356,27 @@ fn a_frames_material_passes_are_bounded_by_count_and_declared_cost() {
     let materials = vec![
         SandboxMaterial {
             shader_id: ShaderId(1),
+            declared_index: 0,
             ping_pong_id: None,
+            read_ping_pong_id: None,
+            default_uniforms: [0.0; 16],
+            living_background: false,
+            kept_under_reduce_motion: false,
+            ping_pong_scale: 1.0,
+            ping_pong_format: crate::pass3d::PingPongFormat::Rgba8,
             quality_cost: 0,
             measured_cost: ShaderCostReport::default(),
         },
         SandboxMaterial {
             shader_id: ShaderId(2),
+            declared_index: 0,
             ping_pong_id: None,
+            read_ping_pong_id: None,
+            default_uniforms: [0.0; 16],
+            living_background: false,
+            kept_under_reduce_motion: false,
+            ping_pong_scale: 1.0,
+            ping_pong_format: crate::pass3d::PingPongFormat::Rgba8,
             quality_cost: 4,
             measured_cost: ShaderCostReport::default(),
         },
@@ -1170,6 +1438,198 @@ fn a_frames_material_passes_are_bounded_by_count_and_declared_cost() {
     );
     assert_eq!(res.decorations.len(), 1);
     assert_eq!(res.stats.stripped_over_budget, 2);
+}
+
+/// A full-output material pass of `shader` weighing `weight` fills, with `traits`.
+fn weighed_pass(
+    id: u64,
+    shader: u64,
+    weight: u16,
+    traits: MaterialPassTraits,
+) -> EmittedDecoration {
+    EmittedDecoration {
+        chrome_slot: None,
+        layer: DecorationLayer::Background,
+        parent_id: None,
+        node: SceneNode::new(
+            NodeId(SANDBOX_NODE_ID_BASE + id),
+            NodeKind::MaterialPass {
+                bounds: RectF::new(0.0, 0.0, 1920.0, 1080.0),
+                shader_id: ShaderId(shader),
+                uniforms: [0.0; 16],
+                inputs: Vec::new(),
+                ping_pong_id: None,
+                quality_cost: weight,
+            },
+        ),
+        material: traits,
+    }
+}
+
+fn kept(decorations: &[EmittedDecoration]) -> Vec<u64> {
+    decorations
+        .iter()
+        .map(|dec| dec.node.id.0 - SANDBOX_NODE_ID_BASE)
+        .collect()
+}
+
+fn sanitized(
+    emitted: Vec<EmittedDecoration>,
+    accessibility: AccessibilityOverrides,
+    plane: SandboxPlanePolicy,
+) -> (Vec<EmittedDecoration>, SanitizeStats) {
+    sanitize_decorations(
+        emitted,
+        &DecorationLayer::ALL,
+        &HostProtectedZones::default(),
+        accessibility,
+        plane,
+        [1920.0, 1080.0],
+    )
+}
+
+/// Reduce motion keeps a module's pass of a material its bundle keeps, drawn still, and drops
+/// every other; high contrast, screen effects off and the lock screen drop them all.
+#[test]
+fn reduce_motion_keeps_only_the_materials_their_bundle_keeps() {
+    let still = MaterialPassTraits {
+        kept_under_reduce_motion: true,
+        ..MaterialPassTraits::default()
+    };
+    let frame = || {
+        vec![
+            weighed_pass(1, 1, 1, still),
+            weighed_pass(2, 2, 1, MaterialPassTraits::default()),
+        ]
+    };
+    let normal = SandboxPlanePolicy::Normal;
+    let motion = AccessibilityOverrides::default();
+    assert_eq!(kept(&sanitized(frame(), motion, normal).0), [1, 2]);
+    let reduced = AccessibilityOverrides {
+        reduce_motion: true,
+        ..AccessibilityOverrides::default()
+    };
+    let (shown, stats) = sanitized(frame(), reduced, normal);
+    assert_eq!(kept(&shown), [1]);
+    assert_eq!(stats.suppressed_by_accessibility, 1);
+    for blocked in [
+        AccessibilityOverrides {
+            high_contrast: true,
+            reduce_motion: true,
+            ..AccessibilityOverrides::default()
+        },
+        AccessibilityOverrides {
+            screen_effects_off: true,
+            reduce_motion: true,
+            ..AccessibilityOverrides::default()
+        },
+        AccessibilityOverrides {
+            screen_effects_off: true,
+            ..AccessibilityOverrides::default()
+        },
+    ] {
+        assert!(
+            sanitized(frame(), blocked, normal).0.is_empty(),
+            "{blocked:?}"
+        );
+    }
+    assert!(
+        sanitized(frame(), reduced, SandboxPlanePolicy::ExclusiveLock)
+            .0
+            .is_empty()
+    );
+}
+
+/// A module may draw the dearest background the theme policy admits, as the desktop does, and
+/// beside it steps of a simulation weighed on the pixels their smaller targets hold. A second
+/// background, or any other dear pass, is weighed by what it costs and refused when it does not
+/// fit.
+#[test]
+fn a_frame_fits_one_dear_background_and_simulation_steps_but_no_stack_of_dear_passes() {
+    let dearest = measured_quality_cost(&ShaderCostReport {
+        cost_score: 2_048 + 32 * 24 + 3 * 16,
+        ..ShaderCostReport::default()
+    });
+    assert_eq!(dearest, 23);
+    let background = MaterialPassTraits {
+        background: true,
+        ..MaterialPassTraits::default()
+    };
+    // Steps of simulations held in floats, which are never shown.
+    let quarter = MaterialPassTraits {
+        pixel_share: 0.25 * 0.25,
+        shown: false,
+        ..MaterialPassTraits::default()
+    };
+    let normal = SandboxPlanePolicy::Normal;
+    let motion = AccessibilityOverrides::default();
+
+    // Six steps at a quarter size each way weighing 12 fills, then the background showing them:
+    // 6 * 12 / 16 + 1 = 5.5 outputs of six.
+    let mut frame: Vec<_> = (1..=6).map(|id| weighed_pass(id, 1, 12, quarter)).collect();
+    frame.push(weighed_pass(7, 2, dearest, background));
+    let (shown, stats) = sanitized(frame, motion, normal);
+    assert_eq!(kept(&shown), [1, 2, 3, 4, 5, 6, 7]);
+    assert_eq!(stats.stripped_over_budget, 0);
+
+    // The most passes a frame may draw: a step clearing the simulation, six advancing it, all at
+    // a fifth of the size each way weighing 9 fills, and a background of 17 showing it.
+    let fifth = MaterialPassTraits {
+        pixel_share: 0.2 * 0.2,
+        shown: false,
+        ..MaterialPassTraits::default()
+    };
+    let mut frame: Vec<_> = (1..=7).map(|id| weighed_pass(id, 1, 9, fifth)).collect();
+    frame.push(weighed_pass(8, 2, 17, background));
+    assert_eq!(frame.len(), MAX_SANDBOX_MATERIAL_PASSES);
+    let (shown, stats) = sanitized(frame, motion, normal);
+    assert_eq!(kept(&shown), [1, 2, 3, 4, 5, 6, 7, 8]);
+    assert_eq!(stats.stripped_over_budget, 0);
+
+    // Steps of an 8-bit simulation are shown over their whole bounds, so however small its
+    // targets each costs a plain fill at least: six fit, not eight.
+    let tiny_shown = MaterialPassTraits {
+        pixel_share: 0.05 * 0.05,
+        ..MaterialPassTraits::default()
+    };
+    let frame: Vec<_> = (1..=8)
+        .map(|id| weighed_pass(id, 1, 1, tiny_shown))
+        .collect();
+    let (shown, stats) = sanitized(frame, motion, normal);
+    assert_eq!(kept(&shown), [1, 2, 3, 4, 5, 6]);
+    assert_eq!(stats.stripped_over_budget, 2);
+
+    // The same steps at full size are weighed whole: the budget takes none of them.
+    let frame: Vec<_> = (1..=6)
+        .map(|id| weighed_pass(id, 1, 12, MaterialPassTraits::default()))
+        .collect();
+    let (shown, stats) = sanitized(frame, motion, normal);
+    assert!(shown.is_empty());
+    assert_eq!(stats.stripped_over_budget, 6);
+
+    // A background drawn on any other layer is weighed by what it costs.
+    for layer in [
+        DecorationLayer::AmbientForeground,
+        DecorationLayer::WindowChromeDecoration,
+    ] {
+        let mut over = weighed_pass(1, 2, dearest, background);
+        over.layer = layer;
+        let (shown, stats) = sanitized(vec![over], motion, normal);
+        assert!(shown.is_empty(), "{layer:?}");
+        assert_eq!(stats.stripped_over_budget, 1, "{layer:?}");
+    }
+
+    // Only the first background counts as a plain fill; dear passes stacked on it are refused.
+    let frame = vec![
+        weighed_pass(1, 2, dearest, background),
+        weighed_pass(2, 2, dearest, background),
+        weighed_pass(3, 3, dearest, MaterialPassTraits::default()),
+        weighed_pass(4, 3, 4, MaterialPassTraits::default()),
+        weighed_pass(5, 3, 2, MaterialPassTraits::default()),
+    ];
+    let (shown, stats) = sanitized(frame, motion, normal);
+    assert_eq!(kept(&shown), [1, 4]);
+    assert_eq!(stats.stripped_over_budget, 3);
 }
 
 #[test]
@@ -1561,193 +2021,693 @@ fn a_module_that_cannot_start_is_quarantined_for_every_output() {
 }
 
 #[test]
-fn emit_mesh3d_astrolabe_emits_metallic_armillary_and_rejects_bad_geometry() {
-    let mut b = WasmBuilder::default();
-    let fn_astro = b.import_func(
-        HOST_MODULE_NAME,
+fn retired_theme_specific_3d_host_imports_are_not_offered_by_the_sandbox() {
+    for removed in [
+        "emit_mesh3d_crystal",
         "emit_mesh3d_astrolabe",
-        &[
-            ValType::I64,
-            ValType::F32,
-            ValType::F32,
-            ValType::F32,
-            ValType::F32,
-            ValType::F32,
-            ValType::F32,
-            ValType::F32,
-            ValType::F32,
-            ValType::F32,
-            ValType::F32,
-            ValType::F32,
-            ValType::F32,
-            ValType::I32,
-        ],
-        &[ValType::I64],
-    );
-    let mut body = Vec::new();
-    op_i64_const(0, &mut body);
-    for v in [
-        180.0f32, 140.0, 42.0, 4.5, 24.0, 0.55, 0.35, 0.2, 1.0, 0.84, 0.38, 0.95,
+        "emit_mesh3d_rosette",
     ] {
-        op_f32_const(v, &mut body);
-    }
-    op_i32_const(DecorationLayer::AmbientForeground as i32, &mut body);
-    op_call(fn_astro, &mut body);
-    op_drop(&mut body);
-
-    // 2. Rejected: band >= outer_r * 0.85.
-    op_i64_const(0, &mut body);
-    for v in [
-        240.0f32, 140.0, 10.0, 9.0, 10.0, 0.0, 0.0, 0.0, 1.0, 0.8, 0.3, 1.0,
-    ] {
-        op_f32_const(v, &mut body);
-    }
-    op_i32_const(DecorationLayer::AmbientForeground as i32, &mut body);
-    op_call(fn_astro, &mut body);
-    op_drop(&mut body);
-
-    op_i64_const(0, &mut body);
-    for v in [
-        240.0f32,
-        140.0,
-        f32::NAN,
-        4.0,
-        10.0,
-        0.0,
-        0.0,
-        0.0,
-        1.0,
-        0.8,
-        0.3,
-        1.0,
-    ] {
-        op_f32_const(v, &mut body);
-    }
-    op_i32_const(DecorationLayer::AmbientForeground as i32, &mut body);
-    op_call(fn_astro, &mut body);
-    op_drop(&mut body);
-
-    b.add_func(&[], &[], &[], body, Some("tick"));
-
-    let mut sandbox = ThemeSandbox::new(&b.finish(), ThemeSandboxConfig::default()).unwrap();
-    let res = sandbox.tick(
-        &SandboxFrameInput::default(),
-        &HostProtectedZones::default(),
-    );
-    assert!(!res.quarantined);
-    assert_eq!(
-        res.decorations.len(),
-        1,
-        "only the valid astrolabe should be emitted"
-    );
-    match &res.decorations[0].node.kind {
-        NodeKind::Mesh3D {
-            bounds,
-            vertices,
-            indices,
-            material,
-            lights,
-        } => {
-            assert!(bounds.is_valid() && bounds.width > 40.0 && bounds.height > 40.0);
-            assert!(
-                vertices.len() >= 90 && indices.len() == vertices.len(),
-                "expected multi-ring bevelled astrolabe mesh, got {} verts",
-                vertices.len()
-            );
-            assert!(material.metallic > 0.8 && material.roughness < 0.2);
-            assert_eq!(lights.len(), 2);
-        }
-        other => panic!("expected Mesh3D astrolabe, got {other:?}"),
+        let mut b = WasmBuilder::default();
+        b.import_func(
+            HOST_MODULE_NAME,
+            removed,
+            &[
+                ValType::I64,
+                ValType::F32,
+                ValType::F32,
+                ValType::F32,
+                ValType::F32,
+                ValType::F32,
+                ValType::F32,
+                ValType::F32,
+                ValType::F32,
+                ValType::F32,
+                ValType::F32,
+                ValType::F32,
+                ValType::F32,
+                ValType::I32,
+            ],
+            &[ValType::I64],
+        );
+        b.add_func(&[], &[], &[], Vec::new(), Some("tick"));
+        let err = ThemeSandbox::new(&b.finish(), ThemeSandboxConfig::default())
+            .err()
+            .unwrap_or_else(|| panic!("{removed} must no longer be registered"));
+        assert!(
+            format!("{err:#}").contains("cannot be instantiated"),
+            "{removed}: {err:#}"
+        );
     }
 }
 
 #[test]
-fn emit_mesh3d_rosette_emits_sculpted_petal_medallion_and_rejects_bad_geometry() {
-    let mut b = WasmBuilder::default();
-    let fn_ros = b.import_func(
-        HOST_MODULE_NAME,
-        "emit_mesh3d_rosette",
+fn seeddesk_theme_v1_abi_is_frozen() {
+    use seeddesk_theme_sdk as sdk;
+    use std::collections::BTreeMap;
+    use wasmi::ValType as WVal;
+
+    type FrozenImport = (&'static str, &'static [WVal], &'static [WVal]);
+
+    // 21 base host imports registered by `host_api::register_host_functions`.
+    const FROZEN_BASE_IMPORTS: &[FrozenImport] = &[
+        ("host_time_ms", &[], &[WVal::F64]),
+        ("host_dt_ms", &[], &[WVal::F32]),
+        ("host_frame_seq", &[], &[WVal::I64]),
+        ("host_pointer_x", &[], &[WVal::F32]),
+        ("host_pointer_y", &[], &[WVal::F32]),
+        ("host_pointer_vx", &[], &[WVal::F32]),
+        ("host_pointer_vy", &[], &[WVal::F32]),
+        ("host_viewport_w", &[], &[WVal::F32]),
+        ("host_viewport_h", &[], &[WVal::F32]),
+        ("host_scale_factor", &[], &[WVal::F32]),
+        ("host_reduce_motion", &[], &[WVal::I32]),
+        ("host_high_contrast", &[], &[WVal::I32]),
+        ("host_screen_effects_off", &[], &[WVal::I32]),
+        (
+            "emit_group",
+            &[WVal::F32, WVal::F32, WVal::F32, WVal::F32, WVal::I32],
+            &[WVal::I64],
+        ),
+        (
+            "emit_sdf_box",
+            &[
+                WVal::I64,
+                WVal::F32,
+                WVal::F32,
+                WVal::F32,
+                WVal::F32,
+                WVal::F32,
+                WVal::F32,
+                WVal::F32,
+                WVal::F32,
+                WVal::F32,
+                WVal::I32,
+            ],
+            &[WVal::I64],
+        ),
+        (
+            "emit_image_asset",
+            &[
+                WVal::I64,
+                WVal::I64,
+                WVal::F32,
+                WVal::F32,
+                WVal::F32,
+                WVal::F32,
+                WVal::F32,
+                WVal::F32,
+                WVal::F32,
+                WVal::F32,
+                WVal::I32,
+            ],
+            &[WVal::I64],
+        ),
+        (
+            "emit_material_pass",
+            &[
+                WVal::I64,
+                WVal::I64,
+                WVal::F32,
+                WVal::F32,
+                WVal::F32,
+                WVal::F32,
+                WVal::F32,
+                WVal::F32,
+                WVal::F32,
+                WVal::F32,
+                WVal::I64,
+                WVal::I32,
+            ],
+            &[WVal::I64],
+        ),
+        (
+            "emit_mesh3d_quad",
+            &[
+                WVal::I64,
+                WVal::F32,
+                WVal::F32,
+                WVal::F32,
+                WVal::F32,
+                WVal::F32,
+                WVal::F32,
+                WVal::F32,
+                WVal::F32,
+                WVal::F32,
+                WVal::F32,
+                WVal::F32,
+                WVal::I32,
+            ],
+            &[WVal::I64],
+        ),
+        (
+            "emit_mesh3d_buffers",
+            &[
+                WVal::I64,
+                WVal::I32,
+                WVal::I32,
+                WVal::I32,
+                WVal::I32,
+                WVal::I32,
+                WVal::I32,
+                WVal::I32,
+                WVal::I32,
+            ],
+            &[WVal::I64],
+        ),
+        ("host_material_id", &[WVal::I32], &[WVal::I64]),
+        ("host_asset_id", &[WVal::I32], &[WVal::I64]),
+    ];
+
+    // 23 World-VM host imports registered by `host_api::register_world_host_functions`.
+    const FROZEN_WORLD_IMPORTS: &[FrozenImport] = &[
+        ("host_event_count", &[], &[WVal::I32]),
+        ("host_event_kind", &[WVal::I32], &[WVal::I32]),
+        ("host_event_id", &[WVal::I32], &[WVal::I64]),
+        ("host_event_value", &[WVal::I32, WVal::I32], &[WVal::F32]),
+        ("host_event_time_ms", &[WVal::I32], &[WVal::F64]),
+        ("host_viewport_x", &[], &[WVal::F32]),
+        ("host_viewport_y", &[], &[WVal::F32]),
+        ("host_set_next_wake_ms", &[WVal::I32], &[]),
+        (
+            "audio_play_synth",
+            &[
+                WVal::I32,
+                WVal::F32,
+                WVal::F32,
+                WVal::F32,
+                WVal::F32,
+                WVal::F32,
+                WVal::F32,
+                WVal::F32,
+            ],
+            &[WVal::I32],
+        ),
+        ("host_window_count", &[], &[WVal::I32]),
+        ("host_window_rect", &[WVal::I32, WVal::I32], &[WVal::I32]),
+        ("host_lattice_target", &[WVal::I32], &[WVal::I32]),
+        ("host_text_asset_len", &[WVal::I32], &[WVal::I32]),
+        (
+            "host_read_text_asset",
+            &[WVal::I32, WVal::I32, WVal::I32, WVal::I32],
+            &[WVal::I32],
+        ),
+        (
+            "host_measure_background_text",
+            &[WVal::I32, WVal::I32, WVal::F32, WVal::I32],
+            &[WVal::I32],
+        ),
+        (
+            "host_emit_background_text",
+            &[
+                WVal::I32,
+                WVal::F32,
+                WVal::F32,
+                WVal::F32,
+                WVal::I32,
+                WVal::I32,
+                WVal::I32,
+            ],
+            &[WVal::I32],
+        ),
+        (
+            "emit_vector_path",
+            &[
+                WVal::I32,
+                WVal::I32,
+                WVal::I32,
+                WVal::I32,
+                WVal::I32,
+                WVal::I32,
+                WVal::F32,
+                WVal::F32,
+                WVal::F32,
+            ],
+            &[WVal::I32],
+        ),
+        (
+            "emit_vector_path_in",
+            &[
+                WVal::I64,
+                WVal::I32,
+                WVal::I32,
+                WVal::I32,
+                WVal::I32,
+                WVal::I32,
+                WVal::I32,
+                WVal::F32,
+                WVal::F32,
+                WVal::F32,
+            ],
+            &[WVal::I32],
+        ),
+        ("host_chrome_slot_count", &[], &[WVal::I32]),
+        (
+            "host_chrome_slot_info",
+            &[WVal::I32, WVal::I32],
+            &[WVal::I32],
+        ),
+        (
+            "host_chrome_slot_control",
+            &[WVal::I32, WVal::I32],
+            &[WVal::I64],
+        ),
+        (
+            "host_emit_chrome_slot_group",
+            &[WVal::I64, WVal::F32],
+            &[WVal::I64],
+        ),
+        (
+            "write_data_texture",
+            &[WVal::I32, WVal::I32, WVal::I32, WVal::I32, WVal::I32],
+            &[WVal::I32],
+        ),
+    ];
+
+    assert_eq!(FROZEN_BASE_IMPORTS.len(), 21);
+    assert_eq!(FROZEN_WORLD_IMPORTS.len(), 23);
+
+    // (a) Introspect a live `wasmi::Linker` through `RecordingLinker` after base
+    // and World-VM registrations, assert 1-to-1 equality with the frozen golden
+    // table and `seeddesk_theme_sdk::ffi::IMPORTS`, and verify live linking of a
+    // WASM module importing all 44 host functions.
+    let collect_recorded = |recorded: &[(String, String, Vec<WVal>, Vec<WVal>)]| -> BTreeMap<
+        String,
+        (Vec<WVal>, Vec<WVal>),
+    > {
+        let mut out = BTreeMap::new();
+        for (module, name, params, results) in recorded {
+            assert_eq!(
+                module, HOST_MODULE_NAME,
+                "unexpected linker module `{module}::{name}`"
+            );
+            let prev = out.insert(name.clone(), (params.clone(), results.clone()));
+            assert!(prev.is_none(), "duplicate linker import `{name}`");
+        }
+        out
+    };
+
+    let to_map = |entries: &[FrozenImport]| -> BTreeMap<String, (Vec<WVal>, Vec<WVal>)> {
+        let mut out = BTreeMap::new();
+        for &(name, params, results) in entries {
+            let prev = out.insert(name.to_owned(), (params.to_vec(), results.to_vec()));
+            assert!(prev.is_none(), "duplicate frozen entry `{name}`");
+        }
+        out
+    };
+
+    let to_builder_val = |ty: WVal| match ty {
+        WVal::I32 => ValType::I32,
+        WVal::I64 => ValType::I64,
+        WVal::F32 => ValType::F32,
+        WVal::F64 => ValType::F64,
+        other => panic!("unexpected WASM ValType in ABI: {other:?}"),
+    };
+
+    let build_importing_module = |entries: &BTreeMap<String, (Vec<WVal>, Vec<WVal>)>| -> Vec<u8> {
+        let mut b = WasmBuilder::default();
+        for (name, (params, results)) in entries {
+            let p: Vec<ValType> = params.iter().copied().map(to_builder_val).collect();
+            let r: Vec<ValType> = results.iter().copied().map(to_builder_val).collect();
+            b.import_func(HOST_MODULE_NAME, name, &p, &r);
+        }
+        b.add_func(&[], &[], &[], Vec::new(), Some("tick"));
+        b.finish()
+    };
+
+    let engine = wasmi::Engine::default();
+    let limits = wasmi::StoreLimitsBuilder::new().build();
+    let mut store = wasmi::Store::new(
+        &engine,
+        SandboxHostState::new(limits, Vec::new(), Vec::new(), Vec::new()),
+    );
+    let mut linker = wasmi::Linker::<SandboxHostState>::new(&engine);
+    let mut rec = host_api::RecordingLinker {
+        linker: &mut linker,
+        store: &mut store,
+        recorded: Vec::new(),
+    };
+    host_api::register_host_functions_into(&mut rec).expect("register base host imports");
+
+    let live_base = collect_recorded(&rec.recorded);
+    let expected_base = to_map(FROZEN_BASE_IMPORTS);
+    assert_eq!(rec.recorded.len(), 21);
+    assert_eq!(live_base.len(), 21);
+    assert_eq!(live_base, expected_base);
+
+    // Live link check: a WASM module declaring all 21 base imports instantiates cleanly.
+    let base_module = wasmi::Module::new(&engine, build_importing_module(&live_base)).unwrap();
+    rec.linker
+        .instantiate_and_start(&mut *rec.store, &base_module)
+        .expect("live linker satisfies all 21 base imports with exact signatures");
+
+    host_api::register_world_host_functions_into(&mut rec).expect("register world host imports");
+    let live_all = collect_recorded(&rec.recorded);
+    let mut expected_all = expected_base;
+    for &(name, params, results) in FROZEN_WORLD_IMPORTS {
+        let prev = expected_all.insert(name.to_owned(), (params.to_vec(), results.to_vec()));
+        assert!(
+            prev.is_none(),
+            "world import `{name}` collides with base import"
+        );
+    }
+    assert_eq!(rec.recorded.len(), 44);
+    assert_eq!(live_all.len(), 44);
+    assert_eq!(live_all, expected_all);
+
+    // Live link check: a WASM module declaring all 44 imports instantiates cleanly.
+    let all_module = wasmi::Module::new(&engine, build_importing_module(&live_all)).unwrap();
+    rec.linker
+        .instantiate_and_start(&mut *rec.store, &all_module)
+        .expect("live linker satisfies all 44 base + world imports with exact signatures");
+
+    // Live negative check: mismatched signature on an existing import fails linking.
+    let mut bad_import = WasmBuilder::default();
+    bad_import.import_func(HOST_MODULE_NAME, "host_time_ms", &[], &[ValType::I32]);
+    bad_import.add_func(&[], &[], &[], Vec::new(), Some("tick"));
+    let bad_module = wasmi::Module::new(&engine, bad_import.finish()).unwrap();
+    assert!(
+        rec.linker
+            .instantiate_and_start(&mut *rec.store, &bad_module)
+            .is_err(),
+        "mismatched import signature must fail linking"
+    );
+
+    let sdk_val = |ty: sdk::ffi::ValueType| match ty {
+        sdk::ffi::ValueType::I32 => WVal::I32,
+        sdk::ffi::ValueType::I64 => WVal::I64,
+        sdk::ffi::ValueType::F32 => WVal::F32,
+        sdk::ffi::ValueType::F64 => WVal::F64,
+    };
+    let mut sdk_imports = BTreeMap::new();
+    for import in sdk::ffi::IMPORTS {
+        let params: Vec<WVal> = import.params.iter().copied().map(sdk_val).collect();
+        let results: Vec<WVal> = import.result.into_iter().map(sdk_val).collect();
+        let prev = sdk_imports.insert(import.name.to_owned(), (params, results));
+        assert!(prev.is_none(), "duplicate SDK import `{}`", import.name);
+    }
+    assert_eq!(sdk::ffi::IMPORTS.len(), 44);
+    assert_eq!(sdk_imports, live_all);
+
+    // (b) Lock ABI constants across both renderer sandbox and `seeddesk-theme-sdk`.
+    assert_eq!(HOST_MODULE_NAME, "seeddesk_theme_v1");
+    assert_eq!(sdk::HOST_MODULE_NAME, HOST_MODULE_NAME);
+    assert_eq!(THEME_WASM_ABI_VERSION, 1);
+    assert_eq!(sdk::THEME_WASM_ABI_VERSION, THEME_WASM_ABI_VERSION);
+    assert_eq!(
+        seeddesk_appearance::appearance::theme::bundle::BUNDLE_SCHEMA,
+        2
+    );
+
+    assert_eq!(HOST_ERR_FORBIDDEN, -1);
+    assert_eq!(HOST_ERR_WRONG_PHASE, -2);
+    assert_eq!(HOST_ERR_OUT_OF_RANGE, -3);
+    assert_eq!(HOST_ERR_BAD_MEMORY, -4);
+    assert_eq!(HOST_ERR_INVALID_INPUT, -5);
+    assert_eq!(HOST_ERR_BUDGET_EXCEEDED, -6);
+    assert_eq!(sdk::HOST_ERR_FORBIDDEN, HOST_ERR_FORBIDDEN);
+    assert_eq!(sdk::HOST_ERR_WRONG_PHASE, HOST_ERR_WRONG_PHASE);
+    assert_eq!(sdk::HOST_ERR_OUT_OF_RANGE, HOST_ERR_OUT_OF_RANGE);
+    assert_eq!(sdk::HOST_ERR_BAD_MEMORY, HOST_ERR_BAD_MEMORY);
+    assert_eq!(sdk::HOST_ERR_INVALID_INPUT, HOST_ERR_INVALID_INPUT);
+    assert_eq!(sdk::HOST_ERR_BUDGET_EXCEEDED, HOST_ERR_BUDGET_EXCEEDED);
+
+    assert_eq!(SANDBOX_WINDOW_RECT_BYTES, 28);
+    assert_eq!(sdk::SANDBOX_WINDOW_RECT_BYTES, SANDBOX_WINDOW_RECT_BYTES);
+    assert_eq!(CHROME_SLOT_INFO_BYTES, 64);
+    assert_eq!(sdk::CHROME_SLOT_INFO_BYTES, CHROME_SLOT_INFO_BYTES);
+
+    let host_events = [
+        (
+            WorldEvent::WindowMoved {
+                window_id: 1,
+                rect: [0.0; 4],
+                velocity: [0.0; 2],
+                timestamp_ms: 0.0,
+            },
+            sdk::WorldEvent::WindowMoved {
+                window_id: 1,
+                rect: [0.0; 4],
+                velocity: [0.0; 2],
+                timestamp_ms: 0.0,
+            },
+            1,
+        ),
+        (
+            WorldEvent::WindowOpened {
+                window_id: 2,
+                rect: [0.0; 4],
+                timestamp_ms: 0.0,
+            },
+            sdk::WorldEvent::WindowOpened {
+                window_id: 2,
+                rect: [0.0; 4],
+                timestamp_ms: 0.0,
+            },
+            2,
+        ),
+        (
+            WorldEvent::WindowClosed {
+                window_id: 3,
+                timestamp_ms: 0.0,
+            },
+            sdk::WorldEvent::WindowClosed {
+                window_id: 3,
+                timestamp_ms: 0.0,
+            },
+            3,
+        ),
+        (
+            WorldEvent::PointerMoved {
+                pos: [0.0; 2],
+                vel: [0.0; 2],
+                timestamp_ms: 0.0,
+            },
+            sdk::WorldEvent::PointerMoved {
+                pos: [0.0; 2],
+                vel: [0.0; 2],
+                timestamp_ms: 0.0,
+            },
+            4,
+        ),
+        (
+            WorldEvent::PointerButton {
+                button: 1,
+                pressed: true,
+                pos: [0.0; 2],
+                timestamp_ms: 0.0,
+            },
+            sdk::WorldEvent::PointerButton {
+                button: 1,
+                pressed: true,
+                pos: [0.0; 2],
+                timestamp_ms: 0.0,
+            },
+            5,
+        ),
+        (
+            WorldEvent::ControlStateChanged {
+                control_id: 6,
+                value: 1.0,
+            },
+            sdk::WorldEvent::ControlStateChanged {
+                control_id: 6,
+                value: 1.0,
+            },
+            6,
+        ),
+        (
+            WorldEvent::DisplayLayoutChanged {
+                output_id: 7,
+                bounds: [0.0; 4],
+                scale: 1.0,
+            },
+            sdk::WorldEvent::DisplayLayoutChanged {
+                output_id: 7,
+                bounds: [0.0; 4],
+                scale: 1.0,
+            },
+            7,
+        ),
+        (
+            WorldEvent::OverflowResync { dropped_count: 8 },
+            sdk::WorldEvent::OverflowResync { dropped_count: 8 },
+            8,
+        ),
+    ];
+    for (host_ev, sdk_ev, code) in host_events {
+        assert_eq!(host_ev.kind_code(), code);
+        assert_eq!(sdk_ev.kind_code(), code);
+    }
+
+    assert_eq!(ChromeSlotKind::PanelBarSpare as u32, 0);
+    assert_eq!(ChromeSlotKind::WindowTitleSpare as u32, 1);
+    assert_eq!(sdk::ChromeSlotKind::PanelBarSpare as u32, 0);
+    assert_eq!(sdk::ChromeSlotKind::WindowTitleSpare as u32, 1);
+
+    assert_eq!(sdk::WORLD_STEP_EXPORT, "world_step");
+    assert_eq!(sdk::WORLD_RENDER_EXPORT, "world_render_output");
+    assert_eq!(WINDOW_LATTICE_EXPORT, "eval_window_lattice");
+    assert_eq!(sdk::WINDOW_LATTICE_EXPORT, WINDOW_LATTICE_EXPORT);
+
+    // (c) Lock all 5 guest export signatures plus `memory` against both live
+    // instantiation (`ThemeSandboxFactory`, `WorldVmFactory`) and negative rejection.
+    let mut world_b = WasmBuilder::default();
+    world_b.add_exported_memory(1, Some(1));
+    world_b.add_func(&[], &[], &[], Vec::new(), Some("world_step"));
+    world_b.add_func(
+        &[ValType::I32],
+        &[],
+        &[],
+        Vec::new(),
+        Some("world_render_output"),
+    );
+    let mut lattice_body = Vec::new();
+    op_i32_const(0, &mut lattice_body);
+    world_b.add_func(
         &[
-            ValType::I64,
-            ValType::F32,
-            ValType::F32,
-            ValType::F32,
-            ValType::F32,
-            ValType::F32,
-            ValType::F32,
-            ValType::F32,
-            ValType::F32,
-            ValType::F32,
+            ValType::I32,
+            ValType::I32,
             ValType::F32,
             ValType::F32,
             ValType::F32,
             ValType::I32,
+            ValType::I32,
         ],
-        &[ValType::I64],
+        &[ValType::I32],
+        &[],
+        lattice_body,
+        Some("eval_window_lattice"),
     );
-    let mut body = Vec::new();
-    op_i64_const(0, &mut body);
-    for v in [
-        320.0f32, 80.0, 34.0, 8.5, 34.0, 0.24, 0.12, 0.15, 1.0, 0.86, 0.42, 0.95,
-    ] {
-        op_f32_const(v, &mut body);
-    }
-    op_i32_const(DecorationLayer::AmbientForeground as i32, &mut body);
-    op_call(fn_ros, &mut body);
-    op_drop(&mut body);
+    let world_wasm = world_b.finish();
+    let world_sandbox =
+        ThemeSandboxFactory::new(&world_wasm, ThemeSandboxConfig::default()).unwrap();
+    let world_factory = WorldVmFactory::new(&world_sandbox, EventModes::default())
+        .expect("world exports match frozen signatures")
+        .expect("world module recognized");
+    assert!(world_factory.bends_windows());
+    world_factory
+        .probe_instantiate()
+        .expect("world module instantiates with frozen exports + memory");
 
-    // 2. Rejected: thickness > outer_r * 0.75.
-    op_i64_const(0, &mut body);
-    for v in [
-        320.0f32, 80.0, 12.0, 10.0, 34.0, 0.0, 0.0, 0.0, 1.0, 0.86, 0.42, 0.95,
-    ] {
-        op_f32_const(v, &mut body);
-    }
-    op_i32_const(DecorationLayer::AmbientForeground as i32, &mut body);
-    op_call(fn_ros, &mut body);
-    op_drop(&mut body);
-
-    // 3. Rejected: outer_r <= 4.0.
-    op_i64_const(0, &mut body);
-    for v in [
-        320.0f32, 80.0, 3.0, 1.0, 34.0, 0.0, 0.0, 0.0, 1.0, 0.86, 0.42, 0.95,
-    ] {
-        op_f32_const(v, &mut body);
-    }
-    op_i32_const(DecorationLayer::AmbientForeground as i32, &mut body);
-    op_call(fn_ros, &mut body);
-    op_drop(&mut body);
-
-    b.add_func(&[], &[], &[], body, Some("tick"));
-
-    let mut sandbox = ThemeSandbox::new(&b.finish(), ThemeSandboxConfig::default()).unwrap();
-    let res = sandbox.tick(
-        &SandboxFrameInput::default(),
-        &HostProtectedZones::default(),
+    let mut tick_b = WasmBuilder::default();
+    tick_b.add_exported_memory(1, Some(1));
+    tick_b.add_func(&[], &[], &[], Vec::new(), Some("tick"));
+    tick_b.add_func(
+        &[
+            ValType::I32,
+            ValType::F32,
+            ValType::F32,
+            ValType::F32,
+            ValType::F32,
+        ],
+        &[],
+        &[],
+        Vec::new(),
+        Some("on_event"),
     );
-    assert!(!res.quarantined);
-    assert_eq!(
-        res.decorations.len(),
-        1,
-        "only the valid 3D rosette should be emitted"
-    );
-    match &res.decorations[0].node.kind {
-        NodeKind::Mesh3D {
-            bounds,
-            vertices,
-            indices,
-            material,
-            lights,
-        } => {
-            assert!(bounds.is_valid() && bounds.width > 50.0 && bounds.height > 50.0);
-            assert!(
-                vertices.len() >= 180 && indices.len() == vertices.len(),
-                "expected 12-petal sculpted rosette mesh, got {} verts",
-                vertices.len()
-            );
-            assert!(material.metallic > 0.55 && material.metallic < 0.75);
-            assert_eq!(lights.len(), 2);
+    let tick_wasm = tick_b.finish();
+    let tick_factory = ThemeSandboxFactory::new(&tick_wasm, ThemeSandboxConfig::default()).unwrap();
+    let _tick_instance = tick_factory
+        .instantiate()
+        .expect("tick + on_event + memory match frozen signatures");
+
+    // Inspect the compiled exports directly via `wasmi::Module::exports` and lock all 5 + memory.
+    let inspect_exports = |wasm: &[u8]| -> BTreeMap<String, (Vec<WVal>, Vec<WVal>)> {
+        let module = wasmi::Module::new(&engine, wasm).unwrap();
+        let mut funcs = BTreeMap::new();
+        let mut saw_memory = false;
+        for export in module.exports() {
+            match export.ty() {
+                wasmi::ExternType::Func(ty) => {
+                    funcs.insert(
+                        export.name().to_owned(),
+                        (ty.params().to_vec(), ty.results().to_vec()),
+                    );
+                }
+                wasmi::ExternType::Memory(_) => {
+                    assert_eq!(export.name(), "memory");
+                    saw_memory = true;
+                }
+                other => panic!("unexpected export `{}`: {other:?}", export.name()),
+            }
         }
-        other => panic!("expected Mesh3D rosette, got {other:?}"),
-    }
+        assert!(saw_memory, "guest module must export `memory`");
+        funcs
+    };
+
+    let mut observed_exports = inspect_exports(&world_wasm);
+    observed_exports.extend(inspect_exports(&tick_wasm));
+    let expected_exports = to_map(&[
+        ("world_step", &[], &[]),
+        ("world_render_output", &[WVal::I32], &[]),
+        (
+            "eval_window_lattice",
+            &[
+                WVal::I32,
+                WVal::I32,
+                WVal::F32,
+                WVal::F32,
+                WVal::F32,
+                WVal::I32,
+                WVal::I32,
+            ],
+            &[WVal::I32],
+        ),
+        ("tick", &[], &[]),
+        (
+            "on_event",
+            &[WVal::I32, WVal::F32, WVal::F32, WVal::F32, WVal::F32],
+            &[],
+        ),
+    ]);
+    assert_eq!(observed_exports.len(), 5);
+    assert_eq!(observed_exports, expected_exports);
+
+    // Negative check: mutating any of the 5 guest export signatures must be rejected.
+    let mut bad_step = WasmBuilder::default();
+    bad_step.add_func(&[ValType::I32], &[], &[], Vec::new(), Some("world_step"));
+    bad_step.add_func(
+        &[ValType::I32],
+        &[],
+        &[],
+        Vec::new(),
+        Some("world_render_output"),
+    );
+    let bad_step_factory =
+        ThemeSandboxFactory::new(&bad_step.finish(), ThemeSandboxConfig::default()).unwrap();
+    assert!(WorldVmFactory::new(&bad_step_factory, EventModes::default()).is_err());
+
+    let mut bad_render = WasmBuilder::default();
+    bad_render.add_func(&[], &[], &[], Vec::new(), Some("world_step"));
+    bad_render.add_func(&[], &[], &[], Vec::new(), Some("world_render_output"));
+    let bad_render_factory =
+        ThemeSandboxFactory::new(&bad_render.finish(), ThemeSandboxConfig::default()).unwrap();
+    assert!(WorldVmFactory::new(&bad_render_factory, EventModes::default()).is_err());
+
+    let mut bad_lattice = WasmBuilder::default();
+    bad_lattice.add_func(&[], &[], &[], Vec::new(), Some("world_step"));
+    bad_lattice.add_func(
+        &[ValType::I32],
+        &[],
+        &[],
+        Vec::new(),
+        Some("world_render_output"),
+    );
+    bad_lattice.add_func(&[], &[], &[], Vec::new(), Some("eval_window_lattice"));
+    let bad_lattice_factory =
+        ThemeSandboxFactory::new(&bad_lattice.finish(), ThemeSandboxConfig::default()).unwrap();
+    assert!(WorldVmFactory::new(&bad_lattice_factory, EventModes::default()).is_err());
+
+    let mut bad_tick = WasmBuilder::default();
+    bad_tick.add_func(&[ValType::I32], &[], &[], Vec::new(), Some("tick"));
+    let bad_tick_factory =
+        ThemeSandboxFactory::new(&bad_tick.finish(), ThemeSandboxConfig::default()).unwrap();
+    assert!(bad_tick_factory.instantiate().is_err());
+
+    let mut bad_event = WasmBuilder::default();
+    bad_event.add_func(&[], &[], &[], Vec::new(), Some("tick"));
+    bad_event.add_func(&[ValType::I32], &[], &[], Vec::new(), Some("on_event"));
+    let bad_event_factory =
+        ThemeSandboxFactory::new(&bad_event.finish(), ThemeSandboxConfig::default()).unwrap();
+    assert!(bad_event_factory.instantiate().is_err());
 }

@@ -23,6 +23,16 @@ use super::*;
 use anyhow::ensure;
 
 pub const MAX_PARTICLE_EMITTERS: usize = 32;
+/// Maximum number of custom particle sprite bitmaps carried on a [`GpuScene`].
+pub const MAX_CUSTOM_PARTICLE_SPRITES: usize = 16;
+/// Minimum width or height (in texels) of a [`CustomParticleSprite`] bitmap (includes 1-texel
+/// transparent border on every side).
+pub const MIN_CUSTOM_PARTICLE_SPRITE_DIM: u32 = 4;
+/// Maximum width or height (in texels) of a [`CustomParticleSprite`] bitmap.
+pub const MAX_CUSTOM_PARTICLE_SPRITE_DIM: u32 = 64;
+/// Maximum raw RGBA8 byte length of one [`CustomParticleSprite`] bitmap (`64 * 64 * 4`).
+pub const MAX_CUSTOM_PARTICLE_SPRITE_BYTES: usize =
+    (MAX_CUSTOM_PARTICLE_SPRITE_DIM * MAX_CUSTOM_PARTICLE_SPRITE_DIM * 4) as usize;
 /// The most particles one emitter may have alive at once.
 pub const MAX_EMITTER_PARTICLES: u32 = 256;
 /// The most particles a whole scene may have alive at once.
@@ -171,6 +181,91 @@ pub struct ParticleCarrier {
     pub rides: bool,
 }
 
+/// One deterministic premultiplied RGBA8 template bitmap for a theme's declarative custom particle
+/// sprite. Channels encode premultiplied `(tint * a, highlight * a, rim * a, a)` in `0..=255`,
+/// with a 1-texel transparent outer border around normalized `[-1.0, 1.0]` sprite space.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CustomParticleSprite {
+    /// Non-zero stable content hash identifying this template bitmap.
+    pub id: u64,
+    pub width: u32,
+    pub height: u32,
+    /// Whether tumbling particles darken on edge-on and back-face orientations (`flip < 0`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tumble_shade: bool,
+    /// Tightly packed row-major premultiplied RGBA8 bytes (`width * height * 4`).
+    #[serde(
+        serialize_with = "crate::desktop_protocol::catalog::serialize_base64_arc_bytes",
+        deserialize_with = "deserialize_custom_sprite_bytes"
+    )]
+    pub rgba: Arc<[u8]>,
+}
+
+fn deserialize_custom_sprite_bytes<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Arc<[u8]>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    crate::desktop_protocol::catalog::deserialize_bounded_base64_arc_bytes::<
+        D,
+        MAX_CUSTOM_PARTICLE_SPRITE_BYTES,
+    >(deserializer)
+}
+
+impl CustomParticleSprite {
+    pub fn validate(&self) -> Result<()> {
+        validate_custom_particle_sprite_bitmap(self.id, self.width, self.height, &self.rgba)
+    }
+}
+
+/// Validates a custom particle sprite's identity, dimensions, byte length, premultiplied channel
+/// invariant (`r, g, b <= a`), and strictly transparent 1-texel outer border.
+pub fn validate_custom_particle_sprite_bitmap(
+    id: u64,
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+) -> Result<()> {
+    ensure!(id != 0, "custom particle sprite id must be non-zero");
+    ensure!(
+        (MIN_CUSTOM_PARTICLE_SPRITE_DIM..=MAX_CUSTOM_PARTICLE_SPRITE_DIM).contains(&width)
+            && (MIN_CUSTOM_PARTICLE_SPRITE_DIM..=MAX_CUSTOM_PARTICLE_SPRITE_DIM).contains(&height),
+        "custom particle sprite dimensions {width}x{height} outside \
+         {MIN_CUSTOM_PARTICLE_SPRITE_DIM}..={MAX_CUSTOM_PARTICLE_SPRITE_DIM}"
+    );
+    let expected = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|px| px.checked_mul(4))
+        .ok_or_else(|| anyhow::anyhow!("custom particle sprite byte size overflow"))?;
+    ensure!(
+        rgba.len() == expected && expected <= MAX_CUSTOM_PARTICLE_SPRITE_BYTES,
+        "custom particle sprite carries {} bytes, expected {expected}",
+        rgba.len()
+    );
+    let w = width as usize;
+    let h = height as usize;
+    for y in 0..h {
+        let on_edge_y = y == 0 || y + 1 == h;
+        for x in 0..w {
+            let idx = (y * w + x) * 4;
+            let [r, g, b, a] = [rgba[idx], rgba[idx + 1], rgba[idx + 2], rgba[idx + 3]];
+            ensure!(
+                r <= a && g <= a && b <= a,
+                "custom particle sprite texel at ({x},{y}) violates premultiplied invariant"
+            );
+            if on_edge_y || x == 0 || x + 1 == w {
+                ensure!(
+                    r == 0 && g == 0 && b == 0 && a == 0,
+                    "custom particle sprite border texel at ({x},{y}) must be transparent"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Units: scene units, microseconds, millidegrees clockwise from +X, permille shares, straight
 /// RGBA.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -183,6 +278,10 @@ pub struct ParticleEmitter {
     #[serde(default)]
     pub layer: ParticleLayer,
     pub sprite: ParticleSprite,
+    /// Optional content ID into [`GpuScene::custom_particle_sprites`]; overrides `sprite` when
+    /// present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_sprite: Option<u64>,
     pub spawn: ParticleSpawn,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub carrier: Option<ParticleCarrier>,
@@ -261,6 +360,8 @@ pub struct ParticleEmitter {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Particle {
     pub sprite: ParticleSprite,
+    /// Optional content ID into [`GpuScene::custom_particle_sprites`]; overrides `sprite`.
+    pub custom_sprite: Option<u64>,
     pub layer: ParticleLayer,
     /// Its middle, in scene units.
     pub centre: [f64; 2],
@@ -551,6 +652,7 @@ impl ParticleEmitter {
         }
         Some(Particle {
             sprite: self.sprite,
+            custom_sprite: self.custom_sprite,
             layer: self.layer,
             centre,
             length: length.max(size),
@@ -623,6 +725,10 @@ impl ParticleEmitter {
     }
 
     pub fn validate(&self) -> Result<()> {
+        ensure!(
+            self.custom_sprite != Some(0),
+            "particle emitter custom_sprite id must be non-zero"
+        );
         let grid = i64::from(MAX_DESKTOP_COORDINATE) * i64::from(SCENE_UNITS_PER_PIXEL);
         let on_grid = |point: &[i32; 2]| point.iter().all(|value| i64::from(*value).abs() <= grid);
         let rectangle_fits = |rectangle: &SceneRect| {
@@ -711,6 +817,26 @@ impl ParticleEmitter {
 }
 
 pub fn validate_particles(emitters: &[ParticleEmitter]) -> Result<()> {
+    validate_particles_with_sprites(emitters, &[])
+}
+
+pub fn validate_particles_with_sprites(
+    emitters: &[ParticleEmitter],
+    sprites: &[CustomParticleSprite],
+) -> Result<()> {
+    ensure!(
+        sprites.len() <= MAX_CUSTOM_PARTICLE_SPRITES,
+        "GPU scene exceeds its custom particle sprite limit ({MAX_CUSTOM_PARTICLE_SPRITES})"
+    );
+    let mut seen_sprites = BTreeSet::new();
+    for sprite in sprites {
+        sprite.validate()?;
+        ensure!(
+            seen_sprites.insert(sprite.id),
+            "GPU scene declares duplicate custom particle sprite id {}",
+            sprite.id
+        );
+    }
     ensure!(
         emitters.len() <= MAX_PARTICLE_EMITTERS,
         "GPU scene exceeds its particle emitter limit"
@@ -718,6 +844,12 @@ pub fn validate_particles(emitters: &[ParticleEmitter]) -> Result<()> {
     let mut alive = 0_u32;
     for emitter in emitters {
         emitter.validate()?;
+        if let Some(sprite_id) = emitter.custom_sprite {
+            ensure!(
+                seen_sprites.contains(&sprite_id),
+                "particle emitter references undefined custom particle sprite id {sprite_id}"
+            );
+        }
         alive = alive.saturating_add(emitter.capacity());
     }
     ensure!(

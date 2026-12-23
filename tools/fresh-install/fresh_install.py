@@ -1239,6 +1239,34 @@ class Step:
     name: str
     seconds: float = 0.0
     outcome: str = "not run"
+    branch: str | None = None
+
+
+# A footprint run that also checks the desktop goes on twice from the disk its guest left when it shut down after the
+# stop: these names mark the steps and results of each.
+FOOTPRINT_BRANCH = "footprint"
+DESKTOP_CHECKS_BRANCH = "desktop-checks"
+
+
+@dataclass
+class DiskBranch:
+    disk: Path
+    firmware: list[str] = field(default_factory=list)
+    forked: bool = False
+    outcome: str = "not run"
+    error: str | None = None
+    commands: list[dict] | None = None
+    artifacts: str | None = None
+    extra: tuple[str, ...] = ()
+
+
+def fork_disk(overlay: Path, branches: dict[str, DiskBranch], profile) -> None:
+    """Start every branch from the closed `overlay`, each with its own copy of the firmware variables. The caller's
+    guest has shut itself down and its QEMU has exited; nothing may write to `overlay` from here on."""
+    for branch in branches.values():
+        branch.firmware = guest_harness.create_overlay(sys.modules[__name__], overlay, branch.disk, profile)
+    for branch in branches.values():
+        branch.forked = True
 
 
 class FootprintRecorder:
@@ -1562,7 +1590,8 @@ def measurement_verdict(footprints: FootprintRecorder | None, uninstall: bool, e
     return "passed"
 
 
-def reboot_guest(guest: Guest, label: str, *, desktop: bool = True) -> None:
+def reboot_guest(guest: Guest, label: str, *, desktop: bool = True, powered_off=None) -> None:
+    """Reboot the guest. `powered_off` runs between its own shutdown and the next start, with its disk closed."""
     # -no-reboot exits QEMU. Do not accept SSH from the previous boot.
     machine = guest.machine
     with suppress(subprocess.TimeoutExpired):
@@ -1572,6 +1601,8 @@ def reboot_guest(guest: Guest, label: str, *, desktop: bool = True) -> None:
     machine.stop()
     artifacts = machine.artifacts
     (artifacts / "serial.log").rename(artifacts / f"serial-before-{label}.log")
+    if powered_off is not None:
+        powered_off()
     machine.start()
     guest.wait_for_ssh(BOOT_SECONDS)
     if desktop:
@@ -2082,8 +2113,8 @@ def screen_sharing(guest: Guest, environment: dict) -> None:
             raise stop_error
 
 
-# Silent host audio backend providing a playback monitor (system sound) and mic; added only on
-# non-footprint recording runs so stock and footprint guests keep matching hardware.
+# Silent host audio backend providing a playback monitor (system sound) and mic; added only to the
+# guest that records, never to a measured one, so stock and footprint guests keep matching hardware.
 RECORDING_AUDIO_DEVICES = ("-audiodev", "none,id=recording-audio", "-device", "ich9-intel-hda",
                            "-device", "hda-duplex,audiodev=recording-audio")
 RECORDING_SECONDS = 6
@@ -2205,19 +2236,55 @@ def post_install_stages(guest: Guest, step) -> None:
     step("close the probe terminal", close_terminal)
 
 
+def evidence_stages(guest: Guest, step, stages) -> None:
+    for title, name, command, sudo in stages:
+        step(title, lambda name=name, command=command, sudo=sudo: guest.run(name, command, sudo=sudo))
+
+
+def login_screen_stages(guest: Guest, step, profile) -> None:
+    step("log in to SeedDesk at the login screen after a reboot", lambda: log_in_at_login_screen(guest, profile))
+    evidence_stages(guest, step, profile.login_evidence_steps)
+
+
 def desktop_stages(guest: Guest, step, profile) -> None:
     post_install_stages(guest, step)
-    for title, name, command, sudo in profile.installed_evidence_steps:
-        step(title, lambda name=name, command=command, sudo=sudo: guest.run(name, command, sudo=sudo))
+    evidence_stages(guest, step, profile.installed_evidence_steps)
     if profile.recording_evidence:
         step("screen recording with sound", lambda: record_screen_with_sound(guest))
     if profile.display_manager is None:
         log(f"The {profile.description} guest profile names no display-manager login recipe, "
             "so the login at the login screen after a reboot is not checked.")
         return
-    step("log in to SeedDesk at the login screen after a reboot", lambda: log_in_at_login_screen(guest, profile))
-    for title, name, command, sudo in profile.login_evidence_steps:
-        step(title, lambda name=name, command=command, sudo=sudo: guest.run(name, command, sudo=sudo))
+    login_screen_stages(guest, step, profile)
+
+
+def desktop_checks_branch(guest: Guest, step, profile) -> None:
+    """The checks that would change what a footprint run measures, on that run's own forked disk."""
+    machine = guest.machine
+
+    def boot() -> None:
+        machine.start()
+        guest.wait_for_ssh(BOOT_SECONDS)
+        guest.wait_for_desktop(BOOT_SECONDS)
+
+    try:
+        step("boot the desktop-checks branch", boot)
+        login_screen_stages(guest, step, profile)
+        evidence_stages(guest, step, profile.installed_evidence_steps)
+        if profile.recording_evidence:
+            step("screen recording with sound", lambda: record_screen_with_sound(guest))
+    except (Failure, ValueError, OSError, subprocess.SubprocessError):
+        machine.screenshot("failure")
+        capture_desktop_failure(guest)
+        raise
+    finally:
+        try:
+            if profile.access_denials_command:
+                with suppress(Failure, subprocess.TimeoutExpired, OSError):
+                    guest.run("access-denials-desktop-checks", profile.access_denials_command, sudo=True,
+                              timeout=BOOT_SECONDS)
+        finally:
+            machine.stop()
 
 
 def collect_install_report(guest: Guest) -> None:
@@ -2258,8 +2325,16 @@ def run(arguments: argparse.Namespace) -> int:
     artifacts = getattr(arguments, "artifact_directory", None) or artifacts_for(profile.artifact_prefix + arguments.command)
     with execution.cache_lock(cache, "iso-and-key"):
         key = ensure_key(cache)
-    overlay = (getattr(arguments, "working_directory", None) or artifacts) / "guest.qcow2"
-    variables = overlay.with_suffix(overlay.suffix + ".vars.fd")
+    overlay = (getattr(arguments, "working_directory", None) or artifacts) / execution.GUEST_DISK
+    branches: dict[str, DiskBranch] = {}
+    if getattr(arguments, "desktop_checks_after_footprint", False):
+        branches = {FOOTPRINT_BRANCH: DiskBranch(overlay.with_name(execution.FOOTPRINT_DISK)),
+                    DESKTOP_CHECKS_BRANCH: DiskBranch(overlay.with_name(execution.DESKTOP_CHECKS_DISK),
+                                                      artifacts=DESKTOP_CHECKS_BRANCH,
+                                                      extra=RECORDING_AUDIO_DEVICES if profile.recording_evidence else ())}
+    active_branch: str | None = None
+    # Whether this guest's part came to its own end, passed or failed, instead of being interrupted.
+    settled = False
     firmware = guest_harness.create_overlay(sys.modules[__name__], installed, overlay, profile, require_template=True)
     recording = profile.recording_evidence and not control and not getattr(arguments, "footprint", False)
     machine = Machine(overlay, artifacts, arguments.memory_mib, arguments.cpus, arguments.display, firmware=firmware,
@@ -2276,7 +2351,7 @@ def run(arguments: argparse.Namespace) -> int:
     launch = "run" if arguments.validated else "run-fast"
 
     def step(name: str, action) -> None:
-        record = Step(name)
+        record = Step(name, branch=active_branch)
         steps.append(record)
         log(f"Step: {name}")
         began = time.monotonic()
@@ -2307,8 +2382,33 @@ def run(arguments: argparse.Namespace) -> int:
             raise Failure(f"the guest's checkout has tree {committed}, not {tree}")
         checked_out.append(revision)
 
-    def reboot(label: str) -> None:
-        reboot_guest(guest, label)
+    def reboot(label: str, **options) -> None:
+        reboot_guest(guest, label, **options)
+
+    def fork() -> None:
+        nonlocal active_branch
+        fork_disk(overlay, branches, profile)
+        # This guest goes on with the footprint; its hardware stays what every earlier snapshot saw.
+        machine.disk, machine.firmware = branches[FOOTPRINT_BRANCH].disk, branches[FOOTPRINT_BRANCH].firmware
+        active_branch = FOOTPRINT_BRANCH
+
+    def check_desktop_branch() -> None:
+        nonlocal active_branch, verdict, failure_detail
+        branch = branches[DESKTOP_CHECKS_BRANCH]
+        active_branch, branch.outcome = DESKTOP_CHECKS_BRANCH, "failed"
+        branch_artifacts = artifacts / DESKTOP_CHECKS_BRANCH
+        branch_artifacts.mkdir()
+        branch_guest = Guest(Machine(branch.disk, branch_artifacts, arguments.memory_mib, arguments.cpus, arguments.display,
+                                     firmware=branch.firmware, extra=list(branch.extra)), key)
+        branch.commands = branch_guest.command_results
+        try:
+            desktop_checks_branch(branch_guest, step, profile)
+            branch.outcome = "passed"
+        except (Failure, ValueError, OSError, subprocess.SubprocessError) as error:
+            branch.error = str(error)
+            verdict = "failed"
+            failure_detail = (failure_detail + "; " if failure_detail else "") + "desktop checks: " + branch.error
+            log(f"Desktop checks failed: {error}")
 
     def probes() -> None:
         def prepare():
@@ -2333,8 +2433,7 @@ def run(arguments: argparse.Namespace) -> int:
         step("boot", lambda: (guest.wait_for_ssh(BOOT_SECONDS), guest.wait_for_desktop(BOOT_SECONDS)))
         machine.screenshot("before")
         if not control:
-            for title, name, command, sudo in profile.pre_upgrade_evidence_steps:
-                step(title, lambda name=name, command=command, sudo=sudo: guest.run(name, command, sudo=sudo))
+            evidence_stages(guest, step, profile.pre_upgrade_evidence_steps)
         prepare_stock(guest, step, reboot, profile, holds=stock_holds)
         if control:
             probes()
@@ -2374,6 +2473,7 @@ def run(arguments: argparse.Namespace) -> int:
         if not control and not package_mode:
             if footprints:
                 post_install_stages(guest, step)
+                evidence_stages(guest, step, profile.running_evidence_steps)
             else:
                 desktop_stages(guest, step, profile)
             if getattr(arguments, "installed_recovery", False):
@@ -2392,7 +2492,7 @@ def run(arguments: argparse.Namespace) -> int:
             stop_label = "after-stop-via-login-unit" if login_unit_stop else "after-stop"
             step("footprint " + stop_label, lambda: footprints.capture(stop_label))
             if arguments.footprint_reboot:
-                step("reboot after stop", lambda: reboot("after-reboot"))
+                step("reboot after stop", lambda: reboot("after-reboot", **({"powered_off": fork} if branches else {})))
                 reboot_label = "after-reboot-via-login-unit" if login_unit_stop else "after-reboot"
                 step("footprint " + reboot_label, lambda: footprints.capture(reboot_label))
             if arguments.uninstall:
@@ -2411,6 +2511,7 @@ def run(arguments: argparse.Namespace) -> int:
         if root_operation_refusals:
             verdict = "failed"
             failure_detail = "Account-mode root operations are unavailable on this fresh host; the documented controller is absent."
+        settled = True
     except Failure as error:
         failure_detail = str(error)
         log(f"Failed: {error}")
@@ -2422,6 +2523,7 @@ def run(arguments: argparse.Namespace) -> int:
                     capture_missing_root_operations(guest, step, root_operation_refusals)
                 except (Failure, ValueError, OSError, subprocess.TimeoutExpired) as probe_error:
                     log(f"Could not capture root-operation refusals: {probe_error}")
+        settled = True
     finally:
         def finish_scenario(title: str, label: str, action) -> None:
             nonlocal verdict, failure_detail
@@ -2449,44 +2551,70 @@ def run(arguments: argparse.Namespace) -> int:
         with suppress(Failure, subprocess.TimeoutExpired, OSError):
             atomic_file.write_text(artifacts / "disk.txt", guest.output("df -h /" if control else "df -h / && du -sh SeedDesk/target || true"))
         machine.stop()
-        summary = {
-            "error": failure_detail, "verdict": verdict, "mode": arguments.command, "revision": revision, "launch": None if control or package_mode else launch,
-            "required_proxy": getattr(arguments, "required_proxy", False),
-            "installed_recovery": getattr(arguments, "installed_recovery", False),
-            "update_notices": getattr(arguments, "update_notices", False),
-            "answer_prompt": arguments.answer_prompt, "idle_seconds": arguments.idle_seconds if control else None,
-            "image": installed.name, "memory_mib": arguments.memory_mib, "cpus": arguments.cpus,
-            "footprint": footprints.records if footprints else None,
-            "footprint_complete": footprints.complete if footprints else None,
-            "installation": footprints.installation_results if footprints and not control else None,
-            "uninstall": footprints.uninstall_results if arguments.uninstall and footprints else None,
-            "control": footprints.uninstall_results if control and footprints else None,
-            "stock_holds": stock_holds, "stock_measurement": stock_measurement or None,
-            "commands": guest.command_results,
-            "root_operation_refusals": root_operation_refusals,
-            "steps": [{"name": record.name, "outcome": record.outcome, "seconds": round(record.seconds)}
-                      for record in steps],
-        }
-        if profile.record_recipe:
-            summary.update(profile=profile.name, medium_date=profile.medium_date, package_snapshot=profile.package_snapshot, run_expected=profile.run_expected)
-        arguments.measurement_verdict = verdict
-        if getattr(arguments, "artifact_directory", None) is not None:
-            # Preserve the lifecycle fields until the outer owner records the
-            # final exit status; a kill between these writes is not a pass.
-            previous = json.loads((artifacts / "summary.json").read_text())
-            previous.update(summary)
-            previous["verdict"] = "running"
-            summary = previous
-        atomic_file.write_text(artifacts / "summary.json", json.dumps(summary, indent=2) + "\n")
-        if arguments.keep:
-            log(f"Kept the guest's disk {overlay}; {artifacts / 'qemu-command.txt'} starts it again.")
-        else:
-            overlay.unlink(missing_ok=True)
-            variables.unlink(missing_ok=True)
-        log(f"Stock control: {verdict}." if control else f"Fresh install of {revision[:12]} with sudo make {launch}: {verdict}.")
-        for record in steps:
-            log(f"  {record.name}: {record.outcome} after {record.seconds / 60:.1f} min")
-        log(f"Artifacts: {artifacts}")
+        try:
+            if branches and branches[FOOTPRINT_BRANCH].forked:
+                # This guest's QEMU has exited, so the second one never runs beside it.
+                branches[FOOTPRINT_BRANCH].outcome = verdict
+                if settled:
+                    check_desktop_branch()
+        finally:
+            summary = {
+                "error": failure_detail, "verdict": verdict, "mode": arguments.command, "revision": revision, "launch": None if control or package_mode else launch,
+                "required_proxy": getattr(arguments, "required_proxy", False),
+                "installed_recovery": getattr(arguments, "installed_recovery", False),
+                "update_notices": getattr(arguments, "update_notices", False),
+                "answer_prompt": arguments.answer_prompt, "idle_seconds": arguments.idle_seconds if control else None,
+                "image": installed.name, "memory_mib": arguments.memory_mib, "cpus": arguments.cpus,
+                "footprint": footprints.records if footprints else None,
+                "footprint_complete": footprints.complete if footprints else None,
+                "installation": footprints.installation_results if footprints and not control else None,
+                "uninstall": footprints.uninstall_results if arguments.uninstall and footprints else None,
+                "control": footprints.uninstall_results if control and footprints else None,
+                "stock_holds": stock_holds, "stock_measurement": stock_measurement or None,
+                "commands": guest.command_results,
+                "root_operation_refusals": root_operation_refusals,
+                "steps": [{"name": record.name, "outcome": record.outcome, "seconds": round(record.seconds)}
+                          for record in steps],
+            }
+            if branches:
+                try:
+                    usage = execution.disk_usage({"parent": overlay, **{name: branch.disk for name, branch in branches.items()}})
+                except OSError as error:
+                    log(f"Could not measure the branch disks: {error}")
+                    usage = {}
+                for record, entry in zip(steps, summary["steps"]):
+                    if record.branch is not None:
+                        entry["branch"] = record.branch
+                summary["branches"] = {name: {
+                    "outcome": branch.outcome, "error": branch.error, "forked": branch.forked,
+                    "seconds": round(sum(record.seconds for record in steps if record.branch == name)),
+                    "sound_card": bool(branch.extra), "artifacts": branch.artifacts, "commands": branch.commands,
+                    "disk": branch.disk.name, "disk_usage": usage.get(name)} for name, branch in branches.items()}
+                summary["branch_parent_disk_usage"] = usage.get("parent")
+            if profile.record_recipe:
+                summary.update(profile=profile.name, medium_date=profile.medium_date, package_snapshot=profile.package_snapshot, run_expected=profile.run_expected)
+            arguments.measurement_verdict = verdict
+            if getattr(arguments, "artifact_directory", None) is not None:
+                # Preserve the lifecycle fields until the outer owner records the
+                # final exit status; a kill between these writes is not a pass.
+                previous = json.loads((artifacts / "summary.json").read_text())
+                previous.update(summary)
+                previous["verdict"] = "running"
+                summary = previous
+            atomic_file.write_text(artifacts / "summary.json", json.dumps(summary, indent=2) + "\n")
+            if arguments.keep:
+                log(f"Kept the guest's disk {machine.disk}; {artifacts / 'qemu-command.txt'} starts it again.")
+                if machine.disk != overlay:
+                    log(f"Kept {overlay} too, which the branch disks need, and {branches[DESKTOP_CHECKS_BRANCH].disk}; "
+                        f"{DESKTOP_CHECKS_BRANCH}/qemu-command.txt starts that one if its checks ran.")
+            else:
+                for disk in (overlay, *(branch.disk for branch in branches.values())):
+                    disk.unlink(missing_ok=True)
+                    disk.with_suffix(disk.suffix + execution.FIRMWARE_SUFFIX).unlink(missing_ok=True)
+            log(f"Stock control: {verdict}." if control else f"Fresh install of {revision[:12]} with sudo make {launch}: {verdict}.")
+            for record in steps:
+                log(f"  {record.name}: {record.outcome} after {record.seconds / 60:.1f} min")
+            log(f"Artifacts: {artifacts}")
     return 0 if verdict == "passed" else 1
 
 
@@ -2552,6 +2680,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                             help="snapshot system state before dependencies, after dependencies, running and stopped")
     run_parser.add_argument("--footprint-reboot", action="store_true",
                             help="with --footprint, reboot after stop and snapshot the persistent state")
+    run_parser.add_argument("--desktop-checks-after-footprint", action="store_true",
+                            help="with --footprint --footprint-reboot, also check the login at the login screen and the "
+                                 "profile's desktop evidence, on a separate copy of the disk forked when the guest shut "
+                                 "down after the stop; the measured guest never sees them")
     run_parser.add_argument("--uninstall", action="store_true",
                             help="with --footprint --footprint-reboot, purge system/user state including settings, review package removal without applying it, then compare before/after reboot to stock")
     add_guest_options(run_parser, free_help="GiB required on the working filesystem (minimum/default: 150), plus 1 GiB in cache; requirements add when both share a filesystem",
@@ -2680,6 +2812,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             parser.error("this guest profile does not support uninstall measurements")
         if arguments.footprint_reboot and not arguments.footprint:
             parser.error("--footprint-reboot requires --footprint")
+        if arguments.desktop_checks_after_footprint:
+            if not arguments.footprint_reboot:
+                parser.error("--desktop-checks-after-footprint requires --footprint --footprint-reboot; "
+                             "its disk is forked at that reboot")
+            if guest_profiles.selected(arguments).display_manager is None:
+                parser.error("--desktop-checks-after-footprint needs a guest recipe with a password-login recipe")
         if arguments.uninstall and not arguments.footprint:
             parser.error("--uninstall requires --footprint")
         if arguments.uninstall and not arguments.footprint_reboot:
@@ -2874,6 +3012,8 @@ def _sds_history_key(profile: guest_profiles.GuestProfile, arguments: argparse.N
                 parts.append("footprint-reboot")
             elif getattr(arguments, "footprint", False):
                 parts.append("footprint")
+            if getattr(arguments, "desktop_checks_after_footprint", False):
+                parts.append("desktop")
         elif command == "packages":
             parts.append("packages")
             if getattr(arguments, "required_proxy", False):
@@ -2973,7 +3113,7 @@ def _prune_sds_cache(
                 for boot in entry.glob("seeddesk-fresh-boot-*"):
                     if boot.is_dir() and not boot.is_symlink():
                         shutil.rmtree(boot)
-                for name in ("guest.qcow2", "guest.qcow2.vars.fd", ".attempt.json"):
+                for name in (*execution.WORKING_DISK_FILES, ".attempt.json"):
                     target = entry / name
                     if target.is_file() and not target.is_symlink():
                         target.unlink()
@@ -3091,8 +3231,8 @@ def admitted_run(arguments: argparse.Namespace) -> int:
                         "base_image": image,
                         "base_firmware": image.with_suffix(image.suffix + ".vars.fd"),
                         "building_image": image.with_suffix(image.suffix + ".building"),
-                        "guest_image": working / "guest.qcow2",
-                        "guest_firmware": working / "guest.qcow2.vars.fd",
+                        "guest_image": working / execution.GUEST_DISK,
+                        "guest_firmware": working / (execution.GUEST_DISK + execution.FIRMWARE_SUFFIX),
                     })
                 except OSError as caught:
                     storage = {"error": str(caught)}

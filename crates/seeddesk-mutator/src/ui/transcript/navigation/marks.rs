@@ -48,8 +48,10 @@ pub(crate) fn transcript_mark_card_lines(
         let mut text = String::new();
         for at in line.text.chars() {
             match message_inlay_at_mark(&block.inlays, at).map(|inlay| &inlay.kind) {
-                Some(MessageInlayKind::Picture(_)) => text.push_str(TRANSCRIPT_MARK_CARD_PICTURE),
-                Some(MessageInlayKind::Video(_)) => text.push_str("[video]"),
+                Some(MessageInlayKind::Picture(_)) => text.push_str(transcript_mark_card_picture()),
+                Some(MessageInlayKind::Video(_)) => text.push_str(
+                    crate::ui::view::panels_localization::text("transcript.video"),
+                ),
                 Some(MessageInlayKind::Widget { label }) => {
                     text.push('[');
                     text.push_str(label);

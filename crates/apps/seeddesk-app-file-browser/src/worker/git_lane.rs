@@ -12,7 +12,9 @@
 //! Between questions the lane follows the repository's own directory — its
 //! `HEAD`, its index, a merge or a rebase coming and going — and the refs of
 //! the branch and its upstream, so a commit, a checkout, a `git add` or a
-//! fetch made in a terminal is shown without anybody looking again. A change
+//! fetch made in a terminal is shown without anybody looking again. One such
+//! command changes several of them, and a rebase does so for seconds, so Git is
+//! asked again once they come to rest ([`Settle`]). A change
 //! to a file in the work tree is not announced here: the window follows the
 //! folder it shows and asks again itself.
 
@@ -21,9 +23,11 @@ use std::os::fd::AsFd;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use super::Event;
 use crate::git;
+use crate::settle::Settle;
 use crate::wait::{self, Interest};
 use crate::watch::{Change, Watched, Watcher, What};
 
@@ -49,11 +53,14 @@ pub(super) struct Lane {
     wake: wait::Wake,
     /// What Git is being asked now is nobody's question any more.
     stop: wait::Wake,
+    /// The clock bursts of changes are measured on.
+    now: Box<dyn Fn() -> Instant + Send + Sync>,
 }
 
 impl Lane {
-    fn new() -> std::io::Result<Self> {
+    fn new(now: impl Fn() -> Instant + Send + Sync + 'static) -> std::io::Result<Self> {
         Ok(Self {
+            now: Box::new(now),
             waiting: Mutex::new(Waiting::default()),
             wake: wait::Wake::new()?,
             stop: wait::Wake::new()?,
@@ -123,7 +130,14 @@ impl Drop for CloseOnDrop {
 /// Start the lane on a thread of its own. `None` when no thread or wake
 /// could be made: the window then says nothing about Git.
 pub(super) fn spawn(send: Arc<dyn Fn(Event) -> bool + Send + Sync>) -> Option<Arc<Lane>> {
-    let lane = Arc::new(Lane::new().ok()?);
+    spawn_on(Instant::now, send)
+}
+
+fn spawn_on(
+    now: impl Fn() -> Instant + Send + Sync + 'static,
+    send: Arc<dyn Fn(Event) -> bool + Send + Sync>,
+) -> Option<Arc<Lane>> {
+    let lane = Arc::new(Lane::new(now).ok()?);
     let working = Arc::clone(&lane);
     std::thread::Builder::new()
         .name("file-explorer-git".into())
@@ -144,12 +158,17 @@ fn run(lane: &Lane, send: &dyn Fn(Event) -> bool) {
     // the repository change between them.
     let mut watcher: Option<Watcher> = None;
     let mut asked: Option<Asked> = None;
+    let mut settle = Settle::default();
     loop {
         let mut descriptors = vec![(lane.wake.as_fd(), Interest::Readable)];
         if let Some(watcher) = &watcher {
             descriptors.push((watcher.as_fd(), Interest::Readable));
         }
-        if wait::first_ready(&descriptors, &wait::Forever).is_err() {
+        let settled = || match settle.wait((lane.now)()) {
+            None => Some(Duration::MAX),
+            Some(left) => (!left.is_zero()).then_some(left),
+        };
+        if wait::first_ready(&descriptors, &settled).is_err() {
             return;
         }
         let Ok(newest) = lane.take() else {
@@ -163,12 +182,17 @@ fn run(lane: &Lane, send: &dyn Fn(Event) -> bool) {
             }
             None => false,
         };
-        let question = match (newest, changed) {
-            (Some(query), _) => {
+        if changed {
+            settle.changed((lane.now)());
+        }
+        let question = match newest {
+            Some(query) => {
+                // Its answer is read after every change heard so far.
+                settle.clear();
                 forget(watcher.as_ref(), asked.take());
                 query
             }
-            (None, true) => {
+            None if settle.take_due((lane.now)()) => {
                 let Some(old) = asked.take() else {
                     continue;
                 };
@@ -179,7 +203,7 @@ fn run(lane: &Lane, send: &dyn Fn(Event) -> bool) {
                 forget(watcher.as_ref(), Some(old));
                 query
             }
-            (None, false) => continue,
+            None => continue,
         };
         let Some(path) = question.path else {
             continue;

@@ -93,3 +93,70 @@ keywords = ["타이머", "랩 타임", "구간 기록", "경과 시간", "뽀모
 title = "ストップウォッチ"
 description = "時間を計ってラップを記録したり、名前付きのカウントダウンを並べて動かし、終了時に鳴らしたりできます"
 keywords = ["タイマー", "アラーム", "ラップタイム", "スプリット", "経過時間", "ポモドーロ", "時計", "キッチンタイマー", "計時"]
+
+# Named places Start's search and warning rows can open this window at.
+# Each section matches `activation::tab_of`.
+
+[[places]]
+section = "stopwatch"
+title = "Stopwatch"
+keywords = ["lap", "split", "elapsed", "chronometer"]
+[places.locales.de]
+title = "Stoppuhr"
+keywords = ["Runden", "Zeitmessung", "Zwischenzeit"]
+[places.locales.fr]
+title = "Chronomètre"
+[places.locales.es]
+title = "Cronómetro"
+[places.locales.pt_BR]
+title = "Cronômetro"
+[places.locales.it]
+title = "Cronometro"
+[places.locales.nl]
+title = "Stopwatch"
+[places.locales.pl]
+title = "Stoper"
+[places.locales.ru]
+title = "Секундомер"
+[places.locales.uk]
+title = "Секундомір"
+[places.locales.tr]
+title = "Kronometre"
+[places.locales.zh_CN]
+title = "秒表"
+[places.locales.ko]
+title = "스톱워치"
+[places.locales.ja]
+title = "ストップウォッチ"
+
+[[places]]
+section = "countdown"
+title = "Countdown"
+keywords = ["timer", "alarm", "egg timer", "kitchen timer", "pomodoro"]
+[places.locales.de]
+title = "Countdown"
+keywords = ["Timer", "Kurzzeitwecker", "Eieruhr", "Alarm", "Wecker"]
+[places.locales.fr]
+title = "Minuteur"
+[places.locales.es]
+title = "Temporizador"
+[places.locales.pt_BR]
+title = "Timer"
+[places.locales.it]
+title = "Timer"
+[places.locales.nl]
+title = "Timer"
+[places.locales.pl]
+title = "Minutnik"
+[places.locales.ru]
+title = "Таймер"
+[places.locales.uk]
+title = "Таймер"
+[places.locales.tr]
+title = "Geri sayım"
+[places.locales.zh_CN]
+title = "倒计时"
+[places.locales.ko]
+title = "카운트다운"
+[places.locales.ja]
+title = "カウントダウン"

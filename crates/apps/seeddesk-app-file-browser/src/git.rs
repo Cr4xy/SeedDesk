@@ -492,6 +492,14 @@ pub fn followed(repository: &Repository, reading: &Reading) -> Vec<(PathBuf, boo
     if let Head::Branch(branch) = &reading.head {
         followed.push((repository.common_dir.join("refs/heads").join(branch), false));
     }
+    // A repository may keep every ref, its upstream's included, in tables
+    // instead; a linked work tree then has tables of its own beside them.
+    for directory in [&repository.common_dir, &repository.git_dir] {
+        let tables = directory.join("reftable");
+        if tables.is_dir() && !followed.iter().any(|(path, _)| *path == tables) {
+            followed.push((tables, true));
+        }
+    }
     followed
 }
 

@@ -209,6 +209,12 @@ pub struct TextureAtlas {
     /// Bytes of registered images' pinned pages, held to `max_raster_bytes`.
     raster_bytes: usize,
     tick: u64,
+    /// The tick the frame being drawn began at, once frames are drawn: a page
+    /// used after it holds something the frame draws, so it is no victim.
+    frame_start: Option<u64>,
+    /// The tick the frame before it began at: what that frame used is what a
+    /// steady scene draws again, which trimming back to the cap keeps.
+    previous_frame_start: Option<u64>,
     next_generation: u64,
     pages: Vec<AtlasPage>,
     glyphs: HashMap<GlyphKey, GlyphEntry>,
@@ -220,6 +226,10 @@ pub struct TextureAtlas {
     /// Glyphs a scene asked [`Self::place_glyph`] for that no bitmap stood
     /// for: each one is a glyph some tier could not draw.
     missing_glyphs: u64,
+    /// True when the latest pre-draw background glyph pass hit its per-frame
+    /// rasterization cap after making progress, so the renderer must draw one
+    /// follow-up frame instead of reusing an incomplete cached image.
+    background_glyphs_deferred: bool,
 }
 
 impl Default for TextureAtlas {
@@ -258,6 +268,8 @@ impl TextureAtlas {
             max_raster_bytes,
             raster_bytes: 0,
             tick: 1,
+            frame_start: None,
+            previous_frame_start: None,
             next_generation: 1,
             pages: Vec::new(),
             glyphs: HashMap::new(),
@@ -267,7 +279,16 @@ impl TextureAtlas {
             dirty_uploads: Vec::new(),
             evictions: 0,
             missing_glyphs: 0,
+            background_glyphs_deferred: false,
         }
+    }
+
+    pub(crate) fn set_background_glyphs_deferred(&mut self, deferred: bool) {
+        self.background_glyphs_deferred = deferred;
+    }
+
+    pub(crate) fn take_background_glyphs_deferred(&mut self) -> bool {
+        std::mem::replace(&mut self.background_glyphs_deferred, false)
     }
 
     pub fn page_size(&self) -> u32 {
@@ -569,6 +590,66 @@ impl TextureAtlas {
 
     /// The first page slot holding no memory (freed by [`Self::remove_image`]
     /// or an oversized eviction), for reuse before the page list grows.
+    /// Begins a frame: from here until the next one, nothing the frame
+    /// placed is evicted for something it places later, as a GPU tier draws
+    /// the frame's tiles only once all are placed. A frame needing more than
+    /// the cap may hold up to [`Self::frame_ceiling`] while it lasts. The next
+    /// one first gives back what the cap does not allow of what the last frame
+    /// did not use: a scene whose every frame needs more than the cap keeps
+    /// what it draws instead of rasterising it again each frame.
+    pub fn begin_frame(&mut self) {
+        self.previous_frame_start = self.frame_start;
+        self.frame_start = Some(self.tick);
+        while self.total_bytes > self.max_bytes {
+            let stale = self
+                .pages
+                .iter()
+                .enumerate()
+                .filter(|(_, page)| {
+                    !page.pinned
+                        && page.byte_size() > 0
+                        && self
+                            .previous_frame_start
+                            .is_none_or(|start| page.last_used_tick <= start)
+                })
+                .min_by_key(|(_, page)| page.last_used_tick)
+                .map(|(index, _)| index);
+            let Some(victim) = stale else {
+                break;
+            };
+            self.release_page(victim);
+        }
+    }
+
+    /// The most one frame may hold of glyph and vector pages: twice the cap,
+    /// so a frame drawing more than the cap allows draws whole instead of
+    /// drawing one path with another's pixels.
+    fn frame_ceiling(&self) -> usize {
+        self.max_bytes.saturating_mul(2)
+    }
+
+    /// Whether `page` may be evicted: neither pinned, empty, nor holding
+    /// something the frame being drawn uses.
+    fn evictable(&self, page: &AtlasPage) -> bool {
+        !page.pinned
+            && page.byte_size() > 0
+            && self
+                .frame_start
+                .is_none_or(|start| page.last_used_tick <= start)
+    }
+
+    /// Evicts `page` and frees its memory, leaving its slot for reuse.
+    fn release_page(&mut self, page: usize) {
+        self.evict_page_entries(page);
+        let old_bytes = self.pages[page].byte_size();
+        let generation = self.next_generation;
+        self.next_generation = self.next_generation.saturating_add(1);
+        let tick = self.tick;
+        self.pages[page].reset(0, 0, true, generation, tick);
+        self.total_bytes = self.total_bytes.saturating_sub(old_bytes);
+        self.evictions = self.evictions.saturating_add(1);
+    }
+
     fn free_page_slot(&self) -> Option<usize> {
         self.pages.iter().position(|p| p.byte_size() == 0)
     }
@@ -683,7 +764,14 @@ impl TextureAtlas {
             }
 
             let page_bytes = self.page_size as usize * self.page_size as usize * 4;
-            if self.total_bytes.saturating_add(page_bytes) <= self.max_bytes {
+            let room = self.total_bytes.saturating_add(page_bytes) <= self.max_bytes;
+            // Where every page holds something this frame draws, the frame
+            // grows the atlas past its cap, up to its ceiling.
+            let victim = if room { None } else { self.select_lru_page() };
+            if room
+                || (victim.is_none()
+                    && self.total_bytes.saturating_add(page_bytes) <= self.frame_ceiling())
+            {
                 let gen = self.next_generation;
                 self.next_generation = self.next_generation.saturating_add(1);
                 let mut page = AtlasPage::new(self.page_size, self.page_size, false, gen, tick);
@@ -720,17 +808,19 @@ impl TextureAtlas {
                 });
             }
 
-            let victim = self.select_lru_page().ok_or_else(|| {
-                anyhow::anyhow!("atlas memory cap too small to allocate a shelf page")
+            let victim = victim.ok_or_else(|| {
+                anyhow::anyhow!("the frame needs more atlas pages than it may hold")
             })?;
             self.evict_page_entries(victim);
             let old_bytes = self.pages[victim].byte_size();
             let new_bytes = page_bytes;
+            // A frame may hold up to its ceiling; later frames trim back to
+            // the cap.
             if self
                 .total_bytes
                 .saturating_sub(old_bytes)
                 .saturating_add(new_bytes)
-                > self.max_bytes
+                > self.frame_ceiling()
             {
                 bail!("atlas memory cap cannot accommodate a new shelf page");
             }
@@ -768,14 +858,12 @@ impl TextureAtlas {
         );
         let mut reuse_slot: Option<usize> = self.free_page_slot();
         while self.total_bytes.saturating_add(expected_bytes) > self.max_bytes {
-            let Some(victim) = self
-                .pages
-                .iter()
-                .enumerate()
-                .filter(|(_, p)| !p.pinned && p.byte_size() > 0)
-                .min_by_key(|(_, p)| p.last_used_tick)
-                .map(|(idx, _)| idx)
-            else {
+            let Some(victim) = self.select_lru_page() else {
+                // Everything left is drawn by this frame: it may grow the
+                // atlas up to its ceiling.
+                if self.total_bytes.saturating_add(expected_bytes) <= self.frame_ceiling() {
+                    break;
+                }
                 bail!("cannot free sufficient atlas memory for oversized image");
             };
             self.evict_page_entries(victim);
@@ -822,12 +910,12 @@ impl TextureAtlas {
     }
 
     /// The least recently used glyph or vector page; a registered image's
-    /// pinned page is never a victim.
+    /// pinned page, and a page the frame being drawn uses, is never a victim.
     fn select_lru_page(&self) -> Option<usize> {
         self.pages
             .iter()
             .enumerate()
-            .filter(|(_, p)| !p.pinned && p.byte_size() > 0)
+            .filter(|(_, p)| self.evictable(p))
             .min_by_key(|(_, p)| p.last_used_tick)
             .map(|(idx, _)| idx)
     }
@@ -1141,6 +1229,94 @@ pub fn rasterize_vector_bitmap(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A frame keeps every tile it placed, growing the atlas past its cap up
+    /// to the frame's ceiling; later frames give back what the cap does not
+    /// allow of what the frame before them did not use.
+    #[test]
+    fn a_frame_keeps_what_it_placed_and_the_next_gives_back_the_excess() {
+        let page_bytes = 16 * 16 * 4;
+        let mut atlas = TextureAtlas::with_config(16, 2 * page_bytes);
+        let tile = |shade: u8| [shade, 0, 0, 255].repeat(12 * 12);
+        let key = |id: u64| VectorCacheKey {
+            path_hash: id,
+            width: 12,
+            height: 12,
+            scale_percent: 100,
+        };
+        atlas.begin_frame();
+        // Each 12 by 12 tile takes a 16 by 16 page of its own.
+        let placed: Vec<AtlasRegion> = (0..4u8)
+            .map(|id| {
+                atlas
+                    .insert_vector(key(id.into()), 12, 12, &tile(id))
+                    .unwrap()
+            })
+            .collect();
+        assert_eq!(atlas.evictions(), 0, "nothing the frame draws is evicted");
+        for (id, region) in placed.iter().enumerate() {
+            assert_eq!(atlas.peek_vector(key(id as u64)), Some(*region));
+            let page = &atlas.pages[region.page];
+            let at = (region.y as usize * page.width as usize + region.x as usize) * 4;
+            assert_eq!(page.pixels[at], id as u8, "tile {id} keeps its own pixels");
+        }
+        assert_eq!(atlas.total_bytes, 4 * page_bytes);
+        // The ceiling is twice the cap: a fifth page is refused.
+        assert!(atlas.insert_vector(key(9), 12, 12, &tile(9)).is_err());
+
+        // The next frame keeps what the last one drew, as a steady scene
+        // draws it again.
+        atlas.begin_frame();
+        assert_eq!(
+            atlas.total_bytes,
+            4 * page_bytes,
+            "the last frame's tiles stay"
+        );
+        assert_eq!(atlas.evictions(), 0);
+        assert!(atlas.get_vector(key(3)).is_some());
+        // What that frame did not draw again goes once another begins, the
+        // least recently used first, until the atlas is within its cap.
+        atlas.begin_frame();
+        assert_eq!(atlas.total_bytes, 2 * page_bytes, "back within the cap");
+        assert_eq!(atlas.evictions(), 2);
+        assert!(atlas.peek_vector(key(3)).is_some());
+        assert!(atlas.peek_vector(key(2)).is_some());
+        assert!(atlas.peek_vector(key(0)).is_none());
+        assert!(atlas.peek_vector(key(1)).is_none());
+        // A later frame evicts what earlier frames placed, as before.
+        atlas.begin_frame();
+        atlas.insert_vector(key(7), 12, 12, &tile(7)).unwrap();
+        assert_eq!(atlas.total_bytes, 2 * page_bytes);
+    }
+
+    /// A frame after one that held more than the cap replaces the last
+    /// frame's tiles with its own, as an animated scene's paths are new in
+    /// every frame.
+    #[test]
+    fn a_frame_after_one_beyond_the_cap_places_new_tiles_over_the_last() {
+        let page_bytes = 16 * 16 * 4;
+        let mut atlas = TextureAtlas::with_config(16, 2 * page_bytes);
+        let tile = |shade: u8| [shade, 0, 0, 255].repeat(12 * 12);
+        let key = |id: u64| VectorCacheKey {
+            path_hash: id,
+            width: 12,
+            height: 12,
+            scale_percent: 100,
+        };
+        for frame in 0..3u64 {
+            atlas.begin_frame();
+            for id in 0..4 {
+                let id = frame * 4 + id;
+                let region = atlas
+                    .insert_vector(key(id), 12, 12, &tile(id as u8))
+                    .unwrap_or_else(|error| panic!("frame {frame}, tile {id}: {error:#}"));
+                let page = &atlas.pages[region.page];
+                let at = (region.y as usize * page.width as usize + region.x as usize) * 4;
+                assert_eq!(page.pixels[at], id as u8);
+            }
+            assert_eq!(atlas.total_bytes, 4 * page_bytes);
+        }
+    }
 
     #[test]
     fn shelf_packing_dirty_uploads_and_lru_eviction_stay_within_cap() {

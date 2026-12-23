@@ -699,6 +699,88 @@ test -z "${SEEDDESK_GATE_CHECKPOINT_DIRECTORY+x}${SEEDDESK_GATE_CHECKPOINT_STAND
     assert_eq!(timing["outcome"], "succeeded");
 }
 
+/// `make test-all-profile KEEP_GOING=1 VM_KEEP_GOING=1` in a chat: both options reach the job
+/// runner, and the summary and failed jobs' logs it keeps are in the chat's own worktree, at the
+/// path the run printed.
+#[test]
+fn a_full_repository_diagnostic_keeps_going_and_leaves_its_records_in_the_worktree() {
+    let (_temporary, repository) = test_repository();
+    write_executable_script(
+        &repository.join("scripts/test-all-profile.sh"),
+        include_str!("../../../../../scripts/test-all-profile.sh"),
+    );
+    // Stands in for the job runner, whose own records test_test_job_gate.py covers.
+    write_executable_script(
+        &repository.join("scripts/test-all.sh"),
+        r#"#!/usr/bin/python3
+import json, pathlib, sys
+records = pathlib.Path.cwd() / ".artifacts/test-jobs/full-repository/fixture"
+jobs = []
+for job in ("first", "second"):
+    folder = records / job
+    folder.mkdir(parents=True)
+    with open(folder / "output.log", "x") as log:
+        log.write(job + " failed on its own\n")
+    jobs.append({"job": job, "state": "failed", "record_directory": str(folder)})
+with open(records / "summary.json", "x") as summary:
+    json.dump({"state": "failed", "arguments": sys.argv[1:], "jobs": jobs}, summary)
+print(f"SUMMARY={records}/summary.json")
+sys.exit(1)
+"#,
+    );
+    write_repo_file(
+        &repository,
+        "Makefile",
+        "test-all-profile:\n\t@KEEP_GOING=\"$(KEEP_GOING)\" VM_KEEP_GOING=\"$(VM_KEEP_GOING)\" ./scripts/test-all-profile.sh\n",
+    );
+    run_git(&repository, &["add", "Makefile", "scripts"]);
+    run_git(
+        &repository,
+        &["commit", "-q", "-m", "two failing jobs fixture"],
+    );
+    let workspace = ChatWorkspace::create(&repository, 1772).unwrap();
+    let broker = ChatBuildBroker::start(&workspace, 1772).unwrap();
+    let (raw_status, stdout, stderr) = run_broker_request(
+        &broker,
+        AuthenticatedBuildRequest {
+            keep_going: true,
+            vm_keep_going: true,
+            ..AuthenticatedBuildRequest::plain(BuildRequestKind::TestAllProfile(
+                TestAllProfileMode::Light,
+            ))
+        },
+    );
+    let stdout = String::from_utf8_lossy(&stdout).into_owned();
+    assert!(
+        !std::process::ExitStatus::from_raw(raw_status).success(),
+        "{stdout}"
+    );
+    let summary = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("SUMMARY="))
+        .unwrap_or_else(|| panic!("{stdout}; {}", String::from_utf8_lossy(&stderr)));
+    assert!(Path::new(summary).starts_with(&workspace.path), "{summary}");
+    let summary: serde_json::Value = serde_json::from_slice(&fs::read(summary).unwrap()).unwrap();
+    assert_eq!(
+        summary["arguments"],
+        serde_json::json!([
+            "--full-repository",
+            "--profile=light",
+            "--keep-going",
+            "--vm-keep-going"
+        ])
+    );
+    let jobs = summary["jobs"].as_array().unwrap();
+    assert_eq!(jobs.len(), 2);
+    for job in jobs {
+        let log = Path::new(job["record_directory"].as_str().unwrap()).join("output.log");
+        assert!(fs::read_to_string(log)
+            .unwrap()
+            .contains("failed on its own"));
+    }
+    assert_no_broker_acceptance(&broker, &workspace);
+}
+
 /// Markdown-only changes still run applicable Test Jobs, tell the agent to hand nothing over, and
 /// retain a documentation receipt offering Merge documentation and never Try.
 #[test]

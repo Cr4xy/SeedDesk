@@ -1,5 +1,5 @@
 {
-  "mechanism.rs": {
+  "recipe.rs": {
     "jobs": [
       "fmt-seeddesk-appearance",
       "clippy-seeddesk-appearance",
@@ -29,5 +29,15 @@
       "build-calculator-footage",
       "build-seedterm-footage"
     ]
+  },
+  "recipe_tests.rs": {
+    "jobs": [
+      "fmt-seeddesk-appearance",
+      "clippy-seeddesk-appearance",
+      "build-runtime-renderer",
+      "tests-root-lib-seeddesk-appearance",
+      "tests-root-nd-lib-seeddesk-appearance"
+    ],
+    "flake": true
   }
 }

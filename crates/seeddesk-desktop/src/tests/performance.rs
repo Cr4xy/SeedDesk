@@ -534,8 +534,6 @@ fn adopt_motion_theme(default: &str) -> (impl Drop, String) {
     struct Restore(seeddesk_ui::appearance::Snapshot);
     impl Drop for Restore {
         fn drop(&mut self) {
-            window_bend::discard_fabric();
-            window_bend::discard_concertina();
             let _ = take_armed_title_bar_press();
             forget_pointer_motion();
             seeddesk_ui::appearance::adopt(self.0.clone());
@@ -770,47 +768,14 @@ enum DragDeformPhase {
     Settle,
 }
 
-fn drag_theme_grants() -> Vec<theme_access::Operation> {
-    use theme_access::Operation::{DeformWindows, ReactToWindows, ReadPointer};
-    seeddesk_ui::appearance::theme::with(|theme| {
-        let mut grants = Vec::new();
-        if theme.motion.window_fabric.is_some() {
-            grants.extend([DeformWindows, ReadPointer]);
-        }
-        if theme.motion.window_concertina.is_some() {
-            for op in [DeformWindows, ReadPointer, ReactToWindows] {
-                if !grants.contains(&op) {
-                    grants.push(op);
-                }
-            }
-        }
-        grants
-    })
-}
-
-fn drag_theme_grant_labels(grants: &[theme_access::Operation]) -> String {
-    use theme_access::Operation::{DeformWindows, LinkControls, ReactToWindows, ReadPointer};
-    grants
-        .iter()
-        .map(|op| match op {
-            ReactToWindows => "ReactToWindows",
-            DeformWindows => "DeformWindows",
-            LinkControls => "LinkControls",
-            ReadPointer => "ReadPointer",
-        })
-        .collect::<Vec<_>>()
-        .join(",")
-}
-
 struct DragFixture {
     start_rect: Rect,
     grab: Point,
     stationary_rects: Vec<(u64, Rect)>,
-    grants: Vec<theme_access::Operation>,
 }
 
 /// Three mixed-scale, mixed-refresh displays beside `windows` server-decorated
-/// windows, standing still with explicit drag-theme fixture permissions ready.
+/// windows, standing still.
 fn window_drag_desk(windows: usize) -> (DesktopState, DragFixture) {
     let mut state = desk_state();
     let displays = [
@@ -843,7 +808,7 @@ fn window_drag_desk(windows: usize) -> (DesktopState, DragFixture) {
                 1 => start_rect,
                 // Placed just past the 175% -> 200% seam on display 1 so the
                 // seam-crossing pull enters this stationary neighbour from
-                // outside, exercising concertina alongside wobble and fabric.
+                // outside.
                 2 => rect(2180, 140, 320, 380),
                 other => {
                     let slot = (other - 3) as i32;
@@ -877,12 +842,8 @@ fn window_drag_desk(windows: usize) -> (DesktopState, DragFixture) {
         .collect();
 
     let mut state = migrate_state(state);
-    let grants = drag_theme_grants();
-    theme_access::grant_for_test(&mut state, &grants);
     focus_and_raise(&mut state, 1);
     let _ = advance_motion(&mut state, SETTLED_TRANSITIONS_MICROS);
-    window_bend::discard_fabric();
-    window_bend::discard_concertina();
     let _ = take_armed_title_bar_press();
     forget_pointer_motion();
     refresh_scene_as_a_request_does(&mut state);
@@ -918,7 +879,6 @@ fn window_drag_desk(windows: usize) -> (DesktopState, DragFixture) {
             start_rect,
             grab,
             stationary_rects,
-            grants,
         },
     )
 }
@@ -963,9 +923,6 @@ fn assert_drag_input_targets(
 fn record_drag_deform_bytes(
     state: &DesktopState,
     phase: DragDeformPhase,
-    moving_drag: bool,
-    has_wobble: bool,
-    has_fabric: bool,
     measurement: &mut DragMeasurement,
 ) {
     let scene = &state.appearance.gpu_scene;
@@ -976,22 +933,6 @@ fn record_drag_deform_bytes(
         .find(|window| window.window == 1)
         .and_then(|window| window.deform.as_ref())
     {
-        if has_wobble && moving_drag {
-            assert!(
-                bend.frames.len() <= 4,
-                "moving wobble prediction stays bounded to three intervals"
-            );
-        }
-        if has_fabric && moving_drag {
-            let point = [state.pointer.x, state.pointer.y].map(|coord| {
-                coord * f64::from(seeddesk_core::desktop_protocol::SCENE_UNITS_PER_PIXEL)
-            });
-            assert_eq!(
-                bend.at(0).displacement(point).0,
-                [0.0, 0.0],
-                "fabric deformation stays pinned at the pointer grip"
-            );
-        }
         let bytes = serde_json::to_vec(bend).unwrap().len();
         frame_bytes += bytes;
         match phase {
@@ -1048,13 +989,6 @@ fn replay_window_drag(
     let grab = fixture.grab;
     let stationary_rects = &fixture.stationary_rects;
 
-    let (has_wobble, has_fabric, has_concertina) = seeddesk_ui::appearance::theme::with(|theme| {
-        (
-            theme.motion.window_drag.is_some(),
-            theme.motion.window_fabric.is_some(),
-            theme.motion.window_concertina.is_some(),
-        )
-    });
     let mut stats = DragMeasurement::default();
     let offset_x = grab.x - f64::from(start_rect.x);
     let offset_y = grab.y - f64::from(start_rect.y);
@@ -1123,14 +1057,7 @@ fn replay_window_drag(
                 );
                 stats.drag_catchup_wakes += 1;
                 if inspect {
-                    record_drag_deform_bytes(
-                        &state,
-                        DragDeformPhase::Drag,
-                        false,
-                        has_wobble,
-                        has_fabric,
-                        &mut stats,
-                    );
+                    record_drag_deform_bytes(&state, DragDeformPhase::Drag, &mut stats);
                     assert_drag_input_targets(&state, stationary_rects, true);
                 }
             }
@@ -1150,14 +1077,7 @@ fn replay_window_drag(
             );
             assert_drag_input_targets(&state, stationary_rects, inspect);
             if inspect {
-                record_drag_deform_bytes(
-                    &state,
-                    DragDeformPhase::Drag,
-                    true,
-                    has_wobble,
-                    has_fabric,
-                    &mut stats,
-                );
+                record_drag_deform_bytes(&state, DragDeformPhase::Drag, &mut stats);
             }
         }
         match phase_index {
@@ -1209,14 +1129,7 @@ fn replay_window_drag(
             assert_eq!(window_rectangle(&state, 1), held_rect);
             assert_drag_input_targets(&state, stationary_rects, inspect);
             if inspect {
-                record_drag_deform_bytes(
-                    &state,
-                    DragDeformPhase::Pause,
-                    false,
-                    has_wobble,
-                    has_fabric,
-                    &mut stats,
-                );
+                record_drag_deform_bytes(&state, DragDeformPhase::Pause, &mut stats);
             }
         } else {
             clock += Duration::from_micros(remaining_pause);
@@ -1237,14 +1150,7 @@ fn replay_window_drag(
         );
         stats.pause_wakes += 1;
         if inspect {
-            record_drag_deform_bytes(
-                &state,
-                DragDeformPhase::Pause,
-                false,
-                has_wobble,
-                has_fabric,
-                &mut stats,
-            );
+            record_drag_deform_bytes(&state, DragDeformPhase::Pause, &mut stats);
         }
     }
     state = deliver(
@@ -1261,32 +1167,23 @@ fn replay_window_drag(
         held_rect,
         "button release keeps the carried window rectangle"
     );
-    if !has_wobble && !has_fabric {
-        assert_eq!(
-            window_bend::bends_wake(),
-            None,
-            "non-decaying theme leaves no bend wake after release"
-        );
-        assert!(
-            state
-                .appearance
-                .gpu_scene
-                .windows
-                .iter()
-                .all(|window| window.deform.is_none()),
-            "non-decaying theme clears window deformation immediately on release"
-        );
-    }
+    assert_eq!(
+        window_bend::bends_wake(),
+        None,
+        "a released drag leaves no bend wake"
+    );
+    assert!(
+        state
+            .appearance
+            .gpu_scene
+            .windows
+            .iter()
+            .all(|window| window.deform.is_none()),
+        "a released drag clears window deformation immediately"
+    );
     assert_drag_input_targets(&state, stationary_rects, inspect);
     if inspect {
-        record_drag_deform_bytes(
-            &state,
-            DragDeformPhase::Settle,
-            false,
-            has_wobble,
-            has_fabric,
-            &mut stats,
-        );
+        record_drag_deform_bytes(&state, DragDeformPhase::Settle, &mut stats);
     }
 
     // Step every requested settle wake until the desktop returns to idle.
@@ -1307,14 +1204,7 @@ fn replay_window_drag(
         );
         assert_drag_input_targets(&state, stationary_rects, inspect);
         if inspect {
-            record_drag_deform_bytes(
-                &state,
-                DragDeformPhase::Settle,
-                false,
-                has_wobble,
-                has_fabric,
-                &mut stats,
-            );
+            record_drag_deform_bytes(&state, DragDeformPhase::Settle, &mut stats);
         }
     }
 
@@ -1351,28 +1241,12 @@ fn replay_window_drag(
     assert_eq!(window_rectangle(&state, 1), held_rect);
 
     if inspect {
-        if has_wobble || has_fabric {
-            assert!(
-                stats.drag_deformed_frames > 0 && stats.drag_peak_window_deform_bytes > 0,
-                "deforming theme publishes window meshes during drag"
-            );
-            assert!(
-                stats.settle_wakes > 0,
-                "wobble and fabric drags require post-release settle wakes"
-            );
-        } else if has_concertina {
-            if stationary_rects.len() <= 64 {
-                assert!(
-                    stats.drag_deformed_frames > 0 && stats.drag_peak_window_deform_bytes > 0,
-                    "concertina publishes window meshes when crossing a stationary neighbour"
-                );
-            }
-        } else {
-            assert_eq!(stats.drag_deformed_frames, 0);
-            assert_eq!(stats.drag_peak_window_deform_bytes, 0);
-            if seeddesk_ui::appearance::theme::with(|theme| theme.name == "original") {
-                assert_eq!(stats.settle_wakes, 0);
-            }
+        // A theme bends a dragged window in its own World-VM module, which
+        // the broker runs: the desktop publishes no mesh for it.
+        assert_eq!(stats.drag_deformed_frames, 0);
+        assert_eq!(stats.drag_peak_window_deform_bytes, 0);
+        if seeddesk_ui::appearance::theme::with(|theme| theme.name == "original") {
+            assert_eq!(stats.settle_wakes, 0);
         }
     }
 
@@ -1433,7 +1307,7 @@ fn performance_window_drag() {
     let drag_steps_cpu = stats.single_display_cpu + stats.cross_seam_cpu + stats.reverse_cpu;
     let total_steps = 32_u32;
     println!(
-        "WINDOW_DRAG theme={theme} grants=[{}] displays=3 scales=175/200/100 refreshes_hz=165/144/60 \
+        "WINDOW_DRAG theme={theme} displays=3 scales=175/200/100 refreshes_hz=165/144/60 \
          windows={windows} steps={total_steps} \
          generation_cpu_us: total={:.1} press={:.1} single_display={:.1} cross_seam={:.1} \
          reverse={:.1} pause={:.1} release={:.1} settle={:.1} mean_step={:.1} \
@@ -1441,7 +1315,6 @@ fn performance_window_drag() {
          deformed_frames={} \
          wakes: drag_catchup={} pause={} settle={} \
          excludes=gpu,transport,scanout",
-        drag_theme_grant_labels(&fixture.grants),
         total_cpu.as_secs_f64() * 1e6,
         stats.press_cpu.as_secs_f64() * 1e6,
         stats.single_display_cpu.as_secs_f64() * 1e6,

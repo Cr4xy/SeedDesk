@@ -7,18 +7,20 @@ use seeddesk_app_drawing::text::Text;
 use seeddesk_app_drawing::widget_source;
 use seeddesk_app_widgets::dialog;
 use seeddesk_app_widgets::find_bar;
+use seeddesk_app_widgets::menu;
 use seeddesk_app_widgets::scrollbar;
 use seeddesk_app_widgets::status_line::{self, Line, StatusLine};
 use seeddesk_app_widgets::tabs;
 
 use crate::app::{App, Control, Grain};
-use crate::colour::{Attributes, Palette};
+use crate::colour::{contrasting_foreground, Attributes, Palette};
 use crate::font::{Face, Weight};
 use crate::geom::Rect;
 use crate::layout::{self, Dialog, Layout};
 use crate::repaint::ink_reach;
 use crate::screen::{CursorShape, Screen};
 use crate::theme;
+use seeddesk_ui::appearance::Ink;
 use seeddesk_ui::ButtonState;
 
 /// Buffer-pixel canvas (scale 1): SeedTerm lays out in buffer pixels so cells are whole pixels
@@ -42,7 +44,9 @@ pub fn frame(canvas: &mut Canvas, app: &mut App) {
     composition(canvas, app, &layout, &palette);
     if app.flash {
         // Visual bell: intentionally silent rather than audio so it only notifies this window.
-        canvas.fill_blended(layout.grid, palette.foreground, 0.18);
+        canvas.inked(Ink::Edge, |canvas| {
+            canvas.fill_blended(layout.grid, palette.foreground, 0.18);
+        });
     }
     scrollbar(canvas, app, &layout);
     if let Some(bar) = layout.search {
@@ -54,10 +58,40 @@ pub fn frame(canvas: &mut Canvas, app: &mut App) {
     for rect in &layout.inactive {
         canvas.fill_blended(*rect, palette.background, 0.55);
     }
+    for tip in layout.link_tooltip.iter().chain(layout.tab_tooltip.iter()) {
+        canvas.at_scale(app.scale.max(1), |canvas| {
+            tip.paint(canvas, &app.text);
+        });
+    }
+    if let Some(open) = &layout.menu {
+        context_menu(canvas, app, open);
+    }
     // Drawn last over everything because the close confirmation dialog is modal.
     if let Some(dialog) = &layout.dialog {
         confirm(canvas, app, dialog);
     }
+}
+
+pub const MENU_DRAW: seeddesk_app_drawing::widget::WidgetSource = widget_source!(Draw);
+
+fn context_menu(canvas: &mut Canvas, app: &App, open: &layout::Menu) {
+    let (lit, pressed) = app
+        .menu
+        .as_ref()
+        .map_or((None, None), |menu| (menu.highlighted, menu.pressed));
+    let style = menu::MenuStyle::standard();
+    canvas.at_scale(open.scale, |canvas| {
+        menu::paint(
+            canvas,
+            &app.text,
+            &open.frame,
+            &open.rows,
+            lit,
+            pressed,
+            &style,
+            1.0,
+        );
+    });
 }
 
 fn strip(canvas: &mut Canvas, app: &App, layout: &Layout) {
@@ -200,6 +234,7 @@ fn grid(canvas: &mut Canvas, app: &mut App, layout: &Layout, palette: &Palette) 
                 }
                 let (mut foreground, mut background) =
                     palette.resolve(cell.style, screen.modes.reverse_video);
+                let mut highlight = false;
                 if let Some(hit) = hits
                     .iter()
                     .find(|hit| column >= hit.start && column < hit.end)
@@ -209,10 +244,12 @@ fn grid(canvas: &mut Canvas, app: &mut App, layout: &Layout, palette: &Palette) 
                     } else {
                         find_bar::role_match()
                     };
+                    highlight = true;
                 }
                 let selected = selection.is_some_and(|selection| selection.holds(number, column));
                 if selected {
                     background = palette.selection;
+                    highlight = true;
                 }
                 let on_cursor = show_cursor
                     && number == screen.number_of(cursor.row)
@@ -220,10 +257,33 @@ fn grid(canvas: &mut Canvas, app: &mut App, layout: &Layout, palette: &Palette) 
                     && cursor.column < column + width;
                 if on_cursor && screen.modes.cursor_shape == CursorShape::Block {
                     background = palette.cursor;
-                    foreground = palette.cursor_text;
+                    // In high contrast, `Canvas::stamp` keeps text in `Ink::Text`
+                    // over the framed `Ink::Fill` block, so keeping the cell's
+                    // bright foreground also keeps underlines and box-drawing
+                    // inside the cursor cell legible instead of mapping dark
+                    // `cursor_text` to black under `Ink::Edge`.
+                    if !seeddesk_ui::appearance::high_contrast() {
+                        foreground = palette.cursor_text;
+                    }
+                } else if highlight {
+                    foreground = contrasting_foreground(
+                        foreground,
+                        background,
+                        palette.foreground,
+                        palette.background,
+                    );
                 }
                 if background != palette.background {
                     canvas.fill(area, background);
+                }
+                if on_cursor
+                    && screen.modes.cursor_shape == CursorShape::Block
+                    && seeddesk_ui::appearance::high_contrast()
+                {
+                    let edge = (app.scale.max(1) * 2)
+                        .min(area.width.min(area.height) / 2)
+                        .max(1);
+                    canvas.stroke(area, edge, palette.cursor);
                 }
                 // Concealed text is not drawn, except where it is selected:
                 // what a copy will take is then what the person can see.
@@ -245,13 +305,15 @@ fn grid(canvas: &mut Canvas, app: &mut App, layout: &Layout, palette: &Palette) 
                 // rectangle rather than taken from the font, so that a run of
                 // them is one unbroken line at every size.
                 if crate::boxdraw::covers(cell.character) {
-                    crate::boxdraw::draw(
-                        canvas,
-                        area,
-                        cell.character,
-                        foreground,
-                        layout.cell.thickness,
-                    );
+                    canvas.inked(Ink::Edge, |canvas| {
+                        crate::boxdraw::draw(
+                            canvas,
+                            area,
+                            cell.character,
+                            foreground,
+                            layout.cell.thickness,
+                        );
+                    });
                 } else {
                     canvas.clipped(reach, |canvas| {
                         app.fonts
@@ -268,29 +330,47 @@ fn grid(canvas: &mut Canvas, app: &mut App, layout: &Layout, palette: &Palette) 
                         foreground,
                     );
                 });
-                if cell.style.attributes.holds(Attributes::UNDERLINE)
-                    || link.is_some_and(|link| link.holds(number, column, line.logical_columns()))
-                {
-                    canvas.fill(
-                        Rect::new(
-                            area.x,
-                            baseline + layout.cell.underline,
-                            area.width,
-                            layout.cell.thickness,
-                        ),
-                        foreground,
-                    );
+                let hovered_link =
+                    link.is_some_and(|link| link.holds(number, column, line.logical_columns()));
+                if cell.style.attributes.holds(Attributes::UNDERLINE) || hovered_link {
+                    canvas.inked(Ink::Edge, |canvas| {
+                        canvas.fill(
+                            Rect::new(
+                                area.x,
+                                baseline + layout.cell.underline,
+                                area.width,
+                                layout.cell.thickness,
+                            ),
+                            foreground,
+                        );
+                    });
+                } else if line.link_at(column) != 0 {
+                    // Subtle dotted underline so explicit `OSC 8` links stay discoverable
+                    // before Shift-hovering reveals their solid underline and target URI.
+                    let y = baseline + layout.cell.underline;
+                    let dash = layout.cell.thickness.max(1);
+                    let step = dash * 2;
+                    canvas.inked(Ink::Edge, |canvas| {
+                        let mut x = area.x;
+                        while x < area.right() {
+                            let w = dash.min(area.right() - x);
+                            canvas.fill_blended(Rect::new(x, y, w, dash), foreground, 0.55);
+                            x += step;
+                        }
+                    });
                 }
                 if cell.style.attributes.holds(Attributes::STRIKETHROUGH) {
-                    canvas.fill(
-                        Rect::new(
-                            area.x,
-                            baseline - layout.cell.ascent / 3,
-                            area.width,
-                            layout.cell.thickness,
-                        ),
-                        foreground,
-                    );
+                    canvas.inked(Ink::Edge, |canvas| {
+                        canvas.fill(
+                            Rect::new(
+                                area.x,
+                                baseline - layout.cell.ascent / 3,
+                                area.width,
+                                layout.cell.thickness,
+                            ),
+                            foreground,
+                        );
+                    });
                 }
                 if on_cursor && screen.modes.cursor_shape != CursorShape::Block {
                     caret(canvas, area, screen, layout.cell.thickness.max(2), palette);
@@ -307,7 +387,14 @@ fn grid(canvas: &mut Canvas, app: &mut App, layout: &Layout, palette: &Palette) 
                     .visible_line(row)
                     .is_some_and(|line| cursor.column < line.columns());
                 if !holds {
-                    canvas.fill(layout.cell_box(row, cursor.column, 1), palette.cursor);
+                    let area = layout.cell_box(row, cursor.column, 1);
+                    canvas.fill(area, palette.cursor);
+                    if seeddesk_ui::appearance::high_contrast() {
+                        let edge = (app.scale.max(1) * 2)
+                            .min(area.width.min(area.height) / 2)
+                            .max(1);
+                        canvas.stroke(area, edge, palette.cursor);
+                    }
                 }
             }
         }
@@ -347,7 +434,9 @@ fn caret(canvas: &mut Canvas, area: Rect, screen: &Screen, thickness: i32, palet
         }
         _ => Rect::new(area.x, area.y, thickness, area.height),
     };
-    canvas.fill(shape, palette.cursor);
+    canvas.inked(Ink::Edge, |canvas| {
+        canvas.fill(shape, palette.cursor);
+    });
 }
 
 pub const SCROLLBAR_DRAW: seeddesk_app_drawing::widget::WidgetSource = widget_source!(Draw);
@@ -670,6 +759,111 @@ mod tests {
         assert!(paint(&mut a).ink(laid.message, chrome) > 0);
         assert!(laid.message.x >= double.x + layout::status_style(2).padding);
     }
+
+    #[test]
+    fn high_contrast_keeps_hidpi_cursor_lines_and_boxdraw_distinct_and_find_readable() {
+        use crate::colour::contrast_ratio;
+        use crate::screen::CursorShape as CS;
+        use seeddesk_ui::appearance::{self, theme::ThemeName, Snapshot};
+
+        let previous = appearance::current();
+        struct Restore(Snapshot);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                appearance::adopt(self.0.clone());
+            }
+        }
+        let _restore = Restore(previous);
+
+        // Dark High Contrast at 2x scale (underline/caret thickness >= 3px).
+        let mut dark_hc = Snapshot::default();
+        dark_hc.preferences.high_contrast = true;
+        appearance::adopt(dark_hc);
+
+        let mut a = app(1200, 800);
+        a.rescaled(2);
+        a.resized(1200, 800);
+        a.zoom(6); // large enough that cell.thickness >= 3
+        a.cursor_on = true;
+        write(&mut a, "\x1b[4mA\x1b[0m\u{2500}\x1b[4mB\x1b[0m\x1b[1;1H");
+        let l = layout::compute(&a);
+        assert!(l.cell.thickness >= 3, "test exercises >=3px strokes");
+        let bg = paint(&mut a).pixel(l.grid.right() - 2, l.grid.bottom() - 2);
+        let b = paint(&mut a);
+
+        // Block cursor has a high-contrast edge frame on Dark HC.
+        let c0 = l.cell_box(0, 0, 1);
+        assert!(
+            contrast_ratio(b.pixel(c0.x, c0.y), bg) >= 7.0,
+            "block cursor frame stands clear of dark HC background"
+        );
+        // Box-drawing line at thickness >= 3 is lifted as Edge, not crushed to Fill.
+        let box_cell = l.cell_box(0, 1, 1);
+        let box_lit = (box_cell.y..box_cell.bottom())
+            .any(|y| contrast_ratio(b.pixel(box_cell.centre_x(), y), bg) >= 7.0);
+        assert!(box_lit, "HiDPI box-drawing line stays bright in Dark HC");
+        // Underlines at thickness >= 3 stay lifted as Edge both inside and outside the block cursor.
+        for cell in [c0, l.cell_box(0, 2, 1)] {
+            let u_y = cell.y + l.cell.ascent + l.cell.underline;
+            let under_lit =
+                (cell.x..cell.right()).any(|x| contrast_ratio(b.pixel(x, u_y), bg) >= 7.0);
+            assert!(under_lit, "HiDPI underline stays bright in Dark HC");
+        }
+
+        // Bar cursor at thickness >= 3 stays lifted as Edge.
+        a.tab_mut().unwrap().screen.modes.cursor_shape = CS::Bar;
+        let b = paint(&mut a);
+        assert!(contrast_ratio(b.pixel(c0.x, c0.centre_y()), bg) >= 7.0);
+
+        // Light High Contrast (Paper + HC): dark edge/cursor frame on light fill.
+        let mut light_hc = Snapshot::default();
+        light_hc.preferences.theme = ThemeName::new("paper").unwrap();
+        light_hc.preferences.high_contrast = true;
+        appearance::adopt(light_hc);
+        a.tab_mut().unwrap().screen.modes.cursor_shape = CS::Block;
+        let b = paint(&mut a);
+        let l_bg = b.pixel(l.grid.right() - 2, l.grid.bottom() - 2);
+        assert!(
+            contrast_ratio(b.pixel(c0.x, c0.y), l_bg) >= 4.5,
+            "block cursor frame stands clear of light HC background"
+        );
+
+        // Normal mode: Find current-match highlight flips light foreground to contrasting ink,
+        // and colour emojis paint multicoloured pixels.
+        appearance::adopt(Snapshot::default());
+        let mut plain = small();
+        write(&mut plain, "needle 🚀\r\n");
+        plain.open_search();
+        plain.search.bar.field_mut().insert("needle");
+        plain.find();
+        let l = layout::compute(&plain);
+        let b = paint(&mut plain);
+        let match_bg = find_bar::role_match_current();
+        let cell = l.cell_box(0, 0, 1);
+        let mut max_contrast = 1.0_f64;
+        for y in cell.y..cell.bottom() {
+            for x in cell.x..cell.right() {
+                max_contrast = max_contrast.max(contrast_ratio(b.pixel(x, y), match_bg));
+            }
+        }
+        assert!(
+            max_contrast >= 4.5,
+            "Find highlight text reaches WCAG AA contrast ({max_contrast:.2})"
+        );
+        let emoji_box = l.cell_box(0, 7, 2);
+        let coloured = (emoji_box.y..emoji_box.bottom()).any(|y| {
+            (emoji_box.x..emoji_box.right()).any(|x| {
+                let px = b.pixel(x, y);
+                px != theme::palette().background
+                    && (((px >> 16) & 0xff) != ((px >> 8) & 0xff)
+                        || ((px >> 8) & 0xff) != (px & 0xff))
+            })
+        });
+        assert!(
+            coloured,
+            "emoji paints full colour pixels on the terminal grid"
+        );
+    }
 }
 
 /// One busy frame of the whole window, so that a person or an agent working
@@ -737,7 +931,18 @@ mod picture {
 /// The engine's candidate text stays over the live cursor, outside the grid
 /// model and its copy/search/cell-width machinery.
 fn composition(canvas: &mut Canvas, app: &App, layout: &Layout, palette: &Palette) {
-    let Some(preedit) = app.terminal_preedit() else {
+    let unicode;
+    let preedit = if let Some(preedit) = app.terminal_preedit() {
+        preedit
+    } else if let Some(text) = app.unicode_preedit.as_ref() {
+        let end = i32::try_from(text.len()).unwrap_or(i32::MAX);
+        unicode = seeddesk_ui::composition::Preedit {
+            text: text.clone(),
+            cursor_begin: end,
+            cursor_end: end,
+        };
+        &unicode
+    } else {
         return;
     };
     let Some(tab) = app.tab() else {

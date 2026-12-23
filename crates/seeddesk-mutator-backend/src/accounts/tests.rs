@@ -1483,6 +1483,90 @@ fn blue_access(models: &[&str], now: u64) -> seeddesk_workflow::provider_account
 }
 
 #[test]
+fn model_access_precedes_priority_and_the_previous_login_only_with_current_evidence() {
+    let now = 5_000;
+    let model = AgentModel::CodexSol;
+    let mut first = account(DEFAULT_ACCOUNT, 100, 100, now);
+    first.priority = true;
+    first.model_access = Some(blue_access(&[AgentModel::CodexAstra.id()], now));
+    let mut second = account(OTHER, 30, 30, now);
+    second.model_access = Some(blue_access(&[model.id()], now));
+    let mut listed = codex_accounts(vec![first, second]);
+    let chosen = |list: &ProviderAccounts, now| {
+        list.for_conversation(Some(DEFAULT_ACCOUNT), model, now)
+            .map(|a| a.id.clone())
+    };
+    assert_eq!(listed.select(model, now).unwrap().id, OTHER);
+    assert_eq!(chosen(&listed, now).as_deref(), Some(OTHER));
+    listed.accounts[1].enabled = false;
+    assert_eq!(chosen(&listed, now), None);
+    assert_eq!(
+        chosen(&listed, now + USAGE_STALE_AFTER_MS + 1).as_deref(),
+        Some(DEFAULT_ACCOUNT)
+    );
+    listed.accounts[0].model_access.as_mut().unwrap().error = Some("offline".into());
+    assert_eq!(chosen(&listed, now).as_deref(), Some(DEFAULT_ACCOUNT));
+    listed.accounts[0].model_access = Some(blue_access(&[], now));
+    assert_eq!(chosen(&listed, now).as_deref(), Some(DEFAULT_ACCOUNT));
+}
+
+#[test]
+fn model_refusal_can_move_a_chat_to_an_unmeasured_login_when_quota_alone_cannot() {
+    let now = 5_000;
+    let model = AgentModel::CodexSol;
+    let mut unmeasured = ProviderAccount::default_account("Codex");
+    unmeasured.id = OTHER.into();
+    let mut listed = codex_accounts(vec![
+        account(DEFAULT_ACCOUNT, 0, 0, now),
+        account(CHAT, 0, 0, now),
+        unmeasured,
+    ]);
+    let resume = |list: &ProviderAccounts| {
+        list.for_conversation(Some(CHAT), model, now)
+            .unwrap()
+            .id
+            .clone()
+    };
+    assert_eq!(resume(&listed), CHAT);
+    listed.accounts[1]
+        .model_refusals
+        .insert(model.context_key().into(), now);
+    assert_eq!(resume(&listed), OTHER);
+}
+
+#[test]
+fn model_refusals_survive_ordinary_refreshes_and_clear_when_access_returns() {
+    let (_temporary, store) = codex_store();
+    let model = AgentModel::CodexAstra;
+    let blue = AgentModel::CodexAstraBlue;
+    assert_eq!(blue.id(), model.id());
+    let refresh = |time, ids: &[&str]| {
+        let mut reading = basic_reading(
+            time,
+            "first",
+            Some("first"),
+            vec![weekly_window(None, 0, None)],
+        );
+        reading.model_access = Some(blue_access(ids, time));
+        store.record_reading(DEFAULT_ACCOUNT, Ok(reading)).unwrap();
+    };
+    let first = || store.read().unwrap().accounts.remove(0);
+    refresh(1, &[model.id()]);
+    store.note_model_refusal(&first(), model, 2).unwrap();
+    assert!(!first().admits_model(model, 2));
+    assert!(first().admits_model(blue, 2));
+    refresh(3, &[model.id()]);
+    assert!(!first().admits_model(model, 3));
+    refresh(4, &[]);
+    refresh(5, &[model.id()]);
+    assert!(!first().admits_model(model, 5));
+    refresh(6, &[AgentModel::CodexSol.id()]);
+    assert!(!first().admits_model(model, 6));
+    refresh(7, &[model.id()]);
+    assert!(first().admits_model(model, 7));
+}
+
+#[test]
 fn daybreak_accounts_never_fall_back_to_an_ineligible_login() {
     let now = 1_000;
     let model = AgentModel::CodexSol6Blue;

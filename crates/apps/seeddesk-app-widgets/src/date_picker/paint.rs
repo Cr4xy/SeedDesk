@@ -240,7 +240,8 @@ impl Picker {
             } else {
                 None
             };
-            let edge = if self.focus() == day && self.part() == Part::Days {
+            let keyed = self.focus() == day && self.part() == Part::Days;
+            let edge = if keyed {
                 Some((2, theme::row_focused()))
             } else if day == self.today() && !is_chosen {
                 Some((1, theme::button_primary()))
@@ -264,7 +265,7 @@ impl Picker {
                         theme,
                         looks::area(area),
                         &day_look,
-                        skin::State::REST,
+                        skin::State::REST.focused(keyed),
                     );
                 });
             }

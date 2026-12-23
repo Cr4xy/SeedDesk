@@ -302,6 +302,81 @@ fn shipped_styles_keep_retained_scenes_and_client_input_without_recovery() {
     }
 }
 
+/// Asks the desktop for its controls right now, behind whatever it is still
+/// answering, and requires the answer once nothing is left to answer: an
+/// event the broker loses on the way never comes back.
+#[track_caller]
+fn require_an_answered_inventory(session: &mut HeadlessSession, context: &str) {
+    let (received, _reader) = session.runtime.request_ui_inventory();
+    session.settle();
+    match received.try_recv() {
+        Ok(GenerationControlResponse::Inventory { .. }) => {}
+        Ok(GenerationControlResponse::Rejected { reason, .. }) => {
+            panic!("{context}: the desktop refused to name its controls: {reason}")
+        }
+        Ok(_) => panic!("{context}: the desktop answered something else"),
+        Err(_) => panic!("{context}: the desktop lost an event"),
+    }
+}
+
+/// An adopted answer that changes the theme changes what the desktop may read
+/// of windows and pointer. The event waiting behind it carries the new
+/// theme's access, not the old one's, whose answer the broker refuses.
+#[test]
+fn an_event_waiting_behind_a_theme_change_is_not_lost() {
+    seeddesk_test_seal::seal_test!();
+    let mut snapshot = Snapshot::default();
+    snapshot.preferences.theme = visual::theme::ThemeName::new("sci-fi").unwrap();
+    let mut session = start(&snapshot);
+    require_an_answered_inventory(&mut session, "sci-fi");
+    for name in ["kintsugi", "paper", "concertina", "cyanotype", "original"] {
+        let runtime = &mut session.runtime;
+        assert!(runtime.wayland.desktop_theme_access.is_some());
+        runtime.wayland.desktop_appearance.gpu_scene.theme_hint =
+            Some(crate::desktop_protocol::ActiveThemeHint {
+                reference: name.into(),
+                ..Default::default()
+            });
+        require_an_answered_inventory(&mut session, name);
+    }
+}
+
+/// One theme after another, in Settings or a recording: what the desktop is
+/// asked while it takes each one in is answered, whatever the asking waits
+/// behind.
+#[test]
+fn many_theme_switches_in_a_row_lose_no_event() {
+    seeddesk_test_seal::seal_test!();
+    let mut session = start(&Snapshot::default());
+    let store = store(&session);
+    let mut saved = store.load().unwrap();
+    for theme in visual::theme::SHIPPED.iter().chain(visual::theme::SHIPPED) {
+        let mut preferences = saved.preferences.clone();
+        preferences.theme = visual::theme::ThemeName::new(theme.name).unwrap();
+        saved = store.commit(saved.revision, preferences).unwrap();
+        let guard = seeddesk_test_seal::hang_guard::deadline(HANG_GUARD);
+        loop {
+            session.turn(Some(Duration::from_millis(10)));
+            // The desktop takes the saved theme in with whatever it is told
+            // next; the question waits right behind that.
+            session
+                .runtime
+                .dispatch_desktop_event(DesktopEvent::StateChanged);
+            require_an_answered_inventory(&mut session, theme.name);
+            let appearance = &session.runtime.wayland.desktop_appearance;
+            let shown = appearance.gpu_scene.theme_hint.as_ref();
+            if shown.is_some_and(|hint| hint.reference == theme.name) {
+                break;
+            }
+            assert!(
+                !seeddesk_test_seal::hang_guard::passed(guard),
+                "the desktop never showed {}",
+                theme.name
+            );
+        }
+    }
+}
+
 #[test]
 fn a_busy_appearance_writer_keeps_preferences_until_the_apply_retry_commits_once() {
     use seeddesk_core::lock_diagnostics::{CrossProcessLockPurpose, HeldFlock, LockMode};

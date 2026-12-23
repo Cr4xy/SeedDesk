@@ -51,6 +51,21 @@ struct Catalogs {
     german: Messages,
 }
 
+/// The keys of the catalog source `english` that `translation` does not translate, for the owning
+/// tests of a component whose every language is complete. The sources are handed in because a
+/// release build's [`Catalog`] holds none of its added languages.
+pub fn untranslated(english: &str, translation: &str) -> Result<Vec<String>, String> {
+    let keys = |source| {
+        serde_json::from_str::<UniqueMap<Message>>(source)
+            .map(|map| map.0.into_keys())
+            .map_err(|error| error.to_string())
+    };
+    let translated: std::collections::BTreeSet<String> = keys(translation)?.collect();
+    Ok(keys(english)?
+        .filter(|key| !translated.contains(key))
+        .collect())
+}
+
 /// Keys are code-selected (never from display text) and values are strings or CLDR plural templates
 /// with {name}; EN/DE cover every key while added languages fall back to English.
 /// Run validate in owning tests; a bad catalog stays retained as an error and is never reparsed or

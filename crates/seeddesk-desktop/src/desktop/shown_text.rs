@@ -101,8 +101,6 @@ struct ShellText {
     /// shell's own — a dialog, a credential prompt, a trusted overlay — which
     /// pauses the shell's play on every display.
     shell_private: bool,
-    /// A protected bar mark alone discloses no private geometry.
-    status_only: bool,
     /// Locations of windows showing a SeedDesk card or private field in the last published
     /// composition: `None` if none, `Some(vec![])` when the broker could not place them (treated as
     /// covering every display).
@@ -472,12 +470,11 @@ pub(super) fn composed(
 }
 
 /// Marks `scene` as the currently displayed composition and promotes the last composed text and
-/// private-surface state (`private_input`, `shell_private`, `status_only`, `client_private`).
+/// private-surface state (`private_input`, `shell_private`, `client_private`).
 pub(super) fn published(
     scene: u64,
     private_input: bool,
     shell_private: bool,
-    status_only: bool,
     client_private: Option<Vec<Rect>>,
     access: theme_access::Access,
 ) {
@@ -486,7 +483,6 @@ pub(super) fn published(
         text.scene = Some(scene);
         text.private_input = private_input;
         text.shell_private = shell_private;
-        text.status_only = status_only;
         text.client_private = client_private;
         text.theme_access = access;
     });
@@ -527,24 +523,6 @@ pub(super) fn client_private_reaches(state: &DesktopState, area: Rect) -> bool {
         })
 }
 
-/// Whether a window showing a SeedDesk card or a private field reaches a
-/// display `area` stands on, or `area` itself when it stands on none.
-pub(super) fn client_private_reaches_display_of(state: &DesktopState, area: Rect) -> bool {
-    let mut displays = state.outputs.iter().copied().filter(|display| {
-        display.x < area.right()
-            && display.right() > area.x
-            && display.y < area.bottom()
-            && display.bottom() > area.y
-    });
-    let first = displays.next();
-    match first {
-        Some(first) => std::iter::once(first)
-            .chain(displays)
-            .any(|display| client_private_reaches(state, display)),
-        None => client_private_reaches(state, area),
-    }
-}
-
 /// Whether the shell shows a private surface of its own in the composition
 /// last published, which pauses its play on every display.
 fn shell_private_shown(state: &DesktopState) -> bool {
@@ -570,15 +548,6 @@ pub(super) fn private_input_shown_at(state: &DesktopState, point: Point) -> bool
         Some(display) => client_private_reaches(state, display),
         None => private_input_shown(state),
     }
-}
-
-pub(super) fn only_status_shown(state: &DesktopState) -> bool {
-    !state.target_geometry.caret_sensitive
-        && !state.target_geometry.host_card_shown
-        && SHELL_TEXT.with(|text| {
-            let text = text.borrow();
-            text.scene == Some(state.scene_id) && text.status_only
-        })
 }
 
 /// Consult the scene which received the input, including while a new

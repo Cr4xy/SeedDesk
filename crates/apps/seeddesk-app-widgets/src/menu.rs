@@ -16,7 +16,7 @@
 
 use seeddesk_ui::hover_tint_argb;
 
-use seeddesk_ui::appearance::skin::{self, State, BEVELLED};
+use seeddesk_ui::appearance::skin::{self, State};
 use seeddesk_ui::appearance::Ink as Presented;
 
 use crate::canvas::{mix, Canvas};
@@ -461,17 +461,27 @@ impl Viewport {
         let height = i32::try_from(total)
             .unwrap_or(i32::MAX)
             .min(window.height.max(0));
+        // The scrollbar stands beside the rows, so their words keep the room
+        // they have in a menu that does not scroll.
+        let gutter = if extent.scrolls() {
+            seeddesk_ui::appearance::metric(12)
+        } else {
+            0
+        };
         let panel = place_panel(
             anchor,
-            width(rows, text, style).min(window.width).max(0),
+            width(rows, text, style)
+                .saturating_add(gutter)
+                .min(window.width)
+                .max(0),
             height,
             window,
             style.offset,
             style.padding,
         );
         let inner = panel.inset(style.padding);
-        let (area, track) = if extent.scrolls() {
-            inner.split_right(seeddesk_ui::appearance::metric(12))
+        let (area, track) = if gutter > 0 {
+            inner.split_right(gutter)
         } else {
             (inner, Rect::EMPTY)
         };
@@ -705,7 +715,7 @@ pub fn paint<A>(
     };
     if let Some(look) = panel {
         looks::paint(canvas, strength, |canvas, theme| {
-            if skin::Kind::MenuPanel.variant_for(theme, &look) == BEVELLED {
+            if skin::menu_panel_casts_shadow(theme, &look) {
                 drop_shadow(canvas, placed.panel, strength);
             }
             skin::menu_panel(canvas, theme, looks::area(placed.panel), &look);
@@ -1002,6 +1012,11 @@ mod tests {
         assert_eq!(first.panel.intersect(window), first.panel);
         assert!(!first.bar.thumb.is_empty());
         assert!(first.rows.last().unwrap().is_empty());
+        assert_eq!(
+            first.rows[2].width,
+            super::width(&rows, &text, &style) - style.padding * 2,
+            "the scrollbar takes no room from the words"
+        );
         viewport.reveal(&rows, rows.len() - 1, window, &style);
         let last = viewport.layout(&rows, anchor, window, &text, &style);
         let row = *last.rows.last().unwrap();

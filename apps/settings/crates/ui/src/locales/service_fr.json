@@ -899,7 +899,6 @@
   "The last official update check failed: {detail}": "La dernière recherche de mises à jour officielles a échoué : {detail}",
   "The last status was reported by the app. It does not show process health or whether the app is still running.": "Le dernier état a été signalé par l'application. Il n'indique ni la santé du processus ni si l'application est toujours en cours d'exécution.",
   "The last successful check found no incoming official SeedDesk commits.": "La dernière vérification réussie n'a trouvé aucun nouveau commit officiel de SeedDesk.",
-  "The last successful check found {count} incoming official SeedDesk commits. Open Warnings to review and integrate them.": "La dernière vérification réussie a trouvé {count} nouveaux commits officiels de SeedDesk. Ouvrez Avertissements pour les examiner et les intégrer.",
   "The list already holds the {count} repositories SeedDesk keeps. Remove one first.": "La liste contient déjà les {count} dépôts que SeedDesk peut conserver. Supprimez-en un d'abord.",
   "The list of repositories cannot be used: {error}. Correct or remove {value} to change the list here.": "La liste des dépôts est inutilisable : {error}. Corrigez ou supprimez {value} pour modifier la liste ici.",
   "The machine gave no reason.": "L'ordinateur n'a donné aucune raison.",
@@ -1082,7 +1081,6 @@
   "This window has reached its request limit. Close and reopen the app.": "Cette fenêtre a atteint sa limite de requêtes. Fermez et rouvrez l'application.",
   "Throughput": "Débit",
   "Time": "Heure",
-  "Time Control": "Gestion de l'heure",
   "Time: {time}": "Heure : {time}",
   "Trust device": "Faire confiance au périphérique",
   "Trust source": "Source de confiance",
@@ -1159,7 +1157,6 @@
   "You cancelled the pairing.": "Vous avez annulé l'appairage.",
   "Your default printer and preferences were saved.": "Votre imprimante par défaut et vos préférences ont été enregistrées.",
   "Your jobs": "Vos travaux",
-  "Your keyrings": "Vos trousseaux",
   "Your print preferences were not saved. {reason} They are still shown here; press {retry} to try again.": "Vos préférences d'impression n'ont pas été enregistrées. {reason} Elles restent affichées ici ; cliquez sur {retry} pour réessayer.",
   "Your print preferences were not saved: {value}. They are still shown here; press {retry} to try again.": "Vos préférences d'impression n'ont pas été enregistrées : {value}. Elles restent affichées ici ; cliquez sur {retry} pour réessayer.",
   "Your print preferences were saved.": "Vos préférences d'impression ont été enregistrées.",
@@ -1510,5 +1507,16 @@
   "The device did not take the change.": "L’appareil n’a pas accepté la modification.",
   "repository.profile.channel_peer": "{name} partage le canal « {channel} » avec des applications qui ont accès au réseau, si bien que des données peuvent sortir par elles : {apps}.",
   "repository.profile.control_desktop_warning": "Avertissement : {name} demande Contrôler le bureau, ce qui lui donne votre accès complet dans vos applications sans demander. Ne l'accordez qu'à une application en laquelle vous avez autant confiance qu'en vous-même.",
-  "repository.profile.control_network": "Le réglage réseau de {name} ne tient pas : avec Contrôler le bureau, elle peut envoyer des données par vos autres applications."
+  "repository.profile.control_network": "Le réglage réseau de {name} ne tient pas : avec Contrôler le bureau, elle peut envoyer des données par vos autres applications.",
+  "SeedDesk found no graphics adapter on this computer, so this choice changes nothing here.": "SeedDesk n'a trouvé aucune carte graphique sur cet ordinateur : ce choix ne change donc rien ici.",
+  "The saved graphics preference could not be read, so SeedDesk uses the fastest adapter. Choose an adapter to save it again.": "La préférence graphique enregistrée n'a pas pu être lue : SeedDesk utilise donc la carte la plus rapide. Choisissez une carte pour l'enregistrer à nouveau.",
+  "Clock and synchronization": "Horloge et synchronisation",
+  "Date and time": "Date et heure",
+  "Time zone": "Fuseau horaire",
+  "Regional formats": "Formats régionaux",
+  "official.incoming": {
+    "one": "La dernière vérification réussie a trouvé {count} nouveau commit officiel de SeedDesk. Ouvrez Avertissements pour l'examiner et l'intégrer.",
+    "many": "La dernière vérification réussie a trouvé {count} nouveaux commits officiels de SeedDesk. Ouvrez Avertissements pour les examiner et les intégrer.",
+    "other": "La dernière vérification réussie a trouvé {count} nouveaux commits officiels de SeedDesk. Ouvrez Avertissements pour les examiner et les intégrer."
+  }
 }

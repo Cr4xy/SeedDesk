@@ -1,4 +1,5 @@
-//! The window's one close attempt, shared by every already-open page.
+//! The window's one close attempt: closing the window is shared by every already-open page, and
+//! leaving a page is that page's alone.
 use super::*;
 use crate::localization::{message, text as t};
 use crate::page::Preclose;
@@ -14,6 +15,24 @@ pub enum CloseOutcome {
 }
 
 impl Shell {
+    /// The pages the attempt under way is about: only the page being left while the window stays
+    /// open, and every opened one when the window closes.
+    fn pages_to_settle(&self) -> impl Iterator<Item = &(dyn Page + 'static)> {
+        let only = self.pending_navigation.map(|_| self.selected);
+        PageId::ALL
+            .into_iter()
+            .zip(&self.pages)
+            .filter(move |(id, _)| only.is_none_or(|only| only == *id))
+            .filter_map(|(_, page)| page.as_deref())
+    }
+
+    fn pages_to_settle_mut(&mut self) -> impl Iterator<Item = &mut Box<dyn Page>> {
+        let only = self.pending_navigation.map(|_| self.selected);
+        self.opened()
+            .filter(move |(id, _)| only.is_none_or(|only| only == *id))
+            .map(|(_, page)| page)
+    }
+
     pub(super) fn refresh_close_language(&mut self) {
         let (what, _, _) = self.close_state();
         self.leaving
@@ -25,7 +44,7 @@ impl Shell {
         let mut names = Vec::new();
         let mut unsaved = false;
         let mut saving = false;
-        for page in self.pages.iter().flatten() {
+        for page in self.pages_to_settle() {
             match page.preclose() {
                 Preclose::Clean => {}
                 Preclose::Unsaved(name) => {
@@ -65,11 +84,26 @@ impl Shell {
         })
     }
 
-    pub fn request_close(&mut self, input: &mut Input) -> bool {
+    /// The window is to close. A decision to leave a page that was answered but not carried out
+    /// yet gives way to it, so every opened page is asked about its unsaved work.
+    pub fn request_window_close(&mut self, input: &mut Input) -> bool {
+        if self.pending_navigation.is_some() && !self.leaving.asking() && !self.leaving.waiting() {
+            for page in self.pages_to_settle_mut() {
+                page.cancel_close();
+            }
+            self.leaving.cancel();
+            self.cancel_navigation();
+        }
+        self.request_close(input)
+    }
+
+    /// Settle what the pages of this attempt hold unsaved: the page being left while a navigation
+    /// is pending, otherwise every opened one. Answers whether nothing has to be asked.
+    pub(super) fn request_close(&mut self, input: &mut Input) -> bool {
         if self.leaving.asking() || self.leaving.waiting() {
             return false;
         }
-        for (_, page) in self.opened() {
+        for page in self.pages_to_settle_mut() {
             page.prepare_close();
         }
         let (what, unsaved, saving) = self.close_state();
@@ -118,9 +152,7 @@ impl Shell {
             "Saving your changes…"
         };
         let message = self
-            .pages
-            .iter()
-            .flatten()
+            .pages_to_settle()
             .filter(|page| matches!(page.preclose(), Preclose::Saving(_)))
             .find_map(|page| page.leave_wait_message())
             .unwrap_or_else(|| crate::localization::owned(key, &[]));
@@ -151,7 +183,7 @@ impl Shell {
         self.leaving.heard(1, Self::unsaved_form(what.as_deref()));
         self.close_pressed = false;
         if unsaved {
-            for (_, page) in self.opened() {
+            for page in self.pages_to_settle_mut() {
                 page.cancel_close();
             }
             self.cancel_navigation();
@@ -193,12 +225,13 @@ impl Shell {
             }
             return CloseOutcome::Changed;
         }
-        if let Some(id) = self.pending_navigation.take() {
-            // Only the page changes; withdraw the window-close preparation
+        if let Some(id) = self.pending_navigation {
+            // Only the page changes; withdraw its preparation for closing
             // after the same terminal accounting that allowed navigation.
-            for (_, page) in self.opened() {
+            for page in self.pages_to_settle_mut() {
                 page.cancel_close();
             }
+            self.pending_navigation = None;
             self.ready_navigation = Some(id);
             return CloseOutcome::Changed;
         }
@@ -214,22 +247,27 @@ impl Shell {
             }
         } else {
             self.select(id, input, open);
+            self.reveal(layout::Target::Page(id));
+        }
+        if let Some((page, setting)) = self.pending_reveal.take() {
+            if page == self.selected {
+                self.reveal_on_page(setting);
+            }
         }
     }
     pub(super) fn navigation_question(&mut self) {
         if !self.leaving.waiting() {
             let what = self.leaving.unsaved().map(|u| u.what.clone());
             if let (Some(q), Some(what)) = (self.leaving.question_mut(), what) {
-                *q = seeddesk_app_documents::document::Question::save_settings(
-                    &what,
-                    "you leave this page",
-                );
+                *q = seeddesk_app_documents::document::Question::save_settings_leaving(&what);
             }
         }
         self.layout_question();
     }
     fn cancel_navigation(&mut self) {
         self.pending_navigation = None;
+        self.pending_reveal = None;
+        self.history.stay();
         if let Some(page) = self.current() {
             page.cancel_leave();
         }
@@ -244,7 +282,7 @@ impl Shell {
         self.leaving.answered();
         match answer {
             Unsaved::Cancel => {
-                for (_, page) in self.opened() {
+                for page in self.pages_to_settle_mut() {
                     page.cancel_close();
                 }
                 self.leaving.cancel();
@@ -252,7 +290,7 @@ impl Shell {
                 self.keyboard_entered(input, self.keyboard);
             }
             Unsaved::Discard => {
-                for (_, page) in self.opened() {
+                for page in self.pages_to_settle_mut() {
                     if matches!(page.preclose(), Preclose::Unsaved(_)) {
                         page.discard_before_close();
                     }
@@ -269,7 +307,7 @@ impl Shell {
                 }
             }
             Unsaved::Save => {
-                for (_, page) in self.opened() {
+                for page in self.pages_to_settle_mut() {
                     if matches!(page.preclose(), Preclose::Unsaved(_)) {
                         page.save_before_close();
                     }

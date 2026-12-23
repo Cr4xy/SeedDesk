@@ -11,17 +11,20 @@
 //! because that is the grid the text is drawn on and the pointer is read at.
 
 use crate::app::{
-    AddPart, App, Arrangement, Column, HistorySelection, MenuItem, ProcessMetric, StallColumn,
-    StorageColumn,
+    AddPart, App, Arrangement, Column, ColumnChoice, HistorySelection, MenuItem, ProcessMetric,
+    StallColumn, StorageColumn, TimeWindow, FIGURE_MINIMUM,
 };
+use crate::format;
 use crate::geom::Rect;
 use crate::theme;
 use seeddesk_app_drawing::widget::WidgetSource;
 use seeddesk_app_drawing::widget_source;
 use seeddesk_app_ui::combobox::{self, Bounds, ListStyle};
-use seeddesk_app_widgets::chart::axis::Span;
+use seeddesk_app_widgets::chart::axis::{
+    moment_label, moments, time_step_for, Span, TimeStep, Unit,
+};
 use seeddesk_app_widgets::chart::readout::{self, Readout, ReadoutBox, Side};
-use seeddesk_app_widgets::chart::{Axis, Chart, Ticks};
+use seeddesk_app_widgets::chart::{Axis, Chart, ChartStyle, Labels, Ticks};
 use seeddesk_app_widgets::choice;
 use seeddesk_app_widgets::menu::{self, Anchor, MenuStyle, Row};
 use seeddesk_app_widgets::scroll_view::Extent;
@@ -29,17 +32,56 @@ use seeddesk_app_widgets::scrollbar::Scrollbar;
 use seeddesk_app_widgets::table::{self, Headings, Rows, Table, TableStyle};
 use seeddesk_app_widgets::tabs::{self, Placement, TabStrip, TabStyle};
 
-pub const COLUMNS: usize = 9;
-pub const STORAGE_COLUMNS: usize = 6;
+pub const STORAGE_COLUMNS: usize = 8;
 pub const STALL_COLUMNS: usize = 7;
 
-pub fn process_columns() -> [table::Column<'static>; COLUMNS] {
-    Column::ALL.map(Column::spec)
+/// The process list's columns as it comes, before the person changes them.
+pub fn process_columns() -> [table::Column<'static>; Column::DEFAULT.len()] {
+    Column::DEFAULT.map(Column::spec)
 }
 
-pub fn storage_columns() -> [table::Column<'static>; STORAGE_COLUMNS] {
-    StorageColumn::ALL.map(StorageColumn::spec)
+/// The storage table's columns across `width`: each figure's as wide as its
+/// own words, and the drives' names in all the rest. Where that leaves the
+/// names too little, the headings give way and the figures stay whole, unless
+/// there is no room even for those.
+fn storage_columns(app: &App, width: i32) -> [table::Column<'static>; STORAGE_COLUMNS] {
+    let style = report_style();
+    let drives = app.reading.machine.solid_state_drives.as_deref();
+    let figures = StorageColumn::ALL.map(|column| {
+        drives
+            .unwrap_or_default()
+            .iter()
+            .map(|drive| {
+                let words = crate::paint::storage_cell_text(column, None, drive);
+                app.text.measure(&words, style.text_size)
+            })
+            .max()
+            .map_or(FIGURE_MINIMUM, |words| words + style.padding * 2)
+            .max(FIGURE_MINIMUM)
+    });
+    let names = seeddesk_ui::appearance::metric(STORAGE_NAMES_WIDTH);
+    let all = StorageColumn::ALL.into_iter().zip(figures);
+    let least: i32 = all
+        .filter(|(column, _)| *column != StorageColumn::Drive)
+        .map(|(_, figure)| figure)
+        .sum();
+    let whole = least + names / 2 <= width;
+    let mut figures = figures.into_iter();
+    StorageColumn::ALL.map(|column| {
+        let figure = figures.next().unwrap_or(FIGURE_MINIMUM);
+        let title = column.title();
+        if column == StorageColumn::Drive {
+            return table::Column::fill(title, names).unsorted();
+        }
+        let heading = app.text.measure(title, style.heading_size) + style.padding * 2;
+        let least = if whole { figure } else { FIGURE_MINIMUM };
+        table::Column::fixed(title, heading.max(figure), least).unsorted()
+    })
 }
+
+/// What the storage table keeps for a drive's name before its headings are
+/// cut short.
+const STORAGE_NAMES_WIDTH: i32 = 200;
 
 pub fn stall_columns() -> [table::Column<'static>; STALL_COLUMNS] {
     StallColumn::ALL.map(StallColumn::spec)
@@ -78,13 +120,66 @@ fn chooser_list_layout(
     chooser.list(Bounds::from(field), count, &style, Bounds::from(bounds))
 }
 
-fn bottom_right_button(buttons: Rect) -> Rect {
-    Rect::new(
-        buttons.right() - theme::button_width(),
-        buttons.y + (buttons.height - theme::button_height()) / 2,
-        theme::button_width(),
-        theme::button_height(),
+/// The buttons under a table, left to right in the order of `labels` and
+/// ending at the row's right edge. Each holds its whole label; a row too short
+/// for all of them gives up room evenly rather than letting one leave it.
+fn button_row<const N: usize>(text: &crate::text::Text, row: Rect, labels: [&str; N]) -> [Rect; N] {
+    let gaps = theme::role_gap() * i32::try_from(N.saturating_sub(1)).unwrap_or(0);
+    let room = (row.width - gaps).max(0);
+    let total = |widths: &[i32; N]| widths.iter().sum::<i32>();
+    let mut widths = labels.map(|label| theme::labelled_button_width(text, label));
+    if total(&widths) > room {
+        widths = labels.map(|label| seeddesk_app_widgets::theme::button_width(text, label));
+    }
+    let wanted = total(&widths);
+    if wanted > room {
+        widths = widths.map(|width| width * room / wanted.max(1));
+    }
+    let mut x = row.right() - total(&widths) - gaps;
+    widths.map(|width| {
+        let button = Rect::new(
+            x,
+            row.y + (row.height - theme::button_height()) / 2,
+            width,
+            theme::button_height(),
+        );
+        x = button.right() + theme::role_gap();
+        button
+    })
+}
+
+/// How tall the wrapped lines of a small note stand at `width`.
+fn note_height(app: &App, words: &str, width: i32) -> i32 {
+    use seeddesk_app_drawing::text;
+    let size = theme::small_text_size();
+    let lines = text::wrapped_lines(
+        &app.text,
+        words.chars(),
+        width,
+        size,
+        text::WrapState::default(),
     )
+    .count();
+    app.text.line_height(size) * i32::try_from(lines).unwrap_or(1)
+}
+
+/// A note that stands under a heading, wrapped to its area, and where each of
+/// its lines is written.
+pub fn note_lines(app: &App, area: Rect, words: &str) -> Vec<(Rect, String)> {
+    let size = theme::small_text_size();
+    let height = app.text.line_height(size);
+    let lines = seeddesk_app_drawing::text::wrap(&app.text, words, area.width, size);
+    let count = i32::try_from(lines.len()).unwrap_or(1);
+    let top = area.y + (area.height - height * count) / 2;
+    (0..)
+        .zip(lines)
+        .map(|(line, words)| {
+            (
+                Rect::new(area.x, top + line * height, area.width, height),
+                words,
+            )
+        })
+        .collect()
 }
 
 pub fn process_style() -> TableStyle {
@@ -111,6 +206,10 @@ pub struct Frame {
     pub status: Rect,
     pub machine_chooser: Rect,
     pub marker: Rect,
+    /// The button that holds the view still, and lets it go on.
+    pub freeze: Rect,
+    /// Whether that button has room for its words beside its picture.
+    pub freeze_labelled: bool,
 }
 
 impl Frame {
@@ -127,29 +226,106 @@ impl Frame {
     }
 }
 
+/// What the body of the window holds: the page of the tab that is shown.
+#[derive(Clone, Debug)]
+pub enum Page {
+    Processes(Box<Processes>),
+    Performance(Box<Performance>),
+    Stalls(Box<Stalls>),
+}
+
+pub fn page(app: &App, body: Rect) -> Page {
+    match app.tab {
+        crate::app::Tab::Processes => Page::Processes(Box::new(processes_in(app, body))),
+        crate::app::Tab::Performance => Page::Performance(Box::new(performance_in(app, body))),
+        crate::app::Tab::Stalls => Page::Stalls(Box::new(stalls_in(app, body))),
+    }
+}
+
+/// The whole window laid out once, for a pass that asks about many places in
+/// it: a painted frame, or a description of everything on the screen.
+#[derive(Clone, Debug)]
+pub struct Laid {
+    pub frame: Frame,
+    pub page: Page,
+}
+
+pub fn laid(app: &App) -> Laid {
+    let frame = frame(app);
+    let page = page(app, frame.body);
+    Laid { frame, page }
+}
+
+impl Laid {
+    #[must_use]
+    pub fn processes(&self) -> Option<&Processes> {
+        match &self.page {
+            Page::Processes(page) => Some(page),
+            Page::Performance(_) | Page::Stalls(_) => None,
+        }
+    }
+
+    #[must_use]
+    pub fn performance(&self) -> Option<&Performance> {
+        match &self.page {
+            Page::Performance(page) => Some(page),
+            Page::Processes(_) | Page::Stalls(_) => None,
+        }
+    }
+
+    #[must_use]
+    pub fn stalls(&self) -> Option<&Stalls> {
+        match &self.page {
+            Page::Stalls(page) => Some(page),
+            Page::Processes(_) | Page::Performance(_) => None,
+        }
+    }
+}
+
 pub const FRAME_DEFINITION: WidgetSource = widget_source!(Definition);
 
+#[cfg(test)]
+thread_local! {
+    /// How often the window, and the process list in it, were laid out.
+    pub static LAID: std::cell::Cell<(u32, u32)> = const { std::cell::Cell::new((0, 0)) };
+}
+
 pub fn frame(app: &App) -> Frame {
+    #[cfg(test)]
+    LAID.set((LAID.get().0 + 1, LAID.get().1));
     let window = Rect::new(0, 0, app.width, app.height);
     let (tabs, rest) = window.split_top(theme::tab_height());
     let (body, status) = rest.split_bottom(theme::status_height());
     let row = tabs;
+    let gap = theme::role_gap();
+    let height = theme::field_height().min(row.height - 4).max(0);
+    // However long the tabs' names are, they leave room for the two controls
+    // beside them: the freeze button's picture, and the picker's arrow and a
+    // few letters.
     let tabs = tabs::lay_out(
         &app.text,
         row,
         &app.tab_strip(),
         &TabStyle::bevelled(),
-        Placement::default(),
+        Placement {
+            trailing: height * 3 + gap * 3,
+            ..Placement::default()
+        },
     );
     // The machine picker takes the strip's far end, clear of the last tab;
-    // the marker stands before it only where there is room for both.
+    // before it stands the button that freezes the view, which gives up its
+    // words and not its place in a narrow window, and the marker only where
+    // there is room for all three.
     let after_tabs = (0..crate::app::Tab::ALL.len())
         .filter_map(|index| tabs.slot(index))
         .map(|slot| slot.visible.right())
         .max()
         .unwrap_or(row.x);
-    let gap = theme::role_gap();
     let room = (row.right() - gap - (after_tabs + gap)).max(0);
+    let labelled = height + freeze_label_width(app) + theme::role_padding();
+    let freeze_labelled = room - labelled - gap >= MACHINE_CHOOSER_MINIMUM_WIDTH;
+    let freeze_width = if freeze_labelled { labelled } else { height }.min(room);
+    let room = (room - freeze_width - gap).max(0);
     let chooser_width = chooser_field_width(
         &app.text,
         &app.machine_chooser_text(),
@@ -157,11 +333,16 @@ pub fn frame(app: &App) -> Frame {
         MACHINE_CHOOSER_MAXIMUM_WIDTH,
         room,
     );
-    let height = theme::field_height().min(row.height - 4).max(0);
     let machine_chooser = Rect::new(
         row.right() - gap - chooser_width,
         row.y + (row.height - height) / 2,
         chooser_width,
+        height,
+    );
+    let freeze = Rect::new(
+        machine_chooser.x - if chooser_width > 0 { gap } else { 0 } - freeze_width,
+        machine_chooser.y,
+        freeze_width,
         height,
     );
     let marker = app
@@ -171,12 +352,7 @@ pub fn frame(app: &App) -> Frame {
         })
         .filter(|width| *width <= room - chooser_width - gap)
         .map_or(Rect::EMPTY, |width| {
-            Rect::new(
-                machine_chooser.x - gap - width,
-                machine_chooser.y,
-                width,
-                height,
-            )
+            Rect::new(freeze.x - gap - width, freeze.y, width, height)
         });
     Frame {
         window,
@@ -185,7 +361,25 @@ pub fn frame(app: &App) -> Frame {
         status,
         machine_chooser,
         marker,
+        freeze,
+        freeze_labelled,
     }
+}
+
+/// What the button that freezes the view says while it follows the machine,
+/// and while it stands still.
+#[must_use]
+pub fn freeze_label(frozen: bool) -> &'static str {
+    crate::locale::text(if frozen { "Resume" } else { "Freeze" })
+}
+
+/// Room for either word, so that pressing the button moves nothing.
+fn freeze_label_width(app: &App) -> i32 {
+    [false, true]
+        .map(|frozen| app.text.measure(freeze_label(frozen), theme::text_size()))
+        .into_iter()
+        .max()
+        .unwrap_or(0)
 }
 
 /// The machine picker: wide enough for "This computer" and an ordinary
@@ -250,7 +444,7 @@ impl AddMachineDialog {
 
 pub const ADD_MACHINE_DEFINITION: WidgetSource = widget_source!(Definition);
 
-/// The shared specification for **Add machine...**, used by layout, painting
+/// The shared specification for **Add machine…**, used by layout, painting
 /// and inspection.
 pub fn add_machine_spec<'a>(
     adding: &'a crate::app::AddMachine,
@@ -371,10 +565,7 @@ pub fn name_parts(app: &App, cell: Rect, index: usize) -> (Rect, Rect) {
 /// Rect of row `index`'s disclosure arrow when visible; single source of truth for painting and
 /// hit-testing.
 pub fn disclosure(app: &App, table: &Table, index: usize) -> Option<Rect> {
-    let column = app
-        .column_order
-        .iter()
-        .position(|each| *each == Column::Name)?;
+    let column = app.columns.iter().position(|each| *each == Column::Name)?;
     if !table.drawn().contains(&index) {
         return None;
     }
@@ -385,7 +576,12 @@ pub fn disclosure(app: &App, table: &Table, index: usize) -> Option<Rect> {
 }
 
 pub fn processes(app: &App) -> Processes {
-    let body = frame(app).body;
+    processes_in(app, frame(app).body)
+}
+
+fn processes_in(app: &App, body: Rect) -> Processes {
+    #[cfg(test)]
+    LAID.set((LAID.get().0, LAID.get().1 + 1));
     let content = body.inset_xy(theme::role_padding(), 0);
     let (toolbar, rest) = content.split_top(theme::toolbar_height());
     let (rest, buttons) = rest.split_bottom(theme::button_row_height());
@@ -426,12 +622,13 @@ pub fn processes(app: &App) -> Processes {
     )
     .resizable(&style);
 
-    let end_task = bottom_right_button(buttons);
-    let find_window = Rect::new(
-        end_task.x - theme::role_gap() - theme::button_width(),
-        end_task.y,
-        theme::button_width(),
-        theme::button_height(),
+    let [find_window, end_task] = button_row(
+        &app.text,
+        buttons,
+        [
+            crate::locale::text("Find window…"),
+            crate::locale::text("End task"),
+        ],
     );
 
     Processes {
@@ -491,6 +688,12 @@ impl Figures {
 
 #[derive(Clone, Debug)]
 pub struct Performance {
+    /// The row above the page, which stays where it is while the page scrolls.
+    pub toolbar: Rect,
+    pub time_window_label: Rect,
+    /// The segmented control and its answers, in [`TimeWindow::ALL`]'s order.
+    pub time_window: Rect,
+    pub time_windows: Vec<Rect>,
     pub cpu: Meter,
     pub memory: Meter,
     pub disk: Meter,
@@ -559,27 +762,45 @@ pub struct StorageTable {
     pub title: Rect,
     pub note: Rect,
     pub freshness: Rect,
+    pub columns: [table::Column<'static>; STORAGE_COLUMNS],
     pub table: Table,
 }
 
+/// The line a detail box's heading stands in, tall enough for enlarged text.
+fn heading_line_height(app: &App) -> i32 {
+    app.text.line_height(theme::heading_text_size()).max(20)
+}
+
 /// How tall one figure box is: its heading and four lines under it.
-fn figures_height() -> i32 {
-    20 + theme::row_height() * 4 + theme::bevel_depth() * 2 + theme::role_gap()
+fn figures_height(app: &App) -> i32 {
+    heading_line_height(app)
+        + theme::row_height() * 4
+        + theme::bevel_depth() * 2
+        + theme::role_gap()
 }
 /// Heading, explanatory line, column headings, a scrollable drive body and
 /// two permanently reserved status rows, with the figure boxes’ breathing room.
-fn storage_height() -> i32 {
-    142 + theme::row_height() * 2
+fn storage_height(app: &App, width: i32) -> i32 {
+    122 - STORAGE_NOTE_HEIGHT
+        + heading_line_height(app)
+        + storage_note_height(app, width)
+        + theme::row_height() * 2
+}
+const STORAGE_NOTE_HEIGHT: i32 = 18;
+/// The explanatory line, and every line it wraps to in a narrower page.
+fn storage_note_height(app: &App, width: i32) -> i32 {
+    let inside = width - theme::bevel_depth() * 2 - theme::CELL_PADDING * 2;
+    note_height(app, crate::paint::storage_note(), inside).max(STORAGE_NOTE_HEIGHT)
 }
 /// Preferred CPU+memory reserve above details; combined with lower minima and detail boxes, forces
 /// page scrolling rather than clipping readings.
-const UPPER_PREFERRED_HEIGHT: i32 = 236;
+const UPPER_PREFERRED_HEIGHT: i32 = 268;
 /// The resource cards need a graph tall enough to show a curve but must not
 /// crowd CPU and memory out of a normal-height window.
-const RESOURCE_MINIMUM_HEIGHT: i32 = 90;
-const RESOURCE_MAXIMUM_HEIGHT: i32 = 126;
-/// A short window's cards: a curve and a reading, and no more.
-const RESOURCE_SHORT_HEIGHT: i32 = 70;
+const RESOURCE_MINIMUM_HEIGHT: i32 = 106;
+const RESOURCE_MAXIMUM_HEIGHT: i32 = 142;
+/// A short window's cards: a curve, its clock and a reading, and no more.
+const RESOURCE_SHORT_HEIGHT: i32 = 86;
 /// Below this content height the processor and memory panels stand side by
 /// side rather than one above the other, so each keeps the height of a
 /// readable graph in a window that has width to spare and height to none.
@@ -599,11 +820,14 @@ pub(crate) const CHOOSER_ARROW_WIDTH: i32 = 18;
 const DISK_LIST_ROWS: usize = 10;
 pub(crate) const DISK_LIST_FIGURE_WIDTH: i32 = 48;
 const DISK_LIST_GAP: i32 = 2;
-fn readout_height(app: &App) -> i32 {
+/// One line of a meter's large figure.
+pub fn readout_height(app: &App) -> i32 {
     app.text.line_height(theme::readout_text_size())
 }
 
 const MINIMUM_PLOT_HEIGHT: i32 = 30;
+const MINIMUM_PLOT_WIDTH: i32 = 40;
+const METER_BAR_WIDTH: i32 = 34;
 
 fn core_title_height(app: &App) -> i32 {
     app.text.line_height(theme::small_text_size())
@@ -613,7 +837,7 @@ fn core_title_height(app: &App) -> i32 {
 /// frame. Network's two smaller readouts share the same column.
 fn meter_minimum_height(app: &App) -> i32 {
     let sample = Rect::new(0, 0, theme::row_height() * 2, theme::row_height() * 2);
-    let graph = MINIMUM_PLOT_HEIGHT + sample.height - graph_plot(sample).height;
+    let graph = MINIMUM_PLOT_HEIGHT + sample.height - graph_plot(app, sample).height;
     theme::role_gap()
         + theme::row_height()
         + graph
@@ -635,7 +859,9 @@ fn upper_minimum_heights(app: &App, width: i32, side_by_side: bool) -> (i32, i32
     } else {
         width
     };
-    let column = self::meter(Rect::new(0, 0, cpu_width, meter)).readout.width;
+    let column = self::meter(app, Rect::new(0, 0, cpu_width, meter))
+        .readout
+        .width;
     let rows = |width: i32| {
         let across = ((width + theme::role_gap()) / (CORE_CELL_NUMBERED_WIDTH + theme::role_gap()))
             .max(1) as usize;
@@ -670,12 +896,16 @@ fn content_height(app: &App, width: i32, side_by_side: bool) -> i32 {
     let (column_minimum, band_minimum) = upper_minimum_heights(app, width, side_by_side);
     let measurements_minimum =
         card_rows * meter_minimum_height(app) + column_minimum.min(band_minimum);
-    storage_height()
-        + preferred_measurements.max(theme::role_gap() + figures_height() + measurements_minimum)
+    storage_height(app, width)
+        + preferred_measurements.max(theme::role_gap() + figures_height(app) + measurements_minimum)
 }
 
 pub fn performance(app: &App) -> Performance {
-    let body = frame(app).body;
+    performance_in(app, frame(app).body)
+}
+
+fn performance_in(app: &App, body: Rect) -> Performance {
+    let (toolbar, body) = body.split_top(theme::toolbar_height());
     let gutter = report_style().scrollbar_width.clamp(0, body.width.max(0));
     let viewport = Rect::new(body.x, body.y, body.width - gutter, body.height);
     let track = Rect::new(viewport.right(), body.y, gutter, body.height);
@@ -696,14 +926,40 @@ pub fn performance(app: &App) -> Performance {
     let extent = Extent::pixels(height + (viewport.height - visible.height), viewport.height);
     let offset = i32::try_from(app.performance_scroll.within(extent)).unwrap_or(0);
     let content = Rect::new(visible.x, visible.y - offset, visible.width, height);
-    let mut page = performance_in(app, content, side_by_side);
+    let mut page = performance_content(app, content, side_by_side);
+    page.toolbar = toolbar;
+    (page.time_window_label, page.time_window) = time_window_control(app, toolbar);
+    page.time_windows = choice::segments(page.time_window, TimeWindow::ALL.len());
     page.viewport = viewport;
     page.bar = app.performance_scroll.bar(track, extent);
     page.extent = extent;
     page
 }
 
-fn performance_in(app: &App, content: Rect, side_by_side: bool) -> Performance {
+pub const TIME_WINDOW_LABEL: &str = "Time shown:";
+
+/// Where the choice of how much time the graphs show stands in the row above
+/// them, and the words before it where there is room for them.
+fn time_window_control(app: &App, toolbar: Rect) -> (Rect, Rect) {
+    let inside = toolbar.inset_xy(theme::role_padding(), 0);
+    let labels = TimeWindow::ALL.map(TimeWindow::label);
+    let width =
+        choice::segmented_width(&app.text, &labels, &arrangement_style()).min(inside.width.max(0));
+    let words = app
+        .text
+        .measure(crate::locale::text(TIME_WINDOW_LABEL), theme::text_size());
+    let height = theme::field_height().min(inside.height);
+    let (label, control) = if words + theme::role_gap() + width <= inside.width {
+        let (label, rest) = inside.split_left(words);
+        (label, rest.x + theme::role_gap())
+    } else {
+        (Rect::EMPTY, inside.x)
+    };
+    let y = inside.y + (inside.height - height) / 2;
+    (label, Rect::new(control, y, width, height))
+}
+
+fn performance_content(app: &App, content: Rect, side_by_side: bool) -> Performance {
     let cores = app.reading.machine.core_load.len();
     let one_row = cards_in_one_row(content.width);
     let card_rows = if one_row { 1 } else { 2 };
@@ -712,8 +968,8 @@ fn performance_in(app: &App, content: Rect, side_by_side: bool) -> Performance {
     // and the live measurements take the rest.
     let (column_minimum, band_minimum) = upper_minimum_heights(app, content.width, side_by_side);
     let card_minimum = meter_minimum_height(app);
-    let storage_height = storage_height();
-    let figures_height = figures_height();
+    let storage_height = storage_height(app, content.width);
+    let figures_height = figures_height(app);
     let detail_gap = theme::role_gap();
     let details_height = figures_height + detail_gap + storage_height;
     let (measurements, details_band) = content.split_bottom(details_height);
@@ -735,9 +991,10 @@ fn performance_in(app: &App, content: Rect, side_by_side: bool) -> Performance {
         RESOURCE_SHORT_HEIGHT
     } else {
         RESOURCE_MINIMUM_HEIGHT
-    };
+    }
+    .max(card_minimum);
     // Keep the core column when it fits alongside the real card minima.
-    // The 90-pixel card preference must not displace the fixed details.
+    // The cards' preferred height must not displace the fixed details.
     let upper_minimum = if measurements.height - card_rows * card_minimum >= column_minimum {
         column_minimum
     } else {
@@ -752,7 +1009,7 @@ fn performance_in(app: &App, content: Rect, side_by_side: bool) -> Performance {
 
     // Place per-core meters under the CPU readout when all fit; otherwise use a full-width band so
     // short windows or high core counts stay legible.
-    let column = cores_column(halves(upper, side_by_side).0, readout_height(app));
+    let column = cores_column(app, halves(upper, side_by_side).0);
     let (title, area) = column.split_top(core_title_height(app).min(column.height));
     let in_column = cores_fit(area, cores);
     let (upper, cores_title, cores_area) = if in_column {
@@ -772,7 +1029,7 @@ fn performance_in(app: &App, content: Rect, side_by_side: bool) -> Performance {
     };
 
     let (cpu_band, memory_band) = halves(upper, side_by_side);
-    let mut cpu = meter(cpu_band.inset_xy(0, theme::role_gap() / 2));
+    let mut cpu = meter(app, cpu_band.inset_xy(0, theme::role_gap() / 2));
     if in_column {
         // The reading keeps its own line and gives the rest of the column up.
         cpu.readout = readout_line(cpu.readout, readout_height(app)).0;
@@ -791,7 +1048,7 @@ fn performance_in(app: &App, content: Rect, side_by_side: bool) -> Performance {
         let (title, body) = frame
             .inset(theme::bevel_depth())
             .inset_xy(theme::CELL_PADDING, 2)
-            .split_top(20.min(frame.height));
+            .split_top(heading_line_height(app).min(frame.height));
         Figures { frame, title, body }
     });
 
@@ -800,7 +1057,11 @@ fn performance_in(app: &App, content: Rect, side_by_side: bool) -> Performance {
             .map(|card| card.inset_xy(0, theme::role_gap() / 2));
     // The disk card's graph starts where the processor graph above it does,
     // so the page's three wide graphs share one left edge.
-    let mut disk = meter_with_column(disk_band, cpu.title.width.min(disk_band.width / 2).max(0));
+    let mut disk = meter_with_column(
+        app,
+        disk_band,
+        cpu.title.width.min(disk_band.width / 2).max(0),
+    );
     let caption_line = disk.graph_title;
     let chooser_width = chooser_field_width(
         &app.text,
@@ -823,7 +1084,7 @@ fn performance_in(app: &App, content: Rect, side_by_side: bool) -> Performance {
         (caption_line.right() - disk_chooser.right() - theme::role_gap()).max(0),
         caption_line.height,
     );
-    let mut waiting = meter(waiting_band);
+    let mut waiting = meter(app, waiting_band);
     waiting.title = Rect::new(
         waiting.title.x,
         waiting.title.y,
@@ -834,8 +1095,9 @@ fn performance_in(app: &App, content: Rect, side_by_side: bool) -> Performance {
 
     let storage_frame = storage_band.inset_xy(0, theme::role_gap() / 2);
     let inside = storage_frame.inset(theme::bevel_depth());
-    let (storage_title, below) = inside.split_top(20.min(inside.height));
-    let (storage_note, below) = below.split_top(18.min(below.height));
+    let (storage_title, below) = inside.split_top(heading_line_height(app).min(inside.height));
+    let (storage_note, below) =
+        below.split_top(storage_note_height(app, storage_frame.width).min(below.height));
     let (table, freshness) = below.split_bottom((theme::row_height() * 2).min(below.height));
     let rows_total = app
         .reading
@@ -843,15 +1105,17 @@ fn performance_in(app: &App, content: Rect, side_by_side: bool) -> Performance {
         .solid_state_drives
         .as_ref()
         .map_or(0, Vec::len);
+    let columns = storage_columns(app, table.width - report_style().scrollbar_width);
     let storage = StorageTable {
         frame: storage_frame,
         title: storage_title.inset_xy(theme::CELL_PADDING, 0),
         note: storage_note.inset_xy(theme::CELL_PADDING, 0),
         freshness: freshness.inset_xy(theme::CELL_PADDING, 0),
+        columns,
         table: table::lay_out(
             &app.text,
             table,
-            &storage_columns(),
+            &columns,
             Rows::new(rows_total),
             app.storage_scroll,
             &report_style(),
@@ -860,14 +1124,18 @@ fn performance_in(app: &App, content: Rect, side_by_side: bool) -> Performance {
     };
 
     Performance {
+        toolbar: Rect::EMPTY,
+        time_window_label: Rect::EMPTY,
+        time_window: Rect::EMPTY,
+        time_windows: Vec::new(),
         cpu,
-        memory: meter(memory_band.inset_xy(0, theme::role_gap() / 2)),
+        memory: meter(app, memory_band.inset_xy(0, theme::role_gap() / 2)),
         disk,
         disk_chooser,
         waiting,
-        gpu: meter(gpu_band),
-        vram: meter(vram_band),
-        network: meter(network_band),
+        gpu: meter(app, gpu_band),
+        vram: meter(app, vram_band),
+        network: meter(app, network_band),
         cores_title,
         cores: core_band(cores_area, &core_cells),
         core_cells,
@@ -968,19 +1236,38 @@ pub struct Stalls {
     pub title: Rect,
     pub note: Rect,
     pub table: Table,
+    pub copy: Rect,
+    pub jump: Rect,
     pub clear: Rect,
 }
 
 pub const STALLS_DEFINITION: WidgetSource = widget_source!(Definition);
 
 pub fn stalls(app: &App) -> Stalls {
-    let content = frame(app).body.inset_xy(theme::role_padding(), 0);
+    stalls_in(app, frame(app).body)
+}
+
+fn stalls_in(app: &App, body: Rect) -> Stalls {
+    let content = body.inset_xy(theme::role_padding(), 0);
     let (_, content) = content.split_top(theme::role_padding());
     let (frame, buttons) = content.split_bottom(theme::button_row_height());
     let inside = frame.inset(theme::bevel_depth());
     let (title, below) = inside.split_top(28.min(inside.height));
-    let (note, table) = below.split_top(36.min(below.height));
-    let clear = bottom_right_button(buttons);
+    let note = note_height(
+        app,
+        crate::paint::stalls_note(app),
+        below.width - theme::CELL_PADDING * 2,
+    );
+    let (note, table) = below.split_top(note.max(36).min(below.height));
+    let [copy, jump, clear] = button_row(
+        &app.text,
+        buttons,
+        [
+            crate::locale::text("Copy diagnosis"),
+            crate::locale::text("Jump to process"),
+            crate::locale::text("Clear stalls"),
+        ],
+    );
     Stalls {
         frame,
         title: title.inset_xy(theme::CELL_PADDING, 0),
@@ -994,12 +1281,10 @@ pub fn stalls(app: &App) -> Stalls {
             &report_style(),
             Headings::Columns,
         ),
+        copy,
+        jump,
         clear,
     }
-}
-
-pub const fn page_graph(page: &Performance, metric: ProcessMetric) -> Rect {
-    page.meter(metric).graph
 }
 
 pub const fn page_plot(page: &Performance, metric: ProcessMetric) -> Rect {
@@ -1008,72 +1293,184 @@ pub const fn page_plot(page: &Performance, metric: ProcessMetric) -> Rect {
 
 pub const GRAPH_DEFINITION: WidgetSource = widget_source!(Definition);
 
-/// Maps 1 reading per plot column ending at newest (`readings`). Vertical [`theme::GRAPH_CELL`]
-/// grid lines track reading indices so flat metrics still show time moving; horizontal lines stay
-/// pixel-fixed.
-pub fn history_chart(graph: Rect, readings: usize, top: f64) -> Chart {
-    let columns = f64::from(graph_plot(graph).width);
-    let newest = readings as f64;
-    let cell = theme::GRAPH_CELL;
+/// The chart of one performance graph: the clock along the bottom, the same
+/// stretch of it in every graph, and `top` at the top edge.
+pub fn history_chart(app: &App, graph: Rect, top: f64) -> Chart {
+    let timeline = app.timeline();
+    let ticks = time_ticks(app, graph_plot(app, graph).width);
     Chart::lay_out(
         graph,
         Axis::plain(
-            Span::new(newest - columns, newest),
-            crate::locale::text("Readings"),
+            Span::new(timeline.start(), timeline.end as f64),
+            crate::locale::text("Time"),
         )
-        .ticked(Ticks::Every(f64::from(cell))),
-        Axis::plain(Span::new(0.0, top), crate::locale::text("Values")).ticked(Ticks::Pixels(cell)),
+        .ticked(Ticks::Given(ticks))
+        .labelled(Labels::Outside),
+        Axis::plain(Span::new(0.0, top), crate::locale::text("Values"))
+            .ticked(Ticks::Pixels(theme::GRAPH_CELL)),
         false,
         0,
-        &theme::graph_style(),
+        &graph_style(app),
     )
 }
 
-fn graph_plot(graph: Rect) -> Rect {
-    let plain = || Axis::plain(Span::new(0.0, 1.0), "");
-    Chart::lay_out(graph, plain(), plain(), false, 0, &theme::graph_style()).plot
-}
-
-/// Where the reading `back` steps before the newest of `readings` stands
-/// along the bottom of its history's chart: the middle of its own column.
-pub fn reading_at(readings: usize, back: usize) -> f64 {
-    readings as f64 - back as f64 - 0.5
-}
-
-pub fn history_column(app: &App, selection: HistorySelection) -> Rect {
-    let page = performance(app);
-    let plot = page_plot(&page, selection.metric);
-    let Ok(back) = i32::try_from(selection.back) else {
-        return Rect::EMPTY;
-    };
-    if back >= plot.width {
-        return Rect::EMPTY;
+fn graph_style(app: &App) -> ChartStyle {
+    let style = theme::graph_style();
+    ChartStyle {
+        footer: app.text.line_height(style.label_size) + 2,
+        ..style
     }
-    Rect::new(plot.right() - 1 - back, plot.y, 1, plot.height)
+}
+
+fn graph_plot(app: &App, graph: Rect) -> Rect {
+    let plain = || Axis::plain(Span::new(0.0, 1.0), "");
+    let clock = plain().labelled(Labels::Outside);
+    Chart::lay_out(graph, clock, plain(), false, 0, &graph_style(app)).plot
+}
+
+/// The steps a graph's finer grid lines may stand apart, in seconds.
+const FINE_STEPS: [TimeStep; 7] = [
+    TimeStep::new(10, Unit::Second),
+    TimeStep::new(30, Unit::Second),
+    TimeStep::new(1, Unit::Minute),
+    TimeStep::new(5, Unit::Minute),
+    TimeStep::new(10, Unit::Minute),
+    TimeStep::new(30, Unit::Minute),
+    TimeStep::new(1, Unit::Hour),
+];
+
+/// The grid lines of a graph `width` pixels wide: whole minutes or hours with
+/// their time written under them, as many as have room for it, and finer lines
+/// between them without.
+fn time_ticks(app: &App, width: i32) -> Vec<(f64, String)> {
+    let timeline = app.timeline();
+    let zone = &app.time_zone;
+    let span = Span::new(timeline.start(), timeline.end as f64);
+    let minute = TimeStep::new(1, Unit::Minute);
+    let written = app.text.measure(
+        &moment_label(timeline.end as f64, minute, zone),
+        theme::graph_style().label_size,
+    );
+    let step = time_step_for(
+        span,
+        f64::from(width),
+        f64::from(written + written / 2 + theme::role_gap()),
+    );
+    let step = if step.seconds() < minute.seconds() {
+        minute
+    } else {
+        step
+    };
+    let pixels_per_second = f64::from(width) / f64::from(timeline.span);
+    let fine = FINE_STEPS.into_iter().find(|fine| {
+        step.seconds() % fine.seconds() == 0
+            && fine.seconds() as f64 * pixels_per_second >= f64::from(theme::GRAPH_CELL)
+    });
+    let labelled = moments(span, step, zone);
+    moments(span, fine.unwrap_or(step), zone)
+        .into_iter()
+        .map(|at| {
+            let label = if written <= width && labelled.contains(&at) {
+                moment_label(at, step, zone)
+            } else {
+                String::new()
+            };
+            (at, label)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+pub fn history_column(app: &App, selection: HistorySelection) -> Rect {
+    history_column_on(app, &performance(app), selection)
+}
+
+/// The column the selected reading is drawn in on `page`, or nothing when it
+/// is further back than the graphs go.
+pub fn history_column_on(app: &App, page: &Performance, selection: HistorySelection) -> Rect {
+    let plot = page.meter(selection.metric).plot;
+    let columns = app.timeline().across(plot.width);
+    columns.of(selection.taken).map_or(Rect::EMPTY, |column| {
+        let (from, to) = columns.pixels(column);
+        Rect::new(plot.x + from, plot.y, to - from, plot.height)
+    })
+}
+
+/// The breakdown of `selection` where it floats over the page. In a window too
+/// short for all of it the last processes are counted rather than named.
+pub fn process_legend(app: &App, selection: HistorySelection) -> Option<ReadoutBox> {
+    process_legend_on(app, &performance(app), selection)
+}
+
+/// The same breakdown, on a `page` laid out already.
+pub fn process_legend_on(
+    app: &App,
+    page: &Performance,
+    selection: HistorySelection,
+) -> Option<ReadoutBox> {
+    let mut breakdown = app.process_breakdown(selection)?;
+    let style = theme::process_legend_style();
+    let chrome = (theme::bevel_depth() + style.padding.1) * 2 + style.heading_row + style.row;
+    let height = page.viewport.inset(theme::role_padding()).height;
+    let room = usize::try_from((height - chrome) / style.row.max(1)).unwrap_or(0);
+    loop {
+        let readout = crate::paint::process_legend_readout(app, selection, &breakdown);
+        if readout.rows.len() <= room || breakdown.rows.len() <= 1 {
+            return Some(place_legend(app, page, selection, &readout));
+        }
+        breakdown.rows.pop();
+        breakdown.remaining += 1;
+    }
 }
 
 /// Floats the legend on the wider side of the selected column without covering it, clamped inside
 /// the page; memory grows upward from graph bottom, CPU downward from top.
-pub fn process_legend(app: &App, selection: HistorySelection, legend: &Readout) -> ReadoutBox {
-    let page = performance(app);
-    let plot = page_plot(&page, selection.metric);
+pub fn place_legend(
+    app: &App,
+    page: &Performance,
+    selection: HistorySelection,
+    legend: &Readout,
+) -> ReadoutBox {
+    let plot = page_plot(page, selection.metric);
     let top = match selection.metric {
         ProcessMetric::Cpu | ProcessMetric::Gpu | ProcessMetric::Disk | ProcessMetric::DiskWait => {
             Some(plot.y + theme::role_gap())
         }
         ProcessMetric::Memory | ProcessMetric::Vram | ProcessMetric::Network => None,
     };
+    let mut style = theme::process_legend_style();
+    // One width for every reading, except where a line of words needs more.
+    let notes = legend.rows.iter().filter(|row| row.note);
+    let words = legend
+        .heading
+        .iter()
+        .chain(&legend.lead)
+        .chain(notes.map(|row| &row.name))
+        .map(|words| app.text.measure(words, style.size))
+        .max()
+        .unwrap_or(0)
+        + (style.padding.0 + theme::bevel_depth()) * 2;
+    style.width = style.width.map(|width| width.max(words));
+    let guide = match app.pinned_along() {
+        Some(along) => Rect::new(
+            plot.x + along.clamp(0, (plot.width - 1).max(0)),
+            plot.y,
+            1,
+            plot.height,
+        ),
+        None => history_column_on(app, page, selection),
+    };
     readout::lay_out(
         &app.text,
         legend,
         readout::Anchor::Beside {
-            guide: history_column(app, selection),
+            guide,
             side: Side::Roomier,
             top,
             bottom: plot.bottom() - theme::role_gap(),
             within: page.viewport.inset(theme::role_padding()),
         },
-        theme::process_legend_style(),
+        style,
     )
 }
 
@@ -1083,9 +1480,9 @@ fn readout_line(readout: Rect, height: i32) -> (Rect, Rect) {
 
 /// Computes the spare space under the CPU readout by speculatively laying out `meter`; whether the
 /// per-core meters fit there determines the layout.
-fn cores_column(cpu_band: Rect, reading_height: i32) -> Rect {
-    let cpu = meter(cpu_band.inset_xy(0, theme::role_gap() / 2));
-    readout_line(cpu.readout, reading_height)
+fn cores_column(app: &App, cpu_band: Rect) -> Rect {
+    let cpu = meter(app, cpu_band.inset_xy(0, theme::role_gap() / 2));
+    readout_line(cpu.readout, readout_height(app))
         .1
         .inset_xy(0, theme::role_gap() / 2)
 }
@@ -1164,14 +1561,33 @@ fn core_band(area: Rect, cells: &[Rect]) -> Rect {
     }
 }
 
-fn meter(band: Rect) -> Meter {
-    meter_with_column(band, (band.width / 4).clamp(120, 240))
+fn meter(app: &App, band: Rect) -> Meter {
+    let least_plot = MINIMUM_PLOT_WIDTH + (theme::role_gap() + theme::bevel_depth()) * 2;
+    let reading = METER_BAR_WIDTH + theme::role_gap() * 2 + widest_reading(app);
+    let column = (band.width / 4)
+        .clamp(120, 240)
+        .max(reading.min(band.width - least_plot));
+    meter_with_column(app, band, column)
 }
 
-fn meter_with_column(band: Rect, column: i32) -> Meter {
+/// The widest reading a meter's column holds: a full percentage, or one
+/// direction of fast network traffic.
+fn widest_reading(app: &App) -> i32 {
+    let percent = app
+        .text
+        .display()
+        .measure(&format::percent(1.0), theme::readout_text_size());
+    let rate = app.text.measure(
+        &format!("\u{2193} {}", format::rate(1000 << 20)),
+        theme::small_text_size(),
+    );
+    percent.max(rate)
+}
+
+fn meter_with_column(app: &App, band: Rect, column: i32) -> Meter {
     let (left, right) = band.split_left(column);
     let (title, below) = left.split_top(theme::row_height().min(left.height));
-    let (bar, readout) = below.split_left(34.min(below.width));
+    let (bar, readout) = below.split_left(METER_BAR_WIDTH.min(below.width));
     let (graph_title, graph) = right
         .inset_xy(theme::role_gap(), 0)
         .split_top(theme::row_height().min(right.height));
@@ -1181,7 +1597,7 @@ fn meter_with_column(band: Rect, column: i32) -> Meter {
         readout: readout.inset_xy(theme::role_gap(), 0),
         graph_title,
         graph,
-        plot: graph_plot(graph),
+        plot: graph_plot(app, graph),
     }
 }
 
@@ -1211,7 +1627,7 @@ fn choices(rows: &[Row<MenuItem>], placed: &menu::Placed) -> Vec<(MenuItem, Rect
 
 /// The row of `rows` that is the `nth` choice, which is how the keys and the
 /// pointer count the choices of a menu.
-pub fn nth_choice(rows: &[Row<MenuItem>], nth: Option<usize>) -> Option<usize> {
+pub fn nth_choice<A>(rows: &[Row<A>], nth: Option<usize>) -> Option<usize> {
     let nth = nth?;
     rows.iter()
         .enumerate()
@@ -1314,7 +1730,7 @@ pub fn process_menu(app: &App) -> Option<ProcessMenu> {
     let table = app.menu_command_table();
     let rows = menu::grouped(
         table
-            .menu(MenuItem::ALL)
+            .menu(open.items())
             .into_iter()
             .filter_map(|row| match row {
                 Row::Item(item) => {
@@ -1325,7 +1741,7 @@ pub fn process_menu(app: &App) -> Option<ProcessMenu> {
                 _ => None,
             }),
     );
-    let placed = menu::layout(
+    let placed = open.scroll.layout(
         &rows,
         Anchor::Point(open.anchor.0, open.anchor.1),
         window,
@@ -1339,7 +1755,16 @@ pub fn process_menu(app: &App) -> Option<ProcessMenu> {
                 row.item()
                     .is_some_and(|item| item.action == MenuItem::DedicatedCores)
             })
-            .map(|(_, row)| cores_list(app, open, placed.panel, *row))
+            .map(|(_, row)| {
+                // Scrolled out of a menu taller than the window, its row
+                // still has the list beside the menu.
+                let row = if row.is_empty() {
+                    placed.panel.split_top(style.row_height).0
+                } else {
+                    *row
+                };
+                cores_list(app, open, placed.panel, row)
+            })
     } else {
         None
     };
@@ -1348,6 +1773,28 @@ pub fn process_menu(app: &App) -> Option<ProcessMenu> {
         placed,
         cores,
     })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ColumnMenu {
+    pub rows: Vec<Row<ColumnChoice>>,
+    pub placed: menu::Placed,
+}
+
+pub const COLUMN_MENU_DEFINITION: WidgetSource = widget_source!(Definition);
+
+/// The menu a right click on a heading opened.
+pub fn column_menu(app: &App) -> Option<ColumnMenu> {
+    let open = app.column_menu.as_ref()?;
+    let rows = app.column_menu_rows();
+    let placed = open.scroll.layout(
+        &rows,
+        Anchor::Point(open.anchor.0, open.anchor.1),
+        Rect::new(0, 0, app.width, app.height),
+        &app.text,
+        &menu_style(),
+    );
+    Some(ColumnMenu { rows, placed })
 }
 
 fn cores_list(app: &App, open: &crate::app::ProcessMenu, beside: Rect, row: Rect) -> CoresList {
@@ -1360,6 +1807,9 @@ fn cores_list(app: &App, open: &crate::app::ProcessMenu, beside: Rect, row: Rect
         ..menu_style()
     };
     let mut rows = app.menu_command_table().menu(open.core_choices());
+    if open.cores_held() > 0 && rows.len() > 1 {
+        rows.insert(1, Row::Separator);
+    }
     if let Some(note) = open.cores_note() {
         rows.push(Row::Note(note.into_owned()));
     }
@@ -1376,17 +1826,27 @@ fn cores_list(app: &App, open: &crate::app::ProcessMenu, beside: Rect, row: Rect
 #[cfg(test)]
 mod tests {
     use super::{
-        core_cells, frame, history_chart, history_column, performance, process_columns,
-        process_legend, reading_at, stalls, storage_columns, COLUMNS, CORE_CELL_NUMBERED_WIDTH,
-        STALL_COLUMNS, STORAGE_COLUMNS,
+        core_cells, frame, history_chart, history_column, performance, place_legend,
+        process_columns, stalls, storage_columns, CORE_CELL_NUMBERED_WIDTH, STALL_COLUMNS,
+        STORAGE_COLUMNS,
     };
-    use crate::app::{App, HistorySelection, ProcessMetric, StallColumn, Tab};
+    use crate::app::{
+        App, Asks, HistorySelection, ProcessMetric, StallColumn, StorageColumn, Tab, TimeWindow,
+    };
     use crate::geom::Rect;
     use crate::storage::SolidStateDrive;
-    use crate::test_support::{assert_inside, disk, nvme_drive, unmeasured_app};
+    use crate::test_support::{assert_inside, disk, nvme_drive, unmeasured_app, AppearanceGuard};
     use crate::theme;
+    use seeddesk_app_services::localtime::TimeZone;
+    use seeddesk_app_services::regional;
     use seeddesk_app_widgets::chart::readout::{Readout, Row};
     use seeddesk_app_widgets::table;
+    use seeddesk_ui::appearance::TextSize;
+
+    const ORDINARY: Asks = Asks::One {
+        danger: None,
+        row: 1,
+    };
 
     fn app() -> App {
         let mut app = unmeasured_app();
@@ -1496,7 +1956,7 @@ mod tests {
             "the names kept {} pixels of a 360-pixel table",
             narrow[0].1
         );
-        for index in 1..COLUMNS {
+        for index in 1..wide.len() {
             assert!(
                 narrow[index].1 <= wide[index].1,
                 "column {index} did not give anything up"
@@ -1509,8 +1969,10 @@ mod tests {
 
     #[test]
     fn the_storage_columns_and_rows_fill_their_table() {
+        let mut app = app();
+        app.reading.machine.solid_state_drives = Some(drives(5));
         for width in [520, 984, 1920] {
-            let spans = table::spans(&storage_columns(), width);
+            let spans = table::spans(&storage_columns(&app, width), width);
             assert_eq!(spans.iter().map(|(_, width)| width).sum::<i32>(), width);
             assert_eq!(spans.len(), STORAGE_COLUMNS);
             for pair in spans.windows(2) {
@@ -1518,8 +1980,6 @@ mod tests {
             }
         }
 
-        let mut app = app();
-        app.reading.machine.solid_state_drives = Some(drives(5));
         let page = performance(&app);
         assert!(page.storage.table.visible >= 3);
         assert!(page.storage.table.visible < 5);
@@ -1527,6 +1987,97 @@ mod tests {
         assert_eq!(page.storage.table.row(0).y, page.storage.table.body.y);
         assert!(page.storage.frame.bottom() <= frame(&app).body.bottom());
         assert!(page.figures[0].frame.bottom() < page.storage.frame.y);
+    }
+
+    #[test]
+    fn a_drives_figures_stay_whole_beside_its_name_in_larger_text_and_longer_words() {
+        use seeddesk_app_services::regional::{self, Language, Preferences};
+        use seeddesk_ui::appearance::TextSize;
+        let mut app = app();
+        app.reading.machine.solid_state_drives = Some(vec![
+            crate::test_support::nvme_drive_smart(
+                0,
+                "Acme Rapid 9000",
+                2_000_398_934_016,
+                290_000_000_000_000,
+                12,
+                1_400 * 86_400,
+                98,
+            ),
+            drives(1).remove(0),
+        ]);
+        let german = Preferences {
+            language: Language::German,
+            language_selected: true,
+            ..Preferences::default()
+        };
+        for (preferences, size, width) in [
+            (Preferences::default(), TextSize::default(), 720),
+            (Preferences::default(), TextSize::default(), 1000),
+            (german.clone(), TextSize::default(), 1000),
+            (Preferences::default(), TextSize::LARGEST, 1000),
+            (german, TextSize::LARGEST, 1920),
+        ] {
+            let _guard = crate::test_support::AppearanceGuard::with(|appearance| {
+                appearance.preferences.text_size = size;
+            });
+            regional::with_preferences(&preferences, || {
+                app.resized(width, 760);
+                let storage = performance(&app).storage;
+                let style = super::report_style();
+                assert!(storage.table.spans.last().unwrap().1 > 0);
+                let spans = storage.table.spans.iter().map(|(_, width)| width);
+                assert_eq!(spans.sum::<i32>(), storage.table.body.width);
+                for drive in app.reading.machine.solid_state_drives.iter().flatten() {
+                    for (column, (_, room)) in StorageColumn::ALL.iter().zip(&storage.table.spans) {
+                        let words = crate::paint::storage_cell_text(*column, None, drive);
+                        let words = app.text.measure(&words, style.text_size) + style.padding * 2;
+                        if *column == StorageColumn::Drive {
+                            assert!(*room >= 100, "{width}: {room} for a name");
+                        } else {
+                            assert!(*room >= words, "{width}: {column:?} cuts its figure");
+                        }
+                    }
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn every_meter_has_room_for_a_full_reading_at_every_text_size() {
+        for size in seeddesk_ui::appearance::TextSize::CHECKED {
+            let _guard = crate::test_support::AppearanceGuard::with(|appearance| {
+                appearance.preferences.text_size = size;
+            });
+            let mut app = app();
+            app.resized(1000, 760);
+            let page = performance(&app);
+            let full = app
+                .text
+                .display()
+                .measure("100%", theme::readout_text_size());
+            for (name, meter) in [
+                ("CPU", &page.cpu),
+                ("memory", &page.memory),
+                ("disk", &page.disk),
+                ("waiting", &page.waiting),
+                ("GPU", &page.gpu),
+                ("VRAM", &page.vram),
+            ] {
+                assert!(
+                    meter.readout.width >= full,
+                    "{name} at {size:?}: {:?} holds 100%, {full} wide",
+                    meter.readout
+                );
+            }
+            let rate = app
+                .text
+                .measure("\u{2193} 1000 MiB/s", theme::small_text_size());
+            assert!(page.network.readout.width >= rate, "{size:?}");
+            let heading = app.text.line_height(theme::heading_text_size());
+            assert!(page.storage.title.height >= heading, "{size:?}");
+            assert!(page.figures[0].title.height >= heading, "{size:?}");
+        }
     }
 
     #[test]
@@ -1541,8 +2092,8 @@ mod tests {
             let (column, band) = super::upper_minimum_heights(&app, 984, false);
             let needed = column.min(band)
                 + super::meter_minimum_height(&app) * 2
-                + super::storage_height()
-                + super::figures_height()
+                + super::storage_height(&app, page.storage.frame.width)
+                + super::figures_height(&app)
                 + theme::role_gap();
             assert!(
                 page.figures.iter().all(|figures| !figures.frame.is_empty()),
@@ -1583,7 +2134,7 @@ mod tests {
             }
             if cores == 8 {
                 eprintln!("default storage layout: content={available}, measured minimum={needed}, row={}, reading={}, figures={}, storage={}, CPU plot={}, card plot={}",
-                    theme::row_height(), super::readout_height(&app), super::figures_height(), super::storage_height(), page.cpu.plot.height, page.gpu.plot.height);
+                    theme::row_height(), super::readout_height(&app), super::figures_height(&app), super::storage_height(&app, page.storage.frame.width), page.cpu.plot.height, page.gpu.plot.height);
             }
         }
     }
@@ -1642,7 +2193,7 @@ mod tests {
         assert!(page.table.visible > 3);
         assert_eq!(
             page.table.dividers.len(),
-            COLUMNS - 1,
+            app.columns.len() - 1,
             "its columns are resized"
         );
     }
@@ -1732,7 +2283,7 @@ mod tests {
         assert_eq!(app.disk_chooser_text(), "Most busy (Disk 1)");
     }
 
-    const SIZES: [(i32, i32); 12] = [
+    const SIZES: [(i32, i32); 13] = [
         (560, 380),
         (640, 480),
         (720, 560),
@@ -1740,6 +2291,7 @@ mod tests {
         (560, 900),
         (1000, 680),
         (1000, 760),
+        (1000, 870),
         (1280, 800),
         (1600, 600),
         (1720, 980),
@@ -1872,9 +2424,11 @@ mod tests {
             assert_eq!(page.bar.track.x, page.viewport.right());
             assert_eq!(page.bar.track.right(), body.right());
             assert_eq!(
-                (page.viewport.y, page.viewport.bottom()),
-                (body.y, body.bottom())
+                (page.toolbar.y, page.toolbar.bottom()),
+                (body.y, page.viewport.y),
+                "the row of controls stays above the page"
             );
+            assert_eq!(page.viewport.bottom(), body.bottom());
             assert!(!page.bar.thumb.is_empty());
             app.performance_scroll
                 .set(page.extent.furthest(), page.extent);
@@ -1933,24 +2487,26 @@ mod tests {
                 ProcessMetric::Disk,
                 ProcessMetric::DiskWait,
             ] {
-                let plot = super::page_plot(&performance(&app), metric);
-                for back in [0, plot.width / 2, plot.width - 1] {
-                    let selection = HistorySelection {
-                        metric,
-                        back: usize::try_from(back).unwrap_or(0),
-                    };
+                let timeline = app.timeline();
+                let span = u64::from(timeline.span);
+                for back in [0, span / 2, span - 1] {
+                    let selection = HistorySelection::at(metric, timeline.end - back);
                     let selected = history_column(&app, selection);
                     // The most a legend says: its heading, the total, ten
                     // processes and the line counting the rest.
                     let readout = Readout {
                         heading: Some("CPU usage \u{2014} 7 seconds ago".to_owned()),
                         lead: Some("Total: 35%".to_owned()),
-                        rows: (0..10)
-                            .map(|pid| Row::new(format!("firefox ({pid})"), "30%"))
-                            .chain([Row::note("And 383 more")])
-                            .collect(),
+                        rows: [
+                            Row::note("Highest reading from 14:05:28 to 14:05:41"),
+                            Row::note("Processes, across all disks:"),
+                        ]
+                        .into_iter()
+                        .chain((0..10).map(|pid| Row::new(format!("firefox ({pid})"), "30%")))
+                        .chain([Row::note("And 383 more")])
+                        .collect(),
                     };
-                    let legend = process_legend(&app, selection, &readout);
+                    let legend = place_legend(&app, &performance(&app), selection, &readout);
                     let area = legend.area;
                     assert!(
                         !area.is_empty(),
@@ -1976,66 +2532,129 @@ mod tests {
     }
 
     #[test]
-    fn a_history_selection_is_the_exact_column_counted_from_the_right() {
-        let app = app();
-        let page = performance(&app);
-        let newest = history_column(
-            &app,
-            HistorySelection {
-                metric: ProcessMetric::Cpu,
-                back: 0,
-            },
-        );
-        let older = history_column(
-            &app,
-            HistorySelection {
-                metric: ProcessMetric::Memory,
-                back: 10,
-            },
-        );
-        assert_eq!(newest.x, page.cpu.plot.right() - 1);
-        assert_eq!(newest.height, page.cpu.plot.height);
-        assert_eq!(older.x, page.memory.plot.right() - 11);
-        assert_eq!(older.height, page.memory.plot.height);
+    fn one_moment_stands_at_the_same_share_of_every_graph() {
+        let mut app = app();
+        app.hold_wall_seconds(1_700_000_000);
+        for window in TimeWindow::ALL {
+            app.show_time_window(window);
+            let page = performance(&app);
+            let timeline = app.timeline();
+            assert_eq!(timeline.end, 1_700_000_000);
+            for back in [0, 1, 150, 299, u64::from(window.seconds()) - 1] {
+                let taken = timeline.end - back;
+                for metric in ProcessMetric::ALL {
+                    let chart = history_chart(&app, page.meter(metric).graph, 1.0);
+                    assert_eq!(chart.plot, page.meter(metric).plot);
+                    let column = history_column(&app, HistorySelection::at(metric, taken));
+                    assert!(column.x >= chart.plot.x && column.right() <= chart.plot.right());
+                    // A reading speaks for the second that ends when it was taken.
+                    let (from, to) = (
+                        chart.x.place(taken as f64 - 1.0),
+                        chart.x.place(taken as f64),
+                    );
+                    assert!(
+                        f64::from(column.x) <= from + 1.5 && f64::from(column.right()) >= to - 1.5,
+                        "{metric:?} {window:?} {back}: {column:?} is not {from}..{to}"
+                    );
+                }
+            }
+            let gone = HistorySelection::at(
+                ProcessMetric::Cpu,
+                timeline.end - u64::from(window.seconds()),
+            );
+            assert!(history_column(&app, gone).is_empty());
+        }
     }
 
     #[test]
-    fn a_history_chart_stands_each_reading_in_its_own_column_newest_at_the_right() {
-        let app = app();
-        let page = performance(&app);
-        for readings in [0, 1, 40, 5000] {
-            let chart = history_chart(page.cpu.graph, readings, 1.0);
-            assert_eq!(
-                chart.plot, page.cpu.plot,
-                "the plot is the card's, the frame less its bevel"
-            );
-            for back in [0, 1, 10, 200] {
-                let Some(index) = readings.checked_sub(back + 1) else {
-                    continue;
-                };
-                let column = history_column(
-                    &app,
-                    HistorySelection {
-                        metric: ProcessMetric::Cpu,
-                        back,
-                    },
-                );
-                let left = chart.x.place(index as f64).round() as i32;
-                let right = chart.x.place(index as f64 + 1.0).round() as i32;
-                if column.is_empty() {
-                    assert!(right <= chart.plot.x, "reading {index} is off the plot");
-                    continue;
+    fn every_graph_says_the_time_in_whole_labels_that_do_not_touch() {
+        for text_size in [TextSize::STANDARD, TextSize::LARGEST] {
+            let _guard =
+                AppearanceGuard::with(|appearance| appearance.preferences.text_size = text_size);
+            let mut app = app();
+            app.time_zone = TimeZone::utc();
+            app.hold_wall_seconds(1_700_000_000);
+            for (width, height) in [(1000, 760), (1600, 1000), (560, 380)] {
+                app.resized(width, height);
+                for window in TimeWindow::ALL {
+                    app.show_time_window(window);
+                    let page = performance(&app);
+                    for metric in ProcessMetric::ALL {
+                        let chart = history_chart(&app, page.meter(metric).graph, 1.0);
+                        let size = chart.style().label_size;
+                        assert!(
+                            chart.footer.height >= app.text.line_height(size),
+                            "{text_size:?} {width}: {:?}",
+                            chart.footer
+                        );
+                        let mut end = chart.footer.x;
+                        let mut said = 0;
+                        for tick in chart.x_ticks.iter().filter(|tick| !tick.label.is_empty()) {
+                            let wide = app.text.measure(&tick.label, size);
+                            let left = (tick.at.round() as i32 - wide / 2)
+                                .clamp(chart.footer.x, chart.footer.right() - wide);
+                            assert!(left >= end, "{metric:?} {window:?} {:?}", chart.x_ticks);
+                            end = left + wide;
+                            said += 1;
+                        }
+                        assert!(end <= chart.footer.right());
+                        if chart.plot.width > 250 {
+                            assert!(said >= 2, "{metric:?} {window:?} at {width}");
+                        }
+                    }
                 }
-                assert_eq!(
-                    (left, right),
-                    (column.x, column.right()),
-                    "reading {back} back of {readings} is drawn in the column it is read from"
-                );
-                assert_eq!(
-                    chart.x.place(reading_at(readings, back)).floor() as i32,
-                    column.x,
-                    "and its guide stands in that column"
-                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_freeze_button_and_the_time_window_fit_every_window_and_language() {
+        for text_size in [TextSize::STANDARD, TextSize::LARGEST] {
+            let _guard =
+                AppearanceGuard::with(|appearance| appearance.preferences.text_size = text_size);
+            let mut app = app();
+            app.tab = Tab::Performance;
+            for language in regional::Language::ALL {
+                let preferences = regional::Preferences {
+                    language,
+                    language_selected: true,
+                    ..regional::Preferences::default()
+                };
+                regional::with_preferences(&preferences, || {
+                    for width in [560, 720, 1000] {
+                        app.resized(width, 700);
+                        let placed = frame(&app);
+                        let after_tabs = placed
+                            .pages()
+                            .iter()
+                            .map(|(_, area)| area.right())
+                            .max()
+                            .unwrap_or(0);
+                        assert!(
+                            placed.freeze.width >= placed.freeze.height && placed.freeze.height > 0,
+                            "{language:?} {text_size:?} {width}: {:?}",
+                            placed.freeze
+                        );
+                        assert!(placed.freeze.x >= after_tabs);
+                        assert!(placed.freeze.right() <= placed.machine_chooser.x);
+                        assert!(placed.machine_chooser.right() <= width);
+                        let before = placed.freeze;
+                        app.freeze_view();
+                        assert_eq!(frame(&app).freeze, before, "pressing it moves nothing");
+                        app.resume_updates();
+
+                        let page = performance(&app);
+                        assert!(page.time_window.right() <= width);
+                        assert!(page.toolbar.bottom() <= page.viewport.y);
+                        assert_eq!(page.time_windows.len(), TimeWindow::ALL.len());
+                        for (window, area) in TimeWindow::ALL.iter().zip(&page.time_windows) {
+                            assert!(
+                                app.text.measure(window.label(), theme::text_size()) <= area.width,
+                                "{language:?} {window:?}"
+                            );
+                        }
+                    }
+                });
             }
         }
     }
@@ -2106,7 +2725,7 @@ mod tests {
     #[test]
     fn the_question_stands_in_the_middle_with_three_buttons_in_a_row() {
         let app = app();
-        let mut shared = App::end_question_view(11, "firefox");
+        let mut shared = App::end_question_view(ORDINARY, 11, "firefox", "firefox");
         let dialog = shared
             .lay_out(Rect::new(0, 0, app.width, app.height), &app.text)
             .clone();
@@ -2164,7 +2783,7 @@ mod tests {
         let absurd = performance(&app);
         assert!(absurd.cpu.bar.width >= 0);
         assert!(
-            App::end_question_view(11, "firefox")
+            App::end_question_view(ORDINARY, 11, "firefox", "firefox")
                 .lay_out(Rect::new(0, 0, app.width, app.height), &app.text)
                 .panel
                 .width

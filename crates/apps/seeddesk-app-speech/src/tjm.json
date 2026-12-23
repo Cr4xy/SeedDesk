@@ -23,6 +23,18 @@
       "clippy-seeddesk-app-speech"
     ]
   },
+  "letters.rs": {
+    "jobs": [
+      "fmt-seeddesk-app-speech",
+      "@app-test-builds-using-seeddesk-app-speech",
+      "@app-tests-of-seeddesk-app-speech",
+      "tests-shared-seeddesk-app-speech",
+      "@app-payloads-using-seeddesk-app-speech",
+      "doctests-seeddesk-app-speech",
+      "@app-checks-exercising-seeddesk-app-speech",
+      "clippy-seeddesk-app-speech"
+    ]
+  },
   "lib.rs": {
     "jobs": [
       "fmt-seeddesk-app-speech",

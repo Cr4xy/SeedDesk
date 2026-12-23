@@ -14,7 +14,7 @@ use smithay_client_toolkit::seat::keyboard::{KeyEvent, Modifiers};
 use smithay_client_toolkit::seat::pointer::{PointerEventKind, BTN_LEFT};
 
 use super::app::{App, Key};
-use super::theme;
+use crate::activation::Show;
 use crate::page::Page;
 use seeddesk_app_widgets::keys;
 use seeddesk_control_ui::key_of;
@@ -49,12 +49,11 @@ impl Page for AppearancePage {
     /// report offscreen.
     fn focus_geometry(&self) -> Option<seeddesk_ui::accessibility::geometry::FocusGeometry> {
         let focus = self.app.focus?;
-        let window = seeddesk_app_drawing::geom::Rect::new(0, 0, self.app.width, self.app.height);
         let shown = super::layout::compute(&self.app)
             .controls
             .iter()
             .find(|control| control.action == focus)
-            .map(|control| control.area.intersect(window));
+            .map(|control| control.shown);
         Some(crate::page::focus_at(format!("{focus:?}"), shown))
     }
     fn closing(&mut self) {
@@ -171,20 +170,17 @@ impl Page for AppearancePage {
             PointerEventKind::Release { button, .. } if *button == BTN_LEFT => {
                 self.app.release(x, y)
             }
-            PointerEventKind::Axis { vertical, .. } => {
-                let wheel = Wheel::of(vertical);
-                let rows = wheel.distance(theme::WHEEL_ROWS, f64::from(theme::row_height()));
-                // Over the text size field the wheel steps it a notch at a
-                // time; anywhere else the rows scroll the page.
-                let notches = if wheel.notches != 0 {
-                    wheel.notches
-                } else {
-                    i32::try_from(rows.signum()).unwrap_or(0)
-                };
-                rows != 0 && self.app.wheel_at(x, y, notches, rows)
-            }
+            PointerEventKind::Axis { vertical, .. } => self.app.wheel_at(x, y, Wheel::of(vertical)),
             PointerEventKind::Press { .. } | PointerEventKind::Release { .. } => false,
         }
+    }
+
+    fn reveal(&mut self, setting: &str) -> bool {
+        self.app.reveal_setting(setting)
+    }
+
+    fn show(&mut self, ask: &Show) -> bool {
+        self.app.show_section(&ask.section)
     }
 
     fn hovered_button_state(&mut self) -> Option<ButtonState> {

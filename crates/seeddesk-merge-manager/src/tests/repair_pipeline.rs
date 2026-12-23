@@ -294,6 +294,126 @@ fn a_commit_the_manager_cannot_take_goes_back_to_its_chat_with_the_reason() {
     );
 }
 
+/// One model is told twice why its result was not taken. Its third result in a
+/// row that cannot be taken hands the repair on, with the open refusal.
+#[test]
+fn a_model_whose_results_keep_coming_back_hands_the_repair_to_the_next_one() {
+    let repair = validation_repair("bounced", RepairModel::CodexAstra63);
+    let (chat_id, worktree) = repair.publish_and_bind("bounced");
+    reset_hard(&worktree, &repair.fixture.base_oid);
+    let unrelated = commit_path(
+        &worktree,
+        "crates/seeddesk-desktop/src/main.rs",
+        "fn main() { println!(\"elsewhere\"); }\n",
+        "a commit beside the base",
+    );
+    for returned in 1..=MAX_RESULTS_RETURNED_TO_ONE_MODEL {
+        repair.accept(&chat_id, &unrelated).unwrap();
+        let state = repair.fixture.state();
+        let record = &state.persistent.repairs[0];
+        assert_eq!(record.model, RepairModel::CodexAstra63);
+        assert_eq!((record.attempt, record.returned_results), (1, returned));
+        assert!(record.instruction_id.is_some());
+    }
+
+    let (_, _, message) = repair.accept(&chat_id, &unrelated).unwrap();
+
+    assert!(message.contains("next model"), "{message}");
+    let next = {
+        let state = repair.fixture.state();
+        let record = &state.persistent.repairs[0];
+        assert_ne!(record.model, RepairModel::CodexAstra63);
+        assert_eq!(record.status, RepairStatus::AwaitingEdits);
+        assert_eq!(record.instruction_id, None);
+        assert!(state.events.iter().any(|event| matches!(
+            &event.kind,
+            ManagerEventKind::RepairModelEscalated { from, to, reason, .. }
+                if *from == RepairModel::CodexAstra63
+                    && *to == record.model
+                    && reason.contains("3 results in a row")
+        )));
+        record.model
+    };
+
+    assert!(reconcile_repair_chat(&repair.fixture.shared).unwrap());
+    let ManagerPhase::RepairingInChat {
+        model,
+        attempt,
+        instruction_id,
+        notice,
+        repair_chat,
+        ..
+    } = repair.phase()
+    else {
+        panic!("the repair left its chat: {:?}", repair.phase());
+    };
+    assert_eq!((model, attempt), (next, 2));
+    assert!(instruction_id.is_some());
+    assert!(notice.is_some_and(|notice| notice.contains("does not descend")));
+    assert!(repair_chat.is_some_and(|binding| binding.chat_id == chat_id));
+    // The new model has its own two returns.
+    assert_eq!(
+        repair.fixture.state().persistent.repairs[0].returned_results,
+        0
+    );
+}
+
+/// A follow-on repair in the same chat counts on, so its model is told that
+/// others tried before it; one that needs a new chat starts over.
+#[test]
+fn a_repair_that_carries_on_in_its_chat_keeps_counting_its_models() {
+    for keeps_chat in [true, false] {
+        let name = if keeps_chat {
+            "counting-on"
+        } else {
+            "counting-anew"
+        };
+        let repair = validation_repair(name, RepairModel::ClaudeOpus56);
+        let (chat_id, worktree) = repair.publish_and_bind(name);
+        repair.accept(&chat_id, &repair.integration_oid).unwrap();
+        let log = repair
+            .fixture
+            .paths()
+            .validation_directory
+            .join("failed-again.log");
+        seeddesk_atomic_file::write(
+            &log,
+            "Failed test diagnostic: tests::stubborn [tests-demo]\n    still wrong\n\
+             End of failed test diagnostic.\nFAILED: tests-demo failed with status 101.\n",
+        )
+        .unwrap();
+        {
+            let mut state = repair.fixture.state();
+            state.persistent.integration.validation =
+                Some(test_failed_validation(&repair.integration_oid, 4, log));
+            repair.fixture.shared.persist_locked(&state).unwrap();
+        }
+        if !keeps_chat {
+            remove_worktree(repair.fixture.repo(), &worktree);
+        }
+
+        register_validation_failure(&repair.fixture.shared, &repair.integration_oid).unwrap();
+
+        let inherited = u32::from(keeps_chat);
+        {
+            let state = repair.fixture.state();
+            let successor = state.persistent.repairs.last().unwrap();
+            assert_eq!(successor.attempt, inherited);
+            assert_eq!(successor.repair_chat.is_some(), keeps_chat);
+            let failure = successor.failure.as_ref().unwrap();
+            assert_eq!(failure.failed_jobs, ["tests-demo"]);
+            assert!(failure.diagnostics.contains("still wrong"));
+            assert_eq!(failure.proposals.len(), 1);
+            assert_eq!(failure.proposals[0].commit_oid, repair.integration_oid);
+        }
+        assert!(reconcile_repair_chat(&repair.fixture.shared).unwrap());
+        assert!(matches!(
+            repair.phase(),
+            ManagerPhase::RepairingInChat { attempt, .. } if attempt == inherited + 1
+        ));
+    }
+}
+
 #[test]
 fn an_untrusted_models_harness_change_waits_for_a_decision_on_its_exact_patch() {
     let repair = validation_repair("decision", RepairModel::CodexLuna);
@@ -460,7 +580,7 @@ fn a_canonical_conflict_is_merged_and_resolved_in_its_chat() {
 
 #[test]
 fn an_unchanged_chat_commit_builds_the_same_commit_once_more() {
-    let repair = validation_repair("unchanged", RepairModel::ClaudeOpus55);
+    let repair = validation_repair("unchanged", RepairModel::ClaudeOpus56);
     let (chat_id, _worktree) = repair.publish_and_bind("unchanged");
 
     repair.accept(&chat_id, &repair.integration_oid).unwrap();

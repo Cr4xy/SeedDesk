@@ -19,11 +19,18 @@ pub(super) struct Sidecar {
     pub(super) version: u32,
     pub(super) seeddesk: SeedDesk,
     pub(super) video: Video,
+    /// The sound file; set once the recording has ended.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) audio: Option<Audio>,
     pub(super) display: Display,
     pub(super) script: ScriptRecord,
     /// Whether the frames were composed without the pointer, for a film to
     /// draw its own along `frames[i].pointer`, which says where it is still.
     pub(super) pointer_hidden: bool,
+    /// `full` when a render daemon drew the theme's whole background behind
+    /// every frame; absent where the broker drew its own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) theme_artwork: Option<&'static str>,
     /// True when script alone determines every frame identically; false when showing the real-time
     /// browser, internet, or a repository app's background half following the host clock.
     pub(super) exact: bool,
@@ -84,6 +91,19 @@ pub(super) struct Video {
     pub(super) frames: u64,
 }
 
+/// The sound file, as long as the video to the nearest sample.
+#[derive(Serialize)]
+pub(super) struct Audio {
+    pub(super) file: &'static str,
+    pub(super) codec: &'static str,
+    pub(super) rate: u32,
+    pub(super) channels: usize,
+    /// How many samples each channel holds.
+    pub(super) samples: u64,
+    /// SHA-256 of the whole file, so two recordings' sound can be compared.
+    pub(super) sha256: String,
+}
+
 #[derive(Serialize)]
 pub(super) struct Rate {
     pub(super) numerator: u32,
@@ -127,8 +147,7 @@ pub(super) struct Press {
     pub(super) at: [f64; 2],
 }
 
-/// One sound the desktop's generation asked to play; nothing of it is heard in
-/// the recording.
+/// One sound the desktop's generation asked to play, as `footage.wav` holds it.
 #[derive(Clone, Serialize, PartialEq)]
 pub(super) struct Sound {
     /// The event's name (`window_minimise`), or a key's typing sound
@@ -209,9 +228,11 @@ impl Sidecar {
             version: VERSION,
             seeddesk: SeedDesk::of_build(crate::build_id()),
             video,
+            audio: None,
             display,
             script,
             pointer_hidden: false,
+            theme_artwork: None,
             exact: true,
             network: None,
             incomplete: false,

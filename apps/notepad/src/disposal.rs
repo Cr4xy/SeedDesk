@@ -1,7 +1,8 @@
 //! Worker-side disposal of one saved local note, fenced across prepare/confirm by live document
 //! version and freezing only that note while running.
-//! Requires intact stored content with settled recovery (without flushing the visible draft); this
-//! worker never writes a captured claim, leaving view/claim updates to the caller.
+//! Requires intact stored content with settled recovery, which the caller waits for before preparing
+//! an open note; this worker never writes the visible draft or a captured claim, leaving view/claim
+//! updates to the caller.
 
 use super::*;
 use std::os::unix::fs::MetadataExt;

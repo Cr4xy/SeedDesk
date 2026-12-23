@@ -9,17 +9,11 @@ pub(super) struct Origin {
     version: crate::document::Version,
 }
 
-fn provider() -> DictionaryProvider {
-    // The closure is invoked by the requested review worker. No dictionary
-    // parsing/index or private word-blob allocation happens at window startup.
-    Arc::new(|| Ok(include_str!("../third-party/spelling/en_US-size60-A1.txt").to_owned()))
-}
-
 impl App {
     /// Review one deliberate UTF8 byte scope. Empty scopes stay empty; callers
     /// choose 0..len explicitly for the whole editable draft.
     pub fn review_spelling(&mut self, scope: Range<usize>) -> bool {
-        self.review_spelling_with(scope, provider())
+        self.review_spelling_with(scope, Arc::new(crate::spelling::embedded_dictionary))
     }
     pub(super) fn review_spelling_with(
         &mut self,
@@ -62,6 +56,9 @@ impl App {
     pub fn spelling_state(&self) -> &ReviewState {
         self.spelling.state()
     }
+    pub fn spelling_scope(&self) -> Option<Range<usize>> {
+        self.spelling.scope()
+    }
     pub fn spelling_suggestions(&self) -> &SuggestionState {
         self.spelling.suggestions()
     }
@@ -71,11 +68,6 @@ impl App {
             return None;
         };
         Some(match failure {
-            SpellingFailure::Provider(error) => crate::messages::detail(
-                "The English spelling dictionary could not be loaded.",
-                &[],
-                error.clone(),
-            ),
             SpellingFailure::Dictionary(DictionaryError::Empty) => {
                 crate::messages::notice("The English spelling dictionary is empty.", &[])
             }
@@ -130,7 +122,7 @@ impl App {
             }
             Err(SpellingError::InvalidReplacement) => {
                 self.report_trouble(crate::messages::notice(
-                    "Enter one replacement word with letters and optional internal apostrophes.",
+                    "Type a replacement on one line that differs from the word.",
                     &[],
                 ));
                 false
@@ -167,8 +159,8 @@ impl App {
     pub fn spelling_request_suggestions(&mut self, issue: &Issue) -> bool {
         self.run_live_spelling(|spelling, version| spelling.request_suggestions(version, issue))
     }
-    /// Consume the exact current issue and apply one checked grouped Undo edit.
-    /// A stale/closed/replaced target never receives the correction.
+    /// Put one checked grouped Undo edit in place of the exact current issue and go on to the next
+    /// unknown word. A stale/closed/replaced target never receives the correction.
     pub fn spelling_correct(&mut self, issue: &Issue, replacement: &str) -> bool {
         let Some(version) = self.spelling_live_version() else {
             self.cancel_spelling();
@@ -199,7 +191,13 @@ impl App {
         if affected != 0 {
             tab.touched(Instant::now());
         }
-        self.spelling_origin = None;
+        let version = tab.document.version();
+        let text = Arc::from(tab.document.text());
+        self.spelling
+            .corrected(issue, replacement.len(), version, text);
+        if let Some(origin) = &mut self.spelling_origin {
+            origin.version = version;
+        }
         self.after_edit();
         self.report(if affected == 0 {
             crate::messages::notice("The spelling correction left the text unchanged.", &[])
@@ -211,9 +209,59 @@ impl App {
         });
         true
     }
+
+    /// Select an unknown word in the editor, as Find selects a match, and bring it into view
+    /// above the middle, where the panel stands. The review keeps its own scope and nothing is
+    /// edited, so neither it nor Undo notices.
+    pub(crate) fn show_spelling_issue(&mut self, range: Range<usize>) {
+        self.cancel_composition();
+        self.forget_caret_geometry();
+        let Some(tab) = self.tabs.get_mut(self.active) else {
+            return;
+        };
+        tab.document.select_range(range.clone());
+        self.fit_rows(self.viewport_columns);
+        let row = self.tabs[self.active].row_of(range.start);
+        self.show_row_below_top(row, 6);
+        self.show_selection();
+    }
+
+    /// Nothing unknown is left: the panel goes, and a review of a selection leaves that selection
+    /// as it found it, corrections included.
+    pub(crate) fn finish_spelling_review(&mut self, reselect: bool) {
+        let scope = self.spelling_scope().filter(|_| reselect);
+        self.cancel_spelling();
+        if let (Some(range), Some(tab)) = (scope, self.tabs.get_mut(self.active)) {
+            tab.document.select_range(range);
+        }
+        self.report(crate::messages::notice(
+            "English spelling review complete",
+            &[],
+        ));
+    }
+
+    /// A press on what the panel showed before never answers for what it shows now.
+    pub(crate) fn forget_spelling_press(&mut self, changed: crate::spelling_panel::Changed) {
+        use crate::spelling_panel::{Answer, Changed, Part};
+        let stale = match self.buttons.armed() {
+            Some(Control::Spelling(Part::Answer(Answer::Cancel))) => false,
+            Some(Control::Spelling(Part::Answer(Answer::Ignore | Answer::Next))) => {
+                changed == Changed::Issue
+            }
+            Some(Control::Spelling(_)) => true,
+            _ => false,
+        };
+        if stale {
+            self.buttons.cancel();
+        }
+    }
 }
 
 impl App {
+    /// Which word the panel asks about, if it asks about one.
+    pub(crate) fn spelling_question(&self) -> Option<(Range<usize>, crate::document::Version)> {
+        self.spelling_panel.question()
+    }
     pub fn spelling_panel_open(&self) -> bool {
         crate::spelling_panel::SpellingPanel::is_open(self.spelling_state())
     }
@@ -231,6 +279,16 @@ impl App {
         ) {
             return;
         }
+        match key.named {
+            Some(step @ (Key::Up | Key::Down)) => {
+                self.spelling_panel.step_suggestion(step == Key::Down);
+                self.redraw = true;
+                return;
+            }
+            // Enter answers or does nothing; it is never typed into the box.
+            Some(Key::Enter) => return,
+            _ => {}
+        }
         self.field_key_press(key, true, |app| Some(&mut app.spelling_panel.replacement));
         self.redraw = true;
     }
@@ -238,7 +296,15 @@ impl App {
 
 #[cfg(test)]
 impl App {
+    /// Take every answer under way, up to the next unknown word with its suggestions.
     pub(crate) fn finish_spelling_for_test(&mut self) {
+        while self.spelling.busy() {
+            self.step_spelling_for_test();
+        }
+    }
+
+    /// Take the answer to what is being looked for now and no more.
+    pub(crate) fn step_spelling_for_test(&mut self) {
         if let Some(version) = self.active_tab().map(|tab| tab.document.version()) {
             self.spelling.finish_for_test(version);
         }

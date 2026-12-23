@@ -2480,13 +2480,7 @@ impl Runtime {
         if state.appearance.output_colors != self.wayland.desktop_appearance.output_colors {
             self.prepare_output_colors(&state.appearance.output_colors, None)?;
         }
-        let active = self
-            .wayland
-            .desktop_appearance
-            .gpu_scene
-            .effect
-            .as_ref()
-            .map(|effect| effect.source.as_str());
+        let active = Some(&self.wayland.desktop_appearance.gpu_scene);
         for device in self.devices.values_mut() {
             device.raster_textures.gpu.prepare(
                 &mut device.renderer,
@@ -4334,6 +4328,7 @@ impl Runtime {
                     total_hot_reloads = daemon.total_hot_reloads(),
                     "atomically committed warmed render daemon on vblank and drained previous daemon"
                 );
+                self.settle_world_wakes(node);
                 true
             }
             Err(error) => {
@@ -4745,6 +4740,8 @@ impl Runtime {
         let previous_windows = self.wayland.window_render_signature();
         let previous_inlays = self.wayland.inlay_render_signature();
         let previous_idle_inhibitors = self.wayland.idle_inhibitors();
+        // Parts of the scene are adopted ahead of the rest below.
+        let previous_world_theme = self.wayland.world_theme();
         let previous_gpu = &self.wayland.desktop_appearance.gpu_scene;
         let next_gpu = &state.appearance.gpu_scene;
         let gpu_changed = previous_gpu != next_gpu;
@@ -4759,11 +4756,15 @@ impl Runtime {
             || previous_gpu.capture_presentations != next_gpu.capture_presentations;
         let background_gpu_changed = previous_gpu.background != next_gpu.background
             || previous_gpu.effect != next_gpu.effect
-            || previous_gpu.window_effects != next_gpu.window_effects
             || previous_gpu.background_program != next_gpu.background_program
             || previous_gpu.theme_hint != next_gpu.theme_hint;
-        let particles_changed = previous_gpu.particles != next_gpu.particles;
+        let particles_changed = previous_gpu.particles != next_gpu.particles
+            || previous_gpu.custom_particle_sprites != next_gpu.custom_particle_sprites;
         let retained_changed = previous_gpu.retained_scene != next_gpu.retained_scene;
+        // The theme's module is told of chrome slots and bar controls on the next frame of the
+        // displays they stand on, which may draw nothing else new.
+        let chrome_changed = previous_gpu.chrome_slots != next_gpu.chrome_slots
+            || previous_gpu.control_impulses != next_gpu.control_impulses;
         // A transform or a presentation that changed moves something drawn
         // over every display it crosses, which the solids alone may not show.
         let presentations_changed = previous_gpu.windows != next_gpu.windows
@@ -4881,6 +4882,8 @@ impl Runtime {
             .desktop_appearance
             .gpu_scene
             .clone_from(&state.appearance.gpu_scene);
+        self.wayland
+            .keep_control_impulses(&state.appearance.gpu_scene.control_impulses);
         if gpu_changed
             && state
                 .appearance
@@ -5021,6 +5024,10 @@ impl Runtime {
             self.wayland.cursor_swing.declaration_changed();
         }
         self.wayland.desktop_appearance = state.appearance.clone();
+        if previous_world_theme != self.wayland.world_theme() || !self.wayland.world_audio_allowed()
+        {
+            self.drop_queued_world_voices();
+        }
         self.cursor_fun_adopted();
         {
             let plane = match self.wayland.desktop_appearance.scene_plane {
@@ -5238,6 +5245,7 @@ impl Runtime {
             || held_desktop_changed
             || client_surfaces_moved
             || presentations_changed
+            || chrome_changed
         {
             self.damage_all_outputs();
         } else {
@@ -5971,7 +5979,7 @@ impl Runtime {
         performance::AppearanceReport::of(
             performance::recorder().theme().as_ref(),
             scene.effect.is_some(),
-            scene.window_effects.len(),
+            0,
             scene.background_program.is_some(),
         )
     }
@@ -5979,17 +5987,24 @@ impl Runtime {
     /// Reports per-device drivers, renderer capabilities, and display budgets/buffers purely as
     /// hardware/mode metadata independent of open user content.
     fn graphics_report(&self) -> performance::GraphicsReport {
-        let mut devices = self
+        let mut reported = self
             .devices
-            .values()
-            .map(DeviceRuntime::performance_report)
+            .iter()
+            .map(|(node, device)| (device.performance_report(), node.dev_id(), device))
             .collect::<Vec<_>>();
-        devices.sort_by(|left, right| left.driver.cmp(&right.driver));
-        let mut displays = self
-            .devices
-            .values()
-            .flat_map(|device| device.surfaces.values())
-            .map(|surface| {
+        reported.sort_by(|(left, left_id, _), (right, right_id, _)| {
+            (&left.driver, left_id).cmp(&(&right.driver, right_id))
+        });
+        let mut displays = reported
+            .iter()
+            .enumerate()
+            .flat_map(|(index, (_, _, device))| {
+                device
+                    .surfaces
+                    .values()
+                    .map(move |surface| (index, surface))
+            })
+            .map(|(device, surface)| {
                 let grid = surface.grid();
                 let refresh_mhz = refresh_millihertz(surface.mode);
                 performance::DisplayReport {
@@ -6014,10 +6029,12 @@ impl Runtime {
                         .unwrap_or_default(),
                     overlay_planes: surface.overlay_planes,
                     cursor_planes: surface.cursor_planes,
+                    device: Some(device),
                 }
             })
             .collect::<Vec<_>>();
         displays.sort_by(|left, right| left.output.cmp(&right.output));
+        let devices = reported.into_iter().map(|(report, _, _)| report).collect();
         performance::GraphicsReport { devices, displays }
     }
 

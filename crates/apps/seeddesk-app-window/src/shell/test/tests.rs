@@ -1386,3 +1386,17 @@ fn shell_teardown_cancels_a_completion_owned_outside_the_application() {
     assert!(!completion.is_pending());
     completion.finish(true);
 }
+
+#[test]
+fn the_toolkit_tells_the_windows_time_however_long_the_machine_takes() {
+    let mut window = probe();
+    assert_eq!(seeddesk_ui::clock::behaviour(), window.now());
+    window.advance(Duration::from_secs(3600));
+    assert_eq!(seeddesk_ui::clock::behaviour(), window.now());
+    let ahead = window.now();
+    drop(window);
+    assert!(
+        seeddesk_ui::clock::behaviour() < ahead,
+        "the machine's clock again"
+    );
+}

@@ -3,14 +3,14 @@
 display 1280x720@30
 lead-in 300ms
 app mutator
-new-chat "Spaceship" model claude-opus55
+new-chat "Spaceship" model claude-opus56
 mark empty
 open "Mutator"
 wait 600ms
 mark opened
 click control button "New chat" in "Mutator"
 wait 300ms
-click control button "Opus 5.5" in "Mutator"
+click control button "Opus 5.6" in "Mutator"
 wait 300ms
 type "Make my desktop look like a spaceship!" cadence 110ms
 key enter

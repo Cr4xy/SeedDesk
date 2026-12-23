@@ -108,9 +108,9 @@ const MAX_SOUND_PACKET_BYTES: usize = 32 * 1024;
 const PLAYBACK_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// How many of the desktop's own sounds may be on their way to the server at
-/// once. Theme instruments such as Soundboard can overlap multiple plucked
-/// notes during a fast strum, while this ceiling still bounds a wedged server.
-const MAX_SOUNDS_IN_FLIGHT: usize = 16;
+/// once.
+const MAX_SOUNDS_IN_FLIGHT: usize =
+    seeddesk_ui::appearance::theme::sounds::MAX_EVENT_SOUNDS_AT_ONCE;
 
 fn try_claim_sound_slot(in_flight: &AtomicUsize) -> bool {
     in_flight
@@ -553,17 +553,33 @@ static SERVER: OnceLock<PathBuf> = OnceLock::new();
 #[cfg(not(test))]
 static IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
 
-/// Plays a short UI cue asynchronously on a one-shot thread so key-press callers never block (~0.3s
-/// round-trip); returns immediately and treats a missing server as non-fatal.
-#[cfg(not(test))]
-pub fn play_theme(
+fn render_theme_sound(
     name: &'static str,
-    definition: seeddesk_ui::appearance::theme::sounds::Sound,
+    definition: &seeddesk_ui::appearance::theme::sounds::Sound,
     options: seeddesk_ui::appearance::theme::sounds::RenderOptions,
-) -> bool {
-    #[cfg(feature = "fault-injection")]
-    note_sound(name);
-    play(name, move || match definition.render_with(options) {
+    sample: Option<&seeddesk_ui::appearance::theme::sounds::ThemeBundleAudio>,
+    home: Option<&Path>,
+) -> Option<Sound> {
+    let rendered =
+        match definition {
+            seeddesk_ui::appearance::theme::sounds::Sound::Sample { asset, .. } => {
+                let audio = sample?;
+                match audio.load_decoded(home) {
+                    Ok(decoded) => {
+                        let bank = seeddesk_ui::appearance::theme::sounds::SampleBank::from_entries(
+                            [(asset.clone(), decoded)],
+                        );
+                        definition.render_with_samples(options, Some(&bank))
+                    }
+                    Err(reason) => {
+                        eprintln!("desktop_sound_sample_unavailable name={name} reason={reason}");
+                        return None;
+                    }
+                }
+            }
+            _ => definition.render_with(options),
+        };
+    match rendered {
         Ok(Some(rendered)) => Some(Sound {
             name,
             rate: rendered.rate,
@@ -575,33 +591,105 @@ pub fn play_theme(
             eprintln!("desktop_sound_invalid name={name} reason={reason}");
             None
         }
+    }
+}
+
+/// Plays a short UI cue asynchronously on a one-shot thread so key-press callers never block (~0.3s
+/// round-trip); returns immediately and treats a missing server as non-fatal.
+#[cfg(not(test))]
+pub fn play_theme(
+    name: &'static str,
+    definition: seeddesk_ui::appearance::theme::sounds::Sound,
+    options: seeddesk_ui::appearance::theme::sounds::RenderOptions,
+) -> bool {
+    play_theme_with_sample(name, definition, options, None, None)
+}
+
+/// Like [`play_theme`], carrying an optional verified bundle audio reference
+/// decoded on the background cue thread rather than the caller thread.
+#[cfg(not(test))]
+pub fn play_theme_with_sample(
+    name: &'static str,
+    definition: seeddesk_ui::appearance::theme::sounds::Sound,
+    options: seeddesk_ui::appearance::theme::sounds::RenderOptions,
+    sample: Option<seeddesk_ui::appearance::theme::sounds::ThemeBundleAudio>,
+    home: Option<PathBuf>,
+) -> bool {
+    #[cfg(feature = "fault-injection")]
+    note_sound(name, &definition, options);
+    play(name, move || {
+        render_theme_sound(name, &definition, options, sample.as_ref(), home.as_deref())
     })
 }
 
-/// Records requested sound events (with theme and harness clock) for
-/// `HeadlessStart::record_sounds`; must run before playback so tests observe the request regardless
-/// of sound server presence.
+/// Records every sound the desktop asks for, whole (its definition, theme and
+/// harness clock), for `HeadlessStart::record_sounds`, so the footage recorder
+/// can render what a person would have heard. Must run before playback so it
+/// happens regardless of sound server presence.
 #[cfg(all(not(test), feature = "fault-injection"))]
-pub(crate) fn note_sound(event: &str) {
+mod journal {
+    use seeddesk_ui::appearance::theme::sounds::{Ambient, BedTarget, RenderOptions, Sound};
     use std::io::Write;
-    let Some(path) = std::env::var_os("SEEDDESK_TEST_SOUNDS_PLAYED") else {
-        return;
-    };
-    let line = serde_json::json!({
-        "event": event,
-        "theme": seeddesk_ui::appearance::current().preferences.theme.as_str(),
-        "wall_nanos": u64::try_from(seeddesk_core::clock::wall_since_epoch().as_nanos())
-            .unwrap_or(u64::MAX),
-    });
-    let written = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-        .and_then(|mut file| writeln!(file, "{line}"));
-    if let Err(error) = written {
-        eprintln!("desktop_sound_unrecorded event={event} error={error}");
+
+    fn note(entry: impl FnOnce() -> serde_json::Value) {
+        let Some(path) = std::env::var_os("SEEDDESK_TEST_SOUNDS_PLAYED") else {
+            return;
+        };
+        let mut line = entry();
+        line["wall_nanos"] = u64::try_from(seeddesk_core::clock::wall_since_epoch().as_nanos())
+            .unwrap_or(u64::MAX)
+            .into();
+        let written = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .and_then(|mut file| file.write_all(format!("{line}\n").as_bytes()));
+        if let Err(error) = written {
+            eprintln!(
+                "desktop_sound_unrecorded kind={} error={error}",
+                line["kind"]
+            );
+        }
+    }
+
+    fn theme() -> String {
+        seeddesk_ui::appearance::current()
+            .preferences
+            .theme
+            .as_str()
+            .to_owned()
+    }
+
+    pub(super) fn note_sound(event: &str, sound: &Sound, options: RenderOptions) {
+        note(|| {
+            serde_json::json!({
+                "kind": "event", "event": event, "theme": theme(), "sound": sound,
+                "seed": options.seed, "pan": options.pan,
+            })
+        });
+    }
+
+    pub(crate) fn note_keystroke(event: &str, sound: &Sound) {
+        note(|| {
+            serde_json::json!({
+                "kind": "keystroke", "event": event, "theme": theme(), "sound": sound,
+            })
+        });
+    }
+
+    pub(crate) fn note_bed(ambient: Option<&Ambient>, target: BedTarget) {
+        note(|| {
+            serde_json::json!({
+                "kind": "bed", "theme": theme(), "ambient": ambient, "level": target.level,
+                "immediate": target.immediate,
+            })
+        });
     }
 }
+#[cfg(all(not(test), feature = "fault-injection"))]
+use journal::note_sound;
+#[cfg(all(not(test), feature = "fault-injection"))]
+pub(crate) use journal::{note_bed, note_keystroke};
 
 #[cfg(not(test))]
 fn play(name: &'static str, make_sound: impl FnOnce() -> Option<Sound> + Send + 'static) -> bool {
@@ -674,15 +762,19 @@ pub fn play_theme(
     definition: seeddesk_ui::appearance::theme::sounds::Sound,
     options: seeddesk_ui::appearance::theme::sounds::RenderOptions,
 ) -> bool {
-    match definition.render_with(options) {
-        Ok(Some(rendered)) => play(Sound {
-            name,
-            rate: rendered.rate,
-            channels: rendered.channels,
-            samples: rendered.samples.into(),
-        }),
-        _ => false,
-    }
+    play_theme_with_sample(name, definition, options, None, None)
+}
+
+#[cfg(test)]
+pub fn play_theme_with_sample(
+    name: &'static str,
+    definition: seeddesk_ui::appearance::theme::sounds::Sound,
+    options: seeddesk_ui::appearance::theme::sounds::RenderOptions,
+    sample: Option<seeddesk_ui::appearance::theme::sounds::ThemeBundleAudio>,
+    home: Option<PathBuf>,
+) -> bool {
+    render_theme_sound(name, &definition, options, sample.as_ref(), home.as_deref())
+        .is_some_and(play)
 }
 
 #[cfg(any(test, feature = "test-support"))]

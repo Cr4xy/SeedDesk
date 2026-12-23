@@ -113,7 +113,14 @@ fn channels(
     write: &dyn Fn(i64) -> String,
 ) {
     for index in channel_numbers(published, kind) {
-        let Some(value) = machine.signed(&format!("{directory}/{kind}{index}_input")) else {
+        let reading = machine
+            .signed(&format!("{directory}/{kind}{index}_input"))
+            .or_else(|| {
+                (kind == "power")
+                    .then(|| machine.signed(&format!("{directory}/{kind}{index}_average")))
+                    .flatten()
+            });
+        let Some(value) = reading else {
             continue;
         };
         let label = machine
@@ -137,16 +144,23 @@ fn channels(
 }
 
 /// Extracts published channel indices from the directory listing instead of probing 0..64, avoiding
-/// wasted sysfs reads and finding high-numbered channels.
+/// wasted sysfs reads and finding high-numbered channels. Power sensors also accept `_average`
+/// because many drivers (e.g. amdgpu, acpi_power_meter) expose only averaged power.
 fn channel_numbers(published: &[String], kind: &str) -> Vec<u32> {
     let mut numbers: Vec<u32> = published
         .iter()
         .filter_map(|name| {
-            let digits = name.strip_prefix(kind)?.strip_suffix("_input")?;
+            let rest = name.strip_prefix(kind)?;
+            let digits = rest.strip_suffix("_input").or_else(|| {
+                (kind == "power")
+                    .then(|| rest.strip_suffix("_average"))
+                    .flatten()
+            })?;
             digits.parse::<u32>().ok()
         })
         .collect();
     numbers.sort_unstable();
+    numbers.dedup();
     numbers.truncate(MOST_CHANNELS);
     numbers
 }
@@ -305,6 +319,27 @@ mod tests {
             value(thermal, "Cooling in action"),
             "intel_powerclamp at 2 of 50"
         );
+    }
+
+    #[test]
+    fn power_average_channels_are_reported_without_duplicating_power_input() {
+        let scratch = Scratch::new("sensors-power-average");
+        scratch.write_under(
+            "sys/class/hwmon/hwmon1",
+            &[
+                ("name", "amdgpu\n"),
+                ("power1_average", "38750000\n"),
+                ("power1_label", "PPT\n"),
+                ("power2_input", "12000000\n"),
+                ("power2_average", "15000000\n"),
+                ("power2_label", "SoC\n"),
+            ],
+        );
+        let category = category(&scratch.machine());
+        let chip = group(&category, "amdgpu");
+        assert_eq!(value(chip, "PPT"), "38.75 W");
+        assert_eq!(value(chip, "SoC"), "12.00 W");
+        assert_eq!(chip.rows.iter().filter(|row| row.label == "SoC").count(), 1);
     }
 
     #[test]

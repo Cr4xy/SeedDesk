@@ -22,6 +22,7 @@ struct Membership {
     identities: Arc<BTreeMap<String, usize>>,
     sidebar_keys: Vec<SidebarKey>,
     sidebar_rows: Option<SidebarRows>,
+    sidebar_hold: Option<SidebarHold>,
     spend_sources: Vec<SpendSource>,
     tree_spends: Arc<BTreeMap<usize, crate::TreeSpend>>,
     spend_models: BTreeMap<usize, BTreeMap<String, usize>>,
@@ -61,6 +62,35 @@ struct SidebarRows {
     workspaces: bool,
     rows: Arc<Vec<crate::ListedChatRow>>,
 }
+
+/// A row by its chat, with everything about it but the chat's place in the
+/// collection.
+type HeldRow = (String, crate::ListedChatRow);
+
+/// The sidebar as it stood when a change nobody asked for would have moved
+/// its rows under the pointer.
+struct SidebarHold {
+    archived: bool,
+    workspaces: bool,
+    rows: Vec<HeldRow>,
+    /// What the list would show instead as of the last such change. Any other
+    /// list was changed by the person and ends the hold.
+    awaited: Option<Vec<HeldRow>>,
+    /// `rows` at their chats' present places, until the collection changes.
+    placed: Option<Arc<Vec<crate::ListedChatRow>>>,
+}
+
+fn held_rows(entries: &[ChatEntry], rows: &[crate::ListedChatRow]) -> Vec<HeldRow> {
+    rows.iter()
+        .map(|row| {
+            (
+                entries[row.index].identity().to_owned(),
+                crate::ListedChatRow { index: 0, ..*row },
+            )
+        })
+        .collect()
+}
+
 #[derive(Clone, PartialEq)]
 struct SpendSource {
     parent: Option<usize>,
@@ -480,12 +510,113 @@ impl ChatCollection {
         archived: bool,
         workspaces: bool,
     ) -> Arc<Vec<crate::ListedChatRow>> {
+        let mut live = self.live_sidebar_rows(archived, workspaces);
+        let mut members = self.membership.borrow_mut();
+        let members = &mut *members;
+        let Some(hold) = &mut members.sidebar_hold else {
+            return live;
+        };
+        if let Some(placed) = &hold.placed {
+            if hold.archived == archived && hold.workspaces == workspaces {
+                return Arc::clone(placed);
+            }
+        }
+        let stands = hold.archived == archived
+            && hold.workspaces == workspaces
+            && hold
+                .awaited
+                .as_ref()
+                .is_none_or(|awaited| *awaited == held_rows(&self.entries, &live));
+        let placed = stands.then(|| {
+            hold.rows
+                .iter()
+                .map(|(identity, row)| {
+                    let index = *members.identities.get(identity)?;
+                    Some(crate::ListedChatRow { index, ..*row })
+                })
+                .collect::<Option<Vec<_>>>()
+        });
+        match placed.flatten() {
+            Some(placed) => {
+                live = Arc::new(placed);
+                hold.placed = Some(Arc::clone(&live));
+            }
+            None => members.sidebar_hold = None,
+        }
+        live
+    }
+
+    /// Keep the rows shown now through changes nobody asked for. False when
+    /// such a change is already being made.
+    pub(super) fn begin_unasked_change(&mut self, archived: bool, workspaces: bool) -> bool {
+        let shown = self.sidebar_rows(archived, workspaces);
+        let members = self.membership.get_mut();
+        match &mut members.sidebar_hold {
+            Some(hold) if hold.awaited.is_none() => false,
+            Some(hold) => {
+                hold.awaited = None;
+                true
+            }
+            None => {
+                members.sidebar_hold = Some(SidebarHold {
+                    archived,
+                    workspaces,
+                    rows: held_rows(&self.entries, &shown),
+                    awaited: None,
+                    placed: None,
+                });
+                true
+            }
+        }
+    }
+
+    pub(super) fn end_unasked_change(&mut self, archived: bool, workspaces: bool) {
+        let live = held_rows(&self.entries, &self.live_sidebar_rows(archived, workspaces));
+        let members = self.membership.get_mut();
+        if let Some(hold) = &mut members.sidebar_hold {
+            if hold.rows == live {
+                members.sidebar_hold = None;
+            } else {
+                hold.awaited = Some(live);
+                hold.placed = None;
+            }
+        }
+    }
+
+    /// Whether a change nobody asked for is being made right now to a list
+    /// that keeps the row of the chat `identity`.
+    pub(super) fn unasked_change_keeps(&self, identity: &str) -> bool {
+        self.membership
+            .borrow()
+            .sidebar_hold
+            .as_ref()
+            .is_some_and(|hold| {
+                hold.awaited.is_none() && hold.rows.iter().any(|(held, _)| held == identity)
+            })
+    }
+
+    pub(super) fn sidebar_is_held(&self) -> bool {
+        self.membership.borrow().sidebar_hold.is_some()
+    }
+
+    pub(super) fn release_sidebar(&mut self) {
+        self.membership.get_mut().sidebar_hold = None;
+    }
+
+    fn live_sidebar_rows(
+        &self,
+        archived: bool,
+        workspaces: bool,
+    ) -> Arc<Vec<crate::ListedChatRow>> {
         self.refresh();
         let mut members = self.membership.borrow_mut();
         if let Some(cache) = &members.sidebar_rows {
             if cache.archived == archived && cache.workspaces == workspaces {
                 return Arc::clone(&cache.rows);
             }
+        }
+        if let Some(hold) = &mut members.sidebar_hold {
+            hold.placed = None;
         }
         let rows = Arc::new(crate::sidebar_rows(&self.entries, archived, workspaces));
         members.sidebar_rows = Some(SidebarRows {

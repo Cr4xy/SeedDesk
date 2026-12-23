@@ -28,10 +28,11 @@ pub(crate) mod id {
     pub const LOOK: u32 = 118;
     pub const NEW_TAB: u32 = 119;
     pub const CLOSE_TAB: u32 = 120;
+    pub const REOPEN_TAB: u32 = 121;
     pub const VIEW_BASE: u32 = 200;
     pub const VIEW_END: u32 = 202;
 }
-const CONTEXT: [ContextMenuAction; 20] = [
+const CONTEXT: [ContextMenuAction; 24] = [
     ContextMenuAction::Import,
     ContextMenuAction::NewFolder,
     ContextMenuAction::NewFile,
@@ -40,7 +41,7 @@ const CONTEXT: [ContextMenuAction; 20] = [
     ContextMenuAction::OpenWith,
     ContextMenuAction::SetBackground,
     ContextMenuAction::Rename,
-    ContextMenuAction::Permissions,
+    ContextMenuAction::Properties,
     ContextMenuAction::Trash,
     ContextMenuAction::PermanentDelete,
     ContextMenuAction::Restore,
@@ -52,6 +53,20 @@ const CONTEXT: [ContextMenuAction; 20] = [
     ContextMenuAction::OpenInNewTab,
     ContextMenuAction::OpenContaining,
     ContextMenuAction::ComparePictures,
+    ContextMenuAction::DirectoriesFirst,
+    ContextMenuAction::Pin,
+    ContextMenuAction::Unpin,
+    ContextMenuAction::PinHere,
+];
+/// Menu rows whose commands the window's table holds under [`id`] instead, or
+/// that only a menu about one sidebar row can mean.
+const MENU_ONLY: [ContextMenuAction; 6] = [
+    ContextMenuAction::Cut,
+    ContextMenuAction::Copy,
+    ContextMenuAction::Paste,
+    ContextMenuAction::Archive,
+    ContextMenuAction::MovePinUp,
+    ContextMenuAction::MovePinDown,
 ];
 
 fn context_action(id: u32) -> Option<ContextMenuAction> {
@@ -68,7 +83,7 @@ impl App {
     }
 
     pub fn context_commands(&self) -> Table<ContextMenuAction> {
-        Table::new(CONTEXT.map(|action| {
+        Table::new(CONTEXT.into_iter().chain(MENU_ONLY).map(|action| {
             let icon = match action {
                 ContextMenuAction::Open
                 | ContextMenuAction::OpenWith
@@ -82,16 +97,23 @@ impl App {
                 | ContextMenuAction::PermanentDelete
                 | ContextMenuAction::EmptyTrash => Common::Delete,
                 ContextMenuAction::Undo => Common::Undo,
+                ContextMenuAction::Cut => Common::Cut,
+                ContextMenuAction::Copy => Common::Copy,
+                ContextMenuAction::Paste => Common::Paste,
+                ContextMenuAction::Archive => Common::Command(CommandIcon::Archive),
+                ContextMenuAction::MovePinUp => Common::ChevronUp,
+                ContextMenuAction::MovePinDown => Common::ChevronDown,
                 _ => Common::Grip,
             };
             let mut c = Command::new(action, action.label(), icon);
             match action {
                 ContextMenuAction::ComparePictures => {
-                    c.enabled = self.busy.is_none()
-                        && self.pending_work.is_none()
-                        && self.picture_pair().is_some()
+                    c.enabled = self.can_launch() && self.picture_pair().is_some()
                 }
-                ContextMenuAction::Permissions => c.enabled = self.permissions_available(),
+                ContextMenuAction::Properties => {
+                    c.enabled = self.properties_available();
+                    c = c.shortcut(Shortcut::named(Key::Enter).alt());
+                }
                 ContextMenuAction::OpenContaining => {
                     c.enabled = self.searching() && self.single_selection().is_some();
                     c = c.shortcut(Shortcut::letter('o').ctrl().shift());
@@ -114,6 +136,12 @@ impl App {
                     c = c.shortcut(Shortcut::named(Key::Delete).shift());
                 }
                 ContextMenuAction::Undo => c = c.shortcut(Shortcut::letter('z').ctrl()),
+                ContextMenuAction::OpenTerminal => c = c.shortcut(Shortcut::function(4)),
+                ContextMenuAction::Cut => c = c.shortcut(Shortcut::letter('x').ctrl()),
+                ContextMenuAction::Copy => c = c.shortcut(Shortcut::letter('c').ctrl()),
+                ContextMenuAction::Paste => c = c.shortcut(Shortcut::letter('v').ctrl()),
+                ContextMenuAction::Archive => c = c.shortcut(Shortcut::letter('e').ctrl()),
+                ContextMenuAction::DirectoriesFirst => c = c.checked(self.directories_first),
                 _ => {}
             }
             if matches!(
@@ -150,22 +178,28 @@ impl App {
     fn browser_commands(&self, editing_name: bool) -> Table<u32> {
         let operations = !self.projected_root()
             && (editing_name || (self.busy.is_none() && self.pending_work.is_none()));
+        // Opening something changes no file, so it goes on beside a copy or a move.
+        let launches = !self.projected_root() && (editing_name || self.can_launch());
         let dir_operations = operations && !self.searching();
         let selected = self.selection_count() > 0
             || (self.uses_listing_model() && self.listing_selection_pending());
         let normal = !self.in_trash();
         let mut table = self.context_commands().map(|a| a as u32);
+        table
+            .commands
+            .retain(|command| context_action(command.action).is_some());
         for c in &mut table.commands {
             let a = context_action(c.action).unwrap();
             c.enabled = match a {
-                ContextMenuAction::NewFolder
-                | ContextMenuAction::NewFile
-                | ContextMenuAction::OpenTerminal => dir_operations && normal,
+                ContextMenuAction::NewFolder | ContextMenuAction::NewFile => {
+                    dir_operations && normal
+                }
+                ContextMenuAction::OpenTerminal => launches && !self.searching() && normal,
                 ContextMenuAction::EmptyTrash => dir_operations && !normal,
                 ContextMenuAction::Restore | ContextMenuAction::RestoreTo => {
                     dir_operations && !normal && selected && self.trash_choice_modifiable()
                 }
-                ContextMenuAction::ComparePictures => operations && c.enabled,
+                ContextMenuAction::ComparePictures => launches && c.enabled,
                 ContextMenuAction::Open => selected,
                 ContextMenuAction::OpenContaining => {
                     self.searching() && self.single_selection().is_some()
@@ -193,9 +227,7 @@ impl App {
                 ContextMenuAction::Rename | ContextMenuAction::Trash => {
                     operations && normal && selected && self.selection_verified()
                 }
-                ContextMenuAction::OpenWith => {
-                    operations && normal && self.chosen_index().is_some()
-                }
+                ContextMenuAction::OpenWith => launches && normal && self.chosen_index().is_some(),
                 ContextMenuAction::SetBackground => {
                     operations
                         && normal
@@ -206,8 +238,28 @@ impl App {
                 ContextMenuAction::MountImage => {
                     operations && normal && self.chosen_disk_image().is_some()
                 }
-                ContextMenuAction::Permissions => self.permissions_available(),
+                ContextMenuAction::Properties => self.properties_available(),
                 ContextMenuAction::Undo => operations && self.undo_available,
+                ContextMenuAction::DirectoriesFirst => !self.projected_root(),
+                ContextMenuAction::Pin => {
+                    normal
+                        && self
+                            .menu_folder(None)
+                            .is_some_and(|path| self.can_pin(&path))
+                }
+                ContextMenuAction::Unpin => {
+                    normal
+                        && self
+                            .menu_folder(None)
+                            .is_some_and(|path| self.is_pinned(&path))
+                }
+                ContextMenuAction::PinHere => self.can_pin_open_folder(),
+                ContextMenuAction::Cut
+                | ContextMenuAction::Copy
+                | ContextMenuAction::Paste
+                | ContextMenuAction::Archive
+                | ContextMenuAction::MovePinUp
+                | ContextMenuAction::MovePinDown => unreachable!("a menu-only row has no number"),
             };
         }
         table.commands.extend([
@@ -256,6 +308,9 @@ impl App {
             Command::new(id::CLOSE_TAB, ui::text("tabs.close"), Common::Close)
                 .shortcut(Shortcut::letter('w').ctrl())
                 .enabled(self.tab_count() > 1 && self.tabs_available()),
+            Command::new(id::REOPEN_TAB, ui::text("tabs.reopen"), Common::Undo)
+                .shortcut(Shortcut::letter('t').ctrl().shift())
+                .enabled(self.can_reopen_tab()),
             Command::new(
                 id::ARCHIVE,
                 self.archive_action_label(),
@@ -296,7 +351,7 @@ impl App {
             // A menu says what is in it by its name.
             Command::new(id::ACTIONS, ui::text("Actions"), Common::TriangleDown)
                 .shortcut(Shortcut::letter('a').alt())
-                .enabled(editing_name || (self.busy.is_none() && !self.foreground_pending()))
+                .enabled(editing_name || self.can_launch())
                 .labelled(),
         ]);
         table
@@ -409,6 +464,7 @@ impl App {
             }
             id::NEW_TAB => self.new_tab(),
             id::CLOSE_TAB => self.close_shown_tab(),
+            id::REOPEN_TAB => self.reopen_tab(),
             id::ARCHIVE => self.begin_archive_action(),
             id::REFRESH => self.activate(Target::Refresh, false),
             id::ACTIONS => self.activate(Target::Actions, false),

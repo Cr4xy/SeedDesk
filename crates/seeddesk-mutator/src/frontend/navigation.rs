@@ -198,6 +198,7 @@ impl Mutator {
     /// Every reason archiving this chat is worth asking about, as this
     /// window's projection of the chat and of the merge manager's queue sees
     /// it right now.
+    #[cfg(test)]
     pub(super) fn chat_archive_concerns(&self, index: usize) -> Vec<ArchiveConcern> {
         self.chat_archive_concerns_with(index, false)
     }
@@ -226,72 +227,110 @@ impl Mutator {
     /// If no host answered and worktree isn't kept, checks disk checkouts on the filesystem worker
     /// first.
     pub(super) fn press_archive_control(&mut self, index: usize) {
-        // Refuse outright via `set_chat_archived` rather than raising an archive confirmation over
-        // a pending trusted decision card.
-        if self.chats[index].awaits_trusted_decision() {
-            self.set_chat_archived(index, true);
+        self.archive_chats(vec![self.chats[index].identity().to_owned()]);
+    }
+
+    /// [`Self::press_archive_control`] for every chat of one press: the quiet ones go at once
+    /// and all the others are asked about on one card.
+    pub(super) fn archive_chats(&mut self, identities: Vec<String>) {
+        let mut asked = Vec::new();
+        let mut unread = Vec::new();
+        for identity in identities {
+            let Some(index) = self.chats.index_of(&identity) else {
+                continue;
+            };
+            let entry = &self.chats[index];
+            if entry.chat.archived || entry.chat.deleting {
+                continue;
+            }
+            let host_answered = entry.shared.host.is_some() && entry.shared.host_snapshot_answered;
+            // `archive_or_ask` refuses a chat under a pending trusted decision card outright, so
+            // its checkout is not read for it.
+            if host_answered || entry.chat.keep_worktree || entry.awaits_trusted_decision() {
+                asked.extend(self.archive_or_ask(&identity, false));
+            } else {
+                unread.push((identity, entry.shared.directory.clone()));
+            }
+        }
+        if unread.is_empty() {
+            self.ask_to_archive(asked);
             return;
         }
-        let entry = &self.chats[index];
-        let host_answered = entry.shared.host.is_some() && entry.shared.host_snapshot_answered;
-        if host_answered || entry.chat.keep_worktree {
-            let concerns = self.chat_archive_concerns(index);
-            self.ask_or_archive(index, concerns);
-            return;
-        }
-        let identity = entry.identity().to_owned();
-        let directory = entry.shared.directory.clone();
+        let key = unread
+            .iter()
+            .map(|(identity, _)| identity.as_str())
+            .collect::<Vec<_>>()
+            .join("+");
         let project_root = self.project_root.clone();
         let queued = self.filesystem_once(
-            format!("archive-check:{identity}"),
+            format!("archive-check:{key}"),
             crate::frontend::filesystem::ProgressLabel::silent(),
             move || {
                 // Git runs only in the chat's own worktrees, each a worktree
                 // of the repository the window's own records name; one that
                 // cannot be named counts as holding work.
-                crate::resolve_canonical_repository(&project_root).map_or(true, |(_, common)| {
-                    crate::checkouts_hold_uncommitted_work(&common, &directory)
-                })
+                let repository = crate::resolve_canonical_repository(&project_root);
+                unread
+                    .into_iter()
+                    .map(|(identity, directory)| {
+                        let uncommitted = repository.as_ref().map_or(true, |(_, common)| {
+                            crate::checkouts_hold_uncommitted_work(common, &directory)
+                        });
+                        (identity, uncommitted)
+                    })
+                    .collect::<Vec<_>>()
             },
-            move |window, uncommitted| {
-                let Some(index) = window.chats.index_of(&identity) else {
-                    return;
-                };
-                if window.chats[index].chat.archived || window.chats[index].chat.deleting {
-                    return;
+            move |window, read| {
+                let mut asked = asked;
+                for (identity, uncommitted) in read {
+                    asked.extend(window.archive_or_ask(&identity, uncommitted));
                 }
-                if window.chats[index].awaits_trusted_decision() {
-                    window.set_chat_archived(index, true);
-                    return;
-                }
-                let concerns = window.chat_archive_concerns_with(index, uncommitted);
-                window.ask_or_archive(index, concerns);
+                window.ask_to_archive(asked);
             },
         );
         self.disk_error(queued);
     }
 
-    fn ask_or_archive(&mut self, index: usize, concerns: Vec<ArchiveConcern>) {
+    /// Archive one chat nothing speaks against, or name what does.
+    fn archive_or_ask(&mut self, identity: &str, uncommitted: bool) -> Option<ConcernedChat> {
+        let index = self.chats.index_of(identity)?;
+        if self.chats[index].chat.archived || self.chats[index].chat.deleting {
+            return None;
+        }
+        // Refuse outright via `set_chat_archived` rather than raising an archive confirmation over
+        // a pending trusted decision card.
+        if self.chats[index].awaits_trusted_decision() {
+            self.set_chat_archived(index, true);
+            return None;
+        }
+        let concerns = self.chat_archive_concerns_with(index, uncommitted);
         if concerns.is_empty() {
             self.set_chat_archived_with_reason(index, true, Some("Archived by the person."), false);
-            return;
+            return None;
         }
-        let confirmation = ArchiveConfirmation {
-            scroll: 0,
-            chat: self.chats[index].identity().to_owned(),
+        Some(ConcernedChat {
+            chat: identity.to_owned(),
             title: self.chats[index].chat.title(),
             concerns,
             keeps_worktree: self.chats[index].chat.keep_worktree,
+        })
+    }
+
+    fn ask_to_archive(&mut self, chats: Vec<ConcernedChat>) {
+        let Some(confirmation) = ArchiveConfirmation::about(chats) else {
+            return;
         };
         // The card is the window's popup while it stands, and the row menu
         // was the popup before it. Two at once is one more than any press
         // can put away.
         self.close_chat_menu();
-        let _ = diagnostic_line(format!(
-            "mutator_archive_confirmation_requested chat={} reasons={}\n",
-            confirmation.chat,
-            confirmation.diagnostic_reasons()
-        ));
+        for chat in &confirmation.chats {
+            let _ = diagnostic_line(format!(
+                "mutator_archive_confirmation_requested chat={} reasons={}\n",
+                chat.chat,
+                chat.diagnostic_reasons()
+            ));
+        }
         self.window_question = Some(WindowQuestion::Archive(confirmation));
         self.frames.invalidate();
     }
@@ -307,10 +346,12 @@ impl Mutator {
         self.frames.invalidate();
         match question {
             WindowQuestion::Archive(confirmation) => {
-                let _ = diagnostic_line(format!(
-                    "mutator_archive_confirmation_cancelled chat={}\n",
-                    confirmation.chat
-                ));
+                for chat in &confirmation.chats {
+                    let _ = diagnostic_line(format!(
+                        "mutator_archive_confirmation_cancelled chat={}\n",
+                        chat.chat
+                    ));
+                }
             }
             WindowQuestion::LetWrite(confirmation) => {
                 let _ = diagnostic_line(format!(
@@ -321,7 +362,7 @@ impl Mutator {
         }
     }
 
-    /// Archives the confirmed chat by re-looking up its identity, since the shared store may
+    /// Archives the confirmed chats by re-looking up their identities, since the shared store may
     /// reorder or remove entries in `chats` while the card is open.
     pub(super) fn confirm_archive_confirmation(&mut self) {
         if !matches!(self.window_question, Some(WindowQuestion::Archive(_))) {
@@ -331,17 +372,26 @@ impl Mutator {
             return;
         };
         self.frames.invalidate();
-        let Some(index) = self
-            .chats
-            .iter()
-            .position(|entry| entry.identity() == confirmation.chat)
-        else {
+        let mut listed = false;
+        for chat in &confirmation.chats {
+            let Some(index) = self.chats.index_of(&chat.chat) else {
+                continue;
+            };
+            listed = true;
+            if !self.chats[index].chat.archived && !self.chats[index].chat.deleting {
+                self.set_chat_archived_with_reason(
+                    index,
+                    true,
+                    Some("Archived by the person."),
+                    false,
+                );
+            }
+        }
+        if !listed {
             self.notice = Some(Notice::navigation_text(
                 "notice.that_chat_is_no_longer_listed_in_this_window_so_f4043d",
             ));
-            return;
-        };
-        self.set_chat_archived_with_reason(index, true, Some("Archived by the person."), false);
+        }
     }
 
     /// Give up a standing question the window can no longer honestly ask:
@@ -352,17 +402,21 @@ impl Mutator {
     /// A chat that reached the archive by another route — another window, or
     /// this one's own answer — is exactly the same case: the question has
     /// been settled elsewhere and asking it again would be asking about
-    /// something that already happened.
+    /// something that already happened. A card about several chats stands
+    /// unchanged until that holds for all of them, so nothing moves under a
+    /// press on its way to it.
     pub(super) fn reconcile_window_question(&mut self) {
         let Some(question) = self.window_question.as_ref() else {
             return;
         };
-        let chat = question.chat();
+        let asked = question.chats();
+        let chat = asked[0];
         let settled = self.modal_consent_open()
-            || !self
-                .chats
-                .iter()
-                .any(|entry| entry.identity() == chat && !entry.chat.archived)
+            || !asked.iter().any(|chat| {
+                self.chats
+                    .by_identity(chat)
+                    .is_some_and(|entry| !entry.chat.archived)
+            })
             || (matches!(question, WindowQuestion::LetWrite(_))
                 && (!self
                     .chat_settings_menu
@@ -1647,6 +1701,9 @@ impl Mutator {
             ScrollBand::NewAppDescription => self.scroll_new_app_description(units),
             ScrollBand::TemplateMessage => self.scroll_template_message(units),
             ScrollBand::ManagerEvent => self.scroll_manager_detail(units),
+            ScrollBand::DependencyApproval => {
+                self.scroll_dependency_card(units);
+            }
             ScrollBand::Wishlist => self.scroll_wishlist(units),
             ScrollBand::TestJobs => self.scroll_test_jobs(units),
             ScrollBand::QuestionUpper => self.scroll_question_upper(units),
@@ -1862,6 +1919,7 @@ impl Mutator {
             // Picker and changed-file card block scrolling on the shaded content band, keeping
             // their scrollbars unreachable while the sidebar stays live.
             ScrollBand::ManagerEvent
+            | ScrollBand::DependencyApproval
             | ScrollBand::Wishlist
             | ScrollBand::TestJobs
             | ScrollBand::SettingsServers
@@ -1894,6 +1952,7 @@ impl Mutator {
                         .scrollbar(&self.font, detail, detail.scroll),
                 )
             }
+            ScrollBand::DependencyApproval => Some(self.dependency_card()?.scrollbar()),
             // While the entry menu is open, any press—including on this scrollbar—only dismisses
             // the menu, keeping the bar unreachable until it closes.
             ScrollBand::Wishlist => {
@@ -2185,8 +2244,9 @@ impl Mutator {
     pub(crate) fn shows_manager_decision_card(&self) -> bool {
         self.manager_open
             && self.manager_detail.is_none()
+            && self.manager_card_stands()
             && matches!(
-                manager_banner(&self.merge_manager_model),
+                self.shown_manager_banner(),
                 Some(ManagerBanner::RepairDecision | ManagerBanner::DependencyApproval { .. })
             )
     }
@@ -2700,7 +2760,7 @@ impl Mutator {
                     .card,
                 ),
                 TemplateDialog::Naming { .. } => (
-                    "Save as template",
+                    crate::ui::view::panels_localization::text("p0663"),
                     crate::template_name_layout(self.sidebar_width, self.width, self.height).card,
                 ),
             };
@@ -3593,25 +3653,22 @@ impl Mutator {
                     width,
                     page_height,
                     content_top,
-                    manager_banner(&self.merge_manager_model),
+                    self.shown_manager_banner(),
                 );
                 (
                     // Named by what the row shows, so a script, a film or
                     // Point at... can tell one thing the manager did from
                     // another.
-                    self.merge_manager_model
-                        .entries()
-                        .get(self.manager_scroll + row)
-                        .map_or_else(
-                            || panel_text("p1561").to_owned(),
-                            |entry| {
-                                let chat_title = |identity: &str| self.chat_title(identity);
-                                crate::manager_entry_name(
-                                    entry,
-                                    &self.merge_manager_model.proposal_names(&chat_title),
-                                )
-                            },
-                        ),
+                    self.manager_row(row).map_or_else(
+                        || panel_text("p1561").to_owned(),
+                        |entry| {
+                            let chat_title = |identity: &str| self.chat_title(identity);
+                            crate::manager_entry_name(
+                                entry,
+                                &self.merge_manager_model.proposal_names(&chat_title),
+                            )
+                        },
+                    ),
                     "list_item",
                     Area {
                         x: layout.body.x,
@@ -3639,14 +3696,13 @@ impl Mutator {
                     .dependency_approval()
                     .and_then(|question| {
                         let release = question.releases.get(index)?;
-                        let layout = manager_dependency_layout(
-                            self.sidebar_width,
-                            width,
-                            page_height,
-                            content_top,
-                            question,
-                        );
-                        let area = layout.rows.get(index)?.approve?;
+                        let layout = self.dependency_card()?;
+                        // One scrolled out of the card stands where the card
+                        // does: reaching it scrolls it into sight.
+                        let area = match layout.row(index) {
+                            Some(row) => row.approve?,
+                            None => layout.card,
+                        };
                         Some((manager_dependency_approve_label(release), area))
                     })
                     .unwrap_or_else(|| (panel_text("manager.dependency.approve").to_owned(), fallback()));
@@ -3654,18 +3710,8 @@ impl Mutator {
             }
             ClickTarget::DeclineDependencyLanding => {
                 let area = self
-                    .merge_manager_model
-                    .dependency_approval()
-                    .and_then(|question| {
-                        manager_dependency_layout(
-                            self.sidebar_width,
-                            width,
-                            page_height,
-                            content_top,
-                            question,
-                        )
-                        .decline
-                    })
+                    .dependency_card()
+                    .and_then(|layout| layout.decline)
                     .unwrap_or_else(&fallback);
                 (
                     manager_dependency_decline_label().to_owned(),
@@ -4274,13 +4320,14 @@ impl Mutator {
                 match control {
                     PreparedControl::Step { .. } => panel_text("p1607"),
                     PreparedControl::Account { .. } => panel_text("p1608"),
+                    PreparedControl::Start => panel_text("prepared.start.label"),
                     PreparedControl::AddModel => panel_text("p1609"),
                 }
                 .to_owned(),
                 match control {
                     PreparedControl::Step { .. } => "stepper",
                     PreparedControl::Account { .. } => "combobox",
-                    PreparedControl::AddModel => "button",
+                    PreparedControl::Start | PreparedControl::AddModel => "button",
                 },
                 self.prepared_fleet_control(control)
                     .map_or_else(fallback, |control| control.shown),
@@ -4503,19 +4550,17 @@ impl Mutator {
                 // The quiet sign is the switch alone: nothing is waiting
                 // behind it, and calling it what the warning is called would
                 // send a reader looking for a chat that does not exist.
-                if self
-                    .attention_sign()
-                    .is_some_and(AttentionSign::walks_waiting_chats)
-                {
-                    crate::localization::text("Chats waiting")
-                } else if self.attention_silence_now().silenced() {
-                    crate::localization::text("Attention silenced")
-                } else {
-                    crate::localization::text("No chats waiting")
-                }
-                .to_owned(),
+                match self.attention_shown().1 {
+                    0 if self.attention_silence_now().silenced() => {
+                        crate::localization::text("Attention silenced").to_owned()
+                    }
+                    0 => crate::localization::text("No chats waiting").to_owned(),
+                    waiting => {
+                        format!("{}: {waiting}", crate::localization::text("Chats waiting"))
+                    }
+                },
                 "button",
-                attention_badge_area(self.width),
+                attention_press_area(self.width),
             ),
             ClickTarget::MessageField => (
                 "Message field".to_owned(),
@@ -4555,11 +4600,12 @@ impl Mutator {
                 fallback(),
             ),
             ClickTarget::TranscriptCode(code) => (
-                if code.control {
-                    "Copy code block".to_owned()
+                panel_text(if code.control {
+                    "transcript.copy_code"
                 } else {
-                    "Code block".to_owned()
-                },
+                    "transcript.code_block"
+                })
+                .to_owned(),
                 if code.control { "button" } else { "document" },
                 if code.control {
                     self.transcript_code_control(code).unwrap_or_else(fallback)
@@ -4577,6 +4623,17 @@ impl Mutator {
                 "Delete this queued message".to_owned(),
                 "button",
                 self.queued_delete_control(block)
+                    .map_or_else(fallback, |control| control.shown),
+            ),
+            ClickTarget::EditPrepared(_) | ClickTarget::DeletePrepared(_) => (
+                panel_text(if matches!(target, ClickTarget::EditPrepared(_)) {
+                    "prepared.edit.label"
+                } else {
+                    "prepared.delete.label"
+                })
+                .to_owned(),
+                "button",
+                self.prepared_message_control(target)
                     .map_or_else(fallback, |control| control.shown),
             ),
             ClickTarget::TranscriptInlay(key) => self
@@ -4608,7 +4665,7 @@ impl Mutator {
                 )
             }
             ClickTarget::FindField => (
-                "Find in this chat".to_owned(),
+                panel_text("find.placeholder").to_owned(),
                 "text_field",
                 find_bar_layout(self.sidebar_width, width, self.find_bar_top()).field,
             ),
@@ -4733,6 +4790,8 @@ impl Mutator {
                 | ClickTarget::TranscriptMark(_)
                 | ClickTarget::OpenMessage(_)
                 | ClickTarget::DeleteQueued(_)
+                | ClickTarget::EditPrepared(_)
+                | ClickTarget::DeletePrepared(_)
                 | ClickTarget::SaveFirstMessageAsTemplate
                 | ClickTarget::OpenTemplatePicker
                 | ClickTarget::PreparedFleet(_)
@@ -4929,6 +4988,8 @@ impl Mutator {
             ClickTarget::TranscriptCode(_) => widget_source!(Definition),
             ClickTarget::OpenMessage(_) => widget_source!(Definition),
             ClickTarget::DeleteQueued(_) => widget_source!(Definition),
+            ClickTarget::EditPrepared(_) => widget_source!(Definition),
+            ClickTarget::DeletePrepared(_) => widget_source!(Definition),
             ClickTarget::TranscriptInlay(_) => widget_source!(Definition),
             ClickTarget::TranscriptPicture(_) => widget_source!(Definition),
             ClickTarget::TranscriptJump(_) => widget_source!(Definition),
@@ -5025,7 +5086,7 @@ impl Mutator {
         }
         // The attention sign stays reachable above every card and menu: a chat waiting for its human is not something an open menu or a
         // modal picker may put out of reach.
-        if attention_badge_area(self.width).contains(position.0, position.1) {
+        if attention_press_area(self.width).contains(position.0, position.1) {
             return Some(ClickTarget::AttentionBadge);
         }
         // The diagnostic, soak, sign-off and Prepare-chat cards share one
@@ -5548,7 +5609,9 @@ impl Mutator {
                     return Some(ClickTarget::ManagerEntryText);
                 }
             } else {
-                if self
+                if !self.manager_card_stands() {
+                    // What was asked here is no longer asked.
+                } else if self
                     .merge_manager_model
                     .unexpected_repair_decision()
                     .is_some()
@@ -5563,21 +5626,20 @@ impl Mutator {
                     if decision.solve.contains(x, y) {
                         return Some(ClickTarget::OpenMergeRepairChat);
                     }
-                } else if let Some(question) = self.merge_manager_model.dependency_approval() {
-                    let height = i32::try_from(self.content_page_height()).unwrap_or(i32::MAX);
-                    let layout = manager_dependency_layout(
-                        self.sidebar_width,
-                        width,
-                        height,
-                        content_top,
-                        question,
-                    );
+                } else if let Some(layout) = self.dependency_card() {
+                    if let Some((band @ ScrollBand::DependencyApproval, _)) =
+                        self.scrollbar_at(position)
+                    {
+                        return Some(ClickTarget::Scrollbar(band));
+                    }
                     if layout.decline.is_some_and(|area| area.contains(x, y)) {
                         return Some(ClickTarget::DeclineDependencyLanding);
                     }
                     for (index, row) in layout.rows.iter().enumerate() {
                         if row.approve.is_some_and(|area| area.contains(x, y)) {
-                            return Some(ClickTarget::ApproveDependencyRelease(index));
+                            return Some(ClickTarget::ApproveDependencyRelease(
+                                layout.first + index,
+                            ));
                         }
                     }
                 } else if self.merge_manager_model.stoppable_validation().is_some()
@@ -5765,6 +5827,17 @@ impl Mutator {
                 }
                 if let Some(block) = self.queued_delete_at(transcript_position, conversation) {
                     return Some(ClickTarget::DeleteQueued(block));
+                }
+                if let Some((target, _)) = self
+                    .prepared_message_controls(conversation)
+                    .into_iter()
+                    .find(|(_, control)| {
+                        control
+                            .shown
+                            .contains(transcript_position.0, transcript_position.1)
+                    })
+                {
+                    return Some(target);
                 }
                 if let Some(block) =
                     self.provider_activity_toggle_at(transcript_position, conversation)
@@ -6053,6 +6126,66 @@ impl Mutator {
             }
         }
         controls
+    }
+
+    /// The Edit and Delete of every prepared message in view, none once the
+    /// opening is on its way.
+    fn prepared_message_controls(
+        &self,
+        conversation: &OpenConversation<'_>,
+    ) -> Vec<(ClickTarget, BandControl)> {
+        if !conversation.entry.chat.opening_awaits_start() {
+            return Vec::new();
+        }
+        let (width, layout) = (conversation.width, &conversation.layout);
+        let mut controls = Vec::new();
+        for (index, top) in layout.visible_blocks(conversation.offset_from_end()) {
+            let Some(block) = layout
+                .blocks
+                .get(index)
+                .filter(|block| block.standing == MessageStanding::Prepared)
+            else {
+                continue;
+            };
+            let areas = crate::prepared_message_button_areas(
+                self.sidebar_width,
+                width,
+                block,
+                top + bubble_block_drop(),
+            );
+            let targets = [
+                ClickTarget::EditPrepared(index),
+                ClickTarget::DeletePrepared(index),
+            ];
+            controls.extend(targets.into_iter().zip(areas).filter_map(|(target, area)| {
+                BandControl::showing(area, layout.band_top, layout.band_bottom)
+                    .map(|control| (target, control))
+            }));
+        }
+        controls
+    }
+
+    pub(super) fn prepared_message_control(&self, target: ClickTarget) -> Option<BandControl> {
+        let measured = self.conversation_geometry();
+        self.prepared_message_controls(&self.open_conversation(&measured)?)
+            .into_iter()
+            .find(|(candidate, _)| *candidate == target)
+            .map(|(_, control)| control)
+    }
+
+    /// Which of the open chat's prepared messages is laid out as `block`.
+    pub(super) fn prepared_message_of_block(&self, block: usize) -> Option<usize> {
+        let measured = self.conversation_geometry();
+        let conversation = self.open_conversation(&measured)?;
+        let prepared = |block: &crate::MessageBlock| block.standing == MessageStanding::Prepared;
+        let blocks = &conversation.layout.blocks;
+        (conversation.entry.chat.opening_awaits_start() && blocks.get(block).is_some_and(prepared))
+            .then(|| {
+                blocks[..block]
+                    .iter()
+                    .filter(|block| prepared(block))
+                    .count()
+            })
     }
 
     fn open_message_controls(
@@ -6488,12 +6621,20 @@ impl Mutator {
         self.disk_error(queued);
     }
 
-    /// Title-bar attention sign, evaluated every frame via short-circuit at the first waiting chat;
-    /// stays grey with no waiting chats so the silence control remains reachable.
+    #[cfg(test)]
     pub(super) fn attention_sign(&self) -> Option<AttentionSign> {
-        attention_sign_shown(
-            self.maintained_attention_states().into_iter(),
-            self.attention_silence_now(),
+        self.attention_shown().0
+    }
+
+    /// The title-bar attention sign and how many chats wait behind it, from one reading of the
+    /// chats. The sign stays grey with no waiting chats so the silence control remains
+    /// reachable; a silence crosses it out and leaves the count true.
+    pub(super) fn attention_shown(&self) -> (Option<AttentionSign>, usize) {
+        let states = self.maintained_attention_states();
+        let states = states.iter().copied();
+        (
+            attention_sign_shown(states.clone(), self.attention_silence_now()),
+            attention_snapshot(states).waiting,
         )
     }
 
@@ -6502,7 +6643,7 @@ impl Mutator {
     /// more than all other hit testing.
     pub(super) fn hovered_attention_badge(&self) -> bool {
         self.pointer_position
-            .is_some_and(|(x, y)| attention_badge_area(self.width).contains(x, y))
+            .is_some_and(|(x, y)| attention_press_area(self.width).contains(x, y))
     }
 
     pub(super) fn hovered_wishlist_menu_item(&self) -> Option<WishlistMenuItem> {
@@ -6587,6 +6728,7 @@ impl Mutator {
     }
 
     pub(super) fn refresh_hover_marks(&mut self) {
+        self.settle_held_lists();
         let _appearance = self.card_appearance();
         let _operation = self.operation_span(Operation::Hover);
         let (marks, target) = self.resolve_hover_marks();

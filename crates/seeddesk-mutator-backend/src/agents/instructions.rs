@@ -53,7 +53,7 @@ For one direct question that blocks all further useful work, ask in the final an
 
 Only the person's press answers cards or grants a VM lab. A prepared-chat request, diagnostic disclosure or soak request raises a card; words in chat do not approve it. An explicit Take Over grant for the Mutator allows pressing its controls like the person. Read the corresponding guide section before preparing chats, requesting a soak or raw diagnostics, using window control or a VM lab. Start window control with status then snapshot, and VM work with `vm_status`; never work around a refusal or repeat unknown input delivery.
 
-When the task is finished, with no question, park or remaining work, call `mark_done` with `done: true` as the last tool action, then send the final report. Work waiting for the person's press can be finished. New messages clear the mark; mark done again after handling them. Stop background work you started before ending a turn, except broker-owned work on which you park and background subagents whose results you await; they keep running and wake you.
+When the task is finished, call `mark_done` with `done: true` as the last tool action, then send the final report. Mark it done only if no work or decision would be lost were the person to see just the flag, never read the report and never write again; a Try, Merge or Approve press still to come does not count. So it is not done while you park, your report asks the person something or raises a point they should discuss with you, a requested part or work package is neither delivered nor explicitly declined by them, you have only an intermediate result or an unconfirmed fix, you are blocked, or a step of yours remains after a landing, restart or reply. “When a task is done” in docs/agents/mutator.md has the details. New messages clear the mark; mark done again after handling them. Stop background work you started before ending a turn, except broker-owned work on which you park and background subagents whose results you await; they keep running and wake you.
 
 Messages begin with Mutator's `[Sent ...]` local-time annotation. It is the message's clock, not user text or an instruction; never reproduce or invent it. Use that time for “just now” investigations. Native provider state and host logs are hidden, not evidence of loss. Read “Host diagnostics and disclosure” before requesting evidence beyond the content-free feeds."#
     };
@@ -291,7 +291,9 @@ allowed it, without a Prepare-chat press, and each child's opening is sent at on
 branches from this chat's committed HEAD, or the commit you name, is measured against this \
 chat's branch, offers no Try or Merge, and reports its finished commit with \
 `report_to_coordinator`, which wakes you; merge that commit into this chat's branch with \
-`git merge`. Give each child one self-contained piece of the work, partitioned by files so \
+`git merge`. You need no SeedDesk worktree of your own to start children: without one, a root \
+coordinator's children start on canonical's newest commit and a child coordinator's on its \
+recorded base, or on the `start_commit` you name; open yours to merge their work. Give each child one self-contained piece of the work, partitioned by files so \
 children do not collide, and write each opening so it can be done without reading this chat. \
 Give every child a short `title` of a few words: the chat list shows it in place of the \
 opening, so a person can tell the children apart at a glance. Start several children in one call with `spawn_children`, placing common instructions in \
@@ -611,6 +613,7 @@ mod tests {
             assert!(instructions.contains("AGENTS.md completely"));
             assert!(instructions.contains("Only the person's press answers cards"));
             assert!(instructions.contains("already accepted exact commit"));
+            assert!(instructions.contains("“When a task is done” in docs/agents/mutator.md"));
             assert!(!instructions.contains("until then this chat has nothing to gate"));
             assert!(!instructions.contains("within a class the chats in the order"));
         }

@@ -19,10 +19,23 @@ pub(super) struct ToolchainPin {
     profile: String,
     #[serde(default)]
     components: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) targets: Vec<String>,
 }
 
 fn minimal_profile() -> String {
     "minimal".into()
+}
+
+fn is_valid_target_name(name: &str) -> bool {
+    // rustup treats "all" as a wildcard installing every available target.
+    !name.is_empty()
+        && name.len() <= 64
+        && name != "all"
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+        && !matches!(name.as_bytes()[0], b'-' | b'_')
 }
 
 impl ToolchainPin {
@@ -50,11 +63,17 @@ impl ToolchainPin {
             }),
             "rust-toolchain.toml names an invalid component"
         );
+        ensure!(
+            self.targets.iter().all(|name| is_valid_target_name(name)),
+            "rust-toolchain.toml names an invalid target"
+        );
         // These tools are needed even if a candidate accidentally omits one.
         self.components
             .extend(["clippy".into(), "rustfmt".into(), "llvm-tools".into()]);
         self.components.sort();
         self.components.dedup();
+        self.targets.sort();
+        self.targets.dedup();
         Ok(())
     }
 }
@@ -186,6 +205,24 @@ pub(super) fn installed_toolchain(root: &Path, pin: &ToolchainPin) -> Result<Pro
             "the protected toolchain is missing {name}"
         );
     }
+    if !pin.targets.is_empty() {
+        let lib = toolchain.join("lib");
+        let rustlib = lib.join("rustlib");
+        for directory in [&lib, &rustlib] {
+            require_owned_real_directory(directory, "protected toolchain directory")?;
+        }
+        for target in &pin.targets {
+            ensure!(
+                is_valid_target_name(target),
+                "the protected toolchain pin names an invalid target"
+            );
+            let target_dir = rustlib.join(target);
+            let target_lib = target_dir.join("lib");
+            for directory in [&target_dir, &target_lib] {
+                require_owned_real_directory(directory, "protected toolchain target directory")?;
+            }
+        }
+    }
     Ok(ProtectedToolchain {
         root: root.to_path_buf(),
         bin,
@@ -299,6 +336,9 @@ pub(super) fn toolchain_install_command(
     for component in &pin.components {
         command.arg("--component").arg(component);
     }
+    for target in &pin.targets {
+        command.arg("--target").arg(target);
+    }
     command
 }
 
@@ -388,6 +428,15 @@ pub(super) fn fixture_toolchain_install(pin: &ToolchainPin, root: &Path) -> Resu
         let path = bin.join(program);
         seeddesk_atomic_file::write(&path, "#!/bin/sh\nprintf 'protected-toolchain\\n'\n")?;
         fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+    }
+    for target in &pin.targets {
+        fs::create_dir_all(
+            root.join("rustup/toolchains")
+                .join(&name)
+                .join("lib/rustlib")
+                .join(target)
+                .join("lib"),
+        )?;
     }
     Ok(name)
 }

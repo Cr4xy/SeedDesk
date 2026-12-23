@@ -1,5 +1,6 @@
 use super::{style::*, support::*};
 use crate::ui::skins::{self, looks};
+use crate::ui::view::panels_localization::{format as panel_format, text as panel_text};
 use seeddesk_ui::appearance::skin::State;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,12 +15,12 @@ impl FindControl {
     pub(crate) const ALL: [FindControl; 3] =
         [FindControl::Previous, FindControl::Next, FindControl::Close];
 
-    pub(crate) const fn label(self) -> &'static str {
-        match self {
-            Self::Previous => "Previous",
-            Self::Next => "Next",
-            Self::Close => "Done",
-        }
+    pub(crate) fn label(self) -> &'static str {
+        panel_text(match self {
+            Self::Previous => "find.previous",
+            Self::Next => "find.next",
+            Self::Close => "find.close",
+        })
     }
 }
 
@@ -126,11 +127,20 @@ pub(crate) fn find_counter_label(find: &TranscriptFind) -> String {
     if find.query.text().is_empty() {
         return String::new();
     }
-    match find.current() {
-        None => "No matches".to_owned(),
-        Some(current) if find.truncated => format!("{} of {}+", current + 1, find.matches.len()),
-        Some(current) => format!("{} of {}", current + 1, find.matches.len()),
-    }
+    let Some(current) = find.current() else {
+        return panel_text("find.none").to_owned();
+    };
+    panel_format(
+        if find.truncated {
+            "find.position_more"
+        } else {
+            "find.position"
+        },
+        &[
+            ("current", &(current + 1).to_string()),
+            ("total", &find.matches.len().to_string()),
+        ],
+    )
 }
 
 pub(crate) fn draw_find_bar(
@@ -179,7 +189,7 @@ pub(crate) fn draw_find_bar(
             font,
             text_left,
             baseline,
-            &fit_text_prefix(font, "Find in this chat", text_room, text_size),
+            &fit_text_prefix(font, panel_text("find.placeholder"), text_room, text_size),
             text_size,
             theme.color(palette.transcript.find_placeholder),
         );

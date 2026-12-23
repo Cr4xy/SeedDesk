@@ -899,7 +899,6 @@
   "The last official update check failed: {detail}": "Son resmî güncelleme denetimi başarısız oldu: {detail}",
   "The last status was reported by the app. It does not show process health or whether the app is still running.": "Son durum uygulama tarafından bildirildi. İşlemin sağlığını veya uygulamanın hâlâ çalışıp çalışmadığını göstermez.",
   "The last successful check found no incoming official SeedDesk commits.": "Son başarılı denetim, gelen resmî SeedDesk commit'i bulmadı.",
-  "The last successful check found {count} incoming official SeedDesk commits. Open Warnings to review and integrate them.": "Son başarılı denetim {count} gelen resmî SeedDesk commit'i buldu. İncelemek ve birleştirmek için Uyarılar'ı açın.",
   "The list already holds the {count} repositories SeedDesk keeps. Remove one first.": "Liste, SeedDesk'in tutabileceği {count} depoyu zaten içeriyor. Önce birini kaldırın.",
   "The list of repositories cannot be used: {error}. Correct or remove {value} to change the list here.": "Depo listesi kullanılamıyor: {error}. Listeyi burada değiştirmek için şunu düzeltin veya kaldırın: {value}.",
   "The machine gave no reason.": "Bilgisayar bir neden belirtmedi.",
@@ -1082,7 +1081,6 @@
   "This window has reached its request limit. Close and reopen the app.": "Bu pencere istek sınırına ulaştı. Uygulamayı kapatıp yeniden açın.",
   "Throughput": "Aktarım hızı",
   "Time": "Saat",
-  "Time Control": "Zaman Yönetimi",
   "Time: {time}": "Saat: {time}",
   "Trust device": "Aygıta güven",
   "Trust source": "Güven kaynağı",
@@ -1159,7 +1157,6 @@
   "You cancelled the pairing.": "Eşleştirmeyi iptal ettiniz.",
   "Your default printer and preferences were saved.": "Varsayılan yazıcınız ve tercihleriniz kaydedildi.",
   "Your jobs": "İşleriniz",
-  "Your keyrings": "Anahtarlıklarınız",
   "Your print preferences were not saved. {reason} They are still shown here; press {retry} to try again.": "Yazdırma tercihleriniz kaydedilmedi. {reason} Hâlâ burada gösteriliyorlar; yeniden denemek için {retry} düğmesine basın.",
   "Your print preferences were not saved: {value}. They are still shown here; press {retry} to try again.": "Yazdırma tercihleriniz kaydedilmedi: {value}. Hâlâ burada gösteriliyorlar; yeniden denemek için {retry} düğmesine basın.",
   "Your print preferences were saved.": "Yazdırma tercihleriniz kaydedildi.",
@@ -1492,5 +1489,15 @@
   "The device did not take the change.": "Aygıt değişikliği kabul etmedi.",
   "repository.profile.channel_peer": "{name}, “{channel}” kanalını ağ erişimi olan uygulamalarla paylaşıyor; bu yüzden veriler onlar üzerinden dışarı çıkabilir: {apps}.",
   "repository.profile.control_desktop_warning": "Uyarı: {name} Masaüstünü denetle izni istiyor; bu izin ona uygulamalarınızda sormadan tam erişiminizi verir. Bunu yalnızca kendiniz kadar güvendiğiniz bir uygulamaya verin.",
-  "repository.profile.control_network": "{name} uygulamasının ağ ayarı geçerli değil: Masaüstünü denetle izniyle diğer uygulamalarınız üzerinden veri gönderebilir."
+  "repository.profile.control_network": "{name} uygulamasının ağ ayarı geçerli değil: Masaüstünü denetle izniyle diğer uygulamalarınız üzerinden veri gönderebilir.",
+  "SeedDesk found no graphics adapter on this computer, so this choice changes nothing here.": "SeedDesk bu bilgisayarda grafik bağdaştırıcısı bulamadı, bu yüzden bu seçim burada hiçbir şeyi değiştirmez.",
+  "The saved graphics preference could not be read, so SeedDesk uses the fastest adapter. Choose an adapter to save it again.": "Kayıtlı grafik tercihi okunamadı, bu yüzden SeedDesk en hızlı bağdaştırıcıyı kullanıyor. Yeniden kaydetmek için bir bağdaştırıcı seçin.",
+  "Clock and synchronization": "Saat ve eşitleme",
+  "Date and time": "Tarih ve saat",
+  "Time zone": "Saat dilimi",
+  "Regional formats": "Bölgesel biçimler",
+  "official.incoming": {
+    "one": "Son başarılı denetim {count} gelen resmî SeedDesk commit'i buldu. İncelemek ve birleştirmek için Uyarılar'ı açın.",
+    "other": "Son başarılı denetim {count} gelen resmî SeedDesk commit'i buldu. İncelemek ve birleştirmek için Uyarılar'ı açın."
+  }
 }

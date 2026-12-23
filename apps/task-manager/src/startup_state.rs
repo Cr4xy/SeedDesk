@@ -9,6 +9,9 @@
 //! {"v": 1, "tab": "performance", "machine": "builder"}
 //! ```
 //!
+//! A saved machine the window has not turned to yet, because the machine list
+//! is still being read, is kept all the same.
+//!
 //! When the window shows **This computer**, `"machine"` is omitted. Reading
 //! the value back restores whatever is understood and still available: an
 //! unknown version is ignored, an unknown tab or invalid machine name is
@@ -44,7 +47,7 @@ pub(crate) fn of(app: &App) -> Option<Value> {
         "v": VERSION,
         "tab": tab_name(app.tab),
     });
-    if let Some(alias) = app.remote_machine().filter(|alias| valid_alias(alias)) {
+    if let Some(alias) = app.chosen_machine().filter(|alias| valid_alias(alias)) {
         state["machine"] = json!(alias);
     }
     serde_json::to_vec(&state)

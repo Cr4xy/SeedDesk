@@ -3,25 +3,26 @@
 //! IDs so windows inherit launch-frame openings and dropping state across reloads.
 //! Surfaces cache in `scene_presentations` textures between min-alpha markers (`present_surface`,
 //! `begin_run`/`end_run`) or fall back under `UnpresentedScope`/`ClippedSkinScope` at `SceneRungs`'
-//! moving rung and request frame redraws when textures run out; window effects share
-//! `end_chrome_run` and `push_window_flourishes`.
+//! moving rung and request frame redraws when textures run out; window effects ride
+//! `end_chrome_run`.
 
-use super::window_bend::{self, BentAt};
+use super::retained_scene::bundle_shader_id;
+use super::window_bend;
 use super::*;
 use crate::scene_primitives::builders::window_transform;
-use seeddesk_core::desktop_protocol::Deformation;
 use seeddesk_core::desktop_protocol::{
-    PresentationSample, PresentationTrack, ScenePresentation, WindowEffect, WindowPresentation,
-    WindowVisualTransform, MAX_TRACK_SAMPLES, MAX_TRACK_STEP_MICROS, MAX_WINDOW_EFFECT_TIME_MS,
-    MIN_TRACK_STEP_MICROS, WINDOW_EFFECT_MORE_PARAMETER_COUNT, WINDOW_EFFECT_PARAMETER_COUNT,
+    morph_progress, PresentationSample, PresentationTrack, ScenePresentation, WindowEffect,
+    WindowEffectMaterial, WindowMorphCrop, WindowPresentation, WindowVisualTransform,
+    MAX_MORPH_REACH_FIXED, MAX_MORPH_STAGGER_PER_MILLE, MAX_PRIMITIVE_EXTENT, MAX_TRACK_SAMPLES,
+    MAX_TRACK_STEP_MICROS, MAX_WINDOW_EFFECT_TIME_MS, MIN_TRACK_STEP_MICROS,
 };
 use seeddesk_ui::appearance::motion::{frame_micros, running, Faces};
 use seeddesk_ui::appearance::skin;
+use seeddesk_ui::appearance::theme::effect_material::EffectMaterial;
 use seeddesk_ui::appearance::theme::motion::{
-    Curve, Easing, Flourish, Morph, MorphAt, Presented, Reveal, Transition,
+    Curve, Easing, Morph, MorphAt, Presented, Reveal, Transition,
 };
-use seeddesk_ui::appearance::theme::Color as ThemeColor;
-use seeddesk_ui::appearance::window_effect::{self, Effect, Moment};
+use seeddesk_ui::appearance::theme::{self, BundleMaterial, Theme};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -32,15 +33,10 @@ pub(super) use reactions::*;
 /// or keep it (e.g. unsaved work).
 pub(super) const CLOSE_HOLD_MICROS: u64 = 500_000;
 
-/// Max sample spacing for a `PresentationTrack`; the broker interpolates every refresh between
-/// samples so curves stay well within 1 px, capping a window transition's longest track at 76
-/// samples.
+/// Sample spacing for a `PresentationTrack`; the broker interpolates every refresh between
+/// samples so curves stay well within 1 px. A way longer than [`MAX_TRACK_SAMPLES`] of these, as a
+/// closing window may take, spaces them further apart.
 pub(super) const TRACK_STEP_MICROS: u32 = 8_000;
-
-/// How often what the shell draws afresh with a moving window — a line of
-/// light — is drawn again: as often as the broker can be asked, so
-/// it keeps up with the window the broker moves at every refresh.
-pub(super) const FLOURISH_FRAME_MICROS: u64 = MIN_DESKTOP_WAKE_MICROS;
 
 /// Time on the motion clock after which every transition a theme can declare
 /// has run: reading a theme refuses a longer one.
@@ -141,7 +137,7 @@ enum WindowMove {
 /// Morphing resize state: the app is asked to resize immediately but keeps drawing its old size
 /// until it catches up.
 /// Growing axes hold the window at its own size behind a widening crop from its old rect
-/// (`window_effect::morph_source`); shrinking axes stretch old onto new until redraw.
+/// (`WindowMorphCrop`); shrinking axes stretch old onto new until redraw.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Morphed {
     morph: Morph,
@@ -300,7 +296,6 @@ struct WindowMotion {
     since: u64,
     moving: WindowMove,
     track: TrackStart,
-    flourish: TrackStart,
     /// The track the chrome drawn for the window rides on, when it is not the
     /// window's own: a morph's, which stands unseen while it holds.
     chrome: TrackStart,
@@ -315,7 +310,6 @@ impl WindowMotion {
             since,
             moving,
             track: TrackStart::default(),
-            flourish: TrackStart::default(),
             chrome: TrackStart::default(),
             held: TrackStart::default(),
         }
@@ -348,7 +342,6 @@ struct LaunchMotion {
     /// launch no longer waits for it.
     frame: LaunchPlaceholder,
     track: TrackStart,
-    flourish: TrackStart,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -379,10 +372,6 @@ pub(super) struct RetainedWindowTrack {
     pub(super) to_scale: [f32; 2],
     pub(super) from_offset: [f32; 2],
     pub(super) to_offset: [f32; 2],
-    pub(super) effect_name: Option<&'static str>,
-    pub(super) effect_params: [f32; seeddesk_core::desktop_protocol::EFFECT_PARAMETER_COUNT],
-    pub(super) effect_from_progress: f32,
-    pub(super) effect_to_progress: f32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -418,6 +407,8 @@ struct ShellMotion {
     /// Windows whose closing transition has run, whose close request is let
     /// through to their program.
     releasing: BTreeSet<u64>,
+    /// Closing windows that held the keyboard, and the window it went on to.
+    yielded: BTreeMap<u64, Option<u64>>,
     /// The wake-up the last composition asked for on the transitions'
     /// behalf, apart from whatever else asked for one.
     asked: Option<u64>,
@@ -426,25 +417,8 @@ struct ShellMotion {
     /// from the moment the broker started it.
     handed: BTreeSet<u64>,
     given: BTreeSet<u64>,
-    /// The window-effect programs this answer draws through, each named by
-    /// its place here.
-    effect_sources: Vec<String>,
-    /// The windows whose chrome run carries their window effect's overlay
-    /// in this answer, which their own transforms then leave out.
-    overlaid: BTreeSet<u64>,
-    /// The theme's window-effect programs not yet handed the broker ahead
-    /// of their first transition, which compiles each as it is named and
-    /// keeps it, so a first close does not wait for its program.
-    warming: Vec<String>,
-    /// The motion and displays `warming` was last filled for: a new theme
-    /// or a change of displays, whose devices may be new, fills it again.
-    warmed_for: Option<(
-        Option<seeddesk_ui::appearance::theme::motion::Motion>,
-        Vec<seeddesk_core::desktop_protocol::DesktopDisplay>,
-    )>,
     /// Whether this composition drew something on its way that moves only by
-    /// being composed again: art moved as solids, or a flourish drawn
-    /// afresh. The desktop then asks for the next frame.
+    /// being composed again: art moved as solids. The desktop then asks for the next frame.
     redrawn: Option<u64>,
 }
 
@@ -471,22 +445,6 @@ impl ShellMotion {
             self.given.insert(start.id);
         }
         *start
-    }
-
-    fn effect_program(&mut self, effect: Effect) -> u32 {
-        self.effect_program_of(effect.source())
-    }
-
-    fn effect_program_of(&mut self, source: String) -> u32 {
-        let index = self
-            .effect_sources
-            .iter()
-            .position(|known| *known == source)
-            .unwrap_or_else(|| {
-                self.effect_sources.push(source);
-                self.effect_sources.len() - 1
-            });
-        u32::try_from(index).unwrap_or(0)
     }
 
     fn redraw_in(&mut self, micros: u64) {
@@ -560,7 +518,6 @@ pub(super) fn window_redrawn(window: u64, size: [i32; 2]) {
             moving.moving = WindowMove::Morphing(morphed);
             moving.track = TrackStart::default();
             moving.chrome = TrackStart::default();
-            moving.flourish = TrackStart::default();
         }
     });
 }
@@ -596,19 +553,6 @@ pub(super) fn settle_shell_face(
         let now = motion.now;
         motion.faces.settle(kind, area, look, state, now)
     })
-}
-
-fn window_effect_kind_name(kind: window_effect::Kind) -> &'static str {
-    match kind {
-        window_effect::Kind::Burn => "burn",
-        window_effect::Kind::Wipe => "wipe",
-        window_effect::Kind::Hologram => "hologram",
-        window_effect::Kind::Slices => "slices",
-        window_effect::Kind::Glitch => "glitch",
-        window_effect::Kind::Materialise => "materialise",
-        window_effect::Kind::Fold => "fold",
-        window_effect::Kind::Prism => "prism",
-    }
 }
 
 fn surface_track_key(surface: ShellSurface) -> u64 {
@@ -690,79 +634,6 @@ pub(super) fn retained_motion_snapshot(state: &DesktopState) -> RetainedMotionSn
                 let duration_micros = transition.duration_micros();
                 let start = presented_after(moving.moving, 0);
                 let end = presented_after(moving.moving, duration_micros);
-                let (effect_name, effect_params, effect_from_progress, effect_to_progress) =
-                    match moving.moving {
-                        WindowMove::Opening(reveal) => match reveal.effect {
-                            Some(effect) => (
-                                Some(window_effect_kind_name(effect.kind)),
-                                pack_window_effect_params(effect),
-                                0.0,
-                                1.0,
-                            ),
-                            None => (
-                                None,
-                                [0.0; seeddesk_core::desktop_protocol::EFFECT_PARAMETER_COUNT],
-                                0.0,
-                                0.0,
-                            ),
-                        },
-                        WindowMove::Closing { reveal, .. } => match reveal.effect {
-                            Some(effect) => (
-                                Some(window_effect_kind_name(effect.kind)),
-                                pack_window_effect_params(effect),
-                                1.0,
-                                0.0,
-                            ),
-                            None => (
-                                None,
-                                [0.0; seeddesk_core::desktop_protocol::EFFECT_PARAMETER_COUNT],
-                                0.0,
-                                0.0,
-                            ),
-                        },
-                        WindowMove::Minimising { reveal, .. } => match reveal.effect {
-                            Some(effect) => (
-                                Some(window_effect_kind_name(effect.kind)),
-                                pack_window_effect_params(effect),
-                                1.0,
-                                0.0,
-                            ),
-                            None => (
-                                None,
-                                [0.0; seeddesk_core::desktop_protocol::EFFECT_PARAMETER_COUNT],
-                                0.0,
-                                0.0,
-                            ),
-                        },
-                        WindowMove::Unminimising { reveal, .. } => match reveal.effect {
-                            Some(effect) => (
-                                Some(window_effect_kind_name(effect.kind)),
-                                pack_window_effect_params(effect),
-                                0.0,
-                                1.0,
-                            ),
-                            None => (
-                                None,
-                                [0.0; seeddesk_core::desktop_protocol::EFFECT_PARAMETER_COUNT],
-                                0.0,
-                                0.0,
-                            ),
-                        },
-                        WindowMove::Morphing(morphed) => match morphed.morph.effect {
-                            Some(effect) => (
-                                Some(window_effect_kind_name(effect.kind)),
-                                pack_window_effect_params(effect),
-                                0.0,
-                                1.0,
-                            ),
-                            None => (
-                                None,
-                                [0.0; seeddesk_core::desktop_protocol::EFFECT_PARAMETER_COUNT],
-                                0.0,
-                                0.0,
-                            ),
-                        },
-                    };
                 windows.push(RetainedWindowTrack {
                     window: moving.window,
                     extent: window_extent(window),
@@ -775,10 +646,6 @@ pub(super) fn retained_motion_snapshot(state: &DesktopState) -> RetainedMotionSn
                     to_scale: end.scale,
                     from_offset: start.offset,
                     to_offset: end.offset,
-                    effect_name,
-                    effect_params,
-                    effect_from_progress,
-                    effect_to_progress,
                 });
             }
         }
@@ -791,19 +658,10 @@ pub(super) fn retained_motion_snapshot(state: &DesktopState) -> RetainedMotionSn
     })
 }
 
-fn pack_window_effect_params(
-    effect: Effect,
-) -> [f32; seeddesk_core::desktop_protocol::EFFECT_PARAMETER_COUNT] {
-    let mut out = [0.0_f32; seeddesk_core::desktop_protocol::EFFECT_PARAMETER_COUNT];
-    let count = effect.values.len().min(out.len());
-    out[..count].copy_from_slice(&effect.values[..count]);
-    out
-}
-
 /// Moves every transition on by the time a wake-up says really passed, and
 /// answers the close requests whose closing transitions have just run.
 pub(super) fn advance_motion(state: &mut DesktopState, elapsed_micros: u64) -> DesktopAction {
-    let (asked, minimised) = MOTION.with(|motion| {
+    let (asked, minimised, kept) = MOTION.with(|motion| {
         let motion = &mut *motion.borrow_mut();
         motion.now = motion.now.saturating_add(elapsed_micros);
         let now = motion.now;
@@ -829,6 +687,7 @@ pub(super) fn advance_motion(state: &mut DesktopState, elapsed_micros: u64) -> D
         });
         let mut asked = Vec::new();
         let mut minimised = Vec::new();
+        let mut kept = Vec::new();
         motion.windows.retain_mut(|window| {
             let elapsed = now.saturating_sub(window.since);
             match &mut window.moving {
@@ -842,7 +701,13 @@ pub(super) fn advance_motion(state: &mut DesktopState, elapsed_micros: u64) -> D
                     None => true,
                     // Its program had its moment to take it away and kept
                     // it: it comes back as it was.
-                    Some(at) => now.saturating_sub(at) < CLOSE_HOLD_MICROS,
+                    Some(at) => {
+                        let waits = now.saturating_sub(at) < CLOSE_HOLD_MICROS;
+                        if !waits {
+                            kept.push(window.window);
+                        }
+                        waits
+                    }
                 },
                 WindowMove::Minimising { reveal, .. } => {
                     let done = reveal.transition().done(elapsed);
@@ -856,8 +721,28 @@ pub(super) fn advance_motion(state: &mut DesktopState, elapsed_micros: u64) -> D
             }
         });
         motion.releasing.extend(asked.iter().copied());
-        (asked, minimised)
+        let kept: Vec<(u64, Option<u64>)> = kept
+            .into_iter()
+            .filter_map(|window| Some((window, motion.yielded.remove(&window)?)))
+            .collect();
+        let windows = &motion.windows;
+        motion
+            .yielded
+            .retain(|yielded, _| windows.iter().any(|moving| moving.window == *yielded));
+        (asked, minimised, kept)
     });
+    for (window, went_to) in kept {
+        // The keyboard comes back with the window, unless it has moved on
+        // since: to the question its program asks, or wherever the person went.
+        if state.focused_window == went_to
+            && state
+                .windows
+                .iter()
+                .any(|shown| shown.id == window && shown.mapped && shown.presentation.shown)
+        {
+            state.focused_window = Some(window);
+        }
+    }
     for window in minimised {
         if let Some(window) = state
             .windows
@@ -895,7 +780,56 @@ pub(super) fn hold_window_closes(state: &mut DesktopState, action: DesktopAction
     }
     let ending = generation_state(state).shutdown.is_some();
     let close = running(|motion| motion.window_close).filter(|_| !ending);
-    hold_closes(state, action, close, !ending)
+    let action = hold_closes(state, action, close, !ending);
+    yield_keyboard(state);
+    action
+}
+
+/// Whether `window` is on its way out at the person's ask.
+pub(super) fn window_is_leaving(window: u64) -> bool {
+    MOTION.with(|motion| {
+        motion.borrow().windows.iter().any(|moving| {
+            moving.window == window && matches!(moving.moving, WindowMove::Closing { .. })
+        })
+    })
+}
+
+/// Sends the keyboard on from a window that has just started leaving, which hears no key any more,
+/// so nobody types into nothing for as long as it takes to go.
+fn yield_keyboard(state: &mut DesktopState) {
+    let Some(window) = state
+        .focused_window
+        .filter(|window| window_is_leaving(*window))
+    else {
+        return;
+    };
+    state.focused_window = topmost_shown_window(state);
+    MOTION.with(|motion| {
+        motion
+            .borrow_mut()
+            .yielded
+            .insert(window, state.focused_window)
+    });
+}
+
+/// Whether `window` is drawn as the one in use: the one holding the keyboard, and one on its way
+/// out that gave it on, which leaves looking as it did when the person closed it.
+pub(super) fn wears_the_focus(state: &DesktopState, window: u64) -> bool {
+    state.focused_window == Some(window)
+        || MOTION.with(|motion| motion.borrow().yielded.contains_key(&window))
+}
+
+/// The windows on their way out that gave the keyboard on to `window`, or to none.
+pub(super) fn closing_windows_that_gave_the_keyboard_to(window: Option<u64>) -> Vec<u64> {
+    MOTION.with(|motion| {
+        motion
+            .borrow()
+            .yielded
+            .iter()
+            .filter(|(_, went_to)| **went_to == window)
+            .map(|(closing, _)| *closing)
+            .collect()
+    })
 }
 
 fn closes_in(action: &DesktopAction) -> bool {
@@ -1140,8 +1074,6 @@ pub(super) fn begin_motion_frame(state: &mut DesktopState) {
     let opened = MOTION.with(|motion| {
         let motion = &mut *motion.borrow_mut();
         let now = motion.now;
-        motion.effect_sources.clear();
-        motion.overlaid.clear();
         motion.redrawn = None;
         let close = running(|motion| motion.menu_close);
         let mut still_open = Vec::new();
@@ -1461,7 +1393,6 @@ fn settle_launch_motions(
                 ),
                 frame: frame.clone(),
                 track: TrackStart::default(),
-                flourish: TrackStart::default(),
             });
         }
     }
@@ -1489,7 +1420,6 @@ fn settle_launch_motions(
                 launch.moving = LaunchMove::Leaving(kindled(reveal, None, launch.frame.rectangle));
                 launch.since = now;
                 launch.track = TrackStart::default();
-                launch.flourish = TrackStart::default();
                 launches.push(launch);
             }
             continue;
@@ -1500,7 +1430,6 @@ fn settle_launch_motions(
                 motion.windows.retain(|moving| moving.window != window.id);
                 motion.windows.push(WindowMotion {
                     track: launch.track,
-                    flourish: launch.flourish,
                     ..WindowMotion::new(window.id, launch.since, WindowMove::Opening(reveal))
                 });
             }
@@ -1520,7 +1449,6 @@ fn settle_launch_motions(
             };
             launch.since = now;
             launch.track = TrackStart::default();
-            launch.flourish = TrackStart::default();
             launches.push(launch);
         }
     }
@@ -1536,7 +1464,7 @@ fn settle_launch_motions(
 }
 
 pub(super) fn end_motion_frame(state: &mut DesktopState) {
-    let (transforms, sources, wake) = MOTION.with(|motion| {
+    let (transforms, wake) = MOTION.with(|motion| {
         let motion = &mut *motion.borrow_mut();
         let now = motion.now;
         let mut transforms = Vec::new();
@@ -1659,47 +1587,14 @@ pub(super) fn end_motion_frame(state: &mut DesktopState) {
             .map(|track| track.id)
             .collect();
         motion.given.clear();
-        // More of the theme's programs to hand over: the next answer names
-        // them, as soon as the desktop may be woken.
-        let wake = if warm_effect_sources(motion, state) {
-            Some(0)
-        } else {
-            wake
-        };
-        (transforms, motion.effect_sources.clone(), wake)
+        (transforms, wake)
     });
     state.appearance.gpu_scene.windows = transforms;
-    state.appearance.gpu_scene.window_effects = sources;
     let wake = wake.map(|micros| micros.max(MIN_DESKTOP_WAKE_MICROS));
     MOTION.with(|motion| motion.borrow_mut().asked = wake);
     if let Some(micros) = wake {
         request_wake(state, micros);
     }
-}
-
-/// Names remaining theme window-effect programs within the answer budget so the broker pre-compiles
-/// them before the first transition frame. Returns whether more remain for the next wake.
-fn warm_effect_sources(motion: &mut ShellMotion, state: &DesktopState) -> bool {
-    let wanted = running(|theme| Some(*theme));
-    if motion
-        .warmed_for
-        .as_ref()
-        .is_none_or(|(warmed, displays)| *warmed != wanted || *displays != state.displays)
-    {
-        motion.warming = wanted
-            .map(|theme| theme.window_effect_sources())
-            .unwrap_or_default();
-        motion.warmed_for = Some((wanted, state.displays.clone()));
-    }
-    while !motion.warming.is_empty()
-        && motion.effect_sources.len() < seeddesk_core::desktop_protocol::MAX_WINDOW_EFFECTS
-    {
-        let source = motion.warming.remove(0);
-        if !motion.effect_sources.contains(&source) {
-            motion.effect_sources.push(source);
-        }
-    }
-    !motion.warming.is_empty()
 }
 
 pub(super) fn motion_clock() -> u64 {
@@ -1744,45 +1639,26 @@ fn presented_after(moving: WindowMove, elapsed: u64) -> Presented {
     }
 }
 
-/// The window effect something moving as `moving` says is drawn through
-/// `elapsed` into its way, how far it stands — as far as it has come in, or
-/// has still to go out — and its clock, in seconds since the way began.
-fn effect_after(moving: WindowMove, elapsed: u64) -> Option<(Effect, f32, f32)> {
-    let seconds = effect_seconds(elapsed);
-    match moving {
-        WindowMove::Opening(reveal) => {
-            Some((reveal.effect?, reveal.transition().eased(elapsed), seconds))
+/// How far the effect of something moving as `moving` says stands `elapsed` into its way: as far
+/// as it has come in, or has still to go out. Nothing for what is drawn through no effect.
+fn effect_progress(moving: WindowMove, elapsed: u64) -> Option<f32> {
+    if !window_reveal(moving).is_some_and(|reveal| reveal.has_effect()) {
+        return None;
+    }
+    Some(match moving {
+        WindowMove::Opening(reveal) | WindowMove::Unminimising { reveal, .. } => {
+            reveal.transition().eased(elapsed)
         }
         WindowMove::Closing { reveal, asked } => {
-            let gone = asked.is_some() || reveal.transition().done(elapsed);
-            Some((
-                reveal.effect?,
-                if gone {
-                    0.0
-                } else {
-                    1.0 - reveal.transition().eased(elapsed)
-                },
-                seconds,
-            ))
+            if asked.is_some() || reveal.transition().done(elapsed) {
+                0.0
+            } else {
+                1.0 - reveal.transition().eased(elapsed)
+            }
         }
-        WindowMove::Minimising { reveal, .. } => Some((
-            reveal.effect?,
-            1.0 - reveal.transition().eased(elapsed),
-            seconds,
-        )),
-        WindowMove::Unminimising { reveal, .. } => {
-            Some((reveal.effect?, reveal.transition().eased(elapsed), seconds))
-        }
-        WindowMove::Morphing(morphed) => {
-            Some((morphed.morph.effect?, morphed.at(elapsed).shown, seconds))
-        }
-    }
-}
-
-/// A window effect's clock `micros` into its way, in seconds, as the broker
-/// reads it: in whole milliseconds, and no later than it may start.
-fn effect_seconds(micros: u64) -> f32 {
-    effect_clock(micros) as f32 / 1_000.0
+        WindowMove::Minimising { reveal, .. } => 1.0 - reveal.transition().eased(elapsed),
+        WindowMove::Morphing(morphed) => morphed.at(elapsed).shown,
+    })
 }
 
 fn effect_clock(micros: u64) -> u32 {
@@ -1791,39 +1667,68 @@ fn effect_clock(micros: u64) -> u32 {
         .min(MAX_WINDOW_EFFECT_TIME_MS)
 }
 
-fn declared_effect(
-    motion: &mut ShellMotion,
-    effect: Effect,
-    progress: f32,
-    extent: Rect,
-    clock: u32,
-) -> WindowEffect {
-    let fixed = effect.fixed();
-    let mut parameters = [0; WINDOW_EFFECT_PARAMETER_COUNT];
-    parameters.copy_from_slice(&fixed[..WINDOW_EFFECT_PARAMETER_COUNT]);
-    let mut more_parameters = [0; WINDOW_EFFECT_MORE_PARAMETER_COUNT];
-    more_parameters.copy_from_slice(&fixed[WINDOW_EFFECT_PARAMETER_COUNT..]);
+/// The theme bundle's material `reveal` draws a window through, as the render daemon is handed
+/// it: nothing for a reveal naming none, or one the theme in use does not carry. `hold_micros` is
+/// how long a morph holds before it travels, its program's redraw wait included, which fills the
+/// material's `hold_uniform`; zero for every other transition.
+fn declared_material(reveal: Reveal, hold_micros: u64) -> Option<WindowEffectMaterial> {
+    let named = reveal.effect_material?;
+    let (shader, material) = theme::with(|theme| {
+        let material = bundled_window_effect(theme, named.id.as_str())?;
+        Some((
+            bundle_shader_id(&theme.name, &material.id).0,
+            material.clone(),
+        ))
+    })?;
     let unit = SCENE_UNITS_PER_PIXEL as f32;
-    WindowEffect {
-        program: motion.effect_program(effect),
-        parameters,
-        more_parameters,
-        progress: (progress * 1_000.0).round().clamp(0.0, 1_000.0) as u16,
-        frame: [extent.x, extent.y, extent.width, extent.height]
-            .map(|length| length.saturating_mul(SCENE_UNITS_PER_PIXEL)),
-        time_ms: clock,
-        overlay: effect
-            .margin()
-            .map(|margins| margins.map(|margin| (margin * unit).round() as i32)),
-    }
+    Some(WindowEffectMaterial {
+        shader,
+        uniforms: named
+            .uniforms_holding(
+                named.uniforms.unwrap_or(material.uniforms),
+                hold_micros as f32 / 1_000_000.0,
+            )
+            .map(|value| (value * unit).round() as i32),
+        margin: named
+            .margin
+            .iter()
+            .any(|side| *side > 0.0)
+            .then(|| named.margin.map(|side| (side * unit).round() as i32)),
+        reads_backdrop: material.reads_screen,
+        quality_cost: material.quality_cost,
+    })
+}
+
+fn bundled_window_effect<'a>(theme: &'a Theme, id: &str) -> Option<&'a BundleMaterial> {
+    theme.bundle.as_ref()?.materials.iter().find(|material| {
+        material.id == id && material.role == theme::BundleMaterialRole::WindowEffect
+    })
 }
 
 /// Seeds `reveal`'s effect origin at `window`'s close button (or near top-right if none); safe to
 /// compute once because opening/closing windows do not move.
 fn kindled(reveal: Reveal, window: Option<&DesktopWindow>, extent: Rect) -> Reveal {
-    let Some(effect) = reveal.effect else {
-        return reveal;
-    };
+    let origin = lit_at(window, extent);
+    let effect_material = reveal.effect_material.map(|material| {
+        let own = theme::with(|theme| {
+            bundled_window_effect(theme, material.id.as_str()).map(|material| material.uniforms)
+        });
+        EffectMaterial {
+            uniforms: own
+                .map(|own| material.uniforms_from(own, origin))
+                .or(material.uniforms),
+            ..material
+        }
+    });
+    Reveal {
+        effect_material,
+        ..reveal
+    }
+}
+
+/// Where a window's fire is lit, as shares of `extent` from its top left: at its close button, or
+/// where one would stand.
+pub(super) fn lit_at(window: Option<&DesktopWindow>, extent: Rect) -> [f32; 2] {
     let close = window
         .and_then(window_title_bar)
         .and_then(|bar| {
@@ -1838,58 +1743,21 @@ fn kindled(reveal: Reveal, window: Option<&DesktopWindow>, extent: Rect) -> Reve
         extent.right() as f32 - 18.0_f32.min(width / 2.0),
         extent.y as f32 + 14.0_f32.min(height / 2.0),
     ]);
-    Reveal {
-        effect: Some(effect.from_origin([
-            (point[0] - extent.x as f32) / width,
-            (point[1] - extent.y as f32) / height,
-        ])),
-        ..reveal
-    }
+    [
+        (point[0] - extent.x as f32) / width,
+        (point[1] - extent.y as f32) / height,
+    ]
 }
 
-fn bend_after(moving: WindowMove, elapsed: u64) -> Option<BentAt> {
-    match moving {
-        WindowMove::Opening(reveal) => {
-            Some((reveal.deform?, reveal.transition().eased(elapsed), None))
-        }
-        WindowMove::Closing { reveal, asked } => {
-            let gone = asked.is_some() || reveal.transition().done(elapsed);
-            Some((
-                reveal.deform?,
-                if gone {
-                    0.0
-                } else {
-                    1.0 - reveal.transition().eased(elapsed)
-                },
-                None,
-            ))
-        }
-        WindowMove::Minimising { reveal, toward } => Some((
-            reveal.deform?,
-            1.0 - reveal.transition().eased(elapsed),
-            Some(toward),
-        )),
-        WindowMove::Unminimising { reveal, toward } => Some((
-            reveal.deform?,
-            reveal.transition().eased(elapsed),
-            Some(toward),
-        )),
-        WindowMove::Morphing(morphed) => {
-            Some((morphed.morph.deform?, morphed.at(elapsed).shown, None))
-        }
-    }
-}
-
-/// The progress the broker hands the program of `moving`'s effect `elapsed`
-/// into its way: a morph's says whether it holds as well
-/// ([`window_effect::morph_progress`]).
+/// The progress the broker hands the effect of `moving` `elapsed` into its way: a morph's says
+/// whether it holds as well (`morph_progress`).
 fn sent_progress(moving: WindowMove, elapsed: u64) -> Option<f32> {
     match moving {
         WindowMove::Morphing(morphed) => {
             let at = morphed.at(elapsed);
-            Some(window_effect::morph_progress(at.holding, at.shown))
+            Some(morph_progress(at.holding, at.shown))
         }
-        _ => effect_after(moving, elapsed).map(|(_, progress, _)| progress),
+        _ => effect_progress(moving, elapsed),
     }
 }
 
@@ -1921,17 +1789,6 @@ struct Moved {
     translation: [i32; 2],
     effect: Option<WindowEffect>,
     track: Option<PresentationTrack>,
-    deform: Option<Deformation>,
-}
-
-fn moved(
-    motion: &mut ShellMotion,
-    moving: WindowMove,
-    since: u64,
-    track: &mut TrackStart,
-    extent: Rect,
-) -> Moved {
-    moved_part(motion, moving, since, track, extent, Part::Window)
 }
 
 fn moved_part(
@@ -1965,47 +1822,51 @@ fn moved_part(
     });
     let clock = effect_clock(clock);
     let effect = match moving {
-        WindowMove::Morphing(morphed) => {
-            let program = motion.effect_program_of(window_effect::morph_source(
-                morphed.morph.effect,
-                morphed.morph.stagger,
-            ));
-            let fixed = morphed
-                .morph
-                .effect
-                .map_or([0; window_effect::PARAMETER_SLOTS], Effect::fixed);
-            let mut parameters = [0; WINDOW_EFFECT_PARAMETER_COUNT];
-            parameters.copy_from_slice(&fixed[..WINDOW_EFFECT_PARAMETER_COUNT]);
-            let reach = if part == Part::Held {
-                [1.0, 1.0]
-            } else {
-                morphed.reach()
-            };
-            for (slot, reach) in parameters[6..].iter_mut().zip(reach) {
-                *slot = (reach * window_effect::FIXED_POINT).round() as i32;
+        WindowMove::Morphing(morphed) => match part {
+            Part::Held => None,
+            Part::Window | Part::Chrome => {
+                let reach = morphed.reach().map(|value| {
+                    (value * unit)
+                        .round()
+                        .clamp(0.0, MAX_MORPH_REACH_FIXED as f32) as i32
+                });
+                let stagger = morphed.morph.stagger.map(|wait| {
+                    (wait * 1_000.0)
+                        .round()
+                        .clamp(0.0, f32::from(MAX_MORPH_STAGGER_PER_MILLE))
+                        as u16
+                });
+                let material = (part == Part::Window)
+                    .then(|| declared_material(morphed.morph.pose(), morphed.hold_micros()))
+                    .flatten();
+                Some(WindowEffect {
+                    progress: sent_progress(moving, elapsed).map_or(0, |progress| {
+                        (progress * 1_000.0).round().clamp(0.0, 1_000.0) as u16
+                    }),
+                    frame,
+                    time_ms: clock,
+                    material,
+                    morph: Some(WindowMorphCrop { reach, stagger }),
+                })
             }
-            Some(WindowEffect {
-                program,
-                parameters,
-                more_parameters: [0; WINDOW_EFFECT_MORE_PARAMETER_COUNT],
-                progress: sent_progress(moving, elapsed).map_or(0, |progress| {
-                    (progress * 1_000.0).round().clamp(0.0, 1_000.0) as u16
-                }),
-                frame,
-                time_ms: clock,
-                overlay: None,
+        },
+        _ => (part == Part::Window)
+            .then(|| {
+                window_reveal(moving)
+                    .zip(effect_progress(moving, elapsed))
+                    .and_then(|(reveal, progress)| {
+                        let material = declared_material(reveal, 0)?;
+                        Some(WindowEffect {
+                            progress: (progress * 1_000.0).round().clamp(0.0, 1_000.0) as u16,
+                            frame,
+                            time_ms: clock,
+                            material: Some(material),
+                            morph: None,
+                        })
+                    })
             })
-        }
-        _ => effect_after(moving, elapsed)
-            .map(|(effect, progress, _)| declared_effect(motion, effect, progress, extent, clock)),
+            .flatten(),
     };
-    let deform = window_bend::bend(
-        extent,
-        since,
-        timing.map(|(start, duration)| (start.from, duration)),
-        elapsed,
-        |elapsed| bend_after(moving, elapsed),
-    );
     Moved {
         opacity: now.opacity,
         scale: now.scale,
@@ -2013,7 +1874,6 @@ fn moved_part(
         translation: now.translation,
         effect,
         track,
-        deform,
     }
 }
 
@@ -2131,18 +1991,34 @@ pub(super) fn present_held_chrome(
         let elapsed = motion.now.saturating_sub(moving.since);
         Some((
             part_presented(moving.moving, Part::Held, elapsed),
-            effect_after(moving.moving, elapsed),
             morphed.from,
         ))
     });
-    let Some((shown, effect, extent)) = presented else {
+    let Some((shown, extent)) = presented else {
         return;
     };
     let start = from.min(solids.len());
     for solid in &mut solids[start..] {
         solid.pointer_opaque = false;
     }
-    present_moved_solids(solids, from, shown, effect, extent, &state.outputs);
+    present_moved_solids(solids, from, shown, extent, &state.outputs);
+}
+
+/// Where `moving` leads on the scene grid, from the window's middle, as far as
+/// the protocol tells it.
+fn leads_toward(moving: WindowMove) -> Option<[i32; 2]> {
+    let (WindowMove::Minimising { toward, .. } | WindowMove::Unminimising { toward, .. }) = moving
+    else {
+        return None;
+    };
+    let most = MAX_PRIMITIVE_EXTENT as f32;
+    toward.iter().all(|value| value.is_finite()).then(|| {
+        toward.map(|value| {
+            (value * SCENE_UNITS_PER_PIXEL as f32)
+                .round()
+                .clamp(-most, most) as i32
+        })
+    })
 }
 
 fn window_presentation(
@@ -2152,29 +2028,28 @@ fn window_presentation(
 ) -> WindowVisualTransform {
     let moving = motion.windows[index];
     let mut track = moving.track;
-    let moved = moved(
+    let moved = moved_part(
         motion,
         moving.moving,
         moving.since,
         &mut track,
         window_extent(window),
+        Part::Window,
     );
     motion.windows[index].track = track;
-    let mut effect = moved.effect;
-    // Chrome run draws the effect overlay in front of surfaces, so omit it on the window.
-    if motion.overlaid.contains(&window.id) {
-        if let Some(effect) = &mut effect {
-            effect.overlay = None;
-        }
-    }
     WindowVisualTransform {
         opacity: moved.opacity,
         scale: moved.scale,
         pivot: moved.pivot,
         translation: moved.translation,
-        effect,
+        effect: moved.effect,
+        toward: moved
+            .track
+            .is_some()
+            .then(|| leads_toward(moving.moving))
+            .flatten(),
         track: moved.track,
-        deform: moved.deform,
+        deform: None,
         ..window_transform(window.id)
     }
 }
@@ -2218,21 +2093,12 @@ pub(super) fn present_window_chrome(
         };
         Some((
             part_presented(moving.moving, Part::Chrome, elapsed),
-            effect_after(moving.moving, elapsed),
             extent,
             seen,
-            window_bend::bend(extent, moving.since, None, elapsed, |elapsed| {
-                bend_after(moving.moving, elapsed)
-            }),
+            None,
         ))
     });
-    let Some((shown, effect, extent, seen, bent)) = presented.or_else(|| {
-        // A private buffer can arrive before the next desktop reply.
-        // Unlike a separate chrome run, pre-bent solids cannot be
-        // straightened by the broker at that boundary.
-        if window_bend::uses_fabric(window) || window_bend::concertina_solid_chrome(window) {
-            return None;
-        }
+    let Some((shown, extent, seen, bent)) = presented.or_else(|| {
         let bent = window_bend::bent_presentation(window)?;
         let drawn = state
             .windows
@@ -2247,7 +2113,6 @@ pub(super) fn present_window_chrome(
                 offset: bent.now.translation.map(|value| value as f32 / unit),
                 anchor: Presented::IDENTITY.anchor,
             },
-            None,
             window_extent(drawn),
             None,
             bent.standing,
@@ -2260,9 +2125,9 @@ pub(super) fn present_window_chrome(
         // Broker rejects elements spanning screen seams or edges, so clip bent solids first.
         clip_elements_from(solids, from, &state.outputs);
     }
-    present_moved_solids(solids, from, shown, effect, extent, &state.outputs);
+    present_moved_solids(solids, from, shown, extent, &state.outputs);
     // A morph's chrome is cut to the rectangle the window is seen on, as
-    // its program cuts the window.
+    // its morph crop cuts the window.
     if let Some([left, top, right, bottom]) = seen {
         let seen = Rect {
             x: left.floor() as i32,
@@ -2275,18 +2140,15 @@ pub(super) fn present_window_chrome(
 }
 
 /// Lays every solid composed since `from` at the presentation `shown` of
-/// something standing over `extent`, drawn through `effect` at its progress
-/// unless the composition gave that up to fit ([`MovingChrome`]).
+/// something standing over `extent`.
 fn present_moved_solids(
     solids: &mut Vec<SolidSceneElement>,
     from: usize,
     shown: Presented,
-    effect: Option<(Effect, f32, f32)>,
     extent: Rect,
     outputs: &[Rect],
 ) {
-    let effect = effect.filter(|_| moving_chrome_takes_its_effect());
-    if shown == Presented::IDENTITY && effect.is_none() {
+    if shown == Presented::IDENTITY {
         return;
     }
     let unit = f64::from(SCENE_UNITS_PER_PIXEL);
@@ -2304,31 +2166,6 @@ fn present_moved_solids(
         outputs,
         None,
     );
-    if let Some((effect, progress, seconds)) = effect {
-        let map = |value: i64, axis: usize| {
-            pivot[axis] as f64 + (value - pivot[axis]) as f64 * scale[axis] + offset[axis] as f64
-        };
-        let unit = i64::from(SCENE_UNITS_PER_PIXEL);
-        let (left, top) = (
-            map(i64::from(extent.x) * unit, 0),
-            map(i64::from(extent.y) * unit, 1),
-        );
-        let (right, bottom) = (
-            map(i64::from(extent.right()) * unit, 0),
-            map(i64::from(extent.bottom()) * unit, 1),
-        );
-        affect_solids(
-            solids,
-            from,
-            effect,
-            Moment {
-                size: [extent.width as f32, extent.height as f32],
-                progress,
-                seconds,
-            },
-            [left, top, right - left, bottom - top],
-        );
-    }
 }
 
 pub(super) fn begin_chrome_run(
@@ -2378,13 +2215,6 @@ pub(super) fn end_chrome_run(
             } else {
                 motion.windows[index].track = track;
             }
-            if moved
-                .effect
-                .as_ref()
-                .is_some_and(|effect| effect.overlay.is_some())
-            {
-                motion.overlaid.insert(window);
-            }
             Some(presentation_of(moved))
         })
         .or_else(|| {
@@ -2418,895 +2248,8 @@ fn presentation_of(moved: Moved) -> ScenePresentation {
         translation: moved.translation,
         effect: moved.effect,
         track: moved.track,
-        deform: moved.deform,
+        deform: None,
     }
-}
-
-const MOST_EFFECT_PIECES: f64 = 600.0;
-
-/// Solids use premultiplied alpha, so cap RGB channels to alpha after additive effect tinting.
-fn affect_solids(
-    solids: &mut Vec<SolidSceneElement>,
-    from: usize,
-    effect: Effect,
-    moment: Moment,
-    frame: [f64; 4],
-) {
-    if frame[2] <= 0.0 || frame[3] <= 0.0 {
-        return;
-    }
-    let unit = f64::from(SCENE_UNITS_PER_PIXEL);
-    let composed = solids.split_off(from.min(solids.len()));
-    for element in composed {
-        let rectangle = element.rectangle;
-        let area = f64::from(rectangle.width) * f64::from(rectangle.height);
-        let cell = (6.0 * unit).max((area / MOST_EFFECT_PIECES).sqrt());
-        let columns = (f64::from(rectangle.width) / cell).ceil().max(1.0) as i64;
-        let rows = (f64::from(rectangle.height) / cell).ceil().max(1.0) as i64;
-        let cut = |start: i32, length: i32, count: i64, index: i64| {
-            i64::from(start) + i64::from(length) * index / count
-        };
-        for row in 0..rows {
-            for column in 0..columns {
-                let (left, right) = (
-                    cut(rectangle.x, rectangle.width, columns, column),
-                    cut(rectangle.x, rectangle.width, columns, column + 1),
-                );
-                let (top, bottom) = (
-                    cut(rectangle.y, rectangle.height, rows, row),
-                    cut(rectangle.y, rectangle.height, rows, row + 1),
-                );
-                if right <= left || bottom <= top {
-                    continue;
-                }
-                let point = [
-                    (((left + right) as f64 / 2.0 - frame[0]) / frame[2]) as f32,
-                    (((top + bottom) as f64 / 2.0 - frame[1]) / frame[3]) as f32,
-                ];
-                let colour = element.rgba.map(|channel| f32::from(channel) / 255.0);
-                let within = |at: [f32; 2]| {
-                    let x = frame[0] + f64::from(at[0]) * frame[2];
-                    let y = frame[1] + f64::from(at[1]) * frame[3];
-                    if x >= f64::from(rectangle.x)
-                        && y >= f64::from(rectangle.y)
-                        && x <= f64::from(rectangle.x) + f64::from(rectangle.width)
-                        && y <= f64::from(rectangle.y) + f64::from(rectangle.height)
-                    {
-                        colour
-                    } else {
-                        [0.0; 4]
-                    }
-                };
-                let [red, green, blue, alpha] = effect
-                    .apply_at(point, moment, colour, within)
-                    .map(|channel| (channel * 255.0).round().clamp(0.0, 255.0) as u8);
-                if alpha == 0 {
-                    continue;
-                }
-                let shown = [red.min(alpha), green.min(alpha), blue.min(alpha), alpha];
-                let (Ok(x), Ok(y), Ok(width), Ok(height)) = (
-                    i32::try_from(left),
-                    i32::try_from(top),
-                    i32::try_from(right - left),
-                    i32::try_from(bottom - top),
-                ) else {
-                    continue;
-                };
-                solids.push(SolidSceneElement {
-                    rectangle: SceneRect {
-                        x,
-                        y,
-                        width,
-                        height,
-                    },
-                    rgba: shown,
-                    pointer_opaque: element.pointer_opaque,
-                });
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-pub(super) fn affect_solids_for_tests(
-    solids: &mut Vec<SolidSceneElement>,
-    from: usize,
-    effect: Effect,
-    progress: f32,
-    frame: [f64; 4],
-    size: [f32; 2],
-) {
-    affect_solids(
-        solids,
-        from,
-        effect,
-        Moment {
-            size,
-            progress,
-            seconds: 0.0,
-        },
-        frame,
-    );
-}
-
-struct Flourishing {
-    reveal: Reveal,
-    moving: WindowMove,
-    since: u64,
-    extent: Rect,
-    /// Where its button on the bar stands relative to its own centre, for a
-    /// window on its way to or from that button.
-    toward: Option<[f32; 2]>,
-    track: FlourishTrack,
-}
-
-#[derive(Clone, Copy)]
-enum FlourishTrack {
-    Window(usize),
-    Launch(usize),
-}
-
-/// Draws non-particle window flourishes (over windows, below shell bars/menus/panels; burn embers
-/// use `particles::declare`). PaperRoll runs on a broker track; shape-changing flourishes redraw
-/// each frame and request the next.
-pub(super) fn push_window_flourishes(elements: &mut Vec<SolidSceneElement>, state: &DesktopState) {
-    let subjects = MOTION.with(|motion| {
-        let motion = &*motion.borrow();
-        let windows = motion
-            .windows
-            .iter()
-            .enumerate()
-            .filter_map(|(index, moving)| {
-                let reveal = window_reveal(moving.moving)?;
-                let window = state
-                    .windows
-                    .iter()
-                    .find(|window| window.id == moving.window)?;
-                let toward = match moving.moving {
-                    WindowMove::Minimising { toward, .. }
-                    | WindowMove::Unminimising { toward, .. } => Some(toward),
-                    _ => None,
-                };
-                Some(Flourishing {
-                    reveal,
-                    moving: moving.moving,
-                    since: moving.since,
-                    extent: window_extent(window),
-                    toward,
-                    track: FlourishTrack::Window(index),
-                })
-            });
-        let launches = motion
-            .launches
-            .iter()
-            .enumerate()
-            .filter_map(|(index, launch)| {
-                let moving = match launch.moving {
-                    LaunchMove::Opening(Some(reveal)) => WindowMove::Opening(reveal),
-                    LaunchMove::Leaving(reveal) => WindowMove::Closing {
-                        reveal,
-                        asked: None,
-                    },
-                    LaunchMove::Opening(None) | LaunchMove::HandingOver { .. } => return None,
-                };
-                launch_frame_in_sight(state, &launch.frame).then(|| Flourishing {
-                    reveal: window_reveal(moving).expect("a frame opens or leaves by a reveal"),
-                    moving,
-                    since: launch.since,
-                    extent: launch.frame.rectangle,
-                    toward: None,
-                    track: FlourishTrack::Launch(index),
-                })
-            });
-        windows
-            .chain(launches)
-            .filter(|subject| {
-                !matches!(
-                    subject.reveal.flourish,
-                    Flourish::None | Flourish::Unknown | Flourish::Embers
-                )
-            })
-            .collect::<Vec<_>>()
-    });
-    for subject in subjects {
-        let Some(transition) = transition_of(subject.moving) else {
-            continue;
-        };
-        let elapsed = MOTION
-            .with(|motion| motion.borrow().now)
-            .saturating_sub(subject.since);
-        if transition.done(elapsed) {
-            continue;
-        }
-        if subject.reveal.flourish == Flourish::PaperRoll && presents_runs(elements) {
-            present_paper_roll(elements, state, &subject, elapsed, transition);
-            continue;
-        }
-        // A cushion shows nothing until its window lands: the desktop asks
-        // only for the moment it does.
-        if subject.reveal.flourish == Flourish::Cushion {
-            match landing_starts(&subject) {
-                None => continue,
-                Some(start) if elapsed < start => {
-                    MOTION.with(|motion| motion.borrow_mut().redraw_in(start - elapsed));
-                    continue;
-                }
-                Some(_) => {}
-            }
-        }
-        MOTION.with(|motion| motion.borrow_mut().redraw_in(FLOURISH_FRAME_MICROS));
-        let (shown, progress, frame) = flourish_pose(&subject, elapsed);
-        let mut painter = ScenePainter::solids(elements, OutputGrid::under(state, state.pointer))
-            .clipped_to(&state.outputs);
-        match subject.reveal.flourish {
-            Flourish::CrtLine => crt_line(&mut painter, frame, shown, progress),
-            Flourish::PaperRoll => paper_roll(&mut painter, frame, subject.reveal.effect, progress),
-            // Embers fly as particles the broker draws by itself
-            // (`particles::declare`).
-            Flourish::Brackets => {
-                let (rectangle, strength) = brackets_at(&subject, elapsed, frame, progress);
-                brackets(&mut painter, rectangle, strength);
-            }
-            Flourish::Beam => {
-                if let Some(toward) = subject.toward {
-                    let centre = centre_of(subject.extent);
-                    beam(
-                        &mut painter,
-                        frame,
-                        [centre[0] + toward[0], centre[1] + toward[1]],
-                        progress,
-                    );
-                }
-            }
-            Flourish::Cushion => cushion(&mut painter, frame, landing(&subject, elapsed, progress)),
-            Flourish::Cathedral => {
-                cathedral_flourish(&mut painter, &subject, elapsed, frame, progress)
-            }
-            Flourish::Embers | Flourish::None | Flourish::Unknown => {}
-        }
-    }
-}
-
-/// Returns `(presented, progress, [left, top, right, bottom])` in logical pixels at `elapsed`;
-/// `progress` uses the effect if present, otherwise the transition.
-fn flourish_pose(subject: &Flourishing, elapsed: u64) -> (Presented, f32, [f32; 4]) {
-    if let WindowMove::Morphing(morphed) = subject.moving {
-        let at = morphed.at(elapsed);
-        return (
-            morphed.morph.pose().at(at.shown),
-            at.shown,
-            morphed.seen(elapsed),
-        );
-    }
-    let shown = presented_after(subject.moving, elapsed);
-    let progress = effect_after(subject.moving, elapsed)
-        .map(|(_, progress, _)| progress)
-        .unwrap_or_else(|| {
-            let eased = subject.reveal.transition().eased(elapsed);
-            match subject.moving {
-                WindowMove::Closing { .. } | WindowMove::Minimising { .. } => 1.0 - eased,
-                _ => eased,
-            }
-        });
-    let extent = subject.extent;
-    let pivot = anchored(extent, shown.anchor);
-    let place = |value: f32, axis: usize| {
-        pivot[axis] + (value - pivot[axis]) * shown.scale[axis] + shown.offset[axis]
-    };
-    let frame = [
-        place(extent.x as f32, 0),
-        place(extent.y as f32, 1),
-        place(extent.right() as f32, 0),
-        place(extent.bottom() as f32, 1),
-    ];
-    (shown, progress, frame)
-}
-
-/// Draws the paper roll at its track's first sample and hands it to the broker; subsequent track
-/// samples scale and translate that initial run around its center.
-fn present_paper_roll(
-    elements: &mut Vec<SolidSceneElement>,
-    state: &DesktopState,
-    subject: &Flourishing,
-    elapsed: u64,
-    transition: Transition,
-) {
-    let start = MOTION.with(|motion| {
-        let motion = &mut *motion.borrow_mut();
-        let slot = match subject.track {
-            FlourishTrack::Window(index) => &mut motion.windows[index].flourish,
-            FlourishTrack::Launch(index) => &mut motion.launches[index].flourish,
-        };
-        let mut track = *slot;
-        let start = motion.track(&mut track, elapsed);
-        match subject.track {
-            FlourishTrack::Window(index) => motion.windows[index].flourish = track,
-            FlourishTrack::Launch(index) => motion.launches[index].flourish = track,
-        }
-        start
-    });
-    let effect = subject.reveal.effect;
-    let roll_at = |elapsed: u64| {
-        let (_, progress, frame) = flourish_pose(subject, elapsed);
-        roll_rectangle(frame, effect, progress)
-    };
-    let Some(first) = roll_at(start.from) else {
-        return;
-    };
-    let unit = SCENE_UNITS_PER_PIXEL as f32;
-    let middle = |rectangle: [f32; 4]| {
-        [
-            (rectangle[0] + rectangle[2]) / 2.0,
-            (rectangle[1] + rectangle[3]) / 2.0,
-        ]
-    };
-    let pivot = middle(first);
-    let pose = |elapsed: u64| match roll_at(elapsed) {
-        Some(rectangle) => {
-            let centre = middle(rectangle);
-            PresentationSample {
-                opacity: 1_000,
-                scale: [0, 1].map(|axis| {
-                    let (now, then) = (
-                        rectangle[axis + 2] - rectangle[axis],
-                        first[axis + 2] - first[axis],
-                    );
-                    ((now / then.max(0.001)) * 1_000.0)
-                        .round()
-                        .clamp(1.0, 8_000.0) as u32
-                }),
-                translation: [0, 1]
-                    .map(|axis| ((centre[axis] - pivot[axis]) * unit).round() as i32),
-                progress: 0,
-            }
-        }
-        None => PresentationSample {
-            opacity: 0,
-            scale: [1_000, 1_000],
-            translation: [0, 0],
-            progress: 0,
-        },
-    };
-    let track = sampled_track(start, transition.duration_micros(), pose);
-    let now = pose(elapsed);
-    let run = begin_run(elements);
-    {
-        let (_, progress, frame) = flourish_pose(subject, start.from);
-        let mut painter = ScenePainter::solids(elements, OutputGrid::under(state, state.pointer))
-            .clipped_to(&state.outputs);
-        paper_roll(&mut painter, frame, effect, progress);
-    }
-    end_run_at(
-        elements,
-        run,
-        None,
-        ScenePresentation {
-            solid_elements: [0, 0],
-            opacity: now.opacity,
-            scale: now.scale,
-            pivot: pivot.map(|value| (value * unit).round() as i32),
-            translation: now.translation,
-            effect: None,
-            track: Some(track),
-            deform: None,
-        },
-        Some(false),
-    );
-}
-
-fn painted_area(left: f32, top: f32, right: f32, bottom: f32) -> skin::Area {
-    let (x, y) = (left.floor() as i32, top.floor() as i32);
-    skin::Area::new(
-        x,
-        y,
-        (right.ceil() as i32 - x).max(1),
-        (bottom.ceil() as i32 - y).max(1),
-    )
-}
-
-fn crt_line(painter: &mut impl skin::Painter, frame: [f32; 4], shown: Presented, progress: f32) {
-    let flat = 1.0 - (shown.scale[1] / 0.2).clamp(0.0, 1.0);
-    let strength = flat * (progress * 8.0).clamp(0.0, 1.0);
-    if strength <= 0.0 {
-        return;
-    }
-    let middle = (frame[1] + frame[3]) / 2.0;
-    let thickness = (frame[3] - frame[1]).max(2.0);
-    let area = painted_area(
-        frame[0],
-        middle - thickness / 2.0,
-        frame[2].max(frame[0] + 2.0),
-        middle + thickness / 2.0,
-    );
-    let ring = ink(focus_border_rgba());
-    let core = faded(
-        mix_colors(ring, ThemeColor::rgb(255, 255, 255), 0.6),
-        strength,
-    );
-    painter.shaped(&skin::Shaped {
-        area,
-        corners: skin::Corners::SQUARE,
-        fill: skin::Fill::Solid(core),
-        edge: None,
-        glow: Some(skin::Glow {
-            offset: [0.0, 0.0],
-            blur: 14.0,
-            spread: 2.0,
-            color: faded(ring, 0.8 * strength),
-        }),
-    });
-}
-
-fn roll_rectangle(frame: [f32; 4], effect: Option<Effect>, progress: f32) -> Option<[f32; 4]> {
-    roll_geometry(frame, effect, progress).map(|(rectangle, _)| rectangle)
-}
-
-fn roll_geometry(
-    frame: [f32; 4],
-    effect: Option<Effect>,
-    progress: f32,
-) -> Option<([f32; 4], bool)> {
-    if progress >= 1.0 {
-        return None;
-    }
-    let direction = effect
-        .filter(|effect| effect.kind == window_effect::Kind::Wipe)
-        .map_or(0.0, |effect| effect.values[0]);
-    let thickness = 6.0 + 16.0 * (1.0 - progress);
-    let across = direction > 1.5;
-    let (from, to) = if across {
-        (frame[0], frame[2])
-    } else {
-        (frame[1], frame[3])
-    };
-    let front = if direction > 2.5 || (direction > 0.5 && direction < 1.5) {
-        to - (to - from) * progress
-    } else {
-        from + (to - from) * progress
-    };
-    Some((
-        if across {
-            [
-                front - thickness / 2.0,
-                frame[1] - 2.0,
-                front + thickness / 2.0,
-                frame[3] + 2.0,
-            ]
-        } else {
-            [
-                frame[0] - 2.0,
-                front - thickness / 2.0,
-                frame[2] + 2.0,
-                front + thickness / 2.0,
-            ]
-        },
-        across,
-    ))
-}
-
-fn paper_roll(
-    painter: &mut impl skin::Painter,
-    frame: [f32; 4],
-    effect: Option<Effect>,
-    progress: f32,
-) {
-    let Some((rectangle, across)) = roll_geometry(frame, effect, progress) else {
-        return;
-    };
-    let light = ink(panel_rgba());
-    let shade = mix_colors(light, ink(panel_edge_rgba()), 0.85);
-    let area = painted_area(rectangle[0], rectangle[1], rectangle[2], rectangle[3]);
-    let (start, end) = if across {
-        ([0.0, 0.5], [1.0, 0.5])
-    } else {
-        ([0.5, 0.0], [0.5, 1.0])
-    };
-    let halves = if across {
-        let half = area.width / 2;
-        [
-            skin::Area::new(area.x, area.y, half, area.height),
-            skin::Area::new(area.x + half, area.y, area.width - half, area.height),
-        ]
-    } else {
-        let half = area.height / 2;
-        [
-            skin::Area::new(area.x, area.y, area.width, half),
-            skin::Area::new(area.x, area.y + half, area.width, area.height - half),
-        ]
-    };
-    for (index, half) in halves.into_iter().enumerate() {
-        let colors = if index == 0 {
-            [shade, light]
-        } else {
-            [light, shade]
-        };
-        painter.shaped(&skin::Shaped {
-            area: half,
-            corners: skin::Corners::SQUARE,
-            fill: skin::Fill::Linear {
-                from: start,
-                to: end,
-                colors,
-            },
-            edge: None,
-            glow: (index == 1).then_some(skin::Glow {
-                offset: if across { [3.0, 0.0] } else { [0.0, 3.0] },
-                blur: 8.0,
-                spread: 0.0,
-                color: ThemeColor::rgba(0, 0, 0, 72),
-            }),
-        });
-    }
-}
-
-fn brackets_at(
-    subject: &Flourishing,
-    elapsed: u64,
-    frame: [f32; 4],
-    progress: f32,
-) -> ([f32; 4], f32) {
-    let grown = |rectangle: [f32; 4], by: f32| {
-        [
-            rectangle[0] - by,
-            rectangle[1] - by,
-            rectangle[2] + by,
-            rectangle[3] + by,
-        ]
-    };
-    let edges = |rectangle: Rect| {
-        [
-            rectangle.x as f32,
-            rectangle.y as f32,
-            rectangle.right() as f32,
-            rectangle.bottom() as f32,
-        ]
-    };
-    if let WindowMove::Morphing(morphed) = subject.moving {
-        let hold = morphed.hold_micros();
-        if elapsed < hold {
-            let locked = elapsed as f32 / hold.max(1) as f32;
-            return (grown(edges(morphed.from), (1.0 - locked) * 18.0), locked);
-        }
-        let travel = morphed.morph.transition();
-        let along = travel.fraction(elapsed - hold);
-        let ahead = Easing::Curve(Curve::EaseOutCubic).apply((along * 1.6).min(1.0));
-        let (from, to) = (edges(morphed.from), edges(morphed.to));
-        let place: [f32; 4] =
-            std::array::from_fn(|edge| from[edge] + (to[edge] - from[edge]) * ahead);
-        let strength = if hold == 0 {
-            (along * 6.0).min(1.0)
-        } else {
-            1.0
-        } * (1.0 - ((along - 0.8) / 0.2).clamp(0.0, 1.0));
-        return (place, strength);
-    }
-    (
-        grown(frame, (1.0 - progress) * 22.0),
-        (progress * 4.0).min(1.0) * ((1.0 - progress) * 3.0).min(1.0),
-    )
-}
-
-fn brackets(painter: &mut impl skin::Painter, rectangle: [f32; 4], strength: f32) {
-    if strength <= 0.01 {
-        return;
-    }
-    let [left, top, right, bottom] = rectangle;
-    let arm = (((right - left).min(bottom - top)) * 0.2).clamp(6.0, 28.0);
-    let thick = 2.5;
-    let ring = ink(focus_border_rgba());
-    let core = faded(
-        mix_colors(ring, ThemeColor::rgb(255, 255, 255), 0.45),
-        strength,
-    );
-    let glow = faded(ring, 0.7 * strength);
-    for (x, y, across, down) in [
-        (left, top, 1.0, 1.0),
-        (right, top, -1.0, 1.0),
-        (right, bottom, -1.0, -1.0),
-        (left, bottom, 1.0, -1.0),
-    ] {
-        for (width, height) in [(arm * across, thick * down), (thick * across, arm * down)] {
-            let (x0, x1) = (x.min(x + width), x.max(x + width));
-            let (y0, y1) = (y.min(y + height), y.max(y + height));
-            painter.shaped(&skin::Shaped {
-                area: painted_area(x0, y0, x1, y1),
-                corners: skin::Corners::SQUARE,
-                fill: skin::Fill::Solid(core),
-                edge: None,
-                glow: Some(skin::Glow {
-                    offset: [0.0, 0.0],
-                    blur: 8.0,
-                    spread: 1.0,
-                    color: glow,
-                }),
-            });
-        }
-    }
-}
-
-const BEAM_POINTS: u32 = 24;
-
-fn beam(painter: &mut impl skin::Painter, frame: [f32; 4], button: [f32; 2], progress: f32) {
-    let strength = (progress * (1.0 - progress) * 4.0).clamp(0.0, 1.0);
-    if strength <= 0.02 {
-        return;
-    }
-    let from = [(frame[0] + frame[2]) / 2.0, (frame[1] + frame[3]) / 2.0];
-    let ring = ink(focus_border_rgba());
-    let light = mix_colors(ring, ThemeColor::rgb(255, 255, 255), 0.6);
-    let reach = (1.0 - progress).clamp(0.0, 1.0);
-    for index in 0..BEAM_POINTS {
-        let along = index as f32 / (BEAM_POINTS - 1) as f32;
-        let at = along * (0.25 + 0.75 * reach);
-        let x = from[0] + (button[0] - from[0]) * at;
-        let y = from[1] + (button[1] - from[1]) * at;
-        let size = 2.0 + 4.0 * along;
-        let shine = strength * (0.25 + 0.75 * along);
-        painter.shaped(&skin::Shaped {
-            area: painted_area(
-                x - size / 2.0,
-                y - size / 2.0,
-                x + size / 2.0,
-                y + size / 2.0,
-            ),
-            corners: skin::Corners::all(skin::Corner::Round(size / 2.0)),
-            fill: skin::Fill::Solid(faded(light, shine)),
-            edge: None,
-            glow: Some(skin::Glow {
-                offset: [0.0, 0.0],
-                blur: 10.0,
-                spread: 1.0,
-                color: faded(ring, 0.6 * shine),
-            }),
-        });
-    }
-}
-
-fn cathedral_jewels() -> [ThemeColor; 5] {
-    let ruby = ink(shell_rgba(|palette| palette.status.error));
-    let gold = ink(shell_rgba(|palette| palette.status.warning));
-    let emerald = ink(shell_rgba(|palette| palette.seed));
-    let sapphire = ink(focus_border_rgba());
-    let amethyst = mix_colors(sapphire, ruby, 0.50);
-    [ruby, gold, emerald, sapphire, amethyst]
-}
-
-fn cathedral_flourish(
-    painter: &mut impl skin::Painter,
-    subject: &Flourishing,
-    elapsed: u64,
-    frame: [f32; 4],
-    progress: f32,
-) {
-    let jewels = cathedral_jewels();
-    let gold = jewels[1];
-    let bright_gold = mix_colors(gold, ThemeColor::rgb(255, 255, 255), 0.42);
-    if let Some(toward) = subject.toward {
-        let strength = (progress * (1.0 - progress) * 4.0).clamp(0.0, 1.0);
-        if strength <= 0.02 {
-            return;
-        }
-        let centre = centre_of(subject.extent);
-        let button = [centre[0] + toward[0], centre[1] + toward[1]];
-        let from = [(frame[0] + frame[2]) / 2.0, (frame[1] + frame[3]) / 2.0];
-        let dx = button[0] - from[0];
-        let dy = button[1] - from[1];
-        let dist = dx.hypot(dy).max(1.0);
-        let perp = [-dy / dist, dx / dist];
-        let reach = (1.0 - progress).clamp(0.0, 1.0);
-        let count = 20_u32;
-        for index in 0..count {
-            let along = index as f32 / (count - 1) as f32;
-            let at = along * (0.28 + 0.72 * reach);
-            let lane = (index % 3) as f32 - 1.0;
-            let bow = (at * std::f32::consts::PI).sin() * lane * (14.0 * (1.0 - 0.55 * along));
-            let x = from[0] + dx * at + perp[0] * bow;
-            let y = from[1] + dy * at + perp[1] * bow;
-            let size = 3.5 + 4.5 * along;
-            let shine = strength * (0.30 + 0.70 * along);
-            let jewel = jewels[(index as usize) % jewels.len()];
-            let core = mix_colors(jewel, ThemeColor::rgb(255, 255, 255), 0.45);
-            painter.shaped(&skin::Shaped {
-                area: painted_area(
-                    x - size / 2.0,
-                    y - size / 2.0,
-                    x + size / 2.0,
-                    y + size / 2.0,
-                ),
-                corners: skin::Corners::all(skin::Corner::Cut(size / 2.0)),
-                fill: skin::Fill::Solid(faded(core, shine)),
-                edge: Some(skin::Edge {
-                    width: 1.0,
-                    color: faded(bright_gold, 0.75 * shine),
-                }),
-                glow: Some(skin::Glow {
-                    offset: [0.0, 0.0],
-                    blur: 10.0,
-                    spread: 1.0,
-                    color: faded(jewel, 0.65 * shine),
-                }),
-            });
-        }
-        let crown = 6.0 + 4.0 * strength;
-        painter.shaped(&skin::Shaped {
-            area: painted_area(
-                button[0] - crown / 2.0,
-                button[1] - crown / 2.0,
-                button[0] + crown / 2.0,
-                button[1] + crown / 2.0,
-            ),
-            corners: skin::Corners::all(skin::Corner::Cut(crown / 2.0)),
-            fill: skin::Fill::Solid(faded(bright_gold, strength)),
-            edge: None,
-            glow: Some(skin::Glow {
-                offset: [0.0, 0.0],
-                blur: 12.0,
-                spread: 1.5,
-                color: faded(gold, 0.75 * strength),
-            }),
-        });
-        return;
-    }
-
-    let (rectangle, strength) = brackets_at(subject, elapsed, frame, progress);
-    if strength <= 0.01 {
-        return;
-    }
-    let [left, top, right, bottom] = rectangle;
-    let arm = (((right - left).min(bottom - top)) * 0.18).clamp(8.0, 26.0);
-    let thick = 2.5;
-    let corner_jewels = [jewels[0], jewels[3], jewels[4], jewels[2]];
-    for (idx, (x, y, across, down)) in [
-        (left, top, 1.0, 1.0),
-        (right, top, -1.0, 1.0),
-        (right, bottom, -1.0, -1.0),
-        (left, bottom, 1.0, -1.0),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let jewel = corner_jewels[idx];
-        for (width, height) in [(arm * across, thick * down), (thick * across, arm * down)] {
-            let (x0, x1) = (x.min(x + width), x.max(x + width));
-            let (y0, y1) = (y.min(y + height), y.max(y + height));
-            painter.shaped(&skin::Shaped {
-                area: painted_area(x0, y0, x1, y1),
-                corners: skin::Corners::all(skin::Corner::Cut(1.0)),
-                fill: skin::Fill::Solid(faded(bright_gold, strength)),
-                edge: None,
-                glow: Some(skin::Glow {
-                    offset: [0.0, 0.0],
-                    blur: 9.0,
-                    spread: 1.0,
-                    color: faded(gold, 0.65 * strength),
-                }),
-            });
-        }
-        let gem = 9.0;
-        let gem_core = mix_colors(jewel, ThemeColor::rgb(255, 255, 255), 0.35);
-        painter.shaped(&skin::Shaped {
-            area: painted_area(x - gem / 2.0, y - gem / 2.0, x + gem / 2.0, y + gem / 2.0),
-            corners: skin::Corners::all(skin::Corner::Cut(gem / 2.0)),
-            fill: skin::Fill::Solid(faded(gem_core, strength)),
-            edge: Some(skin::Edge {
-                width: 1.0,
-                color: faded(bright_gold, 0.9 * strength),
-            }),
-            glow: Some(skin::Glow {
-                offset: [0.0, 0.0],
-                blur: 11.0,
-                spread: 1.0,
-                color: faded(jewel, 0.70 * strength),
-            }),
-        });
-    }
-}
-
-fn landing(subject: &Flourishing, elapsed: u64, progress: f32) -> f32 {
-    let arriving = match subject.moving {
-        WindowMove::Morphing(morphed) => !morphed.at(elapsed).holding,
-        WindowMove::Opening(_) | WindowMove::Unminimising { .. } => true,
-        _ => false,
-    };
-    if !arriving {
-        return 0.0;
-    }
-    let fraction = match subject.moving {
-        WindowMove::Morphing(morphed) => morphed
-            .morph
-            .transition()
-            .fraction(elapsed.saturating_sub(morphed.hold_micros())),
-        _ => subject.reveal.transition().fraction(elapsed),
-    };
-    let _ = progress;
-    let touch = ((fraction - LANDING_FROM) / 0.3).clamp(0.0, 1.0);
-    let rest = ((fraction - 0.75) / 0.25).clamp(0.0, 1.0);
-    touch * (1.0 - rest)
-}
-
-const LANDING_FROM: f32 = 0.45;
-
-fn landing_starts(subject: &Flourishing) -> Option<u64> {
-    let into = |duration: u64| (duration as f32 * LANDING_FROM) as u64;
-    match subject.moving {
-        WindowMove::Morphing(morphed) => {
-            Some(morphed.hold_micros() + into(morphed.morph.transition().duration_micros()))
-        }
-        WindowMove::Opening(_) | WindowMove::Unminimising { .. } => {
-            Some(into(subject.reveal.transition().duration_micros()))
-        }
-        _ => None,
-    }
-}
-
-const PUFFS: u32 = 3;
-
-fn cushion(painter: &mut impl skin::Painter, frame: [f32; 4], impact: f32) {
-    if impact <= 0.02 {
-        return;
-    }
-    let [left, _, right, bottom] = frame;
-    let width = right - left;
-    let middle = (left + right) / 2.0;
-    let spread = width * (0.42 + 0.14 * impact);
-    let depth = 6.0 + 8.0 * impact;
-    painter.shaped(&skin::Shaped {
-        area: painted_area(
-            middle - spread,
-            bottom - depth / 2.0,
-            middle + spread,
-            bottom + depth / 2.0,
-        ),
-        corners: skin::Corners::all(skin::Corner::Round(depth / 2.0)),
-        fill: skin::Fill::Solid(ThemeColor::rgba(0, 0, 0, (70.0 * impact) as u8)),
-        edge: None,
-        glow: Some(skin::Glow {
-            offset: [0.0, 2.0],
-            blur: 14.0,
-            spread: 2.0,
-            color: ThemeColor::rgba(0, 0, 0, (60.0 * impact) as u8),
-        }),
-    });
-    let puff = mix_colors(ink(panel_rgba()), ThemeColor::rgb(255, 255, 255), 0.25);
-    for side in [-1.0_f32, 1.0] {
-        for index in 0..PUFFS {
-            let out = 1.0 - impact;
-            let reach = 10.0 + 22.0 * out * (1.0 + index as f32 * 0.6);
-            let x = if side < 0.0 { left } else { right } + side * reach;
-            let y = bottom - 4.0 - out * 10.0 * (index as f32 + 1.0) * 0.7;
-            let size = 5.0 + 3.0 * index as f32;
-            painter.shaped(&skin::Shaped {
-                area: painted_area(
-                    x - size / 2.0,
-                    y - size / 2.0,
-                    x + size / 2.0,
-                    y + size / 2.0,
-                ),
-                corners: skin::Corners::all(skin::Corner::Round(size / 2.0)),
-                fill: skin::Fill::Solid(faded(puff, 0.75 * impact)),
-                edge: None,
-                glow: None,
-            });
-        }
-    }
-}
-
-fn faded(colour: ThemeColor, share: f32) -> ThemeColor {
-    colour.with_alpha(
-        (f32::from(colour.alpha()) * share)
-            .round()
-            .clamp(0.0, 255.0) as u8,
-    )
-}
-
-fn mix_colors(from: ThemeColor, to: ThemeColor, toward: f32) -> ThemeColor {
-    let [a, b] = [from.to_rgba(), to.to_rgba()];
-    let mix = |index: usize| {
-        (f32::from(a[index]) + (f32::from(b[index]) - f32::from(a[index])) * toward)
-            .round()
-            .clamp(0.0, 255.0) as u8
-    };
-    ThemeColor::rgba(mix(0), mix(1), mix(2), mix(3))
 }
 
 /// Whether a surface is on its way onto or off the screen at this moment,
@@ -3657,22 +2600,22 @@ pub(super) fn present_launch_frame(
             return None;
         }
         let mut track = motion.launches[index].track;
-        let moved = moved(
+        let moved = moved_part(
             motion,
             WindowMove::Opening(reveal),
             since,
             &mut track,
             frame.rectangle,
+            Part::Chrome,
         );
         motion.launches[index].track = track;
         let elapsed = motion.now.saturating_sub(since);
         Some((
             presentation_of(moved),
             presented_after(WindowMove::Opening(reveal), elapsed),
-            effect_after(WindowMove::Opening(reveal), elapsed),
         ))
     });
-    let Some((presentation, shown, effect)) = on_its_way else {
+    let Some((presentation, shown)) = on_its_way else {
         draw(elements);
         return;
     };
@@ -3681,7 +2624,7 @@ pub(super) fn present_launch_frame(
         state,
         frame.rectangle,
         presentation,
-        (shown, effect),
+        shown,
         None,
         draw,
     );
@@ -3716,21 +2659,19 @@ pub(super) fn push_departing_launch_frames(
                             asked: None,
                         };
                         let mut track = launch.track;
-                        let moved = moved(
+                        let moved = moved_part(
                             motion,
                             leaving,
                             launch.since,
                             &mut track,
                             launch.frame.rectangle,
+                            Part::Chrome,
                         );
                         motion.launches[index].track = track;
                         departing.push((
                             launch.frame,
                             presentation_of(moved),
-                            (
-                                presented_after(leaving, elapsed),
-                                effect_after(leaving, elapsed),
-                            ),
+                            presented_after(leaving, elapsed),
                             false,
                         ));
                     }
@@ -3764,22 +2705,6 @@ pub(super) fn push_departing_launch_frames(
                             opening,
                         };
                         let now = motion.now;
-                        // The window draws the effect's overlay, if it has
-                        // one, while its frame fades into it.
-                        let effect = opening.and_then(|moving| {
-                            let elapsed = now.saturating_sub(moving.since);
-                            let (effect, progress, _) = effect_after(moving.moving, elapsed)?;
-                            Some(WindowEffect {
-                                overlay: None,
-                                ..declared_effect(
-                                    motion,
-                                    effect,
-                                    progress,
-                                    launch.frame.rectangle,
-                                    effect_clock(elapsed),
-                                )
-                            })
-                        });
                         let at = handing.sample(now);
                         let unit = SCENE_UNITS_PER_PIXEL;
                         departing.push((
@@ -3793,7 +2718,7 @@ pub(super) fn push_departing_launch_frames(
                                     launch.frame.rectangle.y.saturating_mul(unit),
                                 ],
                                 translation: at.translation,
-                                effect,
+                                effect: None,
                                 track: Some(sampled_track(
                                     start,
                                     handover.duration_micros(),
@@ -3857,12 +2782,7 @@ impl HandOver {
                     + shown.offset[axis];
                 ((placed - origin[axis]) * unit).round() as i32
             }),
-            progress: self
-                .opening
-                .and_then(|moving| effect_after(moving.moving, now.saturating_sub(moving.since)))
-                .map_or(0, |(_, progress, _)| {
-                    (progress * 1_000.0).round().clamp(0.0, 1_000.0) as u16
-                }),
+            progress: 0,
         }
     }
 
@@ -3883,19 +2803,15 @@ impl HandOver {
         ]
     }
 
-    fn shown(&self, now: u64) -> (Presented, Option<(Effect, f32, f32)>) {
+    fn shown(&self, now: u64) -> Presented {
         let sample = self.sample(now);
         let unit = SCENE_UNITS_PER_PIXEL as f32;
-        (
-            Presented {
-                opacity: f32::from(sample.opacity) / 1_000.0,
-                scale: sample.scale.map(|share| share as f32 / 1_000.0),
-                offset: sample.translation.map(|offset| offset as f32 / unit),
-                anchor: [0.0, 0.0],
-            },
-            self.opening
-                .and_then(|moving| effect_after(moving.moving, now.saturating_sub(moving.since))),
-        )
+        Presented {
+            opacity: f32::from(sample.opacity) / 1_000.0,
+            scale: sample.scale.map(|share| share as f32 / 1_000.0),
+            offset: sample.translation.map(|offset| offset as f32 / unit),
+            anchor: [0.0, 0.0],
+        }
     }
 }
 
@@ -3904,7 +2820,7 @@ fn present_frame_on_its_way(
     state: &DesktopState,
     extent: Rect,
     presentation: ScenePresentation,
-    shown: (Presented, Option<(Effect, f32, f32)>),
+    shown: Presented,
     claims: Option<bool>,
     draw: impl FnOnce(&mut Vec<SolidSceneElement>),
 ) {
@@ -3925,7 +2841,7 @@ fn present_frame_on_its_way(
             solid.pointer_opaque = false;
         }
     }
-    present_moved_solids(elements, from, shown.0, shown.1, extent, &state.outputs);
+    present_moved_solids(elements, from, shown, extent, &state.outputs);
 }
 
 /// ClippedSkinScope keeps skin boxes in the transformed solids list instead of sending them

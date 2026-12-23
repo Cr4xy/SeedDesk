@@ -739,6 +739,26 @@ impl ChatSession {
                                 // decode, so a consumed operation is never replayed.
                                 self.commit_provider_delivery(runner, chat);
                             }
+                            // Only this correlated refusal proves the original
+                            // input never arrived. Keep its outbox identity
+                            // for the replacement account. An accepted turn
+                            // instead continues from its existing history.
+                            if handled
+                                && delivery_evidence == ProviderDeliveryEvidence::SubmitRefused
+                                && chat.status == ChatStatus::ModelAccessLimited
+                            {
+                                let id = runner
+                                    .pending
+                                    .front()
+                                    .and_then(PendingMessage::outbox_id)
+                                    .context("the refused model request lost its outbox item")?
+                                    .to_owned();
+                                self.transition_runner_front_dispatch_state(
+                                    runner,
+                                    &id,
+                                    crate::ProviderDispatchState::Ready,
+                                )?;
+                            }
                             self.rearm_retry_after_turn(runner)?;
                             changed = true;
                         }

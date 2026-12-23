@@ -753,7 +753,7 @@ const DESKTOP_MENU: [&str; 6] = [
     "Open Terminal Here",
     "Open Desktop Folder",
     "Change background",
-    "Settings",
+    "Displays & Power",
 ];
 
 fn desktop_menu_rows(session: &mut HeadlessSession) -> Vec<String> {
@@ -770,7 +770,7 @@ fn desktop_menu_rows(session: &mut HeadlessSession) -> Vec<String> {
 fn settings_panel(session: &mut HeadlessSession) -> bool {
     !session
         .inventory()
-        .all(|node| node.role == "panel" && node.label == "Settings")
+        .all(|node| node.role == "panel" && node.label == "Displays & Power")
         .is_empty()
 }
 
@@ -818,6 +818,6 @@ fn the_desktop_menu_is_walked_with_the_arrow_keys_and_acts_on_the_row_it_stands_
     );
     assert!(
         settings_panel(&mut session),
-        "the sixth Down did not stand on Settings, or Enter did not open it"
+        "the sixth Down did not stand on Displays & Power, or Enter did not open it"
     );
 }

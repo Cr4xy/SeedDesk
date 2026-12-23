@@ -22,9 +22,20 @@ icon = "icon.png"
 open_path = true
 
 # The pictures this app opens when nobody chose another: the one format it
-# saves.
+# saves first, and then the others it reads, which it saves as a PNG beside
+# the file they came from.
 [opens]
-types = ["image/png", "image/x-png"]
+types = [
+    "image/png",
+    "image/x-png",
+    "image/jpeg",
+    "image/webp",
+    "image/gif",
+    "image/bmp",
+    "image/x-ms-bmp",
+    "image/x-icon",
+    "image/vnd.microsoft.icon",
+]
 
 [locales.de]
 title = "Zeichnen"

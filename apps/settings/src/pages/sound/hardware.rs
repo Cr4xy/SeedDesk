@@ -481,6 +481,21 @@ impl Follower {
     }
 }
 
+/// The USB device behind each of `cards` that is one, by the card's number in
+/// the kernel.
+#[must_use]
+pub fn usb_devices(
+    cards: &[CardInfo],
+    usb_device_of_card: &dyn Fn(u32) -> Option<PathBuf>,
+) -> BTreeMap<u32, PathBuf> {
+    cards
+        .iter()
+        .filter_map(card_number)
+        .filter_map(|card| Some((card, usb_device_of_card(card)?)))
+        .collect()
+}
+
+/// Asks the kernel's own tree, which may wait on it: never on a window's thread.
 #[must_use]
 pub fn usb_device_of_sound_card(card: u32) -> Option<PathBuf> {
     // The card sits inside its USB interface, which sits inside the device.

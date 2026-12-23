@@ -183,6 +183,10 @@ fn test_wasm_module(bytes: &[u8]) -> seeddesk_ui::appearance::theme::BundleWasmM
             toolchain_pin: "1.95.0".into(),
             source_sha256: "0".repeat(64),
         },
+        uses_pointer: false,
+        deforms_windows: false,
+        chrome_slots: Vec::new(),
+        links_controls: false,
         allowed_layers: vec![WasmDecorationLayer::Background],
     }
 }
@@ -490,10 +494,21 @@ fn bundled(id: &str, picture_path: &str) -> Theme {
             wgsl_path: "materials/glow.wgsl".into(),
             sha256: bundle::sha256_hex(SHADER.as_bytes()),
             ping_pong_id: None,
+            ping_pong_format: None,
+            ping_pong_scale: None,
+            read_ping_pong_id: None,
             quality_cost: 1,
             kept_under_reduce_motion: false,
+            uniforms: [0.0; 16],
+            uses_clock: false,
+            uses_pointer: false,
+            uses_rain: false,
+            reads_screen: false,
         }],
         wasm: None,
+        accent: None,
+        background_image: None,
+        fonts: seeddesk_ui::appearance::theme::BundleFonts::default(),
     });
     theme
 }
@@ -813,6 +828,9 @@ fn one_asset_bundle(
         }],
         materials: Vec::new(),
         wasm: None,
+        accent: None,
+        background_image: None,
+        fonts: seeddesk_ui::appearance::theme::BundleFonts::default(),
     }
 }
 
@@ -973,8 +991,8 @@ fn an_external_theme_is_held_to_the_strict_asset_count_and_total() {
     );
     assert_eq!(
         refusal,
-        "The pictures, fonts, meshes and sounds of the theme bundle together hold more than \
-         64 MiB, the most a theme from an external repository may hold."
+        "The pictures, fonts, meshes, sounds and text documents of the theme bundle together hold \
+         more than 64 MiB, the most a theme from an external repository may hold."
     );
 }
 
@@ -1289,6 +1307,136 @@ fn a_picture_with_scripting_is_refused_for_what_it_holds() {
 }
 
 #[test]
+fn text_bundle_assets_validate_utf8_nul_and_trust_budgets() {
+    use seeddesk_ui::appearance::theme::{AssetDecodeBudgets, BundleAsset, BundleAssetKind};
+    let story = b"The night ferry crosses the harbour.\n";
+    let spec = one_asset_bundle(BundleAssetKind::Text, story.len() as u64, story);
+    for trust in [CO_DEV, EXTERNAL] {
+        let collected = bundle::collect(&spec, trust, |_| Ok(story.to_vec()))
+            .expect("valid UTF-8 text document is accepted");
+        assert_eq!(collected["assets/file"], story);
+    }
+
+    for bad in [&b"hello\0world"[..], &[0x68, 0x69, 0xFF, 0xFE][..]] {
+        let spec = one_asset_bundle(BundleAssetKind::Text, bad.len() as u64, bad);
+        for trust in [CO_DEV, EXTERNAL] {
+            let refusal = expect_collect_refused(
+                &spec,
+                trust,
+                |_| Ok(bad.to_vec()),
+                "invalid UTF-8 or NUL text document is refused",
+            );
+            assert_eq!(
+                refusal,
+                "The text document file \"assets/file\" in the theme bundle is damaged or not in \
+                 a supported format."
+            );
+        }
+    }
+
+    // Over STRICT_UNTRUSTED (512 KiB) but within DEFAULT (1 MiB): accepted for CoDev, refused for External.
+    let large = vec![b'a'; (AssetDecodeBudgets::STRICT_UNTRUSTED.max_text_bytes + 1) as usize];
+    let spec = one_asset_bundle(BundleAssetKind::Text, large.len() as u64, &large);
+    assert!(bundle::collect(&spec, CO_DEV, |_| Ok(large.clone())).is_ok());
+    let refusal = expect_collect_refused(
+        &spec,
+        EXTERNAL,
+        |_| Ok(large.clone()),
+        "external text asset over strict budget is refused",
+    );
+    assert!(
+        refusal.contains("text document") && refusal.contains("512 KiB"),
+        "{refusal}"
+    );
+
+    // Cumulative text bytes are capped per bundle (2 MiB strict / 4 MiB default).
+    let chunk = vec![b'a'; AssetDecodeBudgets::STRICT_UNTRUSTED.max_text_bytes as usize];
+    let mut multi = one_asset_bundle(BundleAssetKind::Text, chunk.len() as u64, &chunk);
+    multi.assets = (0..5)
+        .map(|idx| BundleAsset {
+            id: format!("text-{idx}"),
+            path: format!("text/page-{idx}.txt"),
+            ..multi.assets[0].clone()
+        })
+        .collect();
+    multi.validate().expect("2.5 MiB fits default 4 MiB cap");
+    assert!(bundle::collect(&multi, CO_DEV, |_| Ok(chunk.clone())).is_ok());
+    let refusal = expect_collect_refused(
+        &multi,
+        EXTERNAL,
+        |_| Ok(chunk.clone()),
+        "external text total over 2 MiB is refused",
+    );
+    assert!(refusal.contains("2 MiB"), "{refusal}");
+}
+
+#[test]
+fn background_image_requires_decodable_non_interlaced_png() {
+    use seeddesk_ui::appearance::theme::{BundleAssetKind, BundleBackgroundImage};
+
+    const VALID_1X1_PNG: &[u8] = &[
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f,
+        0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x10,
+        0x54, 0x32, 0xfe, 0x0f, 0x00, 0x02, 0x14, 0x01, 0x66, 0x04, 0xe0, 0xde, 0x7f, 0x00, 0x00,
+        0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+    let with_bg = |bytes: &[u8]| {
+        let mut spec = one_asset_bundle(BundleAssetKind::Texture, bytes.len() as u64, bytes);
+        let id = spec.assets[0].id.clone();
+        spec.background_image = Some(BundleBackgroundImage {
+            asset: id,
+            rotate_portrait: false,
+        });
+        spec
+    };
+
+    // Valid decodable non-interlaced PNG passes for both trust levels.
+    let valid_spec = with_bg(VALID_1X1_PNG);
+    for trust in [CO_DEV, EXTERNAL] {
+        bundle::collect(&valid_spec, trust, |_| Ok(VALID_1X1_PNG.to_vec()))
+            .expect("valid non-interlaced PNG background image is accepted");
+    }
+
+    // JPEG background image is refused as unsupported background image format.
+    let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xC0, 0, 11, 8];
+    jpeg.extend(16_u16.to_be_bytes());
+    jpeg.extend(16_u16.to_be_bytes());
+    jpeg.extend([1, 1, 0x11, 0]);
+    let jpeg_spec = with_bg(&jpeg);
+    let refusal = expect_collect_refused(
+        &jpeg_spec,
+        CO_DEV,
+        |_| Ok(jpeg.clone()),
+        "JPEG background image is refused",
+    );
+    assert!(refusal.contains("non-interlaced PNG"), "{refusal}");
+
+    // Interlaced PNG background image is refused.
+    let mut interlaced = png(16, 16, 64);
+    interlaced[28] = 1;
+    let interlaced_spec = with_bg(&interlaced);
+    let refusal = expect_collect_refused(
+        &interlaced_spec,
+        CO_DEV,
+        |_| Ok(interlaced.clone()),
+        "interlaced PNG background image is refused",
+    );
+    assert!(refusal.contains("non-interlaced PNG"), "{refusal}");
+
+    // Header-only / corrupt PNG (no valid IDAT/IEND) is refused as damaged.
+    let corrupt = png(16, 16, 64);
+    let corrupt_spec = with_bg(&corrupt);
+    let refusal = expect_collect_refused(
+        &corrupt_spec,
+        CO_DEV,
+        |_| Ok(corrupt.clone()),
+        "corrupt PNG background image is refused",
+    );
+    assert!(refusal.contains("damaged"), "{refusal}");
+}
+
+#[test]
 fn ending_a_preview_removes_it_even_when_the_selection_cannot_be_restored() {
     let home = tempfile::tempdir().unwrap();
     commit_delta(home.path(), 'a', "candidate", "active", "original");
@@ -1528,5 +1676,110 @@ fn a_restore_the_desktop_did_not_save_is_reported_as_failed() {
     assert!(
         format!("{error:#}").contains("Another appearance change is being saved."),
         "{error:#}"
+    );
+}
+
+#[test]
+fn preview_and_install_validate_bundle_fonts_and_sample_audio_wav_bounds() {
+    use seeddesk_ui::appearance::theme::{
+        sounds::{Sound, Sounds},
+        BundleAssetKind, BundleFonts, Face,
+    };
+
+    let make_pcm16_wav = |rate: u32, samples: &[i16]| {
+        let data_bytes = (samples.len() * 2) as u32;
+        let mut out = Vec::with_capacity(44 + data_bytes as usize);
+        out.extend_from_slice(b"RIFF");
+        out.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+        out.extend_from_slice(b"WAVEfmt ");
+        out.extend_from_slice(&16_u32.to_le_bytes());
+        out.extend_from_slice(&1_u16.to_le_bytes());
+        out.extend_from_slice(&1_u16.to_le_bytes());
+        out.extend_from_slice(&rate.to_le_bytes());
+        out.extend_from_slice(&(rate * 2).to_le_bytes());
+        out.extend_from_slice(&2_u16.to_le_bytes());
+        out.extend_from_slice(&16_u16.to_le_bytes());
+        out.extend_from_slice(b"data");
+        out.extend_from_slice(&data_bytes.to_le_bytes());
+        for &s in samples {
+            out.extend_from_slice(&s.to_le_bytes());
+        }
+        out
+    };
+
+    // 1. Valid TTF font passes collect/verify; WOFF2 and truncated/corrupt fonts are refused.
+    let valid_ttf = Face::Orbitron.proportional_bytes().unwrap();
+    let mut font_spec = one_asset_bundle(BundleAssetKind::Font, valid_ttf.len() as u64, valid_ttf);
+    font_spec.fonts = BundleFonts {
+        interface: Some("file".into()),
+        heading: None,
+        display: None,
+        monospace: None,
+    };
+    let collected = bundle::collect(&font_spec, CO_DEV, |_| Ok(valid_ttf.to_vec()))
+        .expect("valid TTF font passes preview collect");
+    bundle::verify(&font_spec, EXTERNAL, &collected).expect("valid TTF passes external verify");
+
+    let woff2 = b"wOF2\x00\x01\x00\x00\x00\x00\x00\x20";
+    let woff_spec = one_asset_bundle(BundleAssetKind::Font, 1024, woff2);
+    let err = bundle::collect(&woff_spec, CO_DEV, |_| Ok(woff2.to_vec())).unwrap_err();
+    assert!(
+        err.to_string().contains("TrueType or OpenType"),
+        "unexpected refusal: {err}"
+    );
+
+    let corrupt_ttf = b"\x00\x01\x00\x00not-real-sfnt-tables";
+    let corrupt_spec = one_asset_bundle(BundleAssetKind::Font, 1024, corrupt_ttf);
+    assert!(bundle::collect(&corrupt_spec, CO_DEV, |_| Ok(corrupt_ttf.to_vec())).is_err());
+
+    // 2. Sound::Sample WAV validation: valid <=3s WAV passes; >3s WAV, NaN float WAV, and non-WAV
+    //    (Ogg) are refused when referenced by Sound::Sample.
+    let mut sounds = Sounds::original();
+    sounds.notification = Sound::Sample {
+        asset: "file".into(),
+        gain: 0.25,
+        variation: None,
+        stereo: false,
+    };
+
+    let valid_wav = make_pcm16_wav(48_000, &vec![400_i16; 4_800]);
+    let wav_spec = one_asset_bundle(BundleAssetKind::Audio, valid_wav.len() as u64, &valid_wav);
+    let audio_files =
+        bundle::collect_for_sounds(&wav_spec, Some(&sounds), CO_DEV, |_| Ok(valid_wav.clone()))
+            .expect("valid sample WAV passes collect");
+    bundle::verify_for_sounds(&wav_spec, Some(&sounds), EXTERNAL, &audio_files)
+        .expect("valid sample WAV passes external verify");
+
+    let too_long_wav = make_pcm16_wav(8_000, &vec![100_i16; 8_000 * 3 + 16]);
+    let long_spec = one_asset_bundle(
+        BundleAssetKind::Audio,
+        too_long_wav.len() as u64,
+        &too_long_wav,
+    );
+    let err = bundle::collect_for_sounds(&long_spec, Some(&sounds), CO_DEV, |_| {
+        Ok(too_long_wav.clone())
+    })
+    .unwrap_err();
+    assert!(
+        err.to_string().contains("longer than"),
+        "expected over-duration refusal, got: {err}"
+    );
+
+    // Non-WAV FLAC header (passes generic validate_audio_header) is refused for Sound::Sample.
+    let mut flac = Vec::with_capacity(42);
+    flac.extend_from_slice(b"fLaC");
+    flac.push(0x80); // last metadata block, type 0 = STREAMINFO
+    flac.extend_from_slice(&[0x00, 0x00, 0x22]); // 34 bytes
+    flac.extend_from_slice(&[0u8; 10]); // block/frame sizes
+                                        // sample_rate = 48_000 (20 bits), channels-1 = 0 (3 bits), bps-1 = 15 (5 bits), total_samples = 4800 (36 bits)
+    let packed: u64 = (48_000_u64 << 44) | (15_u64 << 36) | 4_800_u64;
+    flac.extend_from_slice(&packed.to_be_bytes());
+    flac.extend_from_slice(&[0u8; 16]); // MD5
+    let flac_spec = one_asset_bundle(BundleAssetKind::Audio, 1024, &flac);
+    let err = bundle::collect_for_sounds(&flac_spec, Some(&sounds), CO_DEV, |_| Ok(flac.clone()))
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("WAV"),
+        "expected WAV format refusal, got: {err}"
     );
 }

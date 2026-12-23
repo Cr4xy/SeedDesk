@@ -1,6 +1,6 @@
 //! The themes built into SeedDesk.
 
-use super::{Scheme, Theme, ORIGINAL_NAME};
+use super::{Scheme, Theme};
 use std::sync::OnceLock;
 
 /// One theme built into SeedDesk: the name a preference stores, and its file.
@@ -10,153 +10,32 @@ pub struct Shipped {
     pub file: &'static str,
 }
 
-/// Every theme SeedDesk ships, Original first (carried in every app so standalone apps still draw
-/// them). [`carried`] returns this list everywhere except style-gallery draft fixtures; tests
-/// enforce format, name, and readability.
-pub const SHIPPED: &[Shipped] = &[
-    Shipped {
-        name: ORIGINAL_NAME,
-        file: include_str!("../../../themes/original.json"),
-    },
-    // A calm light look of warm paper and dark ink, which keeps its own
-    // accent: its surfaces were each given their own colour. Its windows
-    // unroll from the top and burn away, rustling and crackling.
-    Shipped {
-        name: "paper",
-        file: include_str!("../../../themes/paper.json"),
-    },
-    // A cold, luminous dark look of cyan light on deep blue-black, cut
-    // corners and still scanlines, which keeps its own accent. Its windows
-    // switch on and off as a tube's picture does.
-    Shipped {
-        name: "sci-fi",
-        file: include_str!("../../../themes/sci-fi.json"),
-    },
-    // A cosy light look of cream, walnut and burnt orange, with its own
-    // accent, whose windows plop onto the cushions and sink into the carpet.
-    Shipped {
-        name: "conversation-pit",
-        file: include_str!("../../../themes/conversation-pit.json"),
-    },
-    // Afterglow pairs apricot and plum with a striped sunset over a lagoon.
-    Shipped {
-        name: "afterglow",
-        file: include_str!("../../../themes/afterglow.json"),
-    },
-    // Obsidian Urushi lacquer mended with hammered molten gold, editorial
-    // serif headings and koto singing-bowl sounds, keeping its own accent.
-    Shipped {
-        name: "kintsugi",
-        file: include_str!("../../../themes/kintsugi.json"),
-    },
-    // Kōhaku pairs celadon and vermilion with a print of two circling koi.
-    Shipped {
-        name: "kohaku",
-        file: include_str!("../../../themes/kohaku.json"),
-    },
-    // Luminous cathedral stained glass on deep midnight sapphire, with a
-    // Gothic rose-window living background, leaded-glass chrome across every
-    // surface, glass-harmonica chimes and its own jewel accent palette.
-    Shipped {
-        name: "vitrail",
-        file: include_str!("../../../themes/vitrail.json"),
-    },
-    // A two-colour book with an illuminated initial and type that flows around windows.
-    Shipped {
-        name: "letterpress",
-        file: include_str!("../../../themes/letterpress.json"),
-    },
-    // Woven sailcloth carries a pull from the grip to the free corners.
-    Shipped {
-        name: "sailcloth",
-        file: include_str!("../../../themes/sailcloth.json"),
-    },
-    // An enamel instrument panel with mechanically linked window buttons.
-    Shipped {
-        name: "escapement",
-        file: include_str!("../../../themes/escapement.json"),
-    },
-    // A tidal basin where windows displace water and waves meet the shore.
-    Shipped {
-        name: "tidepool",
-        file: include_str!("../../../themes/tidepool.json"),
-    },
-    // A miniature railway crossing the hills at dusk, in enamel and copper.
-    Shipped {
-        name: "night-freight",
-        file: include_str!("../../../themes/night-freight.json"),
-    },
-    // A cobalt blueprint measuring the clear spans between windows.
-    Shipped {
-        name: "drafting-room",
-        file: include_str!("../../../themes/drafting-room.json"),
-    },
-    // A cut-paper heron stalking the amber shallows at dusk.
-    Shipped {
-        name: "lantern-theatre",
-        file: include_str!("../../../themes/lantern-theatre.json"),
-    },
-    // A dark optical bench with a prism and polished window edges.
-    Shipped {
-        name: "spectrum",
-        file: include_str!("../../../themes/spectrum.json"),
-    },
-    // A hand-tinted marine chart where two islands can share a sandbar.
-    Shipped {
-        name: "archipelago",
-        file: include_str!("../../../themes/archipelago.json"),
-    },
-    // A magnetic instrument under glass with brass pivots and luminous iron.
-    Shipped {
-        name: "lodestone",
-        file: include_str!("../../../themes/lodestone.json"),
-    },
-    // A walnut zither picked by the corner of a moving window.
-    Shipped {
-        name: "soundboard",
-        file: include_str!("../../../themes/soundboard.json"),
-    },
-    // Three mineral strata settling on window ledges under smoked glass.
-    Shipped {
-        name: "hourglass",
-        file: include_str!("../../../themes/hourglass.json"),
-    },
-    // A galloping fox cut into a strip of twilight.
-    Shipped {
-        name: "zoetrope",
-        file: include_str!("../../../themes/zoetrope.json"),
-    },
-    // A lacquer loom weaves the exchanges of ordinary windows into silk.
-    Shipped {
-        name: "bobbin",
-        file: include_str!("../../../themes/bobbin.json"),
-    },
-    // A citrus espalier reaching for daylight between the windows.
-    Shipped {
-        name: "orangery",
-        file: include_str!("../../../themes/orangery.json"),
-    },
-    // An ink swift made of smaller birds above the last light on an estuary.
-    Shipped {
-        name: "murmuration",
-        file: include_str!("../../../themes/murmuration.json"),
-    },
-    // Pearl studs and fitted walnut pieces across a dark writing desk.
-    Shipped {
-        name: "marquetry",
-        file: include_str!("../../../themes/marquetry.json"),
-    },
-    // A clothbound lake atlas whose leaves gather against the next window.
-    Shipped {
-        name: "concertina",
-        file: include_str!("../../../themes/concertina.json"),
-    },
-    // Carry a stencil over blue emulsion and rinse it to reveal the print.
-    Shipped {
-        name: "cyanotype",
-        file: include_str!("../../../themes/cyanotype.json"),
-    },
-];
+/// Slice of `(relative_path, bytes)` sidecar entries carried by one packaged theme.
+pub type ShippedBundleFiles = &'static [(&'static str, &'static [u8])];
+
+// `SHIPPED` and `SHIPPED_BUNDLE_FILES`, which `build.rs` writes from what `themes/` holds.
+include!(concat!(env!("OUT_DIR"), "/shipped_themes.rs"));
+
+/// Sidecar bundle files (`(relative_path, bytes)`) auto-discovered from
+/// `themes/<name>/` for built-in packaged themes, or an empty slice when the
+/// theme carries no sidecar files.
+#[must_use]
+pub fn shipped_bundle_files(theme_name: &str) -> ShippedBundleFiles {
+    SHIPPED_BUNDLE_FILES
+        .iter()
+        .find(|(name, _)| *name == theme_name)
+        .map_or(&[], |(_, files)| *files)
+}
+
+/// Looks up one auto-discovered sidecar file inside `themes/<theme_name>/` by
+/// its bundle-relative POSIX path, or `None` when absent.
+#[must_use]
+pub fn shipped_bundle_file(theme_name: &str, relative_path: &str) -> Option<&'static [u8]> {
+    shipped_bundle_files(theme_name)
+        .iter()
+        .find(|(path, _)| *path == relative_path)
+        .map(|(_, bytes)| *bytes)
+}
 
 /// The themes a program carries, each parsed on first use: a file that could
 /// not be read is nothing, and the tests refuse such a file before it ships.
@@ -167,7 +46,7 @@ pub(super) struct Carried {
 }
 
 impl Carried {
-    fn of(themes: Vec<Shipped>, draft: Option<&'static str>) -> Self {
+    pub(super) fn of(themes: Vec<Shipped>, draft: Option<&'static str>) -> Self {
         let parsed = std::iter::repeat_with(OnceLock::new)
             .take(themes.len())
             .collect();
@@ -187,11 +66,7 @@ impl Carried {
     /// gallery.
     pub(super) fn with_draft(&self, file: &'static str) -> Result<Self, String> {
         let theme = Theme::parse(file)?;
-        if theme.name == super::probe::NAME
-            || theme
-                .name
-                .starts_with(crate::appearance::effect::GALLERY_PREFIX)
-        {
+        if theme.name == super::probe::NAME {
             return Err(format!(
                 "The theme {:?} takes a name the style gallery keeps for the themes it generates.",
                 theme.name
@@ -254,7 +129,7 @@ static DRAFTED: OnceLock<Carried> = OnceLock::new();
 
 /// Every theme this program carries, in the order a person is offered them:
 /// [`SHIPPED`], and in a style gallery fixture drawing a draft theme, that
-/// draft where it ships once it is named there.
+/// draft in the place of the shipped theme it names, or after them all.
 #[must_use]
 pub fn carried() -> &'static [Shipped] {
     carried_here().themes()
@@ -312,6 +187,7 @@ pub(super) fn original() -> &'static Theme {
 
 #[cfg(test)]
 mod tests {
+    use super::super::ORIGINAL_NAME;
     use super::*;
 
     #[test]

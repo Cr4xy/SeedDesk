@@ -1,5 +1,48 @@
 use super::*;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EverydayShortcut {
+    NewChat,
+    Settings,
+    NextWaitingChat,
+}
+
+impl EverydayShortcut {
+    fn of(keysym: Keysym, modifiers: Modifiers) -> Option<Self> {
+        if modifiers.shift || modifiers.logo {
+            return None;
+        }
+        match (modifiers.ctrl, modifiers.alt, keysym) {
+            (true, false, Keysym::n | Keysym::N) => Some(Self::NewChat),
+            (true, false, Keysym::comma) => Some(Self::Settings),
+            (false, true, Keysym::a | Keysym::A) => Some(Self::NextWaitingChat),
+            _ => None,
+        }
+    }
+}
+
+/// The Menu key, and Shift+F10 for keyboards without one.
+fn opens_chat_menu(keysym: Keysym, modifiers: Modifiers) -> bool {
+    !modifiers.ctrl
+        && !modifiers.alt
+        && !modifiers.logo
+        && (keysym == Keysym::Menu || (keysym == Keysym::F10 && modifiers.shift))
+}
+
+/// The page Tab, or Shift+Tab, leads to from `page`, round in the order the tabs stand.
+fn settings_page_after(page: SettingsPage, backwards: bool) -> SettingsPage {
+    const ORDER: [SettingsPage; 5] = [
+        SettingsPage::General,
+        SettingsPage::Storage,
+        SettingsPage::Providers,
+        SettingsPage::Backup,
+        SettingsPage::Servers,
+    ];
+    let place = ORDER.iter().position(|at| *at == page).unwrap_or(0);
+    let step = if backwards { ORDER.len() - 1 } else { 1 };
+    ORDER[(place + step) % ORDER.len()]
+}
+
 impl Mutator {
     pub(super) fn repeat_place(&self) -> Option<RepeatPlace> {
         if self.keep_going_dialog.is_some() {
@@ -140,6 +183,11 @@ impl Mutator {
                 return;
             }
         }
+        if opens_chat_menu(event.keysym, self.modifiers) && self.vm_screen_window.is_none() {
+            self.held_key = None;
+            self.open_chat_menu_from_keyboard();
+            return;
+        }
         // The keyboard ring answers before anything else the window does with
         // a key, the cards included: it is how a card is answered from the
         // keyboard at all.
@@ -163,6 +211,9 @@ impl Mutator {
             if event.keysym == Keysym::Escape {
                 self.close_window();
             }
+            return;
+        }
+        if self.everyday_shortcut(event.keysym) {
             return;
         }
         if self.active_pending_diagnostic().is_some() {
@@ -443,10 +494,10 @@ impl Mutator {
                 return;
             }
             match event.keysym {
-                Keysym::Up => self.scroll_merge_manager(-1),
-                Keysym::Page_Up => self.scroll_merge_manager(-8),
-                Keysym::Down => self.scroll_merge_manager(1),
-                Keysym::Page_Down => self.scroll_merge_manager(8),
+                Keysym::Up => self.scroll_manager_page(-1),
+                Keysym::Page_Up => self.scroll_manager_page(-8),
+                Keysym::Down => self.scroll_manager_page(1),
+                Keysym::Page_Down => self.scroll_manager_page(8),
                 _ => {}
             }
             return;
@@ -615,6 +666,49 @@ impl Mutator {
             }
             _ => {}
         }
+    }
+
+    /// Ctrl+N, Ctrl+comma and Alt+A: the New chat button, Settings and the attention sign from
+    /// anywhere in the window. A card over the whole window and a field holding text its
+    /// closing would drop keep the keys; a chat's own card keeps all but Alt+A, which leaves
+    /// that chat for the next waiting one as the sign does.
+    fn everyday_shortcut(&mut self, keysym: Keysym) -> bool {
+        let Some(shortcut) = EverydayShortcut::of(keysym, self.modifiers) else {
+            return false;
+        };
+        if self.window_question.is_some()
+            || self.pending_flake_sign_off.is_some()
+            || self.review_pr.is_some()
+            || self.keep_going_dialog.is_some()
+            || self.picker.is_some()
+            || self.template_dialog.is_some()
+            || self.rename.is_some()
+            || (shortcut != EverydayShortcut::NextWaitingChat
+                && (self.modal_consent_open() || self.window_control_panel_is_open()))
+        {
+            return false;
+        }
+        self.held_key = None;
+        if shortcut == EverydayShortcut::NextWaitingChat && self.attention_chats().is_empty() {
+            return true;
+        }
+        self.cancel_restart_confirmation();
+        self.close_chat_menu();
+        self.close_picture_menu();
+        self.close_handover_menu();
+        self.close_usage_menu();
+        self.close_account_menu();
+        self.close_chat_settings_menu();
+        self.close_changed_files();
+        self.close_picture_viewer();
+        self.close_flake_gate();
+        self.close_plan_view();
+        match shortcut {
+            EverydayShortcut::NewChat => self.open_picker(),
+            EverydayShortcut::Settings => self.select_settings(),
+            EverydayShortcut::NextWaitingChat => self.cycle_attention_chat(),
+        }
+        true
     }
 
     pub(super) fn caret_line_bounds(&self) -> Range<usize> {
@@ -788,10 +882,18 @@ impl Mutator {
     }
 
     pub(super) fn handle_settings_key(&mut self, event: KeyEvent) {
+        // Shift+Tab arrives as a keysym of its own from most layouts.
+        let backwards = event.keysym == Keysym::ISO_Left_Tab || self.modifiers.shift;
+        let keysym = if event.keysym == Keysym::ISO_Left_Tab {
+            Keysym::Tab
+        } else {
+            event.keysym
+        };
+        let next_page = settings_page_after(self.settings.page, backwards);
         if self.settings.page == SettingsPage::Backup {
-            match event.keysym {
+            match keysym {
                 Keysym::Return | Keysym::KP_Enter => self.start_backup(),
-                Keysym::Tab => self.select_settings_page(SettingsPage::Servers),
+                Keysym::Tab => self.select_settings_page(next_page),
                 Keysym::Down | Keysym::Page_Down => self.scroll_settings(1),
                 Keysym::Up | Keysym::Page_Up => self.scroll_settings(-1),
                 _ => {}
@@ -799,15 +901,25 @@ impl Mutator {
             return;
         }
         if self.settings.page == SettingsPage::Providers {
-            match self.settings.providers_key(event.keysym) {
+            match self.settings.providers_key(keysym) {
                 ProvidersKey::ExecutablePath => {}
-                // Tab leads from the name to the email; from there it
-                // leaves the page as it does from every field here.
+                // Tab leads from the name to the email, and Shift+Tab back;
+                // from there it leaves the page as it does from every field
+                // here.
                 ProvidersKey::GitIdentity
-                    if event.keysym == Keysym::Tab
-                        && self.settings.git_identity_field() == Some(GitIdentityField::Name) =>
+                    if keysym == Keysym::Tab
+                        && self.settings.git_identity_field()
+                            == Some(if backwards {
+                                GitIdentityField::Email
+                            } else {
+                                GitIdentityField::Name
+                            }) =>
                 {
-                    self.focus_git_identity_field(GitIdentityField::Email);
+                    self.focus_git_identity_field(if backwards {
+                        GitIdentityField::Name
+                    } else {
+                        GitIdentityField::Email
+                    });
                     return;
                 }
                 ProvidersKey::GitIdentity => {}
@@ -824,8 +936,8 @@ impl Mutator {
             if self.settings.provider_path_edit.is_none()
                 && self.settings.git_identity_field().is_none()
             {
-                match event.keysym {
-                    Keysym::Tab => self.select_settings_page(SettingsPage::Backup),
+                match keysym {
+                    Keysym::Tab => self.select_settings_page(next_page),
                     Keysym::Down | Keysym::Page_Down => self.scroll_settings(1),
                     Keysym::Up | Keysym::Page_Up => self.scroll_settings(-1),
                     _ => {}
@@ -848,7 +960,7 @@ impl Mutator {
             }
         }
         let command = mutator_text_field_command(event.keysym, self.modifiers);
-        match event.keysym {
+        match keysym {
             Keysym::Return | Keysym::KP_Enter => match self.settings.page {
                 SettingsPage::Providers if self.settings.git_identity_field().is_some() => {
                     self.save_git_identity()
@@ -859,13 +971,7 @@ impl Mutator {
                 SettingsPage::Backup => self.start_backup(),
                 SettingsPage::Servers => self.submit_servers_field(),
             },
-            Keysym::Tab => self.select_settings_page(match self.settings.page {
-                SettingsPage::Providers => SettingsPage::Backup,
-                SettingsPage::General => SettingsPage::Storage,
-                SettingsPage::Storage => SettingsPage::Providers,
-                SettingsPage::Backup => SettingsPage::Servers,
-                SettingsPage::Servers => SettingsPage::General,
-            }),
+            Keysym::Tab => self.select_settings_page(next_page),
             Keysym::Up => self.scroll_settings(-1),
             Keysym::Down => self.scroll_settings(1),
             Keysym::Page_Up if self.settings.page == SettingsPage::Servers => self.page_servers(-1),
@@ -2769,6 +2875,95 @@ impl Mutator {
         }
     }
 
+    /// The Start button under an opening: what Enter in an empty message field does. A draft
+    /// standing in the field is not part of the opening, so it stays there unsent.
+    pub(super) fn start_prepared_opening(&mut self) {
+        let Some(index) = self.active_chat else {
+            return;
+        };
+        if !self.chats[index].chat.opening_awaits_start() {
+            return;
+        }
+        if matches!(
+            self.chats[index].shared.liveness,
+            SharedLiveness::NewChatFailed { .. }
+        ) {
+            self.retry_provisional_chat(index);
+            return;
+        }
+        self.follow_newest_if_at_bottom(index);
+        self.start_prepared_conversation(index);
+    }
+
+    /// The prepared message standing as `block`, while it can still be taken back. A message
+    /// still being saved is refused: its completion would put back what was removed meanwhile.
+    fn prepared_message_to_take(&mut self, block: usize) -> Option<(usize, usize)> {
+        let index = self.active_chat?;
+        let message = self.prepared_message_of_block(block)?;
+        let identity = self.chats[index].identity();
+        if self
+            .workers
+            .filesystem
+            .pending(&format!("prepared:{identity}"))
+        {
+            self.notice = Some(crate::ui::view::panels_localization::notice(
+                "prepared.still_saving",
+                &[],
+                None,
+            ));
+            self.frames.invalidate();
+            return None;
+        }
+        (message < self.chats[index].chat.prepared.len()).then_some((index, message))
+    }
+
+    fn remove_prepared_message(&mut self, index: usize, message: usize) {
+        // Taking a line out of a coordinator's child or an automatic repair
+        // before it starts makes it the person's, as adding one does.
+        self.note_person_wrote_to_child(index);
+        self.note_person_wrote_to_chat(index);
+        self.chats[index].chat.prepared.remove(message);
+        self.store_prepared_messages(index);
+        self.frames.invalidate();
+    }
+
+    pub(super) fn delete_prepared_message(&mut self, block: usize) {
+        if let Some((index, message)) = self.prepared_message_to_take(block) {
+            self.remove_prepared_message(index, message);
+        }
+    }
+
+    /// Take a prepared message back into the message field. What the field already holds stays
+    /// below it, and the bubble goes only once its whole text stands in the field.
+    pub(super) fn edit_prepared_message(&mut self, block: usize) {
+        let Some((index, message)) = self.prepared_message_to_take(block) else {
+            return;
+        };
+        let Some(before) = self.begin_projection_mutation(index, "Edit message") else {
+            return;
+        };
+        let chat = &mut self.chats[index].chat;
+        let text = &chat.prepared[message];
+        let caret = text.len();
+        let placed = if chat.input.text().trim().is_empty() {
+            chat.input.select_all();
+            chat.input_history.try_paste(&mut chat.input, text)
+        } else {
+            chat.input.move_to_start(false);
+            chat.input_history
+                .try_paste(&mut chat.input, &format!("{text}\n\n"))
+        };
+        if let Err(error) = placed {
+            self.abort_projection_mutation(index, before, "Edit message", error);
+            return;
+        }
+        chat.input.place_caret(caret, false);
+        if self.finish_projection_mutation(index, before, "Edit message") {
+            self.remove_prepared_message(index, message);
+            self.restart_caret();
+        }
+    }
+
     /// Hosted fan-out waits until the final request is durably retired so replaying a lost
     /// acceptance cannot fan out twice.
     pub(super) fn start_prepared_conversation(
@@ -3251,7 +3446,8 @@ impl Mutator {
         self.chats[index].shared.retry_refused_startup();
         let needs_host = self.chats[index].shared.host.is_none();
         if needs_host && self.guardian_hosts.is_none() {
-            let reason = "This chat could not be started, so your message has not been sent: this frontend has no guardian-host capability".to_owned();
+            let reason =
+                crate::ui::view::panels_localization::text("chat.start_unavailable").to_owned();
             *refusal = Some(reason.clone());
             self.report_chat_failure(index, reason);
             self.frames.invalidate();

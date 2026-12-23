@@ -7,6 +7,7 @@
 use std::cell::RefCell;
 
 use seeddesk_ui::appearance::icon_set::Style;
+use seeddesk_ui::appearance::skin::geometry::{coverage, polygon_bounds, polygon_distance};
 use seeddesk_ui::appearance::skin::{
     Align, Area, Corner, Fill, Icon, Image, Painter, Part, Point, Shaped, Text,
 };
@@ -487,6 +488,37 @@ impl Painter for Canvas<'_> {
         });
     }
 
+    fn density(&self) -> f32 {
+        self.scale as f32
+    }
+
+    fn polygon(&mut self, points: &[Point], color: Color) {
+        let (colour, alpha) = self.straight(color);
+        if alpha <= 0.0 {
+            return;
+        }
+        let scale = self.scale as f32;
+        let points: Vec<Point> = points
+            .iter()
+            .map(|point| Point::new(point.x * scale, point.y * scale))
+            .collect();
+        let clip = self.clip;
+        let within = [clip.x, clip.y, clip.right(), clip.bottom()].map(|side| side as f32);
+        let Some([left, top, right, bottom]) = polygon_bounds(&points, within) else {
+            return;
+        };
+        let corners: Vec<(f32, f32)> = points.iter().map(|point| (point.x, point.y)).collect();
+        self.with_default_ink(self.part.ink(), |canvas| {
+            for y in top..bottom {
+                for x in left..right {
+                    let at = Point::new(x as f32 + 0.5, y as f32 + 0.5);
+                    let covered = coverage(polygon_distance(&corners, at), 1.0);
+                    canvas.blend(x, y, colour, f64::from(covered) * alpha);
+                }
+            }
+        });
+    }
+
     fn text(&mut self, area: Area, text: &Text<'_>) {
         let (colour, alpha) = self.straight(text.color);
         if alpha <= 0.0 || area.is_empty() {
@@ -751,6 +783,41 @@ mod tests {
         );
         assert_eq!(at(&bytes, 12, 29), FACE.argb());
         assert_eq!(at(&bytes, 9, 20), GROUND, "nothing outside the box");
+    }
+
+    /// A polygon is cut to the clip, keeps to whole pixels inside and is nothing at all where a
+    /// corner is at no real place.
+    #[test]
+    fn a_polygon_stays_in_its_clip_however_far_its_corners_reach() {
+        let corners = [(-1e30, -1e30), (1e30, -1e30), (1e30, 1e30), (-1e30, 1e30)];
+        let vast = corners.map(|(x, y)| Point::new(x, y));
+        let diamond =
+            [(30.0, 6.0), (44.0, 20.0), (30.0, 34.0), (16.0, 20.0)].map(|(x, y)| Point::new(x, y));
+        for scale in [1, 2] {
+            let clipped = |points: &[Point], color| {
+                painted(scale, |canvas| {
+                    canvas.clipped(Rect::new(10, 8, 20, 12), |canvas| {
+                        canvas.polygon(points, color);
+                    });
+                })
+            };
+            let filled = painted(scale, |canvas| {
+                canvas.fill(Rect::new(10, 8, 20, 12), FACE.argb());
+            });
+            assert!(clipped(&vast, FACE) == filled, "scale {scale}");
+            let empty = painted(scale, |_| {});
+            assert!(clipped(&vast, FACE.with_alpha(0)) == empty);
+            assert!(clipped(&diamond[..2], FACE) == empty);
+            for odd in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+                let mut broken = diamond;
+                broken[2].y = odd;
+                assert!(clipped(&broken, FACE) == empty, "{odd}");
+            }
+        }
+        let bytes = painted(1, |canvas| canvas.polygon(&diamond, FACE));
+        assert_eq!(at(&bytes, 30, 20), FACE.argb());
+        assert_eq!(at(&bytes, 18, 8), GROUND);
+        assert!(![GROUND, FACE.argb()].contains(&at(&bytes, 37, 13)));
     }
 
     #[test]

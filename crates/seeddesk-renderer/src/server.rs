@@ -13,19 +13,28 @@ use ash::vk::{self, Handle as _};
 use seeddesk_core::build_identity::build_id;
 use seeddesk_core::clock;
 use seeddesk_core::renderer_protocol::{
-    decode_frame_particles, decode_transfer_luts_blob, ClientBufferBacking, ClientBufferDamage,
-    CompositedSurfaceLayer, CompositedSurfacePlacement, DamageRectF, DrmFormatModifier,
-    FrameParticle, FrameParticleLayer, FrameStatus, RecvEvent, RendererBackendKind,
-    RendererMessage, RendererPassTimings, RingSlice, ScenePlaneKind, SealedMemfd,
-    SeqpacketEndpoint, SwapchainSlotDesc, ThemeBundlePermissions, ThemeBundleTrustMode,
-    ThemeRepositoryAuthority, TransportKind, ASSET_THEME_BUNDLE_MANIFEST_FILE, MAX_FRAME_SURFACES,
-    MAX_OUTPUT_SCALE_PERCENT, MAX_RASTER_IMAGES, MIN_OUTPUT_SCALE_PERCENT,
-    RENDERER_FRAME_WAKE_MINOR, RENDERER_SHM_READING_MINOR, SCENE_RING_BYTES,
+    decode_frame_particles_with_sprites, decode_transfer_luts_blob, window_chrome_of,
+    ClientBufferBacking, ClientBufferDamage, CompositedSurfaceLayer, CompositedSurfacePlacement,
+    DamageRectF, DrmFormatModifier, FrameParticle, FrameParticleLayer, FrameParticleSprite,
+    FrameStatus, RecvEvent, RendererBackendKind, RendererMessage, RendererPassTimings, RingSlice,
+    ScenePlaneKind, SealedMemfd, SeqpacketEndpoint, SurfaceDeform, SurfaceDeformLattice,
+    SurfaceWindowChrome, SurfaceWindowEffectShader, SwapchainSlotDesc, ThemeBundlePermissions,
+    ThemeBundleTrustMode, ThemeRepositoryAuthority, TransportKind, WireChromeSlot, WireSynthVoice,
+    WireWindowLatticeRequest, WireWindowRect, WireWorldEvent, ASSET_THEME_BUNDLE_MANIFEST_FILE,
+    DESKTOP_BACKGROUND_LAYER_NODE, MAX_FRAME_SURFACES, MAX_OUTPUT_SCALE_PERCENT, MAX_RASTER_IMAGES,
+    MAX_WORLD_SYNTH_VOICES, MIN_OUTPUT_SCALE_PERCENT, RENDERER_CHROME_SLOTS_MINOR,
+    RENDERER_FRAME_WAKE_MINOR, RENDERER_SHM_READING_MINOR, RENDERER_WORLD_VM_MINOR,
+    SCENE_RING_BYTES,
 };
 use seeddesk_render::sandbox::{
-    sanitize_decorations, DecorationLayer, EmittedDecoration, HostProtectedZones,
-    ModuleTickRequest, ProtectedZoneKind, SandboxFrameInput, SandboxPlanePolicy, SandboxTickResult,
-    SanitizeStats, ThemeModuleRunner,
+    sanitize_decorations, DecorationLayer, EmittedDecoration, EvaluatedWindowLattice,
+    HostProtectedZones, ModuleTickRequest, ProtectedZoneKind, SandboxFrameInput,
+    SandboxPlanePolicy, SandboxTickResult, SanitizeStats, ThemeModuleRunner, WindowLatticeOutcome,
+    WorldPolicy, WorldRenderRequest, WorldVmRunner, WorldWakeState, MAX_DATA_TEXTURE_SLOTS,
+    MAX_FRAME_WINDOW_LATTICE_FUEL, MAX_SANDBOX_MESH3D_INDICES_PER_FRAME,
+    MAX_SANDBOX_MESH3D_VERTICES_PER_FRAME, MAX_SANDBOX_NODES,
+    MAX_SANDBOX_VECTOR_COMMANDS_PER_FRAME, MAX_SANDBOX_VECTOR_PATHS_PER_FRAME,
+    SANDBOX_NODE_ID_BASE,
 };
 use seeddesk_render::theme_bundle::preparation::VulkanShaderFacts;
 use seeddesk_render::theme_bundle::{
@@ -56,6 +65,16 @@ use crate::shm_upload::{ShmBuffer, ShmLayout, ShmUploads};
 use crate::theme_child::{Abandoned, ChildPreparer, ChildWait, CHILD_CPU_SECONDS};
 #[cfg(test)]
 use crate::theme_child::{ChildEvent, TestChild};
+use crate::window_chrome::{
+    self, resting_content, resting_window, window_image_surface, WindowChromePictures,
+};
+use crate::world_vm::{
+    bind_world_data_textures_on_decorations, build_lattice_request,
+    evaluated_lattice_to_surface_deform, protected_zones_in_logical_output, synth_voice_to_wire,
+    wake_state_to_wire, wire_to_chrome_slot, wire_to_lattice_mode, wire_to_window_rects,
+    wire_to_world_event, CachedWorldLatticeKey, ChromeSlotGrants, OutputWorldLockdown,
+    WorldStepPolicyInput,
+};
 
 const MAX_SOURCE_COLOR_DESCRIPTIONS: usize = 4096;
 
@@ -237,6 +256,7 @@ impl OutputViewport {
 struct FrameSurfaces {
     shell_above_clients: bool,
     surfaces: Vec<CompositedSurfacePlacement>,
+    deform_lattices: Vec<SurfaceDeformLattice>,
     /// Moves on every `SetFrameSurfaces` for this output plane.
     revision: u64,
 }
@@ -250,6 +270,8 @@ struct ComposedFrame {
     camera: Option<Transform3D>,
     /// Whether the generation's decorative runs were withheld.
     private_input: bool,
+    /// Whether it holds the background layer alone.
+    background_only: bool,
     /// Whether the theme module's decorations were composed in.
     decorated: bool,
     /// Whether broker-simulated particles were spliced into this frame.
@@ -341,16 +363,18 @@ struct RetainedPlaneScene {
     private_input: std::sync::OnceLock<HostProtectedZones>,
     /// Whether this retained tree still contains decorative shell art.
     has_decorations: std::sync::OnceLock<bool>,
-    safe_wallpaper: std::sync::OnceLock<bool>,
 }
 
-/// Node budget for composed frames: producer's default limit plus 2 nodes per MAX_FRAME_SURFACES
-/// (node + clip group) and 16 composite roots,
-/// so a desktop at its own node limit can still composite all live surfaces.
+/// Node budget for composed frames: producer's default limit plus `SURFACE_NODE_ID_STRIDE` nodes
+/// per `MAX_FRAME_SURFACES` (leaf + optional scale group + optional clip/opacity group), as many
+/// `window_chrome::NODE_STRIDE` for title bars drawn with their windows, and 16 composite roots, so
+/// a desktop at its own node limit can still composite all live surfaces.
 fn composed_scene_budget() -> SceneBudget {
     let producer = SceneBudget::default();
     SceneBudget {
-        max_nodes: producer.max_nodes + 2 * MAX_FRAME_SURFACES + 16,
+        max_nodes: producer.max_nodes
+            + (SURFACE_NODE_ID_STRIDE + window_chrome::NODE_STRIDE) as usize * MAX_FRAME_SURFACES
+            + 16,
         ..producer
     }
 }
@@ -369,7 +393,6 @@ impl RetainedPlaneScene {
             last_applied_sequence: None,
             private_input: std::sync::OnceLock::new(),
             has_decorations: std::sync::OnceLock::new(),
-            safe_wallpaper: std::sync::OnceLock::new(),
         }
     }
 
@@ -390,7 +413,6 @@ impl RetainedPlaneScene {
         apply_producer_batch(&mut self.tree, batch)?;
         self.private_input.take();
         self.has_decorations.take();
-        self.safe_wallpaper.take();
         self.last_applied_sequence = Some(sequence);
         Ok(true)
     }
@@ -435,7 +457,6 @@ impl RetainedPlaneScene {
         apply_producer_batch(&mut self.tree, batch).map_err(|err| format!("{err}"))?;
         self.private_input.take();
         self.has_decorations.take();
-        self.safe_wallpaper.take();
         self.last_applied_sequence = Some(sequence);
         Ok(true)
     }
@@ -737,9 +758,10 @@ fn prepare_theme_job(
             let mut theme = Theme::parse(file).map_err(anyhow::Error::msg)?;
             let source =
                 shipped_bundle_source(&job.theme_name).context("missing built-in bundle")?;
-            restrict_bundle(&mut theme, permissions);
-            return ThemeBundleLoader::prepare(
+            let withheld = restrict_bundle(&mut theme, permissions);
+            return ThemeBundleLoader::prepare_withholding(
                 theme,
+                &withheld,
                 WasmTrustContext::BuiltInTheme,
                 &source,
                 compile_worker,
@@ -788,7 +810,7 @@ fn prepare_theme_job(
     // name the desktop's scene knows the theme by (`repository:<repo>:<id>`),
     // not the plain name its own file gives.
     theme.name.clone_from(&job.theme_name);
-    restrict_bundle(&mut theme, permissions);
+    let withheld = restrict_bundle(&mut theme, permissions);
     let preparer = ChildPreparer {
         wait,
         vulkan: job.vulkan,
@@ -796,20 +818,29 @@ fn prepare_theme_job(
         #[cfg(test)]
         mode: job.child,
     };
-    ThemeBundleLoader::prepare(theme, trust, &source, &preparer, renderer)
+    ThemeBundleLoader::prepare_withholding(theme, &withheld, trust, &source, &preparer, renderer)
 }
 
 /// The loader instantiates a module to check that it starts. Restrict the
 /// declaration before handing it to the loader, including that first start.
-fn restrict_bundle(theme: &mut Theme, permissions: ThemeBundlePermissions) {
-    use seeddesk_render::theme_bundle::WasmDecorationLayer;
+/// Answers where the materials it took out stood in the bundle's list, so the
+/// module still finds every other material where its bundle declares it.
+fn restrict_bundle(theme: &mut Theme, permissions: ThemeBundlePermissions) -> Vec<usize> {
+    use seeddesk_render::theme_bundle::{BundleChromeSlotKind, WasmDecorationLayer};
     let Some(bundle) = theme.bundle.as_mut() else {
-        return;
+        return Vec::new();
     };
+    let mut withheld = Vec::new();
     if !permissions.draw_overlay {
-        bundle
-            .materials
-            .retain(|material| material.role != BundleMaterialRole::ScreenPost);
+        let mut place = 0;
+        bundle.materials.retain(|material| {
+            let kept = material.role != BundleMaterialRole::ScreenPost;
+            if !kept {
+                withheld.push(place);
+            }
+            place += 1;
+            kept
+        });
     }
     if let Some(module) = &mut bundle.wasm {
         if !permissions.draw_overlay {
@@ -817,10 +848,25 @@ fn restrict_bundle(theme: &mut Theme, permissions: ThemeBundlePermissions) {
                 .allowed_layers
                 .retain(|layer| *layer == WasmDecorationLayer::Background);
         }
-        if !permissions.run_module || module.allowed_layers.is_empty() {
+        // Its manifest's word that it bends windows counts only with the grant.
+        module.deforms_windows &= permissions.deform_windows;
+        // So does its word that it links controls or decorates chrome slots: the panel bar's
+        // with linking controls, title bars' with reacting to windows.
+        module.links_controls &= permissions.link_controls;
+        module.chrome_slots.retain(|slot| match slot {
+            BundleChromeSlotKind::PanelBarSpare => permissions.link_controls,
+            BundleChromeSlotKind::WindowTitleSpare => permissions.react_to_windows,
+        });
+        // One left no layer to draw on still runs where it bends windows or decorates a slot.
+        if !permissions.run_module
+            || (module.allowed_layers.is_empty()
+                && !module.deforms_windows
+                && module.chrome_slots.is_empty())
+        {
             bundle.wasm = None;
         }
     }
+    withheld
 }
 
 pub struct RendererServer {
@@ -887,15 +933,55 @@ pub struct RendererServer {
     ready_theme: Option<PreparedThemeBundle>,
     theme_switcher: AtomicThemeSwitcher,
     last_theme_decorations: Option<SandboxTickResult>,
-    /// Runs the active theme's WebAssembly module off this thread, one
+    /// Runs the active theme's legacy (`tick`) WebAssembly module off this thread, one
     /// instance per output.
     theme_module: ThemeModuleRunner,
+    /// Runs the active theme's session-wide (`world_step` + `world_render_output`) WebAssembly
+    /// module off this thread (1x shared state across all outputs).
+    world_vm: WorldVmRunner,
+    /// Negotiated `RendererHello::protocol_minor` for gating minor-17 fields on `FrameReady`.
+    peer_protocol_minor: u16,
+    /// Broker-supplied policy flags from the latest `WorldStepInput`.
+    world_step_policy: WorldStepPolicyInput,
+    /// The chrome slots of the latest `WorldStepInput`, as the broker named them: each with
+    /// the group it is drawn in, which no module is told.
+    world_chrome_slots: Vec<WireChromeSlot>,
+    /// Which of them the active world may decorate, from the latest aggregate policy.
+    chrome_slot_grants: ChromeSlotGrants,
+    /// Latest per-surface `eval_window_lattice` requests keyed by `surface_id`.
+    world_lattice_requests: BTreeMap<u64, WireWindowLatticeRequest>,
+    /// Last uploaded `DynamicTextureData::revision` per world data texture slot.
+    uploaded_world_data_revisions: [Option<u64>; MAX_DATA_TEXTURE_SLOTS],
+    /// Last composited `OutputSnapshot::step_seq` per output, so a freshly changed world
+    /// generation never falsely returns `ReusedIdle`.
+    last_world_snapshot_seq: BTreeMap<u32, u64>,
+    /// Outputs whose previous frame carried at least one world-module `eval_window_lattice` bend,
+    /// ensuring transition back to flat redraws cleanly.
+    last_world_deformed_outputs: BTreeSet<u32>,
+    /// Per-output lockdown facts from each output's latest `SubmitFrame`, aggregated into one
+    /// strictest session-wide `WorldPolicy` for `world_vm` (pruned when outputs disappear).
+    output_world_lockdowns: BTreeMap<u32, OutputWorldLockdown>,
+    /// Last evaluated `eval_window_lattice` result per `surface_id`, reused ONLY when the worker
+    /// returns `WindowLatticeOutcome::Busy` (or hits the per-frame fuel cap) for the exact same
+    /// `(mode, size, cols, rows)` while policy still permits bending. Immediately cleared on any
+    /// lockdown, theme change, quarantine, withdrawn request, or `Declined`.
+    cached_world_lattices: BTreeMap<u64, (CachedWorldLatticeKey, EvaluatedWindowLattice)>,
+    /// The title bars, frames and rings of the windows bent now, as pictures bent with them.
+    window_chrome: WindowChromePictures,
     theme_decorations_refused: bool,
     /// Tests only: whether a frame waits for the tick it asks the module for
     /// before it decides whether to ask for another frame, as when a tick
     /// finishes, or traps, while its frame is still rendering.
     #[cfg(test)]
     theme_module_ticks_within_frame: bool,
+    /// A recording's daemon only: whether a frame draws what the module makes
+    /// for it, rather than the newest result finished before it.
+    #[cfg(test)]
+    theme_module_draws_its_own_frame: bool,
+    #[cfg(test)]
+    world_vm_draws_its_own_frame: bool,
+    #[cfg(test)]
+    force_world_lattice_busy: bool,
     #[cfg(test)]
     unavailable_tiers: BTreeSet<RenderTier>,
     /// Opens the Vulkan tier on a device importing host memory, as the
@@ -905,6 +991,9 @@ pub struct RendererServer {
     /// Viewports named before their output was configured.
     pending_output_viewports: BTreeMap<u32, OutputViewport>,
     raster_images: BTreeSet<u64>,
+    /// Cached custom particle sprite resource textures registered from `SDP2` frames.
+    custom_particle_sprites: BTreeMap<u64, CachedCustomParticleSprite>,
+    next_custom_particle_sprite_slot: u64,
     /// Live Wayland surfaces by output plane; never present for `Exclusive`.
     frame_surfaces: BTreeMap<(u32, ScenePlaneKind), FrameSurfaces>,
     next_frame_surfaces_revision: u64,
@@ -919,6 +1008,7 @@ impl RendererServer {
             ShaderCompileWorker::new(worker_cfg).context("start shader compile worker pool")?;
         let theme_worker = ThemePrepareWorker::spawn(shader_worker)?;
         let theme_module = ThemeModuleRunner::spawn()?;
+        let world_vm = WorldVmRunner::spawn()?;
 
         Ok(Self {
             config,
@@ -960,15 +1050,35 @@ impl RendererServer {
             theme_switcher: AtomicThemeSwitcher::new(),
             last_theme_decorations: None,
             theme_module,
+            world_vm,
+            peer_protocol_minor: 0,
+            world_step_policy: WorldStepPolicyInput::default(),
+            world_chrome_slots: Vec::new(),
+            chrome_slot_grants: ChromeSlotGrants::default(),
+            world_lattice_requests: BTreeMap::new(),
+            uploaded_world_data_revisions: [None; MAX_DATA_TEXTURE_SLOTS],
+            last_world_snapshot_seq: BTreeMap::new(),
+            last_world_deformed_outputs: BTreeSet::new(),
+            output_world_lockdowns: BTreeMap::new(),
+            cached_world_lattices: BTreeMap::new(),
+            window_chrome: WindowChromePictures::default(),
             theme_decorations_refused: false,
             #[cfg(test)]
             theme_module_ticks_within_frame: false,
+            #[cfg(test)]
+            theme_module_draws_its_own_frame: false,
+            #[cfg(test)]
+            world_vm_draws_its_own_frame: false,
+            #[cfg(test)]
+            force_world_lattice_busy: false,
             #[cfg(test)]
             unavailable_tiers: BTreeSet::new(),
             #[cfg(test)]
             imports_host_memory: false,
             pending_output_viewports: BTreeMap::new(),
             raster_images: BTreeSet::new(),
+            custom_particle_sprites: BTreeMap::new(),
+            next_custom_particle_sprite_slot: 1,
             frame_surfaces: BTreeMap::new(),
             next_frame_surfaces_revision: 0,
             composed_frames: BTreeMap::new(),
@@ -994,10 +1104,13 @@ impl RendererServer {
             WasmTrustContext::ExternalRepository { sighted: false, .. }
         );
         self.requested_permissions = ThemeBundlePermissions {
-            run_module: prepared.module.is_some(),
+            run_module: prepared.has_module(),
             draw_overlay: true,
             read_screen: inputs,
             read_pointer: inputs,
+            deform_windows: prepared.has_module(),
+            link_controls: prepared.has_module(),
+            react_to_windows: prepared.has_module(),
         };
         self.requested_repository_theme = !matches!(prepared.trust, WasmTrustContext::BuiltInTheme);
         self.ready_theme = Some(prepared);
@@ -1169,6 +1282,206 @@ impl RendererServer {
     #[cfg(test)]
     pub(crate) fn wait_for_theme_module(&self) {
         self.theme_module.wait_idle();
+        self.world_vm.wait_idle();
+    }
+
+    fn has_active_wasm_module(&self) -> bool {
+        self.theme_module.is_active() || self.world_vm.is_active()
+    }
+
+    /// Computes one strictest session-wide [`WorldPolicy`] across all active outputs and
+    /// `WorldStepInput`, returning `(policy, any_exclusive_or_auth, all_outputs_protected)`.
+    ///
+    /// Keeping one aggregate policy prevents multi-output policy oscillation (where a protected
+    /// display and an unprotected display would otherwise flip shared `WorldVmRunner` flags back
+    /// and forth) and prevents out-of-band `WorldStepInput` from re-opening lockdowns established
+    /// on a Normal-plane frame (such as an OSK or dialog under a repository theme).
+    fn aggregate_world_policy(&mut self) -> (WorldPolicy, bool, bool) {
+        self.output_world_lockdowns
+            .retain(|output_id, _| self.outputs.contains_key(output_id));
+        let active_bundle = self.theme_switcher.active_bundle();
+        let has_bundle = active_bundle.is_some();
+        let repository_theme = active_bundle
+            .is_some_and(|bundle| !matches!(bundle.trust, WasmTrustContext::BuiltInTheme))
+            || (self.pending_theme_prepare.is_some() && self.requested_repository_theme);
+        let pointer_denied = has_bundle && !self.active_permissions.read_pointer;
+        let stored_pointer_withheld = self.pointer_withheld_at.is_some()
+            && (self.pointer_withheld_for_all || repository_theme);
+
+        let mut any_exclusive_or_auth = false;
+        let mut any_protected_output = false;
+        let mut any_output_host_card = false;
+        let mut any_private_input = false;
+        let mut accessibility = AccessibilityOverrides::default();
+        for lockdown in self.output_world_lockdowns.values() {
+            any_exclusive_or_auth |=
+                lockdown.exclusive_or_auth || lockdown.exclusive_or_auth_output;
+            any_protected_output |= lockdown.is_protected(repository_theme);
+            any_output_host_card |= lockdown.host_card_shown;
+            any_private_input |= lockdown.shows_private_input;
+            accessibility.high_contrast |= lockdown.session_accessibility.high_contrast;
+            accessibility.reduce_motion |= lockdown.session_accessibility.reduce_motion;
+            accessibility.screen_effects_off |= lockdown.session_accessibility.screen_effects_off;
+        }
+        let all_outputs_protected = !self.output_world_lockdowns.is_empty()
+            && self
+                .output_world_lockdowns
+                .values()
+                .all(|lockdown| lockdown.is_protected(repository_theme));
+
+        let host_card_shown = self.world_step_policy.host_card_shown || any_output_host_card;
+        let plane_policy = if any_exclusive_or_auth {
+            SandboxPlanePolicy::ExclusiveLock
+        } else {
+            SandboxPlanePolicy::Normal
+        };
+        let pointer_withheld = self.world_step_policy.pointer_withheld
+            || pointer_denied
+            || stored_pointer_withheld
+            || any_exclusive_or_auth
+            || any_protected_output
+            || (repository_theme && (host_card_shown || any_private_input));
+        let allow_normal = plane_policy == SandboxPlanePolicy::Normal && !any_protected_output;
+        let policy = WorldPolicy {
+            accessibility,
+            plane_policy,
+            pointer_withheld,
+            allow_window_geometry: self.world_step_policy.allow_window_geometry
+                && allow_normal
+                && !host_card_shown,
+            host_card_shown,
+            // Shared audio stays live while at least one active display is unprotected (silenced
+            // when Exclusive/auth, High contrast, host card, or ALL active outputs are protected).
+            audio_enabled: self.world_step_policy.audio_enabled
+                && plane_policy == SandboxPlanePolicy::Normal
+                && !all_outputs_protected
+                && !accessibility.high_contrast
+                && !host_card_shown,
+            activation: active_bundle
+                .and_then(|bundle| bundle.world_module.as_ref())
+                .map_or_else(Default::default, |world| world.activation_policy()),
+            allow_window_deform: self.world_step_policy.allow_window_deform
+                && allow_normal
+                && !host_card_shown,
+            allow_link_controls: false,
+        };
+        // Linking controls and decorating chrome slots need the broker's word (the theme's
+        // access), the daemon's grant and the module's own declaration, on an ordinary desktop
+        // with nothing private showing under a repository theme.
+        let module = active_bundle
+            .and_then(|bundle| bundle.theme.bundle.as_ref())
+            .and_then(|bundle| bundle.wasm.as_ref())
+            .filter(|_| active_bundle.is_some_and(|bundle| bundle.world_module.is_some()));
+        let chrome_allowed =
+            allow_normal && !host_card_shown && !(repository_theme && any_private_input);
+        let link_controls = chrome_allowed
+            && self.world_step_policy.allow_link_controls
+            && self.active_permissions.link_controls
+            && module.is_some_and(|module| module.links_controls());
+        let policy = WorldPolicy {
+            allow_link_controls: link_controls,
+            ..policy
+        };
+        self.chrome_slot_grants = ChromeSlotGrants {
+            panel_bar: link_controls
+                && module.is_some_and(|module| {
+                    module.chrome_slots.contains(
+                        &seeddesk_render::theme_bundle::BundleChromeSlotKind::PanelBarSpare,
+                    )
+                }),
+            title_bars: chrome_allowed
+                && self.world_step_policy.allow_window_title_slots
+                && self.active_permissions.react_to_windows
+                && module.is_some_and(|module| module.decorates_title_bars()),
+        };
+        (policy, any_exclusive_or_auth, all_outputs_protected)
+    }
+
+    /// Drops an unplugged or disabled output's swapchain, render targets, and lockdown state, then
+    /// immediately re-applies the aggregate session-wide [`WorldPolicy`] so remaining displays never
+    /// stay wedged on a removed display's stale lockdown.
+    fn handle_drop_output(&mut self, output_id: u32) {
+        self.outputs.remove(&output_id);
+        self.pending_output_colors.remove(&output_id);
+        self.pending_output_viewports.remove(&output_id);
+        self.output_world_lockdowns.remove(&output_id);
+        self.last_world_snapshot_seq.remove(&output_id);
+        self.last_world_deformed_outputs.remove(&output_id);
+        self.capture_trees.remove(&output_id);
+        for plane in [ScenePlaneKind::Normal, ScenePlaneKind::Exclusive] {
+            self.output_scenes.remove(&(output_id, plane));
+            self.frame_surfaces.remove(&(output_id, plane));
+            self.composed_frames.remove(&(output_id, plane));
+            if let Some(renderer) = self.renderer.as_mut() {
+                renderer.forget_render_target(output_target_key(output_id, plane));
+            }
+        }
+        if let Some(renderer) = self.renderer.as_mut() {
+            self.window_chrome
+                .keep_only(output_id, &BTreeSet::new(), renderer);
+        }
+        self.apply_world_policy_without_output();
+    }
+
+    /// Forgets the lockdown state of an output drawn without the daemon from now on, keeping its
+    /// swapchain, colour and viewport, so its last locked frame never suspends the world on the
+    /// remaining displays.
+    fn handle_clear_output_lockdown(&mut self, output_id: u32) {
+        if self.output_world_lockdowns.remove(&output_id).is_some() {
+            self.apply_world_policy_without_output();
+        }
+    }
+
+    fn apply_world_policy_without_output(&mut self) {
+        let (policy, _, _) = self.aggregate_world_policy();
+        self.world_vm.set_policy(policy);
+        if !policy.allow_window_deform
+            || self.world_vm.is_suspended()
+            || self.world_vm.is_quarantined()
+        {
+            self.cached_world_lattices.clear();
+        }
+    }
+
+    fn handle_world_step_input(
+        &mut self,
+        now_ms: Option<f64>,
+        events: Vec<WireWorldEvent>,
+        windows: Vec<WireWindowRect>,
+        lattice_requests: Vec<WireWindowLatticeRequest>,
+        policy: WorldStepPolicyInput,
+        chrome_slots: Vec<WireChromeSlot>,
+    ) {
+        self.world_step_policy = policy;
+        self.world_chrome_slots = chrome_slots;
+        self.world_lattice_requests.clear();
+        for request in lattice_requests {
+            self.world_lattice_requests
+                .insert(request.surface_id, request);
+        }
+        // Drop cached lattices for withdrawn surface requests at once.
+        self.cached_world_lattices
+            .retain(|surface_id, _| self.world_lattice_requests.contains_key(surface_id));
+
+        let (policy, _, _) = self.aggregate_world_policy();
+        self.world_vm.set_policy(policy);
+        if !policy.allow_window_deform
+            || self.world_vm.is_suspended()
+            || self.world_vm.is_quarantined()
+        {
+            self.cached_world_lattices.clear();
+        } else if policy.pointer_withheld {
+            self.cached_world_lattices
+                .retain(|_, (key, _)| !wire_to_lattice_mode(key.mode).is_live());
+        }
+        let rects = wire_to_window_rects(&windows);
+        self.world_vm.set_window_rects(&rects);
+        for event in events {
+            self.world_vm.push_event(wire_to_world_event(event));
+        }
+        if let Some(now_ms) = now_ms {
+            self.world_vm.advance(now_ms);
+        }
     }
 
     #[must_use]
@@ -1417,6 +1730,7 @@ impl RendererServer {
                 host_card_shown,
                 shown_slot,
                 particles_ring_slice,
+                background_only,
             } => {
                 self.handle_submit_frame(
                     endpoint,
@@ -1436,6 +1750,7 @@ impl RendererServer {
                         host_card_shown,
                         shown_slot,
                         particles_ring_slice,
+                        background_only,
                     },
                     fds,
                 )?;
@@ -1533,8 +1848,15 @@ impl RendererServer {
                 plane,
                 shell_above_clients,
                 surfaces,
+                deform_lattices,
             } => {
-                self.handle_set_frame_surfaces(output_id, plane, shell_above_clients, surfaces);
+                self.handle_set_frame_surfaces(
+                    output_id,
+                    plane,
+                    shell_above_clients,
+                    surfaces,
+                    deform_lattices,
+                );
             }
             RendererMessage::ApplySceneDelta {
                 plane,
@@ -1555,6 +1877,68 @@ impl RendererServer {
                 trust_mode,
             } => {
                 self.handle_stage_theme_bundle(theme_name, bundle_dir, trust_mode);
+            }
+            RendererMessage::WorldStepInput {
+                now_ms,
+                events,
+                windows,
+                lattice_requests,
+                audio_enabled,
+                allow_window_geometry,
+                allow_window_deform,
+                pointer_withheld,
+                host_card_shown,
+                chrome_slots,
+                allow_link_controls,
+                allow_window_title_slots,
+            } => {
+                if self.peer_protocol_minor < RENDERER_WORLD_VM_MINOR {
+                    tracing::debug!(
+                        peer_minor = self.peer_protocol_minor,
+                        "ignoring WorldStepInput from peer below RENDERER_WORLD_VM_MINOR"
+                    );
+                } else {
+                    // Chrome slots and control links are read only from a broker that knows them.
+                    let chrome = self.peer_protocol_minor >= RENDERER_CHROME_SLOTS_MINOR;
+                    self.handle_world_step_input(
+                        now_ms,
+                        events,
+                        windows,
+                        lattice_requests,
+                        WorldStepPolicyInput {
+                            audio_enabled,
+                            allow_window_geometry,
+                            allow_window_deform,
+                            pointer_withheld,
+                            host_card_shown,
+                            allow_link_controls: chrome && allow_link_controls,
+                            allow_window_title_slots: chrome && allow_window_title_slots,
+                        },
+                        if chrome { chrome_slots } else { Vec::new() },
+                    );
+                }
+            }
+            RendererMessage::DropOutput { output_id } => {
+                if self.peer_protocol_minor < RENDERER_WORLD_VM_MINOR {
+                    tracing::debug!(
+                        peer_minor = self.peer_protocol_minor,
+                        output_id,
+                        "ignoring DropOutput from peer below RENDERER_WORLD_VM_MINOR"
+                    );
+                } else {
+                    self.handle_drop_output(output_id);
+                }
+            }
+            RendererMessage::ClearOutputLockdown { output_id } => {
+                if self.peer_protocol_minor < RENDERER_WORLD_VM_MINOR {
+                    tracing::debug!(
+                        peer_minor = self.peer_protocol_minor,
+                        output_id,
+                        "ignoring ClearOutputLockdown from peer below RENDERER_WORLD_VM_MINOR"
+                    );
+                } else {
+                    self.handle_clear_output_lockdown(output_id);
+                }
             }
             unexpected => {
                 bail!("unexpected daemon-bound renderer message: {unexpected:?}");
@@ -1622,7 +2006,8 @@ impl RendererServer {
                     // way, and so does a theme module the sandbox stopped:
                     // every display then draws without its decorations.
                     self.theme_worker.set_waker(Some(Arc::clone(&waker)));
-                    self.theme_module.set_waker(Some(waker));
+                    self.theme_module.set_waker(Some(Arc::clone(&waker)));
+                    self.world_vm.set_waker(Some(waker));
                     Some(wake)
                 }
                 Err(error) => {
@@ -1633,6 +2018,7 @@ impl RendererServer {
         } else {
             None
         };
+        self.peer_protocol_minor = protocol_minor;
         self.frame_wake_handed_over = frame_wake.is_some();
         // The broker must heed what the GPU still reads, or it would write
         // under an import; without that, pixels are staged before the answer.
@@ -2467,11 +2853,12 @@ impl RendererServer {
         plane: ScenePlaneKind,
         shell_above_clients: bool,
         surfaces: Vec<CompositedSurfacePlacement>,
+        deform_lattices: Vec<SurfaceDeformLattice>,
     ) {
         let key = (output_id, plane);
         if plane == ScenePlaneKind::Exclusive {
             // The lock screen and credential prompts never show a client.
-            if !surfaces.is_empty() {
+            if !surfaces.is_empty() || !deform_lattices.is_empty() {
                 tracing::warn!(
                     output_id,
                     count = surfaces.len(),
@@ -2492,6 +2879,7 @@ impl RendererServer {
             FrameSurfaces {
                 shell_above_clients,
                 surfaces,
+                deform_lattices,
                 revision: self.next_frame_surfaces_revision,
             },
         );
@@ -2791,10 +3179,10 @@ impl RendererServer {
             None
         };
 
-        let decoded_particles = match (args.plane, args.particles_ring_slice) {
-            (ScenePlaneKind::Normal, Some(slice)) if !slice.is_empty() => {
+        let (decoded_sprites, decoded_particles) = match (args.plane, args.particles_ring_slice) {
+            (ScenePlaneKind::Normal, Some(slice)) if !slice.is_empty() && !args.background_only => {
                 match self.decode_particles_from_ring(slice) {
-                    Ok(particles) => particles,
+                    Ok(decoded) => decoded,
                     Err(err) => {
                         tracing::warn!(
                             output_id = args.output_id,
@@ -2809,7 +3197,7 @@ impl RendererServer {
                     }
                 }
             }
-            _ => Vec::new(),
+            _ => (Vec::new(), Vec::new()),
         };
 
         let batch_starts_with_reset = decoded_batch
@@ -2890,14 +3278,19 @@ impl RendererServer {
             let renderer = self.renderer.as_mut().expect("checked renderer.is_some()");
 
             renderer.set_color_mode(color_mode);
-            renderer.set_output_transform(output_transform);
+            // The broker sends a background it draws behind its own frame
+            // through the display's transform with that frame.
+            renderer.set_output_transform(if args.background_only {
+                OutputColorTransform::default()
+            } else {
+                output_transform
+            });
             renderer.set_scale_percent(raster_scale);
             renderer.set_background(ColorRgba(args.background_rgba));
             renderer.set_accessibility(AccessibilityOverrides {
                 high_contrast: args.high_contrast,
                 reduce_motion: args.reduce_motion,
                 screen_effects_off: args.screen_effects_off,
-                protected_wallpaper: false,
             });
 
             // Activates a finished theme bundle here on vblank before rendering (all
@@ -2949,14 +3342,21 @@ impl RendererServer {
                 }
             }
             if theme_changed {
-                // The new theme's module, if it brings one, starts afresh on
-                // every output; the previous one's instances and results go.
-                self.theme_module.install(
-                    self.theme_switcher
-                        .active_bundle()
-                        .and_then(|bundle| bundle.module.clone()),
-                );
+                // Dispatch automatically by module exports: world modules (`world_step` +
+                // `world_render_output`) run 1x session-wide on `world_vm`, while legacy `tick`
+                // modules run per-output on `theme_module`; whichever runner is inactive shuts
+                // down cleanly and all dynamic world data textures are pruned.
+                let active = self.theme_switcher.active_bundle();
+                self.theme_module
+                    .install(active.and_then(|bundle| bundle.module.clone()));
+                self.world_vm
+                    .install(active.and_then(|bundle| bundle.world_module.clone()));
                 self.last_theme_decorations = None;
+                self.last_world_snapshot_seq.clear();
+                self.last_world_deformed_outputs.clear();
+                self.cached_world_lattices.clear();
+                self.window_chrome.clear(renderer);
+                renderer.clear_world_data_textures(&mut self.uploaded_world_data_revisions);
                 // Every idle frame and composed tree drew the previous theme's
                 // shaders and pictures: this frame draws afresh.
                 self.composed_frames.clear();
@@ -2973,14 +3373,16 @@ impl RendererServer {
         // origin; open host cards, dialogs, private fields and the On-screen
         // Keyboard suppress only Asset Repository themes, while built-in
         // themes and Original keep drawing.
-        let frame_zones = (args.plane == ScenePlaneKind::Normal).then(|| {
+        let has_wasm_module = self.has_active_wasm_module();
+        let mut frame_zones = (args.plane == ScenePlaneKind::Normal).then(|| {
             frame_protected_zones(
                 self.trees
                     .get(&tree_key)
                     .expect("plane tree initialized above"),
                 self.frame_surfaces.get(&output_key),
                 self.outputs.get(&args.output_id).map(|o| o.viewport),
-                self.theme_module.is_active(),
+                has_wasm_module,
+                &|_| None,
             )
         });
         let output_rect = RectF::new(0.0, 0.0, out_width as f32, out_height as f32);
@@ -3024,18 +3426,70 @@ impl RendererServer {
         let pointer_withheld = self.pointer_withheld_at.is_some()
             && (self.pointer_withheld_for_all || repository_theme);
         let withheld = pointer_withheld || pointer_denied;
-        let eval_ctx = FrameEvalContext {
+        let mut eval_ctx = FrameEvalContext {
             present_time_ns: args.target_present_ns,
-            pointer_pos: if withheld { [0.0; 2] } else { pointer_pos },
-            pointer_vel: if withheld { [0.0; 2] } else { pointer_vel },
+            pointer_pos: if pointer_withheld {
+                [0.0; 2]
+            } else {
+                pointer_pos
+            },
+            pointer_vel: if pointer_withheld {
+                [0.0; 2]
+            } else {
+                pointer_vel
+            },
             reduce_motion: args.reduce_motion,
+            blind_shader_pointer: withheld,
             ..FrameEvalContext::default()
         };
+        if args.plane == ScenePlaneKind::Normal && !args.background_only {
+            if let Some(surfaces) = self.frame_surfaces.get(&output_key) {
+                carry_window_effects(&mut eval_ctx, surfaces);
+            }
+        }
         if let Some(renderer) = self.renderer.as_mut() {
             let (screen_blind, pointer_blind) =
                 material_input_limits(self.theme_switcher.active_bundle(), screen_denied, withheld);
             renderer.set_material_input_limits(&screen_blind, &pointer_blind);
         }
+
+        // Peers below RENDERER_WORLD_VM_MINOR cannot send `DropOutput` on unplug or
+        // `ClearOutputLockdown` on direct-scanout bypass; clear stale `exclusive_or_auth` entries from other outputs once a Normal frame
+        // arrives so a removed display can never permanently wedge remaining displays.
+        if self.peer_protocol_minor < RENDERER_WORLD_VM_MINOR
+            && args.plane == ScenePlaneKind::Normal
+            && !exclusive_or_auth
+        {
+            self.output_world_lockdowns.retain(|&id, lockdown| {
+                id == args.output_id
+                    || !(lockdown.exclusive_or_auth || lockdown.exclusive_or_auth_output)
+            });
+        }
+        // Record this output's raw lockdown facts and compute one strictest session-wide
+        // `WorldPolicy` across all active outputs so a protected display never oscillates
+        // shared `WorldVmRunner` state against an unprotected display and `WorldStepInput`
+        // cannot re-open a Normal-plane lockdown.
+        let session_accessibility = AccessibilityOverrides {
+            high_contrast: args.high_contrast,
+            reduce_motion: args.reduce_motion,
+            screen_effects_off: args.screen_effects_off,
+        };
+        self.output_world_lockdowns.insert(
+            args.output_id,
+            OutputWorldLockdown {
+                session_accessibility,
+                exclusive_or_auth_output,
+                exclusive_or_auth,
+                shows_protected_surface: frame_zones
+                    .as_ref()
+                    .is_some_and(|zones| zones.shows_protected_surface(output_rect)),
+                shows_private_input: private_input_present,
+                host_card_shown: args.host_card_shown,
+            },
+        );
+        let (world_policy, any_exclusive_or_auth, all_outputs_protected) =
+            self.aggregate_world_policy();
+        self.world_vm.set_policy(world_policy);
 
         let retained = self
             .trees
@@ -3070,21 +3524,536 @@ impl RendererServer {
         // Never splice a prior module result into a private frame; effects-off disables library
         // effects, custom passes, particles, and cached frames on desktop only.
         if protected_output {
-            let protected_wallpaper = args.plane == ScenePlaneKind::Normal
-                && !exclusive_or_auth_output
-                && !args.screen_effects_off
-                && !args.high_contrast
-                && !args.host_card_shown
-                && *retained
-                    .safe_wallpaper
-                    .get_or_init(|| only_underlay_backgrounds(tree));
             renderer.set_accessibility(AccessibilityOverrides {
                 screen_effects_off: true,
-                protected_wallpaper,
                 ..renderer.accessibility()
             });
         }
-        if self.theme_module.is_active() {
+        let mut surfaces_override: Option<FrameSurfaces> = None;
+        // The windows this frame bends together with their title bars.
+        let mut bent_titles: BTreeSet<u64> = BTreeSet::new();
+        let window_effects = active_window_effect_shaders(self.theme_switcher.active_bundle());
+        let mut world_snapshot_changed = false;
+        let mut world_data_textures_changed = false;
+        let mut world_decoration_transform: Option<Transform3D> = None;
+        // The chrome slots this frame's world decorations may be drawn in, and where.
+        let mut frame_chrome_slots: Vec<WireChromeSlot> = Vec::new();
+        let mut frame_chrome_origin = [0.0f32; 2];
+        let now_ms = args.target_present_ns as f64 / 1_000_000.0;
+
+        // A title bar bends with its window whoever bends it. Where it cannot, a bend of the
+        // desktop's own is taken off the window, the rest of its surfaces and all.
+        if args.plane == ScenePlaneKind::Normal && !args.background_only {
+            if let Some(base_surfaces) = self.frame_surfaces.get(&output_key) {
+                for placement in &base_surfaces.surfaces {
+                    let (Some(chrome), Some(deform)) = (&placement.chrome, &placement.deform)
+                    else {
+                        continue;
+                    };
+                    let lattice = base_surfaces
+                        .deform_lattices
+                        .get(usize::from(deform.lattice_index));
+                    if self.window_chrome.prepare(
+                        tree,
+                        placement,
+                        args.output_id,
+                        f32::from(raster_scale.max(1)) / 100.0,
+                        private_input,
+                        renderer,
+                    ) && lattice.is_some_and(|lattice| {
+                        bends_whole(
+                            placement,
+                            lattice,
+                            &window_effects,
+                            &self.window_chrome,
+                            args.output_id,
+                        )
+                    }) {
+                        bent_titles.insert(chrome.window);
+                        continue;
+                    }
+                    let target = surfaces_override.get_or_insert_with(|| base_surfaces.clone());
+                    let bent_alike = Some(deform.lattice_index);
+                    for part in &mut target.surfaces {
+                        if part.deform.as_ref().map(|deform| deform.lattice_index) == bent_alike {
+                            part.deform = None;
+                        }
+                    }
+                }
+            }
+        }
+
+        if self.world_vm.is_active() {
+            let world_suspended = self.world_vm.is_suspended();
+            let world_quarantined = self.world_vm.is_quarantined();
+            // Clear the global lattice cache ONLY on policy-level lockdowns (never merely because
+            // one display submitted a `background_only` frame).
+            let allow_deform_policy = args.plane == ScenePlaneKind::Normal
+                && !any_exclusive_or_auth
+                && !world_policy.host_card_shown
+                && !world_policy.accessibility.high_contrast
+                && !world_policy.accessibility.reduce_motion
+                && !world_policy.accessibility.screen_effects_off
+                && world_policy.allow_window_deform
+                && !world_suspended
+                && !world_quarantined
+                && self.world_vm.bends_windows();
+            if !allow_deform_policy {
+                self.cached_world_lattices.clear();
+            } else if !args.background_only
+                && !protected_output
+                && !self.world_lattice_requests.is_empty()
+            {
+                if world_policy.pointer_withheld {
+                    self.cached_world_lattices
+                        .retain(|_, (key, _)| !wire_to_lattice_mode(key.mode).is_live());
+                }
+                let flattened = surfaces_override.take();
+                if let Some(base_surfaces) = flattened
+                    .as_ref()
+                    .or_else(|| self.frame_surfaces.get(&output_key))
+                {
+                    let mut bent_surfaces: Option<FrameSurfaces> = None;
+                    let mut frame_lattice_fuel_used: u64 = 0;
+                    // Walk top-to-bottom so the topmost / actively dragged window receives the
+                    // per-frame `MAX_FRAME_WINDOW_LATTICE_FUEL` budget ahead of lower windows.
+                    for (idx, placement) in base_surfaces.surfaces.iter().enumerate().rev() {
+                        if placement.shows_host_card {
+                            self.cached_world_lattices.remove(&placement.surface_id);
+                            continue;
+                        }
+                        if placement.layer != CompositedSurfaceLayer::Window
+                            || placement.deform.is_some()
+                        {
+                            continue;
+                        }
+                        let Some(req) = self.world_lattice_requests.get(&placement.surface_id)
+                        else {
+                            continue;
+                        };
+                        let mode = wire_to_lattice_mode(req.mode);
+                        if mode.is_live() && world_policy.pointer_withheld {
+                            self.cached_world_lattices.remove(&placement.surface_id);
+                            continue;
+                        }
+                        // The title bar bends with the window or neither does.
+                        if !self.window_chrome.prepare(
+                            tree,
+                            placement,
+                            args.output_id,
+                            f32::from(raster_scale.max(1)) / 100.0,
+                            private_input,
+                            renderer,
+                        ) {
+                            self.cached_world_lattices.remove(&placement.surface_id);
+                            continue;
+                        }
+                        // The window as it rests, title bar and all: the presentation the desktop
+                        // moves it by applies to the bent window.
+                        let sheet = match &placement.chrome {
+                            Some(chrome) => {
+                                let window = resting_window(placement, chrome);
+                                [window.x, window.y, window.width, window.height]
+                            }
+                            None => placement.bounds,
+                        };
+                        let cache_key = CachedWorldLatticeKey::from_request(req, sheet);
+                        let chosen = if frame_lattice_fuel_used >= MAX_FRAME_WINDOW_LATTICE_FUEL {
+                            match self.cached_world_lattices.get(&placement.surface_id) {
+                                Some((key, cached)) if *key == cache_key => Some(cached.clone()),
+                                _ => {
+                                    self.cached_world_lattices.remove(&placement.surface_id);
+                                    None
+                                }
+                            }
+                        } else {
+                            let lattice_req = build_lattice_request(req, sheet);
+                            #[cfg(test)]
+                            let force_busy = self.force_world_lattice_busy;
+                            #[cfg(not(test))]
+                            let force_busy = false;
+                            let outcome = if force_busy {
+                                WindowLatticeOutcome::Busy
+                            } else {
+                                self.world_vm.eval_window_lattice(lattice_req)
+                            };
+                            frame_lattice_fuel_used =
+                                frame_lattice_fuel_used.saturating_add(outcome.fuel_used());
+                            match outcome {
+                                WindowLatticeOutcome::Evaluated(evaluated) => {
+                                    self.cached_world_lattices.insert(
+                                        placement.surface_id,
+                                        (cache_key, evaluated.clone()),
+                                    );
+                                    Some(evaluated)
+                                }
+                                WindowLatticeOutcome::Busy => {
+                                    match self.cached_world_lattices.get(&placement.surface_id) {
+                                        Some((key, cached)) if *key == cache_key => {
+                                            Some(cached.clone())
+                                        }
+                                        _ => {
+                                            self.cached_world_lattices
+                                                .remove(&placement.surface_id);
+                                            None
+                                        }
+                                    }
+                                }
+                                WindowLatticeOutcome::Declined { .. } => {
+                                    self.cached_world_lattices.remove(&placement.surface_id);
+                                    if self.world_vm.is_quarantined() {
+                                        self.cached_world_lattices.clear();
+                                        break;
+                                    }
+                                    None
+                                }
+                            }
+                        };
+                        let Some(evaluated) = chosen else {
+                            continue;
+                        };
+                        let mut bent = placement.clone();
+                        let (lattice, mut deform) =
+                            evaluated_lattice_to_surface_deform(evaluated, sheet, 0);
+                        if let Some(chrome) = &placement.chrome {
+                            let content = resting_content(placement, chrome);
+                            deform.unbent_bounds =
+                                [content.x, content.y, content.width, content.height];
+                            deform.scale = chrome.scale;
+                            deform.pivot = chrome.pivot;
+                            deform.translation = chrome.translation;
+                        }
+                        bent.deform = Some(deform);
+                        // Decided before anything is changed: a window that cannot bend as a whole
+                        // stays flat as a whole.
+                        if !bends_whole(
+                            &bent,
+                            &lattice,
+                            &window_effects,
+                            &self.window_chrome,
+                            args.output_id,
+                        ) {
+                            continue;
+                        }
+                        let lattices = bent_surfaces
+                            .as_ref()
+                            .map_or(&base_surfaces.deform_lattices, |target| {
+                                &target.deform_lattices
+                            })
+                            .len();
+                        let Ok(lattice_index) = u16::try_from(lattices) else {
+                            continue;
+                        };
+                        if let Some(deform) = &mut bent.deform {
+                            deform.lattice_index = lattice_index;
+                        }
+                        bent_titles.extend(placement.chrome.map(|chrome| chrome.window));
+                        let target = bent_surfaces.get_or_insert_with(|| base_surfaces.clone());
+                        target.deform_lattices.push(lattice);
+                        target.surfaces[idx] = bent;
+                    }
+                    surfaces_override = bent_surfaces;
+                }
+                surfaces_override = surfaces_override.or(flattened);
+            }
+        }
+        // A window effect measured over the whole window reads one picture of the window's
+        // surface and chrome together. Where that cannot be pictured, the effect is measured over
+        // the surface alone and the chrome is carried apart, as an older daemon does it.
+        let mut imaged_windows: BTreeSet<u64> = BTreeSet::new();
+        let mut images_in_frame = false;
+        if args.plane == ScenePlaneKind::Normal && !args.background_only {
+            let scale = f32::from(raster_scale.max(1)) / 100.0;
+            let mut refused: Vec<usize> = Vec::new();
+            if let Some(base_surfaces) = surfaces_override
+                .as_ref()
+                .or_else(|| self.frame_surfaces.get(&output_key))
+            {
+                for (index, placement) in base_surfaces.surfaces.iter().enumerate() {
+                    let (Some(_), Some(chrome)) =
+                        (window_image_surface(placement), placement.chrome.as_ref())
+                    else {
+                        continue;
+                    };
+                    images_in_frame = true;
+                    let pictured = self.window_chrome.prepare(
+                        tree,
+                        placement,
+                        args.output_id,
+                        scale,
+                        private_input,
+                        renderer,
+                    ) && match self.window_chrome.window_image(
+                        placement,
+                        args.output_id,
+                        scale,
+                    ) {
+                        Some(scene)
+                            if self.window_chrome.holds_window_image(
+                                chrome.window,
+                                &scene,
+                                args.output_id,
+                            ) =>
+                        {
+                            true
+                        }
+                        Some(scene) => {
+                            let drawn = render_window_image(
+                                renderer,
+                                &scene,
+                                WindowImageSources {
+                                    dmabuf_ctx: self.dmabuf_ctx.as_mut(),
+                                    shm_uploads: self.shm_uploads.as_mut(),
+                                    source_colors: &self.source_colors,
+                                    surface_active_buffer: &self.surface_active_buffer,
+                                    client_buffers: &self.client_buffers,
+                                },
+                                raster_scale,
+                            )
+                            .and_then(|pixels| {
+                                self.window_chrome.keep_window_image(
+                                    chrome.window,
+                                    scene,
+                                    args.output_id,
+                                    pixels,
+                                    renderer,
+                                )
+                            });
+                            if let Err(error) = &drawn {
+                                tracing::warn!(
+                                    error = %format!("{error:#}"),
+                                    "a window effect leaves out the title bar it could not picture"
+                                );
+                            }
+                            drawn.is_ok()
+                        }
+                        None => false,
+                    };
+                    if pictured {
+                        imaged_windows.insert(chrome.window);
+                    } else {
+                        refused.push(index);
+                    }
+                }
+            }
+            if !refused.is_empty() {
+                let base = surfaces_override
+                    .take()
+                    .or_else(|| self.frame_surfaces.get(&output_key).cloned());
+                if let Some(mut target) = base {
+                    for index in refused {
+                        if let Some(effect) = target.surfaces[index].effect.as_mut() {
+                            effect.frame = None;
+                        }
+                    }
+                    surfaces_override = Some(target);
+                }
+            }
+        }
+        if surfaces_override.is_some() || !bent_titles.is_empty() {
+            // Chrome and foreground decorations never paint over a bent window, its title bar,
+            // ring or shadow.
+            let pictures = &self.window_chrome;
+            frame_zones = Some(frame_protected_zones(
+                retained,
+                surfaces_override
+                    .as_ref()
+                    .or_else(|| self.frame_surfaces.get(&output_key)),
+                self.outputs.get(&args.output_id).map(|o| o.viewport),
+                has_wasm_module,
+                &|chrome| pictures.reach(chrome, args.output_id),
+            ));
+        }
+
+        if self.world_vm.is_active() {
+            let world_quarantined = self.world_vm.is_quarantined();
+            let world_suspended = self.world_vm.is_suspended();
+            if args.plane == ScenePlaneKind::Exclusive {
+                world_data_textures_changed |=
+                    renderer.clear_world_data_textures(&mut self.uploaded_world_data_revisions);
+                self.cached_world_lattices.clear();
+                let _ = self.world_vm.drain_audio_commands();
+                world_snapshot_changed |= self
+                    .last_world_snapshot_seq
+                    .remove(&args.output_id)
+                    .is_some();
+                self.last_theme_decorations = Some(SandboxTickResult {
+                    decorations: Vec::new(),
+                    fuel_used: 0,
+                    fuel_remaining: 0,
+                    stats: SanitizeStats {
+                        suppressed_by_exclusive_plane: true,
+                        ..SanitizeStats::default()
+                    },
+                    quarantined: world_quarantined,
+                });
+            } else if world_quarantined || world_suspended || any_exclusive_or_auth {
+                // Covers quarantine, High contrast, Exclusive on another display, and opt-in
+                // WorldActivationPolicy pauses: prune dynamic data textures immediately instead of
+                // falling back to stale runner data while paused.
+                world_data_textures_changed |=
+                    renderer.clear_world_data_textures(&mut self.uploaded_world_data_revisions);
+                self.cached_world_lattices.clear();
+                let _ = self.world_vm.drain_audio_commands();
+                world_snapshot_changed |= self
+                    .last_world_snapshot_seq
+                    .remove(&args.output_id)
+                    .is_some();
+                self.last_theme_decorations = None;
+            } else if protected_output {
+                // Only this output is protected (e.g., OSK/dialog under a repository theme while
+                // another display remains unprotected): suppress this output's decorations without
+                // wiping shared WorldData textures unless every active output is protected.
+                if all_outputs_protected {
+                    world_data_textures_changed |=
+                        renderer.clear_world_data_textures(&mut self.uploaded_world_data_revisions);
+                }
+                world_snapshot_changed |= self
+                    .last_world_snapshot_seq
+                    .remove(&args.output_id)
+                    .is_some();
+                self.last_theme_decorations = None;
+            } else {
+                let output_vp = self.outputs.get(&args.output_id).map(|o| o.viewport);
+                let (logical_viewport, scale_factor, scale_transform) = match output_vp {
+                    Some(vp) if vp.explicit => {
+                        let scale = f32::from(vp.scale_percent.max(1)) / 100.0;
+                        (
+                            RectF::new(
+                                vp.origin_x,
+                                vp.origin_y,
+                                out_width as f32 / scale,
+                                out_height as f32 / scale,
+                            ),
+                            scale,
+                            (vp.scale_percent != 100)
+                                .then(|| Transform3D::scale(scale, scale, 1.0)),
+                        )
+                    }
+                    _ => (
+                        RectF::new(0.0, 0.0, out_width as f32, out_height as f32),
+                        f32::from(raster_scale.max(1)) / 100.0,
+                        None,
+                    ),
+                };
+                world_decoration_transform = scale_transform;
+                let raw_protected = frame_zones.unwrap_or_default();
+                let mut logical_protected = if scale_transform.is_some() {
+                    protected_zones_in_logical_output(&raw_protected, scale_factor)
+                } else {
+                    raw_protected
+                };
+                // Chrome slots are handed only for the desktop itself (never a background drawn
+                // apart from it), and never where the person asked for stillness or contrast.
+                if !args.background_only
+                    && !args.high_contrast
+                    && !args.screen_effects_off
+                    && !args.reduce_motion
+                {
+                    let grants = self.chrome_slot_grants;
+                    frame_chrome_slots = self
+                        .world_chrome_slots
+                        .iter()
+                        .filter(|slot| slot.output_id == args.output_id && grants.allows(slot.kind))
+                        .cloned()
+                        .collect();
+                    frame_chrome_origin = match output_vp {
+                        Some(vp) if vp.explicit => [vp.origin_x, vp.origin_y],
+                        _ => [0.0; 2],
+                    };
+                }
+                logical_protected
+                    .set_chrome_slots(frame_chrome_slots.iter().map(wire_to_chrome_slot));
+                let request = WorldRenderRequest {
+                    viewport: logical_viewport,
+                    scale_factor,
+                    protected: logical_protected.clone(),
+                };
+                self.world_vm.advance(now_ms);
+                #[cfg(test)]
+                let asked = self.world_vm_draws_its_own_frame;
+                #[cfg(not(test))]
+                let asked = false;
+                #[cfg(test)]
+                if asked {
+                    self.world_vm.wait_idle();
+                    self.world_vm
+                        .request_output_render(args.output_id, request.clone());
+                    self.world_vm.wait_idle();
+                }
+                let snapshot = self
+                    .world_vm
+                    .latest_snapshot(args.output_id)
+                    .filter(|snap| {
+                        snap.request.viewport == logical_viewport
+                            && snap.request.scale_factor == scale_factor
+                    });
+                if !asked {
+                    self.world_vm.request_output_render(args.output_id, request);
+                }
+                #[cfg(test)]
+                if self.theme_module_ticks_within_frame {
+                    self.world_vm.wait_idle();
+                }
+                // Always read the runner's latest monotonic global data texture slots rather than
+                // an older per-output snapshot's copy so multi-output writes never alternate
+                // revisions and thrash outputs out of `ReusedIdle`.
+                let active_data_textures = self.world_vm.data_textures();
+                match renderer.sync_world_data_textures(
+                    &active_data_textures,
+                    &mut self.uploaded_world_data_revisions,
+                ) {
+                    Ok(changed) => world_data_textures_changed |= changed,
+                    Err(err) => {
+                        tracing::warn!(
+                            output_id = args.output_id,
+                            error = %format!("{err:#}"),
+                            "failed to upload world dynamic data textures"
+                        );
+                    }
+                }
+                let new_step_seq = snapshot.as_ref().map(|snap| snap.step_seq);
+                let prev_step_seq = self.last_world_snapshot_seq.get(&args.output_id).copied();
+                world_snapshot_changed = new_step_seq != prev_step_seq;
+                match new_step_seq {
+                    Some(step_seq) => {
+                        self.last_world_snapshot_seq
+                            .insert(args.output_id, step_seq);
+                    }
+                    None => {
+                        self.last_world_snapshot_seq.remove(&args.output_id);
+                    }
+                }
+                let allowed_layers = self
+                    .theme_switcher
+                    .active_bundle()
+                    .map_or(&[][..], PreparedThemeBundle::allowed_module_layers);
+                let viewport_size = [logical_viewport.width, logical_viewport.height];
+                self.last_theme_decorations = snapshot.map(|snap| {
+                    let (mut decorations, stats) = sanitize_decorations(
+                        snap.decorations.clone(),
+                        allowed_layers,
+                        &logical_protected,
+                        session_accessibility,
+                        SandboxPlanePolicy::Normal,
+                        viewport_size,
+                    );
+                    bind_world_data_textures_on_decorations(
+                        &mut decorations,
+                        &active_data_textures,
+                    );
+                    let mut combined_stats = snap.stats;
+                    combined_stats.absorb(stats);
+                    SandboxTickResult {
+                        decorations,
+                        fuel_used: snap.fuel_used,
+                        fuel_remaining: 0,
+                        stats: combined_stats,
+                        quarantined: false,
+                    }
+                });
+            }
+        } else if self.theme_module.is_active() {
             match args.plane {
                 ScenePlaneKind::Exclusive => {
                     self.last_theme_decorations = Some(SandboxTickResult {
@@ -3110,15 +4079,15 @@ impl RendererServer {
                     let accessibility = renderer.accessibility();
                     let viewport_size = [out_width as f32, out_height as f32];
                     let input = SandboxFrameInput {
-                        time_ms: args.target_present_ns as f64 / 1_000_000.0,
+                        time_ms: now_ms,
                         // The runner measures each output's own interval.
                         dt_ms: 0.0,
                         // The runner counts each output's own ticks: how
                         // many messages the broker sent says how busy apps
                         // are.
                         frame_seq: 0,
-                        pointer_pos: eval_ctx.pointer_pos,
-                        pointer_vel: eval_ctx.pointer_vel,
+                        pointer_pos: if withheld { [0.0; 2] } else { pointer_pos },
+                        pointer_vel: if withheld { [0.0; 2] } else { pointer_vel },
                         viewport_size,
                         scale_factor: f32::from(scale_percent) / 100.0,
                         accessibility,
@@ -3129,6 +4098,19 @@ impl RendererServer {
                         .active_bundle()
                         .and_then(|bundle| bundle.module.as_ref())
                         .map_or(&[][..], |module| &module.config().allowed_layers[..]);
+                    let request = ModuleTickRequest {
+                        input,
+                        protected: protected.clone(),
+                    };
+                    #[cfg(test)]
+                    let asked = self.theme_module_draws_its_own_frame;
+                    #[cfg(not(test))]
+                    let asked = false;
+                    #[cfg(test)]
+                    if asked {
+                        self.theme_module.request(args.output_id, request.clone());
+                        self.theme_module.wait_idle();
+                    }
                     // Takes only a module result finished before this frame (no racing) matching
                     // this output's current size and scale.
                     let finished = self
@@ -3136,16 +4118,12 @@ impl RendererServer {
                         .latest(args.output_id)
                         .filter(|finished| {
                             finished.input.viewport_size == viewport_size
-                                && finished.input.scale_factor == input.scale_factor
+                                && finished.input.scale_factor == request.input.scale_factor
                         })
                         .map(|finished| finished.result);
-                    self.theme_module.request(
-                        args.output_id,
-                        ModuleTickRequest {
-                            input,
-                            protected: protected.clone(),
-                        },
-                    );
+                    if !asked {
+                        self.theme_module.request(args.output_id, request);
+                    }
                     #[cfg(test)]
                     if self.theme_module_ticks_within_frame {
                         self.theme_module.wait_idle();
@@ -3169,6 +4147,46 @@ impl RendererServer {
             self.last_theme_decorations = None;
         }
 
+        let world_vm_quarantined = self.world_vm.is_quarantined();
+        let world_vm_suspended = self.world_vm.is_suspended();
+        let world_vm_running = self.world_vm.is_active()
+            && !world_vm_quarantined
+            && !world_vm_suspended
+            && args.plane == ScenePlaneKind::Normal
+            && !protected_output
+            && !any_exclusive_or_auth;
+        let world_wake_state = if world_vm_running {
+            self.world_vm.wake_state(now_ms)
+        } else {
+            WorldWakeState::Idle
+        };
+        // Peers below RENDERER_WORLD_VM_MINOR do not read `world_wake_after_ms` and stop
+        // scheduling vblanks on `ReusedIdle`; keep presenting while an `AfterMs` or `Immediate`
+        // wake is pending so timed steps still fire cleanly.
+        let world_old_peer_wake = self.peer_protocol_minor < RENDERER_WORLD_VM_MINOR
+            && world_vm_running
+            && matches!(
+                world_wake_state,
+                WorldWakeState::Immediate | WorldWakeState::AfterMs(_)
+            );
+
+        let has_world_deform = surfaces_override.is_some() || !bent_titles.is_empty();
+        let had_world_deform = self.last_world_deformed_outputs.contains(&args.output_id);
+        let world_deform_changed = has_world_deform || had_world_deform;
+        if has_world_deform {
+            self.last_world_deformed_outputs.insert(args.output_id);
+        } else {
+            self.last_world_deformed_outputs.remove(&args.output_id);
+        }
+        let pictured_titles: BTreeSet<u64> = bent_titles.union(&imaged_windows).copied().collect();
+        self.window_chrome
+            .keep_only(args.output_id, &pictured_titles, renderer);
+        self.window_chrome
+            .keep_window_images_only(args.output_id, &imaged_windows, renderer);
+        if world_snapshot_changed || world_deform_changed || world_old_peer_wake {
+            renderer.invalidate_render_target(output_target_key(args.output_id, args.plane));
+        }
+
         // Composites live surfaces, decorations, and viewport camera onto a copy of the retained
         // tree so unmapped surfaces/dropped decorations vanish automatically
         // (never on Exclusive); undecorated compositions are cached while inputs stay unchanged.
@@ -3177,8 +4195,10 @@ impl RendererServer {
             .get(&args.output_id)
             .and_then(|output| output.viewport.camera());
         let surfaces = match args.plane {
-            ScenePlaneKind::Normal => self.frame_surfaces.get(&output_key),
-            ScenePlaneKind::Exclusive => None,
+            ScenePlaneKind::Normal if !args.background_only => surfaces_override
+                .as_ref()
+                .or_else(|| self.frame_surfaces.get(&output_key)),
+            _ => None,
         };
         let decorations = match (args.plane, self.last_theme_decorations.as_ref()) {
             (ScenePlaneKind::Normal, Some(tick)) if !tick.decorations.is_empty() => {
@@ -3187,17 +4207,29 @@ impl RendererServer {
             _ => None,
         };
         let drew_theme_decorations = decorations.is_some();
+        let drew_legacy_decorations = drew_theme_decorations && self.theme_module.is_active();
         let has_particles = !decoded_particles.is_empty();
-        let strip_placeholder_particles =
-            args.plane == ScenePlaneKind::Normal && has_placeholder_particles(tree);
+        let strip_placeholder_particles = args.plane == ScenePlaneKind::Normal
+            && !args.background_only
+            && has_placeholder_particles(tree);
         let hide_desktop_art = private_input
             && args.plane == ScenePlaneKind::Normal
             && *retained
                 .has_decorations
                 .get_or_init(|| has_desktop_decorations(tree));
+        let sprite_plan = (!decoded_sprites.is_empty()).then(|| {
+            plan_custom_particle_sprites(
+                &self.custom_particle_sprites,
+                self.next_custom_particle_sprite_slot,
+                &decoded_sprites,
+                &decoded_particles,
+            )
+        });
         if !hide_desktop_art
+            && !args.background_only
             && !has_particles
             && !strip_placeholder_particles
+            && !has_world_deform
             && decorations.is_none()
             && surfaces.is_none()
             && camera.is_none()
@@ -3205,16 +4237,19 @@ impl RendererServer {
             self.composed_frames.remove(&output_key);
         } else {
             let surfaces_revision = surfaces.map(|surfaces| surfaces.revision);
-            // A frame holding decorations or broker-simulated particles is never reused,
-            // nor is any frame composed with them: decorations or particles that stopped
-            // must be gone from the very next frame.
+            // A frame holding decorations, world lattice bends, or broker-simulated particles is
+            // never reused from `composed_frames`, nor is any frame composed with them:
+            // decorations, bends, or particles that stopped must be gone from the very next frame.
             let reusable = decorations.is_none()
                 && !has_particles
+                && !world_deform_changed
+                && !images_in_frame
                 && self.composed_frames.get(&output_key).is_some_and(|cached| {
                     !cached.decorated
                         && !cached.has_particles
                         && cached.stripped_particles == strip_placeholder_particles
                         && cached.private_input == hide_desktop_art
+                        && cached.background_only == args.background_only
                         && cached.tree_key == tree_key
                         && cached.tree_revision == tree.revision()
                         && cached.surfaces_revision == surfaces_revision
@@ -3233,15 +4268,32 @@ impl RendererServer {
                         );
                     }
                 }
+                if args.background_only {
+                    if let Err(reason) = keep_background_layer(&mut composed) {
+                        tracing::warn!(%reason, "rejecting a background that could not be taken out of the desktop");
+                        self.composed_frames.remove(&output_key);
+                        return endpoint.send_message(
+                            seq,
+                            &rejected_frame_ready(args.output_id, args.swapchain_slot),
+                            &[],
+                        );
+                    }
+                }
                 if has_particles || strip_placeholder_particles {
                     let particle_scale = if camera.is_some() {
                         f32::from(raster_scale) / 100.0
                     } else {
                         1.0
                     };
-                    if let Err(reason) =
-                        splice_frame_particles(&mut composed, &decoded_particles, particle_scale)
-                    {
+                    let effective_sprites = sprite_plan
+                        .as_ref()
+                        .map_or(&self.custom_particle_sprites, |plan| &plan.effective);
+                    if let Err(reason) = splice_frame_particles(
+                        &mut composed,
+                        &decoded_particles,
+                        effective_sprites,
+                        particle_scale,
+                    ) {
                         tracing::warn!(%reason, "rejecting a frame its particles do not fit");
                         self.composed_frames.remove(&output_key);
                         return endpoint.send_message(
@@ -3252,7 +4304,9 @@ impl RendererServer {
                     }
                 }
                 if let Some(surfaces) = surfaces {
-                    if let Err(reason) = splice_frame_surfaces(&mut composed, surfaces) {
+                    if let Err(reason) =
+                        splice_frame_surfaces(&mut composed, surfaces, &window_effects)
+                    {
                         // Scanning out the desktop without its windows would
                         // look like every application vanished; the broker
                         // keeps its previous frame instead.
@@ -3267,17 +4321,46 @@ impl RendererServer {
                         );
                     }
                     self.frame_surfaces_refused = false;
+                    if let Err(error) = self.window_chrome.carry(
+                        &mut composed,
+                        &surfaces.surfaces,
+                        &surfaces.deform_lattices,
+                        args.output_id,
+                        |index| {
+                            let leaf = SURFACE_NODE_ID_BASE + SURFACE_NODE_ID_STRIDE * index as u64;
+                            [2, 1, 0].map(|part| NodeId(leaf + part))
+                        },
+                    ) {
+                        // A window torn from its title bar is worse than the frame before.
+                        tracing::warn!(%error, "rejecting a frame its windows' title bars do not fit");
+                        self.composed_frames.remove(&output_key);
+                        return endpoint.send_message(
+                            seq,
+                            &rejected_frame_ready(args.output_id, args.swapchain_slot),
+                            &[],
+                        );
+                    }
                 }
                 // Viewport camera maps logical desktop and surfaces into output pixels;
-                // theme decorations are already in output pixels (viewport/pointer/protected
-                // zones), so they wrap outside the camera.
+                // theme decorations wrap outside the camera (world decorations carry their own
+                // HiDPI scale transform when viewport scale != 100%).
                 if let Some(camera) = camera {
                     if let Err(reason) = apply_viewport_camera(&mut composed, camera) {
                         tracing::warn!(%reason, "drawing without the output's viewport");
                     }
                 }
                 if let Some(decorations) = decorations {
-                    match compose_theme_decorations_into(&mut composed, decorations) {
+                    let chrome = ChromeSplice {
+                        slots: &frame_chrome_slots,
+                        origin: frame_chrome_origin,
+                    };
+                    match compose_theme_decorations_into(
+                        &mut composed,
+                        decorations,
+                        world_decoration_transform,
+                        (!frame_chrome_slots.is_empty() && !args.background_only)
+                            .then_some(&chrome),
+                    ) {
                         Ok(()) => self.theme_decorations_refused = false,
                         Err(reason) => {
                             // Said once while it lasts, not on every frame.
@@ -3295,13 +4378,26 @@ impl RendererServer {
                         surfaces_revision,
                         camera,
                         private_input: hide_desktop_art,
-                        decorated: decorations.is_some(),
+                        background_only: args.background_only,
+                        decorated: decorations.is_some() || has_world_deform,
                         has_particles,
                         stripped_particles: strip_placeholder_particles,
                         tree: composed,
                     },
                 );
             }
+        }
+        // Commit custom particle sprite evictions and texture registrations only after every
+        // pre-render validation and splicing rejection path has passed, so a rejected frame can
+        // never mutate or evict the daemon's sprite cache ahead of the host.
+        if let Some(plan) = sprite_plan {
+            commit_custom_particle_sprites(
+                renderer,
+                &mut self.custom_particle_sprites,
+                &mut self.next_custom_particle_sprite_slot,
+                plan,
+                &decoded_sprites,
+            );
         }
         let tree = self
             .composed_frames
@@ -3310,6 +4406,7 @@ impl RendererServer {
         apply_source_alpha(
             renderer,
             tree,
+            surfaces,
             &self.source_colors,
             &self.surface_active_buffer,
             &self.client_buffers,
@@ -3319,7 +4416,11 @@ impl RendererServer {
         // Whether anything beyond the planned scene keeps this display
         // drawing. While it does, every frame is presented, changed or not.
         let keeps_drawing = uploaded_pixels
-            || drew_theme_decorations
+            || drew_legacy_decorations
+            || world_snapshot_changed
+            || world_data_textures_changed
+            || world_deform_changed
+            || world_old_peer_wake
             || has_particles
             || self.pending_theme_prepare.is_some()
             || self.ready_theme.is_some()
@@ -3469,9 +4570,51 @@ impl RendererServer {
             && !protected_output
             && ((drew_theme_decorations && theme_module_quarantined)
                 || theme_module_draws(theme_module_quarantined, &args));
+        let world_vm_quarantined = self.world_vm.is_quarantined();
+        let world_vm_animating = self.world_vm.is_active()
+            && !protected_output
+            && ((drew_theme_decorations && world_vm_quarantined)
+                || match world_wake_state {
+                    WorldWakeState::Immediate => true,
+                    WorldWakeState::AfterMs(_) => {
+                        self.peer_protocol_minor < RENDERER_WORLD_VM_MINOR
+                    }
+                    WorldWakeState::Idle => false,
+                });
         let has_active_animations = desktop_has_active_animations
             || (self.pending_theme_prepare.is_some() && !self.frame_wake_handed_over)
-            || theme_module_animating;
+            || theme_module_animating
+            || world_vm_animating;
+
+        // Drain audio commands when allowed (attaching them even on `ReusedIdle` frames so
+        // pending synth voices are never dropped). Discard pending audio when policy forbids it,
+        // the world is suspended/quarantined, or every output is protected — without discarding
+        // shared voices merely because one output of a multi-monitor setup is protected.
+        let synth_voices: Vec<WireSynthVoice> = if world_vm_running && world_policy.audio_enabled {
+            let mut drained = self.world_vm.drain_audio_commands();
+            drained.truncate(MAX_WORLD_SYNTH_VOICES);
+            if self.peer_protocol_minor >= RENDERER_WORLD_VM_MINOR {
+                drained.into_iter().map(synth_voice_to_wire).collect()
+            } else {
+                Vec::new()
+            }
+        } else {
+            if self.world_vm.is_active()
+                && (!world_policy.audio_enabled
+                    || world_vm_quarantined
+                    || world_vm_suspended
+                    || any_exclusive_or_auth
+                    || all_outputs_protected)
+            {
+                let _ = self.world_vm.drain_audio_commands();
+            }
+            Vec::new()
+        };
+        let world_wake_after_ms = if self.peer_protocol_minor >= RENDERER_WORLD_VM_MINOR {
+            wake_state_to_wire(world_wake_state)
+        } else {
+            None
+        };
 
         let mut timings = convert_timings(pass_timings);
         // A drawn frame the GPU draws after this point is timed when its
@@ -3533,6 +4676,11 @@ impl RendererServer {
             reused_idle_frame,
             timings,
             theme_settled,
+            synth_voices,
+            world_wake_after_ms,
+            world_active: self.peer_protocol_minor >= RENDERER_WORLD_VM_MINOR
+                && self.world_vm.is_active()
+                && !self.world_vm.is_quarantined(),
         };
         let Some(done_fd) = render_done_fd else {
             return endpoint.send_message(seq, &reply, &[]);
@@ -3657,6 +4805,7 @@ impl RendererServer {
             raster_scale,
             material_limits,
             capture_quality,
+            capture_world_data_textures,
         ) = if args.composite_desktop {
             let viewport = self
                 .outputs
@@ -3675,7 +4824,8 @@ impl RendererServer {
                 &capture_tree,
                 surfaces,
                 viewport,
-                self.theme_module.is_active(),
+                self.has_active_wasm_module(),
+                &|_| None,
             );
             // Credential prompts are stripped from `capture_retained_scene`, so consult the live
             // `Normal` tree too when deciding whether administrator authentication is active.
@@ -3702,27 +4852,28 @@ impl RendererServer {
                     && (self.pointer_withheld_for_all || repository_theme));
             let withheld = pointer_withheld || pointer_denied;
 
-            let eval_ctx = FrameEvalContext {
+            let mut eval_ctx = FrameEvalContext {
                 present_time_ns: args.target_present_ns,
-                pointer_pos: if withheld { [0.0; 2] } else { pointer_pos },
+                pointer_pos: if pointer_withheld {
+                    [0.0; 2]
+                } else {
+                    pointer_pos
+                },
                 pointer_vel: [0.0; 2],
                 reduce_motion: args.reduce_motion,
+                blind_shader_pointer: withheld,
                 ..FrameEvalContext::default()
             };
+            if let Some(surfaces) = surfaces {
+                carry_window_effects(&mut eval_ctx, surfaces);
+            }
             let mut accessibility = AccessibilityOverrides {
                 high_contrast: args.high_contrast,
                 reduce_motion: args.reduce_motion,
                 screen_effects_off: args.screen_effects_off,
-                protected_wallpaper: false,
             };
             if protected_output {
-                let protected_wallpaper = !exclusive_or_auth
-                    && !args.screen_effects_off
-                    && !args.high_contrast
-                    && !args.host_card_shown
-                    && only_underlay_backgrounds(&capture_tree);
                 accessibility.screen_effects_off = true;
-                accessibility.protected_wallpaper = protected_wallpaper;
             }
             let limits =
                 material_input_limits(self.theme_switcher.active_bundle(), screen_denied, withheld);
@@ -3733,14 +4884,86 @@ impl RendererServer {
                     .map_err(|reason| anyhow::anyhow!(reason))?;
             }
             if let Some(surfaces) = surfaces {
-                splice_frame_surfaces(&mut composed, surfaces)
+                let allowed_window_effects =
+                    active_window_effect_shaders(self.theme_switcher.active_bundle());
+                splice_frame_surfaces(&mut composed, surfaces, &allowed_window_effects)
                     .map_err(|reason| anyhow::anyhow!(reason))?;
             }
             if let Some(camera) = viewport.and_then(OutputViewport::camera) {
                 apply_viewport_camera(&mut composed, camera)
                     .map_err(|reason| anyhow::anyhow!(reason))?;
             }
-            if !protected_output && self.theme_module.is_active() {
+            let mut capture_world_data_textures = None;
+            if !protected_output
+                && !args.high_contrast
+                && self.world_vm.is_active()
+                && !self.world_vm.is_quarantined()
+                && !self.world_vm.is_suspended()
+            {
+                let (logical_viewport, scale_factor, scale_transform) = match viewport {
+                    Some(vp) if vp.explicit => {
+                        let scale = f32::from(vp.scale_percent.max(1)) / 100.0;
+                        (
+                            RectF::new(
+                                vp.origin_x,
+                                vp.origin_y,
+                                args.width as f32 / scale,
+                                args.height as f32 / scale,
+                            ),
+                            scale,
+                            (vp.scale_percent != 100)
+                                .then(|| Transform3D::scale(scale, scale, 1.0)),
+                        )
+                    }
+                    _ => (
+                        RectF::new(0.0, 0.0, args.width as f32, args.height as f32),
+                        f32::from(raster_scale.max(1)) / 100.0,
+                        None,
+                    ),
+                };
+                let allowed_layers = self
+                    .theme_switcher
+                    .active_bundle()
+                    .map_or(&[][..], PreparedThemeBundle::allowed_module_layers);
+                if let Some(snap) = self
+                    .world_vm
+                    .latest_snapshot(args.output_id)
+                    .filter(|snap| {
+                        snap.request.viewport == logical_viewport
+                            && snap.request.scale_factor == scale_factor
+                    })
+                {
+                    let logical_zones = if scale_transform.is_some() {
+                        protected_zones_in_logical_output(&capture_zones, scale_factor)
+                    } else {
+                        capture_zones.clone()
+                    };
+                    let (mut decorations, _) = sanitize_decorations(
+                        snap.decorations.clone(),
+                        allowed_layers,
+                        &logical_zones,
+                        accessibility,
+                        SandboxPlanePolicy::Normal,
+                        [logical_viewport.width, logical_viewport.height],
+                    );
+                    let active_data_textures = self.world_vm.data_textures();
+                    bind_world_data_textures_on_decorations(
+                        &mut decorations,
+                        &active_data_textures,
+                    );
+                    capture_world_data_textures = Some(active_data_textures);
+                    if !decorations.is_empty() {
+                        if let Err(reason) = compose_theme_decorations_into(
+                            &mut composed,
+                            &decorations,
+                            scale_transform,
+                            None,
+                        ) {
+                            tracing::warn!(%reason, "capturing without the world's decorations");
+                        }
+                    }
+                }
+            } else if !protected_output && self.theme_module.is_active() {
                 let viewport_size = [args.width as f32, args.height as f32];
                 let scale_factor = f32::from(raster_scale) / 100.0;
                 let allowed_layers = self
@@ -3764,7 +4987,7 @@ impl RendererServer {
                     );
                     if !decorations.is_empty() {
                         if let Err(reason) =
-                            compose_theme_decorations_into(&mut composed, &decorations)
+                            compose_theme_decorations_into(&mut composed, &decorations, None, None)
                         {
                             tracing::warn!(%reason, "capturing without the theme's decorations");
                         }
@@ -3782,6 +5005,7 @@ impl RendererServer {
                 raster_scale,
                 Some(limits),
                 quality,
+                capture_world_data_textures,
             )
         } else {
             (
@@ -3791,9 +5015,9 @@ impl RendererServer {
                     high_contrast: false,
                     reduce_motion: false,
                     screen_effects_off: true,
-                    protected_wallpaper: false,
                 },
                 100,
+                None,
                 None,
                 None,
             )
@@ -3803,6 +5027,17 @@ impl RendererServer {
             .renderer
             .as_mut()
             .ok_or_else(|| anyhow::anyhow!("SubmitCapture before RendererHello"))?;
+        if let Some(slots) = capture_world_data_textures.as_ref() {
+            if let Err(err) =
+                renderer.sync_world_data_textures(slots, &mut self.uploaded_world_data_revisions)
+            {
+                tracing::warn!(
+                    output_id = args.output_id,
+                    error = %format!("{err:#}"),
+                    "failed to sync world data textures for capture"
+                );
+            }
+        }
         Self::flush_shm_uploads(self.shm_uploads.as_mut(), [&composed_tree]);
 
         let prev_color_mode = renderer.color_mode();
@@ -3822,9 +5057,17 @@ impl RendererServer {
         if let Some(level) = capture_quality {
             renderer.set_quality_level(level);
         }
+        let capture_surfaces = args
+            .composite_desktop
+            .then(|| {
+                self.frame_surfaces
+                    .get(&(args.output_id, ScenePlaneKind::Normal))
+            })
+            .flatten();
         apply_source_alpha(
             renderer,
             &composed_tree,
+            capture_surfaces,
             &self.source_colors,
             &self.surface_active_buffer,
             &self.client_buffers,
@@ -3910,13 +5153,16 @@ impl RendererServer {
             .context("decode SceneDeltaBatch from SceneRing")
     }
 
-    fn decode_particles_from_ring(&self, slice: RingSlice) -> Result<Vec<FrameParticle>> {
+    fn decode_particles_from_ring(
+        &self,
+        slice: RingSlice,
+    ) -> Result<(Vec<FrameParticleSprite>, Vec<FrameParticle>)> {
         let ring = self
             .ring
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("SceneRing memfd is not attached"))?;
         let bytes = slice.slice_from(ring.as_slice())?;
-        decode_frame_particles(bytes).context("decode FrameParticles from SceneRing")
+        decode_frame_particles_with_sprites(bytes).context("decode FrameParticles from SceneRing")
     }
 
     fn decode_luts_from_ring(
@@ -3948,9 +5194,104 @@ impl RendererServer {
 /// [`SurfaceAlpha::Opaque`]; formats with alpha take the node's colour
 /// description, or premultiplied, the Wayland convention, when the node names
 /// none or one this daemon does not hold.
+/// The render target key pictures of whole windows draw under, apart from every output plane and
+/// from captures.
+const WINDOW_IMAGE_TARGET_KEY: u64 = CAPTURE_TARGET_KEY | 1;
+
+/// What drawing a client's surface into a picture of its whole window reads beside the renderer.
+struct WindowImageSources<'a> {
+    dmabuf_ctx: Option<&'a mut VulkanDmaBufContext>,
+    shm_uploads: Option<&'a mut ShmUploads>,
+    source_colors: &'a BTreeMap<u64, SourceColorDescState>,
+    surface_active_buffer: &'a BTreeMap<SurfaceId, u64>,
+    client_buffers: &'a BTreeMap<u64, ClientBufferResource>,
+}
+
+/// Draws `scene`, a window's surface with the pictures of its chrome, into a picture of the whole
+/// window in encoded sRGB with straight alpha, which its window effect reads as its window. Drawn
+/// under a render target of its own, as a capture is, so that no output's idle frame or damage
+/// is disturbed; the caller keeps the picture until what it shows changes.
+fn render_window_image(
+    renderer: &mut SceneRenderer,
+    scene: &window_chrome::WindowImageScene,
+    sources: WindowImageSources<'_>,
+    raster_scale: u16,
+) -> Result<Arc<Vec<u8>>> {
+    let WindowImageSources {
+        dmabuf_ctx,
+        shm_uploads,
+        source_colors,
+        surface_active_buffer,
+        client_buffers,
+    } = sources;
+    RendererServer::flush_shm_uploads(shm_uploads, [&scene.tree]);
+    apply_source_alpha(
+        renderer,
+        &scene.tree,
+        None,
+        source_colors,
+        surface_active_buffer,
+        client_buffers,
+    );
+    let [width, height] = scene.size;
+    let previous_key = renderer.render_target_key();
+    let previous_scale = renderer.scale_percent();
+    let previous_color_mode = renderer.color_mode();
+    let previous_transform = renderer.output_transform().clone();
+    let previous_background = renderer.background();
+    renderer.set_render_target_key(WINDOW_IMAGE_TARGET_KEY);
+    renderer.set_scale_percent(raster_scale);
+    renderer.set_color_mode(ColorSpaceMode::EncodedSrgb);
+    renderer.set_output_transform(OutputColorTransform::default());
+    renderer.set_background(ColorRgba::TRANSPARENT);
+    let eval_ctx = FrameEvalContext::default();
+    let client_dmabuf_images =
+        collect_client_dmabuf_images(&scene.tree, surface_active_buffer, client_buffers);
+    let drawn = match dmabuf_ctx.filter(|_| !client_dmabuf_images.is_empty()) {
+        Some(dmabuf_ctx) => {
+            let stride = width * 4;
+            let mut pixels = vec![0u8; stride as usize * height as usize];
+            let planned = renderer.plan_gpu_frame(&scene.tree, &eval_ctx, scene.size);
+            dmabuf_ctx
+                .capture_with_dmabuf_clients(
+                    width,
+                    height,
+                    &client_dmabuf_images,
+                    &mut pixels,
+                    stride,
+                    |encoder, target_view, target_format| {
+                        renderer
+                            .render_planned_to_gpu_target(
+                                planned,
+                                target_view,
+                                target_format,
+                                encoder,
+                            )
+                            .map(|_| ())
+                    },
+                )
+                .context("draw a window and its title bar with DMA-BUF clients")
+                .map(|()| Arc::new(pixels))
+        }
+        None => renderer
+            .render_scene_shared(&scene.tree, &eval_ctx, scene.size)
+            .context("draw a window and its title bar")
+            .map(|frame| frame.pixels),
+    };
+    // A picture is drawn afresh whenever what it shows changes: keep nothing of its target.
+    renderer.forget_render_target(WINDOW_IMAGE_TARGET_KEY);
+    renderer.set_render_target_key(previous_key);
+    renderer.set_scale_percent(previous_scale);
+    renderer.set_color_mode(previous_color_mode);
+    renderer.set_output_transform(previous_transform);
+    renderer.set_background(previous_background);
+    drawn
+}
+
 fn apply_source_alpha(
     renderer: &mut SceneRenderer,
     tree: &SceneTree,
+    surfaces: Option<&FrameSurfaces>,
     source_colors: &BTreeMap<u64, SourceColorDescState>,
     surface_active_buffer: &BTreeMap<SurfaceId, u64>,
     client_buffers: &BTreeMap<u64, ClientBufferResource>,
@@ -3958,20 +5299,12 @@ fn apply_source_alpha(
     if client_buffers.is_empty() {
         return;
     }
-    for node in tree.nodes().values() {
-        let NodeKind::ExternalSurface {
-            surface_id,
-            color_description_id,
-            ..
-        } = &node.kind
-        else {
-            continue;
-        };
+    let mut set_alpha = |surface_id: SurfaceId, color_description_id: Option<u64>| {
         let Some(active) = surface_active_buffer
-            .get(surface_id)
+            .get(&surface_id)
             .and_then(|buffer_id| client_buffers.get(buffer_id))
         else {
-            continue;
+            return;
         };
         let alpha = if active.is_opaque() {
             SurfaceAlpha::Opaque
@@ -3985,7 +5318,26 @@ fn apply_source_alpha(
                 SurfaceAlpha::Straight
             }
         };
-        renderer.set_external_surface_alpha(*surface_id, alpha);
+        renderer.set_external_surface_alpha(surface_id, alpha);
+    };
+    if let Some(surfaces) = surfaces {
+        for placement in &surfaces.surfaces {
+            set_alpha(
+                SurfaceId(placement.surface_id),
+                placement.color_description_id,
+            );
+        }
+    }
+    for node in tree.nodes().values() {
+        let NodeKind::ExternalSurface {
+            surface_id,
+            color_description_id,
+            ..
+        } = &node.kind
+        else {
+            continue;
+        };
+        set_alpha(*surface_id, *color_description_id);
     }
 }
 
@@ -4063,6 +5415,7 @@ struct SubmitFrameArgs {
     host_card_shown: bool,
     shown_slot: Option<u32>,
     particles_ring_slice: Option<RingSlice>,
+    background_only: bool,
 }
 
 struct CaptureArgs {
@@ -4090,6 +5443,8 @@ fn theme_module_draws(quarantined: bool, args: &SubmitFrameArgs) -> bool {
 /// ids from [`seeddesk_render::sandbox::SANDBOX_NODE_ID_BASE`] up to
 /// `i64::MAX`, so this one can never be a decoration's.
 const THEME_COMPOSITE_ROOT_ID: NodeId = NodeId(u64::MAX);
+const THEME_COMPOSITE_WORLD_BG_ID: NodeId = NodeId(u64::MAX - 4);
+const THEME_COMPOSITE_WORLD_FG_ID: NodeId = NodeId(u64::MAX - 5);
 
 /// Composites sanitized decorations around desktop root (Background behind, Chrome/Foreground in
 /// front) in viewport coordinates;
@@ -4104,8 +5459,30 @@ fn compose_theme_decorations(
         return Ok(None);
     }
     let mut composed = tree.clone();
-    compose_theme_decorations_into(&mut composed, decorations)?;
+    compose_theme_decorations_into(&mut composed, decorations, None, None)?;
     Ok(Some(composed))
+}
+
+/// The custom shaders a `SurfaceWindowEffectShader::Custom` may name in this frame, each with
+/// whether its material declares `reads_screen`, and so may read what stands behind its window:
+/// strictly active-bundle materials with `BundleMaterialRole::WindowEffect` and never any
+/// built-in `seeddesk:*` effect ID.
+type WindowEffectShaders = BTreeMap<ShaderId, bool>;
+
+fn active_window_effect_shaders(bundle: Option<&PreparedThemeBundle>) -> WindowEffectShaders {
+    let Some(bundle) = bundle else {
+        return BTreeMap::new();
+    };
+    bundle
+        .materials
+        .iter()
+        .filter(|material| {
+            material.role == BundleMaterialRole::WindowEffect
+                && seeddesk_render::effects::BuiltinEffect::from_shader_id(material.shader_id)
+                    .is_none()
+        })
+        .map(|material| (material.shader_id, material.reads_screen))
+        .collect()
 }
 
 /// Control what a bundle may read independently of whether its passes
@@ -4121,7 +5498,17 @@ fn material_input_limits(
     let mut screen_blind = BTreeSet::new();
     let mut pointer_blind = BTreeSet::new();
     for material in &bundle.materials {
-        if screen_denied && material.role == BundleMaterialRole::ScreenPost {
+        // A window effect sees behind its window only by its own declaration, whatever another
+        // material of the bundle was granted.
+        let undeclared =
+            material.role == BundleMaterialRole::WindowEffect && !material.reads_screen;
+        if undeclared
+            || (screen_denied
+                && matches!(
+                    material.role,
+                    BundleMaterialRole::ScreenPost | BundleMaterialRole::WindowEffect
+                ))
+        {
             screen_blind.insert(material.shader_id);
         }
         if withheld {
@@ -4140,6 +5527,7 @@ fn frame_protected_zones(
     surfaces: Option<&FrameSurfaces>,
     viewport: Option<OutputViewport>,
     has_module: bool,
+    bent_reach: &dyn Fn(&SurfaceWindowChrome) -> Option<RectF>,
 ) -> HostProtectedZones {
     let zones = if has_module {
         HostProtectedZones::from_scene_tree(&scene.tree)
@@ -4149,7 +5537,7 @@ fn frame_protected_zones(
             .get_or_init(|| HostProtectedZones::private_input_from_scene_tree(&scene.tree))
             .clone()
     };
-    finish_protected_zones(zones, surfaces, viewport, has_module)
+    finish_protected_zones(zones, surfaces, viewport, has_module, bent_reach)
 }
 
 fn protected_zones_for_tree(
@@ -4157,13 +5545,14 @@ fn protected_zones_for_tree(
     surfaces: Option<&FrameSurfaces>,
     viewport: Option<OutputViewport>,
     has_module: bool,
+    bent_reach: &dyn Fn(&SurfaceWindowChrome) -> Option<RectF>,
 ) -> HostProtectedZones {
     let zones = if has_module {
         HostProtectedZones::from_scene_tree(tree)
     } else {
         HostProtectedZones::private_input_from_scene_tree(tree)
     };
-    finish_protected_zones(zones, surfaces, viewport, has_module)
+    finish_protected_zones(zones, surfaces, viewport, has_module, bent_reach)
 }
 
 fn finish_protected_zones(
@@ -4171,7 +5560,9 @@ fn finish_protected_zones(
     surfaces: Option<&FrameSurfaces>,
     viewport: Option<OutputViewport>,
     has_module: bool,
+    bent_reach: &dyn Fn(&SurfaceWindowChrome) -> Option<RectF>,
 ) -> HostProtectedZones {
+    let lattices = surfaces.map_or(&[][..], |surfaces| &surfaces.deform_lattices);
     for placement in surfaces.map_or(&[][..], |surfaces| &surfaces.surfaces) {
         let kind = match placement.layer {
             _ if placement.shows_host_card => ProtectedZoneKind::HostCard,
@@ -4184,7 +5575,27 @@ fn finish_protected_zones(
                 ProtectedZoneKind::SystemOverlay
             }
         };
-        let bounds = rect_of(placement.bounds);
+        let mut bounds = rect_of(placement.bounds);
+        if !placement.shows_host_card {
+            if let Some(deform) = &placement.deform {
+                if let Some(bent) = deform_bounds_approx(deform, lattices) {
+                    bounds = bounds.union(bent);
+                }
+            }
+            if let Some(chrome) = &placement.chrome {
+                bounds = bounds.union(chrome_bounds(
+                    chrome,
+                    placement.deform.as_ref(),
+                    lattices,
+                    bent_reach(chrome),
+                ));
+            }
+            if let Some(effect) = &placement.effect {
+                if let Some(expanded) = effect_bounds_expanded(bounds, effect) {
+                    bounds = bounds.union(expanded);
+                }
+            }
+        }
         let shown = match placement.clip.map(rect_of) {
             Some(clip) => bounds.intersect(clip),
             None => Some(bounds),
@@ -4201,16 +5612,48 @@ fn finish_protected_zones(
     zones
 }
 
+/// Where a window's title bar and frame are shown, with the window. `reach` is all that is painted
+/// of them while they are bent: a focus ring and a shadow lie outside the frame.
+fn chrome_bounds(
+    chrome: &SurfaceWindowChrome,
+    deform: Option<&SurfaceDeform>,
+    lattices: &[SurfaceDeformLattice],
+    reach: Option<RectF>,
+) -> RectF {
+    let shown = rect_of(chrome.shown(chrome.frame));
+    let bent = deform.and_then(|deform| {
+        let whole = SurfaceDeform {
+            unbent_bounds: reach.map_or(chrome.frame, |reach| {
+                [reach.x, reach.y, reach.width, reach.height]
+            }),
+            ..deform.clone()
+        };
+        deform_bounds_approx(&whole, lattices)
+    });
+    let bounds = bent.map_or(shown, |bent| shown.union(bent));
+    match chrome.clip.map(rect_of) {
+        Some(clip) => bounds.intersect(clip).unwrap_or(RectF::EMPTY),
+        None => bounds,
+    }
+}
+
 /// Composites decorations into composed (which may already hold live surfaces);
 /// on error, root stays unchanged so any inserted decoration nodes remain unreachable.
+/// When `decoration_transform` is `Some`, background and foreground/chrome decorations are
+/// wrapped in scaling groups so logical-coordinate world decorations match HiDPI output pixels.
 fn compose_theme_decorations_into(
     composed: &mut SceneTree,
     decorations: &[EmittedDecoration],
+    decoration_transform: Option<Transform3D>,
+    chrome: Option<&ChromeSplice<'_>>,
 ) -> Result<(), String> {
     if decorations.is_empty() {
         return Ok(());
     }
     if composed.node(THEME_COMPOSITE_ROOT_ID).is_some()
+        || (decoration_transform.is_some()
+            && (composed.node(THEME_COMPOSITE_WORLD_BG_ID).is_some()
+                || composed.node(THEME_COMPOSITE_WORLD_FG_ID).is_some()))
         || decorations
             .iter()
             .any(|decoration| composed.node(decoration.node.id).is_some())
@@ -4219,6 +5662,7 @@ fn compose_theme_decorations_into(
     }
 
     let too_big = |err: SceneError| format!("the decorations do not fit the frame: {err}");
+    withdraw_passes_the_module_draws(composed, decorations).map_err(too_big)?;
     // The sandbox emits every child after the group naming it, so inserting
     // in reverse puts each child in place before its group is validated.
     for decoration in decorations.iter().rev() {
@@ -4227,16 +5671,50 @@ fn compose_theme_decorations_into(
             .map_err(too_big)?;
     }
 
+    // A chrome slot's decorations are drawn in the slot's own group, never over the desktop.
     let top_level = |layer: DecorationLayer| {
         decorations
             .iter()
-            .filter(move |decoration| decoration.parent_id.is_none() && decoration.layer == layer)
+            .filter(move |decoration| {
+                decoration.parent_id.is_none()
+                    && decoration.layer == layer
+                    && decoration.chrome_slot.is_none()
+            })
             .map(|decoration| decoration.node.id)
     };
-    let mut children: Vec<NodeId> = top_level(DecorationLayer::Background).collect();
-    children.extend(composed.root());
-    children.extend(top_level(DecorationLayer::WindowChromeDecoration));
-    children.extend(top_level(DecorationLayer::AmbientForeground));
+    let mut children: Vec<NodeId> = Vec::new();
+    if let Some(transform) = decoration_transform {
+        let bg_children: Vec<NodeId> = top_level(DecorationLayer::Background).collect();
+        if !bg_children.is_empty() {
+            composed
+                .upsert_node(composite_group(
+                    THEME_COMPOSITE_WORLD_BG_ID,
+                    transform,
+                    bg_children,
+                ))
+                .map_err(too_big)?;
+            children.push(THEME_COMPOSITE_WORLD_BG_ID);
+        }
+        children.extend(composed.root());
+        let mut fg_children: Vec<NodeId> =
+            top_level(DecorationLayer::WindowChromeDecoration).collect();
+        fg_children.extend(top_level(DecorationLayer::AmbientForeground));
+        if !fg_children.is_empty() {
+            composed
+                .upsert_node(composite_group(
+                    THEME_COMPOSITE_WORLD_FG_ID,
+                    transform,
+                    fg_children,
+                ))
+                .map_err(too_big)?;
+            children.push(THEME_COMPOSITE_WORLD_FG_ID);
+        }
+    } else {
+        children.extend(top_level(DecorationLayer::Background));
+        children.extend(composed.root());
+        children.extend(top_level(DecorationLayer::WindowChromeDecoration));
+        children.extend(top_level(DecorationLayer::AmbientForeground));
+    }
     let root = SceneNode::new(
         THEME_COMPOSITE_ROOT_ID,
         NodeKind::Group {
@@ -4251,6 +5729,300 @@ fn compose_theme_decorations_into(
     composed
         .set_root(Some(THEME_COMPOSITE_ROOT_ID))
         .map_err(too_big)?;
+    if let Some(chrome) = chrome {
+        splice_chrome_slot_decorations(composed, decorations, chrome);
+    }
+    Ok(())
+}
+
+/// The first node id of the groups that place and clip chrome-slot decorations, and of their
+/// copies for a slot showing in several pieces. Apart from desktop nodes, sandbox decorations
+/// (below `i64::MAX`), live surfaces and particles.
+const CHROME_SLOT_NODE_ID_BASE: u64 = 0xFFFF_FD00_0000_0000;
+/// Node ids a copy of a slot's decorations takes, one copy after another.
+const CHROME_SLOT_COPY_STRIDE: u64 = 1 << 16;
+
+/// Where this frame draws the chrome slots of its output: the slots as the broker named them,
+/// with their groups, and the output's place in the session, which their logical pixels are
+/// counted from.
+struct ChromeSplice<'a> {
+    slots: &'a [WireChromeSlot],
+    origin: [f32; 2],
+}
+
+/// Puts each chrome slot's decorations, already in `composed`, last into the slot's own group
+/// (the panel bar's or the window's title bar), placed at the output and clipped to each piece
+/// of the slot that shows, once a piece. A slot whose group the frame does not hold, or whose
+/// pieces do not fit, draws nothing and leaves the desktop as it was; what stands over its
+/// group in the desktop stands over its decorations.
+fn splice_chrome_slot_decorations(
+    composed: &mut SceneTree,
+    decorations: &[EmittedDecoration],
+    chrome: &ChromeSplice<'_>,
+) {
+    // A slot showing in several pieces is drawn once a piece: every copy is charged against the
+    // frame's node, path and mesh budgets before anything is put in, and a slot that would pass
+    // them draws nothing.
+    let mut used = SpliceCost::of(decorations.iter());
+    let mut wrappers = 0u64;
+    for root in decorations
+        .iter()
+        .filter(|decoration| decoration.parent_id.is_none())
+    {
+        let Some(slot) = root
+            .chrome_slot
+            .and_then(|slot_id| chrome.slots.iter().find(|slot| slot.slot_id == slot_id))
+        else {
+            continue;
+        };
+        let Some(shown) = wire_to_chrome_slot(slot).sanitized() else {
+            continue;
+        };
+        // The subtree of this slot's group, in the order the module emitted it: each child after
+        // the group naming it.
+        let mut members: BTreeSet<NodeId> = BTreeSet::from([root.node.id]);
+        for decoration in decorations {
+            if decoration
+                .parent_id
+                .is_some_and(|parent| members.contains(&parent))
+            {
+                members.insert(decoration.node.id);
+            }
+        }
+        // A slot whose group the frame does not hold draws nothing, and costs nothing.
+        if !matches!(
+            composed
+                .node(NodeId(slot.target_group_id))
+                .map(|node| &node.kind),
+            Some(NodeKind::Group { .. })
+        ) {
+            continue;
+        }
+        let copies = shown.visible_clips.len().saturating_sub(1);
+        let slot_cost = SpliceCost::of(
+            decorations
+                .iter()
+                .filter(|decoration| members.contains(&decoration.node.id)),
+        );
+        let after = used.plus(slot_cost.times(copies), shown.visible_clips.len());
+        if !after.fits() {
+            tracing::debug!(
+                "drawing a chrome slot without its decorations: past the frame's budget"
+            );
+            continue;
+        }
+        let mut inserted = Vec::new();
+        match splice_chrome_slot(
+            composed,
+            decorations,
+            (chrome, slot, &shown.visible_clips),
+            (root, &members),
+            &mut wrappers,
+            &mut inserted,
+        ) {
+            Ok(()) => used = after,
+            Err(reason) => {
+                // Nothing of the slot stays behind: its group was left as it was.
+                for id in inserted {
+                    composed.remove_node(id);
+                }
+                tracing::debug!(%reason, "drawing a chrome slot without its decorations");
+            }
+        }
+    }
+}
+
+/// What decorations cost against the frame's budgets: nodes, vector paths and their commands,
+/// and mesh vertices and indices.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct SpliceCost {
+    nodes: usize,
+    paths: usize,
+    commands: usize,
+    vertices: usize,
+    indices: usize,
+}
+
+impl SpliceCost {
+    fn of<'a>(decorations: impl Iterator<Item = &'a EmittedDecoration>) -> Self {
+        decorations.fold(Self::default(), |cost, decoration| {
+            let mut cost = Self {
+                nodes: cost.nodes + 1,
+                ..cost
+            };
+            match &decoration.node.kind {
+                NodeKind::VectorPath { commands, .. } => {
+                    cost.paths += 1;
+                    cost.commands += commands.len();
+                }
+                NodeKind::Mesh3D {
+                    vertices, indices, ..
+                } => {
+                    cost.vertices += vertices.len();
+                    cost.indices += indices.len();
+                }
+                _ => {}
+            }
+            cost
+        })
+    }
+
+    fn times(self, copies: usize) -> Self {
+        Self {
+            nodes: self.nodes * copies,
+            paths: self.paths * copies,
+            commands: self.commands * copies,
+            vertices: self.vertices * copies,
+            indices: self.indices * copies,
+        }
+    }
+
+    /// This and `more`, and `groups` placing groups besides.
+    fn plus(self, more: Self, groups: usize) -> Self {
+        Self {
+            nodes: self.nodes + more.nodes + groups,
+            paths: self.paths + more.paths,
+            commands: self.commands + more.commands,
+            vertices: self.vertices + more.vertices,
+            indices: self.indices + more.indices,
+        }
+    }
+
+    fn fits(self) -> bool {
+        self.nodes <= MAX_SANDBOX_NODES
+            && self.paths <= MAX_SANDBOX_VECTOR_PATHS_PER_FRAME
+            && self.commands <= MAX_SANDBOX_VECTOR_COMMANDS_PER_FRAME
+            && self.vertices <= MAX_SANDBOX_MESH3D_VERTICES_PER_FRAME
+            && self.indices <= MAX_SANDBOX_MESH3D_INDICES_PER_FRAME
+    }
+}
+
+/// Puts one slot's copies and their placing groups in, noting each node put in, and only then
+/// names them in the slot's group.
+fn splice_chrome_slot(
+    composed: &mut SceneTree,
+    decorations: &[EmittedDecoration],
+    (chrome, slot, clips): (&ChromeSplice<'_>, &WireChromeSlot, &[RectF]),
+    (root, members): (&EmittedDecoration, &BTreeSet<NodeId>),
+    wrappers: &mut u64,
+    inserted: &mut Vec<NodeId>,
+) -> Result<(), SceneError> {
+    let target = NodeId(slot.target_group_id);
+    let Some(NodeKind::Group { children, .. }) = composed.node(target).map(|node| &node.kind)
+    else {
+        return Ok(());
+    };
+    let mut children = children.clone();
+    for (copy, clip) in clips.iter().enumerate() {
+        let copy = copy as u64;
+        let placed = if copy == 0 {
+            root.node.id
+        } else {
+            let renamed = |id: NodeId| {
+                NodeId(
+                    CHROME_SLOT_NODE_ID_BASE
+                        + CHROME_SLOT_COPY_STRIDE * copy
+                        + (id.0.wrapping_sub(SANDBOX_NODE_ID_BASE) & (CHROME_SLOT_COPY_STRIDE - 1)),
+                )
+            };
+            // In reverse, so each child stands in the tree before its group names it.
+            for decoration in decorations
+                .iter()
+                .rev()
+                .filter(|d| members.contains(&d.node.id))
+            {
+                let mut node = decoration.node.clone();
+                node.id = renamed(node.id);
+                if let NodeKind::Group { children, .. } = &mut node.kind {
+                    for child in children.iter_mut() {
+                        *child = renamed(*child);
+                    }
+                }
+                let id = node.id;
+                composed.upsert_node(node)?;
+                inserted.push(id);
+            }
+            renamed(root.node.id)
+        };
+        let wrapper = NodeId(CHROME_SLOT_NODE_ID_BASE + *wrappers);
+        *wrappers += 1;
+        composed.upsert_node(SceneNode::new(
+            wrapper,
+            NodeKind::Group {
+                transform: Transform3D::translation(chrome.origin[0], chrome.origin[1], 0.0),
+                clip: Some(ClipShape::Rect(*clip)),
+                opacity: 1.0,
+                tile_cache: TileCacheHint::Dynamic,
+                children: vec![placed],
+            },
+        ))?;
+        inserted.push(wrapper);
+        children.push(wrapper);
+    }
+    // Only now is the desktop's own group changed, all at once.
+    let Some(mut group) = composed.node(target).cloned() else {
+        return Ok(());
+    };
+    if let NodeKind::Group { children: held, .. } = &mut group.kind {
+        *held = children;
+    }
+    composed.upsert_node(group)
+}
+
+/// Takes out of `composed` every pass the desktop draws of a bundle material the module draws
+/// itself this frame, so that each such material is drawn only where and as often as the module
+/// draws it: a simulation is stepped only by the module's passes, and a background the module
+/// draws is not covered by the desktop's own copy of it. Every other pass stays, a live window
+/// drawn through a material always stays, and a material the module leaves out of a frame is
+/// drawn by the desktop as before. Only edits this copy.
+fn withdraw_passes_the_module_draws(
+    composed: &mut SceneTree,
+    decorations: &[EmittedDecoration],
+) -> Result<(), SceneError> {
+    let drawn: BTreeSet<ShaderId> = decorations
+        .iter()
+        .filter_map(|decoration| match &decoration.node.kind {
+            NodeKind::MaterialPass { shader_id, .. } => Some(*shader_id),
+            _ => None,
+        })
+        .collect();
+    if drawn.is_empty() {
+        return Ok(());
+    }
+    let mut withdrawn: BTreeMap<NodeId, BTreeSet<NodeId>> = BTreeMap::new();
+    for (&id, node) in composed.nodes() {
+        if let NodeKind::MaterialPass {
+            shader_id, inputs, ..
+        } = &node.kind
+        {
+            // A live window drawn through its effect is the window itself: never withdrawn.
+            let shows_a_window = id.0 >= SURFACE_NODE_ID_BASE
+                || inputs
+                    .iter()
+                    .any(|input| matches!(input, MaterialInput::Surface(_)));
+            if drawn.contains(shader_id) && !shows_a_window {
+                if let Some(parent) = composed.parent(id) {
+                    withdrawn.entry(parent).or_default().insert(id);
+                }
+            }
+        }
+    }
+    for (parent, passes) in withdrawn {
+        let Some(mut group) = composed.node(parent).cloned() else {
+            continue;
+        };
+        let NodeKind::Group {
+            children,
+            tile_cache,
+            ..
+        } = &mut group.kind
+        else {
+            continue;
+        };
+        children.retain(|child| !passes.contains(child));
+        *tile_cache = TileCacheHint::Dynamic;
+        composed.upsert_node(group)?;
+    }
     Ok(())
 }
 
@@ -4296,10 +6068,12 @@ const SURFACE_STACK_ROOT_ID: NodeId = NodeId(u64::MAX - 2);
 /// desktop layer groups to splice them into.
 const PARTICLE_STACK_ROOT_ID: NodeId = NodeId(u64::MAX - 3);
 
-/// Live surface `i` draws as node `SURFACE_NODE_ID_BASE + 2 * i`, inside its
-/// clip group `SURFACE_NODE_ID_BASE + 2 * i + 1`. Like the composite roots,
-/// these ids lie above `i64::MAX`, apart from every sandbox decoration id.
+/// Live surface `i` reserves `SURFACE_NODE_ID_STRIDE` node ids starting at
+/// `SURFACE_NODE_ID_BASE + SURFACE_NODE_ID_STRIDE * i` (leaf, optional scale group, optional
+/// clip/opacity group). Like the composite roots, these ids lie above `i64::MAX`, apart from
+/// every sandbox decoration id.
 const SURFACE_NODE_ID_BASE: u64 = 0xFFFF_FF00_0000_0000;
+const SURFACE_NODE_ID_STRIDE: u64 = 3;
 
 /// Broker-simulated particle `i` draws as `PARTICLE_NODE_ID_BASE + i`, apart
 /// from desktop nodes, sandbox decorations, and live surface placements.
@@ -4373,49 +6147,466 @@ fn rect_of(rect: [f32; 4]) -> RectF {
     RectF::new(rect[0], rect[1], rect[2], rect[3])
 }
 
+/// Whether `placement`, bent by its `deform` through `lattice`, is drawn bent as a whole: the frame
+/// the lattice covers, its surface, just as [`splice_frame_surfaces`] would draw it, and every
+/// picture of its title bar. Without that one would stand flat beside the other.
+fn bends_whole(
+    placement: &CompositedSurfacePlacement,
+    lattice: &SurfaceDeformLattice,
+    window_effects: &WindowEffectShaders,
+    pictures: &WindowChromePictures,
+    output_id: u32,
+) -> bool {
+    let mut alone = placement.clone();
+    let Some(deform) = &mut alone.deform else {
+        return false;
+    };
+    deform.lattice_index = 0;
+    let bends = placement
+        .chrome
+        .as_ref()
+        .is_none_or(|chrome| pictures.bends(chrome, lattice, deform, output_id));
+    let drawn = |placement: &CompositedSurfacePlacement| {
+        let (surface, ..) = surface_leaf_kind(
+            placement,
+            rect_of(placement.bounds),
+            std::slice::from_ref(lattice),
+            window_effects,
+        );
+        matches!(surface, NodeKind::Mesh3D { .. })
+    };
+    let mut sheet = alone.clone();
+    if let Some(deform) = &mut sheet.deform {
+        deform.unbent_bounds = lattice.frame;
+    }
+    bends && drawn(&alone) && drawn(&sheet)
+}
+
+/// Conservative bounding rectangle covering a deformed surface (including bent popups outside
+/// `lattice.frame` and Catmull-Rom overshoot when `smooth == true`) so theme module decorations
+/// never paint over displaced client geometry.
+fn deform_bounds_approx(
+    deform: &SurfaceDeform,
+    lattices: &[SurfaceDeformLattice],
+) -> Option<RectF> {
+    use seeddesk_render::effects::deform as render_deform;
+    let lattice = lattices.get(usize::from(deform.lattice_index))?;
+    let control = render_deform::ControlLattice {
+        columns: usize::from(lattice.lattice[0]),
+        rows: usize::from(lattice.lattice[1]),
+        smooth: lattice.smooth,
+        offsets: &lattice.offsets,
+        shade: &lattice.shade,
+    };
+    let mut low = [f32::INFINITY; 2];
+    let mut high = [f32::NEG_INFINITY; 2];
+    let mut include = |x: f32, y: f32| {
+        if x.is_finite() && y.is_finite() {
+            low[0] = low[0].min(x);
+            low[1] = low[1].min(y);
+            high[0] = high[0].max(x);
+            high[1] = high[1].max(y);
+        }
+    };
+    if let Ok((sampled, _)) = render_deform::GenericDeformLattice::from_control_lattice(
+        control,
+        rect_of(lattice.frame),
+        rect_of(deform.unbent_bounds),
+        deform.scale,
+        deform.pivot,
+        deform.translation,
+    ) {
+        for &[x, y] in &sampled.points {
+            include(x, y);
+        }
+    } else {
+        // Conservative fallback over control hull + unbent bounds corners.
+        let [cols, rows] = lattice.lattice.map(usize::from);
+        if cols < 2 || rows < 2 || lattice.offsets.len() != cols * rows {
+            return None;
+        }
+        let frame = rect_of(lattice.frame);
+        let place = |axis: usize, value: f32| {
+            deform.pivot[axis]
+                + (value - deform.pivot[axis]) * deform.scale[axis]
+                + deform.translation[axis]
+        };
+        let mut max_off = [0.0f32; 2];
+        for row in 0..rows {
+            let base_y = frame.y + frame.height * row as f32 / (rows - 1) as f32;
+            for col in 0..cols {
+                let base_x = frame.x + frame.width * col as f32 / (cols - 1) as f32;
+                let off = lattice.offsets[row * cols + col];
+                max_off[0] = max_off[0].max(off[0].abs());
+                max_off[1] = max_off[1].max(off[1].abs());
+                include(place(0, base_x + off[0]), place(1, base_y + off[1]));
+            }
+        }
+        let unbent = rect_of(deform.unbent_bounds);
+        let pad_x = max_off[0] * if lattice.smooth { 1.3 } else { 1.0 };
+        let pad_y = max_off[1] * if lattice.smooth { 1.3 } else { 1.0 };
+        include(place(0, unbent.x - pad_x), place(1, unbent.y - pad_y));
+        include(
+            place(0, unbent.right() + pad_x),
+            place(1, unbent.bottom() + pad_y),
+        );
+    }
+    let smooth_pad = if lattice.smooth { 4.0 } else { 2.0 };
+    (low[0] < high[0] && low[1] < high[1]).then(|| {
+        RectF::new(
+            low[0].floor() - smooth_pad,
+            low[1].floor() - smooth_pad,
+            high[0].ceil() - low[0].floor() + smooth_pad * 2.0,
+            high[1].ceil() - low[1].floor() + smooth_pad * 2.0,
+        )
+    })
+}
+
+/// Puts what every window effect of `surfaces` stands at into `ctx`: its progress, its own clock,
+/// and the frame of its window inside the pass that draws it ([`surface_leaf_kind`]).
+fn carry_window_effects(ctx: &mut FrameEvalContext, surfaces: &FrameSurfaces) {
+    for placement in &surfaces.surfaces {
+        let Some(effect) = placement
+            .effect
+            .as_ref()
+            .filter(|_| !placement.shows_host_card)
+        else {
+            continue;
+        };
+        let surface = placement.surface_id;
+        ctx.transition_progress
+            .insert(surface, effect.progress.clamp(0.0, 1.0));
+        if let Some(time_ms) = effect.time_ms {
+            ctx.transition_time_seconds
+                .insert(surface, time_ms as f32 / 1000.0);
+        }
+        ctx.transition_frames
+            .insert(surface, effect_frame(effect, rect_of(placement.bounds)).0);
+        if let Some(reach) = effect.morph_reach {
+            ctx.transition_morph_reach.insert(surface, reach);
+        }
+        // The picture of the whole window, which the effect reads in place of the surface where
+        // it is measured over the whole window.
+        if let (Some(image), Some(frame)) = (window_image_surface(placement), effect.frame) {
+            let image = image.0;
+            ctx.transition_progress
+                .insert(image, effect.progress.clamp(0.0, 1.0));
+            if let Some(time_ms) = effect.time_ms {
+                ctx.transition_time_seconds
+                    .insert(image, time_ms as f32 / 1000.0);
+            }
+            ctx.transition_frames
+                .insert(image, effect_frame(effect, rect_of(frame)).0);
+        }
+    }
+}
+
+/// The frame a window effect is measured in, with the transform that puts it where the window
+/// stands at `bounds`: the window's unscaled logical size inside a scaling group
+/// `T(bx, by) * S(bw/uw, bh/uh)` while the window is scaled on its way, so that the shader's
+/// `window_size` stays unscaled and its margins scale rigidly with the window.
+fn effect_frame(
+    effect: &seeddesk_core::renderer_protocol::SurfaceWindowEffect,
+    bounds: RectF,
+) -> (RectF, Option<Transform3D>) {
+    match effect.unscaled_size {
+        Some([uw, uh])
+            if uw > 0.0
+                && uh > 0.0
+                && bounds.width > 0.0
+                && bounds.height > 0.0
+                && ((uw - bounds.width).abs() > 1e-3 || (uh - bounds.height).abs() > 1e-3) =>
+        {
+            (
+                RectF::new(0.0, 0.0, uw, uh),
+                Some(
+                    Transform3D::translation(bounds.x, bounds.y, 0.0).then(Transform3D::scale(
+                        bounds.width / uw,
+                        bounds.height / uh,
+                        1.0,
+                    )),
+                ),
+            )
+        }
+        _ => (bounds, None),
+    }
+}
+
+fn effect_bounds_expanded(
+    bounds: RectF,
+    effect: &seeddesk_core::renderer_protocol::SurfaceWindowEffect,
+) -> Option<RectF> {
+    let SurfaceWindowEffectShader::Custom(_) = &effect.shader else {
+        return None;
+    };
+    let (frame, _) = effect_frame(effect, bounds);
+    let scale = if frame.width > 0.0 && frame.height > 0.0 {
+        [bounds.width / frame.width, bounds.height / frame.height]
+    } else {
+        [1.0, 1.0]
+    };
+    let [left, top, right, bottom] = std::array::from_fn(|side| {
+        let margin = effect.margin[side];
+        if margin.is_finite() {
+            margin.clamp(0.0, seeddesk_render::effects::WINDOW_MARGIN_MAX) * scale[side % 2]
+        } else {
+            0.0
+        }
+    });
+    (left > 0.0 || top > 0.0 || right > 0.0 || bottom > 0.0).then(|| {
+        RectF::new(
+            bounds.x - left,
+            bounds.y - top,
+            bounds.width + left + right,
+            bounds.height + top + bottom,
+        )
+    })
+}
+
+fn plain_surface_kind(placement: &CompositedSurfacePlacement, bounds: RectF) -> NodeKind {
+    NodeKind::ExternalSurface {
+        bounds,
+        surface_id: SurfaceId(placement.surface_id),
+        buffer_id: placement.buffer_id,
+        // A zero-sized source samples the whole buffer on every tier.
+        source_rect: rect_of(placement.source_rect),
+        opacity: placement.opacity,
+        color_description_id: placement.color_description_id,
+    }
+}
+
+fn surface_leaf_kind(
+    placement: &CompositedSurfacePlacement,
+    bounds: RectF,
+    lattices: &[SurfaceDeformLattice],
+    allowed_window_effects: &WindowEffectShaders,
+) -> (
+    NodeKind,
+    Option<seeddesk_scene::SurfaceEffectPass>,
+    Option<Transform3D>,
+) {
+    use seeddesk_render::effects::deform;
+    if placement.shows_host_card {
+        return (plain_surface_kind(placement, bounds), None, None);
+    }
+    // An effect measured over the whole window reads the picture of the surface and its chrome
+    // together, which stands over the whole window's frame (`SurfaceWindowEffect::frame`).
+    let whole = window_image_surface(placement)
+        .zip(placement.chrome.as_ref())
+        .zip(placement.effect.as_ref().and_then(|effect| effect.frame));
+    let (surface, bounds) = match whole {
+        Some(((image, _), frame)) => (image, rect_of(frame)),
+        None => (SurfaceId(placement.surface_id), bounds),
+    };
+    // Resolve any allowed custom WindowEffect first so both combined deform+effect and
+    // invalid-deform fallback to WindowEffect alone share one authority check.
+    let allowed_effect = placement.effect.as_ref().and_then(|surface_effect| {
+        // A library effect is what a broker of an earlier SeedDesk may still ask for: no renderer
+        // has one, so its window is drawn without that effect.
+        let SurfaceWindowEffectShader::Custom(shader_id) = &surface_effect.shader else {
+            return None;
+        };
+        let id = ShaderId(*shader_id);
+        let &reads_screen = allowed_window_effects.get(&id)?;
+        Some((
+            surface_effect,
+            id,
+            surface_effect.reads_backdrop && reads_screen,
+        ))
+    });
+    if let Some(surface_deform) = &placement.deform {
+        if let Some(lattice_data) = lattices.get(usize::from(surface_deform.lattice_index)) {
+            let control = deform::ControlLattice {
+                columns: usize::from(lattice_data.lattice[0]),
+                rows: usize::from(lattice_data.lattice[1]),
+                smooth: lattice_data.smooth,
+                offsets: &lattice_data.offsets,
+                shade: &lattice_data.shade,
+            };
+            // The whole window rests where its chrome was composed, and bends as a whole.
+            let unbent = match whole {
+                Some(((_, chrome), frame)) => window_chrome::resting_frame(chrome, frame),
+                None => rect_of(surface_deform.unbent_bounds),
+            };
+            if let Some((surface_effect, shader_id, reads_backdrop)) = allowed_effect {
+                if let Ok((mesh, effect_pass)) = deform::build_deformed_effect_mesh(
+                    control,
+                    rect_of(lattice_data.frame),
+                    unbent,
+                    surface_deform.scale,
+                    surface_deform.pivot,
+                    surface_deform.translation,
+                    surface,
+                    deform::WindowEffectSpec {
+                        shader_id,
+                        uniforms: surface_effect.uniforms,
+                        margin: surface_effect.margin,
+                        unscaled_size: surface_effect.unscaled_size,
+                        reads_backdrop,
+                        quality_cost: surface_effect.quality_cost,
+                    },
+                ) {
+                    return (mesh, Some(effect_pass), None);
+                }
+            } else if let Ok((lattice, flat_frame)) =
+                deform::GenericDeformLattice::from_control_lattice(
+                    control,
+                    rect_of(lattice_data.frame),
+                    unbent,
+                    surface_deform.scale,
+                    surface_deform.pivot,
+                    surface_deform.translation,
+                )
+            {
+                if let Ok(mesh) = lattice.to_mesh_node(flat_frame, surface) {
+                    return (mesh, None, None);
+                }
+            }
+        }
+        // Invalid deform falls through cleanly to an allowed WindowEffect (if present) or plain
+        // ExternalSurface so a live window never loses its effect unnecessarily or vanishes.
+    }
+    if let Some((surface_effect, id, reads_backdrop)) = allowed_effect {
+        let (frame, scale_transform) = effect_frame(surface_effect, bounds);
+        return (
+            seeddesk_render::effects::window_effect_node(
+                id,
+                frame,
+                surface_effect.margin,
+                surface,
+                surface_effect.uniforms,
+                reads_backdrop,
+                surface_effect.quality_cost,
+            ),
+            None,
+            scale_transform,
+        );
+    }
+    if whole.is_some() {
+        // Without its effect the whole window is shown plain, title bar and all.
+        return (
+            NodeKind::ExternalSurface {
+                bounds,
+                surface_id: surface,
+                buffer_id: 0,
+                source_rect: RectF::new(0.0, 0.0, 0.0, 0.0),
+                opacity: placement.opacity,
+                color_description_id: None,
+            },
+            None,
+            None,
+        );
+    }
+    (plain_surface_kind(placement, bounds), None, None)
+}
+
 /// Inserts live surface `index` into `composed`, returning the id that
-/// paints it: its clip group when it has a clip or rounded corners,
-/// otherwise its `ExternalSurface` node.
+/// paints it: its clip/opacity/scale group when needed, otherwise its leaf node
+/// (`ExternalSurface`, deformed `Mesh3D` — optionally carrying a `SurfaceEffectPass` — or
+/// window-effect `MaterialPass`).
 fn insert_surface(
     composed: &mut SceneTree,
     index: usize,
     placement: &CompositedSurfacePlacement,
+    lattices: &[SurfaceDeformLattice],
+    allowed_window_effects: &WindowEffectShaders,
 ) -> Result<NodeId, SceneError> {
-    let leaf_id = NodeId(SURFACE_NODE_ID_BASE + 2 * index as u64);
+    let leaf_id = NodeId(SURFACE_NODE_ID_BASE + SURFACE_NODE_ID_STRIDE * index as u64);
     let bounds = rect_of(placement.bounds);
-    composed.upsert_node(SceneNode::new(
-        leaf_id,
-        NodeKind::ExternalSurface {
-            bounds,
-            surface_id: SurfaceId(placement.surface_id),
-            buffer_id: placement.buffer_id,
-            // A zero-sized source samples the whole buffer on every tier.
-            source_rect: rect_of(placement.source_rect),
-            opacity: placement.opacity,
-            color_description_id: placement.color_description_id,
-        },
-    ))?;
-    if placement.clip.is_none() && placement.corner_radius <= 0.0 {
-        return Ok(leaf_id);
+    let (leaf_kind, surface_effect, scale_transform) =
+        surface_leaf_kind(placement, bounds, lattices, allowed_window_effects);
+    let is_external_surface = matches!(leaf_kind, NodeKind::ExternalSurface { .. });
+    let runs_window_effect =
+        matches!(leaf_kind, NodeKind::MaterialPass { .. }) || surface_effect.is_some();
+    let fallback_morph_clip = (!runs_window_effect)
+        .then(|| {
+            placement
+                .effect
+                .as_ref()
+                .and_then(|effect| effect.morph_reach)
+                .filter(|reach| reach.iter().all(|v| v.is_finite()))
+                .and_then(|[rx, ry]| {
+                    let rx = rx.clamp(0.0, 1.0);
+                    let ry = ry.clamp(0.0, 1.0);
+                    (rx < 1.0 || ry < 1.0).then_some(if rx <= 0.0 || ry <= 0.0 {
+                        RectF::EMPTY
+                    } else {
+                        RectF::new(
+                            bounds.x,
+                            bounds.y,
+                            (bounds.width * rx).max(0.0),
+                            (bounds.height * ry).max(0.0),
+                        )
+                    })
+                })
+        })
+        .flatten();
+    let mut leaf_node = SceneNode::new(leaf_id, leaf_kind);
+    if let Some(effect_pass) = surface_effect {
+        leaf_node = leaf_node.with_surface_effect(effect_pass);
     }
-    let rect = placement.clip.map_or(bounds, rect_of);
-    let clip = if placement.corner_radius > 0.0 {
-        ClipShape::RoundedRect {
-            rect,
-            corners: [CornerSpec::Radius(placement.corner_radius); 4],
+    composed.upsert_node(leaf_node)?;
+    let needs_group_opacity = !is_external_surface && placement.opacity < 1.0;
+    let needs_clip =
+        placement.clip.is_some() || fallback_morph_clip.is_some() || placement.corner_radius > 0.0;
+    let inner_id = if let Some(transform) = scale_transform {
+        let scale_group_id = NodeId(leaf_id.0 + 1);
+        let group_opacity = if !needs_clip && needs_group_opacity {
+            placement.opacity
+        } else {
+            1.0
+        };
+        composed.upsert_node(SceneNode::new(
+            scale_group_id,
+            NodeKind::Group {
+                transform,
+                clip: None,
+                opacity: group_opacity,
+                tile_cache: TileCacheHint::Dynamic,
+                children: vec![leaf_id],
+            },
+        ))?;
+        if !needs_clip {
+            return Ok(scale_group_id);
         }
+        scale_group_id
     } else {
-        ClipShape::Rect(rect)
+        if !needs_clip && !needs_group_opacity {
+            return Ok(leaf_id);
+        }
+        leaf_id
     };
-    let group_id = NodeId(leaf_id.0 + 1);
+    let clip = if !needs_clip {
+        None
+    } else {
+        let rect = match (placement.clip.map(rect_of), fallback_morph_clip) {
+            (Some(existing), Some(morph)) => existing.intersect(morph).unwrap_or(RectF::EMPTY),
+            (Some(existing), None) => existing,
+            (None, Some(morph)) => morph,
+            (None, None) => bounds,
+        };
+        Some(if placement.corner_radius > 0.0 {
+            ClipShape::RoundedRect {
+                rect,
+                corners: [CornerSpec::Radius(placement.corner_radius); 4],
+            }
+        } else {
+            ClipShape::Rect(rect)
+        })
+    };
+    let group_id = NodeId(leaf_id.0 + 2);
     composed.upsert_node(SceneNode::new(
         group_id,
         NodeKind::Group {
             transform: Transform3D::IDENTITY,
-            clip: Some(clip),
-            opacity: 1.0,
+            clip,
+            opacity: if needs_group_opacity {
+                placement.opacity
+            } else {
+                1.0
+            },
             tile_cache: TileCacheHint::Dynamic,
-            children: vec![leaf_id],
+            children: vec![inner_id],
         },
     ))?;
     Ok(group_id)
@@ -4450,79 +6641,30 @@ fn uses_desktop_layers(tree: &SceneTree) -> bool {
         )
 }
 
-/// Allow the host's input-free sky to stay behind a microphone tooltip.
-/// Never opt a client, a custom shader, an overlay, or a shared node into
-/// the exception. The tree and this decision have the same lifetime.
-fn only_underlay_backgrounds(tree: &SceneTree) -> bool {
-    use seeddesk_render::effects::{builtin_of, EffectFamily};
-    let group = |id| match &tree.node(id)?.kind {
-        NodeKind::Group { children, .. } => Some(children.as_slice()),
-        _ => None,
-    };
-    let marks = NodeId(17);
-    let sky = NodeId(2);
-    if tree.root() != Some(DESKTOP_ROOT_ID)
-        || !group(DESKTOP_ROOT_ID).is_some_and(|layers| layers.starts_with(&[marks, sky]))
-    {
-        return false;
-    }
-    let Some(anchors) = group(marks) else {
-        return false;
-    };
-    if anchors.is_empty() || !anchors.iter().all(|id| {
-        matches!(tree.node(*id).map(|n| &n.kind), Some(NodeKind::ControlAnchorNode { role, .. }) if role == seeddesk_scene::DIALOG_CONTROL_ROLE)
-    }) {return false;}
-    // A scene node has one parent. Verify every library background,
-    // including any outside this group, before granting a frame-wide
-    // exception. Do not permit custom nodes in the sky group itself.
-    let Some(base) = group(sky) else { return false };
-    let mut passes = 0;
-    for (&id, node) in tree.nodes() {
-        let is_bg_material = builtin_of(&node.kind)
-            .is_some_and(|(effect, _)| effect.family() == EffectFamily::Background);
-        let is_wave = matches!(&node.kind, NodeKind::WaveField { .. });
-        if !is_bg_material && !is_wave {
-            continue;
-        }
-        if tree.parent(id) != Some(sky) {
-            return false;
-        }
-        if is_bg_material
-            && (!matches!(&node.kind, NodeKind::MaterialPass { inputs, ping_pong_id: None, .. } if inputs.is_empty())
-                || !node.animations.iter().all(|binding| {
-                    matches!(
-                        binding.track,
-                        seeddesk_scene::AnimationTrack::Live {
-                            source: seeddesk_scene::LiveSource::TimeSeconds,
-                            scale: 0.0,
-                            ..
-                        }
-                    )
-                }))
-        {
-            return false;
-        }
-        if is_wave && !node.animations.is_empty() {
-            return false;
-        }
-        passes += 1;
-    }
-    passes > 0 && passes == base.len()
-}
-
 /// Only the transition can require an extra frame copy. The next desktop
 /// composition already omits decorations. Check its layers once per batch.
 fn has_desktop_decorations(tree: &SceneTree) -> bool {
     uses_desktop_layers(tree)
-        && decoration_layers().any(|id| {
+        && decoration_layers(tree).into_iter().any(|id| {
             matches!(tree.node(id).map(|node| &node.kind), Some(NodeKind::Group { children, .. })
             if children.iter().any(|&child| is_desktop_decoration(id, child)))
         })
 }
 
-fn decoration_layers() -> impl Iterator<Item = NodeId> {
-    // Shell chrome, shell primitives and the desktop root.
-    [NodeId(5), NodeId(6), DESKTOP_ROOT_ID].into_iter()
+/// The groups that may hold the desktop's decorative runs: the shell's chrome and primitives, what
+/// each gathers of one window, and the desktop root.
+fn decoration_layers(tree: &SceneTree) -> Vec<NodeId> {
+    let layers = [NodeId(5), NodeId(6), DESKTOP_ROOT_ID];
+    let windows = layers
+        .iter()
+        .filter_map(|id| match &tree.node(*id)?.kind {
+            NodeKind::Group { children, .. } => Some(children),
+            _ => None,
+        })
+        .flatten()
+        .filter(|child| window_chrome_of(child.0).is_some())
+        .copied();
+    layers.iter().copied().chain(windows).collect()
 }
 
 fn is_desktop_decoration(layer: NodeId, child: NodeId) -> bool {
@@ -4537,7 +6679,7 @@ fn is_desktop_decoration(layer: NodeId, child: NodeId) -> bool {
 /// desktop composition. Only edit our copy, never the tree that subsequent
 /// deltas address. Invalidate tiles that could still contain these children.
 fn withdraw_desktop_decorations(tree: &mut SceneTree) -> Result<(), SceneError> {
-    for id in decoration_layers() {
+    for id in decoration_layers(tree) {
         let Some(mut node) = tree.node(id).cloned() else {
             continue;
         };
@@ -4556,6 +6698,31 @@ fn withdraw_desktop_decorations(tree: &mut SceneTree) -> Result<(), SceneError> 
             tree.upsert_node(node)?;
         }
     }
+    Ok(())
+}
+
+/// Leaves `tree` its background layer alone, or nothing where it has no
+/// desktop layers. Like [`withdraw_desktop_decorations`], only for a copy.
+fn keep_background_layer(tree: &mut SceneTree) -> Result<(), SceneError> {
+    if !uses_desktop_layers(tree) {
+        return tree.set_root(None);
+    }
+    let Some(mut root) = tree.node(DESKTOP_ROOT_ID).cloned() else {
+        return Ok(());
+    };
+    if let NodeKind::Group {
+        children,
+        tile_cache,
+        ..
+    } = &mut root.kind
+    {
+        children.retain(|child| {
+            child.0 == DESKTOP_BACKGROUND_LAYER_NODE
+                || child.0 == seeddesk_render::pass3d::MATERIAL_ENV_NODE_ID.0
+        });
+        *tile_cache = TileCacheHint::Dynamic;
+    }
+    tree.upsert_node(root)?;
     Ok(())
 }
 
@@ -4589,7 +6756,150 @@ fn has_placeholder_particles(tree: &SceneTree) -> bool {
         })
 }
 
-fn frame_particle_node(particle: &FrameParticle, scale: f32) -> NodeKind {
+/// Disjoint top-16-bit tag for custom particle sprite resource textures on `SceneRenderer`
+/// (kept separate from bundle shaders `0x5EB5` and bundle assets `0x5EBA`).
+const PARTICLE_SPRITE_RESOURCE_TAG: u64 = 0x5EBC;
+
+#[derive(Clone, Copy, Debug)]
+struct CachedCustomParticleSprite {
+    resource_id: ResourceId,
+    width: u32,
+    height: u32,
+    tumble_shade: bool,
+    digest: u64,
+}
+
+struct CustomParticleSpritePlan {
+    evict: Vec<ResourceId>,
+    upserts: Vec<(u64, CachedCustomParticleSprite, usize)>,
+    next_slot: u64,
+    effective: BTreeMap<u64, CachedCustomParticleSprite>,
+}
+
+/// Computes custom particle sprite evictions and texture registrations without mutating daemon or
+/// renderer state, mirroring the host's `MAX_CUSTOM_PARTICLE_SPRITES` eviction rule so rejected
+/// frames never touch the cache.
+fn plan_custom_particle_sprites(
+    current: &BTreeMap<u64, CachedCustomParticleSprite>,
+    mut next_slot: u64,
+    sprites: &[FrameParticleSprite],
+    particles: &[FrameParticle],
+) -> CustomParticleSpritePlan {
+    let mut active_ids: BTreeSet<u64> = sprites.iter().map(|s| s.id).collect();
+    for particle in particles {
+        if particle.custom_sprite_id != 0 {
+            active_ids.insert(particle.custom_sprite_id);
+        }
+    }
+    let max_cached = seeddesk_core::desktop_protocol::MAX_CUSTOM_PARTICLE_SPRITES;
+    let new_needed = sprites
+        .iter()
+        .filter(|s| !current.contains_key(&s.id))
+        .count();
+    let mut effective = current.clone();
+    let mut evict = Vec::new();
+    if effective.len() + new_needed > max_cached {
+        let stale: Vec<u64> = effective
+            .keys()
+            .copied()
+            .filter(|id| !active_ids.contains(id))
+            .collect();
+        for id in stale {
+            if let Some(old) = effective.remove(&id) {
+                evict.push(old.resource_id);
+            }
+        }
+    }
+    let mut upserts = Vec::new();
+    for (sprite_index, sprite) in sprites.iter().enumerate() {
+        let digest = custom_sprite_bytes_digest(&sprite.rgba);
+        if let Some(existing) = effective.get(&sprite.id) {
+            if existing.width == sprite.width
+                && existing.height == sprite.height
+                && existing.tumble_shade == sprite.tumble_shade
+                && existing.digest == digest
+            {
+                continue;
+            }
+        }
+        let resource_id = match effective.get(&sprite.id) {
+            Some(existing) => existing.resource_id,
+            None => {
+                let slot = next_slot;
+                next_slot = next_slot.wrapping_add(1).max(1);
+                ResourceId((PARTICLE_SPRITE_RESOURCE_TAG << 48) | (slot & ((1_u64 << 48) - 1)))
+            }
+        };
+        let entry = CachedCustomParticleSprite {
+            resource_id,
+            width: sprite.width,
+            height: sprite.height,
+            tumble_shade: sprite.tumble_shade,
+            digest,
+        };
+        effective.insert(sprite.id, entry);
+        upserts.push((sprite.id, entry, sprite_index));
+    }
+    CustomParticleSpritePlan {
+        evict,
+        upserts,
+        next_slot,
+        effective,
+    }
+}
+
+/// Applies a [`CustomParticleSpritePlan`] into the renderer's dedicated non-starvable
+/// particle-sprite texture pool (`register_particle_sprite_texture`) after the frame has passed
+/// all pre-render rejection checks.
+fn commit_custom_particle_sprites(
+    renderer: &mut SceneRenderer,
+    cache: &mut BTreeMap<u64, CachedCustomParticleSprite>,
+    next_slot: &mut u64,
+    mut plan: CustomParticleSpritePlan,
+    sprites: &[FrameParticleSprite],
+) {
+    for old_resource_id in plan.evict {
+        renderer.unregister_resource_texture(old_resource_id);
+    }
+    for (sprite_id, entry, sprite_index) in plan.upserts {
+        let sprite = &sprites[sprite_index];
+        if let Err(err) = renderer.register_particle_sprite_texture(
+            entry.resource_id,
+            sprite.width,
+            sprite.height,
+            sprite.rgba.clone(),
+        ) {
+            tracing::warn!(
+                sprite_id,
+                error = %err,
+                "skipping custom particle sprite because dedicated particle sprite registration failed"
+            );
+            plan.effective.remove(&sprite_id);
+            renderer.unregister_resource_texture(entry.resource_id);
+        }
+    }
+    *next_slot = plan.next_slot;
+    *cache = plan.effective;
+}
+
+fn custom_sprite_bytes_digest(rgba: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in rgba {
+        hash = (hash ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+fn frame_particle_node(
+    particle: &FrameParticle,
+    custom_sprites: &BTreeMap<u64, CachedCustomParticleSprite>,
+    scale: f32,
+) -> Option<NodeKind> {
+    let custom = if particle.custom_sprite_id != 0 {
+        Some(*custom_sprites.get(&particle.custom_sprite_id)?)
+    } else {
+        None
+    };
     let scale = scale.max(0.5);
     let grow = if particle.glow > 0.0 { 2.0 } else { 1.0 };
     let along = particle.extent[0] * grow;
@@ -4611,15 +6921,21 @@ fn frame_particle_node(particle: &FrameParticle, scale: f32) -> NodeKind {
         glow: particle.glow,
         sprite: particle.sprite,
         variant: particle.variant,
+        custom_sprite: custom.map(|entry| entry.resource_id),
+        tumble_shade: custom.is_some_and(|entry| entry.tumble_shade),
     };
-    NodeKind::MaterialPass {
+    Some(NodeKind::MaterialPass {
         bounds,
         shader_id: seeddesk_render::effects::BuiltinEffect::Particles.shader_id(),
         uniforms: sprite.uniforms([bounds.x * scale, bounds.y * scale]),
-        inputs: Vec::new(),
+        inputs: sprite
+            .custom_sprite
+            .into_iter()
+            .map(seeddesk_scene::MaterialInput::Resource)
+            .collect(),
         ping_pong_id: None,
         quality_cost: 0,
-    }
+    })
 }
 
 /// Replaces desktop retained-scene placeholder particle passes with the frame's
@@ -4628,6 +6944,7 @@ fn frame_particle_node(particle: &FrameParticle, scale: f32) -> NodeKind {
 fn splice_frame_particles(
     composed: &mut SceneTree,
     particles: &[FrameParticle],
+    custom_sprites: &BTreeMap<u64, CachedCustomParticleSprite>,
     scale: f32,
 ) -> Result<(), String> {
     let reserved = |id: NodeId| composed.node(id).is_some();
@@ -4645,9 +6962,12 @@ fn splice_frame_particles(
     let mut front_ids = Vec::new();
     // Broker supplies particles front-to-back; SceneTree paints children back-to-front.
     for (index, particle) in particles.iter().rev().enumerate() {
+        let Some(node) = frame_particle_node(particle, custom_sprites, scale) else {
+            continue;
+        };
         let id = NodeId(PARTICLE_NODE_ID_BASE + index as u64);
         composed
-            .upsert_node(SceneNode::new(id, frame_particle_node(particle, scale)))
+            .upsert_node(SceneNode::new(id, node))
             .map_err(too_big)?;
         match particle.layer {
             FrameParticleLayer::Desktop => desktop_ids.push(id),
@@ -4765,10 +7085,14 @@ fn splice_frame_particles(
 ///
 /// Every node added has an id no producer uses ([`SURFACE_NODE_ID_BASE`]);
 /// a tree already using one draws without its surfaces rather than losing a node.
-fn splice_frame_surfaces(composed: &mut SceneTree, surfaces: &FrameSurfaces) -> Result<(), String> {
+fn splice_frame_surfaces(
+    composed: &mut SceneTree,
+    surfaces: &FrameSurfaces,
+    allowed_window_effects: &WindowEffectShaders,
+) -> Result<(), String> {
     let reserved = |id: NodeId| composed.node(id).is_some();
     if reserved(SURFACE_STACK_ROOT_ID)
-        || (0..surfaces.surfaces.len() as u64 * 2)
+        || (0..surfaces.surfaces.len() as u64 * SURFACE_NODE_ID_STRIDE)
             .any(|offset| reserved(NodeId(SURFACE_NODE_ID_BASE + offset)))
     {
         return Err("the scene already uses a live surface's node id".to_owned());
@@ -4777,7 +7101,14 @@ fn splice_frame_surfaces(composed: &mut SceneTree, surfaces: &FrameSurfaces) -> 
     let desktop = uses_desktop_layers(composed);
     let mut painted = Vec::with_capacity(surfaces.surfaces.len());
     for (index, placement) in surfaces.surfaces.iter().enumerate() {
-        let id = insert_surface(composed, index, placement).map_err(too_big)?;
+        let id = insert_surface(
+            composed,
+            index,
+            placement,
+            &surfaces.deform_lattices,
+            allowed_window_effects,
+        )
+        .map_err(too_big)?;
         painted.push((id, placement));
     }
     painted.sort_by_key(|(_, placement)| slot_rank(placement));
@@ -4877,6 +7208,9 @@ fn rejected_frame_ready(output_id: u32, swapchain_slot: u32) -> RendererMessage 
         reused_idle_frame: false,
         timings: RendererPassTimings::default(),
         theme_settled: false,
+        synth_voices: Vec::new(),
+        world_wake_after_ms: None,
+        world_active: false,
     }
 }
 
@@ -5139,6 +7473,9 @@ mod test_support {
             color_description_id: None,
             y_inverted: false,
             shows_host_card: false,
+            deform: None,
+            effect: None,
+            chrome: None,
         }
     }
 
@@ -5188,6 +7525,7 @@ mod test_support {
         host_card_shown: bool,
         shown_slot: Option<u32>,
         particles_ring_slice: Option<RingSlice>,
+        background_only: bool,
     }
 
     impl FrameRequest {
@@ -5207,6 +7545,7 @@ mod test_support {
                 host_card_shown: false,
                 shown_slot: None,
                 particles_ring_slice: None,
+                background_only: false,
             }
         }
 
@@ -5266,6 +7605,11 @@ mod test_support {
             self
         }
 
+        pub(super) fn background_only(mut self) -> Self {
+            self.background_only = true;
+            self
+        }
+
         fn into_message(self) -> RendererMessage {
             RendererMessage::SubmitFrame {
                 output_id: self.output_id,
@@ -5282,6 +7626,7 @@ mod test_support {
                 host_card_shown: self.host_card_shown,
                 shown_slot: self.shown_slot,
                 particles_ring_slice: self.particles_ring_slice,
+                background_only: self.background_only,
             }
         }
     }
@@ -5741,7 +8086,7 @@ mod test_support {
         }
 
         #[track_caller]
-        fn next_theme_frame(
+        pub(super) fn next_theme_frame(
             &mut self,
             plane: ScenePlaneKind,
             batch: Option<&SceneDeltaBatch>,
@@ -5756,7 +8101,7 @@ mod test_support {
         }
 
         #[track_caller]
-        fn submit_theme_frame(&mut self, req: FrameRequest) -> (FrameStatus, bool) {
+        pub(super) fn submit_theme_frame(&mut self, req: FrameRequest) -> (FrameStatus, bool) {
             match self.submit(req) {
                 RendererMessage::FrameReady {
                     status,
@@ -5887,11 +8232,30 @@ mod test_support {
             shell_above_clients: bool,
             surfaces: Vec<CompositedSurfacePlacement>,
         ) {
+            self.surfaces_with_lattices(
+                output_id,
+                plane,
+                shell_above_clients,
+                surfaces,
+                Vec::new(),
+            );
+        }
+
+        #[track_caller]
+        pub(super) fn surfaces_with_lattices(
+            &mut self,
+            output_id: u32,
+            plane: ScenePlaneKind,
+            shell_above_clients: bool,
+            surfaces: Vec<CompositedSurfacePlacement>,
+            deform_lattices: Vec<SurfaceDeformLattice>,
+        ) {
             self.post(RendererMessage::SetFrameSurfaces {
                 output_id,
                 plane,
                 shell_above_clients,
                 surfaces,
+                deform_lattices,
             });
         }
 
@@ -6118,6 +8482,7 @@ mod tests {
             apply_source_alpha(
                 &mut renderer,
                 &showing(description),
+                None,
                 &source_colors,
                 &surface_active_buffer,
                 &client_buffers,
@@ -6686,6 +9051,7 @@ mod tests {
                 delta_bytes: Arc::from(
                     encode_batch(&reset_batch, &SceneBudget::default()).unwrap(),
                 ),
+                chrome_windows: Vec::new(),
             }),
             capture_retained_scene: Some(RetainedScenePayload {
                 scene_id: 701,
@@ -6695,6 +9061,7 @@ mod tests {
                 delta_bytes: Arc::from(
                     encode_batch(&capture_batch, &SceneBudget::default()).unwrap(),
                 ),
+                chrome_windows: Vec::new(),
             }),
             ..GpuScene::default()
         };
@@ -6948,9 +9315,10 @@ mod theme_switch_tests {
     use seeddesk_core::renderer_protocol::RENDERER_PROTOCOL_MINOR;
     use seeddesk_render::pass3d::MATERIAL_PASS_PRELUDE_WGSL;
     use seeddesk_render::theme_bundle::{
-        bundle_file_sha256, derive_bundle_shader_id, BundleAsset, BundleAssetKind, BundleMaterial,
-        BundleMaterialRole, BundleWasmModule, InMemoryAssetSource, Theme, ThemeBundleLoader,
-        ThemeBundleSpec, WasmDecorationLayer, WasmOriginPolicy, WasmTrustContext, BUNDLE_SCHEMA,
+        bundle_file_sha256, derive_bundle_shader_id, BundleAsset, BundleAssetKind, BundleFonts,
+        BundleMaterial, BundleMaterialRole, BundleWasmModule, InMemoryAssetSource, Theme,
+        ThemeBundleLoader, ThemeBundleSpec, WasmDecorationLayer, WasmOriginPolicy,
+        WasmTrustContext, BUNDLE_SCHEMA,
     };
     use seeddesk_scene::{PositionedGlyph, RectF, SceneDeltaBatch, ShownLine};
 
@@ -6994,8 +9362,19 @@ fn fs_main(v: MaterialVertex) -> @location(0) vec4<f32> {{
             wgsl_path: wgsl_path.to_owned(),
             sha256: bundle_file_sha256(wgsl.as_bytes()),
             ping_pong_id: (role == BundleMaterialRole::PingPongSim).then_some(1),
+            ping_pong_format: None,
+            ping_pong_scale: None,
+            read_ping_pong_id: None,
             quality_cost: 1,
             kept_under_reduce_motion: false,
+            uniforms: [0.0; 16],
+            uses_clock: false,
+            uses_pointer: false,
+            uses_rain: false,
+            reads_screen: matches!(
+                role,
+                BundleMaterialRole::ScreenPost | BundleMaterialRole::WindowEffect
+            ),
         }
     }
 
@@ -7029,8 +9408,15 @@ fn fs_main(v: MaterialVertex) -> @location(0) vec4<f32> {{
                 max_fuel_per_frame: 500_000,
                 max_memory_bytes: 1024 * 1024,
                 origin: WasmOriginPolicy::BuiltIn,
+                uses_pointer: false,
+                deforms_windows: false,
+                chrome_slots: Vec::new(),
+                links_controls: false,
                 allowed_layers: layers,
             }),
+            accent: None,
+            background_image: None,
+            fonts: BundleFonts::default(),
         });
         let worker = ShaderCompileWorker::new(seeddesk_render::wgsl::ShaderCompileWorkerConfig {
             worker_threads: 1,
@@ -7578,10 +9964,14 @@ fn fs_main(v: MaterialVertex) -> @location(0) vec4<f32> {{
     fn an_external_themes_materials_draw_blind_unless_it_may_see_the_screen() {
         for role in [
             BundleMaterialRole::ScreenPost,
+            BundleMaterialRole::WindowEffect,
             BundleMaterialRole::SurfaceMaterial,
             BundleMaterialRole::PingPongSim,
         ] {
-            let screen_post = role == BundleMaterialRole::ScreenPost;
+            let screen_post = matches!(
+                role,
+                BundleMaterialRole::ScreenPost | BundleMaterialRole::WindowEffect
+            );
             for (trust, marks) in [
                 (LEAST_TRUST, (screen_post, true)),
                 (
@@ -7602,6 +9992,27 @@ fn fs_main(v: MaterialVertex) -> @location(0) vec4<f32> {{
                 assert_eq!(glow_marks(&harness), marks, "{role:?} under {trust:?}");
             }
         }
+    }
+
+    /// A window effect reads behind its window only by its own declaration: another material of
+    /// its bundle holding `read_screen` lends it nothing, and neither does a broker asking.
+    #[test]
+    fn a_window_effect_that_declares_no_screen_reading_draws_blind_under_any_grant() {
+        let mut harness = harness();
+        harness.theme_frame(ScenePlaneKind::Normal, false);
+        let mut bundle = prepared_external("veil", BundleMaterialRole::WindowEffect);
+        bundle.trust = WasmTrustContext::for_repository_theme(true, None, false);
+        bundle.materials[0].reads_screen = false;
+        let shader = bundle.materials[0].shader_id;
+        let allowed = active_window_effect_shaders(Some(&bundle));
+        assert_eq!(allowed.get(&shader), Some(&false));
+        assert_eq!(
+            material_input_limits(Some(&bundle), false, false).0,
+            BTreeSet::from([shader])
+        );
+        harness.server.stage_prepared_theme_bundle(bundle);
+        harness.theme_frame(ScenePlaneKind::Normal, false);
+        assert_eq!(glow_marks(&harness), (true, false));
     }
 
     /// Even a blind overlay could cover the keys of the On-screen Keyboard for
@@ -7792,82 +10203,30 @@ fn fs_main(v: MaterialVertex) -> @location(0) vec4<f32> {{
 
     #[test]
     fn a_dialog_pauses_library_effects_for_repository_themes_and_after_a_cached_frame() {
-        // A status tip keeps the desktop's built-in sky under a repository
-        // theme. The very same shader outside that layer must go away,
-        // including on a cache hit.
+        // A status tip pauses a repository theme's library effects, including
+        // on a cache hit.
         let stage_repo_theme = |harness: &mut RendererTestHarness| {
             let mut bundle = prepared_external_screen_post("veil");
             bundle.materials.clear();
             bundle.trust = WasmTrustContext::for_repository_theme(false, None, true);
             harness.server.stage_prepared_theme_bundle(bundle);
         };
-        let mut sky_harness = harness();
-        stage_repo_theme(&mut sky_harness);
-        let mut sky = desktop_with_control(1, Some(seeddesk_scene::DIALOG_CONTROL_ROLE));
-        let mut sky_uniforms = [0.0; 16];
-        sky_uniforms[11] = 1.0;
-        sky.deltas.extend([
-            SceneDelta::UpsertNode(group_node(17, vec![3])),
-            SceneDelta::UpsertNode(SceneNode::new(
-                NodeId(18),
-                NodeKind::MaterialPass {
-                    bounds: RectF::new(0.0, 0.0, 32.0, 32.0),
-                    shader_id: seeddesk_render::BuiltinEffect::Starfield.still_shader_id(),
-                    uniforms: sky_uniforms,
-                    inputs: vec![],
-                    ping_pong_id: None,
-                    quality_cost: 0,
-                },
-            )),
-            SceneDelta::UpsertNode(group_node(2, vec![18])),
-            SceneDelta::UpsertNode(group_node(1, vec![17, 2])),
-        ]);
-        sky_harness.theme_frame_with(ScenePlaneKind::Normal, false, Some(&sky));
-        let visible = sky_harness.pixel(1, 4, 4);
-        sky_harness.theme_frame_with(ScenePlaneKind::Normal, true, None);
-        let hidden = sky_harness.pixel(1, 4, 4);
-        assert_ne!(visible, hidden);
-        sky_harness.theme_frame_with(ScenePlaneKind::Normal, false, None);
-        assert_eq!(sky_harness.pixel(1, 4, 4), visible);
-        for level in [QualityLevel::Low, QualityLevel::Minimal, QualityLevel::High] {
-            sky_harness
-                .server
-                .outputs
-                .get_mut(&1)
-                .unwrap()
-                .frame_clock
-                .ladder_mut()
-                .set_level(level);
-            sky_harness.theme_frame_with(ScenePlaneKind::Normal, false, None);
-            assert_eq!(sky_harness.pixel(1, 4, 4), visible, "{level:?}");
-            sky_harness.theme_frame_with(ScenePlaneKind::Normal, true, None);
-            assert_eq!(sky_harness.pixel(1, 4, 4), hidden);
-        }
-        let misplaced = scene_batch(
-            1,
-            2,
-            vec![SceneDelta::UpsertNode(group_node(1, vec![2, 17]))],
-        );
-        for change in [Some(&misplaced), None] {
-            sky_harness.theme_frame_with(ScenePlaneKind::Normal, false, change);
-            assert_eq!(sky_harness.pixel(1, 4, 4), hidden);
-        }
-
         let mut harness = harness();
         stage_repo_theme(&mut harness);
         let mut batch = desktop_with_control(1, Some(seeddesk_scene::DIALOG_CONTROL_ROLE));
-        let mut uniforms = [0.0; 16];
-        uniforms[0] = 0.5;
-        uniforms[1] = 2.0;
+        // A solid blue particle covering (4, 4) drawn over the white box.
+        let uniforms = [
+            4.0, 4.0, 1.0, 0.0, 16.0, 16.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0,
+        ];
         batch.deltas.extend([
             SceneDelta::UpsertNode(solid_box(4, [0.0, 0.0, 32.0, 32.0], [1.0; 4])),
             SceneDelta::UpsertNode(SceneNode::new(
                 NodeId(5),
                 NodeKind::MaterialPass {
                     bounds: RectF::new(0.0, 0.0, 32.0, 32.0),
-                    shader_id: seeddesk_render::BuiltinEffect::Scanlines.still_shader_id(),
+                    shader_id: seeddesk_render::BuiltinEffect::Particles.still_shader_id(),
                     uniforms,
-                    inputs: vec![MaterialInput::Backdrop],
+                    inputs: vec![],
                     ping_pong_id: None,
                     quality_cost: 0,
                 },
@@ -8496,6 +10855,8 @@ fn fs_main(v: MaterialVertex) -> @location(0) vec4<f32> {{
         }
         tree.set_root(Some(NodeId(1))).unwrap();
         let decoration = |id: u64| EmittedDecoration {
+            chrome_slot: None,
+            material: seeddesk_render::sandbox::MaterialPassTraits::default(),
             layer: DecorationLayer::Background,
             parent_id: None,
             node: solid_box(id, [0.0, 0.0, 4.0, 4.0], [1.0, 0.0, 0.0, 1.0]),
@@ -8516,6 +10877,207 @@ fn fs_main(v: MaterialVertex) -> @location(0) vec4<f32> {{
         assert_eq!(composed.node(NodeId(2)), tree.node(NodeId(2)));
         assert_eq!(tree.len(), 3);
         assert_eq!(tree.root(), Some(NodeId(1)));
+    }
+
+    /// A chrome slot is drawn once for each piece of it that shows, and its copies are charged
+    /// against the frame's budget before any is put in: a slot that would pass it draws nothing
+    /// and leaves no node behind.
+    #[test]
+    fn a_chrome_slot_drawn_in_pieces_stays_within_the_frame_s_budget() {
+        use seeddesk_core::renderer_protocol::{
+            panel_bar_group, WireChromeSlot, WireChromeSlotKind,
+        };
+        use seeddesk_render::sandbox::SANDBOX_NODE_ID_BASE as BASE;
+        let target = panel_bar_group(0);
+        let mut tree = SceneTree::new(SceneId(1));
+        tree.upsert_node(solid_box(2, [0.0, 0.0, 64.0, 16.0], [0.3, 0.3, 0.3, 1.0]))
+            .unwrap();
+        tree.upsert_node(group_node(target, vec![2])).unwrap();
+        tree.upsert_node(group_node(1, vec![target])).unwrap();
+        tree.set_root(Some(NodeId(1))).unwrap();
+        let slot = |slot_id: u64, pieces: usize| WireChromeSlot {
+            slot_id,
+            kind: WireChromeSlotKind::PanelBarSpare,
+            output_id: 1,
+            target_group_id: target,
+            anonymized_target_id: 0,
+            edge_flags: 0,
+            bounds: [0.0, 0.0, 64.0, 16.0],
+            anchor: [0.0; 4],
+            visible_clips: (0..pieces)
+                .map(|i| [i as f32 * 8.0, 0.0, 4.0, 16.0])
+                .collect(),
+            linked_controls: Vec::new(),
+            active_control_index: None,
+        };
+        // A slot's group holding `boxes` boxes, its nodes from `first` on.
+        let decorations = |slot_id: u64, first: u64, boxes: u64| {
+            let mut out = vec![EmittedDecoration {
+                chrome_slot: Some(slot_id),
+                material: seeddesk_render::sandbox::MaterialPassTraits::default(),
+                layer: DecorationLayer::WindowChromeDecoration,
+                parent_id: None,
+                node: group_node(
+                    BASE + first,
+                    (1..=boxes).map(|i| BASE + first + i).collect(),
+                ),
+            }];
+            out.extend((1..=boxes).map(|i| EmittedDecoration {
+                chrome_slot: Some(slot_id),
+                material: seeddesk_render::sandbox::MaterialPassTraits::default(),
+                layer: DecorationLayer::WindowChromeDecoration,
+                parent_id: Some(NodeId(BASE + first)),
+                node: solid_box(
+                    BASE + first + i,
+                    [0.0, 0.0, 64.0, 16.0],
+                    [1.0, 0.0, 0.0, 1.0],
+                ),
+            }));
+            out
+        };
+        // A small slot in three pieces and one too large to copy eight times.
+        let mut emitted = decorations(11, 0, 2);
+        emitted.extend(decorations(12, 10, 200));
+        let slots = [slot(11, 3), slot(12, 8)];
+        let mut composed = tree.clone();
+        compose_theme_decorations_into(
+            &mut composed,
+            &emitted,
+            None,
+            Some(&ChromeSplice {
+                slots: &slots,
+                origin: [0.0; 2],
+            }),
+        )
+        .unwrap();
+        let Some(NodeKind::Group { children, .. }) =
+            composed.node(NodeId(target)).map(|node| &node.kind)
+        else {
+            panic!("the bar's group");
+        };
+        // The bar's own box, then the small slot's three pieces; nothing of the large one.
+        assert_eq!(children.len(), 4, "{children:?}");
+        let copies = composed
+            .nodes()
+            .keys()
+            .filter(|id| {
+                id.0 >= CHROME_SLOT_NODE_ID_BASE && id.0 < CHROME_SLOT_NODE_ID_BASE + (1 << 40)
+            })
+            .count();
+        // Three placing groups and two further copies of a group and two boxes, and nothing of
+        // the large slot.
+        assert_eq!(copies, 3 + 2 * 3);
+        // Nothing of the large slot was copied or placed: its 201 nodes stay unreachable.
+    }
+
+    /// A mesh in a chrome slot is copied for every piece of the slot that shows, and every copy's
+    /// vertices and indices count against the frame's mesh budget: a slot whose copies would pass
+    /// it draws nothing.
+    #[test]
+    fn a_mesh_in_a_chrome_slot_drawn_in_pieces_stays_within_the_frame_s_mesh_budget() {
+        use seeddesk_core::renderer_protocol::{
+            panel_bar_group, WireChromeSlot, WireChromeSlotKind,
+        };
+        use seeddesk_render::sandbox::SANDBOX_NODE_ID_BASE as BASE;
+        let target = panel_bar_group(0);
+        let mut tree = SceneTree::new(SceneId(1));
+        tree.upsert_node(solid_box(2, [0.0, 0.0, 64.0, 16.0], [0.3, 0.3, 0.3, 1.0]))
+            .unwrap();
+        tree.upsert_node(group_node(target, vec![2])).unwrap();
+        tree.upsert_node(group_node(1, vec![target])).unwrap();
+        tree.set_root(Some(NodeId(1))).unwrap();
+        // A quarter of the frame's mesh budget, so four pieces fit and eight do not.
+        let quarter = MAX_SANDBOX_MESH3D_VERTICES_PER_FRAME / 4;
+        let mesh = |id: u64| {
+            let vertices = (0..quarter)
+                .map(|i| seeddesk_scene::Vertex3D {
+                    pos: [(i % 64) as f32, (i / 64 % 16) as f32, 0.0],
+                    normal: [0.0, 0.0, 1.0],
+                    uv: [0.0, 0.0],
+                })
+                .collect();
+            SceneNode::new(
+                NodeId(id),
+                NodeKind::Mesh3D {
+                    bounds: RectF::new(0.0, 0.0, 64.0, 16.0),
+                    vertices,
+                    indices: (0..quarter as u32).collect(),
+                    material: seeddesk_scene::MaterialRef::solid(ColorRgba([1.0, 0.0, 0.0, 1.0])),
+                    lights: Vec::new(),
+                },
+            )
+        };
+        let decorations = |slot_id: u64, first: u64| {
+            vec![
+                EmittedDecoration {
+                    chrome_slot: Some(slot_id),
+                    material: seeddesk_render::sandbox::MaterialPassTraits::default(),
+                    layer: DecorationLayer::WindowChromeDecoration,
+                    parent_id: None,
+                    node: group_node(BASE + first, vec![BASE + first + 1]),
+                },
+                EmittedDecoration {
+                    chrome_slot: Some(slot_id),
+                    material: seeddesk_render::sandbox::MaterialPassTraits::default(),
+                    layer: DecorationLayer::WindowChromeDecoration,
+                    parent_id: Some(NodeId(BASE + first)),
+                    node: mesh(BASE + first + 1),
+                },
+            ]
+        };
+        let slot = |slot_id: u64, pieces: usize| WireChromeSlot {
+            slot_id,
+            kind: WireChromeSlotKind::PanelBarSpare,
+            output_id: 1,
+            target_group_id: target,
+            anonymized_target_id: 0,
+            edge_flags: 0,
+            bounds: [0.0, 0.0, 64.0, 16.0],
+            anchor: [0.0; 4],
+            visible_clips: (0..pieces)
+                .map(|i| [i as f32 * 8.0, 0.0, 4.0, 16.0])
+                .collect(),
+            linked_controls: Vec::new(),
+            active_control_index: None,
+        };
+        for (pieces, drawn) in [(4, true), (8, false)] {
+            let emitted = decorations(11, 0);
+            let slots = [slot(11, pieces)];
+            let mut composed = tree.clone();
+            compose_theme_decorations_into(
+                &mut composed,
+                &emitted,
+                None,
+                Some(&ChromeSplice {
+                    slots: &slots,
+                    origin: [0.0; 2],
+                }),
+            )
+            .unwrap();
+            let Some(NodeKind::Group { children, .. }) =
+                composed.node(NodeId(target)).map(|node| &node.kind)
+            else {
+                panic!("the bar's group");
+            };
+            assert_eq!(
+                children.len(),
+                if drawn { 1 + pieces } else { 1 },
+                "{pieces} pieces"
+            );
+            let meshes: usize = composed
+                .nodes()
+                .values()
+                .filter_map(|node| match &node.kind {
+                    NodeKind::Mesh3D { vertices, .. } => Some(vertices.len()),
+                    _ => None,
+                })
+                .sum();
+            assert!(
+                meshes <= MAX_SANDBOX_MESH3D_VERTICES_PER_FRAME,
+                "{pieces} pieces"
+            );
+            assert_eq!(meshes, if drawn { quarter * pieces } else { quarter });
+        }
     }
 
     const NO_A11Y: [bool; 3] = [false, false, false];
@@ -8574,6 +11136,9 @@ fn fs_main(v: MaterialVertex) -> @location(0) vec4<f32> {{
                 BundleMaterialRole::ScreenPost,
             )],
             wasm: None,
+            accent: None,
+            background_image: None,
+            fonts: BundleFonts::default(),
         });
         folder.write(
             ASSET_THEME_BUNDLE_MANIFEST_FILE,
@@ -8608,7 +11173,14 @@ fn fs_main(v: MaterialVertex) -> @location(0) vec4<f32> {{
 
     #[test]
     fn shipped_themes_prepare_off_the_drawing_thread_and_go_live_on_one_vblank() {
-        for name in ["paper", "sci-fi", "conversation-pit"] {
+        for name in [
+            "paper",
+            "sci-fi",
+            "conversation-pit",
+            "afterglow",
+            "concertina",
+            "kintsugi",
+        ] {
             let mut harness = harness();
             assert_eq!(
                 harness.present(ScenePlaneKind::Normal, NO_A11Y, None).0,
@@ -8619,13 +11191,39 @@ fn fs_main(v: MaterialVertex) -> @location(0) vec4<f32> {{
                 FrameStatus::ReusedIdle
             );
 
-            harness.stage_theme(name, None, ThemeBundleTrustMode::BuiltIn);
+            let manifest = shipped_manifest(name).unwrap();
+            let parsed = Theme::parse(manifest).unwrap();
+            let runs_world = parsed
+                .bundle
+                .as_ref()
+                .is_some_and(|bundle| bundle.wasm.is_some());
+            let required = parsed.required_built_in_permissions().bundle;
+            let trust_mode = if required.is_empty() {
+                ThemeBundleTrustMode::BuiltIn
+            } else {
+                let digest = bundle_file_sha256(manifest.as_bytes());
+                ThemeBundleTrustMode::BuiltInGranted {
+                    manifest_sha256: ModuleDigest::parse(&digest).unwrap().bytes(),
+                    permissions: ThemeBundlePermissions {
+                        read_pointer: required.read_pointer,
+                        read_screen: required.read_screen,
+                        run_module: required.run_module,
+                        draw_overlay: required.draw_overlay,
+                        deform_windows: required.deform_windows,
+                        link_controls: required.link_controls,
+                        react_to_windows: required.react_to_windows,
+                    },
+                }
+            };
+            harness.stage_theme(name, None, trust_mode);
             harness.server.wait_for_theme_preparation();
             assert_eq!(harness.server.active_theme_name(), None);
-            let shaders: Vec<_> = seeddesk_render::theme_bundle::SHIPPED_MATERIALS
+            let shaders: Vec<_> = parsed
+                .bundle
+                .unwrap()
+                .materials
                 .iter()
-                .filter(|material| material.theme == name)
-                .map(|material| derive_bundle_shader_id(name, material.id))
+                .map(|material| derive_bundle_shader_id(name, &material.id))
                 .collect();
             assert!(!shaders.is_empty(), "{name}");
             assert!(shaders
@@ -8634,20 +11232,90 @@ fn fs_main(v: MaterialVertex) -> @location(0) vec4<f32> {{
 
             let (status, animating) = harness.present(ScenePlaneKind::Normal, NO_A11Y, None);
             assert_eq!(status, FrameStatus::Rendered, "{name}");
-            assert!(
-                !animating,
-                "{name}: a static theme asks for no further vblank"
-            );
+            // A static theme asks for no further vblank. A newly activated world starts
+            // with Immediate wake until its background thread finishes its first step,
+            // so on a fast worker it may already report Idle on the go-live vblank.
+            if !runs_world {
+                assert!(
+                    !animating,
+                    "{name}: a static theme asks for no further vblank"
+                );
+            }
             assert_eq!(harness.server.active_theme_name(), Some(name));
             assert_eq!(harness.server.active_theme_generation(), 1);
             assert!(shaders
                 .iter()
                 .all(|id| harness.renderer().material_shaders().contains(*id)));
+            if runs_world {
+                harness.server.wait_for_theme_module();
+                let (_, animating) = harness.present(ScenePlaneKind::Normal, NO_A11Y, None);
+                assert!(
+                    !animating,
+                    "{name}: a world at rest asks for no further vblank"
+                );
+            }
             assert_eq!(
                 harness.present(ScenePlaneKind::Normal, NO_A11Y, None).0,
-                FrameStatus::ReusedIdle
+                FrameStatus::ReusedIdle,
+                "{name}"
             );
         }
+    }
+
+    /// Screen posts taken out for want of the overlay permission are named by where they stood,
+    /// so the module still finds every other material at its declared place.
+    #[test]
+    fn withheld_screen_posts_are_named_by_their_declared_places() {
+        let mut theme = prepared_with(
+            "veil",
+            ONE_BOX_MODULE,
+            vec![WasmDecorationLayer::Background],
+            true,
+        )
+        .theme;
+        let bundle = theme.bundle.as_mut().unwrap();
+        let post = bundle.materials[0].clone();
+        assert_eq!(post.role, BundleMaterialRole::ScreenPost);
+        let mut surface = post.clone();
+        surface.id = "surface".into();
+        surface.role = BundleMaterialRole::SurfaceMaterial;
+        surface.reads_screen = false;
+        let mut second_post = post.clone();
+        second_post.id = "post-2".into();
+        let mut background = surface.clone();
+        background.id = "background".into();
+        background.role = BundleMaterialRole::LivingBackground;
+        bundle.materials = vec![post, surface, second_post, background];
+        let granted = theme.clone();
+
+        let withheld = restrict_bundle(
+            &mut theme,
+            ThemeBundlePermissions {
+                run_module: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(withheld, [0, 2]);
+        let kept: Vec<_> = theme
+            .bundle
+            .unwrap()
+            .materials
+            .into_iter()
+            .map(|m| m.id)
+            .collect();
+        assert_eq!(kept, ["surface", "background"]);
+
+        let mut theme = granted;
+        let withheld = restrict_bundle(
+            &mut theme,
+            ThemeBundlePermissions {
+                run_module: true,
+                draw_overlay: true,
+                ..Default::default()
+            },
+        );
+        assert!(withheld.is_empty());
+        assert_eq!(theme.bundle.unwrap().materials.len(), 4);
     }
 
     #[test]
@@ -8714,14 +11382,26 @@ fn fs_main(v: MaterialVertex) -> @location(0) vec4<f32> {{
     fn a_built_in_program_needs_matching_embedded_bytes_and_an_enabled_layer() {
         let mut harness = harness();
         harness.theme_frame(ScenePlaneKind::Normal, false);
-        for (mode, pointer) in [
-            (ThemeBundleTrustMode::BuiltIn, false),
+        // Without an enabled layer the module runs only where it is granted bending windows,
+        // and then draws nothing.
+        for (mode, pointer, runs) in [
+            (ThemeBundleTrustMode::BuiltIn, false, false),
             (
                 granted_vitrail(ThemeBundlePermissions {
                     run_module: true,
                     ..Default::default()
                 }),
                 false,
+                false,
+            ),
+            (
+                granted_vitrail(ThemeBundlePermissions {
+                    run_module: true,
+                    deform_windows: true,
+                    ..Default::default()
+                }),
+                false,
+                true,
             ),
             (
                 granted_vitrail(ThemeBundlePermissions {
@@ -8730,12 +11410,15 @@ fn fs_main(v: MaterialVertex) -> @location(0) vec4<f32> {{
                     ..Default::default()
                 }),
                 true,
+                false,
             ),
         ] {
             harness.stage_theme("vitrail", None, mode);
             harness.server.wait_for_theme_preparation();
             let ready = harness.server.ready_theme.as_ref().unwrap();
-            assert!(ready.theme.bundle.as_ref().unwrap().wasm.is_none());
+            let wasm = ready.theme.bundle.as_ref().unwrap().wasm.as_ref();
+            assert_eq!(wasm.is_some(), runs);
+            assert!(wasm.is_none_or(|module| module.allowed_layers.is_empty()));
             assert!(ready.module.is_none());
             harness.theme_frame(ScenePlaneKind::Normal, false);
             assert_eq!(harness.server.active_theme_name(), Some("vitrail"));
@@ -8798,6 +11481,13 @@ fn fs_main(v: MaterialVertex) -> @location(0) vec4<f32> {{
             glow_marks(&harness).1,
             "running the program gives no pointer access"
         );
+        // A frame the broker draws itself keeps the ornaments too.
+        let req = harness
+            .next_theme_frame(ScenePlaneKind::Normal, None)
+            .background_only();
+        assert_eq!(harness.submit_theme_frame(req).0, FrameStatus::Rendered);
+        let composed = &harness.server.composed_frames[&(1, ScenePlaneKind::Normal)];
+        assert!(composed.background_only && composed.decorated);
         harness.stage_theme("vitrail", None, ThemeBundleTrustMode::BuiltIn);
         harness.present(ScenePlaneKind::Normal, NO_A11Y, None);
         assert!(!harness.server.theme_module.is_active());
@@ -8896,7 +11586,11 @@ fn fs_main(v: MaterialVertex) -> @location(0) vec4<f32> {{
                 color_description_id: None,
                 y_inverted: false,
                 shows_host_card: false,
+                deform: None,
+                effect: None,
+                chrome: None,
             }],
+            deform_lattices: Vec::new(),
         });
 
         // Dedicated capture scene carrying Kintsugi's corner emblem in the lower right
@@ -9398,6 +12092,10 @@ fn fs_main(v: MaterialVertex) -> @location(0) vec4<f32> {{
             max_fuel_per_frame: 500_000,
             max_memory_bytes: 65_536,
             origin,
+            uses_pointer: false,
+            deforms_windows: false,
+            chrome_slots: Vec::new(),
+            links_controls: false,
             allowed_layers: vec![WasmDecorationLayer::Background],
         });
         folder.write("module.wasm", module);
@@ -9444,6 +12142,9 @@ fn fs_main(v: MaterialVertex) -> @location(0) vec4<f32> {{
                     draw_overlay: true,
                     read_screen: inputs,
                     read_pointer: inputs,
+                    deform_windows: true,
+                    link_controls: false,
+                    react_to_windows: false,
                 },
             )
         }
@@ -9456,6 +12157,9 @@ fn fs_main(v: MaterialVertex) -> @location(0) vec4<f32> {{
                     draw_overlay: true,
                     read_screen: true,
                     read_pointer: true,
+                    deform_windows: true,
+                    link_controls: false,
+                    react_to_windows: false,
                 },
             )
         }
@@ -9525,6 +12229,9 @@ fn fs_main(v: MaterialVertex) -> @location(0) vec4<f32> {{
                     read_pointer,
                     draw_overlay,
                     run_module,
+                    deform_windows: false,
+                    link_controls: false,
+                    react_to_windows: false,
                 };
                 harness.stage_theme(
                     reference,
@@ -9550,6 +12257,267 @@ fn fs_main(v: MaterialVertex) -> @location(0) vec4<f32> {{
                 }
             }
         }
+    }
+
+    #[test]
+    fn pointer_denied_bundle_keeps_built_in_pointer_flair_live_while_blinding_shaders_and_wasm() {
+        use seeddesk_scene::{
+            AnimatableProperty, AnimationBinding, AnimationTrack, BoxFill, LiveSource,
+        };
+
+        const RED: [u8; 4] = [255, 0, 0, 255];
+        let flair_and_optional_shader = |seq: u64, shader: Option<seeddesk_scene::ShaderId>| {
+            let mut flair_box = SceneNode::new(
+                NodeId(2),
+                NodeKind::SdfBox {
+                    bounds: RectF::new(-1.0, -1.0, 2.0, 2.0),
+                    corners: [CornerSpec::Square; 4],
+                    fill: BoxFill::Solid(ColorRgba([1.0, 0.0, 0.0, 1.0])),
+                    border_width: 0.0,
+                    border_color: ColorRgba::TRANSPARENT,
+                    shadow: None,
+                },
+            );
+            flair_box.animations.extend([
+                AnimationBinding {
+                    property: AnimatableProperty::TranslationX,
+                    track: AnimationTrack::Live {
+                        source: LiveSource::PointerX,
+                        scale: 1.0,
+                        bias: 0.0,
+                        min: None,
+                        max: None,
+                    },
+                },
+                AnimationBinding {
+                    property: AnimatableProperty::TranslationY,
+                    track: AnimationTrack::Live {
+                        source: LiveSource::PointerY,
+                        scale: 1.0,
+                        bias: 0.0,
+                        min: None,
+                        max: None,
+                    },
+                },
+            ]);
+            let mut deltas = vec![SceneDelta::UpsertNode(flair_box)];
+            let mut children = vec![2];
+            if let Some(shader_id) = shader {
+                let mut pass = SceneNode::new(
+                    NodeId(3),
+                    NodeKind::MaterialPass {
+                        bounds: RectF::new(0.0, 0.0, SIZE as f32, SIZE as f32),
+                        shader_id,
+                        uniforms: [0.0; 16],
+                        inputs: Vec::new(),
+                        ping_pong_id: None,
+                        quality_cost: 1,
+                    },
+                );
+                pass.animations.extend([
+                    AnimationBinding {
+                        property: AnimatableProperty::Uniform(1),
+                        track: AnimationTrack::Live {
+                            source: LiveSource::PointerX,
+                            scale: 1.0,
+                            bias: 0.0,
+                            min: Some(0.0),
+                            max: Some(1.0),
+                        },
+                    },
+                    AnimationBinding {
+                        property: AnimatableProperty::Uniform(3),
+                        track: AnimationTrack::Live {
+                            source: LiveSource::PointerY,
+                            scale: 1.0,
+                            bias: 0.0,
+                            min: Some(0.0),
+                            max: Some(1.0),
+                        },
+                    },
+                ]);
+                deltas.push(SceneDelta::UpsertNode(pass));
+                children.push(3);
+            }
+            deltas.push(SceneDelta::UpsertNode(auto_group_node(1, children)));
+            deltas.push(SceneDelta::SetRoot(Some(NodeId(1))));
+            scene_batch(1, seq, deltas)
+        };
+
+        // 1. Built-in packaged theme with `read_pointer: false` (Kohaku) keeps
+        //    built-in pointer-flair bindings live on Normal, while Exclusive
+        //    withholds even built-in flair.
+        let mut harness = harness();
+        harness.stage_theme("kohaku", None, ThemeBundleTrustMode::BuiltIn);
+        harness.server.wait_for_theme_preparation();
+        let flair_only = flair_and_optional_shader(1, None);
+        harness.present_at(
+            ScenePlaneKind::Normal,
+            NO_A11Y,
+            Some(&flair_only),
+            [12.0, 10.0],
+        );
+        assert_eq!(harness.server.active_theme_name(), Some("kohaku"));
+        assert!(!harness.server.active_permissions.read_pointer);
+        assert_eq!(harness.pixel(1, 12, 10), RED);
+        assert_ne!(harness.pixel(1, 0, 0), RED);
+
+        harness.present_at(ScenePlaneKind::Normal, NO_A11Y, None, [6.0, 14.0]);
+        assert_eq!(harness.pixel(1, 6, 14), RED);
+        assert_ne!(harness.pixel(1, 12, 10), RED);
+
+        // Lock screen (`Exclusive`) withholds even built-in flair.
+        let exclusive_flair = flair_and_optional_shader(2, None);
+        harness.present_at(
+            ScenePlaneKind::Exclusive,
+            NO_A11Y,
+            Some(&exclusive_flair),
+            [12.0, 10.0],
+        );
+        assert_ne!(harness.pixel(1, 12, 10), RED);
+        assert_eq!(harness.pixel(1, 0, 0), RED);
+
+        // 2. Repository bundle with `read_pointer: false`: built-in pointer
+        //    flair still tracks the live pointer, while bundle MaterialPass
+        //    (`shader.pointer_blind` + `Uniform(1/3)` live pointer bindings)
+        //    and WASM stay blinded at `[0.0; 2]`.
+        let probe_wgsl = glow_wgsl();
+        let folder = BundleFolder::new("pointer-flair-vs-shader");
+        folder.write("materials/probe.wgsl", probe_wgsl.as_bytes());
+        folder.write("module.wasm", ONE_BOX_MODULE);
+        let mut theme = Theme::original();
+        theme.name = "probe".to_owned();
+        theme.label = "Probe".to_owned();
+        theme.bundle = Some(ThemeBundleSpec {
+            bundle_schema: BUNDLE_SCHEMA,
+            assets: Vec::new(),
+            materials: vec![BundleMaterial {
+                id: "probe".to_owned(),
+                role: BundleMaterialRole::ScreenPost,
+                wgsl_path: "materials/probe.wgsl".to_owned(),
+                sha256: bundle_file_sha256(probe_wgsl.as_bytes()),
+                ping_pong_id: None,
+                ping_pong_format: None,
+                ping_pong_scale: None,
+                read_ping_pong_id: None,
+                quality_cost: 1,
+                kept_under_reduce_motion: false,
+                uniforms: [0.0; 16],
+                uses_clock: false,
+                uses_pointer: true,
+                uses_rain: false,
+                reads_screen: true,
+            }],
+            wasm: Some(BundleWasmModule {
+                path: "module.wasm".to_owned(),
+                sha256: bundle_file_sha256(ONE_BOX_MODULE),
+                max_fuel_per_frame: 500_000,
+                max_memory_bytes: 1024 * 1024,
+                origin: built_from_source(),
+                uses_pointer: false,
+                deforms_windows: false,
+                chrome_slots: Vec::new(),
+                links_controls: false,
+                allowed_layers: vec![WasmDecorationLayer::Background],
+            }),
+            accent: None,
+            background_image: None,
+            fonts: BundleFonts::default(),
+        });
+        folder.write(
+            ASSET_THEME_BUNDLE_MANIFEST_FILE,
+            serde_json::to_string(&theme).unwrap().as_bytes(),
+        );
+        let reference = "repository:demo:probe";
+        let probe_shader = derive_bundle_shader_id(reference, "probe");
+
+        let mut harness = RendererTestHarness::theme(SIZE);
+        harness.stage_theme(
+            reference,
+            Some(&folder.0),
+            folder.granted(
+                ThemeRepositoryAuthority::CoDev,
+                ThemeBundlePermissions {
+                    draw_overlay: true,
+                    run_module: true,
+                    read_pointer: false,
+                    read_screen: false,
+                    deform_windows: false,
+                    link_controls: false,
+                    react_to_windows: false,
+                },
+            ),
+        );
+        harness.server.wait_for_theme_preparation();
+        let combined = flair_and_optional_shader(1, Some(probe_shader));
+        harness.present_at(
+            ScenePlaneKind::Normal,
+            NO_A11Y,
+            Some(&combined),
+            [18.0, 14.0],
+        );
+        harness.server.wait_for_theme_module();
+        // Built-in flair tracks live pointer (18, 14); shader + Uniform(1/3) + WASM stay blinded.
+        assert_eq!(harness.pixel(1, 18, 14), RED);
+        assert!(
+            glow_marks(&harness).1,
+            "bundle shader must be pointer-blind"
+        );
+        assert_ne!(harness.pixel(1, 2, 2), GREEN);
+        assert_eq!(
+            harness
+                .server
+                .theme_module
+                .latest(1)
+                .unwrap()
+                .input
+                .pointer_pos,
+            [0.0, 0.0]
+        );
+
+        // Under `host_card_shown`, a repository theme withholds EVEN built-in pointer flair.
+        harness.host_card_shown = true;
+        harness.present_at(ScenePlaneKind::Normal, NO_A11Y, None, [18.0, 14.0]);
+        assert_ne!(harness.pixel(1, 18, 14), RED);
+        assert_eq!(harness.pixel(1, 0, 0), RED);
+        assert_ne!(harness.pixel(1, 2, 2), GREEN);
+        harness.host_card_shown = false;
+
+        // Granting `read_pointer: true` unblinds shader (`pointer_blind == false` & `Uniform(1/3)`) and WASM.
+        harness.stage_theme(
+            reference,
+            Some(&folder.0),
+            folder.granted(
+                ThemeRepositoryAuthority::CoDev,
+                ThemeBundlePermissions {
+                    draw_overlay: true,
+                    run_module: true,
+                    read_pointer: true,
+                    read_screen: false,
+                    deform_windows: false,
+                    link_controls: false,
+                    react_to_windows: false,
+                },
+            ),
+        );
+        harness.server.wait_for_theme_preparation();
+        harness.present_at(ScenePlaneKind::Normal, NO_A11Y, None, [20.0, 16.0]);
+        harness.server.wait_for_theme_module();
+        assert!(
+            !glow_marks(&harness).1,
+            "granted bundle shader must not be pointer-blind"
+        );
+        assert_eq!(harness.pixel(1, 2, 2), GREEN);
+        assert_eq!(
+            harness
+                .server
+                .theme_module
+                .latest(1)
+                .unwrap()
+                .input
+                .pointer_pos,
+            [20.0, 16.0]
+        );
     }
 
     #[test]
@@ -10157,7 +13125,7 @@ fn fs_main(v: MaterialVertex) -> @location(0) vec4<f32> {{
         harness.stage_theme(reference, Some(&folder.0), folder.co_dev());
         harness.server.wait_for_theme_preparation();
         harness.server.ready_theme.as_mut().unwrap().materials[0].shader_id =
-            seeddesk_render::effects::BuiltinEffect::Scanlines.shader_id();
+            seeddesk_render::effects::BuiltinEffect::Particles.shader_id();
         harness.theme_frame(ScenePlaneKind::Normal, false);
         assert_eq!(harness.server.active_theme_name(), None);
         assert!(harness.server.last_theme_decorations().is_none());
@@ -10171,10 +13139,13 @@ fn fs_main(v: MaterialVertex) -> @location(0) vec4<f32> {{
         harness.server.wait_for_theme_preparation();
         harness.present(ScenePlaneKind::Normal, NO_A11Y, None);
         assert_eq!(harness.server.active_theme_name(), Some("sci-fi"));
-        let shaders: Vec<_> = seeddesk_render::theme_bundle::SHIPPED_MATERIALS
+        let shaders: Vec<_> = Theme::parse(shipped_manifest("sci-fi").unwrap())
+            .unwrap()
+            .bundle
+            .unwrap()
+            .materials
             .iter()
-            .filter(|material| material.theme == "sci-fi")
-            .map(|material| derive_bundle_shader_id("sci-fi", material.id))
+            .map(|material| derive_bundle_shader_id("sci-fi", &material.id))
             .collect();
         assert_eq!(
             harness.present(ScenePlaneKind::Normal, NO_A11Y, None).0,
@@ -10343,7 +13314,7 @@ fn fs_main(v: MaterialVertex) -> @location(0) vec4<f32> {{
             if refused_on_vblank {
                 let mut borealis = prepared("borealis");
                 borealis.materials[0].shader_id =
-                    seeddesk_render::effects::BuiltinEffect::Scanlines.shader_id();
+                    seeddesk_render::effects::BuiltinEffect::Particles.shader_id();
                 harness.server.stage_prepared_theme_bundle(borealis);
             } else {
                 let folder = BundleFolder::new("refused-switch");
@@ -10462,8 +13433,12 @@ fn fs_main(v: MaterialVertex) -> @location(0) vec4<f32> {{
         assert_eq!(harness.server.active_theme_name(), Some("paper"));
 
         let fiber = derive_bundle_shader_id("paper", "paper-rag-fiber");
-        let uniforms = seeddesk_render::theme_bundle::SHIPPED_MATERIALS
-            .iter()
+        let uniforms = Theme::parse(shipped_manifest("paper").unwrap())
+            .unwrap()
+            .bundle
+            .unwrap()
+            .materials
+            .into_iter()
             .find(|material| material.id == "paper-rag-fiber")
             .unwrap()
             .uniforms;
@@ -10810,13 +13785,13 @@ mod multi_output_tests {
     fn a_frame_waiting_for_a_pipeline_wakes_the_broker_once_instead_of_animating() {
         use seeddesk_render::effects::BuiltinEffect;
 
-        let vignette = SceneNode::new(
+        let particles = SceneNode::new(
             NodeId(4),
             NodeKind::MaterialPass {
                 bounds: RectF::new(0.0, 0.0, 16.0, 8.0),
-                shader_id: BuiltinEffect::Vignette.shader_id(),
+                shader_id: BuiltinEffect::Particles.shader_id(),
                 uniforms: [
-                    0.6, 0.1, 0.4, 0.0, 0.2, 0.0, 0.4, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+                    8.0, 4.0, 1.0, 0.0, 8.0, 8.0, 1.0, 0.0, 0.0, 0.2, 0.8, 1.0, 0.0, 0.0, 0.0, 0.0,
                 ],
                 inputs: Vec::new(),
                 ping_pong_id: None,
@@ -10831,7 +13806,7 @@ mod multi_output_tests {
                     scene_id: SceneId(1),
                 },
                 SceneDelta::UpsertNode(solid(2, 0.0, RED)),
-                SceneDelta::UpsertNode(vignette),
+                SceneDelta::UpsertNode(particles),
                 SceneDelta::UpsertNode(root(vec![2, 4])),
                 SceneDelta::SetRoot(Some(NodeId(1))),
                 SceneDelta::Commit { sequence: 1 },
@@ -11707,6 +14682,136 @@ mod multi_output_tests {
         }
     }
 
+    /// A frame the broker draws itself keeps the desktop's deepest layer: the
+    /// daemon answers it with that layer alone, exactly as its own frames show
+    /// it, and goes on drawing whole frames as before.
+    #[test]
+    fn a_background_only_frame_holds_the_desktops_deepest_layer_and_nothing_in_front_of_it() {
+        let mut harness = Harness::new(RenderTier::Cpu, &[(1, 64, 40)]);
+        harness.register_buffer(9000, 900, 16, [0, 255, 0, 255]);
+        let emblem = [0.9, 0.5, 0.1, 0.5];
+        let desktop = scene_batch(
+            1,
+            1,
+            vec![
+                SceneDelta::Reset {
+                    scene_id: SceneId(1),
+                },
+                SceneDelta::UpsertNode(solid_box(90, [0.0, 0.0, 64.0, 40.0], GRAY)),
+                SceneDelta::UpsertNode(solid_box(91, [48.0, 24.0, 8.0, 8.0], emblem)),
+                SceneDelta::UpsertNode(group_node(DESKTOP_BACKGROUND_LAYER_NODE, vec![90, 91])),
+                SceneDelta::UpsertNode(solid_box(100, [0.0, 0.0, 8.0, 8.0], BLUE)),
+                SceneDelta::UpsertNode(group_node(3, vec![100])),
+                SceneDelta::UpsertNode(solid_box(102, [32.0, 8.0, 8.0, 8.0], BLUE)),
+                SceneDelta::UpsertNode(group_node(6, vec![102])),
+                SceneDelta::UpsertNode(root(vec![DESKTOP_BACKGROUND_LAYER_NODE, 3, 6])),
+                SceneDelta::SetRoot(Some(NodeId(1))),
+            ],
+        );
+        harness.surfaces(
+            1,
+            ScenePlaneKind::Normal,
+            false,
+            vec![placement(
+                900,
+                9000,
+                [8.0, 16.0, 16.0, 16.0],
+                CompositedSurfaceLayer::Window,
+                false,
+            )],
+        );
+        // The display's own transform reaches a whole frame, and the broker
+        // adds it to a background itself.
+        harness.post(RendererMessage::SetOutputColor {
+            output_id: 1,
+            linear_mode: false,
+            matrix_3x3: [[0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]],
+            lut_ring_slice: None,
+            opacity: 1.0,
+        });
+        let swapped = |[r, g, b, a]: [u8; 4]| [b, g, r, a];
+        let background = |harness: &mut Harness| {
+            let reply = harness.submit(FrameRequest::new(1).background_only());
+            assert!(
+                matches!(
+                    reply,
+                    RendererMessage::FrameReady {
+                        status: FrameStatus::Rendered,
+                        ..
+                    }
+                ),
+                "{reply:?}"
+            );
+        };
+        harness.frame(1, ScenePlaneKind::Normal, Some(&desktop));
+        let gray = harness.pixel(1, 60, 4);
+        let shown_emblem = harness.pixel(1, 52, 28);
+        let window = harness.pixel(1, 12, 20);
+        assert_ne!(gray, shown_emblem);
+        for _ in 0..2 {
+            background(&mut harness);
+            assert_eq!(harness.pixel(1, 60, 4), swapped(gray));
+            assert_eq!(harness.pixel(1, 52, 28), swapped(shown_emblem));
+            for (x, y) in [(4, 4), (12, 20), (36, 12)] {
+                assert_eq!(harness.pixel(1, x, y), swapped(gray), "({x}, {y})");
+            }
+            assert_eq!(
+                harness.frame(1, ScenePlaneKind::Normal, None),
+                FrameStatus::Rendered
+            );
+            assert_eq!(harness.pixel(1, 12, 20), window);
+            assert_eq!(harness.pixel(1, 52, 28), shown_emblem);
+            assert_ne!(harness.pixel(1, 36, 12), gray);
+        }
+    }
+
+    #[test]
+    fn keep_background_layer_preserves_material_env_node() {
+        let env_id = seeddesk_render::pass3d::MATERIAL_ENV_NODE_ID;
+        let mut tree = SceneTree::new(SceneId(1));
+        tree.upsert_node(solid_box(90, [0.0, 0.0, 64.0, 40.0], GRAY))
+            .unwrap();
+        tree.upsert_node(group_node(DESKTOP_BACKGROUND_LAYER_NODE, vec![90]))
+            .unwrap();
+        tree.upsert_node(solid_box(100, [0.0, 0.0, 8.0, 8.0], BLUE))
+            .unwrap();
+        tree.upsert_node(group_node(3, vec![100])).unwrap();
+        tree.upsert_node(solid_box(102, [32.0, 8.0, 8.0, 8.0], BLUE))
+            .unwrap();
+        tree.upsert_node(group_node(6, vec![102])).unwrap();
+        let mut env_node = SceneNode::new(
+            env_id,
+            NodeKind::Group {
+                transform: Transform3D::translation(0.75, 1.0, 1.0),
+                clip: None,
+                opacity: 1.0,
+                tile_cache: TileCacheHint::Dynamic,
+                children: Vec::new(),
+            },
+        );
+        env_node.visible = false;
+        tree.upsert_node(env_node).unwrap();
+        tree.upsert_node(root(vec![DESKTOP_BACKGROUND_LAYER_NODE, 3, 6, env_id.0]))
+            .unwrap();
+        tree.set_root(Some(NodeId(1))).unwrap();
+
+        keep_background_layer(&mut tree).unwrap();
+
+        let root_node = tree.node(NodeId(1)).expect("desktop root");
+        let NodeKind::Group { children, .. } = &root_node.kind else {
+            panic!("expected root group");
+        };
+        assert_eq!(
+            children,
+            &vec![NodeId(DESKTOP_BACKGROUND_LAYER_NODE), env_id],
+            "background-only tree retains only background layer and MATERIAL_ENV_NODE_ID"
+        );
+        assert_eq!(
+            seeddesk_render::pass3d::material_environment_from_tree(&tree),
+            Some((0.75, true, true)),
+        );
+    }
+
     #[test]
     fn live_surfaces_stack_between_desktop_layers_and_never_reach_the_exclusive_plane() {
         let mut harness = Harness::new(RenderTier::Cpu, &[(80, 64, 40), (81, 64, 40)]);
@@ -12296,10 +15401,11 @@ mod multi_output_tests {
         let surfaces = FrameSurfaces {
             shell_above_clients: false,
             surfaces: vec![clipped; MAX_FRAME_SURFACES],
+            deform_lattices: Vec::new(),
             revision: 1,
         };
         let mut composed = tree.clone();
-        splice_frame_surfaces(&mut composed, &surfaces).unwrap();
+        splice_frame_surfaces(&mut composed, &surfaces, &BTreeMap::new()).unwrap();
         apply_viewport_camera(&mut composed, Transform3D::scale(2.0, 2.0, 1.0)).unwrap();
         assert_eq!(composed.len(), limit + 2 * MAX_FRAME_SURFACES + 1);
     }
@@ -13007,6 +16113,7 @@ mod multi_output_tests {
         let front_red = FrameParticle {
             layer: FrameParticleLayer::Front,
             sprite: 2, // Pixel (solid square)
+            custom_sprite_id: 0,
             centre: [108.0, 58.0],
             axis: [1.0, 0.0],
             extent: [2.0, 2.0],
@@ -13018,6 +16125,7 @@ mod multi_output_tests {
         let desktop_green_behind_chrome = FrameParticle {
             layer: FrameParticleLayer::Desktop,
             sprite: 2,
+            custom_sprite_id: 0,
             centre: [108.0, 58.0],
             axis: [1.0, 0.0],
             extent: [3.0, 3.0],
@@ -13029,6 +16137,7 @@ mod multi_output_tests {
         let desktop_green_open = FrameParticle {
             layer: FrameParticleLayer::Desktop,
             sprite: 2,
+            custom_sprite_id: 0,
             centre: [102.0, 52.0],
             axis: [1.0, 0.0],
             extent: [1.5, 1.5],
@@ -13120,4 +16229,364 @@ mod multi_output_tests {
         assert_eq!(harness.pixel(1, 16, 16), [0, 0, 255, 255]);
         assert_eq!(harness.pixel(1, 4, 4), [0, 0, 0, 255]);
     }
+
+    #[test]
+    fn custom_particle_sprites_render_via_sdp2_and_cache_across_frames() {
+        use seeddesk_core::renderer_protocol::{
+            encode_frame_particles_with_sprites, FrameParticle, FrameParticleLayer,
+            FrameParticleSprite,
+        };
+
+        let mut harness = RendererTestHarness::new(RenderTier::Cpu, &[(1, 32, 32)]);
+        let mut rgba = vec![0_u8; 8 * 8 * 4];
+        for y in 1..7 {
+            for x in 1..7 {
+                let idx = (y * 8 + x) * 4;
+                rgba[idx] = 255;
+                rgba[idx + 1] = 0;
+                rgba[idx + 2] = 0;
+                rgba[idx + 3] = 255;
+            }
+        }
+        let sprite = FrameParticleSprite {
+            id: 0xABCD_1234,
+            width: 8,
+            height: 8,
+            tumble_shade: true,
+            rgba,
+        };
+        let particle = FrameParticle {
+            layer: FrameParticleLayer::Front,
+            sprite: 0,
+            custom_sprite_id: sprite.id,
+            centre: [16.0, 16.0],
+            axis: [1.0, 0.0],
+            extent: [6.0, 6.0],
+            flip: 1.0,
+            colour: [0.0, 1.0, 0.5, 1.0],
+            glow: 0.0,
+            variant: 0.0,
+        };
+        let bytes = encode_frame_particles_with_sprites(&[particle], std::slice::from_ref(&sprite))
+            .unwrap();
+        let slice = harness.write_bytes(&bytes);
+        let reply = harness.submit(
+            FrameRequest::new(1)
+                .at(1_000_000_000)
+                .background([0.0, 0.0, 0.0, 1.0])
+                .particles_slice(Some(slice)),
+        );
+        assert!(matches!(
+            reply,
+            RendererMessage::FrameReady {
+                status: FrameStatus::Rendered,
+                ..
+            }
+        ));
+        let center = harness.pixel(1, 16, 16);
+        assert!(
+            center[0] == 0 && center[1] > 240 && center[2] > 120 && center[3] == 255,
+            "expected tinted custom sprite at center, got {center:?}"
+        );
+        assert_eq!(harness.pixel(1, 1, 1), [0, 0, 0, 255]);
+
+        // Second frame with identical custom sprite & particle hits the sprite cache without
+        // invalidating the renderer, allowing idle frame reuse.
+        let reply2 = harness.submit(
+            FrameRequest::new(1)
+                .at(2_000_000_000)
+                .background([0.0, 0.0, 0.0, 1.0])
+                .particles_slice(Some(slice)),
+        );
+        assert!(
+            matches!(
+                reply2,
+                RendererMessage::FrameReady {
+                    status: FrameStatus::ReusedIdle,
+                    ..
+                }
+            ),
+            "expected idle reuse on cached sprite hit, got {reply2:?}"
+        );
+        assert_eq!(harness.pixel(1, 16, 16), center);
+
+        // Third frame moves the particle while omitting the unchanged bitmap from SDP2 (using the
+        // daemon's cached sprite texture).
+        let moved = FrameParticle {
+            centre: [22.0, 16.0],
+            ..particle
+        };
+        let moved_bytes = encode_frame_particles_with_sprites(&[moved], &[]).unwrap();
+        let moved_slice = harness.write_bytes(&moved_bytes);
+        let reply3 = harness.submit(
+            FrameRequest::new(1)
+                .at(3_000_000_000)
+                .background([0.0, 0.0, 0.0, 1.0])
+                .particles_slice(Some(moved_slice)),
+        );
+        assert!(
+            matches!(
+                reply3,
+                RendererMessage::FrameReady {
+                    status: FrameStatus::Rendered,
+                    ..
+                }
+            ),
+            "expected Rendered for moved custom particle referencing cached sprite, got {reply3:?}"
+        );
+        assert_eq!(harness.pixel(1, 22, 16), center);
+        assert_eq!(harness.pixel(1, 11, 16), [0, 0, 0, 255]);
+
+        // Fourth frame: even when all 256 general ResourceTextureStore slots are completely full,
+        // custom particle sprites use their 16 dedicated non-starvable slots and render visibly.
+        {
+            let renderer = harness.server.renderer.as_mut().expect("renderer active");
+            for slot in 1..=260_u64 {
+                let _ = renderer.register_resource_texture(
+                    ResourceId(0x2000_0000_0000_0000 | slot),
+                    2,
+                    2,
+                    vec![255; 16],
+                );
+            }
+        }
+        let overflow_sprite = FrameParticleSprite {
+            id: 0xDEAD_BEEF,
+            ..sprite
+        };
+        let overflow_particle = FrameParticle {
+            custom_sprite_id: overflow_sprite.id,
+            centre: [10.0, 10.0],
+            ..particle
+        };
+        let overflow_bytes = encode_frame_particles_with_sprites(
+            &[overflow_particle],
+            std::slice::from_ref(&overflow_sprite),
+        )
+        .unwrap();
+        let overflow_slice = harness.write_bytes(&overflow_bytes);
+        let reply4 = harness.submit(
+            FrameRequest::new(1)
+                .at(4_000_000_000)
+                .background([0.0, 0.0, 0.0, 1.0])
+                .particles_slice(Some(overflow_slice)),
+        );
+        assert!(
+            matches!(
+                reply4,
+                RendererMessage::FrameReady {
+                    status: FrameStatus::Rendered,
+                    ..
+                }
+            ),
+            "dedicated particle sprite slots must render even when general ResourceTextureStore \
+             is full: {reply4:?}"
+        );
+        assert_eq!(
+            harness.pixel(1, 10, 10),
+            center,
+            "custom particle sprite must render visibly, not starve under a full general store"
+        );
+    }
+
+    #[test]
+    fn custom_particle_sprite_rejected_frame_and_eviction_lockstep_never_desync() {
+        use seeddesk_core::desktop_protocol::MAX_CUSTOM_PARTICLE_SPRITES;
+        use seeddesk_core::renderer_protocol::{
+            encode_frame_particles_with_sprites, FrameParticle, FrameParticleLayer,
+            FrameParticleSprite,
+        };
+
+        let mut harness = RendererTestHarness::new(RenderTier::Cpu, &[(1, 32, 32)]);
+        // Establish SceneId(1) on output 1 so a later non-reset batch for SceneId(999) rejects.
+        let init_batch = single_node_batch(
+            1,
+            1,
+            true,
+            SceneNode::new(
+                NodeId(1),
+                NodeKind::Group {
+                    transform: Transform3D::IDENTITY,
+                    clip: None,
+                    opacity: 1.0,
+                    children: Vec::new(),
+                    tile_cache: TileCacheHint::default(),
+                },
+            ),
+        );
+        let init_slice = harness.write_batch(&init_batch);
+        let make_sprite = |id: u64, tint_r: u8| {
+            let mut rgba = vec![0_u8; 8 * 8 * 4];
+            for y in 1..7 {
+                for x in 1..7 {
+                    let idx = (y * 8 + x) * 4;
+                    rgba[idx] = tint_r;
+                    rgba[idx + 3] = 255;
+                }
+            }
+            FrameParticleSprite {
+                id,
+                width: 8,
+                height: 8,
+                tumble_shade: false,
+                rgba,
+            }
+        };
+        let make_particle = |id: u64, colour: [f32; 4]| FrameParticle {
+            layer: FrameParticleLayer::Front,
+            sprite: 0,
+            custom_sprite_id: id,
+            centre: [16.0, 16.0],
+            axis: [1.0, 0.0],
+            extent: [6.0, 6.0],
+            flip: 1.0,
+            colour,
+            glow: 0.0,
+            variant: 0.0,
+        };
+
+        // Frame 1: fill all 16 daemon custom sprite slots (ids 1..=16).
+        let sprites_1_to_16: Vec<FrameParticleSprite> = (1..=MAX_CUSTOM_PARTICLE_SPRITES as u64)
+            .map(|id| make_sprite(id, 255))
+            .collect();
+        let p1 = make_particle(1, [0.0, 1.0, 0.0, 1.0]);
+        let bytes1 = encode_frame_particles_with_sprites(&[p1], &sprites_1_to_16).unwrap();
+        let p_slice1 = harness.write_bytes(&bytes1);
+        let reply1 = harness.submit(
+            FrameRequest::new(1)
+                .at(1_000_000_000)
+                .slice(init_slice)
+                .background([0.0, 0.0, 0.0, 1.0])
+                .particles_slice(Some(p_slice1)),
+        );
+        assert!(matches!(
+            reply1,
+            RendererMessage::FrameReady {
+                status: FrameStatus::Rendered,
+                ..
+            }
+        ));
+        assert_eq!(
+            harness.server.custom_particle_sprites.len(),
+            MAX_CUSTOM_PARTICLE_SPRITES
+        );
+        let green = harness.pixel(1, 16, 16);
+        assert!(green[1] > 240, "sprite 1 must render green, got {green:?}");
+
+        // Frame 2 (REJECTED): carries a 17th sprite alongside an invalid SceneId(999) batch
+        // without Reset. Because commit is deferred past all pre-render rejection checks, the
+        // daemon must NOT evict sprites 1..=16 or register sprite 17.
+        let sprite_17 = make_sprite(17, 255);
+        let p17 = make_particle(17, [0.0, 0.0, 1.0, 1.0]);
+        let bad_batch = single_node_batch(
+            999,
+            2,
+            false,
+            SceneNode::new(
+                NodeId(2),
+                NodeKind::Group {
+                    transform: Transform3D::IDENTITY,
+                    clip: None,
+                    opacity: 1.0,
+                    children: Vec::new(),
+                    tile_cache: TileCacheHint::default(),
+                },
+            ),
+        );
+        let bad_slice = harness.write_batch(&bad_batch);
+        let bytes2 =
+            encode_frame_particles_with_sprites(&[p17], std::slice::from_ref(&sprite_17)).unwrap();
+        let p_slice2 = harness.write_bytes(&bytes2);
+        let reply2 = harness.submit(
+            FrameRequest::new(1)
+                .at(2_000_000_000)
+                .slice(bad_slice)
+                .background([0.0, 0.0, 0.0, 1.0])
+                .particles_slice(Some(p_slice2)),
+        );
+        assert!(matches!(
+            reply2,
+            RendererMessage::FrameReady {
+                status: FrameStatus::Rejected,
+                ..
+            }
+        ));
+        assert_eq!(
+            harness.server.custom_particle_sprites.len(),
+            MAX_CUSTOM_PARTICLE_SPRITES
+        );
+        assert!(harness.server.custom_particle_sprites.contains_key(&1));
+        assert!(!harness.server.custom_particle_sprites.contains_key(&17));
+
+        // Frame 3 (ACCEPTED): references sprite 1 with an EMPTY bitmap table (cached SDP2).
+        // Because the rejected frame did not evict sprite 1, it renders visibly.
+        let bytes3 = encode_frame_particles_with_sprites(&[p1], &[]).unwrap();
+        let p_slice3 = harness.write_bytes(&bytes3);
+        let reply3 = harness.submit(
+            FrameRequest::new(1)
+                .at(3_000_000_000)
+                .background([0.0, 0.0, 0.0, 1.0])
+                .particles_slice(Some(p_slice3)),
+        );
+        assert!(matches!(
+            reply3,
+            RendererMessage::FrameReady {
+                status: FrameStatus::Rendered | FrameStatus::ReusedIdle,
+                ..
+            }
+        ));
+        assert_eq!(harness.pixel(1, 16, 16), green);
+
+        // Frame 4 (ACCEPTED): introduces sprite 17 cleanly; daemon evicts unreferenced 1..=16,
+        // registers sprite 17, and renders it blue.
+        let bytes4 =
+            encode_frame_particles_with_sprites(&[p17], std::slice::from_ref(&sprite_17)).unwrap();
+        let p_slice4 = harness.write_bytes(&bytes4);
+        let reply4 = harness.submit(
+            FrameRequest::new(1)
+                .at(4_000_000_000)
+                .background([0.0, 0.0, 0.0, 1.0])
+                .particles_slice(Some(p_slice4)),
+        );
+        assert!(matches!(
+            reply4,
+            RendererMessage::FrameReady {
+                status: FrameStatus::Rendered,
+                ..
+            }
+        ));
+        assert!(harness.server.custom_particle_sprites.contains_key(&17));
+        assert!(!harness.server.custom_particle_sprites.contains_key(&1));
+        let blue = harness.pixel(1, 16, 16);
+        assert!(blue[2] > 240, "sprite 17 must render blue, got {blue:?}");
+
+        // Frame 5 (ACCEPTED): re-uploading sprite 1 after eviction renders green again.
+        let bytes5 =
+            encode_frame_particles_with_sprites(&[p1], std::slice::from_ref(&sprites_1_to_16[0]))
+                .unwrap();
+        let p_slice5 = harness.write_bytes(&bytes5);
+        let reply5 = harness.submit(
+            FrameRequest::new(1)
+                .at(5_000_000_000)
+                .background([0.0, 0.0, 0.0, 1.0])
+                .particles_slice(Some(p_slice5)),
+        );
+        assert!(matches!(
+            reply5,
+            RendererMessage::FrameReady {
+                status: FrameStatus::Rendered,
+                ..
+            }
+        ));
+        assert_eq!(harness.pixel(1, 16, 16), green);
+    }
 }
+
+#[cfg(test)]
+mod footage;
+#[cfg(test)]
+mod surface_effect_tests;
+#[cfg(test)]
+mod window_chrome_tests;
+#[cfg(test)]
+mod world_vm_tests;

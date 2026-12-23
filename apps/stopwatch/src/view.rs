@@ -69,6 +69,10 @@ fn is_duplicate_one_shot(previous: &Operation, next: &Operation) -> bool {
         | (Operation::Clear(a), Operation::Clear(b))
         | (Operation::Remove(a), Operation::Remove(b)) => a == b,
         (
+            Operation::RestartOccurrence { timer: ta, at: aa },
+            Operation::RestartOccurrence { timer: tb, at: ab },
+        ) => ta == tb && aa == ab,
+        (
             Operation::RememberCountdown {
                 timer: ta,
                 total: a,
@@ -107,7 +111,7 @@ pub struct View {
     names: BTreeMap<(u64, u64), String>,
     name_due: Option<Instant>,
     drafts: BTreeMap<(u64, u64), Draft>,
-    duration_base: String,
+    pub(super) duration_base: String,
     name_base: String,
     /// A command number for every kept draft, held for as long as the draft
     /// is kept, whatever happens to the list of countdowns meanwhile.
@@ -145,7 +149,7 @@ fn action_sentence(
     };
     let separate = match operation {
         Operation::StartCountdown { timer: id, total } | Operation::SetCountdown { timer: id, total } => timer(*id).filter(|timer| timer.label().len() > 4096).map(|timer| Notice::with_detail(owned("Counting down {duration}.", &[], None).with_message_argument("duration", format::phrase_message(*total)), timer.label().into())),
-        Operation::Restart(id) => timer(*id).filter(|timer| timer.label().len() > 4096).map(|timer| Notice::with_detail(owned("Counting down {duration} again.", &[], None).with_message_argument("duration", format::phrase_message(timer.countdown.total())), timer.label().into())),
+        Operation::Restart(id) | Operation::RestartOccurrence { timer: id, .. } => timer(*id).filter(|timer| timer.label().len() > 4096).map(|timer| Notice::with_detail(owned("Counting down {duration} again.", &[], None).with_message_argument("duration", format::phrase_message(timer.countdown.total())), timer.label().into())),
         Operation::Clear(id) => timer(*id).filter(|timer| timer.label().len() > 4096).map(|timer| Notice::with_detail(owned("The countdown was cleared.", &[], None), timer.label().into())),
         Operation::Add => added.and_then(timer).filter(|timer| timer.label().len() > 4096).map(|timer| Notice::with_detail(owned("A countdown was added. Type a length of time and press Enter, or press one of the chips.", &[], None), timer.label().into())),
         Operation::Remove(id) => old_ids.iter().position(|old| old == id).map(|index| &before.countdowns[index]).filter(|timer| timer.label().len() > 4096).map(|timer| {
@@ -206,7 +210,8 @@ fn action_message(
             "Stopped at {time}.",
             &[(
                 "time",
-                &(format::clock(after.session.stopwatch.elapsed_at(moment))).to_string(),
+                &(crate::paint::with_hundredths(after.session.stopwatch.elapsed_at(moment)))
+                    .to_string(),
             )],
             None,
         )),
@@ -215,7 +220,7 @@ fn action_message(
                 "Lap {number} at {time}.",
                 &[
                     ("number", &(after.session.stopwatch.laps.len()).to_string()),
-                    ("time", &(format::clock(*total)).to_string()),
+                    ("time", &(crate::paint::with_hundredths(*total)).to_string()),
                 ],
                 None,
             )
@@ -241,24 +246,28 @@ fn action_message(
                 None,
             )
         }),
-        Operation::Restart(id) => timer(*id).map(|timer| {
-            crate::locale::owned(
-                "{name}: counting down {duration} again.",
-                &[("name", timer.label())],
-                None,
-            )
-            .with_message_argument("duration", format::phrase_message(timer.countdown.total()))
-        }),
-        Operation::Extend { timer: id, .. } => timer(*id).map(|timer| {
-            crate::locale::owned(
-                "Another minute — {time} to go.",
-                &[(
-                    "time",
-                    &(format::clock(timer.countdown.remaining_at(moment))).to_string(),
-                )],
-                None,
-            )
-        }),
+        Operation::Restart(id) | Operation::RestartOccurrence { timer: id, .. } => {
+            timer(*id).map(|timer| {
+                crate::locale::owned(
+                    "{name}: counting down {duration} again.",
+                    &[("name", timer.label())],
+                    None,
+                )
+                .with_message_argument("duration", format::phrase_message(timer.countdown.total()))
+            })
+        }
+        Operation::Extend { timer: id, .. } | Operation::ExtendOccurrence { timer: id, .. } => {
+            timer(*id).map(|timer| {
+                crate::locale::owned(
+                    "Another minute — {time} to go.",
+                    &[(
+                        "time",
+                        &(format::clock(timer.countdown.remaining_at(moment))).to_string(),
+                    )],
+                    None,
+                )
+            })
+        }
         Operation::Clear(id) => timer(*id)
             .map(|timer| crate::locale::owned("{name} cleared.", &[("name", timer.label())], None)),
         Operation::Add => added.and_then(timer).map(|timer| {
@@ -467,6 +476,7 @@ impl App {
         {
             self.test_owner = None;
         }
+        self.sync_retry_moved();
     }
     pub(super) fn discard_automatic_selection(&mut self) {
         self.stable.discard_pending();
@@ -520,9 +530,11 @@ impl App {
                     | Operation::StartCountdown { .. }
                     | Operation::SetCountdown { .. }
                     | Operation::Extend { .. }
+                    | Operation::ExtendOccurrence { .. }
                     | Operation::Hold(_)
                     | Operation::Resume(_)
                     | Operation::Restart(_)
+                    | Operation::RestartOccurrence { .. }
                     | Operation::Clear(_)
             )
         {
@@ -608,6 +620,7 @@ impl App {
                     None,
                 ));
                 view.unavailable_detail = Some(reason);
+                self.sync_retry_moved();
             }
         }
         #[cfg(test)]
@@ -671,6 +684,7 @@ impl App {
                     view.closing = None;
                     view.queued.clear();
                 }
+                self.sync_retry_moved();
             }
             crate::owner::Event::State(reply) => self.clock_reply(*reply),
         }
@@ -692,7 +706,8 @@ impl App {
         {
             return;
         }
-        let was_unavailable = view.unavailable.is_some() || view.epoch.is_none();
+        let initial_snapshot = view.epoch.is_none();
+        let was_unavailable = view.unavailable.is_some() || initial_snapshot;
         // Keep the actual model/layout held steady while targets are protected.
         // Persistence status and the exact action receipt still settle at once.
         let mut completed = None;
@@ -874,6 +889,7 @@ impl App {
             }
             self.follow_queued();
             self.follow_close();
+            self.sync_retry_moved();
             return;
         }
         let field_current = completed
@@ -1110,9 +1126,39 @@ impl App {
                 self.send_operation(Operation::ConsumeMissed);
             }
         }
+        if initial_snapshot {
+            if !self.tab_chosen && self.pointer.is_none() && self.focus.is_none() {
+                let countdown_wants_attention = self.session.stopwatch.is_clear()
+                    && (self.session.any_ringing()
+                        || !missed.is_empty()
+                        || self
+                            .session
+                            .countdowns
+                            .iter()
+                            .any(|timer| timer.countdown.is_running()));
+                if countdown_wants_attention {
+                    self.tab = Tab::Countdown;
+                    if let Some(ringing_index) = self
+                        .session
+                        .countdowns
+                        .iter()
+                        .position(|timer| timer.countdown.is_ringing())
+                    {
+                        self.picked = ringing_index;
+                        if let Some(view) = &mut self.view {
+                            view.active = self.timer_ids.get(self.picked).map(|id| (epoch, *id));
+                        }
+                        self.load_fields();
+                    }
+                    self.reveal_picked();
+                }
+            }
+            self.tab_chosen = true;
+        }
         self.clamp_scroll();
         self.follow_queued();
         self.follow_close();
+        self.sync_retry_moved();
     }
     fn follow_queued(&mut self) {
         while let Some(next) = self
@@ -1431,6 +1477,7 @@ impl App {
                         view.unavailable_detail = Some(reason);
                     }
                 };
+                self.sync_retry_moved();
                 return true;
             }
         }
@@ -1476,6 +1523,11 @@ impl App {
         self.view
             .as_ref()
             .is_none_or(|view| view.unavailable.is_none() && view.epoch.is_some())
+    }
+    pub fn retry_visible(&self) -> bool {
+        self.view
+            .as_ref()
+            .is_some_and(|view| view.failure.is_some() || view.unavailable.is_some())
     }
     pub fn retry_available(&self) -> bool {
         self.view.as_ref().is_some_and(|view| {
@@ -2690,7 +2742,7 @@ mod tests {
         assert!(clock.session.stopwatch.is_running());
         assert_eq!(
             control_states(&app),
-            vec![(STOP, true), (LAP, true), (RESET, true)],
+            vec![(STOP, true), (LAP, true), (RESET, false)],
             "the window's own start immediately updates the hovered controls"
         );
     }
@@ -3280,5 +3332,95 @@ mod tests {
             vec![(AGAIN, true), (EXTEND, true), (CLEAR, true), (ADD, true)]
         );
         assert!(requests.borrow().is_empty());
+    }
+
+    #[test]
+    fn retry_button_is_hidden_when_healthy_and_settles_for_500ms_on_failure() {
+        let mut clock = Clock::new(Session::default(), 7);
+        clock.views = 1;
+        let (mut app, requests) = connected("retry-settle", &clock);
+        let healthy = crate::layout::compute(&app);
+        assert!(healthy.retry.is_empty());
+        assert!(healthy.retry_reserve > 0);
+        assert!(
+            crate::inspect::inventory(&app, 128)
+                .nodes
+                .iter()
+                .all(|node| node.label != "Retry"),
+            "healthy window exposes no Retry button"
+        );
+
+        app.act(Action::StartStop);
+        answer(&mut app, &mut clock, &requests);
+        let t0 = app.input_now;
+        finish_save(&mut app, &mut clock, Err("disk full"));
+        let failed = crate::layout::compute(&app);
+        assert!(!failed.retry.is_empty());
+        assert!(
+            !app.retry_pointer_enabled(),
+            "freshly revealed Retry must settle for 500 ms before accepting clicks"
+        );
+
+        // Clicking Retry before 500 ms is blocked.
+        point_at(&mut app, failed.retry);
+        assert!(!app.press());
+        assert!(requests.borrow().is_empty());
+
+        // After 500 ms, Retry activates and dispatches Operation::Retry.
+        app.input_now = t0 + Duration::from_millis(500);
+        assert!(app.expire_moved(app.input_now));
+        assert!(app.retry_pointer_enabled());
+        point_at(&mut app, failed.retry);
+        assert!(app.press());
+        assert!(app.release());
+        assert!(matches!(
+            requests.borrow().first().map(|r| &r.operation),
+            Some(Operation::Retry)
+        ));
+        answer(&mut app, &mut clock, &requests);
+        finish_save(&mut app, &mut clock, Ok(()));
+        assert!(
+            crate::layout::compute(&app).retry.is_empty(),
+            "Retry hides again once the save succeeds"
+        );
+    }
+
+    #[test]
+    fn smart_initial_tab_opens_countdown_once_on_first_snapshot_only() {
+        // Ringing countdown with clear stopwatch opens on Countdown and picks the ringing timer.
+        let mut session = Session::default();
+        session.add().unwrap();
+        session.countdowns[1].name = "Tea".into();
+        session.countdowns[1].countdown = Countdown::started(1_000, 0);
+        session.settle(1_000);
+        let clock = Clock::new(session, 7);
+        let (app, _) = connected("smart-tab-ringing", &clock);
+        assert_eq!(app.tab, Tab::Countdown);
+        assert_eq!(app.picked, 1);
+
+        // Running stopwatch keeps Stopwatch even when a countdown also runs.
+        let mut both = Session::default();
+        both.stopwatch.start(0);
+        both.countdowns[0].countdown = Countdown::started(60_000, 0);
+        let clock_both = Clock::new(both, 7);
+        let (app_both, _) = connected("smart-tab-stopwatch-running", &clock_both);
+        assert_eq!(app_both.tab, Tab::Stopwatch);
+
+        // A later expiry never switches tabs away from Stopwatch once already connected.
+        let mut late_session = Session::default();
+        late_session.countdowns[0].countdown = Countdown::started(1_000, 0);
+        let mut late_clock = Clock::new(late_session, 7);
+        let mut late = crate::fixture::app("smart-tab-no-later-jump");
+        late.show(Tab::Stopwatch);
+        late.connect_with(|_| Ok(()), || Ok(()));
+        refresh(&mut late, &late_clock);
+        assert_eq!(late.tab, Tab::Stopwatch);
+        late_clock.settle(1_000);
+        refresh(&mut late, &late_clock);
+        assert_eq!(
+            late.tab,
+            Tab::Stopwatch,
+            "later expiry must never switch tabs under the user"
+        );
     }
 }

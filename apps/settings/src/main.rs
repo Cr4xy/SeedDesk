@@ -19,6 +19,7 @@ use seeddesk_settings_ui::wake;
 use std::time::{Duration, Instant};
 
 use seeddesk_app_drawing::canvas::Canvas;
+use seeddesk_app_drawing::shown_text;
 use seeddesk_app_drawing::text::Text;
 use seeddesk_app_ui::inventory::InventoryAnswer;
 use seeddesk_app_widgets::split_pane;
@@ -206,7 +207,15 @@ impl Settings {
         app.finish_navigation(desk);
     }
 
+    /// A theme's review stays at the top of the Asset Repositories page until the person leaves it.
+    fn end_theme_review(&mut self) {
+        if self.shell.selected != PageId::AssetRepositories {
+            drop(self.environment.theme_review.update(Option::take));
+        }
+    }
+
     fn finish_navigation(&mut self, desk: &mut Desk<Self>) {
+        self.end_theme_review();
         let mut destination = self.shell.take_navigation();
         if destination.is_none() && self.shell.selected == PageId::Appearance {
             if let Some(reference) = self
@@ -226,7 +235,7 @@ impl Settings {
             self.shell.complete_navigation(id, desk.fields(), &mut open);
             if id == PageId::AssetRepositories && self.environment.theme_review.lock().is_some() {
                 if let Some(form) = self.permission_form() {
-                    form.scroll_by(-128);
+                    form.scroll_to_start();
                     form.appearance_changed();
                 }
             }
@@ -323,18 +332,18 @@ impl Application for Settings {
         let page_width = area.width * scale;
         let page_height = area.height * scale;
         let page_bytes = usize::try_from(page_width * page_height * 4).unwrap_or(0);
-        let page_drawn = if let Some(page) = self.shell.current() {
-            self.page_pixels.clear();
+        // The sidebar and heading come first, so the window's record of its text reads from them
+        // on to the page, and the question over both comes last.
+        paint::frame(&mut frame.canvas(), &self.shell);
+        if let Some(page) = self.shell.current() {
+            // Keeps what the last frame left: the clear below writes every pixel.
             self.page_pixels.resize(page_bytes, 0);
             let mut canvas = Canvas::new(&mut self.page_pixels, page_width, page_height, scale);
             canvas.clear(theme::role_background());
-            page.paint(&mut canvas);
-            true
-        } else {
-            false
-        };
-        paint::frame(&mut frame.canvas(), &self.shell);
-        if page_drawn {
+            {
+                let _in_window = shown_text::translated(area.x, area.y);
+                page.paint(&mut canvas);
+            }
             paint::blit(
                 frame.pixels(),
                 width,
@@ -536,7 +545,7 @@ impl Application for Settings {
     }
 
     fn close_requested(&mut self, desk: &mut Desk<Self>, window: WindowId) {
-        if self.shell.request_close(desk.fields()) {
+        if self.shell.request_window_close(desk.fields()) {
             desk.close(window);
         } else {
             desk.redraw(window);
@@ -624,6 +633,10 @@ mod tablet_window_tests;
 
 #[cfg(test)]
 mod focus_geometry_window_tests;
+#[cfg(test)]
+mod form_page_window_tests;
+#[cfg(test)]
+mod reveal_window_tests;
 
 #[cfg(test)]
 mod input_window_tests;

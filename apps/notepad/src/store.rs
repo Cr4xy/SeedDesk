@@ -223,6 +223,16 @@ impl Record {
     }
 }
 
+/// How much of a note's first words names it.
+const NAME_FROM_TEXT: usize = 48;
+
+/// What to call a note nobody named: the start of its first line with anything on it.
+pub fn name_from<'a>(mut lines: impl Iterator<Item = &'a str>) -> Option<String> {
+    lines
+        .find(|line| !line.trim().is_empty())
+        .map(|line| line.trim().chars().take(NAME_FROM_TEXT).collect())
+}
+
 /// The line ending as the store writes it, which keeps the document module
 /// free of serialization.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1066,8 +1076,7 @@ impl Store {
                 .read_content(&id)
                 .ok()
                 .flatten()
-                .and_then(|content| content.text.lines().next().map(str::to_owned))
-                .filter(|line| !line.trim().is_empty())
+                .and_then(|content| name_from(content.text.lines()))
                 .unwrap_or_else(|| {
                     crate::messages::format("Recovered note {id}", &[("id", &(id).to_string())])
                 });

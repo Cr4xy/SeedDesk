@@ -41,14 +41,20 @@ fn share_refusals_say_what_the_person_can_do() {
 #[test]
 fn a_taken_name_moves_on_to_the_copy_names_an_ordinary_copy_uses() {
     let mut tried = Vec::new();
-    let (landed, name) = claim(Path::new("/share/folder"), "report.txt", |candidate| {
-        tried.push(candidate.to_owned());
-        if tried.len() < 3 {
-            Err(Claim::Taken)
-        } else {
-            Ok(())
-        }
-    })
+    let (landed, name) = claim(
+        Path::new("/share/folder"),
+        "report.txt",
+        Place::Number,
+        |candidate| {
+            tried.push(candidate.to_owned());
+            if tried.len() < 3 {
+                Err(Claim::Taken)
+            } else {
+                Ok(())
+            }
+        },
+    )
+    .unwrap()
     .unwrap();
     assert_eq!(
         tried,
@@ -57,7 +63,7 @@ fn a_taken_name_moves_on_to_the_copy_names_an_ordinary_copy_uses() {
     assert_eq!(name, "report (copy 2).txt");
     assert_eq!(landed, Path::new("/share/folder/report (copy 2).txt"));
     let mut attempts = 0;
-    let error = claim(Path::new("/share"), "notes", |_| {
+    let error = claim(Path::new("/share"), "notes", Place::Number, |_| {
         attempts += 1;
         Err(Claim::Failed("The network share is full.".into()))
     })
@@ -66,6 +72,15 @@ fn a_taken_name_moves_on_to_the_copy_names_an_ordinary_copy_uses() {
         (attempts, error.as_str()),
         (1, "The network share is full.")
     );
+    // A name that has to stay as it is goes back to whoever can be asked about it.
+    for place in [Place::Free, Place::Merge] {
+        let mut tried = 0;
+        let taken = claim(Path::new("/share"), "notes", place, |_| {
+            tried += 1;
+            Err(Claim::Taken)
+        });
+        assert_eq!((taken, tried), (Ok(None), 1));
+    }
 }
 
 #[test]

@@ -1,17 +1,17 @@
 # Look and feel
 
 SeedDesk starts in **Original**, a quiet, dark theme. In **Settings →
-Appearance**, open **Colors & text**, choose **Paper** and press **Apply**. Now open Calculator.
+Appearance**, choose **Paper** and press **Apply**. Now open Calculator.
 Watch it unroll like a sheet of paper. Press `Esc` to clear the input line in
 case something is left from last time, type `3*cos(x)` to give it something to draw, then close
 the window.
 
 | A sheet of graph paper | A moment after you close it |
 | --- | --- |
-| [![Calculator showing a curve on a grid in Paper](images/paper-window.png)](images/paper-window.png) | [![The same window curls up and burns away from the top right](images/paper-closing.png)](images/paper-closing.png) |
+| [![Calculator showing a curve on a grid in Paper](images/paper-window.png)](images/paper-window.png) | [![The same window burning away from the top right, flames standing on its charred edge](images/paper-closing.png)](images/paper-closing.png) |
 
 [Watch the paper burn in slow motion](images/paper.gif) (animated GIF,
-1.5 MB). You might find yourself opening Calculator again just to close it.
+1.3 MB). You might find yourself opening Calculator again just to close it.
 If you'd rather skip the flames, [reduce motion](#readability-and-accessibility).
 
 ## Choosing a look

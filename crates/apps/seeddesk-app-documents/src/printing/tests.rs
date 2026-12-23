@@ -173,6 +173,44 @@ fn text_paginates_without_losing_lines_and_changes_with_page_setup() {
     .is_err());
 }
 #[test]
+fn a_single_wide_picture_opens_across_the_page_until_the_person_chooses() {
+    let picture = |width: i32, height: i32| {
+        let pixels = vec![0xff20_4060; (width * height) as usize];
+        Picture::new(width, height, pixels).unwrap()
+    };
+    let shown = |flow: &mut Flow, document: Document| {
+        flow.open(document);
+        let landscape = flow.settings.page.landscape;
+        flow.dismiss();
+        landscape
+    };
+    let mut flow = flow_with_spooler(Arc::new(ServiceDouble::default()));
+    let wide = || Document::picture("Wide", picture(3, 2));
+    assert!(shown(&mut flow, wide()));
+    assert!(
+        !shown(&mut flow, document(3)),
+        "the picture's side does not stay for the text after it"
+    );
+    assert!(!shown(&mut flow, Document::picture("Tall", picture(2, 3))));
+    assert!(!shown(
+        &mut flow,
+        Document::picture("Square", picture(2, 2))
+    ));
+    let mut captioned = wide();
+    captioned.push(Content::Text("What it shows".into()));
+    assert!(!shown(&mut flow, captioned), "more than one picture");
+
+    flow.open(wide());
+    flow.orient(0);
+    flow.dismiss();
+    assert!(!shown(&mut flow, wide()), "the person chose upright");
+    flow.open(document(3));
+    flow.orient(1);
+    flow.dismiss();
+    assert!(shown(&mut flow, document(3)), "and then on its side");
+}
+
+#[test]
 fn pictures_keep_their_shape_and_flatten_transparency_on_white() {
     let doc = Document::picture("Picture", Picture::new(20, 10, vec![0; 200]).unwrap());
     let pages = layout(&doc, PageSetup::default()).unwrap();

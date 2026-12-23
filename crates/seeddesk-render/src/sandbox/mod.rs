@@ -6,13 +6,41 @@
 //! emitters), automatic quarantine on trap or fuel exhaustion, exclusive-plane
 //! lockdown, unbreakable accessibility overrides, and anti-UI-spoofing bounds
 //! enforcement.
+//!
+//! A module exporting `tick` runs once per output ([`runner`]); one exporting
+//! `world_step` and `world_render_output` is a single world shared by every
+//! output ([`world_vm`]). Both may draw lit triangle meshes of their own
+//! ([`mesh3d_buffers`]). A world may also bend windows ([`lattice`]), draw
+//! vector paths ([`vector_paths`]) and hand its materials float data
+//! ([`data_textures`]).
 
 pub mod anti_spoof;
+pub mod chrome_slots;
+pub mod data_textures;
+pub mod events;
 pub mod host_api;
+pub mod lattice;
+pub mod mesh3d_buffers;
 pub mod runner;
+pub mod synth;
+pub mod text_decor;
+pub mod vector_paths;
+pub mod world_vm;
 
 #[cfg(test)]
+mod chrome_slots_tests;
+#[cfg(test)]
+mod compiled_module_tests;
+#[cfg(test)]
+mod letterpress_pilot_tests;
+#[cfg(test)]
+mod mesh3d_buffers_tests;
+#[cfg(test)]
+mod phase3_hooks_tests;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod world_vm_tests;
 
 use anyhow::Context;
 use seeddesk_scene::ResourceId;
@@ -21,14 +49,65 @@ pub use anti_spoof::{
     sanitize_decorations, HostProtectedZone, HostProtectedZones, ProtectedZoneKind,
     SandboxPlanePolicy, SanitizeStats,
 };
+pub use chrome_slots::{
+    ChromeSlot, ChromeSlotKind, CHROME_SLOT_INFO_BYTES, MAX_CHROME_SLOTS, MAX_CHROME_SLOT_CLIPS,
+    MAX_CHROME_SLOT_CONTROLS,
+};
+pub use data_textures::{
+    world_data_texture_resource_id, DataTextureSlots, DynamicTextureData, DATA_TEXTURE_TEXEL_BYTES,
+    MAX_DATA_TEXTURE_SLOTS, WORLD_DATA_TEXTURE_RESOURCE_TAG,
+};
+pub use events::{
+    EventDeliveryMode, EventModes, WorldEvent, WorldEventQueue, MAX_HELD_BUTTONS, MAX_QUEUED_EVENTS,
+};
 pub use host_api::{
-    measured_quality_cost, DecorationLayer, EmittedDecoration, SandboxFrameInput, SandboxMaterial,
-    COST_SCORE_PER_FILL, DEFAULT_FRAME_FUEL, HOST_MODULE_NAME, MAX_FRAME_FUEL,
-    MAX_SANDBOX_MATERIAL_PASSES, MAX_SANDBOX_NODES, SANDBOX_FRAME_FILL_OUTPUTS,
-    SANDBOX_NODE_ID_BASE,
+    measured_quality_cost, AnonymizedWindowRect, DecorationLayer, EmittedDecoration,
+    MaterialPassTraits, SandboxFrameInput, SandboxMaterial, COST_SCORE_PER_FILL,
+    DEFAULT_FRAME_FUEL, HOST_ERR_BAD_MEMORY, HOST_ERR_BUDGET_EXCEEDED, HOST_ERR_FORBIDDEN,
+    HOST_ERR_INVALID_INPUT, HOST_ERR_OUT_OF_RANGE, HOST_ERR_WRONG_PHASE, HOST_MODULE_NAME,
+    MAX_FRAME_FUEL, MAX_SANDBOX_MATERIAL_PASSES, MAX_SANDBOX_NODES, MAX_SANDBOX_WINDOWS,
+    MAX_TEXT_ASSET_READ_BYTES, SANDBOX_FRAME_FILL_OUTPUTS, SANDBOX_NODE_ID_BASE,
+    SANDBOX_WINDOW_RECT_BYTES, THEME_WASM_ABI_VERSION,
 };
 
+pub use lattice::{
+    EvaluatedWindowLattice, WindowLatticeMode, WindowLatticeOutcome, WindowLatticeRequest,
+    MAX_FRAME_WINDOW_LATTICE_FUEL, MAX_WINDOW_LATTICE_DISPLACEMENT, MAX_WINDOW_LATTICE_EXTENT,
+    MAX_WINDOW_LATTICE_FUEL, MAX_WINDOW_LATTICE_SIDE, MAX_WINDOW_LATTICE_TARGET,
+    MIN_WINDOW_LATTICE_SIDE, WINDOW_LATTICE_EXPORT, WINDOW_LATTICE_SHADE, WINDOW_LATTICE_SMOOTH,
+};
+pub use mesh3d_buffers::{
+    MAX_SANDBOX_MESH3D_COLORS, MAX_SANDBOX_MESH3D_COORDINATE, MAX_SANDBOX_MESH3D_INDICES_PER_FRAME,
+    MAX_SANDBOX_MESH3D_INDICES_PER_NODE, MAX_SANDBOX_MESH3D_LIGHTS,
+    MAX_SANDBOX_MESH3D_LIGHT_INTENSITY, MAX_SANDBOX_MESH3D_VERTICES_PER_FRAME,
+    MAX_SANDBOX_MESH3D_VERTICES_PER_NODE, MESH3D_CULL_BACK_FACES, MESH3D_LIGHT_DIRECTIONAL,
+    MESH3D_LIGHT_POINT, SANDBOX_MESH3D_DESCRIPTOR_BYTES, SANDBOX_MESH3D_INDEX_BYTES,
+    SANDBOX_MESH3D_LIGHT_BYTES, SANDBOX_MESH3D_VERTEX_BYTES,
+};
 pub use runner::{FinishedTick, ModuleTickRequest, ThemeModuleRunner, THEME_MODULE_THREAD_NAME};
+pub use synth::{
+    EmittedSynthVoice, SynthAnswer, SynthWaveform, MAX_QUEUED_AUDIO_COMMANDS,
+    MAX_SYNTH_VOICES_PER_STEP,
+};
+pub use text_decor::{
+    default_background_font_id, ensure_background_glyph_in_atlas, rasterize_background_glyph,
+    rasterize_background_text_glyphs, rasterize_evaluated_background_glyphs,
+    MeasuredBackgroundText, RasterizedBackgroundGlyph, ShapedBackgroundText, TextDecorError,
+    MAX_NEW_BG_GLYPHS_PER_FRAME, MAX_SANDBOX_BG_TEXT_CHARS_PER_FRAME,
+    MAX_SANDBOX_BG_TEXT_NODES_PER_FRAME, MAX_SANDBOX_TEXT_FONT_PX, MAX_SANDBOX_TEXT_LINE_BYTES,
+    MAX_TEXT_MEASURE_BYTES, MIN_SANDBOX_TEXT_FONT_PX,
+};
+pub use vector_paths::{
+    EmittedVectorPath, MAX_SANDBOX_MITER_LIMIT, MAX_SANDBOX_STROKE_WIDTH,
+    MAX_SANDBOX_VECTOR_COMMANDS_PER_FRAME, MAX_SANDBOX_VECTOR_PATHS_PER_FRAME,
+    MAX_SANDBOX_VECTOR_PATH_COMMANDS, SANDBOX_VECTOR_COMMAND_BYTES, SANDBOX_VECTOR_SURFACE_MARGIN,
+    VECTOR_PATH_CAP_SHIFT, VECTOR_PATH_EVEN_ODD, VECTOR_PATH_FILL, VECTOR_PATH_JOIN_SHIFT,
+    VECTOR_PATH_STROKE,
+};
+pub use world_vm::{
+    OutputSnapshot, WorldActivationPolicy, WorldPolicy, WorldRenderRequest, WorldVmCalls,
+    WorldVmFactory, WorldVmRunner, WorldWakeState, MAX_NEXT_WAKE_MS, WORLD_VM_THREAD_NAME,
+};
 
 use host_api::SandboxHostState;
 
@@ -81,7 +160,7 @@ pub fn run_fuel_bounded_noop(wasm_bytes: &[u8], fuel: u64) -> anyhow::Result<Out
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ThemeSandboxConfig {
     /// Fuel budget refilled before each `tick` or `dispatch_event` call
     /// (clamped to `1..=MAX_FRAME_FUEL`).
@@ -162,6 +241,9 @@ impl ThemeSandboxFactory {
 
         let mut wasmi_config = wasmi::Config::default();
         wasmi_config.consume_fuel(true);
+        // Translated here, on the thread that prepares a theme. Translated as it is first called,
+        // a function would charge that to the frame it runs in.
+        wasmi_config.compilation_mode(wasmi::CompilationMode::Eager);
         let engine = wasmi::Engine::new(&wasmi_config);
         let module = wasmi::Module::new(&engine, wasm_bytes)
             .context("the theme module is not valid WebAssembly")?;
@@ -186,9 +268,14 @@ impl ThemeSandboxFactory {
         &self.config
     }
 
-    /// Starts a fresh instance with its own memory and state, running the
-    /// module's start function under one frame's fuel.
-    pub fn instantiate(&self) -> anyhow::Result<ThemeSandbox> {
+    /// A store within the sandbox's limits, holding one frame's fuel, and a
+    /// linker offering what every theme module may import.
+    fn prepare_store(
+        &self,
+    ) -> anyhow::Result<(
+        wasmi::Store<SandboxHostState>,
+        wasmi::Linker<SandboxHostState>,
+    )> {
         let config = &self.config;
         let limits = wasmi::StoreLimitsBuilder::new()
             .memory_size(config.max_memory_bytes)
@@ -213,6 +300,13 @@ impl ThemeSandboxFactory {
 
         let mut linker = wasmi::Linker::<SandboxHostState>::new(&self.engine);
         host_api::register_host_functions(&mut linker)?;
+        Ok((store, linker))
+    }
+
+    /// Starts a fresh instance with its own memory and state, running the
+    /// module's start function under one frame's fuel.
+    pub fn instantiate(&self) -> anyhow::Result<ThemeSandbox> {
+        let (mut store, linker) = self.prepare_store()?;
 
         let instance = linker
             .instantiate_and_start(&mut store, &self.module)
@@ -241,6 +335,15 @@ impl ThemeSandboxFactory {
             factory: self.clone(),
             status: SandboxStatus::Ready,
         })
+    }
+}
+
+/// Why a module that ran on `budget` fuel stopped with `error`.
+fn stop_reason(error: &wasmi::Error, budget: u64) -> String {
+    if error.as_trap_code() == Some(wasmi::TrapCode::OutOfFuel) {
+        format!("theme module exceeded per-frame fuel limit ({budget})")
+    } else {
+        format!("theme module trapped: {error}")
     }
 }
 
@@ -401,12 +504,9 @@ impl ThemeSandbox {
                 }
             }
             Err(error) => {
-                let reason = if error.as_trap_code() == Some(wasmi::TrapCode::OutOfFuel) {
-                    format!("theme module exceeded per-frame fuel limit ({budget})")
-                } else {
-                    format!("theme module trapped: {error}")
+                self.status = SandboxStatus::Quarantined {
+                    reason: stop_reason(&error, budget),
                 };
-                self.status = SandboxStatus::Quarantined { reason };
                 // Discard any partial output emitted before the trap or timeout.
                 drop(emitted);
                 SandboxTickResult {

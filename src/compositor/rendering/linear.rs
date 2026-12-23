@@ -70,72 +70,6 @@ void main() {
 }
 "#;
 
-/// Linear window-effect header: converts linear samples to encoded sRGB for
-/// `seeddesk_window_effect` and back so effects match encoded windows. Assemble as: header,
-/// uniforms, `SAMPLE_EFFECT_SAMPLE`, source, `SAMPLE_EFFECT_MAIN`.
-pub(in crate::compositor) const SAMPLE_EFFECT_HEADER: &str = r#"#version 100
-//_DEFINES_
-#if defined(EXTERNAL)
-#extension GL_OES_EGL_image_external : require
-uniform highp samplerExternalOES tex;
-#else
-uniform highp sampler2D tex;
-#endif
-precision highp float;
-uniform float alpha;
-uniform vec2 working_size;
-uniform float nearest_sample;
-varying vec2 v_coords;
-varying float v_shade;
-"#;
-pub(in crate::compositor) const SAMPLE_EFFECT_SAMPLE: &str = r#"
-vec4 tap(vec2 pixel) {
-    return texture2D(tex, (clamp(pixel, vec2(0.0), working_size - 1.0) + 0.5) / working_size);
-}
-float encode_channel(float c) {
-    return c <= 0.0031308 ? c * 12.92 : 1.055 * pow(c, 1.0 / 2.4) - 0.055;
-}
-float decode_channel(float c) {
-    return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);
-}
-vec4 seeddesk_encoded_at(vec2 coords) {
-    vec4 linear;
-    if (nearest_sample > 0.5) {
-        linear = tap(floor(coords * working_size));
-    } else {
-        vec2 position = coords * working_size - 0.5;
-        vec2 low = floor(position);
-        vec2 weight = fract(position);
-        vec4 upper = mix(tap(low), tap(low + vec2(1.0, 0.0)), weight.x);
-        vec4 lower = mix(tap(low + vec2(0.0, 1.0)), tap(low + vec2(1.0, 1.0)), weight.x);
-        linear = mix(upper, lower, weight.y);
-    }
-    float a = clamp(linear.a, 0.0, 1.0);
-    vec3 straight = a > 0.0 ? max(linear.rgb / a, 0.0) : vec3(0.0);
-    vec3 encoded = vec3(encode_channel(straight.r), encode_channel(straight.g), encode_channel(straight.b));
-    return vec4(encoded * a, a);
-}
-vec4 seeddesk_window_sample(vec2 point) {
-    vec2 at = (point - window_map.xy) / window_map.zw;
-    if (at.x < 0.0 || at.y < 0.0 || at.x > 1.0 || at.y > 1.0) {
-        return vec4(0.0);
-    }
-    return seeddesk_encoded_at(at);
-}
-"#;
-pub(in crate::compositor) const SAMPLE_EFFECT_MAIN: &str = r#"
-void main() {
-    vec2 point = window_map.xy + v_coords * window_map.zw;
-    vec4 shown = clamp(seeddesk_window_effect(point, seeddesk_encoded_at(v_coords)), 0.0, 1.0);
-    vec3 back = shown.a > 0.0 ? shown.rgb / shown.a : vec3(0.0);
-    vec3 decoded = vec3(decode_channel(back.r), decode_channel(back.g), decode_channel(back.b));
-    vec4 drawn = vec4(decoded * shown.a, shown.a) * alpha;
-    if (v_shade != 0.0)
-        drawn.rgb = mix(drawn.rgb, vec3(v_shade < 0.0 ? drawn.a : 0.0), abs(v_shade));
-    gl_FragColor = drawn;
-}
-"#;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::compositor) enum WorkingDomain {
     PremultipliedLinearSrgbD65,
@@ -744,49 +678,6 @@ impl LinearPipeline {
                             },
                         ),
                     ],
-                )
-            },
-        )
-    }
-
-    /// [`Self::draw_working`] through `program`, a variant of the linear
-    /// sampling program a window effect follows ([`SAMPLE_EFFECT_MAIN`]),
-    /// with the effect's own `uniforms` beside the sampling ones.
-    #[allow(clippy::too_many_arguments)]
-    pub(in crate::compositor) fn draw_working_through(
-        &self,
-        program: &GlesTexProgram,
-        uniforms: &[Uniform<'_>],
-        source: &WorkingTexture,
-        frame: &mut GlesFrame<'_, '_>,
-        src: Rectangle<f64, BufferCoord>,
-        dst: Rectangle<i32, Physical>,
-        damage: &[Rectangle<i32, Physical>],
-        transform: Transform,
-        opacity: f32,
-    ) -> Result<(), GlesError> {
-        if self.key.context != frame.context_id() {
-            return Err(GlesError::FramebufferBindingError);
-        }
-        let size = source.size();
-        let mut all = vec![
-            Uniform::new("working_size", [size.w as f32, size.h as f32]),
-            Uniform::new("nearest_sample", 0.0_f32),
-        ];
-        all.extend(uniforms.iter().cloned());
-        frame.with_texture_filter(
-            smithay::backend::renderer::TextureFilter::Nearest,
-            |frame| {
-                frame.render_texture_from_to(
-                    &source.texture,
-                    src,
-                    dst,
-                    damage,
-                    &[],
-                    transform,
-                    opacity,
-                    Some(program),
-                    &all,
                 )
             },
         )

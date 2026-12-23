@@ -1,5 +1,7 @@
 use super::*;
-use crate::ui::view::panels_localization::{format as panel_format, text as panel_text};
+use crate::ui::view::panels_localization::{
+    count as panel_count, format as panel_format, text as panel_text,
+};
 use crate::SCROLLBAR_GRIP;
 use std::path::PathBuf;
 
@@ -128,27 +130,48 @@ const fn candidate_action_holds_unmerged_work(action: CandidateAction) -> bool {
     }
 }
 
-/// Pending archive prompt, keyed by chat identity so store-driven list rebuilds cannot retarget
-/// another row. Title and concerns are snapshotted on open so unseen later reasons are never
-/// confirmed.
+/// One chat an archive question is about, keyed by identity so store-driven list rebuilds cannot
+/// retarget another row. Title and concerns are snapshotted on open so unseen later reasons are
+/// never confirmed.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ArchiveConfirmation {
+pub(crate) struct ConcernedChat {
     pub(crate) chat: String,
     pub(crate) title: String,
-    pub(crate) scroll: i32,
     pub(crate) concerns: Vec<ArchiveConcern>,
     pub(crate) keeps_worktree: bool,
 }
 
+/// Pending archive prompt: one card for every chat of one press that is worth asking about, so
+/// archiving a selection never asks more than once.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ArchiveConfirmation {
+    /// Never empty.
+    pub(crate) chats: Vec<ConcernedChat>,
+    pub(crate) scroll: i32,
+}
+
 impl ArchiveConfirmation {
+    /// The card asking about `chats`, or nothing when there is nothing to ask.
+    pub(crate) fn about(chats: Vec<ConcernedChat>) -> Option<Self> {
+        (!chats.is_empty()).then_some(Self { chats, scroll: 0 })
+    }
+
+    fn several(&self) -> bool {
+        self.chats.len() > 1
+    }
+
     pub(crate) fn outcome(&self) -> &'static str {
-        if self.keeps_worktree {
+        if self.several() {
+            panel_text("archive.several.outcome")
+        } else if self.chats.iter().all(|chat| chat.keeps_worktree) {
             panel_text("p0673")
         } else {
             panel_text("p0672")
         }
     }
+}
 
+impl ConcernedChat {
     pub(crate) fn diagnostic_reasons(&self) -> String {
         self.concerns
             .iter()
@@ -178,18 +201,30 @@ pub(crate) enum WindowQuestion {
 }
 
 impl WindowQuestion {
-    pub(crate) fn chat(&self) -> &str {
+    /// The chats the question is about.
+    pub(crate) fn chats(&self) -> Vec<&str> {
         match self {
-            Self::Archive(confirmation) => &confirmation.chat,
-            Self::LetWrite(confirmation) => &confirmation.chat,
+            Self::Archive(confirmation) => confirmation
+                .chats
+                .iter()
+                .map(|chat| chat.chat.as_str())
+                .collect(),
+            Self::LetWrite(confirmation) => vec![&confirmation.chat],
         }
     }
 
-    pub(crate) fn title(&self) -> &str {
+    pub(crate) fn title(&self) -> String {
         match self {
-            Self::Archive(confirmation) => &confirmation.title,
-            Self::LetWrite(confirmation) => &confirmation.title,
+            Self::Archive(confirmation) => match confirmation.chats.as_slice() {
+                [only] => only.title.clone(),
+                chats => panel_count("archive.several.title", chats.len() as u64),
+            },
+            Self::LetWrite(confirmation) => confirmation.title.clone(),
         }
+    }
+
+    fn asks_about_several(&self) -> bool {
+        matches!(self, Self::Archive(confirmation) if confirmation.several())
     }
 
     pub(crate) fn scroll(&self) -> i32 {
@@ -208,6 +243,7 @@ impl WindowQuestion {
 
     pub(crate) fn heading(&self) -> &'static str {
         match self {
+            Self::Archive(_) if self.asks_about_several() => panel_text("archive.several.heading"),
             Self::Archive(_) => panel_text("p0670"),
             Self::LetWrite(_) => panel_text("path_access.question.heading"),
         }
@@ -215,11 +251,19 @@ impl WindowQuestion {
 
     pub(crate) fn body_paragraphs(&self) -> Vec<String> {
         match self {
+            // Among several chats each one's reasons stand under its title.
             Self::Archive(confirmation) => confirmation
-                .concerns
+                .chats
                 .iter()
-                .map(|concern| concern.sentence().to_owned())
-                .chain([String::new(), confirmation.outcome().to_owned()])
+                .flat_map(|chat| {
+                    let title = confirmation.several().then(|| chat.title.clone());
+                    let concerns = chat.concerns.iter();
+                    title
+                        .into_iter()
+                        .chain(concerns.map(|concern| concern.sentence().to_owned()))
+                        .chain([String::new()])
+                })
+                .chain([confirmation.outcome().to_owned()])
                 .collect(),
             Self::LetWrite(confirmation) => {
                 let second = match &confirmation.link {
@@ -244,6 +288,7 @@ impl WindowQuestion {
 
     pub(crate) fn hint(&self) -> &'static str {
         match self {
+            Self::Archive(_) if self.asks_about_several() => panel_text("archive.several.hint"),
             Self::Archive(_) => panel_text("p0671"),
             Self::LetWrite(_) => panel_text("path_access.question.hint"),
         }
@@ -251,13 +296,12 @@ impl WindowQuestion {
 
     pub(crate) fn button_label(&self, affirmative: bool) -> &'static str {
         match self {
-            Self::Archive(_) => {
-                if affirmative {
-                    panel_text("p0685")
-                } else {
-                    panel_text("p0686")
-                }
-            }
+            Self::Archive(_) => panel_text(match (affirmative, self.asks_about_several()) {
+                (true, false) => "p0685",
+                (false, false) => "p0686",
+                (true, true) => "archive.several.archive",
+                (false, true) => "archive.several.keep",
+            }),
             Self::LetWrite(_) => {
                 if affirmative {
                     panel_text("path_access.question.allow")
@@ -480,7 +524,7 @@ pub(crate) fn render_archive_confirmation(
         font,
         left,
         card.y + 60,
-        question.title(),
+        &question.title(),
         text_width,
         text_size,
         theme.color(palette.archive_title),
@@ -547,10 +591,17 @@ mod tests {
     };
 
     fn confirmation(concerns: &[ArchiveConcern]) -> ArchiveConfirmation {
-        ArchiveConfirmation {
-            scroll: 0,
+        ArchiveConfirmation::about(vec![concerned(
+            "A chat with a name long enough to need cutting to the card",
+            concerns,
+        )])
+        .unwrap()
+    }
+
+    fn concerned(title: &str, concerns: &[ArchiveConcern]) -> ConcernedChat {
+        ConcernedChat {
             chat: "0".repeat(32),
-            title: "A chat with a name long enough to need cutting to the card".to_owned(),
+            title: title.to_owned(),
             concerns: concerns.to_vec(),
             keeps_worktree: false,
         }
@@ -682,11 +733,11 @@ mod tests {
     #[test]
     fn the_diagnostic_record_names_every_reason_the_card_carries() {
         assert_eq!(
-            confirmation(&[ArchiveConcern::Working, ArchiveConcern::Uncommitted])
+            concerned("", &[ArchiveConcern::Working, ArchiveConcern::Uncommitted])
                 .diagnostic_reasons(),
             "working,uncommitted"
         );
-        assert_eq!(confirmation(&[]).diagnostic_reasons(), "");
+        assert_eq!(concerned("", &[]).diagnostic_reasons(), "");
     }
 
     #[test]
@@ -719,6 +770,34 @@ mod tests {
     }
 
     #[test]
+    fn a_card_about_several_chats_lists_each_under_its_title_and_scrolls() {
+        let font = test_font();
+        let chats = (0..12)
+            .map(|number| {
+                concerned(
+                    &format!("Chat number {number}"),
+                    &[ArchiveConcern::Working, ArchiveConcern::Uncommitted],
+                )
+            })
+            .collect::<Vec<_>>();
+        let card = WindowQuestion::Archive(ArchiveConfirmation::about(chats).unwrap());
+        assert_eq!(card.heading(), "Archive these chats?");
+        assert_eq!(card.title(), "12 chats have something unfinished");
+        assert_eq!(card.button_label(true), "Archive chats");
+        let body = card.body_paragraphs();
+        for number in 0..12 {
+            let title = format!("Chat number {number}");
+            let at = body.iter().position(|line| *line == title).unwrap();
+            assert_eq!(body[at + 1], ArchiveConcern::Working.sentence());
+            assert_eq!(body[at + 2], ArchiveConcern::Uncommitted.sentence());
+        }
+        let layout = archive_confirmation_layout(&font, &card, INITIAL_WIDTH, INITIAL_HEIGHT);
+        assert!(layout.scrollbar.thumb().is_some());
+        assert!(layout.archive.y + layout.archive.height <= INITIAL_HEIGHT as i32);
+        assert!(ArchiveConfirmation::about(Vec::new()).is_none());
+    }
+
+    #[test]
     fn a_kept_worktree_raises_no_question_about_its_edits_and_the_card_says_it_stays() {
         let kept = ArchiveState {
             keeps_worktree: true,
@@ -739,10 +818,9 @@ mod tests {
         );
 
         let font = test_font();
-        let card = WindowQuestion::Archive(ArchiveConfirmation {
-            keeps_worktree: true,
-            ..confirmation(&[ArchiveConcern::Working])
-        });
+        let mut kept = confirmation(&[ArchiveConcern::Working]);
+        kept.chats[0].keeps_worktree = true;
+        let card = WindowQuestion::Archive(kept);
         let drawn = archive_confirmation_reason_lines(&font, &card, INITIAL_WIDTH);
         assert!(drawn
             .iter()

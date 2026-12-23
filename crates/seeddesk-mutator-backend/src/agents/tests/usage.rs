@@ -2,6 +2,45 @@ use super::helpers::*;
 use super::*;
 
 #[test]
+fn model_access_refusals_require_the_selected_model_and_account_scope() {
+    for model in [
+        AgentModel::CodexSol,
+        AgentModel::CodexAstra63,
+        AgentModel::ClaudeOpus,
+        AgentModel::GeminiNeon,
+    ] {
+        let id = model.id();
+        let codex = format!("Error: The '{id}' model is not supported when using Codex with a ChatGPT account. (status failed)");
+        assert_eq!(
+            model_access_refusal(model, &codex),
+            model.backend() == Some(Backend::Codex)
+        );
+        for reason in [
+            format!("Your account does not have access to model '{id}'."),
+            format!("Model {id} is not available for your account."),
+            format!("Model {id} is not enabled for your organization. Contact support."),
+            format!("The '{id}' model is not supported on your plan."),
+        ] {
+            assert!(model_access_refusal(model, &reason), "{reason}");
+        }
+        for reason in [
+            format!("The '{id}' model is currently overloaded."),
+            format!("The '{id}' model is not supported by this tool."),
+            format!("Your account does not have access to model {id}-other."),
+            format!("Your account does not have access to model {id}.other"),
+            format!("Model {id} was not found."),
+            format!("Model {id} does not support image input on your plan."),
+            format!("Model {id} is not available for your account settings page."),
+            "403 Forbidden".into(),
+            "The 'other' model is not supported when using Codex with a ChatGPT account.".into(),
+            "Please sign in to your account.".into(),
+        ] {
+            assert!(!model_access_refusal(model, &reason), "{reason}");
+        }
+    }
+}
+
+#[test]
 fn model_capacity_retry_ladder_remains_quadratic_and_bounded() {
     assert_eq!(
         (1..=8)

@@ -18,15 +18,19 @@
 //! near-black as part of the curve, so the curve is reported as the boxes the
 //! shared chart really drew its readings through.
 
-use crate::app::{App, Arrangement, History, MenuItem, StallColumn, StorageColumn, Tab};
+use crate::app::{
+    App, Arrangement, ColumnChoice, MenuItem, ProcessMetric, StallColumn, StorageColumn, TimeWindow,
+};
 use crate::format;
 use crate::geom::Rect;
-use crate::layout;
+use crate::layout::{self, Page};
 use crate::locale;
-use crate::paint::{self, cell_text, DASH};
+use crate::paint::{self, DASH};
 use crate::theme;
 use seeddesk_app_drawing::widget::{Hierarchy, SceneRect, WidgetInspectionPayload, WidgetSource};
+use seeddesk_app_services::regional;
 use seeddesk_app_ui::combobox;
+use seeddesk_app_widgets::chart::readout::ReadoutBox;
 use seeddesk_app_widgets::chart::{self, series};
 use seeddesk_app_widgets::choice;
 use seeddesk_app_widgets::menu;
@@ -47,7 +51,65 @@ const MACHINE_CHOOSER_SOURCES: [WidgetSource; 4] = [
 /// columns on wide screens while still covering every filled pixel.
 const MAX_CURVE_SPANS: usize = 256;
 
+/// Everything that stands in the window, laid out once: one answer reads it at
+/// one place, and an inventory at every place it probes.
+struct Scene {
+    laid: layout::Laid,
+    menu: Option<layout::ProcessMenu>,
+    columns: Option<layout::ColumnMenu>,
+    adding: Option<layout::AddMachineDialog>,
+    machines: Option<combobox::List>,
+    disks: Option<combobox::List>,
+    /// The breakdown over the graphs, pinned or under the pointer.
+    legend: Option<ReadoutBox>,
+}
+
+impl Scene {
+    fn new(app: &App) -> Self {
+        let laid = layout::laid(app);
+        // A question stands in front of everything else there is.
+        let unasked = app.question.is_none();
+        let adding = unasked.then(|| layout::add_machine(app)).flatten();
+        let machines = (unasked && adding.is_none() && app.machine_chooser.is_open())
+            .then(|| layout::machine_list(app));
+        let on_graphs = laid.performance().filter(|_| unasked);
+        Self {
+            menu: unasked.then(|| layout::process_menu(app)).flatten(),
+            columns: unasked.then(|| layout::column_menu(app)).flatten(),
+            disks: on_graphs
+                .filter(|_| app.disk_chooser.is_open())
+                .map(|_| layout::disk_list(app)),
+            legend: on_graphs.and_then(|page| {
+                let selection = app.shown_history_selection_on(page)?;
+                layout::process_legend_on(app, page, selection)
+            }),
+            laid,
+            adding,
+            machines,
+        }
+    }
+}
+
+/// How much is said about a history graph.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Charts {
+    /// Its axes, its curve and the reading nearest the place asked about.
+    Whole,
+    /// That it is there: the curve is left unread.
+    Outline,
+}
+
 pub fn payload(app: &App, x: f64, y: f64) -> Option<WidgetInspectionPayload> {
+    payload_on(app, &Scene::new(app), Charts::Whole, x, y)
+}
+
+fn payload_on(
+    app: &App,
+    scene: &Scene,
+    charts: Charts,
+    x: f64,
+    y: f64,
+) -> Option<WidgetInspectionPayload> {
     let window = Rect::new(0, 0, app.width, app.height);
     if !x.is_finite() || !y.is_finite() || !window.holds(x, y) {
         return None;
@@ -65,19 +127,37 @@ pub fn payload(app: &App, x: f64, y: f64) -> Option<WidgetInspectionPayload> {
         question(app, &mut nodes, x, y);
         return nodes.finish(x, y);
     }
-    if let Some(dialog) = layout::add_machine(app) {
-        add_machine(app, &dialog, &mut nodes, x, y);
+    if let Some(dialog) = &scene.adding {
+        add_machine(app, dialog, &mut nodes, x, y);
         return nodes.finish(x, y);
     }
-    if machine_list(app, &mut nodes, x, y) {
+    if machine_list(app, scene.machines.as_ref(), &mut nodes, x, y) {
         return nodes.finish(x, y);
     }
-    if let Some(menu) = layout::process_menu(app).filter(|menu| menu.holds(x, y)) {
-        process_menu(app, &menu, &mut nodes, x, y);
+    if let Some(menu) = scene.menu.as_ref().filter(|menu| menu.holds(x, y)) {
+        process_menu(app, menu, &mut nodes, x, y);
         return nodes.finish(x, y);
     }
 
-    let frame = layout::frame(app);
+    if let Some(menu) = scene
+        .columns
+        .as_ref()
+        .filter(|menu| menu.placed.holds(x, y))
+    {
+        menu::inspect(
+            &mut nodes,
+            &menu.placed,
+            &menu.rows,
+            locale::text("Columns of the process list"),
+            x,
+            y,
+            &[layout::COLUMN_MENU_DEFINITION, paint::COLUMN_MENU_DRAW],
+            |_| vec![paint::COLUMN_MENU_DRAW, App::HIT_TEST, App::PRESS_ACTION],
+        );
+        return nodes.finish(x, y);
+    }
+
+    let frame = &scene.laid.frame;
     if frame.machine_chooser.holds(x, y) {
         nodes.push_rect(
             machine_chooser_label(app),
@@ -96,8 +176,21 @@ pub fn payload(app: &App, x: f64, y: f64) -> Option<WidgetInspectionPayload> {
             };
             nodes.push_rect(marker.label(), role, interactive, frame.marker, sources);
         }
+    } else if frame.freeze.holds(x, y) {
+        nodes.push_rect(
+            layout::freeze_label(app.is_frozen()),
+            "button",
+            true,
+            frame.freeze,
+            &[
+                layout::FRAME_DEFINITION,
+                paint::FREEZE_DRAW,
+                App::HIT_TEST,
+                App::PRESS_ACTION,
+            ],
+        );
     } else if frame.tabs.holds(x, y) {
-        tabs(app, &frame, &mut nodes, x, y);
+        tabs(app, frame, &mut nodes, x, y);
     } else if frame.status.holds(x, y) {
         paint::status(app, frame.status).inspect(
             &mut nodes,
@@ -106,10 +199,10 @@ pub fn payload(app: &App, x: f64, y: f64) -> Option<WidgetInspectionPayload> {
             &[layout::FRAME_DEFINITION, paint::STATUS_DEFINITION],
         );
     } else if frame.body.holds(x, y) {
-        match app.tab {
-            Tab::Processes => processes(app, &mut nodes, x, y),
-            Tab::Performance => {
-                if !performance(app, &mut nodes, x, y) {
+        match &scene.laid.page {
+            Page::Processes(page) => processes(app, page, &mut nodes, x, y),
+            Page::Performance(page) => {
+                if !performance(app, scene, page, charts, &mut nodes, x, y) {
                     // The page scrolls under the tabs and the status bar:
                     // only the part of each box in sight is said to be there.
                     let mut answer = nodes.finish(x, y)?;
@@ -117,7 +210,7 @@ pub fn payload(app: &App, x: f64, y: f64) -> Option<WidgetInspectionPayload> {
                     return Some(answer);
                 }
             }
-            Tab::Stalls => stalls(app, &mut nodes, x, y),
+            Page::Stalls(page) => stalls(app, page, &mut nodes, x, y),
         }
     }
     nodes.finish(x, y)
@@ -158,6 +251,7 @@ fn inspect_report_table(
     empty_label: Option<&str>,
     def_source: WidgetSource,
     draw_source: WidgetSource,
+    selectable: bool,
     extra: impl FnOnce(&mut Hierarchy) -> bool,
     row_cell: impl Fn(usize, usize) -> Option<String>,
 ) {
@@ -189,7 +283,14 @@ fn inspect_report_table(
         return;
     };
     let row = table_layout.row(index);
-    nodes.push_rect(first, "list-item", false, row, &[draw_source]);
+    let row_sources = [draw_source, App::HIT_TEST, App::PRESS_ACTION];
+    nodes.push_rect(
+        first,
+        "list-item",
+        selectable,
+        row,
+        &row_sources[..if selectable { 3 } else { 1 }],
+    );
     table_layout.inspect_cell(
         nodes,
         columns,
@@ -201,7 +302,7 @@ fn inspect_report_table(
 }
 
 fn inspect_chooser_list(
-    list: Option<combobox::List>,
+    list: Option<&combobox::List>,
     nodes: &mut Hierarchy,
     (x, y): (f64, f64),
     menu_label: &str,
@@ -232,19 +333,18 @@ fn inspect_chooser_list(
     true
 }
 
-fn stalls(app: &App, nodes: &mut Hierarchy, x: f64, y: f64) {
-    let table = layout::stalls(app);
-    if table.clear.holds(x, y) {
-        nodes.push_rect(
-            locale::text("Clear stalls"),
-            "button",
-            true,
-            table.clear,
-            &BUTTON_SOURCES,
-        );
-        return;
+fn stalls(app: &App, table: &layout::Stalls, nodes: &mut Hierarchy, x: f64, y: f64) {
+    for (area, label) in [
+        (table.copy, "Copy diagnosis"),
+        (table.jump, "Jump to process"),
+        (table.clear, "Clear stalls"),
+    ] {
+        if area.holds(x, y) {
+            nodes.push_rect(locale::text(label), "button", true, area, &BUTTON_SOURCES);
+            return;
+        }
     }
-    let count = app.stall_findings.len().to_string();
+    let count = regional::integer(app.stall_findings.len());
     let rows = locale::msg1("{count} frame-stall findings", "count", &count);
     let words = table::Described {
         headings: locale::text("Frame stall columns"),
@@ -258,10 +358,7 @@ fn stalls(app: &App, nodes: &mut Hierarchy, x: f64, y: f64) {
         table.frame,
         locale::msg1("Frame stalls ({count} findings)", "count", &count),
         (table.title, locale::text("SeedDesk component frame stalls")),
-        (
-            table.note,
-            locale::text("Missed / frames and P99 cover every measured frame; diagnosis explains the worst retained miss"),
-        ),
+        (table.note, paint::stalls_note(app)),
         &table.table,
         &layout::stall_columns(),
         &words,
@@ -270,6 +367,7 @@ fn stalls(app: &App, nodes: &mut Hierarchy, x: f64, y: f64) {
             .then(|| locale::text("Nothing has missed a measured refresh deadline.")),
         layout::STALLS_DEFINITION,
         paint::STALLS_DRAW,
+        true,
         |_| false,
         |index, column| {
             let finding = app.stall_findings.get(index)?;
@@ -292,8 +390,7 @@ fn tabs(app: &App, frame: &layout::Frame, nodes: &mut Hierarchy, x: f64, y: f64)
     frame.tabs.inspect(nodes, &app.tab_strip(), &words, x, y);
 }
 
-fn processes(app: &App, nodes: &mut Hierarchy, x: f64, y: f64) {
-    let page = layout::processes(app);
+fn processes(app: &App, page: &layout::Processes, nodes: &mut Hierarchy, x: f64, y: f64) {
     if page.toolbar.holds(x, y) {
         nodes.push_rect(
             crate::locale::text("Toolbar"),
@@ -338,13 +435,8 @@ fn processes(app: &App, nodes: &mut Hierarchy, x: f64, y: f64) {
                 &[paint::FILTER_DRAW, App::HIT_TEST, App::TYPING_ACTION],
             );
         } else if page.summary.holds(x, y) {
-            let count = app.reading.processes.len() as u64;
             nodes.push_rect(
-                locale::plural(
-                    "{count} processes",
-                    count,
-                    &[("count", &format::thousands(count))],
-                ),
+                paint::summary(app),
                 "text",
                 false,
                 page.summary,
@@ -355,17 +447,13 @@ fn processes(app: &App, nodes: &mut Hierarchy, x: f64, y: f64) {
     }
 
     if page.table.area.holds(x, y) {
-        process_table(app, &page, nodes, x, y);
+        process_table(app, page, nodes, x, y);
         return;
     }
 
     if page.detail.holds(x, y) {
-        let command = app.selected_row().map_or_else(
-            || locale::text("Choose a process to see how it was started."),
-            |row| row.process.command.as_str(),
-        );
         nodes.push_rect(
-            command,
+            paint::detail(app),
             "text",
             false,
             page.detail,
@@ -391,7 +479,10 @@ fn processes(app: &App, nodes: &mut Hierarchy, x: f64, y: f64) {
 }
 
 fn process_table(app: &App, page: &layout::Processes, nodes: &mut Hierarchy, x: f64, y: f64) {
-    let rows = crate::locale::message("{count} rows", &[("count", &(app.view.len()).to_string())]);
+    let rows = crate::locale::message(
+        "{count} rows",
+        &[("count", &regional::integer(app.view.len()))],
+    );
     let words = table::Described {
         placed: &[layout::PROCESSES_DEFINITION, paint::PROCESSES_DRAW],
         sort: Some(App::PRESS_ACTION),
@@ -400,8 +491,11 @@ fn process_table(app: &App, page: &layout::Processes, nodes: &mut Hierarchy, x: 
         ..table::Described::new(crate::locale::text("Process list"), &rows)
     };
     let columns = app.process_columns();
-    let sorted = app.sort.sorted(&app.column_order);
+    let sorted = app.sort.sorted(&app.columns);
     let Some(Part::Row(index)) = page.table.inspect(nodes, &columns, sorted, &words, x, y) else {
+        if let Some(words) = paint::nothing_matches(app).filter(|_| page.table.body.holds(x, y)) {
+            nodes.push_rect(words, "text", false, page.table.body, &[paint::ROWS_DRAW]);
+        }
         return;
     };
     let Some(row) = app.view.get(index) else {
@@ -409,15 +503,48 @@ fn process_table(app: &App, page: &layout::Processes, nodes: &mut Hierarchy, x: 
     };
     let area = page.table.row(index);
     let shape = app.shapes.get(index).copied();
-    let mut label = format!("{} ({})", row.process.name, row.process.pid);
-    if let Some(note) = shape.and_then(paint::hidden_note) {
+    // An app's own row is not the process heading it, and does not give that
+    // one's number.
+    let mut label = if let Some(about) = shape.and_then(|shape| shape.app) {
+        let count = about.processes as u64;
+        locale::bounded_with(
+            &row.process.name,
+            || {
+                locale::plural(
+                    "{name}, an app of {count} processes, whose figures it adds up",
+                    count,
+                    &[
+                        ("name", &row.process.name),
+                        ("count", &format::thousands(count)),
+                    ],
+                )
+            },
+            || {
+                locale::plural(
+                    "{count} processes",
+                    count,
+                    &[("count", &format::thousands(count))],
+                )
+            },
+        )
+    } else {
+        format!("{} ({})", row.process.name, row.process.pid)
+    };
+    if let Some(note) = shape
+        .filter(|shape| shape.app.is_none())
+        .and_then(paint::count_note)
+    {
         label = crate::locale::message(
             "{row}, {hidden} more under it, whose figures it adds up",
             &[("row", &label), ("hidden", &note)],
         );
     }
-    if row.dedicated_cores {
-        label = crate::locale::message("{row}, on dedicated cores", &[("row", &label)]);
+    if let Some(cores) = paint::cores_note(row) {
+        label = if row.dedicated_core_count.is_some() {
+            format!("{label}, {cores}")
+        } else {
+            crate::locale::message("{row}, on dedicated cores", &[("row", &label)])
+        };
     }
     nodes.push_rect(
         label,
@@ -451,9 +578,9 @@ fn process_table(app: &App, page: &layout::Processes, nodes: &mut Hierarchy, x: 
         area,
         x,
         |column| {
-            app.column_order
+            app.columns
                 .get(column)
-                .map(|column| cell_text(&app.time_zone, *column, row))
+                .map(|column| paint::row_text(app, *column, index))
                 .unwrap_or_default()
         },
         &[paint::ROWS_DRAW],
@@ -462,9 +589,17 @@ fn process_table(app: &App, page: &layout::Processes, nodes: &mut Hierarchy, x: 
 
 /// Answers whether what answered floats over the page, which is not cut to
 /// the page's viewport.
-fn performance(app: &App, nodes: &mut Hierarchy, x: f64, y: f64) -> bool {
+fn performance(
+    app: &App,
+    scene: &Scene,
+    page: &layout::Performance,
+    charts: Charts,
+    nodes: &mut Hierarchy,
+    x: f64,
+    y: f64,
+) -> bool {
     if inspect_chooser_list(
-        app.disk_chooser.is_open().then(|| layout::disk_list(app)),
+        scene.disks.as_ref(),
         nodes,
         (x, y),
         locale::text("Disks to draw"),
@@ -473,25 +608,62 @@ fn performance(app: &App, nodes: &mut Hierarchy, x: f64, y: f64) -> bool {
     ) {
         return true;
     }
-    // Process legend is painted above the page and depends on the real pointer
-    // (hovered_history_selection); test it before graphs so covered pixels are not misattributed.
-    if let Some(selection) = app.hovered_history_selection() {
-        let Some(breakdown) = app.process_breakdown(selection) else {
-            return true;
-        };
-        let readout = paint::process_legend_readout(app, selection, &breakdown);
-        let legend = layout::process_legend(app, selection, &readout);
+    // The breakdown is painted above the page and, until it is pinned, depends on the real pointer;
+    // test it before graphs so covered pixels are not misattributed.
+    if let Some(legend) = &scene.legend {
         if legend.inspect(nodes, x, y, paint::PROCESS_LEGEND_DEFINITION) {
             return true;
         }
     }
 
-    performance_page(app, nodes, x, y);
+    performance_page(app, page, charts, nodes, x, y);
     false
 }
 
-fn performance_page(app: &App, nodes: &mut Hierarchy, x: f64, y: f64) {
-    let page = layout::performance(app);
+fn performance_page(
+    app: &App,
+    page: &layout::Performance,
+    charts: Charts,
+    nodes: &mut Hierarchy,
+    x: f64,
+    y: f64,
+) {
+    if page.toolbar.holds(x, y) {
+        nodes.push_rect(
+            locale::text("Toolbar"),
+            "toolbar",
+            false,
+            page.toolbar,
+            &[layout::PERFORMANCE_DEFINITION, paint::TIME_WINDOW_DRAW],
+        );
+        if let Some((window, area)) = TimeWindow::ALL
+            .iter()
+            .zip(&page.time_windows)
+            .find(|(_, area)| area.holds(x, y))
+        {
+            nodes.push_rect(
+                window.label(),
+                choice::ROLE,
+                true,
+                *area,
+                &[
+                    layout::PERFORMANCE_DEFINITION,
+                    choice::DRAW,
+                    App::HIT_TEST,
+                    App::PRESS_ACTION,
+                ],
+            );
+        } else if page.time_window_label.holds(x, y) {
+            nodes.push_rect(
+                locale::text(layout::TIME_WINDOW_LABEL),
+                "text",
+                false,
+                page.time_window_label,
+                &[paint::TIME_WINDOW_DRAW],
+            );
+        }
+        return;
+    }
     if page.bar.is_shown() && page.bar.track.holds(x, y) {
         nodes.push_rect(
             locale::text("Performance page scrollbar"),
@@ -515,28 +687,28 @@ fn performance_page(app: &App, nodes: &mut Hierarchy, x: f64, y: f64) {
             locale::text("Processor"),
             &page.cpu,
             app.reading.machine.cpu_load,
-            &app.cpu_history,
+            ProcessMetric::Cpu,
         ),
         (
             locale::text("Physical memory"),
             &page.memory,
             app.memory_fraction(),
-            &app.memory_history,
+            ProcessMetric::Memory,
         ),
         (
             locale::text("GPU"),
             &page.gpu,
             app.reading.machine.graphics.load,
-            &app.gpu_history,
+            ProcessMetric::Gpu,
         ),
         (
             locale::text("VRAM"),
             &page.vram,
             app.vram_fraction(),
-            &app.vram_history,
+            ProcessMetric::Vram,
         ),
     ];
-    for (title, panel, fraction, history) in panels {
+    for (title, panel, fraction, metric) in panels {
         let band = panel.band();
         if !band.holds(x, y) {
             continue;
@@ -568,17 +740,19 @@ fn performance_page(app: &App, nodes: &mut Hierarchy, x: f64, y: f64) {
                 panel.readout,
                 &[paint::METER_PANEL_DRAW],
             );
-        } else if in_cores(&page, x, y) {
+        } else if in_cores(page, x, y) {
             // Per-core meters sit inside the CPU panel column when space allows (never in memory),
             // so report them under that panel.
-            cores(app, &page, nodes, x, y);
+            cores(app, page, nodes, x, y);
         } else if panel.graph.holds(x, y) {
             history_graph(
+                app,
+                charts,
                 nodes,
                 (x, y),
                 panel.graph,
                 &locale::msg1("{title} history", "title", title),
-                history,
+                metric,
                 &reading,
                 &[layout::GRAPH_DEFINITION, App::HISTORY_HIT_TEST],
             );
@@ -594,17 +768,17 @@ fn performance_page(app: &App, nodes: &mut Hierarchy, x: f64, y: f64) {
         return;
     }
 
-    if disk(app, &page, nodes, x, y)
-        || waiting(app, &page.waiting, nodes, x, y)
-        || network(app, &page.network, nodes, x, y)
+    if disk(app, page, charts, nodes, x, y)
+        || waiting(app, &page.waiting, charts, nodes, x, y)
+        || network(app, &page.network, charts, nodes, x, y)
     {
         return;
     }
 
     // When the column lacks room, per-core meters sit in a separate band below both panels rather
     // than inside either.
-    if in_cores(&page, x, y) {
-        cores(app, &page, nodes, x, y);
+    if in_cores(page, x, y) {
+        cores(app, page, nodes, x, y);
         return;
     }
 
@@ -613,7 +787,12 @@ fn performance_page(app: &App, nodes: &mut Hierarchy, x: f64, y: f64) {
         return;
     }
 
-    for (figures, (title, labels)) in page.figures.iter().zip(paint::FIGURE_BOXES) {
+    for ((figures, (title, labels)), values) in page
+        .figures
+        .iter()
+        .zip(paint::FIGURE_BOXES)
+        .zip(paint::figure_values(app))
+    {
         if !figures.frame.holds(x, y) {
             continue;
         }
@@ -625,11 +804,11 @@ fn performance_page(app: &App, nodes: &mut Hierarchy, x: f64, y: f64) {
             &[layout::PERFORMANCE_DEFINITION, paint::FIGURES_DRAW],
         );
         if figures.body.holds(x, y) {
-            for (index, label) in labels.iter().enumerate() {
+            for (index, (label, value)) in labels.iter().zip(&values).enumerate() {
                 let line = figures.line(index);
                 if line.holds(x, y) {
                     nodes.push_rect(
-                        locale::text(label),
+                        format!("{}: {value}", locale::text(label)),
                         "text",
                         false,
                         line,
@@ -641,7 +820,14 @@ fn performance_page(app: &App, nodes: &mut Hierarchy, x: f64, y: f64) {
     }
 }
 
-fn network(app: &App, panel: &layout::Meter, nodes: &mut Hierarchy, x: f64, y: f64) -> bool {
+fn network(
+    app: &App,
+    panel: &layout::Meter,
+    charts: Charts,
+    nodes: &mut Hierarchy,
+    x: f64,
+    y: f64,
+) -> bool {
     let band = panel.band();
     if !band.holds(x, y) {
         return false;
@@ -660,11 +846,7 @@ fn network(app: &App, panel: &layout::Meter, nodes: &mut Hierarchy, x: f64, y: f
     let sent = network
         .sent_per_second
         .map_or_else(|| DASH.to_owned(), format::rate);
-    let scale = paint::network_scale(
-        &app.network_history,
-        network.received_per_second,
-        network.sent_per_second,
-    );
+    let scale = paint::network_scale(app);
     let scale_text = format::rate(scale);
     if panel.bar.holds(x, y) {
         nodes.push_rect(
@@ -693,7 +875,7 @@ fn network(app: &App, panel: &layout::Meter, nodes: &mut Hierarchy, x: f64, y: f
         };
         nodes.push_rect(label, "text", false, area, &[paint::NETWORK_PANEL_DRAW]);
     } else if panel.graph.holds(x, y) {
-        let chart = layout::history_chart(panel.graph, app.network_history.samples(), scale as f64);
+        let chart = layout::history_chart(app, panel.graph, scale as f64);
         chart.inspect(
             nodes,
             x,
@@ -713,7 +895,10 @@ fn network(app: &App, panel: &layout::Meter, nodes: &mut Hierarchy, x: f64, y: f
                 paint::NETWORK_PANEL_DRAW,
             ],
         );
-        let readings = format::thousands(app.network_history.samples() as u64);
+        if charts == Charts::Outline {
+            return true;
+        }
+        let readings = format::thousands(app.history_readings(ProcessMetric::Network) as u64);
         let names = [
             locale::message(
                 "Received: {readings} readings, newest {received}",
@@ -724,15 +909,23 @@ fn network(app: &App, panel: &layout::Meter, nodes: &mut Hierarchy, x: f64, y: f
                 &[("readings", &readings), ("sent", &sent)],
             ),
         ];
-        let points = paint::network_points(&app.network_history, chart.plot.width);
+        let points = app.network_points(chart.plot.width);
         series::inspect_with(
             &chart,
             nodes,
             (x, y),
-            &paint::network_series([&names[0], &names[1]], &points),
+            &paint::network_series(&chart, [&names[0], &names[1]], &points),
             MAX_CURVE_SPANS,
             &[paint::NETWORK_SERIES_DEFINITION],
             &|_, rate| Some(format::rate(rate.max(0.0).round() as u64)),
+        );
+    } else if panel.graph_title.holds(x, y) {
+        nodes.push_rect(
+            paint::network_caption(app, scale, panel.graph_title.width),
+            "text",
+            false,
+            panel.graph_title,
+            &[paint::NETWORK_PANEL_DRAW],
         );
     } else if panel.title.holds(x, y) {
         nodes.push_rect(
@@ -767,7 +960,14 @@ pub fn disk_chooser_label(app: &App) -> String {
     )
 }
 
-fn disk(app: &App, page: &layout::Performance, nodes: &mut Hierarchy, x: f64, y: f64) -> bool {
+fn disk(
+    app: &App,
+    page: &layout::Performance,
+    charts: Charts,
+    nodes: &mut Hierarchy,
+    x: f64,
+    y: f64,
+) -> bool {
     let panel = &page.disk;
     let band = panel.band();
     if !band.holds(x, y) {
@@ -804,7 +1004,7 @@ fn disk(app: &App, page: &layout::Performance, nodes: &mut Hierarchy, x: f64, y:
             &[paint::METER_DRAW, paint::DISK_PANEL_DRAW],
         );
     } else if panel.readout.holds(x, y) {
-        let (figure, lines) = paint::disk_readout(panel.readout);
+        let (figure, lines) = paint::disk_readout(app, panel.readout);
         let (read, write) = paint::disk_rates(shown);
         let (label, area) = match lines.as_slice() {
             [both] if both.holds(x, y) => (format!("{read} \u{b7} {write}"), *both),
@@ -821,6 +1021,8 @@ fn disk(app: &App, page: &layout::Performance, nodes: &mut Hierarchy, x: f64, y:
             )
         });
         history_graph(
+            app,
+            charts,
             nodes,
             (x, y),
             panel.graph,
@@ -830,7 +1032,7 @@ fn disk(app: &App, page: &layout::Performance, nodes: &mut Hierarchy, x: f64, y:
                 "name",
                 "Disk busy-time history.",
             ),
-            &app.disk_history,
+            ProcessMetric::Disk,
             &reading,
             &[
                 layout::GRAPH_DEFINITION,
@@ -858,7 +1060,14 @@ fn disk(app: &App, page: &layout::Performance, nodes: &mut Hierarchy, x: f64, y:
     true
 }
 
-fn waiting(app: &App, panel: &layout::Meter, nodes: &mut Hierarchy, x: f64, y: f64) -> bool {
+fn waiting(
+    app: &App,
+    panel: &layout::Meter,
+    charts: Charts,
+    nodes: &mut Hierarchy,
+    x: f64,
+    y: f64,
+) -> bool {
     let band = panel.band();
     if !band.holds(x, y) {
         return false;
@@ -895,11 +1104,13 @@ fn waiting(app: &App, panel: &layout::Meter, nodes: &mut Hierarchy, x: f64, y: f
         );
     } else if panel.graph.holds(x, y) {
         history_graph(
+            app,
+            charts,
             nodes,
             (x, y),
             panel.graph,
             locale::text("History of time everything waited on disks"),
-            &app.pressure_history,
+            ProcessMetric::DiskWait,
             &reading,
             &[
                 layout::GRAPH_DEFINITION,
@@ -922,11 +1133,8 @@ fn waiting(app: &App, panel: &layout::Meter, nodes: &mut Hierarchy, x: f64, y: f
 pub fn waiting_explained(pressure: Option<f64>) -> String {
     match pressure {
         Some(share) => locale::message(
-            "Everything waited on disks {percent} of the {window} (kernel I/O pressure, full avg10)",
-            &[
-                ("percent", &format::percent(share)),
-                ("window", locale::text(paint::WAITING_WINDOW)),
-            ],
+            "Everything waited on disks {percent} of the last 10 seconds (kernel I/O pressure, full avg10)",
+            &[("percent", &format::percent(share))],
         ),
         None => locale::text(
             "Time everything waited on disks is not reported by this system (no kernel I/O pressure)",
@@ -937,9 +1145,7 @@ pub fn waiting_explained(pressure: Option<f64>) -> String {
 
 fn storage(app: &App, table: &layout::StorageTable, nodes: &mut Hierarchy, x: f64, y: f64) {
     let drives = app.reading.machine.solid_state_drives.as_deref();
-    let rows = drives
-        .map_or(0, <[crate::storage::SolidStateDrive]>::len)
-        .to_string();
+    let rows = regional::integer(drives.map_or(0, <[crate::storage::SolidStateDrive]>::len));
     let rows_said = locale::msg1("{rows} built-in solid-state drives", "rows", &rows);
     let words = table::Described {
         headings: locale::text("Storage lifetime columns"),
@@ -962,18 +1168,14 @@ fn storage(app: &App, table: &layout::StorageTable, nodes: &mut Hierarchy, x: f6
         table.frame,
         locale::msg1("Storage lifetime ({rows} built-in SSDs)", "rows", &rows),
         (table.title, locale::text("Storage lifetime")),
-        (
-            table.note,
-            locale::text(
-                "Drive-reported host writes; rated life is not a failure date; time uses powered-on hours",
-            ),
-        ),
+        (table.note, paint::storage_note()),
         &table.table,
-        &layout::storage_columns(),
+        &table.columns,
         &words,
         empty,
         layout::PERFORMANCE_DEFINITION,
         paint::STORAGE_DRAW,
+        false,
         |nodes| {
             if !table.freshness.holds(x, y) {
                 return false;
@@ -1069,7 +1271,7 @@ fn cores(app: &App, page: &layout::Performance, nodes: &mut Hierarchy, x: f64, y
         locale::msg1(
             "Each processor ({count})",
             "count",
-            &page.core_cells.len().to_string(),
+            &regional::integer(page.core_cells.len()),
         ),
         "group",
         false,
@@ -1113,11 +1315,15 @@ pub fn machine_chooser_label(app: &App) -> String {
     locale::msg1("Machine shown: {name}", "name", &app.machine_chooser_text())
 }
 
-fn machine_list(app: &App, nodes: &mut Hierarchy, x: f64, y: f64) -> bool {
+fn machine_list(
+    app: &App,
+    list: Option<&combobox::List>,
+    nodes: &mut Hierarchy,
+    x: f64,
+    y: f64,
+) -> bool {
     inspect_chooser_list(
-        app.machine_chooser
-            .is_open()
-            .then(|| layout::machine_list(app)),
+        list,
         nodes,
         (x, y),
         locale::text("Machines to show"),
@@ -1205,32 +1411,38 @@ fn process_menu(app: &App, menu: &layout::ProcessMenu, nodes: &mut Hierarchy, x:
     menu::inspect(nodes, placed, rows, label, x, y, &sources, item_sources);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn history_graph(
+    app: &App,
+    charts: Charts,
     nodes: &mut Hierarchy,
     (x, y): (f64, f64),
     graph: Rect,
     label: &str,
-    history: &History,
+    metric: ProcessMetric,
     reading: &str,
     sources: &[WidgetSource],
 ) {
-    let chart = layout::history_chart(graph, history.samples(), 1.0);
-    if chart.inspect(nodes, x, y, label, false, sources).is_none() {
+    let chart = layout::history_chart(app, graph, 1.0);
+    if chart.inspect(nodes, x, y, label, false, sources).is_none() || charts == Charts::Outline {
         return;
     }
     let name = locale::message(
         "{count} readings, newest {reading}",
         &[
-            ("count", &format::thousands(history.samples() as u64)),
+            (
+                "count",
+                &format::thousands(app.history_readings(metric) as u64),
+            ),
             ("reading", reading),
         ],
     );
-    let points = paint::history_points(history, chart.plot.width);
+    let points = app.graph_points(metric, chart.plot.width);
     series::inspect_with(
         &chart,
         nodes,
         (x, y),
-        &[paint::history_series(&name, &points)],
+        &[paint::history_series(&chart, &name, &points)],
         MAX_CURVE_SPANS,
         &[paint::HISTORY_SERIES_DEFINITION],
         &|_, share| Some(format::fine_percent(share)),
@@ -1246,6 +1458,22 @@ fn cell_probes(table: &table::Table) -> Vec<Rect> {
     probes
 }
 
+/// Every line of a breakdown: its rows, and the heading and the total over them.
+fn legend_lines(legend: &ReadoutBox) -> Vec<Rect> {
+    let mut lines: Vec<Rect> = legend.rows().map(|(line, _)| line).collect();
+    if let Some(first) = lines.first().copied() {
+        lines.extend([1, 2].map(|up| {
+            Rect::new(
+                first.x,
+                first.y - up * first.height,
+                first.width,
+                first.height,
+            )
+        }));
+    }
+    lines
+}
+
 fn probe_all(points: &mut Vec<(f64, f64)>, bounds: Rect, areas: impl IntoIterator<Item = Rect>) {
     for area in areas {
         seeddesk_app_ui::inventory_probe!(points, bounds, area);
@@ -1253,23 +1481,32 @@ fn probe_all(points: &mut Vec<(f64, f64)>, bounds: Rect, areas: impl IntoIterato
 }
 
 pub fn inventory(app: &App, max_nodes: u32) -> seeddesk_app_ui::inventory::Inventory {
+    let scene = Scene::new(app);
+    inventory_of(app, &scene, max_nodes, |x, y| {
+        payload_on(app, &scene, Charts::Outline, x, y)
+    })
+}
+
+/// The inventory of `scene`, of which `answer` says what stands at one place.
+fn inventory_of(
+    app: &App,
+    scene: &Scene,
+    max_nodes: u32,
+    mut answer: impl FnMut(f64, f64) -> Option<WidgetInspectionPayload>,
+) -> seeddesk_app_ui::inventory::Inventory {
     use seeddesk_app_ui::{inventory_is_rect as is_rect, inventory_probe as probe};
-    let layout = layout::frame(app);
+    let Scene {
+        laid,
+        menu,
+        columns,
+        adding,
+        machines,
+        disks,
+        ..
+    } = scene;
+    let layout = &laid.frame;
     let window = layout.window;
     let mut points = Vec::new();
-    let proc_page = (app.tab == Tab::Processes).then(|| layout::processes(app));
-    let menu = app
-        .question
-        .is_none()
-        .then(|| layout::process_menu(app))
-        .flatten();
-    let adding = app
-        .question
-        .is_none()
-        .then(|| layout::add_machine(app))
-        .flatten();
-    let machines = (app.question.is_none() && adding.is_none() && app.machine_chooser.is_open())
-        .then(|| layout::machine_list(app));
 
     if app.question.is_some() {
         let question = app.laid_out_question().expect("question");
@@ -1278,20 +1515,22 @@ pub fn inventory(app: &App, max_nodes: u32) -> seeddesk_app_ui::inventory::Inven
             window,
             question.placed().expect("placed").areas(),
         );
-    } else if let Some(dialog) = &adding {
+    } else if let Some(dialog) = adding {
         probe_all(&mut points, window, dialog.placed.areas());
         probe!(&mut points, window, dialog.field);
         probe_all(&mut points, window, dialog.suggestions.iter().copied());
     } else {
         // While a menu stands, a press anywhere else only puts it away, so its
         // choices are the window's only controls.
-        if let Some(menu) = &menu {
+        if let Some(menu) = menu {
             probe_all(&mut points, window, menu.placed.areas());
             probe_all(
                 &mut points,
                 window,
                 menu.cores.iter().flat_map(|list| list.placed.areas()),
             );
+        } else if let Some(menu) = columns {
+            probe_all(&mut points, window, menu.placed.areas());
         } else {
             probe!(&mut points, window, window);
             probe_all(
@@ -1301,12 +1540,12 @@ pub fn inventory(app: &App, max_nodes: u32) -> seeddesk_app_ui::inventory::Inven
             );
             probe_all(&mut points, window, layout.tabs.probes());
             probe!(&mut points, window, layout.machine_chooser);
+            probe!(&mut points, window, layout.freeze);
             if !layout.marker.is_empty() {
                 probe!(&mut points, window, layout.marker);
             }
-            match app.tab {
-                Tab::Processes => {
-                    let page = proc_page.as_ref().expect("processes page");
+            match &laid.page {
+                Page::Processes(page) => {
                     probe!(
                         &mut points,
                         window,
@@ -1333,17 +1572,22 @@ pub fn inventory(app: &App, max_nodes: u32) -> seeddesk_app_ui::inventory::Inven
                         }),
                     );
                 }
-                Tab::Performance => {
-                    let page = layout::performance(app);
-                    if app.disk_chooser.is_open() {
+                Page::Performance(page) => {
+                    if let Some(list) = disks {
                         probe_all(
                             &mut points,
                             window,
-                            layout::disk_list(app).shown().map(|(_, r)| Rect::from(r)),
+                            list.shown().map(|(_, r)| Rect::from(r)),
                         );
                     }
+                    probe!(&mut points, window, page.toolbar, page.time_window_label);
+                    probe_all(&mut points, window, page.time_windows.iter().copied());
                     if page.bar.is_shown() {
                         probe!(&mut points, window, page.bar.track);
+                    }
+                    // Only a pinned breakdown stays while the pointer goes to it.
+                    if let Some(legend) = app.pinned_history().and(scene.legend.as_ref()) {
+                        probe_all(&mut points, page.viewport, legend_lines(legend));
                     }
                     probe!(&mut points, page.viewport, page.disk_chooser);
                     for meter in page.all_meters() {
@@ -1392,21 +1636,22 @@ pub fn inventory(app: &App, max_nodes: u32) -> seeddesk_app_ui::inventory::Inven
                     }
                     probe_all(&mut points, page.viewport, cell_probes(&table.table));
                 }
-                Tab::Stalls => {
-                    let table = layout::stalls(app);
+                Page::Stalls(table) => {
                     probe!(
                         &mut points,
                         window,
                         table.frame,
                         table.title,
                         table.note,
+                        table.copy,
+                        table.jump,
                         table.clear
                     );
                     probe_all(&mut points, window, cell_probes(&table.table));
                 }
             }
         }
-        if let Some(list) = &machines {
+        if let Some(list) = machines {
             probe_all(
                 &mut points,
                 window,
@@ -1415,22 +1660,19 @@ pub fn inventory(app: &App, max_nodes: u32) -> seeddesk_app_ui::inventory::Inven
         }
     }
 
-    let chooser = (app.tab == Tab::Performance && app.question.is_none()).then(|| {
-        let page = layout::performance(app);
-        page.disk_chooser.intersect(page.viewport)
-    });
-    let list = (app.tab == Tab::Performance && app.question.is_none())
-        .then(|| app.disk_chooser.is_open().then(|| layout::disk_list(app)))
-        .flatten();
+    let chooser = laid
+        .performance()
+        .filter(|_| app.question.is_none())
+        .map(|page| page.disk_chooser.intersect(page.viewport));
     let mut inventory = seeddesk_app_ui::inventory::collect(
         seeddesk_app_drawing::widget::build_id(),
         max_nodes,
         points,
         |x, y| {
-            let mut answer = payload(app, x, y)?;
+            let mut answer = answer(x, y)?;
             // Launch arguments can contain credentials. Whole-window
             // discovery identifies this region without exporting arguments.
-            if let Some(page) = &proc_page {
+            if let Some(page) = laid.processes() {
                 let region = seeddesk_app_drawing::widget::WidgetRegion::logical(page.detail);
                 for node in &mut answer.nodes {
                     if node.role == "text" && node.region == region {
@@ -1450,7 +1692,21 @@ pub fn inventory(app: &App, max_nodes: u32) -> seeddesk_app_ui::inventory::Inven
             }
             match node.role.as_str() {
                 role if role == choice::ROLE => {
-                    if let Some(page) = &proc_page {
+                    if let Some(page) = laid.performance() {
+                        if let Some((window, _)) = TimeWindow::ALL
+                            .iter()
+                            .zip(&page.time_windows)
+                            .find(|(_, area)| is_rect!(node, **area))
+                        {
+                            state =
+                                seeddesk_app_ui::inventory::Interaction::from(choice::interaction(
+                                    *window == app.time_window,
+                                    node.interactive,
+                                    None,
+                                ));
+                        }
+                    }
+                    if let Some(page) = laid.processes() {
                         if let Some((arrangement, _)) = Arrangement::ALL
                             .iter()
                             .zip(&page.arrangements)
@@ -1466,7 +1722,7 @@ pub fn inventory(app: &App, max_nodes: u32) -> seeddesk_app_ui::inventory::Inven
                     }
                 }
                 "button" => {
-                    if let Some(page) = &proc_page {
+                    if let Some(page) = laid.processes() {
                         for index in page.table.drawn() {
                             if layout::disclosure(app, &page.table, index)
                                 .is_some_and(|area| is_rect!(node, area))
@@ -1501,11 +1757,20 @@ pub fn inventory(app: &App, max_nodes: u32) -> seeddesk_app_ui::inventory::Inven
                             }
                         }
                     }
+                    if let Some(menu) = columns {
+                        for (row, area) in menu.rows.iter().zip(&menu.placed.rows) {
+                            if let Some(ColumnChoice::Toggle(column)) = row.action() {
+                                if is_rect!(node, *area) {
+                                    state.checked = Some(app.columns.contains(&column));
+                                }
+                            }
+                        }
+                    }
                 }
                 "menuitem" => {
                     for (list, selected) in [
                         (machines.as_ref(), app.selected_machine_option()),
-                        (list.as_ref(), app.selected_disk_option()),
+                        (disks.as_ref(), app.selected_disk_option()),
                     ] {
                         if let Some(list) = list {
                             for (option, row) in list.shown() {
@@ -1517,13 +1782,19 @@ pub fn inventory(app: &App, max_nodes: u32) -> seeddesk_app_ui::inventory::Inven
                     }
                 }
                 "list-item" => {
-                    if let Some(page) = &proc_page {
+                    if let Some(layout::Stalls { table, .. }) = laid.stalls() {
+                        if let Some(index) = table
+                            .drawn()
+                            .find(|index| is_rect!(node, table.row(*index)))
+                        {
+                            state.selected = Some(app.selected_stall_index() == Some(index));
+                        }
+                    }
+                    if let Some(page) = laid.processes() {
                         for index in page.table.drawn() {
                             if is_rect!(node, page.table.row(index)) {
-                                state.selected = app
-                                    .view
-                                    .get(index)
-                                    .map(|row| app.selected == Some(row.process.pid));
+                                state.selected =
+                                    app.row_id(index).map(|row| app.selected == Some(row));
                             }
                         }
                     }
@@ -1532,7 +1803,8 @@ pub fn inventory(app: &App, max_nodes: u32) -> seeddesk_app_ui::inventory::Inven
             }
             if state.interactive {
                 let r = &node.region.spans[0].rectangle;
-                if let Some(control) = app.control_at(
+                if let Some(control) = app.control_on(
+                    laid,
                     (f64::from(r.x) + f64::from(r.width) / 2.0) / 1024.0,
                     (f64::from(r.y) + f64::from(r.height) / 2.0) / 1024.0,
                 ) {
@@ -1577,8 +1849,7 @@ pub fn within_the_text_contract(inventory: &seeddesk_app_ui::inventory::Inventor
 mod tests {
     use super::{payload, MAX_CURVE_SPANS};
     use crate::app::{
-        App, Arrangement, Column, HistorySelection, MenuItem, ProcessMetric as PM, StorageColumn,
-        Tab,
+        App, Arrangement, Column, MenuItem, ProcessMetric as PM, RowId, StorageColumn, Tab,
     };
     use crate::geom::Rect;
     use crate::history::ProcessHistory;
@@ -1631,7 +1902,7 @@ mod tests {
                 let is_ff = r.process.pid == 11;
                 HistoricalProcess {
                     pid: r.process.pid,
-                    name: r.process.name.clone(),
+                    name: r.process.name.as_str().into(),
                     cpu: r.load,
                     memory: r.process.memory,
                     gpu: r.load,
@@ -1703,7 +1974,14 @@ mod tests {
             disks: ds,
             ..Sample::default()
         };
-        app.recorded_history(vec![smp; 30]);
+        app.recorded_history(
+            (1_000..1_030)
+                .map(|taken| Sample {
+                    taken,
+                    ..smp.clone()
+                })
+                .collect(),
+        );
         app
     }
     fn extra(a: &Payload) {
@@ -1743,10 +2021,9 @@ mod tests {
     }
     fn chk_legend(app: &mut App, m: PM, plot: Rect, w: [&str; 3]) -> (Payload, ReadoutBox) {
         app.pointer_moved(f64::from(plot.right() - 1), f64::from(plot.centre_y()));
-        let sel = HistorySelection { metric: m, back: 0 };
-        let bd = app.process_breakdown(sel).unwrap();
-        let ro = crate::paint::process_legend_readout(app, sel, &bd);
-        let bx = layout::process_legend(app, sel, &ro);
+        let sel = app.hovered_history_selection().unwrap();
+        assert_eq!(sel.metric, m);
+        let bx = layout::process_legend(app, sel).unwrap();
         let (f, _) = bx.rows().next().unwrap();
         let tot_r = Rect::new(f.x, f.y - f.height, f.width, f.height);
         let a = run(
@@ -1763,9 +2040,12 @@ mod tests {
     #[test]
     fn processes_tabs_controls_menu_tree_question_and_stalls_probes() {
         let mut app = app();
-        app.selected = Some(11);
+        app.selected = Some(RowId::Process(11));
+        app.run_table_command(41);
+        assert!(app.columns.contains(&Column::Launched));
         let (pg, fr) = (layout::processes(&app), layout::frame(&app));
-        let col = |c: Column| Column::ALL.iter().position(|x| *x == c).unwrap();
+        let shown = app.columns.clone();
+        let col = |c: Column| shown.iter().position(|x| *x == c).unwrap();
         let mem = pg.table.cell(col(Column::Memory), pg.table.row(0));
         let lch = pg.table.cell(col(Column::Launched), pg.table.row(0));
         let div0 = centre(pg.table.dividers[0]);
@@ -1828,9 +2108,28 @@ mod tests {
         let ch = |lbl| find(&mi, "menu-item", lbl).interaction;
         assert!(ch("Normal priority").selected == Some(true));
         assert!(ch("High priority").selected == Some(false));
-        assert!(ch("End task...").supports_press && ch("Pause").supports_press);
+        assert!(ch("End task…").supports_press && ch("Pause").supports_press);
         assert!(!ch("Resume").supports_press && !ch("Resume").enabled);
-        assert!(!ch("End with everything it started...").enabled);
+        assert!(!ch("End with everything it started…").enabled);
+
+        let mut cm = self::app();
+        let heading = layout::processes(&cm).table.headings[2];
+        let (hx, hy) = centre(heading);
+        assert!(right_click(&mut cm, hx, hy));
+        let menu = layout::column_menu(&cm).unwrap();
+        for (row, area) in menu.rows.iter().zip(&menu.placed.rows) {
+            if let Some(item) = row.item() {
+                let m = one(&cm, *area, "", &item.label, true);
+                assert_eq!(m.nodes[1].label, "Columns of the process list");
+                assert!(m.nodes[1].role == "menu" && last(&m).role == "menu-item");
+            }
+        }
+        let ci = inv(&cm, 128);
+        let ch = |lbl| find(&ci, "menu-item", lbl).interaction;
+        assert_eq!(ch("Network").checked, Some(true));
+        assert_eq!(ch("GPU").checked, Some(false));
+        assert_eq!(ch("Reset columns").checked, None);
+        assert!(ch("GPU").enabled && ch("GPU").supports_press);
 
         let mut t = self::app();
         t.reading.processes[1].process.parent = 11;
@@ -1862,6 +2161,58 @@ mod tests {
         let r0 = one(&t, row0, "", "", false);
         assert!(r0.nodes.iter().any(|n| n.label == ded));
 
+        t.reading.processes[0].dedicated_core_count = Some(4);
+        t.rebuild();
+        let r0 = one(&t, row0, "", "", false);
+        let ded = format!("{SUM}, 4 dedicated cores");
+        assert!(r0.nodes.iter().any(|n| n.label == ded));
+
+        let mut g = self::app();
+        for reading in &mut g.reading.processes {
+            reading.network_cgroup = Some(1);
+        }
+        g.arrange(Arrangement::Apps);
+        let head = g.view[0].process.name.clone();
+        let table = layout::processes(&g).table;
+        let arrow = layout::disclosure(&g, &table, 0).unwrap();
+        click_rect(&mut g, arrow);
+        let whole = format!("{head}, an app of 2 processes, whose figures it adds up");
+        let r0 = one(
+            &g,
+            table.cell(col(Column::Pid), table.row(0)),
+            "",
+            "",
+            false,
+        );
+        assert!(
+            r0.nodes.iter().any(|n| n.label == whole),
+            "{:?}",
+            labels(&r0)
+        );
+        let gi = inv(&g, 128);
+        let rows: Vec<_> = gi.nodes.iter().filter(|n| n.role == "list-item").collect();
+        assert_eq!(rows.len(), 3);
+        let chosen: Vec<_> = rows
+            .iter()
+            .filter(|n| n.interaction.selected == Some(true))
+            .map(|n| n.label.as_str())
+            .collect();
+        assert_eq!(
+            chosen,
+            [whole.as_str()],
+            "the app's row alone, not its head's"
+        );
+
+        let mut f = self::app();
+        f.filter.insert("firefox");
+        f.rebuild();
+        let page = layout::processes(&f);
+        one(&f, page.summary, "", "1 of 2 processes", false);
+        f.filter.insert(" nowhere");
+        f.rebuild();
+        let first = page.table.row(0);
+        one(&f, first, "", "Nothing in the list matches that.", false);
+
         let mut st = self::app();
         st.tab = Tab::Stalls;
         let clr = one(&st, layout::stalls(&st).clear, "", "Clear stalls", true);
@@ -1877,7 +2228,7 @@ mod tests {
             one(&q, st_r, "", "*Choose a process*", false).nodes[2].role,
             "text"
         );
-        q.selected = Some(11);
+        q.selected = Some(RowId::Process(11));
         q.ask_to_end();
         let dlg = q.laid_out_question().unwrap().placed().unwrap().clone();
         let fe = one(&q, dlg.buttons[1], "", "Force end", true);
@@ -1902,13 +2253,105 @@ mod tests {
     }
 
     #[test]
+    fn every_figure_is_read_out_with_its_value() {
+        let mut app = app();
+        app.tab = Tab::Performance;
+        app.resized(1500, 1000);
+        app.measured();
+        app.reading.threads = 1_234;
+        app.reading.machine.memory.total = 2_048 << 20;
+        let page = layout::performance(&app);
+        let values = super::paint::figure_values(&app);
+        for (index, (_, labels)) in super::paint::FIGURE_BOXES.iter().enumerate() {
+            for (line, label) in labels.iter().enumerate() {
+                // A label is one line of single-spaced words.
+                let value = values[index][line].split_whitespace().collect::<Vec<_>>();
+                let said = format!("{label}: {}", value.join(" "));
+                one(&app, page.figures[index].line(line), "", &said, false);
+            }
+        }
+        let inventory = inv(&app, 512);
+        for said in ["Threads: 1,234", "Total: 2,048"] {
+            assert!(inventory.nodes.iter().any(|node| node.label == said));
+        }
+    }
+
+    #[test]
+    fn what_stands_under_a_list_is_described_as_it_is_painted() {
+        let mut app = app();
+        let detail = layout::processes(&app).detail;
+        app.selected = None;
+        one(
+            &app,
+            detail,
+            "",
+            "Choose a process to see how it was started.",
+            false,
+        );
+        app.reading.processes[0].process.command.clear();
+        app.rebuild();
+        let pid = app.reading.processes[0].process.pid;
+        let name = app.reading.processes[0].process.name.clone();
+        app.selected = Some(RowId::Process(pid));
+        one(&app, detail, "", &name, false);
+        assert_eq!(super::paint::detail(&app), name);
+        app.filter.field_mut().set("no such process");
+        app.rebuild();
+        one(
+            &app,
+            layout::processes(&app).summary,
+            "",
+            &super::paint::summary(&app),
+            false,
+        );
+
+        app.tab = Tab::Stalls;
+        let note = |app: &App| {
+            let (x, y) = centre(layout::stalls(app).note);
+            last(&payload(app, x, y).expect("the note")).label.clone()
+        };
+        assert!(note(&app).starts_with("Missed / frames and P99"));
+        app.machine = Some("nas".to_owned());
+        assert!(note(&app).starts_with("These are this computer's"));
+    }
+
+    #[test]
+    fn a_frame_stall_row_is_selectable_and_says_whether_it_is() {
+        let mut app = app();
+        app.tab = Tab::Stalls;
+        app.stall_findings = vec![
+            crate::stalls::Finding::missed_once().into(),
+            crate::stalls::MeasuredApplication::late_without_reporting().into(),
+        ];
+        let row = layout::stalls(&app).table.row(1);
+        click_rect(&mut app, row);
+        let inventory = inv(&app, 256);
+        let rows: Vec<_> = inventory
+            .nodes
+            .iter()
+            .filter(|node| node.role == "list-item")
+            .map(|node| (node.interaction.supports_press, node.interaction.selected))
+            .collect();
+        assert_eq!(rows, [(true, Some(false)), (true, Some(true))]);
+    }
+
+    #[test]
     fn performance_graphs_traces_legends_and_meters_probes() {
         let mut app = app();
         app.tab = Tab::Performance;
-        app.cpu_history = crate::app::History::new();
-        for _ in 0..40 {
-            app.cpu_history.push(0.5);
-        }
+        let seconds = |count: u64, sample: Sample| {
+            (0..count)
+                .map(|at| Sample {
+                    taken: 1_000 + at,
+                    ..sample.clone()
+                })
+                .collect::<Vec<_>>()
+        };
+        let half = Sample {
+            cpu: Some(0.5),
+            ..Sample::default()
+        };
+        app.recorded_history(seconds(40, half));
         let plot = layout::performance(&app).cpu.plot;
         const SER: &str = "window/group/chart/plot/series";
         const PLT: &str = "window/group/chart/plot";
@@ -1943,10 +2386,12 @@ mod tests {
         app.reading.machine.network.interfaces = 1;
         app.reading.machine.network.received_per_second = Some(4 << 20);
         app.reading.machine.network.sent_per_second = Some(0);
-        app.network_history = crate::app::NetworkHistory::new();
-        for _ in 0..30 {
-            app.network_history.push(2 << 20, 0);
-        }
+        let traffic = Sample {
+            received: Some(2 << 20),
+            sent: Some(0),
+            ..Sample::default()
+        };
+        app.recorded_history(seconds(30, traffic));
         let np = layout::performance(&app).network.plot;
         let (mid, nx) = (np.bottom() - np.height / 2, np.right() - 5);
         let has_s = |y| {
@@ -2002,7 +2447,6 @@ mod tests {
         (m.graphics.memory.total, m.graphics.memory.used) = (8 << 30, 2 << 30);
         m.network.interfaces = 1;
         (m.network.received_per_second, m.network.sent_per_second) = (Some(4 << 20), Some(1 << 20));
-        mt.network_history.push(4 << 20, 1 << 20);
         let pg = layout::performance(&mt);
         let (rx_a, _) = pg.network.readout.split_top(pg.network.readout.height / 2);
         let mps = [
@@ -2018,7 +2462,7 @@ mod tests {
             (centre(pg.core_cells[2]), "", "Processor 2: 25%", false),
             (centre(pg.cores_title), "", "Each processor (4)", false),
             (centre(pg.cpu.readout), "", "", false),
-            (centre(pg.figures[2].line(0)), "", "Up time", false),
+            (centre(pg.figures[2].line(0)), "", "Up time: *", false),
         ];
         let ma = run(&mt, &mps);
         let n1 = [0, 1, 2, 3, 4, 7].map(|i| ma[i].nodes[1].label.as_str());
@@ -2103,9 +2547,13 @@ mod tests {
         let pg = layout::performance(&app);
         let tbl = &pg.storage.table;
         let wcell = tbl.cell(StorageColumn::LifetimeWrites as usize, tbl.row(0));
-        const NOTE: &str = "Drive-reported host writes; rated life is not a failure date; time uses powered-on hours";
         let sps = [
-            (centre(pg.storage.note), "", NOTE, false),
+            (
+                centre(pg.storage.note),
+                "",
+                super::paint::storage_note(),
+                false,
+            ),
             (centre(wcell), "", "Lifetime writes: 100 GiB", false),
             (centre(tbl.bar.thumb), "", "", true),
         ];
@@ -2165,6 +2613,66 @@ mod tests {
         assert!(split > 0);
     }
 
+    /// The inventory says what asking at every one of its places says, each
+    /// laid out anew and with its graphs read in full.
+    #[track_caller]
+    fn as_point_by_point(app: &App, what: &str) {
+        for most in [4, 4096] {
+            let one_by_one = super::inventory_of(app, &super::Scene::new(app), most, |x, y| {
+                super::payload(app, x, y)
+            });
+            let at_once = super::inventory(app, most);
+            assert!(!at_once.nodes.is_empty(), "{what}");
+            assert_eq!(
+                serde_json::to_value(&at_once).unwrap(),
+                serde_json::to_value(&one_by_one).unwrap(),
+                "{what}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_inventory_says_what_asking_at_each_place_would() {
+        let mut list = app();
+        as_point_by_point(&list, "the process list");
+        list.arrange(Arrangement::Tree);
+        as_point_by_point(&list, "its tree");
+        let (x, y) = centre(layout::processes(&list).table.row(0));
+        right_click(&mut list, x, y);
+        assert!(list.menu.is_some());
+        as_point_by_point(&list, "its menu");
+        let mut stalls = app();
+        stalls.tab = Tab::Stalls;
+        as_point_by_point(&stalls, "the frame stalls");
+
+        let mut graphs = disks();
+        as_point_by_point(&graphs, "the graphs");
+        for metric in [PM::Disk, PM::DiskWait] {
+            let plot = layout::performance(&graphs).meter(metric).plot;
+            graphs.pointer_moved(f64::from(plot.right() - 1), f64::from(plot.centre_y()));
+            assert!(graphs.hovered_history_selection().is_some());
+            as_point_by_point(&graphs, "a hovered graph");
+        }
+        let mut processes = app();
+        processes.tab = Tab::Performance;
+        let plot = layout::performance(&processes).cpu.plot;
+        processes.pointer_moved(f64::from(plot.right() - 1), f64::from(plot.centre_y()));
+        assert!(processes.hovered_history_selection().is_some());
+        as_point_by_point(&processes, "the processes behind a graph");
+        let plot = layout::performance(&graphs).disk.plot;
+        crate::test_support::click(
+            &mut graphs,
+            f64::from(plot.right() - 1),
+            f64::from(plot.centre_y()),
+        );
+        assert!(graphs.pinned_history().is_some());
+        as_point_by_point(&graphs, "a pinned breakdown");
+        let chooser = layout::performance(&graphs).disk_chooser;
+        click_rect(&mut graphs, chooser);
+        assert!(graphs.disk_chooser.is_open());
+        as_point_by_point(&graphs, "the open list of disks");
+    }
+
     #[test]
     fn out_of_bounds_and_all_tabs_grid_sweep() {
         let base = app();
@@ -2172,7 +2680,7 @@ mod tests {
         for tab in Tab::ALL {
             for asking in [false, true] {
                 let mut app = app();
-                (app.tab, app.selected) = (tab, Some(11));
+                (app.tab, app.selected) = (tab, Some(RowId::Process(11)));
                 if asking {
                     app.ask_to_end();
                 }

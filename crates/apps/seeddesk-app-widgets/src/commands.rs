@@ -735,6 +735,8 @@ pub struct Overlay {
     /// window's too, whatever the pointer is over or has opened since.
     window_buttons: std::collections::BTreeSet<u32>,
     bar_pointer: Option<(f64, f64)>,
+    /// The toolbar button under it, which is drawn lit.
+    bar_lit: Option<Rect>,
     row_pressed: Option<Box<dyn std::any::Any>>,
     /// Touchpad distance short of a whole row, kept between packets while it
     /// still belongs to the same list ([`SelectionWheelKey`]).
@@ -775,6 +777,7 @@ impl Overlay {
             bar_gesture: false,
             window_buttons: Default::default(),
             bar_pointer: None,
+            bar_lit: None,
             row_pressed: None,
             selection_wheel: crate::scroll_view::WheelAccumulator::new(),
             selection_wheel_key: None,
@@ -885,6 +888,12 @@ impl Overlay {
             .find(|(_, r)| r.holds(x, y))
             .map(|(action, _)| BarPress::Command(*action))
             .or_else(|| bar.more.filter(|r| r.holds(x, y)).map(|_| BarPress::More));
+        self.bar_lit = bar
+            .buttons
+            .iter()
+            .map(|(_, area)| *area)
+            .chain(bar.more)
+            .find(|area| self.bar_pointer.is_some() && area.holds(x, y));
         if pressed == Some(true) {
             // Only a command available at the press may act on its release:
             // a disabled button that background work enables while it is
@@ -945,6 +954,11 @@ impl Overlay {
         }
         (area.area.holds(x, y) && !self.window_holds(), None)
     }
+    /// The toolbar button drawn lit under the pointer: as it changes, the one
+    /// left and the one entered are all that looks different.
+    pub const fn toolbar_lit(&self) -> Option<Rect> {
+        self.bar_lit
+    }
     /// A press of `button` went to the window, or the window's press of it
     /// ended. Answers whether the window held it.
     pub fn window_button(&mut self, button: u32, down: bool) -> bool {
@@ -964,6 +978,7 @@ impl Overlay {
     }
     pub fn pointer_left(&mut self) -> bool {
         self.bar_pointer = None;
+        self.bar_lit = None;
         self.bar_pressed = None;
         self.bar_pressed_caption = None;
         self.bar_gesture = false;

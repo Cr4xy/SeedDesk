@@ -29,62 +29,282 @@ pub(super) fn settings_display<'a>(
         .find(|display| &display.name == name)
 }
 
-/// Edit connector intent only. Apply starts the existing timed hardware trial;
-/// closing the panel drops this draft, and Keep alone requests persistence.
-pub(super) fn set_display_enabled(
-    state: &mut DesktopState,
-    connector: &str,
-    enabled: bool,
-) -> bool {
-    let Some(settings) = settings_state(state) else {
-        return false;
-    };
-    let Some(index) = settings
-        .connectors
-        .iter()
-        .position(|name| name == connector)
-    else {
-        return false;
-    };
-    if settings_display(state, &settings, index).is_none()
-        || (!enabled
-            && settings
-                .displays
-                .iter()
-                .filter(|display| display.enabled)
-                .count()
-                <= 1)
-        || settings.displays[index].enabled == enabled
-        || matches!(
-            state.display_change,
-            DisplayChange::Pending { .. } | DisplayChange::Saving { .. }
-        )
-    {
-        return false;
+/// Where one display stands against another, along the edge they share.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum DisplaySide {
+    Left,
+    Right,
+    Above,
+    Below,
+}
+
+impl DisplaySide {
+    pub(super) const ALL: [Self; 4] = [Self::Left, Self::Right, Self::Above, Self::Below];
+
+    /// `moved` standing on this side of `beside`, their top or left edges in line.
+    fn place(self, moved: Rect, beside: Rect) -> Rect {
+        let (x, y) = match self {
+            Self::Left => (beside.x - moved.width, beside.y),
+            Self::Right => (beside.right(), beside.y),
+            Self::Above => (beside.x, beside.y - moved.height),
+            Self::Below => (beside.x, beside.bottom()),
+        };
+        Rect { x, y, ..moved }
     }
-    update_settings(state, |settings| {
-        settings.displays[index].enabled = enabled;
-        if !enabled {
-            settings.displays[index].primary = false;
-            settings.displays[index].mirrored = false;
+
+    /// `other` further out by the size of `moved` where it lies beyond `beside` on this side.
+    fn make_room(self, other: Rect, moved: Rect, beside: Rect) -> Rect {
+        let Rect { mut x, mut y, .. } = other;
+        match self {
+            Self::Left if other.right() <= beside.x => x -= moved.width,
+            Self::Right if other.x >= beside.right() => x += moved.width,
+            Self::Above if other.bottom() <= beside.y => y -= moved.height,
+            Self::Below if other.y >= beside.bottom() => y += moved.height,
+            _ => {}
         }
-        if !settings
-            .displays
-            .iter()
-            .any(|display| display.enabled && display.primary)
-        {
-            if let Some(primary) = settings.displays.iter_mut().find(|display| display.enabled) {
-                primary.primary = true;
-                primary.mirrored = false;
-                primary.bar = true;
+        Rect { x, y, ..other }
+    }
+
+    /// The side of `other` on which `display` stands, if they share an edge there.
+    pub(super) fn between(display: Rect, other: Rect) -> Option<Self> {
+        let beside = display.y < other.bottom() && other.y < display.bottom();
+        let stacked = display.x < other.right() && other.x < display.right();
+        Self::ALL.into_iter().find(|side| match side {
+            Self::Left => beside && display.right() == other.x,
+            Self::Right => beside && display.x == other.right(),
+            Self::Above => stacked && display.bottom() == other.y,
+            Self::Below => stacked && display.y == other.bottom(),
+        })
+    }
+}
+
+/// One choice about one display of a staged arrangement, or about all of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum DisplayEdit {
+    Enabled(bool),
+    Primary,
+    /// Show the primary display's picture on every enabled display, or extend the desktop again.
+    Mirror(bool),
+    Place {
+        side: DisplaySide,
+        beside: usize,
+    },
+    Mode(DisplayMode),
+    Orientation(DisplayOrientation),
+    Scale(u32),
+    Bar(bool),
+    BarEdge(BarEdge),
+    AdaptiveSync(bool),
+}
+
+/// The mode as `pending` shows it: turned with the display.
+pub(super) fn turned_mode(pending: PendingDisplay) -> DisplayMode {
+    let (width, height) = pending
+        .orientation
+        .size(pending.mode.width, pending.mode.height);
+    DisplayMode {
+        width,
+        height,
+        ..pending.mode
+    }
+}
+
+/// Makes one choice in a staged arrangement and leaves the whole of it one the broker takes.
+/// Nothing reaches the hardware before Apply. Answers whether the choice could be made, which it
+/// cannot where the display does not offer it.
+pub(super) fn edit_display(
+    state: &DesktopState,
+    settings: &mut DisplaySettings,
+    index: usize,
+    edit: DisplayEdit,
+) -> bool {
+    let (Some(display), Some(pending)) = (
+        settings_display(state, settings, index),
+        settings.displays.get(index).copied(),
+    ) else {
+        return false;
+    };
+    let displays = &mut settings.displays;
+    match edit {
+        DisplayEdit::Enabled(enabled) => {
+            let last = displays.iter().filter(|display| display.enabled).count() <= 1;
+            if pending.enabled == enabled || (!enabled && last) {
+                return false;
+            }
+            displays[index].enabled = enabled;
+            if !enabled {
+                displays[index].primary = false;
+                displays[index].mirrored = false;
+            }
+            if !displays
+                .iter()
+                .any(|display| display.enabled && display.primary)
+            {
+                if let Some(primary) = displays.iter_mut().find(|display| display.enabled) {
+                    primary.primary = true;
+                    primary.mirrored = false;
+                    primary.bar = true;
+                }
+            }
+            repack_pending(displays);
+        }
+        DisplayEdit::Primary => {
+            if !pending.enabled {
+                return false;
+            }
+            let mirror = displays.iter().any(|display| display.mirrored);
+            for (other, display) in displays.iter_mut().enumerate() {
+                display.primary = other == index;
+                display.mirrored = display.enabled && mirror && !display.primary;
+            }
+            // The display that takes the primary mark takes back its bar with
+            // it, so the mark alone can never leave the desktop barless.
+            displays[index].bar = true;
+        }
+        DisplayEdit::Mirror(mirror) => {
+            if displays.len() < 2 {
+                return false;
+            }
+            if !displays.iter().any(|display| display.mirrored) {
+                settings.extend_positions = displays
+                    .iter()
+                    .map(|display| (display.x, display.y))
+                    .collect();
+            }
+            for (other, display) in displays.iter_mut().enumerate() {
+                display.mirrored = display.enabled && mirror && !display.primary;
+                if !mirror {
+                    if let Some((x, y)) = settings.extend_positions.get(other).copied() {
+                        display.x = x;
+                        display.y = y;
+                    }
+                }
             }
         }
-        repack_pending(&mut settings.displays);
-        normalize_pending(&mut settings.displays);
+        DisplayEdit::Place { side, beside } => {
+            let Some(placed) = placed_beside(displays, index, side, beside) else {
+                return false;
+            };
+            for (index, rectangle) in placed {
+                displays[index].x = rectangle.x;
+                displays[index].y = rectangle.y;
+            }
+        }
+        DisplayEdit::Mode(mode) => {
+            if !display.modes.contains(&mode) {
+                return false;
+            }
+            displays[index].mode = mode;
+        }
+        DisplayEdit::Orientation(orientation) => displays[index].orientation = orientation,
+        DisplayEdit::Scale(scale) => {
+            if pending.mirrored || scale != clamped_scale_percent(turned_mode(pending), scale) {
+                return false;
+            }
+            displays[index].scale_percent = scale;
+        }
+        DisplayEdit::Bar(bar) => {
+            // The primary display's bar is the one every other bar may be hidden against.
+            if pending.primary {
+                return false;
+            }
+            displays[index].bar = bar;
+        }
+        DisplayEdit::BarEdge(edge) => {
+            if !bar_edge_offered(pending) || !pending.bar_edge_choices().contains(&edge) {
+                return false;
+            }
+            displays[index].bar_edge = edge;
+        }
+        DisplayEdit::AdaptiveSync(on) => {
+            if !pending.enabled || pending.mirrored || !adaptive_sync_available(display) {
+                return false;
+            }
+            displays[index].adaptive_sync = if on {
+                DisplayAdaptiveSync::Fullscreen
+            } else {
+                DisplayAdaptiveSync::Off
+            };
+        }
+    }
+    let changed = &mut displays[index];
+    changed.scale_percent = clamped_scale_percent(turned_mode(*changed), changed.scale_percent);
+    settle_pending(displays);
+    true
+}
+
+/// Every enabled display's place once `moved` stands on `side` of `beside`. The others keep their
+/// places as far as they can: those in the way move out, and the hole `moved` leaves closes.
+fn placed_beside(
+    displays: &[PendingDisplay],
+    moved: usize,
+    side: DisplaySide,
+    beside: usize,
+) -> Option<Vec<(usize, Rect)>> {
+    let standing = enabled_pending_rectangles(displays);
+    if moved == beside || displays.iter().any(|display| display.mirrored) {
+        return None;
+    }
+    let of = |wanted| {
+        standing
+            .iter()
+            .find_map(|(index, rectangle)| (*index == wanted).then_some(*rectangle))
+    };
+    let (from, _) = (of(moved)?, of(beside)?);
+    let closed = |rectangle: Rect, across: bool, down: bool| Rect {
+        x: rectangle.x - i32::from(across && rectangle.x >= from.right()) * from.width,
+        y: rectangle.y - i32::from(down && rectangle.y >= from.bottom()) * from.height,
+        ..rectangle
+    };
+    [(false, false), (true, false), (false, true)]
+        .into_iter()
+        .flat_map(|(across, down)| [(across, down, false), (across, down, true)])
+        .find_map(|(across, down, make_room)| {
+            let anchor = closed(of(beside)?, across, down);
+            let placed: Vec<_> = standing
+                .iter()
+                .map(|&(index, rectangle)| {
+                    let rectangle = if index == moved {
+                        side.place(rectangle, anchor)
+                    } else {
+                        let rectangle = closed(rectangle, across, down);
+                        if make_room {
+                            side.make_room(rectangle, from, anchor)
+                        } else {
+                            rectangle
+                        }
+                    };
+                    (index, rectangle)
+                })
+                .collect();
+            let rectangles: Vec<_> = placed.iter().map(|(_, rectangle)| *rectangle).collect();
+            validate_display_layout(&rectangles).ok().map(|()| placed)
+        })
+}
+
+/// Makes one choice in the open panel's staged arrangement.
+pub(super) fn edit_open_settings(
+    state: &mut DesktopState,
+    index: usize,
+    edit: DisplayEdit,
+) -> bool {
+    if matches!(
+        state.display_change,
+        DisplayChange::Pending { .. } | DisplayChange::Saving { .. }
+    ) {
+        return false;
+    }
+    let Some(mut settings) = settings_state(state) else {
+        return false;
+    };
+    let edited = edit_display(state, &mut settings, index, edit);
+    if edited {
         settings.drag = None;
         settings.scale_drag = None;
-    });
-    true
+        update_generation_state(state, |generation| generation.settings = Some(settings));
+    }
+    edited
 }
 
 /// The output the panel stands on, if it is open and that output can still
@@ -459,16 +679,7 @@ pub(super) fn continue_scale_drag(state: &mut DesktopState) {
     // that is not a number at all, saturates in the narrowing cast and is then
     // bounded like any other scale.
     let reached = clamped_scale_percent(
-        {
-            let (width, height) = pending
-                .orientation
-                .size(pending.mode.width, pending.mode.height);
-            DisplayMode {
-                width,
-                height,
-                ..pending.mode
-            }
-        },
+        turned_mode(pending),
         (f64::from(drag.start_scale_percent) + travel).round() as u32,
     );
     if reached == pending.scale_percent {
@@ -578,11 +789,16 @@ pub(super) fn cycled<T: Copy + PartialEq>(choices: &[T], current: T, forward: bo
         .filter(|choice| *choice != current)
 }
 
+/// Whether a display carries a bar of its own, which can stand on another of its edges.
+pub(super) fn bar_edge_offered(pending: PendingDisplay) -> bool {
+    pending.enabled && !pending.mirrored && pending.bar
+}
+
 /// The edge one press of the bar position's arrows away, or `None` where the
 /// display carries no bar to move. The edges stand around the display, so the
 /// arrows go around it and never come to an end.
 pub(super) fn stepped_bar_edge(pending: PendingDisplay, forward: bool) -> Option<BarEdge> {
-    if !pending.enabled || pending.mirrored || !pending.bar {
+    if !bar_edge_offered(pending) {
         return None;
     }
     cycled(
@@ -733,6 +949,59 @@ pub(super) fn hidden_bars(state: &DesktopState, settings: &DisplaySettings) -> B
     hidden
 }
 
+/// Hands a staged arrangement to the broker, which tries it until the person keeps it, and
+/// answers nothing where the broker would not take it. The panel makes way for the question.
+pub(super) fn apply_display_settings(
+    state: &mut DesktopState,
+    settings: &DisplaySettings,
+) -> Option<DesktopAction> {
+    let requested = applicable_configuration(state, settings)?;
+    let hidden = hidden_bars(state, settings);
+    let edges = pending_bar_edges(state, settings);
+    // Stage the opaque preferences with the hardware transaction. Neither
+    // half is durable until the person keeps the result.
+    let mut proposed = state.clone();
+    update_persistent_state(&mut proposed, |persistent| {
+        persistent.hidden_bars = hidden.clone();
+        persistent.bar_edges = edges.clone();
+        // Where each independent connector stood, so returning from Mirror
+        // primary can put the desktop back the way it was arranged rather
+        // than in a row. A mirrored edit keeps whatever was already stored.
+        for (index, (display, pending)) in settings
+            .connectors
+            .iter()
+            .zip(&settings.displays)
+            .enumerate()
+        {
+            let position = if settings.displays.iter().any(|display| display.mirrored) {
+                settings.extend_positions.get(index).copied()
+            } else {
+                Some((pending.x, pending.y))
+            };
+            if let Some(position) = position {
+                persistent
+                    .extend_positions
+                    .insert(display.clone(), position);
+            }
+        }
+    });
+    if let Err(error) = validate_saved_settings(&persistent_state(&proposed)) {
+        eprintln!("display_settings_not_proposed reason={error:#}");
+        return None;
+    }
+    update_generation_state(state, |generation| {
+        generation.settings = None;
+        generation.display_trial_bars = Some(hidden);
+        generation.display_trial_edges = Some(edges);
+    });
+    Some(DesktopAction::ConfigureDisplays {
+        output_colors: None,
+        displays: requested,
+        timeout_seconds: DISPLAY_CONFIRMATION_SECONDS,
+        persistent_state: proposed.persistent_state.encode(),
+    })
+}
+
 pub(super) fn handle_settings_press(state: &mut DesktopState, button: u32) -> DesktopAction {
     let (Some(settings), Some((_, output))) = (settings_state(state), settings_output(state))
     else {
@@ -759,57 +1028,22 @@ pub(super) fn handle_settings_press(state: &mut DesktopState, button: u32) -> De
     if generation_state(state).power.settings_page {
         return handle_power_settings(state, &layout);
     }
-    if generation_state(state).display_color.settings_page {
+    let color_page = generation_state(state).display_color.settings_page;
+    if open_settings_button(&layout).is_some_and(|button| button.contains(pointer)) {
+        return open_section_in_settings(
+            state,
+            if color_page {
+                activation::SECTION_DISPLAY_COLOR
+            } else {
+                activation::SECTION_DISPLAYS
+            },
+        );
+    }
+    if color_page {
         return handle_color_settings_press(state, &layout, &settings);
     }
     if layout.apply.contains(pointer) {
-        let Some(requested) = applicable_configuration(state, &settings) else {
-            return DesktopAction::None;
-        };
-        let hidden = hidden_bars(state, &settings);
-        let edges = pending_bar_edges(state, &settings);
-        // Stage the opaque preferences with the hardware transaction. Neither
-        // half is durable until the person keeps the result.
-        let mut proposed = state.clone();
-        update_persistent_state(&mut proposed, |persistent| {
-            persistent.hidden_bars = hidden.clone();
-            persistent.bar_edges = edges.clone();
-            // Where each independent connector stood, so returning from Mirror
-            // primary can put the desktop back the way it was arranged rather
-            // than in a row. A mirrored edit keeps whatever was already stored.
-            for (index, (display, pending)) in settings
-                .connectors
-                .iter()
-                .zip(&settings.displays)
-                .enumerate()
-            {
-                let position = if settings.displays.iter().any(|display| display.mirrored) {
-                    settings.extend_positions.get(index).copied()
-                } else {
-                    Some((pending.x, pending.y))
-                };
-                if let Some(position) = position {
-                    persistent
-                        .extend_positions
-                        .insert(display.clone(), position);
-                }
-            }
-        });
-        if let Err(error) = validate_saved_settings(&persistent_state(&proposed)) {
-            eprintln!("display_settings_not_proposed reason={error:#}");
-            return DesktopAction::None;
-        }
-        update_generation_state(state, |generation| {
-            generation.settings = None;
-            generation.display_trial_bars = Some(hidden);
-            generation.display_trial_edges = Some(edges);
-        });
-        return DesktopAction::ConfigureDisplays {
-            output_colors: None,
-            displays: requested,
-            timeout_seconds: DISPLAY_CONFIRMATION_SECONDS,
-            persistent_state: proposed.persistent_state.encode(),
-        };
+        return apply_display_settings(state, &settings).unwrap_or(DesktopAction::None);
     }
 
     if layout.close.contains(pointer) {
@@ -851,10 +1085,7 @@ pub(super) fn handle_settings_press(state: &mut DesktopState, button: u32) -> De
     for (box_rectangle, forward) in [(decrement, false), (increment, true)] {
         if box_rectangle.contains(pointer) {
             if let Some(seconds) = stepped_lock_after(lock_after, forward) {
-                update_persistent_state(state, |persistent| {
-                    persistent.lock_after_seconds = LockAfterSeconds(seconds);
-                });
-                restart_idle_lock_interval(state);
+                choose_lock_after(state, seconds);
             }
             return DesktopAction::None;
         }
@@ -868,8 +1099,7 @@ pub(super) fn handle_settings_press(state: &mut DesktopState, button: u32) -> De
     };
     if layout.enabled.contains(pointer) {
         if display_enable_available(state, &settings) {
-            let connector = display.name.clone();
-            set_display_enabled(state, &connector, !pending.enabled);
+            edit_open_settings(state, selected, DisplayEdit::Enabled(!pending.enabled));
         }
         return DesktopAction::None;
     }
@@ -885,152 +1115,80 @@ pub(super) fn handle_settings_press(state: &mut DesktopState, button: u32) -> De
     }
     let (extend, _, mirror) = stepper_boxes(layout.arrangement);
     if (extend.contains(pointer) || mirror.contains(pointer)) && settings.displays.len() > 1 {
-        update_settings(state, |settings| {
-            let was_mirrored = settings.displays.iter().any(|display| display.mirrored);
-            if !was_mirrored {
-                settings.extend_positions = settings
-                    .displays
-                    .iter()
-                    .map(|display| (display.x, display.y))
-                    .collect();
-            }
-            for (index, display) in settings.displays.iter_mut().enumerate() {
-                display.mirrored = display.enabled && mirror.contains(pointer) && !display.primary;
-                if extend.contains(pointer) {
-                    if let Some((x, y)) = settings.extend_positions.get(index).copied() {
-                        display.x = x;
-                        display.y = y;
-                    }
-                }
-            }
-            settle_pending(&mut settings.displays);
-        });
+        let edit = DisplayEdit::Mirror(mirror.contains(pointer));
+        edit_open_settings(state, selected, edit);
         return DesktopAction::None;
     }
-    for (row, orientation) in [(layout.resolution, false), (layout.orientation, true)] {
+    let steps = [
+        (
+            layout.resolution,
+            [false, true].map(|forward| {
+                stepped(
+                    &resolution_choices(display, pending.mode),
+                    pending.mode,
+                    forward,
+                )
+                .map(DisplayEdit::Mode)
+            }),
+        ),
+        (
+            layout.orientation,
+            [false, true].map(|forward| {
+                stepped(&ORIENTATIONS, pending.orientation, forward).map(DisplayEdit::Orientation)
+            }),
+        ),
+        (
+            layout.bar_edge,
+            [false, true]
+                .map(|forward| stepped_bar_edge(pending, forward).map(DisplayEdit::BarEdge)),
+        ),
+        (
+            layout.refresh,
+            [false, true].map(|forward| {
+                stepped(
+                    &refresh_choices(display, pending.mode),
+                    pending.mode,
+                    forward,
+                )
+                .map(DisplayEdit::Mode)
+            }),
+        ),
+        (
+            layout.scale,
+            [false, true].map(|forward| {
+                stepped_scale(turned_mode(pending), pending.scale_percent, forward)
+                    .map(DisplayEdit::Scale)
+            }),
+        ),
+    ];
+    for (row, [back, forward]) in steps {
         let (decrement, _, increment) = stepper_boxes(row);
-        for (rectangle, forward) in [(decrement, false), (increment, true)] {
-            if !rectangle.contains(pointer) {
-                continue;
-            }
-            let choices = resolution_choices(display, pending.mode);
-            let mode = stepped(&choices, pending.mode, forward);
-            let turn = stepped(&ORIENTATIONS, pending.orientation, forward);
-            update_settings(state, |settings| {
-                let pending = &mut settings.displays[selected];
-                if orientation {
-                    if let Some(turn) = turn {
-                        pending.orientation = turn;
-                    }
-                } else if let Some(mode) = mode {
-                    pending.mode = mode;
+        for (rectangle, edit) in [(decrement, back), (increment, forward)] {
+            if rectangle.contains(pointer) {
+                if let Some(edit) = edit {
+                    edit_open_settings(state, selected, edit);
                 }
-                while pending.scale_percent > MIN_DISPLAY_SCALE_PERCENT
-                    && oriented_display_size(
-                        pending.mode,
-                        pending.scale_percent,
-                        pending.orientation,
-                    )
-                    .is_none()
-                {
-                    pending.scale_percent -= 1;
-                }
-                settle_pending(&mut settings.displays);
-            });
-            return DesktopAction::None;
+                return DesktopAction::None;
+            }
         }
     }
-    if layout.primary.contains(pointer) && pending.enabled {
-        update_settings(state, |settings| {
-            let mirror = settings.displays.iter().any(|display| display.mirrored);
-            for (index, display) in settings.displays.iter_mut().enumerate() {
-                display.primary = index == selected;
-                display.mirrored = display.enabled && mirror && !display.primary;
-            }
-            // The display that takes the primary mark takes back its bar with
-            // it, so the mark alone can never leave the desktop barless.
-            settings.displays[selected].bar = true;
-            settle_pending(&mut settings.displays);
-        });
-        return DesktopAction::None;
-    }
-    // The primary display's bar is the one every other bar may be hidden
-    // against, so its own row does not answer.
-    if layout.display_bar.contains(pointer) && !pending.primary {
-        update_settings(state, |settings| {
-            settings.displays[selected].bar = !settings.displays[selected].bar;
-        });
-        return DesktopAction::None;
-    }
-    let (decrement, _, increment) = stepper_boxes(layout.bar_edge);
-    for (box_rectangle, forward) in [(decrement, false), (increment, true)] {
-        if box_rectangle.contains(pointer) {
-            if let Some(edge) = stepped_bar_edge(pending, forward) {
-                update_settings(state, |settings| {
-                    settings.displays[selected].bar_edge = edge;
-                });
-            }
-            return DesktopAction::None;
-        }
-    }
-    if layout.adaptive_sync.contains(pointer) {
-        if pending.enabled && !pending.mirrored && adaptive_sync_available(display) {
-            update_settings(state, |settings| {
-                let pending = &mut settings.displays[selected];
-                pending.adaptive_sync = match pending.adaptive_sync {
-                    DisplayAdaptiveSync::Off => DisplayAdaptiveSync::Fullscreen,
-                    DisplayAdaptiveSync::Fullscreen => DisplayAdaptiveSync::Off,
-                };
-            });
-        }
-        return DesktopAction::None;
-    }
-    let (decrement, _, increment) = stepper_boxes(layout.refresh);
-    for (box_rectangle, forward) in [(decrement, false), (increment, true)] {
-        if box_rectangle.contains(pointer) {
-            let choices = refresh_choices(display, pending.mode);
-            if let Some(mode) = stepped(&choices, pending.mode, forward) {
-                update_settings(state, |settings| {
-                    settings.displays[selected].mode = mode;
-                    let pending = &mut settings.displays[selected];
-                    let (width, height) = pending.orientation.size(mode.width, mode.height);
-                    pending.scale_percent = clamped_scale_percent(
-                        DisplayMode {
-                            width,
-                            height,
-                            ..mode
-                        },
-                        pending.scale_percent,
-                    );
-                    settle_pending(&mut settings.displays);
-                });
-            }
+    for (row, edit) in [
+        (layout.primary, DisplayEdit::Primary),
+        (layout.display_bar, DisplayEdit::Bar(!pending.bar)),
+        (
+            layout.adaptive_sync,
+            DisplayEdit::AdaptiveSync(pending.adaptive_sync == DisplayAdaptiveSync::Off),
+        ),
+    ] {
+        if row.contains(pointer) {
+            edit_open_settings(state, selected, edit);
             return DesktopAction::None;
         }
     }
     if pending.mirrored {
         return DesktopAction::None;
     }
-    let (width, height) = pending
-        .orientation
-        .size(pending.mode.width, pending.mode.height);
-    let scaled_mode = DisplayMode {
-        width,
-        height,
-        ..pending.mode
-    };
-    let (decrement, value, increment) = stepper_boxes(layout.scale);
-    for (box_rectangle, forward) in [(decrement, false), (increment, true)] {
-        if box_rectangle.contains(pointer) {
-            if let Some(scale) = stepped_scale(scaled_mode, pending.scale_percent, forward) {
-                update_settings(state, |settings| {
-                    settings.displays[selected].scale_percent = scale;
-                    settle_pending(&mut settings.displays);
-                });
-            }
-            return DesktopAction::None;
-        }
-    }
+    let (_, value, _) = stepper_boxes(layout.scale);
     if value.contains(pointer) {
         // The scale is continuous, so its value box is a control of its own:
         // dragging it sweeps the whole range the arrows walk one percent at a

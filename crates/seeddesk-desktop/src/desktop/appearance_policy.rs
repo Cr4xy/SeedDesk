@@ -792,6 +792,7 @@ pub(super) fn initialize_appearance() -> Result<()> {
     let client = visual::Client::notifying(store.clone(), Arc::new(ring_doorbell))
         .map_err(anyhow::Error::msg)?;
     APPEARANCE_CLIENT.with(|held| *held.borrow_mut() = Some(client));
+    particles::warm_theme_sprites();
     catalogue.activate_updates();
     THEME_CATALOGUE.with(|held| *held.borrow_mut() = Some(catalogue));
     Ok(())
@@ -869,7 +870,11 @@ pub(super) fn poll_appearance() -> bool {
             .as_mut()
             .is_some_and(|client| client.poll(seeddesk_core::clock::behaviour()))
     });
-    catalogue_changed || appearance_changed
+    let changed = catalogue_changed || appearance_changed;
+    if changed {
+        particles::warm_theme_sprites();
+    }
+    changed
 }
 
 /// Describes the adopted snapshot without polling the worker or reading the preference store (a

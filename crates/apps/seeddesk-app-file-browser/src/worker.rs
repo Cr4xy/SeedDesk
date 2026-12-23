@@ -17,9 +17,12 @@ use seeddesk_wait::Changes;
 
 use crate::app::{Outcome, Request};
 use crate::archive::{self, Extraction};
+use crate::conflict::{Answer, Conflict, Operation, Resolver};
 use crate::devices;
 use crate::files;
+use crate::recovery::{History, Journal};
 use crate::removable_devices_protocol as dev;
+use crate::transfer::Step;
 mod foreground;
 mod git_lane;
 mod moves;
@@ -50,6 +53,9 @@ pub const LAUNCH_ARGUMENT: &str = "--seeddesk-launch";
 const LAUNCH_STARTED: &str = "started";
 const LAUNCH_REFUSED: &str = "refused ";
 const SILENT_LAUNCH: &str = "nothing came back from the attempt to start it";
+const NOT_A_PROGRAM: &str = "it is not in a form this machine can run";
+const RUN_REFUSED: &str = "the system would not let it be run";
+const NOTHING_TO_RUN: &str = "it is no longer there, or the program it names to run it with is not";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
@@ -64,6 +70,7 @@ pub enum Event {
         identity: u64,
         result: Box<Result<dev::Reply, String>>,
     },
+    Properties(crate::file_properties::Found),
     FilePermissionsInspected {
         inspection: u64,
         path: PathBuf,
@@ -93,6 +100,9 @@ pub enum Event {
         from: Vec<PathBuf>,
         into: PathBuf,
     },
+    /// Something has the name an item of the running operation needs. The file worker waits until
+    /// the question is answered or every copy of it is dropped, which stops the operation.
+    Conflict(Box<crate::app::Question>),
     SearchBatch {
         generation: u64,
         entries: Vec<files::Entry>,
@@ -169,13 +179,16 @@ pub enum Event {
         path: PathBuf,
         exists: Result<bool, String>,
     },
+    /// The answer to [`Request::FindFreeName`]; nothing where the folder could not say.
+    FreeNameFound {
+        request: u64,
+        name: Option<String>,
+    },
     LinkResolved {
         request: u64,
         entry: files::Entry,
     },
-    TransferProgress {
-        bytes: u64,
-    },
+    TransferProgress(Transfer),
     History(bool),
     TrashListed {
         request: u64,
@@ -198,6 +211,7 @@ pub enum Event {
         reading: Option<Box<crate::git::Reading>>,
     },
     PlacesDiscovered(crate::places::Discovered),
+    Pinned(crate::pinned::Found),
     CouldNotOpen {
         path: PathBuf,
         reason: String,
@@ -232,7 +246,68 @@ pub enum Event {
     Progress {
         percent: u8,
     },
+    /// How many files and folders a permanent deletion has removed so far. How many there are
+    /// in all is not known without walking them all first, so it is never claimed.
+    Deleted {
+        entries: u64,
+    },
     Done(Outcome),
+}
+
+/// Which part of a transfer is running.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TransferPhase {
+    /// An ordinary copy, done once its bytes are written.
+    Copying,
+    /// The first half of a move between filesystems.
+    CopyingToMove,
+    /// Its second half: the copy is compared with the original.
+    Verifying,
+}
+
+/// How far a copy, or a move that copies, has got across all its items.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Transfer {
+    pub phase: TransferPhase,
+    /// Bytes written so far.
+    pub bytes: u64,
+    /// Bytes compared so far; a plain copy compares none.
+    pub verified: u64,
+    /// Bytes all items hold together, when every one could be measured.
+    pub bytes_total: Option<u64>,
+    /// The entry being worked on, by its own name.
+    pub name: Option<String>,
+}
+
+impl Transfer {
+    /// Every byte moved or compared: what a speed is measured over.
+    pub const fn worked(&self) -> u64 {
+        self.bytes.saturating_add(self.verified)
+    }
+
+    /// The bytes this phase has been through.
+    pub const fn done(&self) -> u64 {
+        match self.phase {
+            TransferPhase::Verifying => self.verified,
+            TransferPhase::Copying | TransferPhase::CopyingToMove => self.bytes,
+        }
+    }
+
+    /// The whole operation in percent, a move's comparing counting as much as
+    /// its copying. `None` while there is nothing to measure it against.
+    pub fn percent(&self) -> Option<u8> {
+        let total = self.bytes_total.filter(|total| *total > 0)?;
+        let (done, all) = match self.phase {
+            TransferPhase::Copying => (self.bytes.min(total), u128::from(total)),
+            TransferPhase::CopyingToMove | TransferPhase::Verifying => (
+                self.bytes
+                    .min(total)
+                    .saturating_add(self.verified.min(total)),
+                u128::from(total) * 2,
+            ),
+        };
+        u8::try_from(u128::from(done) * 100 / all).ok()
+    }
 }
 
 /// What the worker sends its events through. The window's event loop is woken
@@ -242,31 +317,41 @@ pub type Events = dyn Fn(Event) -> bool + Send;
 // The forwarding sink is borrowed and invoked only on this worker thread.
 type LocalEvents<'a> = dyn Fn(Event) -> bool + 'a;
 
-/// Run the file worker on this thread until its channel closes, for tests:
-/// only the requests the router hands the file worker are answered here. The
-/// router answers checks with [`check_answer`] and the rest on their own lanes.
+/// Run the file worker on this thread until its channel closes, for tests. What the router would
+/// hand to the checks executor beside it is answered here in turn, so that one thread serves a
+/// whole window; checks have [`check_answer`], and the rest have lanes of their own.
 #[cfg(any(test, feature = "test-support"))]
 pub fn run(commands: &Receiver<Request>, send: &Events) {
+    let started = Started::default();
     run_cancellable(
-        commands,
+        &|| loop {
+            let request = commands.recv().ok()?;
+            // The window's own folder has a lane as well, which this stands in for.
+            if !is_light(&request) && !reads_folders(&request) {
+                return Some(request);
+            }
+            if answer_light(request, &started).is_some_and(|event| !send(event)) {
+                return None;
+            }
+        },
         send,
         &std::sync::atomic::AtomicBool::new(false),
         &std::sync::Mutex::new(crate::remote_places::CopyFence::default()),
+        &Readings::default(),
     );
 }
 
 fn run_cancellable(
-    commands: &Receiver<Request>,
+    commands: &dyn Fn() -> Option<Request>,
     send: &LocalEvents<'_>,
     cancelled: &std::sync::atomic::AtomicBool,
     copy_fence: &std::sync::Mutex<crate::remote_places::CopyFence>,
+    readings: &Readings,
 ) {
-    let mut started: Vec<Child> = Vec::new();
     let mut history = crate::recovery::History::default();
     loop {
-        let request = match commands.recv() {
-            Ok(request) => request,
-            Err(_) => return,
+        let Some(request) = commands() else {
+            return;
         };
         let operation_cancel = match &request {
             Request::FileOperation(operation) => Some(operation.cancellation()),
@@ -318,13 +403,10 @@ fn run_cancellable(
                     std::fs::canonicalize(from).is_ok_and(|path| fence.projected(&path))
                 })
             {
-                if !send(Event::Done(failed("Use Import for a remote file. Copying device folders as a whole is unavailable.".into()))) { return; }
+                if !send(Event::Done(failed(ui::text("Use Import for a remote file. Copying device folders as a whole is unavailable.").into()))) { return; }
                 continue;
             }
         }
-        // Reap launched child processes opportunistically instead of waiting on them; periodic
-        // window requests keep this loop turning to clear zombies.
-        collect(&mut started);
         match moves::question(&request) {
             Ok(Some(question)) => {
                 if !send(question) {
@@ -333,7 +415,7 @@ fn run_cancellable(
                 continue;
             }
             Err(reason) => {
-                if !send(Event::Done(failed(reason))) {
+                if !send(Event::Done(failed_presented(reason))) {
                     return;
                 }
                 continue;
@@ -349,14 +431,6 @@ fn run_cancellable(
                     result,
                 }
             }
-            Request::InspectFilePermissions { inspection, path } => {
-                let result = crate::file_permissions::Selection::inspect(&path);
-                Event::FilePermissionsInspected {
-                    inspection,
-                    path,
-                    result,
-                }
-            }
             Request::ApplyFilePermissions {
                 inspection,
                 selection,
@@ -364,7 +438,7 @@ fn run_cancellable(
             } => {
                 let result = selection.apply(mode);
                 let outcome = match &result {
-                    Ok(_) => done("Permissions updated.".into()),
+                    Ok(_) => done_owned(ui::key("permissions.updated")),
                     Err(reason) => failed(reason.clone()),
                 };
                 if !send(Event::FilePermissionsApplied { inspection, result }) {
@@ -383,33 +457,18 @@ fn run_cancellable(
                 let outcome = match result {
                     Ok(status) => match status.state {
                         crate::gvfs_protocol::ImportState::Complete if status.published => Outcome {
-                            message: format!("Imported {} ({}). The device's original was unchanged.", files::display_name(&destination), files::format_size(status.bytes)),
+                            message: ui::format("import.done", &[("name", &files::display_name(&destination)), ("size", &files::format_size(status.bytes))]),
                             failed: false, open: destination.parent().map(Path::to_path_buf),
                             ..Outcome::default()
                         },
-                        crate::gvfs_protocol::ImportState::Cancelled => failed(format!("Import cancelled. Partial output remains at {}.", status.partial.display())),
-                        crate::gvfs_protocol::ImportState::Failed { failure } if status.published => failed(format!("The file was published at {}, but confirmation failed: {} Check that local file before trying again.", status.destination.display(), failure.message)),
-                        crate::gvfs_protocol::ImportState::Failed { failure } => failed(format!("Import failed: {} Partial output remains at {}.", failure.message, status.partial.display())),
-                        _ => failed("The import did not confirm completion. Check the local folder before trying again.".into()),
+                        crate::gvfs_protocol::ImportState::Cancelled => failed(with_path("import.cancelled", &status.partial, "")),
+                        crate::gvfs_protocol::ImportState::Failed { failure } if status.published => failed(with_path("import.unconfirmed", &status.destination, &failure.message)),
+                        crate::gvfs_protocol::ImportState::Failed { failure } => failed(with_path("import.failed", &status.partial, &failure.message)),
+                        _ => failed(ui::text("The import did not confirm completion. Check the local folder before trying again.").into()),
                     },
-                    Err(reason) => failed(format!("Import completion could not be confirmed: {reason} Check the destination folder for a partial file.")),
+                    Err(reason) => failed(ui::format_or_detail("import.unknown", &[("reason", &reason)], "Import completion could not be confirmed", reason.clone())),
                 };
                 Event::Done(outcome)
-            }
-            Request::RemoteListing {
-                request,
-                path,
-                object,
-                ..
-            } => {
-                let result = crate::remote_places::list(&path, &object, &|| false)
-                    .and_then(|listing| listing.ok_or("The folder listing was cancelled.".into()));
-                Event::RemoteListed {
-                    request,
-                    path,
-                    object,
-                    result,
-                }
             }
             Request::CrossVolumeMove { from, into } => {
                 if identity.is_none() {
@@ -425,49 +484,35 @@ fn run_cancellable(
             }
             Request::FileOperation(_) => unreachable!("nested file operation was not admitted"),
             Request::ReleaseDeviceHistory { identity } => {
+                readings.settle();
                 history = crate::recovery::History::default();
                 Event::DeviceHistoryReleased { identity }
             }
             Request::ClearHistory => {
+                readings.settle();
                 history = crate::recovery::History::default();
                 Event::History(false)
             }
             Request::Copy { from, into } => {
                 let share = copy_fence.lock().unwrap().changeable_destination(&into);
-                if !copy_items(&[from], &into, share.as_ref(), send, cancelled) {
+                if !copy_items(
+                    &[from],
+                    &into,
+                    share.as_ref(),
+                    &mut history,
+                    send,
+                    cancelled,
+                ) {
                     return;
                 }
                 continue;
             }
             Request::CopyMany { from, into } => {
                 let share = copy_fence.lock().unwrap().changeable_destination(&into);
-                if !copy_items(&from, &into, share.as_ref(), send, cancelled) {
+                if !copy_items(&from, &into, share.as_ref(), &mut history, send, cancelled) {
                     return;
                 }
                 continue;
-            }
-            Request::InspectReplacements {
-                request,
-                folder,
-                names,
-            } => {
-                let existing = inspect_replacements(&folder, &names, |path| {
-                    std::fs::symlink_metadata(path).map(|_| ())
-                });
-                Event::ReplacementsInspected {
-                    request,
-                    folder,
-                    existing,
-                }
-            }
-            Request::ListDirectory { request, path, .. } => {
-                // A folder-tree branch must know which links are folders.
-                let entries = files::list_detailed(&path, files::LinkPolicy::Follow);
-                Event::DirectoryListed {
-                    request,
-                    path,
-                    entries,
-                }
             }
             Request::Create {
                 directory,
@@ -492,36 +537,6 @@ fn run_cancellable(
                         &[("name", &files::display_name(&path))],
                     )),
                     Err(error) => failed_presented(error),
-                })
-            }
-            Request::Open {
-                path,
-                activation_token,
-                checks,
-            } => match crate::open_file::open_checked(&path, activation_token.as_deref(), checks) {
-                Ok(Some(question)) => Event::AskBeforeOpening { path, question },
-                Ok(None) => Event::Done(done_owned(ui::owned(
-                    "Opened {name}.",
-                    &[("name", &files::display_name(&path))],
-                ))),
-                Err(reason) => Event::CouldNotOpen { path, reason },
-            },
-            Request::Run {
-                path,
-                activation_token,
-            } => {
-                let name = files::display_name(&path);
-                Event::Done(match start_program(&path, activation_token.as_deref()) {
-                    Ok(program) => {
-                        started.push(program);
-                        done_owned(ui::owned("Started {name}.", &[("name", &name)]))
-                    }
-                    Err(reason) => failed(ui::format_or_detail(
-                        "{name} did not start: {reason}",
-                        &[("name", &name), ("reason", &reason)],
-                        "File operation failed",
-                        format!("{name}\n{reason}"),
-                    )),
                 })
             }
             Request::CreateArchive { from, destination } => {
@@ -550,7 +565,11 @@ fn run_cancellable(
             } => {
                 let wrong = password.is_some();
                 let name = files::display_name(&path);
-                match archive::extract_cancellable_presented(
+                let was_available = history.available();
+                let mut ask = |conflict: &Conflict| ask_window(send, conflict);
+                let mut resolver = Resolver::new(Operation::Extract, &mut ask);
+                let mut journal = Journal::new(&mut history);
+                let extracted = archive::extract_resolved(
                     &path,
                     &into,
                     password.as_deref(),
@@ -558,12 +577,33 @@ fn run_cancellable(
                         send(Event::Progress { percent });
                     },
                     cancelled,
-                ) {
-                    Ok(Extraction::Done(open)) => Event::Done(Outcome::localized(
-                        ui::owned("Extracted {name}.", &[("name", &name)]),
+                    &mut resolver,
+                    &mut journal,
+                );
+                let notes = what_was_resolved(&resolver, &mut journal, "undo.batch.partial.copied");
+                journal.finish();
+                if history.available() != was_available
+                    && !send(Event::History(history.available()))
+                {
+                    return;
+                }
+                match extracted {
+                    Ok(Extraction::Done(open)) => Event::Done(finish_history_outcome(
+                        Outcome::localized(
+                            ui::owned("Extracted {name}.", &[("name", &name)]),
+                            false,
+                            Some(open),
+                            None,
+                        ),
+                        Vec::new(),
+                        notes,
+                        true,
+                    )),
+                    Ok(Extraction::Skipped) => Event::Done(finish_history_outcome(
+                        Outcome::default(),
+                        Vec::new(),
+                        notes,
                         false,
-                        Some(open),
-                        None,
                     )),
                     Ok(Extraction::PasswordNeeded) => Event::ArchivePasswordNeeded {
                         archive: path,
@@ -573,41 +613,37 @@ fn run_cancellable(
                     Err(reason) => Event::Done(failed_presented(reason)),
                 }
             }
-            Request::ComparePictures(paths) => Event::Done(match compare_pictures(&paths) {
-                Ok(()) => done_owned(ui::key("Opened pictures in Notepad.")),
-                Err(reason) => failed(reason),
-            }),
-            Request::OpenSeedTerm { directory } => {
-                Event::TerminalOpened(crate::open_terminal::open_seedterm(&directory))
-            }
-            Request::TrashList { request } => Event::TrashListed {
-                request,
-                listing: crate::trash::list(),
-            },
-            Request::OpenWithProgramsOwned { request, path } => Event::OpenWithProgramsOwned {
-                request,
-                result: crate::open_with::programs(&path),
-                path,
-            },
-            Request::OpenWith {
-                path,
-                mime_type,
-                program,
-                always,
-            } => Event::OpenedWith {
-                result: crate::open_with::open(&path, &mime_type, &program, always),
-                path,
-            },
             other => {
                 // Cancel work if the window channel closes (`listening`), and check
                 // `history.available()` before and after since any operation can change Undo state.
                 let was_available = history.available();
                 let listening = std::sync::atomic::AtomicBool::new(true);
-                let outcome = perform_with_history(other, &mut history, &mut |percent| {
-                    if listening.load(Ordering::Relaxed) {
-                        listening.store(send(Event::Progress { percent }), Ordering::Relaxed);
+                let say = |event| {
+                    if listening.load(Ordering::Relaxed) && !send(event) {
+                        listening.store(false, Ordering::Relaxed);
+                        // Nobody is left to read the rest of it.
+                        cancelled.store(true, Ordering::Relaxed);
                     }
-                });
+                };
+                let mut said = None;
+                let outcome = perform_controlled(
+                    other,
+                    &mut history,
+                    Control {
+                        cancelled,
+                        ask: Some(&mut |conflict| ask_window(send, conflict)),
+                        progress: &mut |percent| say(Event::Progress { percent }),
+                        deleted: &mut |entries| {
+                            let now = Instant::now();
+                            if said.is_none_or(|last| {
+                                now.saturating_duration_since(last) >= ByteProgress::EVERY
+                            }) {
+                                said = Some(now);
+                                say(Event::Deleted { entries });
+                            }
+                        },
+                    },
+                );
                 if !listening.load(Ordering::Relaxed)
                     || (was_available != history.available()
                         && !send(Event::History(history.available())))
@@ -623,38 +659,359 @@ fn run_cancellable(
     }
 }
 
+/// Work that changes no file and that somebody is waiting for: the folders of the sidebar, the
+/// Trash list, and opening or starting something. A copy that takes an hour holds none of it up.
+fn is_light(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::ListDirectory {
+            owner: crate::app::ListOwner::Tree,
+            ..
+        } | Request::RemoteListing {
+            owner: crate::app::ListOwner::Tree,
+            ..
+        } | Request::InspectReplacements { .. }
+            | Request::TrashList { .. }
+            | Request::Open { .. }
+            | Request::Run { .. }
+            | Request::OpenWithProgramsOwned { .. }
+            | Request::OpenWith { .. }
+            | Request::OpenSeedTerm { .. }
+            | Request::ComparePictures(_)
+    )
+}
+
+/// The programs this window started and has not seen end.
+type Started = std::sync::Arc<std::sync::Mutex<Vec<Child>>>;
+
+fn answer_light(request: Request, started: &Started) -> Option<Event> {
+    Some(match request {
+        Request::RemoteListing {
+            request,
+            path,
+            object,
+            ..
+        } => {
+            let result =
+                crate::remote_places::list(&path, &object, &|| false).and_then(|listing| {
+                    listing.ok_or(ui::text("The folder listing was cancelled.").into())
+                });
+            Event::RemoteListed {
+                request,
+                path,
+                object,
+                result,
+            }
+        }
+        Request::InspectReplacements {
+            request,
+            folder,
+            names,
+        } => {
+            let existing = inspect_replacements(&folder, &names, |path| {
+                std::fs::symlink_metadata(path).map(|_| ())
+            });
+            Event::ReplacementsInspected {
+                request,
+                folder,
+                existing,
+            }
+        }
+        Request::ListDirectory { request, path, .. } => {
+            // A folder-tree branch must know which links are folders.
+            let entries = files::list_detailed(&path, files::LinkPolicy::Follow);
+            Event::DirectoryListed {
+                request,
+                path,
+                entries,
+            }
+        }
+        Request::Open {
+            path,
+            activation_token,
+            checks,
+        } => match crate::open_file::open_checked(&path, activation_token.as_deref(), checks) {
+            Ok(Some(question)) => Event::AskBeforeOpening { path, question },
+            Ok(None) => Event::Done(done_owned(ui::owned(
+                "Opened {name}.",
+                &[("name", &files::display_name(&path))],
+            ))),
+            Err(reason) => Event::CouldNotOpen { path, reason },
+        },
+        Request::Run {
+            path,
+            activation_token,
+        } => {
+            let name = files::display_name(&path);
+            Event::Done(match start_program(&path, activation_token.as_deref()) {
+                Ok(program) => {
+                    let mut running = started.lock().unwrap();
+                    collect(&mut running);
+                    running.push(program);
+                    drop(running);
+                    done_owned(ui::owned("Started {name}.", &[("name", &name)]))
+                }
+                Err(reason) => {
+                    let reason = launch_reason(&reason);
+                    failed(ui::format_or_detail(
+                        "{name} did not start: {reason}",
+                        &[("name", &name), ("reason", reason)],
+                        "File operation failed",
+                        format!("{name}\n{reason}"),
+                    ))
+                }
+            })
+        }
+        Request::ComparePictures(paths) => Event::Done(match compare_pictures(&paths) {
+            Ok(()) => done_owned(ui::key("Opened pictures in Notepad.")),
+            Err(reason) => failed(reason),
+        }),
+        Request::OpenSeedTerm { directory } => {
+            Event::TerminalOpened(crate::open_terminal::open_seedterm(&directory))
+        }
+        Request::TrashList { request } => Event::TrashListed {
+            request,
+            listing: crate::trash::list(),
+        },
+        Request::OpenWithProgramsOwned { request, path } => Event::OpenWithProgramsOwned {
+            request,
+            result: crate::open_with::programs(&path),
+            path,
+        },
+        Request::OpenWith {
+            path,
+            mime_type,
+            program,
+            always,
+        } => Event::OpenedWith {
+            result: crate::open_with::open(&path, &mime_type, &program, always),
+            path,
+        },
+        _ => return None,
+    })
+}
+
+/// What a light request is told when nothing could be started for it.
+fn light_unstarted(request: Request) -> Option<Event> {
+    let reason = ui::text("check.unstarted").to_owned();
+    Some(match request {
+        Request::ListDirectory { request, path, .. } => Event::DirectoryListed {
+            request,
+            path,
+            entries: Err(reason),
+        },
+        Request::RemoteListing {
+            request,
+            path,
+            object,
+            ..
+        } => Event::RemoteListed {
+            request,
+            path,
+            object,
+            result: Err(reason),
+        },
+        Request::InspectReplacements {
+            request, folder, ..
+        } => Event::ReplacementsInspected {
+            request,
+            folder,
+            existing: Err(reason),
+        },
+        Request::TrashList { request } => Event::TrashListed {
+            request,
+            listing: crate::trash::Listing {
+                failures: vec![reason],
+                unreadable: vec![crate::trash::UnreadableLocation::All],
+                ..crate::trash::Listing::default()
+            },
+        },
+        Request::Open { path, .. } => Event::CouldNotOpen { path, reason },
+        Request::OpenWithProgramsOwned { request, path } => Event::OpenWithProgramsOwned {
+            request,
+            path,
+            result: Err(reason),
+        },
+        Request::OpenWith { path, .. } => Event::OpenedWith {
+            path,
+            result: Err(reason),
+        },
+        Request::OpenSeedTerm { .. } => Event::TerminalOpened(Err(reason)),
+        Request::Run { .. } | Request::ComparePictures(_) => Event::Done(failed(reason)),
+        _ => return None,
+    })
+}
+
+/// The folders and Trash lists being read now. Undo lets go of a drive so that it can be put
+/// away, which waits for the readings that were already under way, as it did when they shared
+/// the file worker.
+#[derive(Default)]
+struct Readings {
+    state: std::sync::Mutex<(u64, std::collections::BTreeSet<u64>)>,
+    changed: std::sync::Condvar,
+}
+
+/// One reading under way, until it is dropped.
+struct Reading {
+    readings: std::sync::Arc<Readings>,
+    serial: u64,
+}
+
+impl Readings {
+    fn begin(self: &std::sync::Arc<Self>) -> Reading {
+        let mut state = self.state.lock().unwrap();
+        state.0 += 1;
+        let serial = state.0;
+        state.1.insert(serial);
+        Reading {
+            readings: std::sync::Arc::clone(self),
+            serial,
+        }
+    }
+
+    /// Wait for every reading that began before this call.
+    fn settle(&self) {
+        let mut state = self.state.lock().unwrap();
+        let before = state.0;
+        while state.1.first().is_some_and(|serial| *serial <= before) {
+            state = self.changed.wait(state).unwrap();
+        }
+    }
+}
+
+impl Drop for Reading {
+    fn drop(&mut self) {
+        self.readings.state.lock().unwrap().1.remove(&self.serial);
+        self.readings.changed.notify_all();
+    }
+}
+
+fn reads_folders(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::ListDirectory { .. } | Request::RemoteListing { .. } | Request::TrashList { .. }
+    )
+}
+
+/// Adds up what a transfer's engine reports and tells the window at most
+/// every [`Self::EVERY`].
 pub(super) struct ByteProgress {
-    bytes: u64,
+    state: Transfer,
     last: Option<Instant>,
+    every: Duration,
     pub(super) listening: bool,
 }
 
 impl ByteProgress {
-    pub(super) fn new() -> Self {
+    const EVERY: Duration = Duration::from_millis(100);
+
+    pub(super) fn new(phase: TransferPhase) -> Self {
         Self {
-            bytes: 0,
+            state: Transfer {
+                phase,
+                bytes: 0,
+                verified: 0,
+                bytes_total: None,
+                name: None,
+            },
             last: None,
+            every: Self::EVERY,
             listening: true,
         }
     }
 
+    /// The same, telling the window every single report.
+    #[cfg(test)]
+    pub(super) fn unthrottled(phase: TransferPhase) -> Self {
+        Self {
+            every: Duration::ZERO,
+            ..Self::new(phase)
+        }
+    }
+
+    /// Everything the operation will write, once all of it was measured.
+    pub(super) fn measured(&mut self, total: Option<u64>) {
+        self.state.bytes_total = total;
+        // The next report is the first that can say how much is left.
+        self.last = None;
+    }
+
+    /// Whether the bytes themselves say how far the operation is, so that the
+    /// count of finished items need not.
+    pub(super) fn counts_bytes(&self) -> bool {
+        self.state.percent().is_some()
+    }
+
     pub(super) fn record(
         &mut self,
-        amount: u64,
+        step: Step<'_>,
         send: &LocalEvents<'_>,
         cancelled: &std::sync::atomic::AtomicBool,
     ) -> bool {
-        self.bytes = self.bytes.saturating_add(amount);
+        let state = &mut self.state;
+        let shown = |name: &std::ffi::OsStr| {
+            crate::hidden_characters::on_one_line(&name.to_string_lossy()).into_owned()
+        };
+        match step {
+            Step::Check => {}
+            Step::Copying(name) => {
+                if state.phase == TransferPhase::Verifying {
+                    state.phase = TransferPhase::CopyingToMove;
+                }
+                state.name = Some(shown(name));
+            }
+            Step::Wrote(bytes) => state.bytes = state.bytes.saturating_add(bytes),
+            Step::Discarded(bytes) => state.bytes = state.bytes.saturating_sub(bytes),
+            Step::Skipped(bytes) => {
+                state.bytes_total = state.bytes_total.map(|total| total.saturating_sub(bytes));
+            }
+            Step::Verifying(name) => {
+                state.phase = TransferPhase::Verifying;
+                state.name = Some(shown(name));
+            }
+            Step::Compared(bytes) => state.verified = state.verified.saturating_add(bytes),
+        }
         let now = Instant::now();
         if self
             .last
-            .is_none_or(|last| now.saturating_duration_since(last) >= Duration::from_millis(100))
+            .is_none_or(|last| now.saturating_duration_since(last) >= self.every)
         {
-            self.listening = send(Event::TransferProgress { bytes: self.bytes });
+            self.listening = send(Event::TransferProgress(self.state.clone()));
             self.last = Some(now);
         }
         self.listening && !cancelled.load(Ordering::Relaxed)
     }
+}
+
+/// Put one question to the window and wait for its answer, however long the person takes. A window
+/// that closed, or that stopped the operation, answers nothing.
+fn ask_window(send: &LocalEvents<'_>, conflict: &Conflict) -> Option<Answer> {
+    let (question, answer) = crate::app::Question::new(conflict.clone());
+    if !send(Event::Conflict(Box::new(question))) {
+        return None;
+    }
+    answer.recv().ok().flatten()
+}
+
+/// What the answers of a finished operation left to say: what was left out, and that what was
+/// replaced can be brought back.
+pub(super) fn what_was_resolved(
+    resolver: &Resolver<'_>,
+    journal: &mut Journal<'_>,
+    partial: &'static str,
+) -> Vec<ui::Presented> {
+    let mut notes = std::mem::take(&mut journal.notes);
+    if resolver.skipped > 0 {
+        notes.push(ui::counted("conflict.skipped", resolver.skipped, &[]).into());
+    }
+    if journal.replaced() {
+        notes.push(ui::key("conflict.undo").into());
+    }
+    if journal.dropped() > 0 {
+        // How many of its latest items Undo can still put back.
+        notes.push(ui::counted(partial, journal.len(), &[]).into());
+    }
+    notes
 }
 
 /// Copies `from` into `into`. A writable network share or phone, named by
@@ -663,21 +1020,75 @@ fn copy_items(
     from: &[PathBuf],
     into: &Path,
     share: Option<&crate::gvfs_protocol::ObjectRef>,
+    history: &mut History,
     send: &LocalEvents<'_>,
     cancelled: &std::sync::atomic::AtomicBool,
 ) -> bool {
-    let mut progress_state = ByteProgress::new();
+    let was_available = history.available();
+    let mut ask = |conflict: &Conflict| ask_window(send, conflict);
+    let mut resolver = Resolver::new(Operation::Copy, &mut ask);
+    let mut journal = Journal::new(history);
+    let outcome = copy_each(
+        from,
+        into,
+        share,
+        &mut resolver,
+        &mut journal,
+        send,
+        cancelled,
+    );
+    journal.finish();
+    let Some(outcome) = outcome else {
+        return false;
+    };
+    (history.available() == was_available || send(Event::History(history.available())))
+        && send(Event::Done(outcome))
+}
+
+/// The outcome, or nothing when nobody listens any more.
+fn copy_each(
+    from: &[PathBuf],
+    into: &Path,
+    share: Option<&crate::gvfs_protocol::ObjectRef>,
+    resolver: &mut Resolver<'_>,
+    journal: &mut Journal<'_>,
+    send: &LocalEvents<'_>,
+    cancelled: &std::sync::atomic::AtomicBool,
+) -> Option<Outcome> {
+    let mut progress_state = ByteProgress::new(TransferPhase::Copying);
     let mut completed = 0;
     let mut last_landed = None;
     // Each destination filesystem is learnt once per batch.
     let mut plans = files::CopyPlans::default();
+    // Every item is measured before the first is copied, so the meter knows
+    // the whole of it. One that cannot be measured leaves no total: its own
+    // copy says why.
+    let total = from
+        .iter()
+        .map(|source| {
+            plans.measure(source, &mut |step| {
+                progress_state.record(step, send, cancelled)
+            })
+        })
+        .sum::<Option<u64>>();
+    if !progress_state.listening {
+        return None;
+    }
+    progress_state.measured(total);
     // What completed copies could not keep; said after the outcome however
     // the batch ends, never instead of it.
     let mut cleanup = Vec::new();
     let mut metadata_noted = false;
-    for source in from {
+    let mut listed = ShareNames::default();
+    for (index, source) in from.iter().enumerate() {
+        resolver.more = index + 1 < from.len();
         if cancelled.load(Ordering::Relaxed) {
-            return send(Event::Done(failed_presented(with_copy_cleanup(
+            cleanup.extend(what_was_resolved(
+                resolver,
+                journal,
+                "undo.batch.partial.copied",
+            ));
+            return Some(failed_presented(with_copy_cleanup(
                 ui::contextual(
                     ui::counted(
                         "copy.partial",
@@ -687,41 +1098,61 @@ fn copy_items(
                     ui::Presented::from(ui::key("Copy cancelled.")),
                 ),
                 cleanup,
-            ))));
+            )));
         }
         if from.len() > 1
+            && !progress_state.counts_bytes()
             && !send(Event::Progress {
-                percent: share_of(completed, from.len()),
+                percent: share_of(index, from.len()),
             })
         {
-            return false;
+            return None;
         }
-        let mut progress = |amount| progress_state.record(amount, send, cancelled);
+        let mut progress = |step: Step<'_>| progress_state.record(step, send, cancelled);
         let result = match share {
             Some(destination) => {
-                crate::share_write::upload(source, into, destination, &mut progress).map(|landed| {
-                    files::Finished {
+                // The share's owner writes whole items and names none inside.
+                progress(Step::copying(source));
+                crate::share_write::upload_resolved(
+                    source,
+                    into,
+                    destination,
+                    &mut |source, folder, into, fresh| {
+                        listed.resolve(resolver, source, folder, into, fresh)
+                    },
+                    &mut |bytes| progress(Step::Wrote(bytes)),
+                )
+                .map(|landed| {
+                    landed.map(|landed| files::Finished {
                         destination: landed,
                         metadata_kept: true,
                         notes: Vec::new(),
-                    }
+                    })
                 })
             }
-            None => files::copy_detailed(source, into, &mut progress, &mut plans),
+            None => {
+                files::copy_resolved(source, into, &mut progress, &mut plans, resolver, journal)
+            }
         };
         if !progress_state.listening {
-            return false;
+            return None;
         }
         // A copy that failed stops the batch: what follows is not started.
         match result {
-            Ok(finished) => {
+            Ok(None) => {}
+            Ok(Some(finished)) => {
                 completed += 1;
                 last_landed = Some(finished.destination);
                 note_metadata(&mut cleanup, &mut metadata_noted, finished.metadata_kept);
                 cleanup.extend(finished.notes);
             }
             Err(error) => {
-                return send(Event::Done(failed_presented(with_copy_cleanup(
+                cleanup.extend(what_was_resolved(
+                    resolver,
+                    journal,
+                    "undo.batch.partial.copied",
+                ));
+                return Some(failed_presented(with_copy_cleanup(
                     ui::contextual(
                         ui::counted(
                             "copy.partial",
@@ -731,9 +1162,23 @@ fn copy_items(
                         error,
                     ),
                     cleanup,
-                ))))
+                )));
             }
         }
+    }
+    cleanup.extend(what_was_resolved(
+        resolver,
+        journal,
+        "undo.batch.partial.copied",
+    ));
+    if completed == 0 {
+        // Everything was left out, so what was left out is all there is to say.
+        return Some(finish_history_outcome(
+            Outcome::default(),
+            Vec::new(),
+            cleanup,
+            false,
+        ));
     }
     let detail = last_landed.as_deref().unwrap_or(into).display().to_string();
     let message = if from.len() == 1 {
@@ -755,7 +1200,65 @@ fn copy_items(
             detail,
         )
     };
-    send(Event::Done(done_owned(with_copy_cleanup(message, cleanup))))
+    Some(done_owned(with_copy_cleanup(message, cleanup)))
+}
+
+/// What stands in the folders of a network share or phone an upload goes to, as their owner lists
+/// them: nothing there is ever looked at through the bridge.
+#[derive(Default)]
+struct ShareNames(std::collections::HashMap<PathBuf, Vec<files::Entry>>);
+
+impl ShareNames {
+    /// Whether `source` can take its name in `folder`, asking the person when it is taken.
+    /// `fresh` is for a name the share itself said was taken.
+    fn resolve(
+        &mut self,
+        resolver: &mut Resolver<'_>,
+        source: &Path,
+        folder: &crate::gvfs_protocol::ObjectRef,
+        into: &Path,
+        fresh: bool,
+    ) -> Result<crate::share_write::Place, String> {
+        use crate::conflict::{Choice, Kind, Replacement, Side};
+        use crate::share_write::Place;
+        if fresh || !self.0.contains_key(into) {
+            let listing = crate::remote_places::list(into, folder, &|| false)?
+                .ok_or(ui::text("The folder listing was cancelled."))?;
+            self.0.insert(into.to_owned(), listing.entries);
+        }
+        let name = files::display_name(source);
+        let Some(existing) = self.0[into].iter().find(|entry| entry.name == name) else {
+            // A share that calls a name taken without listing it still gets a free one.
+            return Ok(if fresh { Place::Number } else { Place::Free });
+        };
+        let metadata = std::fs::symlink_metadata(source).map_err(|error| error.to_string())?;
+        let source = Side::of(source.to_owned(), &metadata);
+        let kind = if existing.is_directory() {
+            Kind::Directory
+        } else {
+            Kind::File
+        };
+        let conflict = Conflict {
+            operation: resolver.operation,
+            can_merge: source.kind == Kind::Directory && kind == Kind::Directory,
+            // Shares keep no Trash.
+            replacement: Replacement::NoTrash,
+            more: resolver.more,
+            source,
+            existing: Side {
+                path: into.join(&name),
+                kind,
+                size: (kind == Kind::File).then_some(existing.size),
+                modified: existing.modified,
+            },
+        };
+        match resolver.resolve(&conflict) {
+            None => Err(ui::text("Copy cancelled.").into()),
+            Some(Choice::KeepBoth) => Ok(Place::Number),
+            Some(Choice::Merge) => Ok(Place::Merge),
+            Some(Choice::Skip | Choice::Replace) => Ok(Place::Skip),
+        }
+    }
 }
 
 /// A copy outcome followed by what its completed copies could not keep.
@@ -799,15 +1302,63 @@ pub(super) fn finish_history_outcome(
     }
 }
 
+/// How a running request is stopped and followed.
+pub(crate) struct Control<'a> {
+    pub cancelled: &'a std::sync::atomic::AtomicBool,
+    /// Whom a taken name is asked about; nobody means that a free one is taken instead.
+    pub ask: Option<&'a mut crate::conflict::Ask<'a>>,
+    pub progress: &'a mut crate::Progress<'a>,
+    /// Every entry a permanent deletion removed, counted over all its items.
+    pub deleted: &'a mut (dyn FnMut(u64) + 'a),
+}
+
+#[cfg(test)]
 pub(crate) fn perform_with_history(
     request: Request,
     history: &mut crate::recovery::History,
     progress: &mut crate::Progress<'_>,
 ) -> Outcome {
+    perform_controlled(
+        request,
+        history,
+        Control {
+            cancelled: &std::sync::atomic::AtomicBool::new(false),
+            ask: None,
+            progress: &mut |percent| progress(percent),
+            deleted: &mut |_| {},
+        },
+    )
+}
+
+pub(crate) fn perform_controlled(
+    request: Request,
+    history: &mut crate::recovery::History,
+    control: Control<'_>,
+) -> Outcome {
     use crate::recovery::Record;
+    let Control {
+        cancelled,
+        ask,
+        progress,
+        deleted,
+    } = control;
+    let request = match request {
+        Request::Move { from, into } => {
+            return move_each(&[from], &into, history, ask, cancelled, progress)
+        }
+        Request::MoveMany { from, into } => {
+            return move_each(&from, &into, history, ask, cancelled, progress)
+        }
+        request => request,
+    };
+    let mut entries = 0;
+    let mut removed = || {
+        entries += 1;
+        deleted(entries);
+    };
     // A single rename or move whose Undo could not be kept says only that:
     // its usual report promises Ctrl+Z.
-    let single = matches!(request, Request::Rename { .. } | Request::Move { .. });
+    let single = matches!(request, Request::Rename { .. });
     let mut warnings: Vec<ui::Presented> = Vec::new();
     // What Undo could not keep. The work itself was done, so these are
     // said briefly rather than reported as a failure.
@@ -816,8 +1367,7 @@ pub(crate) fn perform_with_history(
     // item: how many of its latest items Undo can still put back.
     let partial = match request {
         Request::Rename { .. } | Request::RenameMany { .. } => "undo.batch.partial.renamed",
-        Request::Delete { .. } | Request::DeleteMany { .. } => "undo.batch.partial.trash",
-        _ => "undo.batch.partial.moved",
+        _ => "undo.batch.partial.trash",
     };
     let mut batch = crate::recovery::Batch::default();
     let mut moved = |path: &Path,
@@ -873,6 +1423,7 @@ pub(crate) fn perform_with_history(
                 &renames,
                 Completion::Renamed,
                 None,
+                cancelled,
                 progress,
                 |(path, name)| {
                     moved(path, &mut || {
@@ -881,42 +1432,44 @@ pub(crate) fn perform_with_history(
                 },
             ),
         },
-        Request::Move { from, into } => match moved(&from, &mut || {
-            files::move_entry_presented(&from, &into).map(|p| (p, None))
-        }) {
-            Ok(()) => done_owned(ui::key("Moved. Undo: Ctrl+Z.")),
-            Err(e) => failed_presented(e),
-        },
-        Request::MoveMany { from, into } => {
-            let landing = into.clone();
-            perform_many(&from, Completion::Moved, Some(&landing), progress, |path| {
-                moved(path, &mut || {
-                    files::move_entry_presented(path, &into).map(|p| (p, None))
-                })
-            })
-        }
         Request::Delete { path } => {
             let one = [path];
-            perform_many(&one, Completion::MovedToTrash, None, progress, |path| {
+            perform_many(
+                &one,
+                Completion::MovedToTrash,
+                None,
+                cancelled,
+                progress,
+                |path| {
+                    moved(path, &mut || {
+                        crate::trash::put_presented(path).map(|i| (i.entry.path.clone(), Some(i)))
+                    })
+                },
+            )
+        }
+        Request::DeleteMany { paths } => perform_many(
+            &paths,
+            Completion::MovedToTrash,
+            None,
+            cancelled,
+            progress,
+            |path| {
                 moved(path, &mut || {
                     crate::trash::put_presented(path).map(|i| (i.entry.path.clone(), Some(i)))
                 })
-            })
-        }
-        Request::DeleteMany { paths } => {
-            perform_many(&paths, Completion::MovedToTrash, None, progress, |path| {
-                moved(path, &mut || {
-                    crate::trash::put_presented(path).map(|i| (i.entry.path.clone(), Some(i)))
-                })
-            })
-        }
+            },
+        ),
         Request::PermanentDelete { prepared } => perform_many(
             prepared.targets(),
             Completion::PermanentlyDeleted,
             None,
+            cancelled,
             progress,
             |target| {
-                let result = target.remove();
+                let result = target.remove(&mut crate::deletion::Watch {
+                    cancelled,
+                    removed: &mut removed,
+                });
                 // A failed recursive removal can still unlink a completed
                 // prefix. Held-root metadata proves exactly what was removed.
                 history.retire_deleted_roots();
@@ -927,6 +1480,7 @@ pub(crate) fn perform_with_history(
             &items,
             Completion::Restored,
             into.as_deref(),
+            cancelled,
             progress,
             |item| -> Result<(), ui::Presented> {
                 let restored = crate::trash::restore_presented(item, into.as_deref())?;
@@ -940,9 +1494,16 @@ pub(crate) fn perform_with_history(
             &items,
             Completion::PermanentlyDeleted,
             None,
+            cancelled,
             progress,
             |item| -> Result<(), ui::Presented> {
-                let result = crate::trash::purge_presented(item);
+                let result = crate::trash::purge_watched(
+                    item,
+                    &mut crate::deletion::Watch {
+                        cancelled,
+                        removed: &mut removed,
+                    },
+                );
                 history.retire_deleted_roots();
                 if let Some(warning) = result? {
                     warnings.push(warning);
@@ -968,6 +1529,69 @@ pub(crate) fn perform_with_history(
     batch.finish(history);
     warnings.extend(history.take_warnings());
     finish_history_outcome(outcome, warnings, notes, !single)
+}
+
+/// Move every item within one filesystem, asking where a name is taken.
+fn move_each(
+    from: &[PathBuf],
+    into: &Path,
+    history: &mut History,
+    ask: Option<&mut crate::conflict::Ask<'_>>,
+    cancelled: &std::sync::atomic::AtomicBool,
+    progress: &mut crate::Progress<'_>,
+) -> Outcome {
+    let mut resolver = match ask {
+        Some(ask) => Resolver::new(Operation::Move, ask),
+        None => Resolver::unasked(Operation::Move),
+    };
+    let mut journal = Journal::new(history);
+    let mut left = from.len();
+    let mut moved = 0;
+    let outcome = perform_many(
+        from,
+        Completion::Moved,
+        Some(into),
+        cancelled,
+        progress,
+        |path| {
+            left -= 1;
+            resolver.more = left > 0;
+            let placed =
+                crate::moving::move_resolved(path, into, &mut resolver, &mut journal, cancelled)?;
+            moved += usize::from(placed != crate::moving::Moved::Skipped);
+            Ok::<(), ui::Presented>(())
+        },
+    );
+    let recorded = !journal.is_empty();
+    let notes = what_was_resolved(&resolver, &mut journal, "undo.batch.partial.moved");
+    journal.finish();
+    let warnings = history.take_warnings();
+    if outcome.failed {
+        return finish_history_outcome(outcome, warnings, notes, true);
+    }
+    // A single move whose Undo could not be kept says only that: its usual report promises
+    // Ctrl+Z.
+    let outcome = match (from.len(), moved) {
+        (_, 0) => Outcome::default(),
+        (1, _) if recorded => done_owned(ui::key("Moved. Undo: Ctrl+Z.")),
+        (1, _) => done_owned(ui::counted_presented(
+            "completed.moved.into",
+            1,
+            &[("destination", &files::display_name(into))],
+            "File operation finished",
+            into.display().to_string(),
+        )),
+        (all, moved) if moved < all => done_owned(ui::counted_presented(
+            "completed.moved.into",
+            moved,
+            &[("destination", &files::display_name(into))],
+            "File operation finished",
+            into.display().to_string(),
+        )),
+        _ => outcome,
+    };
+    let keep_lead = moved > 0 && (from.len() > 1 || recorded);
+    finish_history_outcome(outcome, warnings, notes, keep_lead)
 }
 
 #[derive(Clone, Copy)]
@@ -1003,12 +1627,13 @@ impl Completion {
     }
 }
 
-/// Stop on the first error and report the completed prefix, leaving remaining items untouched so
-/// the user can see what changed and retry.
+/// Stop on the first error or when told to, and report the completed prefix, leaving remaining
+/// items untouched so the user can see what changed and retry.
 fn perform_many<T, E: Into<ui::Presented>>(
     paths: &[T],
     completion: Completion,
     into: Option<&Path>,
+    cancelled: &std::sync::atomic::AtomicBool,
     progress: &mut crate::Progress<'_>,
     mut operation: impl FnMut(&T) -> Result<(), E>,
 ) -> Outcome {
@@ -1021,12 +1646,16 @@ fn perform_many<T, E: Into<ui::Presented>>(
         // How much is behind rather than how much is under way: the item
         // about to be touched has not happened yet.
         let percent = share_of(index, paths.len());
-        if said != Some(percent) {
+        if paths.len() > 1 && said != Some(percent) {
             said = Some(percent);
             progress(percent);
         }
-        if let Err(reason) = operation(path) {
-            let reason = reason.into();
+        let result = if cancelled.load(Ordering::Relaxed) {
+            Err(ui::key("operation.stopped").into())
+        } else {
+            operation(path).map_err(Into::into)
+        };
+        if let Err(reason) = result {
             if index == 0 {
                 return failed_presented(reason);
             }
@@ -1089,6 +1718,14 @@ pub fn check_answer(request: Request) -> Result<Event, Request> {
                 result,
             }
         }
+        Request::InspectFilePermissions { inspection, path } => {
+            let result = crate::file_permissions::Selection::inspect(&path);
+            Event::FilePermissionsInspected {
+                inspection,
+                path,
+                result,
+            }
+        }
         Request::InspectDestination { request, path } => {
             let exists = match std::fs::symlink_metadata(&path) {
                 Ok(_) => Ok(true),
@@ -1101,6 +1738,15 @@ pub fn check_answer(request: Request) -> Result<Event, Request> {
                 exists,
             }
         }
+        Request::FindFreeName {
+            request,
+            folder,
+            name,
+            numbered_before,
+        } => Event::FreeNameFound {
+            request,
+            name: archive::free_name(&folder, &name, numbered_before),
+        },
         Request::InspectOwnedPath { request, path } => {
             let (exists, directory) = inspect_path(&path);
             Event::OwnedPathInspected {
@@ -1113,7 +1759,7 @@ pub fn check_answer(request: Request) -> Result<Event, Request> {
         Request::RefuseOwnedPathInspection { request, path } => Event::OwnedPathInspected {
             request,
             path,
-            exists: Err(REFUSED_PATH_INSPECTION.into()),
+            exists: Err(ui::text(REFUSED_PATH_INSPECTION).into()),
             directory: false,
         },
         request => return Err(request),
@@ -1121,7 +1767,7 @@ pub fn check_answer(request: Request) -> Result<Event, Request> {
 }
 
 fn check_unstarted(request: Request) -> Option<Event> {
-    let reason = "This check could not be started. Close and reopen the window.".to_owned();
+    let reason = ui::text("check.unstarted").to_owned();
     Some(match request {
         Request::InspectNavigation { request, path } => Event::NavigationInspected {
             request,
@@ -1137,6 +1783,15 @@ fn check_unstarted(request: Request) -> Option<Event> {
             request,
             path,
             exists: Err(reason),
+        },
+        Request::InspectFilePermissions { inspection, path } => Event::FilePermissionsInspected {
+            inspection,
+            path,
+            result: Err(reason),
+        },
+        Request::FindFreeName { request, .. } => Event::FreeNameFound {
+            request,
+            name: None,
         },
         Request::InspectOwnedPath { request, path }
         | Request::RefuseOwnedPathInspection { request, path } => Event::OwnedPathInspected {
@@ -1155,6 +1810,8 @@ fn is_check(request: &Request) -> bool {
         Request::InspectNavigation { .. }
             | Request::ReadPreview { .. }
             | Request::InspectDestination { .. }
+            | Request::FindFreeName { .. }
+            | Request::InspectFilePermissions { .. }
             | Request::InspectOwnedPath { .. }
             | Request::RefuseOwnedPathInspection { .. }
     )
@@ -1203,6 +1860,25 @@ fn inspect_replacements(
         }
     }
     Ok(existing)
+}
+
+/// Why a program did not start, in the window's language. The launch helper answers in fixed
+/// English sentences, which are the keys of their translations; the system's own words stay as
+/// they are.
+fn launch_reason(said: &str) -> &str {
+    if [
+        SILENT_LAUNCH,
+        STILL_BEING_WRITTEN,
+        NOT_A_PROGRAM,
+        RUN_REFUSED,
+        NOTHING_TO_RUN,
+    ]
+    .contains(&said)
+    {
+        ui::text(said)
+    } else {
+        said
+    }
 }
 
 /// Start `path` via the [`LAUNCH_ARGUMENT`] helper (falling back to direct spawn) with the
@@ -1345,12 +2021,9 @@ fn start_with_retry<T>(
         if error.raw_os_error() != Some(ETXTBSY) || clock() >= deadline || !writer_let_go(deadline)
         {
             return Err(match error.raw_os_error() {
-                Some(ENOEXEC) => "it is not in a form this machine can run".to_owned(),
-                Some(EACCES) => "the system would not let it be run".to_owned(),
-                Some(ENOENT) => {
-                    "it is no longer there, or the program it names to run it with is not"
-                        .to_owned()
-                }
+                Some(ENOEXEC) => NOT_A_PROGRAM.to_owned(),
+                Some(EACCES) => RUN_REFUSED.to_owned(),
+                Some(ENOENT) => NOTHING_TO_RUN.to_owned(),
                 Some(ETXTBSY) => STILL_BEING_WRITTEN.to_owned(),
                 _ => format!("{error}"),
             });
@@ -1460,14 +2133,25 @@ fn compare_pictures(paths: &[PathBuf; 2]) -> Result<(), String> {
     }
 }
 
-fn done(message: String) -> Outcome {
-    Outcome::localized(ui::Presented::from(message), false, None, None)
-}
 fn done_owned(message: impl Into<ui::Presented>) -> Outcome {
     Outcome::localized(message, false, None, None)
 }
 fn failed_presented(message: ui::Presented) -> Outcome {
     Outcome::localized(message, true, None, None)
+}
+/// A sentence about a file in full, which names where it is, and what went wrong with it.
+fn with_path(key: &'static str, path: &Path, reason: &str) -> String {
+    let place = path.display().to_string();
+    let mut arguments = vec![("path", place.as_str())];
+    if !reason.is_empty() {
+        arguments.push(("reason", reason));
+    }
+    ui::format_or_detail(
+        key,
+        &arguments,
+        "File operation failed",
+        format!("{place}\n{reason}"),
+    )
 }
 fn failed(message: String) -> Outcome {
     Outcome {
@@ -1807,10 +2491,10 @@ impl Drop for ModelAnswer {
             self.publish(
                 crate::listing_worker::Response {
                     identity: command.identity,
-                    result: Err(
-                        "This folder could not be read: its reader stopped. Refresh to try again."
-                            .into(),
-                    ),
+                    result: Err(ui::text(
+                        "This folder could not be read: its reader stopped. Refresh to try again.",
+                    )
+                    .into()),
                 },
                 &command.replies,
             );
@@ -1906,7 +2590,8 @@ impl Drop for Unanswered {
         if !self.lane.is_current(request) {
             return;
         }
-        let reason = "This folder could not be read: its reader stopped. Refresh to try again.";
+        let reason =
+            ui::text("This folder could not be read: its reader stopped. Refresh to try again.");
         (self.send)(match object {
             Some(object) => Event::RemoteListed {
                 request,
@@ -2082,7 +2767,11 @@ fn next_link(traversal: &std::sync::Arc<LinkTraversal>) {
                     entry,
                 }) {
                     answering.lane.close();
-                } else if more {
+                    return;
+                }
+                // `next_link` ends the traversal itself once the window has
+                // moved on.
+                if more {
                     next_link(&answering);
                 }
             })),
@@ -2240,8 +2929,9 @@ impl Drop for LinkLookup {
         }
         let name = link_file_name(&path);
         let mut entry = files::follow(&mut FollowReader::Never, path, name);
-        entry.facts =
-            files::Facts::Unreadable("What this link points at could not be looked at.".into());
+        entry.facts = files::Facts::Unreadable(
+            ui::text("What this link points at could not be looked at.").into(),
+        );
         if let Some(deliver) = self.deliver.take() {
             deliver(entry, false);
         }
@@ -2271,7 +2961,15 @@ fn read_listing(
     if let Some(object) = remote {
         let result =
             match crate::remote_places::list_owned(&path, &object, cancelled, request, custody) {
-                Ok(Some(listing)) => Ok(listing),
+                Ok(Some(mut listing)) => {
+                    // The window orders these rows itself; names already in
+                    // its usual order cost it one look each, however many.
+                    let usual = files::Sort::default();
+                    listing
+                        .entries
+                        .sort_by(|left, right| files::compare(left, right, usual));
+                    Ok(listing)
+                }
                 Ok(None) => return None,
                 Err(reason) => Err(reason),
             };
@@ -2514,6 +3212,8 @@ pub fn spawn(send: impl Fn(Event) -> bool + Send + Sync + 'static) -> Sender<Req
         crate::remote_places::CopyFence::default(),
     ));
     let file_copy_fence = std::sync::Arc::clone(&copy_fence);
+    let readings = std::sync::Arc::new(Readings::default());
+    let file_readings = std::sync::Arc::clone(&readings);
     spawn_retired(
         Some("file-explorer-disks"),
         WorkerSource::File,
@@ -2521,10 +3221,11 @@ pub fn spawn(send: impl Fn(Event) -> bool + Send + Sync + 'static) -> Sender<Req
         Some(std::sync::Arc::clone(&cancelled)),
         move |send, cancelled| {
             run_cancellable(
-                &file_receiver,
+                &|| file_receiver.recv().ok(),
                 &|event| send(event),
                 cancelled.unwrap(),
                 &file_copy_fence,
+                &file_readings,
             );
         },
     );
@@ -2569,9 +3270,52 @@ pub fn spawn(send: impl Fn(Event) -> bool + Send + Sync + 'static) -> Sender<Req
         let mut holder_canceller = None;
         let checks = std::sync::Arc::new(foreground::Executor::default());
         let check_send = std::sync::Arc::clone(&router_send);
+        let started = Started::default();
         while let Ok(request) = receiver.recv() {
+            // Programs that ended are let go of as the window goes on asking for things.
+            if let Ok(mut running) = started.try_lock() {
+                collect(&mut running);
+            }
+            if is_light(&request) {
+                let send = std::sync::Arc::clone(&check_send);
+                let started = std::sync::Arc::clone(&started);
+                // Taken here, in the order of the requests, so that a drive put away next waits
+                // for it.
+                let reading = reads_folders(&request).then(|| readings.begin());
+                checks.submit(
+                    foreground::Kind::Foreground,
+                    Box::new(move |able| {
+                        let answer = if able {
+                            answer_light(request, &started)
+                        } else {
+                            light_unstarted(request)
+                        };
+                        drop(reading);
+                        if let Some(answer) = answer {
+                            send(answer);
+                        }
+                    }),
+                );
+                continue;
+            }
             // A check somebody is waiting on never queues behind the serial
             // file worker or behind other checks stuck on slow storage.
+            if let Request::InspectProperties(command) = request {
+                let send = std::sync::Arc::clone(&check_send);
+                checks.submit(
+                    foreground::Kind::Foreground,
+                    Box::new(move |started| {
+                        if started {
+                            command.run(&|found| send(Event::Properties(found)));
+                        } else {
+                            send(Event::Properties(
+                                command.unstarted(ui::text("check.unstarted")),
+                            ));
+                        }
+                    }),
+                );
+                continue;
+            }
             if is_check(&request) {
                 let send = std::sync::Arc::clone(&check_send);
                 checks.submit(
@@ -2621,6 +3365,15 @@ pub fn spawn(send: impl Fn(Event) -> bool + Send + Sync + 'static) -> Sender<Req
                         send(Event::PlacesDiscovered(found))
                     }),
                 );
+                continue;
+            }
+            // Pinned folders too: their document has one worker of its own and
+            // each folder looked for another.
+            if let Request::Pinned(ask) = request {
+                let send = std::sync::Arc::clone(&router_send);
+                let sink: crate::pinned::Sink =
+                    std::sync::Arc::new(move |found| send(Event::Pinned(found)));
+                crate::pinned::perform(ask, &sink);
                 continue;
             }
             let retained = request.clone();
@@ -2737,7 +3490,7 @@ fn queue_holder_cancellation<F: Fn(Event) -> bool + Send + Sync + 'static>(
             Ok(_) => *worker = Some(queued),
             Err(error) => {
                 send(Event::HolderCancellation { identity: command.identity,
-                    result: Box::new(Err(format!("Could not request Stop in the background: {error}. The inspection may still be running."))) });
+                    result: Box::new(Err(ui::format("Could not request Stop in the background: {error}. The inspection may still be running.", &[("error", &error.to_string())]))) });
                 return;
             }
         }
@@ -2755,7 +3508,7 @@ fn queue_holder_cancellation<F: Fn(Event) -> bool + Send + Sync + 'static>(
             }
         };
         send(Event::HolderCancellation { identity: command.identity,
-            result: Box::new(Err("The Stop helper could not accept the request. The inspection may still be running.".into())) });
+            result: Box::new(Err(ui::text("The Stop helper could not accept the request. The inspection may still be running.").into())) });
     }
 }
 
@@ -2952,10 +3705,10 @@ fn device_command_event(command: DeviceCommand) -> Event {
             let result = if crate::app::DeviceOperation::accepts(&request)
                 || matches!(request, dev::Request::Watch { .. })
             {
-                Err(
-                    "This device operation was not admitted by its window. Nothing was changed."
-                        .into(),
+                Err(ui::text(
+                    "This device operation was not admitted by its window. Nothing was changed.",
                 )
+                .into())
             } else {
                 dev::call(&request)
             };
@@ -3274,7 +4027,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
     use std::process::{Child, Command};
-    use std::sync::atomic::Ordering;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc::channel;
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
@@ -3817,8 +4570,9 @@ mod tests {
     fn one_plural_request_performs_file_work_for_every_path() {
         let directory = Directory::new("worker-plural-file-work");
         std::fs::create_dir_all(directory.join("into")).expect("a scratch directory");
+        // Empty files hold no bytes to measure by, so the items are counted.
         for name in ["a.txt", "b.txt"] {
-            directory.write(name, name);
+            directory.write(name, "");
         }
 
         let events = run_worker_requests([Request::CopyMany {
@@ -3859,6 +4613,7 @@ mod tests {
             &paths,
             Completion::Moved,
             None,
+            &AtomicBool::new(false),
             &mut |percent| reported.borrow_mut().push(percent),
             |path| {
                 visited.borrow_mut().push(path.to_path_buf());
@@ -3909,6 +4664,7 @@ mod tests {
             &paths,
             Completion::Moved,
             Some(Path::new("/home/somebody/Documents")),
+            &AtomicBool::new(false),
             &mut |_| {},
             |_| Ok::<(), String>(()),
         );
@@ -4632,6 +5388,110 @@ mod recovery_tests {
         assert!(!paths[0].exists());
         assert_eq!(std::fs::read(&paths[1]).unwrap(), b"b");
         assert_eq!(std::fs::read(&paths[2]).unwrap(), b"c");
+    }
+
+    /// Run `request`, stopped as soon as `stop` says so about the entries deleted so far.
+    fn stopped_after(request: Request, history: &mut History, stop: u64) -> (Outcome, Vec<u64>) {
+        let cancelled = std::sync::atomic::AtomicBool::new(stop == 0);
+        let mut seen = Vec::new();
+        let outcome = perform_controlled(
+            request,
+            history,
+            Control {
+                ask: None,
+                cancelled: &cancelled,
+                progress: &mut |_| {},
+                deleted: &mut |entries| {
+                    seen.push(entries);
+                    if entries == stop {
+                        cancelled.store(true, Ordering::Relaxed);
+                    }
+                },
+            },
+        );
+        (outcome, seen)
+    }
+
+    #[test]
+    fn a_stopped_deletion_ends_inside_a_folder_and_says_what_is_gone() {
+        let directory = crate::test_support::Directory::new("stopped-deletion");
+        directory.write("first.txt", "gone");
+        std::fs::create_dir(directory.join("folder")).unwrap();
+        for index in 0..20 {
+            directory.write(format!("folder/{index}"), "x");
+        }
+        let paths = ["first.txt", "folder", "last.txt"].map(|name| directory.join(name));
+        directory.write("last.txt", "kept");
+        let request = || Request::PermanentDelete {
+            prepared: crate::deletion::prepare_for_test(paths.to_vec()),
+        };
+        let mut history = History::default();
+        let (outcome, seen) = stopped_after(request(), &mut history, 5);
+        assert!(outcome.failed);
+        assert_eq!(seen, [1, 2, 3, 4, 5], "counted over every item");
+        assert!(
+            outcome
+                .message
+                .contains("Permanently deleted 1 of 3 items.")
+                && outcome.message.contains("Deletion stopped."),
+            "{}",
+            outcome.message
+        );
+        assert_eq!(std::fs::read_dir(&paths[1]).unwrap().count(), 16);
+        assert!(!paths[0].exists() && paths[2].exists());
+
+        let (outcome, seen) = stopped_after(
+            Request::PermanentDelete {
+                prepared: crate::deletion::prepare_for_test(paths[1..].to_vec()),
+            },
+            &mut history,
+            0,
+        );
+        assert!(outcome.failed && seen.is_empty());
+        assert!(paths[1].exists() && paths[2].exists());
+    }
+
+    #[test]
+    fn stopped_trash_work_keeps_the_rest_listed_and_restorable() {
+        let f = Fixture::new("worker-stopped");
+        let put = |name: &str| {
+            let path = f.root.join(name);
+            std::fs::create_dir(&path).unwrap();
+            for index in 0..4 {
+                seeddesk_atomic_file::write(path.join(index.to_string()), b"x").unwrap();
+            }
+            f.put(&path).unwrap()
+        };
+        let items = vec![put("one"), put("two")];
+        let mut history = History::default();
+        // One folder of four files and itself, then two files of the next.
+        let (outcome, seen) = stopped_after(Request::PurgeTrash { items }, &mut history, 7);
+        assert!(outcome.failed && outcome.message.contains("1 of 2"));
+        assert_eq!(seen.last(), Some(&7));
+        let left = f.list();
+        assert_eq!(left.len(), 1, "the half-deleted folder keeps its record");
+        let original = left[0].original.clone().unwrap();
+
+        let (outcome, _) = stopped_after(
+            Request::Restore {
+                items: left.clone(),
+                into: None,
+            },
+            &mut history,
+            0,
+        );
+        assert!(outcome.failed && outcome.message.starts_with("Stopped."));
+        assert!(!original.exists());
+        let (outcome, _) = stopped_after(
+            Request::Restore {
+                items: left,
+                into: None,
+            },
+            &mut history,
+            1,
+        );
+        assert!(!outcome.failed, "{}", outcome.message);
+        assert_eq!(std::fs::read_dir(original).unwrap().count(), 2);
     }
 
     #[test]

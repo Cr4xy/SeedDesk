@@ -102,10 +102,16 @@ pub(in crate::compositor) struct DaemonFrameTexture {
 
 impl DaemonFrameTexture {
     #[must_use]
+    pub(in crate::compositor) fn texture(&self) -> &GlesTexture {
+        &self.texture
+    }
+
+    #[must_use]
     pub(in crate::compositor) fn element(&self) -> DaemonFrameElement {
         DaemonFrameElement {
             id: self.id.clone(),
             texture: self.texture.clone(),
+            decoded: None,
             geometry: SmithayRectangle::from_size((self.size.0 as i32, self.size.1 as i32).into()),
             damage: self.damage.snapshot(),
         }
@@ -221,8 +227,29 @@ pub(in crate::compositor) fn upload_daemon_frame(
 pub(in crate::compositor) struct DaemonFrameElement {
     id: Id,
     texture: GlesTexture,
+    /// The same picture as light, where the display blends linearly.
+    decoded: Option<managed::SceneTexture>,
     geometry: SmithayRectangle<i32, Physical>,
     damage: DamageSnapshot<i32, Physical>,
+}
+
+impl DaemonFrameElement {
+    #[must_use]
+    pub(super) fn showing(
+        id: Id,
+        texture: GlesTexture,
+        decoded: Option<managed::SceneTexture>,
+        geometry: SmithayRectangle<i32, Physical>,
+        damage: DamageSnapshot<i32, Physical>,
+    ) -> Self {
+        Self {
+            id,
+            texture,
+            decoded,
+            geometry,
+            damage,
+        }
+    }
 }
 
 impl Element for DaemonFrameElement {
@@ -269,6 +296,18 @@ impl RenderElement<GlesRenderer> for DaemonFrameElement {
         damage: &[SmithayRectangle<i32, Physical>],
         opaque_regions: &[SmithayRectangle<i32, Physical>],
     ) -> Result<(), <GlesRenderer as RendererSuper>::Error> {
+        if let Some(decoded) = &self.decoded {
+            return decoded.draw(
+                frame,
+                src,
+                dst,
+                damage,
+                opaque_regions,
+                Transform::Normal,
+                1.0,
+                None,
+            );
+        }
         frame.render_texture_from_to(
             &self.texture,
             src,

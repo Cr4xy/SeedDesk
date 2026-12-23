@@ -306,6 +306,9 @@ pub enum ChatStatus {
     /// mid-refresh, or actual logout); resumes the exact stopped turn once the shared login works
     /// again.
     CredentialLimited,
+    /// The selected account cannot use this model. Keep its conversation
+    /// until an enabled account can take it.
+    ModelAccessLimited,
     /// Terminal session/protocol failure; no message can reach this session again. Recoverable turn
     /// errors instead return to `Ready` via `Chat::fail_turn_recoverably`, or enter
     /// `UsageLimited`/`CapacityLimited`/`TransientError` to auto-resume.
@@ -322,6 +325,7 @@ impl ChatStatus {
                 | Self::CapacityLimited
                 | Self::TransientError
                 | Self::CredentialLimited
+                | Self::ModelAccessLimited
         )
     }
 
@@ -349,6 +353,7 @@ impl UsageLimitWait {
             UsageLimitWindowKind::ModelCapacity { .. } => ChatStatus::CapacityLimited,
             UsageLimitWindowKind::TransientError { .. } => ChatStatus::TransientError,
             UsageLimitWindowKind::Credential => ChatStatus::CredentialLimited,
+            UsageLimitWindowKind::ModelAccess => ChatStatus::ModelAccessLimited,
             _ => ChatStatus::UsageLimited,
         }
     }
@@ -369,6 +374,7 @@ impl UsageLimitWindowKind {
             Self::Weekly => Cow::Borrowed("weekly"),
             Self::Account => Cow::Borrowed("account"),
             Self::Credential => Cow::Borrowed("credential"),
+            Self::ModelAccess => Cow::Borrowed("model-access"),
             Self::ModelCapacity { attempts } => {
                 Cow::Owned(format!("{MODEL_CAPACITY_WIRE_PREFIX}{attempts}"))
             }
@@ -384,6 +390,7 @@ impl UsageLimitWindowKind {
             "weekly" => Some(Self::Weekly),
             "account" => Some(Self::Account),
             "credential" => Some(Self::Credential),
+            "model-access" => Some(Self::ModelAccess),
             other => {
                 if let Some(attempts) = other.strip_prefix(MODEL_CAPACITY_WIRE_PREFIX) {
                     attempts
@@ -409,6 +416,7 @@ impl UsageLimitWindowKind {
             Self::ModelCapacity { .. } => "wait for provider capacity",
             Self::TransientError { .. } => "wait after a temporary provider error",
             Self::Credential => "wait for a working provider login",
+            Self::ModelAccess => "wait for an account with access to this model",
             _ => "provider usage wait",
         }
     }
@@ -430,6 +438,8 @@ pub enum UsageLimitWindowKind {
     /// Shared CLI auth failure (no usage meter applies); clears on the account poller's next
     /// successful reading or credential-file renewal after the failure.
     Credential,
+    /// Account-specific model refusal. A quota reset cannot resolve it.
+    ModelAccess,
     /// Provider lacked capacity for the model (no account reset needed); follows
     /// `model_capacity_retry_delay` with `attempts` counting consecutive unanswered refusals.
     ModelCapacity {
@@ -2503,6 +2513,7 @@ impl ConversationCore {
             ChatStatus::UsageLimited
             | ChatStatus::CapacityLimited
             | ChatStatus::TransientError
+            | ChatStatus::ModelAccessLimited
             | ChatStatus::CredentialLimited => {
                 // Provider continuation can race the capacity watcher; live turn activity
                 // supersedes pending limit waits.
@@ -2650,6 +2661,9 @@ impl ConversationCore {
                 "Error: {message} Trying again in {}.",
                 retry_delay_label(model_capacity_retry_delay(attempts))
             ),
+            UsageLimitWindowKind::ModelAccess => format!(
+                "Error: {message} This chat will continue automatically on an account with access to this model. You can add or enable one in Settings → Providers."
+            ),
             UsageLimitWindowKind::Credential => {
                 format!(
                     "Error: {message} {}",
@@ -2675,52 +2689,54 @@ impl ConversationCore {
         let label = backend.label();
         let quoted = format!("\n\n{label} wrote:\n{}", fence_outside_text(&warning));
         let window = window.filter(|_| self.model_for_backend(backend).is_some());
-        let Some(window) = window else {
-            let follow_up = if self.quarantine_review {
-                self.review_turn_failed = true;
-                REVIEW_STOPPED_SENTENCE
-            } else {
-                "Write to this chat to go on."
-            };
-            self.fail_turn_recoverably_with_text(
-                epoch,
-                format!(
-                    "Error: {label} ended its reply with a warning, so this turn stopped. {follow_up}{quoted}"
-                ),
-            );
-            return;
-        };
-        let ready_repair = repair
-            .clone()
-            .unwrap_or_else(|| format!("run {} in a terminal", backend.login_command()));
+        // An agent-written warning cannot establish account permissions.
         let (what, next) = match window {
-            UsageLimitWindowKind::ModelCapacity { attempts } => (
+            None | Some(UsageLimitWindowKind::ModelAccess) => {
+                let follow_up = if self.quarantine_review {
+                    self.review_turn_failed = true;
+                    REVIEW_STOPPED_SENTENCE
+                } else {
+                    "Write to this chat to go on."
+                };
+                let text = format!(
+                    "Error: {label} ended its reply with a warning, so this turn stopped. {follow_up}{quoted}"
+                );
+                self.fail_turn_recoverably_with_text(epoch, text);
+                return;
+            }
+            Some(UsageLimitWindowKind::ModelCapacity { attempts }) => (
                 "a warning that the model has no room right now",
                 format!(
                     "Trying again in {}.",
                     retry_delay_label(model_capacity_retry_delay(attempts))
                 ),
             ),
-            UsageLimitWindowKind::TransientError { attempts } => (
+            Some(UsageLimitWindowKind::TransientError { attempts }) => (
                 "a warning about a temporary network or server error",
                 format!(
                     "Trying again in {}.",
                     retry_delay_label(model_capacity_retry_delay(attempts))
                 ),
             ),
-            UsageLimitWindowKind::Credential => (
+            Some(UsageLimitWindowKind::Credential) => (
                 "a warning that its sign-in stopped working",
-                credential_wait_sentence(backend, repair),
+                credential_wait_sentence(backend, repair.clone()),
             ),
-            UsageLimitWindowKind::Session
-            | UsageLimitWindowKind::Weekly
-            | UsageLimitWindowKind::Account => (
+            Some(
+                UsageLimitWindowKind::Session
+                | UsageLimitWindowKind::Weekly
+                | UsageLimitWindowKind::Account,
+            ) => (
                 "a warning that its usage limit is reached",
                 format!("This chat continues by itself once {label} has room again."),
             ),
         };
+        let ready_repair =
+            repair.unwrap_or_else(|| format!("run {} in a terminal", backend.login_command()));
         let text = format!("Error: {label} ended its reply with {what}. {next}{quoted}");
-        self.wait_for_provider(epoch, backend, window, warning, text, Some(ready_repair));
+        if let Some(window) = window {
+            self.wait_for_provider(epoch, backend, window, warning, text, Some(ready_repair));
+        }
     }
 
     /// Account refused for the provider's CLI as a whole: waits like a broken login (another
@@ -2762,11 +2778,15 @@ impl ConversationCore {
                     | UsageLimitWindowKind::Weekly
                     | UsageLimitWindowKind::Account
                     | UsageLimitWindowKind::Credential
+                    | UsageLimitWindowKind::ModelAccess
             )
         {
             let label = backend.label();
             let quoted = format!("\n\n{label} wrote:\n{}", fence_outside_text(&message));
             let review_text = match window {
+                UsageLimitWindowKind::ModelAccess => format!(
+                    "Error: {label} refused this model for this account. This review stays on its original account. Check its access in Settings or start a new review with another account.{quoted}"
+                ),
                 UsageLimitWindowKind::Credential => {
                     let check_sentence = match repair {
                         Some(hint) => format!(
@@ -2805,6 +2825,7 @@ impl ConversationCore {
             message_reset_unix_ms: match window {
                 UsageLimitWindowKind::ModelCapacity { .. }
                 | UsageLimitWindowKind::TransientError { .. }
+                | UsageLimitWindowKind::ModelAccess
                 | UsageLimitWindowKind::Credential => None,
                 _ => usage_limit_message_reset_unix_ms(&message, observed_unix_ms),
             },
@@ -2879,6 +2900,9 @@ impl ConversationCore {
                 }
                 UsageLimitWindowKind::TransientError { .. } => {
                     "The provider responded again, so this chat continued automatically."
+                }
+                UsageLimitWindowKind::ModelAccess => {
+                    "An account with access to this model became available, so this chat continued automatically."
                 }
                 UsageLimitWindowKind::Credential => {
                     "The provider's login worked again, so this chat continued automatically."
@@ -3211,6 +3235,7 @@ pub fn agent_is_running_for_state(
         | ChatStatus::CapacityLimited
         | ChatStatus::TransientError
         | ChatStatus::CredentialLimited
+        | ChatStatus::ModelAccessLimited
         | ChatStatus::TransportProblem(_) => true,
     }
 }
@@ -3353,6 +3378,7 @@ pub fn agent_is_working(
         | ChatStatus::CapacityLimited
         | ChatStatus::TransientError
         | ChatStatus::CredentialLimited
+        | ChatStatus::ModelAccessLimited
         | ChatStatus::TransportProblem(_)
         | ChatStatus::Failed(_) => false,
     }

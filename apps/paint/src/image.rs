@@ -4,7 +4,8 @@
 
 use std::sync::Arc;
 
-use crate::geom::{distance_to_segment, edge_coverage, nearest_on_segment, Rect};
+pub use crate::coverage::Coverage;
+use crate::geom::{distance_to_rounded_box, distance_to_segment, edge_coverage, Rect};
 use seeddesk_app_media::picture;
 
 /// The coordinate representation keeps sums and differences inside i32.
@@ -17,8 +18,11 @@ pub const WHITE: u32 = 0xffff_ffff; // theme-ratchet: content
 pub enum Paint {
     Over,
     /// Written straight into the picture, which is the only way to put
-    /// transparency *back* — an eraser cannot blend a hole into anything.
+    /// transparency *back* — no colour can blend a hole into anything.
     Replace,
+    /// Takes away the covered share of what is there (Porter-Duff dst-out): the pixel keeps its
+    /// colour and loses opacity, so an eraser's softened edge fades instead of stepping.
+    Erase,
     /// Darkens each channel toward the colour (preserving black writing under yellow) rather than
     /// covering it.
     /// Falls back to `Paint::Over` where the destination is transparent.
@@ -38,13 +42,25 @@ pub struct Image {
     pixels: Arc<Vec<u32>>,
 }
 
+/// Room to gather what covers one row of `area`.
+fn covers(area: Rect) -> Result<Vec<u8>, crate::messages::Notice> {
+    let mut covered = Vec::new();
+    let width = area.width as usize;
+    room(&mut covered, width, (area.width, 1))?;
+    covered.resize(width, 0);
+    Ok(covered)
+}
+
 /// What one large allocation holds, so a test can refuse exactly that one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Storage {
     Pixels,
     Mask,
+    /// The pixels one localized change replaced, kept to undo it.
+    Patch,
 }
 
+#[cfg(test)]
 fn short_of_memory() -> crate::messages::Notice {
     crate::messages::notice("There is not enough memory for the picture operation.", &[])
 }
@@ -85,9 +101,15 @@ pub(crate) fn room<T>(
         .map_err(|shortfall| needs_memory(&shortfall))
 }
 
-fn grow<T>(values: &mut Vec<T>, size: (i32, i32)) -> Result<(), crate::messages::Notice> {
-    if values.len() == values.capacity() {
-        let more = values.capacity().max(16);
+/// Make room for `needed` more values, asking for the memory first: growing in
+/// steps of the size reached keeps the asking rare.
+fn grow_by<T>(
+    values: &mut Vec<T>,
+    needed: usize,
+    size: (i32, i32),
+) -> Result<(), crate::messages::Notice> {
+    if values.capacity() - values.len() < needed {
+        let more = values.capacity().max(16).max(needed);
         room(values, more, size)?;
     }
     Ok(())
@@ -95,7 +117,7 @@ fn grow<T>(values: &mut Vec<T>, size: (i32, i32)) -> Result<(), crate::messages:
 
 /// Checks free memory before allocating `count` elements of `storage` so large ops fail gracefully
 /// instead of OOM-killing Paint.
-fn reserve<T>(
+pub(crate) fn reserve<T>(
     values: &mut Vec<T>,
     count: usize,
     storage: Storage,
@@ -162,20 +184,112 @@ impl PixelsMut<'_> {
             self.pixels[index] = colour;
         }
     }
-    fn over(&mut self, x: i32, y: i32, colour: u32, coverage: f64) {
+    fn mark(&mut self, x: i32, y: i32, colour: u32, coverage: f64, paint: Paint) {
         if let Some(index) = self.index(x, y) {
-            self.pixels[index] = blend(self.pixels[index], colour, coverage);
+            self.pixels[index] = marked(self.pixels[index], colour, coverage, paint);
         }
     }
-    fn mark(&mut self, x: i32, y: i32, colour: u32, coverage: f64, paint: Paint) {
-        match paint {
-            Paint::Over => self.over(x, y, colour, coverage),
-            Paint::Replace if coverage >= 0.5 => self.set(x, y, colour),
-            Paint::Replace => {}
-            Paint::Highlight => {
-                if let Some(index) = self.index(x, y) {
-                    self.pixels[index] = highlight(self.pixels[index], colour, coverage);
+    /// Ink the pixels of `area` by their signed `distance` from the border of a shape standing in
+    /// `rect`, turned by `tilt`: an outline `half` of its width to either side of that border, or
+    /// everything inside it.
+    #[allow(clippy::too_many_arguments)]
+    fn shade(
+        &mut self,
+        area: Rect,
+        rect: Rect,
+        tilt: Tilt,
+        half: Option<f64>,
+        colour: u32,
+        paint: Paint,
+        distance: impl Fn((f64, f64)) -> f64,
+    ) {
+        // An upright shape is the same on both sides of its middle, and going inwards along a row
+        // the border only recedes: once inside it, an outline's empty middle and a filled shape's
+        // whole one both last until the same place on the far side.
+        let mirror = tilt.is_upright().then_some(2 * rect.x + rect.width - 1);
+        for y in area.y..area.bottom() {
+            let row = self.row(y, area);
+            let mut x = area.x;
+            while x < area.right() {
+                let point = tilt.upright((f64::from(x) + 0.5, f64::from(y) + 0.5));
+                let border = distance(point);
+                let inked = edge_coverage(half.map_or(border, |half| border.abs() - half));
+                let steady = if half.is_some() {
+                    inked <= 0.0
+                } else {
+                    inked >= 1.0
+                };
+                let here = (x - area.x) as usize;
+                let last = mirror
+                    .filter(|_| steady && border < 0.0)
+                    .map_or(x, |mirror| (mirror - x).min(area.right() - 1).max(x));
+                if inked >= 1.0 {
+                    lay_run(&mut row[here..=(last - area.x) as usize], colour, paint);
+                } else if inked > 0.0 {
+                    row[here] = marked(row[here], colour, inked, paint);
                 }
+                x = last + 1;
+            }
+        }
+    }
+    /// The pixels of one row of `area`, which has to lie inside the picture.
+    fn row(&mut self, y: i32, area: Rect) -> &mut [u32] {
+        let start = y as usize * self.width as usize + area.x as usize;
+        &mut self.pixels[start..start + area.width as usize]
+    }
+}
+
+/// `under` with `colour` laid over the covered share of it.
+fn marked(under: u32, colour: u32, coverage: f64, paint: Paint) -> u32 {
+    match paint {
+        Paint::Over => blend(under, colour, coverage),
+        Paint::Replace if coverage >= 0.5 => colour,
+        Paint::Replace => under,
+        Paint::Erase => erase(under, coverage),
+        Paint::Highlight => highlight(under, colour, coverage),
+    }
+}
+
+/// Lay `colour` over every one of `pixels` whole.
+fn lay_run(pixels: &mut [u32], colour: u32, paint: Paint) {
+    match paint {
+        Paint::Over if colour >> 24 == 0xff => pixels.fill(colour),
+        Paint::Replace => pixels.fill(colour),
+        _ => {
+            for pixel in pixels {
+                lay_row(std::slice::from_mut(pixel), &[255], colour, paint);
+            }
+        }
+    }
+}
+
+/// Lay `colour` over a row of pixels, each as far as `covered` says out of 255.
+fn lay_row(pixels: &mut [u32], covered: &[u8], colour: u32, paint: Paint) {
+    let shares = pixels
+        .iter_mut()
+        .zip(covered)
+        .filter(|(_, part)| **part > 0);
+    match paint {
+        Paint::Over => {
+            for (pixel, part) in shares {
+                *pixel = blend_covered(*pixel, colour, *part);
+            }
+        }
+        Paint::Replace => {
+            for (pixel, part) in shares {
+                if *part >= 128 {
+                    *pixel = colour;
+                }
+            }
+        }
+        Paint::Erase => {
+            for (pixel, part) in shares {
+                *pixel = erase(*pixel, f64::from(*part) / 255.0);
+            }
+        }
+        Paint::Highlight => {
+            for (pixel, part) in shares {
+                *pixel = highlight(*pixel, colour, f64::from(*part) / 255.0);
             }
         }
     }
@@ -223,28 +337,6 @@ impl Image {
         self.pixels.as_slice()
     }
 
-    pub fn to_rgba(&self) -> Result<Vec<u8>, crate::messages::Notice> {
-        let length = self
-            .pixels
-            .len()
-            .checked_mul(4)
-            .filter(|length| *length <= isize::MAX as usize)
-            .ok_or_else(|| {
-                crate::messages::notice("that picture's bytes cannot be represented", &[])
-            })?;
-        let mut bytes = Vec::new();
-        room(&mut bytes, length, (self.width, self.height))?;
-        for pixel in self.pixels.iter() {
-            bytes.extend_from_slice(&[
-                (pixel >> 16) as u8,
-                (pixel >> 8) as u8,
-                *pixel as u8,
-                (pixel >> 24) as u8,
-            ]);
-        }
-        Ok(bytes)
-    }
-
     pub const fn width(&self) -> i32 {
         self.width
     }
@@ -257,13 +349,22 @@ impl Image {
         Rect::new(0, 0, self.width, self.height)
     }
 
+    /// Whether any pixel lets through what is under the picture. Looks at a block at a time, so
+    /// that an opaque picture is read through as fast as memory gives it.
+    pub fn is_see_through(&self) -> bool {
+        self.pixels
+            .chunks(4096)
+            .any(|block| block.iter().fold(u32::MAX, |all, pixel| all & pixel) >> 24 != 0xff)
+    }
+
     /// How much memory this picture takes, which is what bounds the undo
     /// history.
     pub fn bytes(&self) -> usize {
         self.pixels.len() * 4
     }
 
-    /// Match a lifted selection's original picture to its retained history step.
+    /// Which pixels these are: the same for pictures that share them, and only for those while one
+    /// of them is held.
     pub(crate) fn storage_identity(&self) -> *const Vec<u32> {
         Arc::as_ptr(&self.pixels)
     }
@@ -314,25 +415,125 @@ impl Image {
     #[cfg(test)]
     pub fn over(&mut self, x: i32, y: i32, colour: u32, coverage: f64) {
         if self.index(x, y).is_some() {
-            self.drawing()
-                .expect("memory for a test picture")
-                .over(x, y, colour, coverage);
+            self.drawing().expect("memory for a test picture").mark(
+                x,
+                y,
+                colour,
+                coverage,
+                Paint::Over,
+            );
         }
     }
 
-    pub fn stamp(&mut self, other: &Self, x: i32, y: i32) -> Result<(), crate::messages::Notice> {
+    /// Makes `rect` of this picture what it is in `base`, a picture of the same size, and nothing
+    /// else: what takes back a preview without copying the picture around it.
+    pub fn restore_rect(&mut self, base: &Self, rect: Rect) -> Result<(), crate::messages::Notice> {
+        if (self.width, self.height) != (base.width, base.height) {
+            *self = base.clone();
+            return Ok(());
+        }
+        let area = rect.intersect(self.bounds());
+        if area.is_empty() || Arc::ptr_eq(&self.pixels, &base.pixels) {
+            return Ok(());
+        }
         let mut drawing = self.drawing()?;
-        for row in 0..other.height {
-            for column in 0..other.width {
-                let colour = other.pixel(column, row);
-                if colour >> 24 == 0xff {
-                    drawing.set(x.saturating_add(column), y.saturating_add(row), colour);
-                } else {
-                    drawing.over(x.saturating_add(column), y.saturating_add(row), colour, 1.0);
+        for y in area.y..area.bottom() {
+            drawing.row(y, area).copy_from_slice(base.row_of(y, area));
+        }
+        Ok(())
+    }
+
+    /// The smallest box holding every pixel of `area` in which this picture differs from `other`,
+    /// a picture of the same size.
+    pub fn changed_in(&self, other: &Self, area: Rect) -> Rect {
+        let area = area.intersect(self.bounds()).intersect(other.bounds());
+        if area.is_empty() || Arc::ptr_eq(&self.pixels, &other.pixels) {
+            return Rect::EMPTY;
+        }
+        let same = |y: &i32| self.row_of(*y, area) == other.row_of(*y, area);
+        let Some(top) = (area.y..area.bottom()).find(|y| !same(y)) else {
+            return Rect::EMPTY;
+        };
+        let bottom = (top..area.bottom()).rev().find(|y| !same(y)).unwrap_or(top) + 1;
+        let (mut left, mut right) = (area.width as usize, 0);
+        for y in top..bottom {
+            let (here, there) = (self.row_of(y, area), other.row_of(y, area));
+            let differs = |x: &usize| here[*x] != there[*x];
+            left = (0..left).find(differs).unwrap_or(left);
+            right = (right..here.len())
+                .rev()
+                .find(differs)
+                .map_or(right, |x| x + 1);
+        }
+        Rect::new(
+            area.x + left as i32,
+            top,
+            right as i32 - left as i32,
+            bottom - top,
+        )
+    }
+
+    /// Whether any pixel of `area` differs from the same one of `other`.
+    pub fn differs_in(&self, other: &Self, area: Rect) -> bool {
+        let area = area.intersect(self.bounds()).intersect(other.bounds());
+        !Arc::ptr_eq(&self.pixels, &other.pixels)
+            && (area.y..area.bottom()).any(|y| self.row_of(y, area) != other.row_of(y, area))
+    }
+
+    /// The pixels of one row of `area`, which has to lie inside the picture.
+    fn row_of(&self, y: i32, area: Rect) -> &[u32] {
+        let start = y as usize * self.width as usize + area.x as usize;
+        &self.pixels[start..start + area.width as usize]
+    }
+
+    /// A copy of the pixels of `area`, row by row, which has to lie inside the picture.
+    pub fn pixels_of(&self, area: Rect) -> Result<Vec<u32>, crate::messages::Notice> {
+        let mut pixels = Vec::new();
+        let count = area.width as usize * area.height as usize;
+        let size = (area.width, area.height);
+        reserve(&mut pixels, count, Storage::Patch, size)?;
+        for y in area.y..area.bottom() {
+            pixels.extend_from_slice(self.row_of(y, area));
+        }
+        Ok(pixels)
+    }
+
+    /// Exchange the pixels of `area`, which has to lie inside the picture, with `pixels`, as
+    /// [`Self::pixels_of`] copies them.
+    pub fn exchange(
+        &mut self,
+        area: Rect,
+        pixels: &mut [u32],
+    ) -> Result<(), crate::messages::Notice> {
+        if area.is_empty() {
+            return Ok(());
+        }
+        let mut drawing = self.drawing()?;
+        for (y, row) in (area.y..area.bottom()).zip(pixels.chunks_exact_mut(area.width as usize)) {
+            drawing.row(y, area).swap_with_slice(row);
+        }
+        Ok(())
+    }
+
+    /// Lays `other` over this picture with its corner at (`x`, `y`). Like everything that draws,
+    /// answers the area it may have changed.
+    pub fn stamp(&mut self, other: &Self, x: i32, y: i32) -> Result<Rect, crate::messages::Notice> {
+        let area = Rect::new(x, y, other.width, other.height).intersect(self.bounds());
+        if area.is_empty() {
+            return Ok(area);
+        }
+        let mut drawing = self.drawing()?;
+        for row in area.y..area.bottom() {
+            let from = other.row_of(row - y, area.offset(-x, -y));
+            for (pixel, colour) in drawing.row(row, area).iter_mut().zip(from) {
+                match colour >> 24 {
+                    0 => {}
+                    0xff => *pixel = *colour,
+                    _ => *pixel = blend_covered(*pixel, *colour, 255),
                 }
             }
         }
-        Ok(())
+        Ok(area)
     }
 
     pub fn fill(
@@ -340,18 +541,16 @@ impl Image {
         rect: Rect,
         colour: u32,
         paint: Paint,
-    ) -> Result<(), crate::messages::Notice> {
+    ) -> Result<Rect, crate::messages::Notice> {
         let area = rect.intersect(self.bounds());
         if area.is_empty() {
-            return Ok(());
+            return Ok(area);
         }
         let mut drawing = self.drawing()?;
         for y in area.y..area.bottom() {
-            for x in area.x..area.right() {
-                drawing.mark(x, y, colour, 1.0, paint);
-            }
+            lay_run(drawing.row(y, area), colour, paint);
         }
-        Ok(())
+        Ok(area)
     }
 
     /// Overwrites `rect` in `block`-sized tiles (from `rect`'s top-left) with alpha-weighted
@@ -359,45 +558,87 @@ impl Image {
     /// Every original pixel is destructively replaced so nothing redacted survives in memory or
     /// saved files.
     pub fn pixelate(&mut self, rect: Rect, block: i32) -> Result<(), crate::messages::Notice> {
+        self.pixelate_shares(rect, block, TRANSPARENT, |_, _| 255)
+    }
+
+    /// [`Self::pixelate`] for an irregular shape: tiles start at the corner of its bounds, and each
+    /// averages only what the shape holds, so nothing beside it tints the blocks. A softened edge
+    /// keeps the share of it the shape does not hold.
+    pub fn pixelate_area(
+        &mut self,
+        area: &FloodArea,
+        block: i32,
+    ) -> Result<(), crate::messages::Notice> {
+        if !area.fits(self) {
+            return Ok(());
+        }
+        self.pixelate_shares(area.touched, block, area.target, |x, y| area.share(x, y))
+    }
+
+    /// Tile `rect`, taking of each pixel the share of 255 that `share` answers for it. Of a
+    /// pixel held in part, that part is `target`, as [`Self::paint_area`] reads it.
+    fn pixelate_shares(
+        &mut self,
+        rect: Rect,
+        block: i32,
+        target: u32,
+        share: impl Fn(i32, i32) -> u8,
+    ) -> Result<(), crate::messages::Notice> {
         let area = rect.intersect(self.bounds());
         let block = block.max(1);
         if area.is_empty() {
             return Ok(());
         }
-        let mut drawing = self.drawing()?;
+        let drawing = self.drawing()?;
         let mut top = area.y;
         while top < area.bottom() {
-            let bottom = (top + block).min(area.bottom());
+            let bottom = top.saturating_add(block).min(area.bottom());
             let mut left = area.x;
             while left < area.right() {
-                let right = (left + block).min(area.right());
+                let right = left.saturating_add(block).min(area.right());
+                let places = || {
+                    (top..bottom)
+                        .flat_map(|y| (left..right).map(move |x| (x, y)))
+                        .filter_map(|(x, y)| drawing.index(x, y).map(|index| (index, share(x, y))))
+                };
                 let mut sums = [0u64; 3];
                 let mut opacity = 0u64;
-                let mut count = 0u64;
+                let mut held = 0u64;
+                for (index, part) in places() {
+                    let pixel = if part == 255 {
+                        drawing.pixels[index]
+                    } else {
+                        target
+                    };
+                    let weight = u64::from(pixel >> 24) * u64::from(part);
+                    sums[0] += u64::from((pixel >> 16) & 0xff) * weight;
+                    sums[1] += u64::from((pixel >> 8) & 0xff) * weight;
+                    sums[2] += u64::from(pixel & 0xff) * weight;
+                    opacity += weight;
+                    held += u64::from(part);
+                }
+                let alpha = (opacity + held / 2)
+                    .checked_div(held)
+                    .map_or(0, |alpha| alpha.min(255) as u32);
+                // Too faint to keep any opacity is clear outright: the colour
+                // of what was hidden is not left behind in a clear pixel.
+                let colour = if alpha == 0 {
+                    TRANSPARENT
+                } else {
+                    let channel = |sum: u64| ((sum + opacity / 2) / opacity).min(255) as u32;
+                    alpha << 24 | channel(sums[0]) << 16 | channel(sums[1]) << 8 | channel(sums[2])
+                };
                 for y in top..bottom {
                     for x in left..right {
                         let Some(index) = drawing.index(x, y) else {
                             continue;
                         };
-                        let pixel = drawing.pixels[index];
-                        let alpha = u64::from(pixel >> 24);
-                        sums[0] += u64::from((pixel >> 16) & 0xff) * alpha;
-                        sums[1] += u64::from((pixel >> 8) & 0xff) * alpha;
-                        sums[2] += u64::from(pixel & 0xff) * alpha;
-                        opacity += alpha;
-                        count += 1;
-                    }
-                }
-                let colour = if opacity == 0 || count == 0 {
-                    TRANSPARENT
-                } else {
-                    let channel = |sum: u64| ((sum + opacity / 2) / opacity).min(255) as u32;
-                    let alpha = ((opacity + count / 2) / count).min(255) as u32;
-                    alpha << 24 | channel(sums[0]) << 16 | channel(sums[1]) << 8 | channel(sums[2])
-                };
-                for y in top..bottom {
-                    for x in left..right {
-                        drawing.set(x, y, colour);
+                        let before = drawing.pixels[index];
+                        drawing.pixels[index] = match share(x, y) {
+                            0 => before,
+                            255 => colour,
+                            part => swap_share(before, target, colour, f64::from(part) / 255.0),
+                        };
                     }
                 }
                 left = right;
@@ -484,16 +725,36 @@ impl Image {
         let (width, height) = orientation.dimensions(self.width, self.height);
         let mut result = Image::new(width, height, TRANSPARENT)?;
         let pixels = Arc::make_mut(&mut result.pixels);
-        for y in 0..self.height {
+        let place = |x: i32, y: i32| {
+            let (x, y) = orientation.destination(x, y, self.width, self.height);
+            y as isize * width as isize + x as isize
+        };
+        // Along a source row every next pixel goes equally far on in the result. A quarter turn
+        // strides a whole row at a time, so both pictures are walked in small squares, which the
+        // processor's caches hold at once.
+        let stride = if self.width > 1 {
+            place(1, 0) - place(0, 0)
+        } else {
+            0
+        };
+        const BLOCK: usize = 32;
+        for top in (0..self.height).step_by(BLOCK) {
             if cancelled() {
                 return Err(crate::messages::notice(
                     "The picture operation was cancelled.",
                     &[],
                 ));
             }
-            for x in 0..self.width {
-                let (dx, dy) = orientation.destination(x, y, self.width, self.height);
-                pixels[dy as usize * width as usize + dx as usize] = self.pixel(x, y);
+            for left in (0..self.width).step_by(BLOCK) {
+                let block =
+                    Rect::new(left, top, BLOCK as i32, BLOCK as i32).intersect(self.bounds());
+                for y in block.y..block.bottom() {
+                    let mut into = place(block.x, y);
+                    for pixel in self.row_of(y, block) {
+                        pixels[into as usize] = *pixel;
+                        into += stride;
+                    }
+                }
             }
         }
         Ok(result)
@@ -550,84 +811,84 @@ impl Image {
         let tile_width = TILE.min(width as usize);
         let count = tile_width
             .checked_mul(self.height as usize)
-            .and_then(|pixels| pixels.checked_mul(4))
+            .filter(|pixels| pixels.checked_mul(4).is_some())
             .ok_or_else(|| {
                 crate::messages::notice("there is not enough memory to resize this picture", &[])
             })?;
-        let mut horizontal = Vec::new();
+        let mut horizontal: Vec<[f32; 4]> = Vec::new();
         room(&mut horizontal, count, (width, height))?;
-        horizontal.resize(count, 0.0_f64);
+        horizontal.resize(count, [0.0; 4]);
+        let stopped = || {
+            if cancelled() {
+                return Err(crate::messages::notice(
+                    "The picture operation was cancelled.",
+                    &[],
+                ));
+            }
+            Ok(())
+        };
         let pixels = Arc::get_mut(&mut scaled.pixels).expect("a newly allocated raster");
         for first in (0..width as usize).step_by(TILE) {
             let across = tile_width.min(width as usize - first);
-            for y in 0..self.height {
-                if cancelled() {
-                    return Err(crate::messages::notice(
-                        "The picture operation was cancelled.",
-                        &[],
-                    ));
-                }
-                for x in 0..across {
-                    let weight = &columns[first + x];
-                    let mut sums = [0.0_f64; 4];
-                    for (offset, share) in weight.shares.iter().enumerate() {
-                        let source = self.pixel(weight.start + offset as i32, y);
-                        let alpha = f64::from(source >> 24) / 255.0;
-                        sums[0] += f64::from((source >> 16) & 0xff) * alpha * share;
-                        sums[1] += f64::from((source >> 8) & 0xff) * alpha * share;
-                        sums[2] += f64::from(source & 0xff) * alpha * share;
-                        sums[3] += f64::from(source >> 24) * share;
+            let lines = horizontal.chunks_exact_mut(tile_width);
+            for (source, line) in self.pixels.chunks_exact(self.width as usize).zip(lines) {
+                stopped()?;
+                if width == self.width {
+                    // Nothing changes along the rows, so there is nothing to weigh.
+                    for (into, pixel) in line.iter_mut().zip(&source[first..first + across]) {
+                        *into = premultiplied(*pixel).map(|channel| channel as f32);
                     }
-                    let base = (y as usize * tile_width + x) * 4;
-                    horizontal[base..base + 4].copy_from_slice(&sums);
+                    continue;
                 }
-            }
-            for (y, weight) in rows.iter().enumerate() {
-                if cancelled() {
-                    return Err(crate::messages::notice(
-                        "The picture operation was cancelled.",
-                        &[],
-                    ));
-                }
-                for x in 0..across {
+                for (x, into) in line.iter_mut().take(across).enumerate() {
+                    let weight = columns.get(first + x);
                     let mut sums = [0.0_f64; 4];
-                    for (offset, share) in weight.shares.iter().enumerate() {
-                        let row = (weight.start + offset as i32).clamp(0, self.height - 1) as usize;
-                        let base = (row * tile_width + x) * 4;
-                        for (channel, sum) in sums.iter_mut().enumerate() {
-                            *sum += horizontal[base + channel] * share;
+                    for (pixel, share) in source[weight.start as usize..].iter().zip(weight.shares)
+                    {
+                        for (sum, channel) in sums.iter_mut().zip(premultiplied(*pixel)) {
+                            *sum += channel * share;
                         }
                     }
-                    let alpha = sums[3].round().clamp(0.0, 255.0);
-                    let colour = if alpha == 0.0 {
-                        TRANSPARENT
-                    } else {
-                        // Unpremultiply with unrounded coverage; rounding it
-                        // first changes the hue of faint uniform pixels.
-                        let channel =
-                            |value: f64| (value * 255.0 / sums[3]).round().clamp(0.0, 255.0) as u32;
-                        (alpha as u32) << 24
-                            | channel(sums[0]) << 16
-                            | channel(sums[1]) << 8
-                            | channel(sums[2])
-                    };
-                    pixels[y * width as usize + first + x] = colour;
+                    *into = sums.map(|sum| sum as f32);
+                }
+            }
+            let mut summed = [[0.0_f64; 4]; TILE];
+            for (y, weight) in rows.iter().enumerate() {
+                stopped()?;
+                // The rows are added up one after another, as they lie in memory.
+                summed[..across].fill([0.0; 4]);
+                let lines =
+                    horizontal[weight.start as usize * tile_width..].chunks_exact(tile_width);
+                for (line, share) in lines.zip(weight.shares) {
+                    for (sums, line) in summed[..across].iter_mut().zip(line) {
+                        for (sum, channel) in sums.iter_mut().zip(line) {
+                            *sum += f64::from(*channel) * share;
+                        }
+                    }
+                }
+                let start = y * width as usize + first;
+                for (pixel, sums) in pixels[start..start + across].iter_mut().zip(&summed) {
+                    *pixel = unpremultiplied(*sums);
                 }
             }
         }
         Ok(scaled)
     }
 
+    /// A box turned `degrees` clockwise, its corners rounded off from `rounding` before them or as
+    /// far as it has room for: outlined `thickness` wide, or filled without any.
     pub fn rectangle(
         &mut self,
         rect: Rect,
         degrees: f64,
+        rounding: f64,
         thickness: f64,
         colour: u32,
         paint: Paint,
-    ) -> Result<(), crate::messages::Notice> {
+    ) -> Result<Rect, crate::messages::Notice> {
         let tilt = Tilt::about(rect, degrees);
-        if thickness <= 0.0 && tilt.is_upright() {
+        let rounding = rounding_within(rect, rounding);
+        if thickness <= 0.0 && rounding <= 0.0 && tilt.is_upright() {
             return self.fill(rect, colour, paint);
         }
         let half = thickness.max(0.0) / 2.0;
@@ -635,24 +896,16 @@ impl Image {
         // thickness and one pixel for the softened edge.
         let area = tilt.reach(rect, half + 1.0).intersect(self.bounds());
         if area.is_empty() {
-            return Ok(());
+            return Ok(Rect::EMPTY);
         }
-        let mut drawing = self.drawing()?;
-        for y in area.y..area.bottom() {
-            for x in area.x..area.right() {
-                let point = tilt.upright((f64::from(x) + 0.5, f64::from(y) + 0.5));
-                // The distance to the border itself, which is the outline's
-                // own centre line, and which a filled box is inside of.
-                let border = box_distance(point, rect);
-                let inked = if thickness <= 0.0 {
-                    edge_coverage(border)
-                } else {
-                    edge_coverage(border.abs() - half)
-                };
-                drawing.mark(x, y, colour, inked, paint);
-            }
-        }
-        Ok(())
+        let half = (thickness > 0.0).then_some(half);
+        // The distance to the border itself, which is the outline's own
+        // centre line, and which a filled box is inside of.
+        self.drawing()?
+            .shade(area, rect, tilt, half, colour, paint, |point| {
+                distance_to_rounded_box(point, tilt.centre, half_of(rect), rounding)
+            });
+        Ok(area)
     }
 
     pub fn ellipse(
@@ -662,9 +915,9 @@ impl Image {
         thickness: f64,
         colour: u32,
         paint: Paint,
-    ) -> Result<(), crate::messages::Notice> {
+    ) -> Result<Rect, crate::messages::Notice> {
         if rect.is_empty() {
-            return Ok(());
+            return Ok(Rect::EMPTY);
         }
         let half = if thickness <= 0.0 {
             0.0
@@ -674,27 +927,19 @@ impl Image {
         let tilt = Tilt::about(rect, degrees);
         let area = tilt.reach(rect, half + 1.0).intersect(self.bounds());
         if area.is_empty() {
-            return Ok(());
+            return Ok(Rect::EMPTY);
         }
         let centre = (
             f64::from(rect.x) + f64::from(rect.width) / 2.0,
             f64::from(rect.y) + f64::from(rect.height) / 2.0,
         );
         let radii = (f64::from(rect.width) / 2.0, f64::from(rect.height) / 2.0);
-        let mut drawing = self.drawing()?;
-        for y in area.y..area.bottom() {
-            for x in area.x..area.right() {
-                let point = tilt.upright((f64::from(x) + 0.5, f64::from(y) + 0.5));
-                let distance = ellipse_distance(point, centre, radii);
-                let inked = if thickness <= 0.0 {
-                    edge_coverage(distance)
-                } else {
-                    edge_coverage(distance.abs() - half)
-                };
-                drawing.mark(x, y, colour, inked, paint);
-            }
-        }
-        Ok(())
+        let half = (thickness > 0.0).then_some(half);
+        self.drawing()?
+            .shade(area, rect, tilt, half, colour, paint, |point| {
+                ellipse_distance(point, centre, radii)
+            });
+        Ok(area)
     }
 
     /// Draws a rotated elliptical glow using a `(1 - d^2)^2` falloff so the core stays bright and
@@ -705,14 +950,14 @@ impl Image {
         degrees: f64,
         colour: u32,
         paint: Paint,
-    ) -> Result<(), crate::messages::Notice> {
+    ) -> Result<Rect, crate::messages::Notice> {
         if rect.is_empty() {
-            return Ok(());
+            return Ok(Rect::EMPTY);
         }
         let tilt = Tilt::about(rect, degrees);
         let area = tilt.reach(rect, 0.0).intersect(self.bounds());
         if area.is_empty() {
-            return Ok(());
+            return Ok(Rect::EMPTY);
         }
         let centre = (
             f64::from(rect.x) + f64::from(rect.width) / 2.0,
@@ -731,7 +976,7 @@ impl Image {
                 }
             }
         }
-        Ok(())
+        Ok(area)
     }
 
     /// Fills/outlines a closed polygon using the non-zero winding rule (so self-intersections fill
@@ -744,7 +989,7 @@ impl Image {
         thickness: f64,
         colour: u32,
         paint: Paint,
-    ) -> Result<(), crate::messages::Notice> {
+    ) -> Result<Rect, crate::messages::Notice> {
         self.shade_polygon(corners, thickness, None, colour, paint)
     }
 
@@ -756,7 +1001,7 @@ impl Image {
         from: (f64, f64),
         colour: u32,
         paint: Paint,
-    ) -> Result<(), crate::messages::Notice> {
+    ) -> Result<Rect, crate::messages::Notice> {
         self.shade_polygon(corners, 0.0, Some(from), colour, paint)
     }
 
@@ -767,9 +1012,9 @@ impl Image {
         fading_from: Option<(f64, f64)>,
         colour: u32,
         paint: Paint,
-    ) -> Result<(), crate::messages::Notice> {
+    ) -> Result<Rect, crate::messages::Notice> {
         let Some(first) = corners.first() else {
-            return Ok(());
+            return Ok(Rect::EMPTY);
         };
         let fade = fading_from.and_then(|from| {
             let reach = corners
@@ -786,7 +1031,7 @@ impl Image {
         }
         let area = area.intersect(self.bounds());
         if area.is_empty() {
-            return Ok(());
+            return Ok(Rect::EMPTY);
         }
         let border = border_distances(corners, area, half + 1.0)?;
         let width = area.width as usize;
@@ -833,7 +1078,7 @@ impl Image {
                 }
             }
         }
-        Ok(())
+        Ok(area)
     }
 
     /// Composites `colour` over immutable `base` using the per-pixel max of `masks`, preventing
@@ -845,32 +1090,29 @@ impl Image {
         masks: &[&Coverage],
         colour: u32,
         paint: Paint,
-    ) -> Result<(), crate::messages::Notice> {
+    ) -> Result<Rect, crate::messages::Notice> {
         if base.width != self.width || base.height != self.height {
-            return Ok(());
+            return Ok(Rect::EMPTY);
         }
         let area = area.intersect(self.bounds());
         if area.is_empty() {
-            return Ok(());
+            return Ok(Rect::EMPTY);
         }
+        let mut covered = covers(area)?;
         let mut drawing = self.drawing()?;
         for y in area.y..area.bottom() {
-            for x in area.x..area.right() {
-                let Some(index) = drawing.index(x, y) else {
-                    continue;
-                };
-                drawing.pixels[index] = base.pixels[index];
-                let covered = masks
-                    .iter()
-                    .map(|mask| mask.at(x, y))
-                    .max()
-                    .unwrap_or_default();
-                if covered > 0 {
-                    drawing.mark(x, y, colour, f64::from(covered) / 255.0, paint);
-                }
+            let row = drawing.row(y, area);
+            row.copy_from_slice(base.row_of(y, area));
+            covered.fill(0);
+            let mut laid = false;
+            for mask in masks {
+                laid |= mask.raise_row(y, area.x, &mut covered);
+            }
+            if laid {
+                lay_row(row, &covered, colour, paint);
             }
         }
-        Ok(())
+        Ok(area)
     }
 
     /// Applies a unified `Coverage` mask in one pass so translucent paths do not darken where they
@@ -880,27 +1122,66 @@ impl Image {
         mask: &Coverage,
         colour: u32,
         paint: Paint,
-    ) -> Result<(), crate::messages::Notice> {
+    ) -> Result<Rect, crate::messages::Notice> {
         let area = mask.area().intersect(self.bounds());
         if area.is_empty() {
-            return Ok(());
+            return Ok(Rect::EMPTY);
         }
+        let mut covered = covers(area)?;
         let mut drawing = self.drawing()?;
         for y in area.y..area.bottom() {
-            for x in area.x..area.right() {
-                let covered = mask.at(x, y);
-                if covered > 0 {
-                    drawing.mark(x, y, colour, f64::from(covered) / 255.0, paint);
+            covered.fill(0);
+            if mask.raise_row(y, area.x, &mut covered) {
+                lay_row(drawing.row(y, area), &covered, colour, paint);
+            }
+        }
+        Ok(area)
+    }
+
+    /// Blends `layers` into one mark, each over the one before it, and lays that at `strength` out
+    /// of 255: a mark of several colours then shows as much of the picture through all of it, and
+    /// none of its own lower layers through its upper ones.
+    pub fn cover_layers(
+        &mut self,
+        layers: &[(&Coverage, u32)],
+        strength: u8,
+    ) -> Result<Rect, crate::messages::Notice> {
+        let area = layers
+            .iter()
+            .fold(Rect::EMPTY, |area, (mask, _)| area.union(mask.area()))
+            .intersect(self.bounds());
+        if area.is_empty() || strength == 0 {
+            return Ok(Rect::EMPTY);
+        }
+        let mut covered = covers(area)?;
+        let mut mark = Vec::new();
+        room(&mut mark, covered.len(), (area.width, 1))?;
+        mark.resize(covered.len(), TRANSPARENT);
+        let mut drawing = self.drawing()?;
+        for y in area.y..area.bottom() {
+            mark.fill(TRANSPARENT);
+            let mut laid = false;
+            for (mask, colour) in layers {
+                covered.fill(0);
+                if mask.raise_row(y, area.x, &mut covered) {
+                    lay_row(&mut mark, &covered, *colour, Paint::Over);
+                    laid = true;
+                }
+            }
+            if laid {
+                for (pixel, over) in drawing.row(y, area).iter_mut().zip(&mark) {
+                    *pixel = blend_covered(*pixel, *over, strength);
                 }
             }
         }
-        Ok(())
+        Ok(area)
     }
 
     /// Flood-fills connected pixels within `tolerance` across all four ARGB channels, returning
     /// whether anything changed.
     /// Feathers one pixel past the boundary via `blend_fraction` to replace antialiased edge halos
     /// without bleeding across hard edges.
+    #[cfg(test)]
     pub fn flood(
         &mut self,
         x: i32,
@@ -953,12 +1234,39 @@ impl Image {
         let mut share = Vec::new();
         room(&mut share, self.pixels.len(), size)?;
         share.resize(self.pixels.len(), 0u8);
-        let mut pending = Vec::new();
-        grow(&mut pending, size)?;
-        pending.push((x, y));
-        let mut border = Vec::new();
+        // An exact fill compares whole pixels, which the loops below then do many at a time.
+        let (mut touched, border) = if tolerance == 0 {
+            self.flood_rows((x, y), &mut share, |pixel| pixel == target, &cancelled)?
+        } else {
+            let alike = |pixel| alike(pixel, target, tolerance);
+            self.flood_rows((x, y), &mut share, alike, &cancelled)?
+        };
+        if !border.is_empty() {
+            touched = touched
+                .union(self.feather_until(&border, &mut share, target, tolerance, &cancelled)?);
+        }
+        Ok(Some(FloodArea::kept_of(share, touched, target, size)))
+    }
+
+    /// Mark in `share` with 255 every pixel `alike` the one at `seed` that rows of such pixels
+    /// connect to it. Answers the box they stand in and the pixels beside them, each named once
+    /// and left unmarked.
+    fn flood_rows(
+        &self,
+        seed: (i32, i32),
+        share: &mut [u8],
+        alike: impl Fn(u32) -> bool,
+        cancelled: &impl Fn() -> bool,
+    ) -> Result<(Rect, Vec<(i32, i32)>), crate::messages::Notice> {
+        /// Stands for a pixel named in the border already.
+        const NAMED: u8 = 1;
+        let size = (self.width, self.height);
+        let width = self.width as usize;
         let mut touched = Rect::default();
-        let matching = |x: i32, y: i32| alike(self.pixel(x, y), target, tolerance);
+        let mut border: Vec<(i32, i32)> = Vec::new();
+        let mut pending = Vec::new();
+        grow_by(&mut pending, 1, size)?;
+        pending.push(seed);
         while let Some((x, y)) = pending.pop() {
             if cancelled() {
                 return Err(crate::messages::notice(
@@ -966,74 +1274,62 @@ impl Image {
                     &[],
                 ));
             }
-            let Some(index) = self.index(x, y) else {
-                continue;
-            };
-            if share[index] == 255 {
-                continue;
-            }
-            if !matching(x, y) {
-                grow(&mut border, size)?;
-                border.push((x, y));
+            let start = y as usize * width;
+            let pixels = &self.pixels[start..start + width];
+            let row = &mut share[start..start + width];
+            let x = x as usize;
+            if row[x] == 255 {
                 continue;
             }
-            let mut left = x;
-            let mut right = x;
-            while left > 0
-                && share[self.index(left - 1, y).unwrap()] != 255
-                && matching(left - 1, y)
-            {
-                left -= 1;
-            }
-            while right + 1 < self.width
-                && share[self.index(right + 1, y).unwrap()] != 255
-                && matching(right + 1, y)
-            {
-                right += 1;
-            }
-            for column in left..=right {
-                share[self.index(column, y).unwrap()] = 255;
-            }
-            touched = touched.union(Rect::new(left, y, right - left + 1, 1));
-            for column in [left - 1, right + 1] {
-                if self.index(column, y).is_some() && !matching(column, y) {
-                    grow(&mut border, size)?;
-                    border.push((column, y));
+            let joins = |(pixel, share): &(&u32, &u8)| **share != 255 && alike(**pixel);
+            let before = pixels[..x].iter().zip(&row[..x]).rev();
+            let after = pixels[x + 1..].iter().zip(&row[x + 1..]);
+            let left = x - before.take_while(joins).count();
+            let right = x + 1 + after.take_while(joins).count();
+            row[left..right].fill(255);
+            touched = touched.union(Rect::new(left as i32, y, (right - left) as i32, 1));
+            for beside in [left.checked_sub(1), (right < width).then_some(right)] {
+                let Some(beside) = beside.filter(|beside| row[*beside] == 0) else {
+                    continue;
+                };
+                if !alike(pixels[beside]) {
+                    row[beside] = NAMED;
+                    grow_by(&mut border, 1, size)?;
+                    border.push((beside as i32, y));
                 }
             }
-            for row in [y - 1, y + 1] {
-                if row < 0 || row >= self.height {
+            for near in [y - 1, y + 1] {
+                if near < 0 || near >= self.height {
                     continue;
                 }
+                let start = near as usize * width;
+                let pixels = &self.pixels[start + left..start + right];
+                let row = &mut share[start + left..start + right];
                 let mut queued = false;
-                for column in left..=right {
-                    let index = self.index(column, row).unwrap();
-                    if share[index] == 255 {
+                for (column, (pixel, share)) in pixels.iter().zip(row).enumerate() {
+                    if *share == 255 {
                         queued = false;
-                    } else if matching(column, row) {
+                    } else if alike(*pixel) {
                         if !queued {
-                            grow(&mut pending, size)?;
-                            pending.push((column, row));
+                            grow_by(&mut pending, 1, size)?;
+                            pending.push(((left + column) as i32, near));
                             queued = true;
                         }
                     } else {
-                        grow(&mut border, size)?;
-                        border.push((column, row));
+                        if *share == 0 {
+                            *share = NAMED;
+                            grow_by(&mut border, 1, size)?;
+                            border.push(((left + column) as i32, near));
+                        }
                         queued = false;
                     }
                 }
             }
         }
-        if !border.is_empty() {
-            touched = touched
-                .union(self.feather_until(&border, &mut share, target, tolerance, &cancelled)?);
+        for (x, y) in &border {
+            share[*y as usize * width + *x as usize] = 0;
         }
-        Ok(Some(FloodArea {
-            share,
-            touched,
-            target,
-            width: self.width,
-        }))
+        Ok((touched, border))
     }
 
     /// Extracts `area` into its bounding box: interior pixels copy verbatim, while feathered border
@@ -1057,7 +1353,7 @@ impl Image {
                     255 => self.pixel(x, y),
                     part => {
                         let alpha = f64::from(area.target >> 24) * f64::from(part) / 255.0;
-                        ((alpha.round() as u32) << 24) | (area.target & 0x00ff_ffff)
+                        seen((alpha.round() as u32) << 24 | (area.target & 0x00ff_ffff))
                     }
                 };
                 drawing.set(x - bounds.x, y - bounds.y, colour);
@@ -1095,7 +1391,7 @@ impl Image {
         colour_at: impl Fn(i32, i32) -> u32,
         cancelled: impl Fn() -> bool,
     ) -> Result<bool, crate::messages::Notice> {
-        if area.share.len() != self.pixels.len() {
+        if !area.fits(self) {
             return Ok(false);
         }
         if cancelled() {
@@ -1104,28 +1400,22 @@ impl Image {
                 &[],
             ));
         }
-        self.make_unique()?;
-        let width = self.width as usize;
-        let height = self.height;
-        let pixels = Arc::get_mut(&mut self.pixels).expect("an owned worker picture");
+        let mut drawing = self.drawing()?;
+        let touched = area.touched;
         let mut painted = false;
-        for y in area.touched.y..area.touched.bottom() {
+        for y in touched.y..touched.bottom() {
             if cancelled() {
                 return Err(crate::messages::notice(
                     "The fill operation was cancelled.",
                     &[],
                 ));
             }
-            for x in area.touched.x..area.touched.right() {
-                if x < 0 || x as usize >= width || y < 0 || y >= height {
+            let shares = area.row(y).iter().zip(touched.x..);
+            for (pixel, (share, x)) in drawing.row(y, touched).iter_mut().zip(shares) {
+                if *share == 0 {
                     continue;
                 }
-                let index = y as usize * width + x as usize;
-                let before = pixels[index];
-                let share = area.share[index];
-                if share == 0 {
-                    continue;
-                }
+                let before = *pixel;
                 let ink = colour_at(x, y);
                 if paint == Paint::Over && ink >> 24 == 0 {
                     continue;
@@ -1133,20 +1423,21 @@ impl Image {
                 // Whole pixels keep their own shading underneath the ink.
                 // A partial mask instead replaces the seed-colour component
                 // of the softened edge, preserving its background component.
-                pixels[index] = match (share, paint) {
+                *pixel = match (*share, paint) {
                     (255, Paint::Replace) => ink,
-                    (255, Paint::Over) => blend(before, ink, 1.0),
+                    (255, Paint::Over) => blend_covered(before, ink, 255),
                     (255, Paint::Highlight) => highlight(before, ink, 1.0),
+                    (part, Paint::Erase) => erase(before, f64::from(part) / 255.0),
                     (part, mode) => {
                         let colour = match mode {
-                            Paint::Replace => ink,
-                            Paint::Over => blend(area.target, ink, 1.0),
+                            Paint::Replace | Paint::Erase => ink,
+                            Paint::Over => blend_covered(area.target, ink, 255),
                             Paint::Highlight => highlight(area.target, ink, 1.0),
                         };
                         swap_share(before, area.target, colour, f64::from(part) / 255.0)
                     }
                 };
-                painted |= pixels[index] != before;
+                painted |= *pixel != before;
             }
         }
         Ok(painted)
@@ -1218,9 +1509,22 @@ impl Image {
         let mut ring = Vec::new();
         room(&mut ring, border.len(), size)?;
         ring.extend_from_slice(border);
+        // Nothing looked at lies further from the border than the rings grow.
+        let corners = border.iter().fold(None, |corners, at| {
+            let (least, most) = corners.unwrap_or((*at, *at));
+            Some((
+                (at.0.min(least.0), at.1.min(least.1)),
+                (at.0.max(most.0), at.1.max(most.1)),
+            ))
+        });
+        let near = corners
+            .map_or(Rect::EMPTY, |(least, most)| Rect::covering(least, most))
+            .inset(-(FEATHER_DEPTH as i32))
+            .intersect(self.bounds());
         let mut reached = Vec::new();
-        room(&mut reached, self.pixels.len(), size)?;
-        reached.resize(self.pixels.len(), false);
+        let count = near.width as usize * near.height as usize;
+        room(&mut reached, count, size)?;
+        reached.resize(count, false);
         let mut touched = Rect::default();
         for _ in 0..FEATHER_DEPTH {
             let mut next = Vec::new();
@@ -1234,10 +1538,11 @@ impl Image {
                 let Some(index) = self.index(x, y) else {
                     continue;
                 };
-                if share[index] == 255 || reached[index] {
+                let place = (y - near.y) as usize * near.width as usize + (x - near.x) as usize;
+                if share[index] == 255 || reached[place] {
                     continue;
                 }
-                reached[index] = true;
+                reached[place] = true;
                 // A pixel of the area's own colour the fill did not reach is
                 // part of another area, on the far side of whatever this edge
                 // belongs to: it is never this fill's to take, however faint
@@ -1252,9 +1557,7 @@ impl Image {
                 let part = (fraction * 255.0).round().clamp(0.0, 255.0) as u8;
                 share[index] = share[index].max(part);
                 touched = touched.union(Rect::new(x, y, 1, 1));
-                for _ in 0..4 {
-                    grow(&mut next, size)?;
-                }
+                grow_by(&mut next, 4, size)?;
                 next.extend_from_slice(&[(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)]);
             }
             ring = next;
@@ -1263,19 +1566,36 @@ impl Image {
     }
 }
 
-/// Cached flood-fill mask: per-pixel coverage `share`, non-zero bounding `touched` rect, and seed
-/// `target` colour for border feathering.
-#[derive(Clone, Debug)]
+/// Cached flood-fill mask: coverage `share` of each pixel inside the bounding `touched` rect, row
+/// by row, and seed `target` colour for border feathering.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FloodArea {
     share: Vec<u8>,
     touched: Rect,
     target: u32,
-    /// How wide the picture it was measured on is, which is how a pixel's
-    /// place in `share` is found.
-    width: i32,
+    /// How large the picture it was measured on is.
+    size: (i32, i32),
 }
 
 impl FloodArea {
+    /// The part of `share`, which covers a whole picture of `size`, that `touched` holds. The rows
+    /// are moved together where they stand, so that keeping less never needs more memory.
+    fn kept_of(mut share: Vec<u8>, touched: Rect, target: u32, size: (i32, i32)) -> Self {
+        let across = touched.width as usize;
+        for row in 0..touched.height as usize {
+            let start = (touched.y as usize + row) * size.0 as usize + touched.x as usize;
+            share.copy_within(start..start + across, row * across);
+        }
+        share.truncate(across * touched.height as usize);
+        share.shrink_to_fit();
+        Self {
+            share,
+            touched,
+            target,
+            size,
+        }
+    }
+
     /// The retained membership buffer, conservatively counted by every history step.
     pub fn bytes(&self) -> usize {
         self.share.len()
@@ -1289,87 +1609,116 @@ impl FloodArea {
         if !self.touched.holds_pixel(x, y) {
             return 0;
         }
-        self.share
-            .get(y as usize * self.width as usize + x as usize)
-            .copied()
-            .unwrap_or_default()
+        self.row(y)[(x - self.touched.x) as usize]
     }
 
-    pub fn parts(&self) -> (&[u8], Rect, u32, i32) {
-        (&self.share, self.touched, self.target, self.width)
+    /// The shares of one row inside the bounds.
+    fn row(&self, y: i32) -> &[u8] {
+        let across = self.touched.width as usize;
+        let start = (y - self.touched.y) as usize * across;
+        &self.share[start..start + across]
     }
 
-    /// Reconstructs a `FloodArea` without copying `share`, rejecting invalid dimensions,
-    /// out-of-bounds rects, or non-zero weights outside `bounds`.
+    /// The shares inside the bounds row by row, the bounds, the seed colour and the size of the
+    /// picture.
+    pub fn parts(&self) -> (&[u8], Rect, u32, (i32, i32)) {
+        (&self.share, self.touched, self.target, self.size)
+    }
+
+    /// Reconstructs a `FloodArea` from what [`Self::parts`] answers, without copying `share`,
+    /// rejecting invalid dimensions and bounds outside the picture.
     pub fn from_parts(
         share: Vec<u8>,
         bounds: Rect,
         target: u32,
-        width: i32,
+        size: (i32, i32),
     ) -> Result<Self, crate::messages::Notice> {
         let refused = || crate::messages::notice("there is no shape there to cut out", &[]);
-        let columns = usize::try_from(width).map_err(|_| refused())?;
-        if columns == 0 || share.len() % columns != 0 {
-            return Err(refused());
-        }
-        let height = i32::try_from(share.len() / columns).map_err(|_| refused())?;
-        if check_size(width, height).ok() != Some(share.len()) {
-            return Err(refused());
-        }
-        let picture = Rect::new(0, 0, width, height);
-        if bounds.width < 0 || bounds.height < 0 || bounds.intersect(picture) != bounds {
-            return Err(refused());
-        }
-        let outside = share.chunks_exact(columns).enumerate().any(|(y, row)| {
-            row.iter()
-                .enumerate()
-                .any(|(x, part)| *part != 0 && !bounds.holds_pixel(x as i32, y as i32))
-        });
-        if outside {
+        let picture = Rect::new(0, 0, size.0, size.1);
+        if check_size(size.0, size.1).is_err()
+            || bounds.width < 0
+            || bounds.height < 0
+            || bounds.intersect(picture) != bounds
+            || share.len() != bounds.width as usize * bounds.height as usize
+        {
             return Err(refused());
         }
         Ok(Self {
             share,
             touched: bounds,
             target,
-            width,
+            size,
         })
     }
 
     pub fn fits(&self, image: &Image) -> bool {
-        self.width == image.width && self.share.len() == image.pixels.len()
+        self.size == (image.width, image.height)
     }
 
-    pub fn shifted(&self, dx: i64, dy: i64) -> Result<Self, crate::messages::Notice> {
-        let height = if self.width > 0 {
-            i32::try_from(self.share.len() / self.width as usize).unwrap_or(0)
-        } else {
-            0
-        };
-        let picture = Rect::new(0, 0, self.width, height);
-        let mut share = Vec::new();
-        room(&mut share, self.share.len(), (self.width, height))?;
-        share.resize(self.share.len(), 0u8);
-        let left = (i64::from(self.touched.x) + dx).clamp(0, i64::from(picture.width)) as i32;
-        let top = (i64::from(self.touched.y) + dy).clamp(0, i64::from(picture.height)) as i32;
-        let right =
-            (i64::from(self.touched.right()) + dx).clamp(0, i64::from(picture.width)) as i32;
-        let bottom =
-            (i64::from(self.touched.bottom()) + dy).clamp(0, i64::from(picture.height)) as i32;
-        let touched = Rect::new(left, top, right - left, bottom - top);
-        for y in touched.y..touched.bottom() {
-            for x in touched.x..touched.right() {
-                share[y as usize * self.width as usize + x as usize] = self.share(
-                    i32::try_from(i64::from(x) - dx).unwrap_or(-1),
-                    i32::try_from(i64::from(y) - dy).unwrap_or(-1),
-                );
-            }
+    /// The mask as it lies on the canvas `area` cuts out of its picture, which
+    /// may reach past it; nothing when none of it is left.
+    pub fn on_canvas(&self, area: Rect) -> Result<Option<Self>, crate::messages::Notice> {
+        let touched = self.touched.intersect(area);
+        if touched.is_empty() {
+            return Ok(None);
         }
+        check_size(area.width, area.height)?;
+        Ok(Some(Self {
+            share: self.shares_in(touched)?,
+            touched: touched.offset(-area.x, -area.y),
+            target: self.target,
+            size: (area.width, area.height),
+        }))
+    }
+
+    /// The shares of `area`, which has to lie inside the bounds, row by row.
+    fn shares_in(&self, area: Rect) -> Result<Vec<u8>, crate::messages::Notice> {
+        let mut share = Vec::new();
+        let count = area.width as usize * area.height as usize;
+        let size = (area.width, area.height);
+        reserve(&mut share, count, Storage::Mask, size)?;
+        let left = (area.x - self.touched.x) as usize;
+        for y in area.y..area.bottom() {
+            share.extend_from_slice(&self.row(y)[left..left + area.width as usize]);
+        }
+        Ok(share)
+    }
+
+    /// The mask moved by (`dx`, `dy`) on the same picture, without what leaves it.
+    pub fn shifted(&self, dx: i64, dy: i64) -> Result<Self, crate::messages::Notice> {
+        let within =
+            |at: i32, by: i64, length: i32| (i64::from(at) + by).clamp(0, i64::from(length)) as i32;
+        let (width, height) = self.size;
+        let touched = Rect::between(
+            (
+                within(self.touched.x, dx, width),
+                within(self.touched.y, dy, height),
+            ),
+            (
+                within(self.touched.right(), dx, width),
+                within(self.touched.bottom(), dy, height),
+            ),
+        );
+        let share = if touched.is_empty() {
+            Vec::new()
+        } else {
+            let came_from = |at: i32, by: i64| (i64::from(at) - by) as i32;
+            self.shares_in(Rect::new(
+                came_from(touched.x, dx),
+                came_from(touched.y, dy),
+                touched.width,
+                touched.height,
+            ))?
+        };
         Ok(Self {
             share,
-            touched,
+            touched: if touched.is_empty() {
+                Rect::new(touched.x, touched.y, 0, 0)
+            } else {
+                touched
+            },
             target: self.target,
-            width: self.width,
+            size: self.size,
         })
     }
 }
@@ -1434,257 +1783,20 @@ fn swap_share(pixel: u32, from: u32, to: u32, share: f64) -> u32 {
             .clamp(0.0, alpha);
         ((mixed * 255.0 / alpha).round().clamp(0.0, 255.0) as u32) << shift
     };
-    (alpha.round() as u32) << 24 | channel(16) | channel(8) | channel(0)
+    seen((alpha.round() as u32) << 24 | channel(16) | channel(8) | channel(0))
 }
 
-/// Max per-pixel coverage mask for one stroke, composed once via [`Image::compose`] from the
-/// pre-stroke image; drawing segments incrementally would harden edges and darken
-/// self-intersections.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Coverage {
-    /// Where in the picture this mask lies. A stroke's own mask covers the
-    /// whole picture; the one for the piece that still reaches the pointer
-    /// covers only that piece, and is thrown away on the next step.
-    area: Rect,
-    values: Vec<u8>,
-}
-
-impl Coverage {
-    pub fn over(area: Rect) -> Result<Self, crate::messages::Notice> {
-        let count = usize::try_from(area.width.max(0))
-            .ok()
-            .zip(usize::try_from(area.height.max(0)).ok())
-            .and_then(|(width, height)| width.checked_mul(height))
-            .ok_or_else(short_of_memory)?;
-        let mut values = Vec::new();
-        reserve(&mut values, count, Storage::Mask, (area.width, area.height))?;
-        values.resize(count, 0u8);
-        Ok(Self { area, values })
-    }
-
-    #[cfg(test)]
-    pub fn of_feathered_path(points: &[(f64, f64)], radius: f64, feather: f64) -> Self {
-        let mut mask = Self::over(path_bounds(points, radius)).expect("memory for a test mask");
-        mask.lay_feathered(points, radius, feather);
-        mask
-    }
-
-    /// Combines separate paths (such as dashes of one broken line) into one mask so translucent
-    /// overlaps do not darken; allocates only inside `clip` even when paths extend past it.
-    pub fn of_paths(
-        paths: &[Vec<(f64, f64)>],
-        radius: f64,
-        feather: f64,
-        clip: Rect,
-    ) -> Result<Self, crate::messages::Notice> {
-        let area = paths.iter().fold(Rect::default(), |area, path| {
-            area.union(path_bounds(path, radius))
-        });
-        let mut mask = Self::over(area.intersect(clip))?;
-        for path in paths {
-            if path_bounds(path, radius).intersect(mask.area).is_empty() {
-                continue;
-            }
-            mask.lay_feathered(path, radius, feather);
-        }
-        Ok(mask)
-    }
-
-    /// Softened path mask that also fades 1-to-0 by nearest-point distance along the full path
-    /// (following bends), allocating only inside `clip`; zero-length paths are laid whole.
-    pub fn of_fading_path(
-        points: &[(f64, f64)],
-        radius: f64,
-        feather: f64,
-        clip: Rect,
-    ) -> Result<Self, crate::messages::Notice> {
-        let mut mask = Self::over(path_bounds(points, radius).intersect(clip))?;
-        mask.lay_path(points, radius, feather, true);
-        Ok(mask)
-    }
-
-    pub const fn area(&self) -> Rect {
-        self.area
-    }
-
-    pub fn at(&self, x: i32, y: i32) -> u8 {
-        if !self.area.holds_pixel(x, y) {
-            return 0;
-        }
-        let column = (x - self.area.x) as usize;
-        let row = (y - self.area.y) as usize;
-        self.values
-            .get(row * (self.area.width as usize) + column)
-            .copied()
-            .unwrap_or_default()
-    }
-
-    /// Cover one pixel at least `covered` out of 255: one pixel of a letter,
-    /// which arrives already measured rather than as a path. A pixel outside
-    /// the mask is left out.
-    pub fn cover(&mut self, x: i32, y: i32, covered: u8) {
-        if !self.area.holds_pixel(x, y) {
-            return;
-        }
-        let column = (x - self.area.x) as usize;
-        let row = (y - self.area.y) as usize;
-        let index = row * (self.area.width as usize) + column;
-        self.values[index] = self.values[index].max(covered);
-    }
-
-    /// Lays `points` with round ends and joins (a single point makes a dot) and returns the touched
-    /// bounds.
-    pub fn lay(&mut self, points: &[(f64, f64)], radius: f64) -> Rect {
-        self.lay_feathered(points, radius, 0.0)
-    }
-
-    /// Add one source pen segment with linearly interpolated radius. Zero
-    /// pressure covers nothing; only the segment's bounding area is visited.
-    pub fn lay_pressure(
-        &mut self,
-        from: (f64, f64),
-        to: (f64, f64),
-        radii: (f64, f64),
-        softness: f64,
-    ) -> Rect {
-        let radius = radii.0.max(radii.1);
-        if !radius.is_finite()
-            || radius <= 0.0
-            || !from.0.is_finite()
-            || !from.1.is_finite()
-            || !to.0.is_finite()
-            || !to.1.is_finite()
-        {
-            return Rect::default();
-        }
-        let area = path_bounds(&[from, to], radius).intersect(self.area);
-        let dx = to.0 - from.0;
-        let dy = to.1 - from.1;
-        let length = dx * dx + dy * dy;
-        for y in area.y..area.bottom() {
-            for x in area.x..area.right() {
-                let at = (f64::from(x) + 0.5, f64::from(y) + 0.5);
-                let along = if length > 0.0 {
-                    ((at.0 - from.0) * dx + (at.1 - from.1) * dy) / length
-                } else {
-                    1.0
-                }
-                .clamp(0.0, 1.0);
-                let radius = radii.0 + (radii.1 - radii.0) * along;
-                if radius <= 0.0 {
-                    continue;
-                }
-                let away = (at.0 - from.0 - dx * along).hypot(at.1 - from.1 - dy * along);
-                let coverage = feathered(radius - away, softness * radius);
-                self.cover(x, y, (coverage * 255.0).round().clamp(0.0, 255.0) as u8);
-            }
-        }
-        area
-    }
-
-    pub fn lay_feathered(&mut self, points: &[(f64, f64)], radius: f64, feather: f64) -> Rect {
-        self.lay_path(points, radius, feather, false)
-    }
-
-    fn lay_path(&mut self, points: &[(f64, f64)], radius: f64, feather: f64, fading: bool) -> Rect {
-        let radius = radius.max(0.5);
-        let mut touched = Rect::default();
-        let Some(first) = points.first() else {
-            return touched;
-        };
-        let lone = [*first, *first];
-        let pairs: &[(f64, f64)] = if points.len() == 1 { &lone } else { points };
-        let length = |pair: &[(f64, f64)]| (pair[1].0 - pair[0].0).hypot(pair[1].1 - pair[0].1);
-        let total: f64 = pairs.windows(2).map(length).sum();
-        let fading = fading && total > f64::EPSILON;
-        let mut reached = 0.0;
-        for pair in pairs.windows(2) {
-            let (from, to) = (pair[0], pair[1]);
-            let span = length(pair);
-            let area = segment_bounds(from, to, radius).intersect(self.area);
-            if area.is_empty() {
-                reached += span;
-                continue;
-            }
-            for y in area.y..area.bottom() {
-                for x in area.x..area.right() {
-                    let point = (f64::from(x) + 0.5, f64::from(y) + 0.5);
-                    let (distance, share) = nearest_on_segment(point, from, to);
-                    let mut covered = feathered(radius - distance, feather);
-                    if fading {
-                        covered *= 1.0 - share.mul_add(span, reached) / total;
-                    }
-                    if covered <= 0.0 {
-                        continue;
-                    }
-                    let column = (x - self.area.x) as usize;
-                    let row = (y - self.area.y) as usize;
-                    let index = row * (self.area.width as usize) + column;
-                    let value = (covered * 255.0).round().clamp(0.0, 255.0) as u8;
-                    self.values[index] = self.values[index].max(value);
-                }
-            }
-            reached += span;
-            touched = touched.union(area);
-        }
-        touched
-    }
-
-    /// Fills a convex polygon into the mask (e.g. arrowheads sharing a stroke mask so translucent
-    /// joins do not darken) via max edge signed distance; fewer than 3 corners encloses nothing.
-    pub fn lay_convex(&mut self, corners: &[(f64, f64)]) -> Rect {
-        if corners.len() < 3 {
-            return Rect::default();
-        }
-        // Which way round the corners go, so "outside" is the same side of
-        // every edge however they were listed.
-        let turning: f64 = corners
-            .iter()
-            .zip(corners.iter().cycle().skip(1))
-            .map(|(from, to)| from.0.mul_add(to.1, -(to.0 * from.1)))
-            .sum();
-        if turning.abs() <= f64::EPSILON {
-            return Rect::default();
-        }
-        let way = turning.signum();
-        let mut area = Rect::default();
-        for corner in corners {
-            area = area.union(segment_bounds(*corner, *corner, 0.5));
-        }
-        let area = area.intersect(self.area);
-        for y in area.y..area.bottom() {
-            for x in area.x..area.right() {
-                let point = (f64::from(x) + 0.5, f64::from(y) + 0.5);
-                let outside = corners
-                    .iter()
-                    .zip(corners.iter().cycle().skip(1))
-                    .map(|(from, to)| {
-                        let (along_x, along_y) = (to.0 - from.0, to.1 - from.1);
-                        let length = along_x.hypot(along_y);
-                        if length <= f64::EPSILON {
-                            return f64::MIN;
-                        }
-                        // Positive on the side away from the inside.
-                        -way * along_x.mul_add(point.1 - from.1, -(along_y * (point.0 - from.0)))
-                            / length
-                    })
-                    .fold(f64::MIN, f64::max);
-                let covered = edge_coverage(outside);
-                if covered <= 0.0 {
-                    continue;
-                }
-                let column = (x - self.area.x) as usize;
-                let row = (y - self.area.y) as usize;
-                let index = row * (self.area.width as usize) + column;
-                let value = (covered * 255.0).round().clamp(0.0, 255.0) as u8;
-                self.values[index] = self.values[index].max(value);
-            }
-        }
-        area
+/// `colour`, or [`TRANSPARENT`] itself once it is too faint to see: a colour left
+/// in a clear pixel would stop a fill where nothing shows, and travel on in files.
+const fn seen(colour: u32) -> u32 {
+    if colour >> 24 == 0 {
+        TRANSPARENT
+    } else {
+        colour
     }
 }
 
-fn segment_bounds(from: (f64, f64), to: (f64, f64), radius: f64) -> Rect {
+pub(crate) fn segment_bounds(from: (f64, f64), to: (f64, f64), radius: f64) -> Rect {
     let left = (from.0.min(to.0) - radius - 1.0).floor() as i32;
     let right = (from.0.max(to.0) + radius + 1.0).ceil() as i32;
     let top = (from.1.min(to.1) - radius - 1.0).floor() as i32;
@@ -1745,6 +1857,17 @@ pub(crate) fn check_size(width: i32, height: i32) -> Result<usize, crate::messag
             ],
         )
     })
+}
+
+/// How much of a pixel `away` from its middle a pen's disc covers, `softness` being the share of
+/// the radius its edge fades over. A pixel cannot show a disc narrower than itself, so below that
+/// the disc keeps a pixel's width and gives up strength instead, down to nothing at no radius.
+pub(crate) fn disc(away: f64, radius: f64, softness: f64) -> f64 {
+    if radius <= 0.0 {
+        return 0.0;
+    }
+    let shown = radius.max(0.5);
+    feathered(shown - away, softness * shown) * (2.0 * radius).min(1.0)
 }
 
 /// Pixel coverage `inside` an edge over `feather` pixels: `<= 1.0` uses [`edge_coverage`], and
@@ -1822,11 +1945,53 @@ fn border_distances(
     Ok(distances)
 }
 
+/// Porter-Duff over: `under` with the covered share of `colour` laid on it.
 pub fn blend(under: u32, colour: u32, coverage: f64) -> u32 {
-    let source_alpha = f64::from(colour >> 24) / 255.0 * coverage.clamp(0.0, 1.0);
-    if source_alpha <= 0.0 {
+    let coverage = coverage.clamp(0.0, 1.0);
+    if coverage >= 1.0 {
+        return blend_covered(under, colour, 255);
+    }
+    let share = f64::from(colour >> 24) / 255.0 * coverage;
+    if share <= 0.0 {
         return under;
     }
+    if under >> 24 == 255 {
+        // What is opaque stays so, which leaves nothing to divide by.
+        let channel = |shift: u32| {
+            let over = f64::from((colour >> shift) & 0xff);
+            let below = f64::from((under >> shift) & 0xff);
+            (over * share + below * (1.0 - share) + 0.5) as u32
+        };
+        return 0xff00_0000 | channel(16) << 16 | channel(8) << 8 | channel(0); // theme-ratchet: content
+    }
+    blend_share(under, colour, share)
+}
+
+/// [`blend`] for coverage measured out of 255, in whole numbers where `under` is opaque: the
+/// rounding is that of `seeddesk_app_drawing::canvas::laid_over_covered`.
+fn blend_covered(under: u32, colour: u32, covered: u8) -> u32 {
+    const WHOLE: u32 = 255 * 255;
+    let share = (colour >> 24) * u32::from(covered);
+    if share == 0 {
+        return under;
+    }
+    if share == WHOLE {
+        return colour;
+    }
+    if under >> 24 == 255 {
+        // An odd divisor is never left with exactly a half, so adding just under one rounds.
+        let channel = |shift: u32| {
+            let over = (colour >> shift) & 0xff;
+            let below = (under >> shift) & 0xff;
+            (over * share + below * (WHOLE - share) + WHOLE / 2) / WHOLE
+        };
+        return 0xff00_0000 | channel(16) << 16 | channel(8) << 8 | channel(0); // theme-ratchet: content
+    }
+    blend_share(under, colour, f64::from(share) / f64::from(WHOLE))
+}
+
+/// Lay `share` of `colour`, its own opacity counted in, over a pixel of any opacity.
+fn blend_share(under: u32, colour: u32, source_alpha: f64) -> u32 {
     let under_alpha = f64::from(under >> 24) / 255.0;
     let alpha = source_alpha + under_alpha * (1.0 - source_alpha);
     if alpha <= 0.0 {
@@ -1838,12 +2003,29 @@ pub fn blend(under: u32, colour: u32, coverage: f64) -> u32 {
         let mixed = (over * source_alpha + below * under_alpha * (1.0 - source_alpha)) / alpha;
         (mixed.round().clamp(0.0, 255.0) as u32) << shift
     };
-    ((alpha * 255.0).round().clamp(0.0, 255.0) as u32) << 24 | channel(16) | channel(8) | channel(0)
+    seen(
+        ((alpha * 255.0).round().clamp(0.0, 255.0) as u32) << 24
+            | channel(16)
+            | channel(8)
+            | channel(0),
+    )
 }
 
-/// Highlighter composite: multiplies RGB so dark lines stay dark and existing paint keeps its
-/// opacity, falling back to [`blend`] over transparent pixels so highlights still show on empty
-/// canvas.
+/// Porter-Duff dst-out: `under` with the covered share of its opacity taken away. A pixel left
+/// with none keeps no colour either.
+pub fn erase(under: u32, coverage: f64) -> u32 {
+    let left = (f64::from(under >> 24) * (1.0 - coverage.clamp(0.0, 1.0)))
+        .round()
+        .clamp(0.0, 255.0) as u32;
+    if left == 0 {
+        return TRANSPARENT;
+    }
+    (left << 24) | (under & 0x00ff_ffff)
+}
+
+/// Highlighter composite: the Porter-Duff multiply. What is there is multiplied by the ink, so dark
+/// lines stay dark, and the ink lies as paint on whatever part of the pixel is clear, so highlights
+/// still show on empty canvas and a softened edge never ends fainter than either of them.
 pub fn highlight(under: u32, colour: u32, coverage: f64) -> u32 {
     let strength = f64::from(colour >> 24) / 255.0 * coverage.clamp(0.0, 1.0);
     if strength <= 0.0 {
@@ -1859,17 +2041,19 @@ pub fn highlight(under: u32, colour: u32, coverage: f64) -> u32 {
         let factor = (tint - 1.0).mul_add(strength, 1.0);
         ((below * factor).round().clamp(0.0, 255.0) as u32) << shift
     };
-    let tinted = under_alpha << 24 | channel(16) | channel(8) | channel(0);
     if under_alpha == 255 {
-        return tinted;
+        return 0xff00_0000 | channel(16) | channel(8) | channel(0);
     }
-    // A partly see-through pixel is tinted as far as it is there, and takes
-    // the colour as paint for the part of it that is not.
-    blend(
-        tinted,
-        colour,
-        coverage * (1.0 - f64::from(under_alpha) / 255.0),
-    )
+    let there = f64::from(under_alpha) / 255.0;
+    let alpha = there.mul_add(1.0 - strength, strength);
+    let mixed = |shift: u32| {
+        let below = f64::from((under >> shift) & 0xff);
+        let ink = f64::from((colour >> shift) & 0xff);
+        let light = there * below * (ink / 255.0 - 1.0).mul_add(strength, 1.0)
+            + (1.0 - there) * strength * ink;
+        ((light / alpha).round().clamp(0.0, 255.0) as u32) << shift
+    };
+    ((alpha * 255.0).round().clamp(0.0, 255.0) as u32) << 24 | mixed(16) | mixed(8) | mixed(0)
 }
 
 /// Rotation about a rect's centre; tilted shapes inverse-transform pixels into upright space for
@@ -1911,16 +2095,21 @@ impl Tilt {
         )
     }
 
+    /// Where a point of the upright shape stands once it is turned: what [`Self::upright`] undoes.
+    fn turned(self, point: (f64, f64)) -> (f64, f64) {
+        let (dx, dy) = (point.0 - self.centre.0, point.1 - self.centre.1);
+        (
+            dx.mul_add(self.cos, -(dy * self.sin)) + self.centre.0,
+            dx.mul_add(self.sin, dy * self.cos) + self.centre.1,
+        )
+    }
+
     fn reach(self, rect: Rect, grow: f64) -> Rect {
         let (left, top) = (f64::from(rect.x), f64::from(rect.y));
         let (right, bottom) = (f64::from(rect.right()), f64::from(rect.bottom()));
         let (mut least, mut most) = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
         for (x, y) in [(left, top), (right, top), (right, bottom), (left, bottom)] {
-            let (dx, dy) = (x - self.centre.0, y - self.centre.1);
-            let turned = (
-                dx.mul_add(self.cos, -(dy * self.sin)) + self.centre.0,
-                dx.mul_add(self.sin, dy * self.cos) + self.centre.1,
-            );
+            let turned = self.turned((x, y));
             least = (least.0.min(turned.0), least.1.min(turned.1));
             most = (most.0.max(turned.0), most.1.max(turned.1));
         }
@@ -1934,19 +2123,64 @@ impl Tilt {
     }
 }
 
-fn box_distance(point: (f64, f64), rect: Rect) -> f64 {
-    let centre = (
-        f64::from(rect.x) + f64::from(rect.width) / 2.0,
-        f64::from(rect.y) + f64::from(rect.height) / 2.0,
-    );
-    let half = (f64::from(rect.width) / 2.0, f64::from(rect.height) / 2.0);
-    let dx = (point.0 - centre.0).abs() - half.0;
-    let dy = (point.1 - centre.1).abs() - half.1;
-    if dx > 0.0 || dy > 0.0 {
-        dx.max(0.0).hypot(dy.max(0.0))
-    } else {
-        dx.max(dy)
-    }
+pub(crate) fn half_of(rect: Rect) -> (f64, f64) {
+    (f64::from(rect.width) / 2.0, f64::from(rect.height) / 2.0)
+}
+
+/// As much of `rounding` as `rect` has room for.
+pub(crate) fn rounding_within(rect: Rect, rounding: f64) -> f64 {
+    let half = half_of(rect);
+    rounding.min(half.0).min(half.1).max(0.0)
+}
+
+/// The furthest the straight runs standing for a curve may lie from each other along it.
+const CURVE_STEP: f64 = 2.0;
+
+/// The border of a box as [`Image::rectangle`] outlines it, as a closed path clockwise from its
+/// top left corner.
+pub fn box_outline(rect: Rect, degrees: f64, rounding: f64) -> Vec<(f64, f64)> {
+    use std::f64::consts::{FRAC_PI_2, PI};
+    let tilt = Tilt::about(rect, degrees);
+    let rounding = rounding_within(rect, rounding);
+    let (left, top) = (f64::from(rect.x), f64::from(rect.y));
+    let (right, bottom) = (f64::from(rect.right()), f64::from(rect.bottom()));
+    let steps = (rounding * FRAC_PI_2 / CURVE_STEP).ceil() as u32;
+    let corners = [
+        ((left + rounding, top + rounding), PI),
+        ((right - rounding, top + rounding), PI + FRAC_PI_2),
+        ((right - rounding, bottom - rounding), 0.0),
+        ((left + rounding, bottom - rounding), FRAC_PI_2),
+    ];
+    corners
+        .into_iter()
+        .flat_map(|(middle, from)| {
+            (0..=steps).map(move |step| {
+                let angle = FRAC_PI_2.mul_add(f64::from(step) / f64::from(steps.max(1)), from);
+                (
+                    rounding.mul_add(angle.cos(), middle.0),
+                    rounding.mul_add(angle.sin(), middle.1),
+                )
+            })
+        })
+        .map(|point| tilt.turned(point))
+        .collect()
+}
+
+/// The border of an ellipse as [`Image::ellipse`] outlines it, as a closed path.
+pub fn oval_outline(rect: Rect, degrees: f64) -> Vec<(f64, f64)> {
+    let tilt = Tilt::about(rect, degrees);
+    let (wide, high) = half_of(rect);
+    let around = std::f64::consts::TAU * wide.max(high);
+    let steps = (around / CURVE_STEP).ceil().clamp(16.0, 4096.0) as u32;
+    (0..steps)
+        .map(|step| {
+            let angle = std::f64::consts::TAU * f64::from(step) / f64::from(steps);
+            tilt.turned((
+                wide.mul_add(angle.cos(), tilt.centre.0),
+                high.mul_add(angle.sin(), tilt.centre.1),
+            ))
+        })
+        .collect()
 }
 
 /// Approximate signed distance to an ellipse (negative inside) via the gradient-scaled implicit
@@ -1964,58 +2198,103 @@ fn ellipse_distance(point: (f64, f64), centre: (f64, f64), radii: (f64, f64)) ->
     }
 }
 
-/// Which source pixels one output pixel is made of, and how much of each.
-struct Weight {
-    start: i32,
-    shares: Vec<f64>,
+/// A pixel's colour by its opacity, and its opacity, each out of 255.
+fn premultiplied(pixel: u32) -> [f64; 4] {
+    let alpha = f64::from(pixel >> 24) / 255.0;
+    [
+        f64::from((pixel >> 16) & 0xff) * alpha,
+        f64::from((pixel >> 8) & 0xff) * alpha,
+        f64::from(pixel & 0xff) * alpha,
+        f64::from(pixel >> 24),
+    ]
 }
 
-fn weights(source: i32, destination: i32) -> Result<Vec<Weight>, crate::messages::Notice> {
+fn unpremultiplied(sums: [f64; 4]) -> u32 {
+    let alpha = sums[3].round().clamp(0.0, 255.0);
+    if alpha == 0.0 {
+        return TRANSPARENT;
+    }
+    // Unpremultiply with unrounded coverage; rounding it
+    // first changes the hue of faint uniform pixels.
+    let channel = |value: f64| (value * 255.0 / sums[3]).round().clamp(0.0, 255.0) as u32;
+    (alpha as u32) << 24 | channel(sums[0]) << 16 | channel(sums[1]) << 8 | channel(sums[2])
+}
+
+/// Which source pixels one output pixel is made of, and how much of each.
+struct Weight<'a> {
+    start: i32,
+    shares: &'a [f64],
+}
+
+/// The [`Weight`] of every output pixel along one axis, their shares in one buffer after another.
+struct Weights {
+    shares: Vec<f64>,
+    /// For each output pixel its first source pixel, and where its shares begin.
+    spans: Vec<(i32, usize)>,
+}
+
+impl Weights {
+    fn get(&self, index: usize) -> Weight<'_> {
+        let (start, from) = self.spans[index];
+        let to = self
+            .spans
+            .get(index + 1)
+            .map_or(self.shares.len(), |next| next.1);
+        Weight {
+            start,
+            shares: &self.shares[from..to],
+        }
+    }
+
+    fn iter(&self) -> impl Iterator<Item = Weight<'_>> {
+        (0..self.spans.len()).map(|index| self.get(index))
+    }
+}
+
+fn weights(source: i32, destination: i32) -> Result<Weights, crate::messages::Notice> {
     let memory =
         || crate::messages::notice("there is not enough memory to resize this picture", &[]);
     let ratio = f64::from(source) / f64::from(destination);
-    // Every output pixel's weight, and its shares: every source pixel once
+    // Every output pixel's span, and its shares: every source pixel once
     // when shrinking, two a pixel when growing, and one more at each seam.
-    let shares = u64::from(source.unsigned_abs()) + 2 * u64::from(destination.unsigned_abs());
+    let count = u64::from(source.unsigned_abs()) + 2 * u64::from(destination.unsigned_abs());
     let needed = u64::from(destination.unsigned_abs())
-        .saturating_mul(std::mem::size_of::<Weight>() as u64)
-        .saturating_add(shares.saturating_mul(std::mem::size_of::<f64>() as u64));
+        .saturating_mul(std::mem::size_of::<(i32, usize)>() as u64)
+        .saturating_add(count.saturating_mul(std::mem::size_of::<f64>() as u64));
     picture::memory::admit(None, needed).map_err(|shortfall| needs_memory(&shortfall))?;
-    let mut weights = Vec::new();
-    weights
+    let mut spans = Vec::new();
+    spans
         .try_reserve_exact(destination as usize)
         .map_err(|_| memory())?;
+    let mut shares = Vec::new();
+    shares
+        .try_reserve_exact(usize::try_from(count).map_err(|_| memory())?)
+        .map_err(|_| memory())?;
     for index in 0..destination {
-        let mut shares = Vec::new();
+        let first = shares.len();
         let start;
         if ratio > 1.0 {
             let from = f64::from(index) * ratio;
             let to = from + ratio;
             start = from.floor() as i32;
             let last = ((to.ceil() as i32) - 1).min(source - 1);
-            shares
-                .try_reserve_exact((last - start + 1).max(1) as usize)
-                .map_err(|_| memory())?;
-            for pixel in start..=last {
-                shares.push(
-                    (f64::from(pixel + 1).min(to) - f64::from(pixel).max(from)).max(0.0) / ratio,
-                );
-            }
+            shares.extend((start..=last).map(|pixel| {
+                (f64::from(pixel + 1).min(to) - f64::from(pixel).max(from)).max(0.0) / ratio
+            }));
         } else {
             let centre = (f64::from(index) + 0.5) * ratio - 0.5;
-            let first = (centre.floor() as i32).clamp(-1, source - 1);
+            let before = (centre.floor() as i32).clamp(-1, source - 1);
             let fraction = centre - centre.floor();
-            start = first.max(0);
-            shares.try_reserve_exact(2).map_err(|_| memory())?;
-            if first < 0 || first >= source - 1 {
+            start = before.max(0);
+            if before < 0 || before >= source - 1 {
                 shares.push(1.0);
             } else {
                 shares.extend_from_slice(&[1.0 - fraction, fraction]);
             }
         }
-        weights.push(Weight { start, shares });
+        spans.push((start, first));
     }
-    Ok(weights)
+    Ok(Weights { shares, spans })
 }
 
 #[cfg(test)]
@@ -2044,7 +2323,7 @@ mod tests {
     fn a_convex_shape_is_laid_whole_inside_and_softened_only_along_its_sides() {
         let mut mask = Coverage::over(Rect::new(0, 0, 40, 40)).unwrap();
         let corners = [(5.0, 5.0), (35.0, 5.0), (5.0, 35.0)];
-        let reached = mask.lay_convex(&corners);
+        let reached = mask.lay_convex(&corners, 0.0).unwrap();
         assert_eq!(mask.at(10, 10), 255, "inside");
         assert_eq!(mask.at(30, 30), 0, "past the long side");
         assert_eq!(mask.at(2, 2), 0, "past the corner");
@@ -2052,19 +2331,24 @@ mod tests {
         let mut reversed = Coverage::over(Rect::new(0, 0, 40, 40)).unwrap();
         let mut backwards = corners;
         backwards.reverse();
-        reversed.lay_convex(&backwards);
-        assert_eq!(reversed.values, mask.values);
+        reversed.lay_convex(&backwards, 0.0).unwrap();
+        assert_eq!(reversed, mask);
         let mut half = Coverage::over(Rect::new(0, 0, 10, 10)).unwrap();
-        half.lay_convex(&[(0.0, 0.0), (10.0, 0.0), (10.0, 5.5), (0.0, 5.5)]);
+        half.lay_convex(&[(0.0, 0.0), (10.0, 0.0), (10.0, 5.5), (0.0, 5.5)], 0.0)
+            .unwrap();
         assert_eq!(half.at(3, 4), 255);
         assert_eq!(half.at(3, 5), 128);
         assert_eq!(half.at(3, 6), 0);
         let mut nothing = Coverage::over(Rect::new(0, 0, 10, 10)).unwrap();
-        assert!(nothing.lay_convex(&[(1.0, 1.0), (8.0, 8.0)]).is_empty());
         assert!(nothing
-            .lay_convex(&[(1.0, 1.0), (4.0, 4.0), (8.0, 8.0)])
+            .lay_convex(&[(1.0, 1.0), (8.0, 8.0)], 0.0)
+            .unwrap()
             .is_empty());
-        assert!(nothing.values.iter().all(|value| *value == 0));
+        assert!(nothing
+            .lay_convex(&[(1.0, 1.0), (4.0, 4.0), (8.0, 8.0)], 0.0)
+            .unwrap()
+            .is_empty());
+        assert_eq!(nothing.bytes(), 0);
     }
 
     #[test]
@@ -2096,6 +2380,104 @@ mod tests {
     }
 
     #[test]
+    fn a_pixel_too_faint_to_see_keeps_no_colour() {
+        assert_eq!(blend(TRANSPARENT, 0x0100_00ff, 0.2), TRANSPARENT);
+        assert_eq!(
+            swap_share(0x01ff_0000, 0x01ff_0000, TRANSPARENT, 0.8),
+            TRANSPARENT
+        );
+        // One faint red pixel in a clear block: its colour must not stay behind.
+        let mut faint = Image::new(4, 4, TRANSPARENT).unwrap();
+        faint.set(0, 0, 0x03ff_0000);
+        let mut blocks = faint.clone();
+        blocks.pixelate(blocks.bounds(), 4).unwrap();
+        assert!(blocks.argb().iter().all(|pixel| *pixel == TRANSPARENT));
+        // The edge of something faint is held in so small a part it is clear.
+        let share = vec![255, 1];
+        let area =
+            FloodArea::from_parts(share, Rect::new(0, 0, 2, 1), 0x02ff_0000, (2, 1)).unwrap();
+        let mut line = Image::new(2, 1, 0x02ff_0000).unwrap();
+        line.set(1, 0, 0x02fe_0000);
+        assert_eq!(line.cut_out(&area).unwrap().pixel(1, 0), TRANSPARENT);
+        // So a fill crosses all of it as the clear canvas it looks like.
+        let mut canvas = Image::new(3, 1, TRANSPARENT).unwrap();
+        canvas.over(1, 0, RED, 0.001);
+        canvas.flood(0, 0, BLUE, 0).unwrap();
+        assert_eq!(canvas.pixel(2, 0), BLUE);
+    }
+
+    #[test]
+    fn pixelating_a_shape_averages_only_what_the_shape_holds() {
+        let mut image = Image::new(8, 4, WHITE).unwrap();
+        for y in 0..4 {
+            for x in 0..=y {
+                image.set(x, y, BLACK);
+            }
+        }
+        let area = image.flood_area(0, 0, 0).unwrap();
+        let before = image.clone();
+        image.pixelate_area(&area, 4).unwrap();
+        for y in 0..4 {
+            for x in 0..8 {
+                assert_eq!(
+                    image.pixel(x, y),
+                    before.pixel(x, y),
+                    "no white in ({x}, {y})"
+                );
+            }
+        }
+        // Two shades held by the shape still come out as one.
+        let mut shaded = before.clone();
+        shaded.set(0, 3, 0xff40_4040);
+        let area = shaded.flood_area(0, 0, 0x40).unwrap();
+        shaded.pixelate_area(&area, 4).unwrap();
+        assert_eq!(shaded.pixel(0, 3), shaded.pixel(0, 0));
+        assert_eq!(shaded.pixel(3, 0), WHITE);
+        // A block wider than any picture ends where the picture does.
+        shaded.pixelate(Rect::new(1, 1, 6, 2), i32::MAX).unwrap();
+        assert_eq!(shaded.pixel(1, 1), shaded.pixel(6, 2));
+    }
+
+    #[test]
+    fn a_highlight_over_a_soft_edge_is_never_fainter_than_the_ink_or_the_edge() {
+        for under in [
+            0x0100_0000_u32,
+            0x4000_0000,
+            0x8000_0000,
+            0xc000_0000,
+            0xfe00_0000,
+        ] {
+            assert_eq!(highlight(under, YELLOW, 1.0) >> 24, 0xff, "{under:08x}");
+            let half = highlight(under, 0x80ff_ff00, 1.0) >> 24;
+            assert!(
+                half >= 0x80 && half >= under >> 24,
+                "{under:08x}: {half:02x}"
+            );
+        }
+        // Half a black pixel: half of it stays black, the rest takes the ink.
+        let mixed = highlight(0x8000_0000, YELLOW, 1.0);
+        assert!(
+            (0x7e..=0x80).contains(&((mixed >> 16) & 0xff)),
+            "{mixed:08x}"
+        );
+        assert_eq!(mixed & 0xff, 0);
+    }
+
+    #[test]
+    fn room_for_several_values_is_asked_for_before_they_are_kept() {
+        use seeddesk_app_media::picture::memory::with_free;
+        let mut values: Vec<u64> = Vec::new();
+        with_free(Some(1 << 30), || grow_by(&mut values, 4, (1, 1))).unwrap();
+        values.resize(values.capacity() - 2, 0);
+        let held = values.capacity();
+        assert!(with_free(Some(0), || grow_by(&mut values, 4, (1, 1))).is_err());
+        assert_eq!(values.capacity(), held);
+        with_free(Some(0), || grow_by(&mut values, 2, (1, 1))).unwrap();
+        with_free(Some(1 << 30), || grow_by(&mut values, 4, (1, 1))).unwrap();
+        assert!(values.capacity() - values.len() >= 4);
+    }
+
+    #[test]
     fn path_masks_allocate_only_the_pixels_the_picture_can_receive() {
         let clip = Rect::new(0, 0, 40, 40);
         let crossing = vec![(-5.5, -5.5), (4096.5, 4096.5)];
@@ -2105,7 +2487,7 @@ mod tests {
             Coverage::of_fading_path(&crossing, 2.0, 1.0, clip).unwrap(),
         ] {
             assert_eq!(mask.area(), clip);
-            assert_eq!(mask.values.len(), 40 * 40);
+            assert_eq!(mask.bytes(), 64 * 64, "the one tile the picture fits in");
             assert!(mask.at(5, 5) > 0);
         }
         for mask in [
@@ -2113,7 +2495,7 @@ mod tests {
             Coverage::of_fading_path(&outside, 2.0, 1.0, clip).unwrap(),
         ] {
             assert!(mask.area().is_empty());
-            assert!(mask.values.is_empty());
+            assert_eq!(mask.bytes(), 0);
         }
     }
 
@@ -2158,7 +2540,7 @@ mod tests {
             share: vec![255, 128, 0],
             touched: base.bounds(),
             target: RED,
-            width: 3,
+            size: (3, 1),
         };
         for ink in [TRANSPARENT, 0x4000_ff00] {
             let mut replaced = base.clone();
@@ -2224,14 +2606,26 @@ mod tests {
     }
 
     #[test]
-    fn pixels_arrive_as_they_are_and_leave_as_rgba_bytes() {
+    fn pixels_arrive_and_leave_as_they_are() {
         let pixels = vec![0x7812_3456, 0xff00_0000, 0x0000_0000, 0x80ff_ff00];
         let image = Image::from_argb(2, 2, pixels.clone()).expect("four pixels");
         assert_eq!(image.pixel(0, 0), pixels[0]);
         assert_eq!(image.pixel(1, 1), pixels[3]);
         assert!(Image::from_argb(2, 2, pixels[..3].to_vec()).is_err());
         assert!(Image::from_argb(0, 2, Vec::new()).is_err());
-        assert_eq!(&image.to_rgba().unwrap()[..4], &[0x12, 0x34, 0x56, 0x78]);
+        assert_eq!(image.argb(), pixels);
+    }
+
+    #[test]
+    fn one_pixel_that_is_not_opaque_makes_a_picture_see_through_wherever_it_is() {
+        let mut image = Image::new(100, 100, BLACK).expect("a picture");
+        assert!(!image.is_see_through());
+        for at in [(0, 0), (63, 57), (99, 99)] {
+            image.set(at.0, at.1, 0xfe00_0000);
+            assert!(image.is_see_through(), "{at:?}");
+            image.set(at.0, at.1, RED);
+        }
+        assert!(!image.is_see_through());
     }
 
     #[test]
@@ -2268,6 +2662,84 @@ mod tests {
             .fill(Rect::new(1, 1, 1, 1), TRANSPARENT, Paint::Over)
             .unwrap();
         assert_eq!(blended.pixel(1, 1), RED);
+    }
+
+    #[test]
+    fn rubbing_out_takes_a_share_of_the_opacity_and_leaves_the_colour() {
+        assert_eq!(erase(RED, 1.0), TRANSPARENT);
+        assert_eq!(erase(RED, 0.0), RED);
+        assert_eq!(erase(RED, 0.5), 0x80ff_0000);
+        assert_eq!(erase(0x80ff_0000, 0.5), 0x40ff_0000);
+        assert_eq!(erase(0x01ff_0000, 0.6), TRANSPARENT, "no unseen colour");
+        assert_eq!(erase(TRANSPARENT, 0.5), TRANSPARENT);
+        let mut image = Image::new(20, 20, RED).expect("a picture");
+        let mut mask = Coverage::over(image.bounds()).unwrap();
+        mask.lay_feathered(&[(10.0, 10.0)], 8.0, 8.0).unwrap();
+        image.cover(&mask, BLUE, Paint::Erase).unwrap();
+        for x in 0..20 {
+            let left = 255 - u32::from(mask.at(x, 10));
+            let want = if left == 0 {
+                TRANSPARENT
+            } else {
+                left << 24 | 0x00ff_0000
+            };
+            assert_eq!(image.pixel(x, 10), want, "at {x}");
+        }
+    }
+
+    #[test]
+    fn a_pen_barely_pressed_draws_barely_anything() {
+        let strength = |radius: f64| {
+            let mut mask = Coverage::over(Rect::new(0, 0, 9, 9)).unwrap();
+            mask.lay_pressure((1.5, 4.5), (7.5, 4.5), (radius, radius), 0.0)
+                .unwrap();
+            i32::from(mask.at(4, 4))
+        };
+        assert_eq!(strength(0.0), 0);
+        assert!(strength(0.01) <= 6, "{}", strength(0.01));
+        let mut last = 0;
+        for step in 1..=200 {
+            let now = strength(f64::from(step) / 200.0);
+            assert!((0..=6).contains(&(now - last)), "a jump at step {step}");
+            last = now;
+        }
+        assert_eq!(strength(0.5), 255, "a whole pixel from there on");
+    }
+
+    #[test]
+    fn a_pressed_segment_covers_every_disc_swept_along_it() {
+        let cases = [
+            ((20.0, 30.0), (60.0, 34.0), (3.0, 14.0)),
+            ((20.0, 30.0), (60.0, 20.0), (16.0, 1.0)),
+            // One end's disc holds the other's altogether.
+            ((30.0, 30.0), (33.0, 31.0), (15.0, 2.0)),
+            ((30.0, 30.0), (30.0, 30.0), (4.0, 9.0)),
+        ];
+        for (from, to, radii) in cases {
+            let mut mask = Coverage::over(Rect::new(0, 0, 80, 64)).unwrap();
+            mask.lay_pressure(from, to, radii, 0.0).unwrap();
+            for y in 0..64 {
+                for x in 0..80 {
+                    let at = (f64::from(x) + 0.5, f64::from(y) + 0.5);
+                    let swept = (0..=2_000)
+                        .map(|step| {
+                            let along = f64::from(step) / 2_000.0;
+                            let middle = (
+                                from.0 + (to.0 - from.0) * along,
+                                from.1 + (to.1 - from.1) * along,
+                            );
+                            let radius = radii.0 + (radii.1 - radii.0) * along;
+                            edge_coverage((at.0 - middle.0).hypot(at.1 - middle.1) - radius)
+                        })
+                        .fold(0.0, f64::max);
+                    let covered = f64::from(mask.at(x, y)) / 255.0;
+                    assert!(
+                        (covered - swept).abs() < 0.01,
+                        "({x}, {y}) of {from:?} to {to:?}: {covered} for {swept}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -2390,7 +2862,7 @@ mod tests {
     fn a_rectangle_is_drawn_outlined_or_filled() {
         let mut outline = Image::new(20, 20, TRANSPARENT).expect("a picture");
         outline
-            .rectangle(Rect::new(4, 4, 12, 12), 0.0, 2.0, BLACK, Paint::Over)
+            .rectangle(Rect::new(4, 4, 12, 12), 0.0, 0.0, 2.0, BLACK, Paint::Over)
             .unwrap();
         assert!(outline.pixel(4, 10) >> 24 > 0, "the left edge is drawn");
         assert!(outline.pixel(15, 10) >> 24 > 0, "and the right one");
@@ -2398,7 +2870,7 @@ mod tests {
 
         let mut filled = Image::new(20, 20, TRANSPARENT).expect("a picture");
         filled
-            .rectangle(Rect::new(4, 4, 12, 12), 0.0, 0.0, RED, Paint::Over)
+            .rectangle(Rect::new(4, 4, 12, 12), 0.0, 0.0, 0.0, RED, Paint::Over)
             .unwrap();
         assert_eq!(filled.pixel(10, 10), RED);
         assert_eq!(filled.pixel(4, 4), RED);
@@ -2448,9 +2920,11 @@ mod tests {
         );
         let (mut turned, mut upright) = (blank(), blank());
         turned
-            .rectangle(wide, -90.0, 0.0, RED, Paint::Over)
+            .rectangle(wide, -90.0, 0.0, 0.0, RED, Paint::Over)
             .unwrap();
-        upright.rectangle(tall, 0.0, 0.0, RED, Paint::Over).unwrap();
+        upright
+            .rectangle(tall, 0.0, 0.0, 0.0, RED, Paint::Over)
+            .unwrap();
         assert!(
             alike(&turned, &upright),
             "the turned box is not the tall one"
@@ -2464,7 +2938,7 @@ mod tests {
         );
         let mut slanted = blank();
         slanted
-            .rectangle(Rect::new(5, 27, 50, 6), 45.0, 0.0, RED, Paint::Over)
+            .rectangle(Rect::new(5, 27, 50, 6), 45.0, 0.0, 0.0, RED, Paint::Over)
             .unwrap();
         for (x, y) in [(30, 30), (44, 44), (15, 15)] {
             assert_eq!(slanted.pixel(x, y), RED, "the diagonal at {x},{y}");
@@ -2742,7 +3216,7 @@ mod tests {
         let base = Image::new(40, 20, WHITE).expect("a picture");
         let mut gathered = base.clone();
         let mut mask = Coverage::over(base.bounds()).unwrap();
-        let area = mask.lay(&path, 3.0);
+        let area = mask.lay(&path, 3.0).unwrap();
         gathered
             .compose(&base, area, &[&mask], ink, Paint::Over)
             .unwrap();
@@ -2765,7 +3239,7 @@ mod tests {
         }
         // And laying the same path in again changes nothing, which is what
         // lets a drag keep adding to a stroke.
-        let again = mask.lay(&path, 3.0);
+        let again = mask.lay(&path, 3.0).unwrap();
         let mut twice = base.clone();
         twice
             .compose(&base, again, &[&mask], ink, Paint::Over)
@@ -2776,7 +3250,7 @@ mod tests {
     #[test]
     fn a_mask_covers_only_where_it_was_laid_and_only_what_it_is_over() {
         let mut mask = Coverage::over(Rect::new(0, 0, 20, 20)).unwrap();
-        let touched = mask.lay(&[(10.5, 10.5)], 0.5);
+        let touched = mask.lay(&[(10.5, 10.5)], 0.5).unwrap();
         assert_eq!(mask.at(10, 10), 255, "the dot itself");
         assert_eq!(mask.at(0, 0), 0, "and nowhere else");
         assert!(touched.holds_pixel(10, 10));
@@ -2906,6 +3380,235 @@ mod tests {
         image.stamp(&piece, 5, 5).unwrap();
         assert_eq!(image.pixel(5, 5), RED);
     }
+    /// [`blend`] as it is defined, with no way round any of the arithmetic.
+    fn blend_by_definition(under: u32, colour: u32, coverage: f64) -> u32 {
+        let source = f64::from(colour >> 24) / 255.0 * coverage;
+        if source <= 0.0 {
+            return under;
+        }
+        super::blend_share(under, colour, source)
+    }
+
+    #[test]
+    fn every_way_a_colour_is_laid_comes_to_the_same_pixel() {
+        let alphas = [0, 1, 2, 127, 128, 254, 255];
+        let mut seed = 99u32;
+        for under_alpha in alphas {
+            for alpha in alphas {
+                for part in 0..=255u8 {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    let under = under_alpha << 24 | (seed & 0x00ff_ffff);
+                    let colour = alpha << 24 | (seed.rotate_left(13) & 0x00ff_ffff);
+                    let coverage = f64::from(part) / 255.0;
+                    let wanted = blend_by_definition(under, colour, coverage);
+                    let case = format!("{colour:08x} over {under:08x}, {part} of 255");
+                    assert_eq!(super::blend_covered(under, colour, part), wanted, "{case}");
+                    assert_eq!(blend(under, colour, coverage), wanted, "{case}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_colour_of_whole_strength_is_laid_as_the_window_lays_it() {
+        let mut seed = 5u32;
+        for part in 0..=255u8 {
+            for _ in 0..200 {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let (under, colour) = (seed | 0xff00_0000, seed.rotate_left(11) | 0xff00_0000);
+                let mut shown = under.to_le_bytes();
+                seeddesk_app_drawing::canvas::laid_over_covered(&mut shown, colour, part);
+                assert_eq!(
+                    super::blend_covered(under, colour, part),
+                    u32::from_le_bytes(shown)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn upright_shapes_are_inked_as_if_every_pixel_had_been_measured() {
+        let base = Image::new(70, 60, 0x80c0_ffee).unwrap();
+        for rect in [
+            Rect::new(5, 6, 50, 40),
+            Rect::new(-20, 10, 60, 33),
+            Rect::new(30, -9, 80, 90),
+            Rect::new(8, 8, 3, 41),
+            Rect::new(10, 10, 1, 1),
+        ] {
+            for thickness in [0.0, 1.0, 2.0, 7.0, 40.0] {
+                for paint in [Paint::Over, Paint::Replace, Paint::Erase, Paint::Highlight] {
+                    let ink = 0xa010_80f0;
+                    let half = thickness / 2.0;
+                    let centre = (
+                        f64::from(rect.x) + f64::from(rect.width) / 2.0,
+                        f64::from(rect.y) + f64::from(rect.height) / 2.0,
+                    );
+                    let radii = (f64::from(rect.width) / 2.0, f64::from(rect.height) / 2.0);
+                    let measured = |area: Rect, distance: &dyn Fn((f64, f64)) -> f64| {
+                        let mut image = base.clone();
+                        let mut drawing = image.drawing().unwrap();
+                        for y in area.y..area.bottom() {
+                            for x in area.x..area.right() {
+                                let border = distance((f64::from(x) + 0.5, f64::from(y) + 0.5));
+                                let inked = if thickness <= 0.0 {
+                                    edge_coverage(border)
+                                } else {
+                                    edge_coverage(border.abs() - half)
+                                };
+                                if inked > 0.0 {
+                                    drawing.mark(x, y, ink, inked, paint);
+                                }
+                            }
+                        }
+                        image
+                    };
+                    let case = format!("{rect:?}, {thickness} wide, {paint:?}");
+                    for rounding in [0.0, 2.5, 1.0e3] {
+                        let mut image = base.clone();
+                        let area = image
+                            .rectangle(rect, 0.0, rounding, thickness, ink, paint)
+                            .unwrap();
+                        let within = rounding.min(radii.0).min(radii.1);
+                        let border = |at| distance_to_rounded_box(at, centre, radii, within);
+                        assert_eq!(
+                            image,
+                            measured(area, &border),
+                            "box {case}, rounded {rounding}"
+                        );
+                        assert_eq!(image.changed_in(&base, image.bounds()).union(area), area);
+                    }
+                    let mut image = base.clone();
+                    let area = image.ellipse(rect, 0.0, thickness, ink, paint).unwrap();
+                    assert_eq!(
+                        image,
+                        measured(area, &|at| ellipse_distance(at, centre, radii)),
+                        "oval {case}"
+                    );
+                    assert_eq!(image.changed_in(&base, image.bounds()).union(area), area);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn restoring_a_box_copies_that_box_alone_into_pixels_of_its_own() {
+        let mut base = Image::new(20, 15, WHITE).unwrap();
+        base.set(4, 4, BLUE);
+        let mut image = base.clone();
+        image.fill(image.bounds(), RED, Paint::Replace).unwrap();
+        let held = image.storage_identity();
+        image.restore_rect(&base, Rect::new(3, 3, 4, 2)).unwrap();
+        assert_eq!(image.storage_identity(), held, "nothing was allocated");
+        assert_eq!(image.pixel(4, 4), BLUE);
+        assert_eq!(image.pixel(3, 3), WHITE);
+        assert_eq!(image.pixel(7, 4), RED);
+        assert_eq!(image.pixel(4, 5), RED);
+        assert_eq!(
+            image.changed_in(&base, image.bounds()),
+            image.bounds(),
+            "everything round it still differs"
+        );
+        assert!(!image.differs_in(&base, Rect::new(3, 3, 4, 2)));
+        image
+            .restore_rect(&base, Rect::new(-5, -5, 90, 90))
+            .unwrap();
+        assert_eq!(image, base);
+        assert_eq!(image.changed_in(&base, image.bounds()), Rect::EMPTY);
+
+        let mut shared = base.clone();
+        refusal::refuse(Storage::Pixels, 0);
+        shared.restore_rect(&base, Rect::EMPTY).unwrap();
+        shared.restore_rect(&base, shared.bounds()).unwrap();
+        assert!(refusal::pending(), "pixels already shared need no copy");
+        let other = base.clone();
+        let mut drawn = Image::new(20, 15, RED).unwrap();
+        let also_held = drawn.clone();
+        assert!(drawn.restore_rect(&other, drawn.bounds()).is_err());
+        assert_eq!(drawn, also_held);
+    }
+
+    #[test]
+    fn the_changed_box_is_the_smallest_that_holds_every_change() {
+        let base = Image::new(30, 20, WHITE).unwrap();
+        for (marks, wanted) in [
+            (vec![(7, 3)], Rect::new(7, 3, 1, 1)),
+            (vec![(0, 0), (29, 19)], Rect::new(0, 0, 30, 20)),
+            (
+                vec![(12, 5), (9, 6), (20, 9), (15, 11)],
+                Rect::new(9, 5, 12, 7),
+            ),
+        ] {
+            let mut image = base.clone();
+            for (x, y) in marks {
+                image.set(x, y, RED);
+            }
+            assert_eq!(image.changed_in(&base, image.bounds()), wanted);
+            assert_eq!(base.changed_in(&image, image.bounds()), wanted);
+        }
+    }
+
+    #[test]
+    fn a_piece_wholly_beside_the_picture_is_stamped_without_a_copy() {
+        let image = Image::new(6, 6, WHITE).unwrap();
+        let piece = Image::new(3, 3, RED).unwrap();
+        for at in [(6, 0), (-3, 2), (2, -9), (i32::MAX - 3, 0)] {
+            let mut stamped = image.clone();
+            assert!(stamped.stamp(&piece, at.0, at.1).unwrap().is_empty());
+            assert_eq!(stamped.storage_identity(), image.storage_identity());
+        }
+        let mut stamped = image.clone();
+        assert_eq!(stamped.stamp(&piece, -2, 4).unwrap(), Rect::new(0, 4, 1, 2));
+        assert_eq!(stamped.pixel(0, 5), RED);
+        assert_eq!(stamped.pixel(1, 5), WHITE);
+    }
+
+    #[test]
+    fn a_turned_picture_has_every_pixel_where_the_turn_puts_it_past_every_block() {
+        use seeddesk_app_media::picture::Orientation;
+        for (width, height) in [(1, 1), (1, 70), (70, 1), (33, 65), (64, 32), (97, 31)] {
+            let pixels = (0..(width * height) as u32).map(|index| index | 0xff00_0000);
+            let image = Image::from_argb(width, height, pixels.collect()).unwrap();
+            for (turns, orientation) in [
+                (1, Orientation::Clockwise),
+                (2, Orientation::HalfTurn),
+                (3, Orientation::Counterclockwise),
+            ] {
+                let turned = image.turned_until(turns, || false).unwrap();
+                for y in 0..height {
+                    for x in 0..width {
+                        let at = orientation.destination(x, y, width, height);
+                        assert_eq!(turned.pixel(at.0, at.1), image.pixel(x, y));
+                    }
+                }
+            }
+            assert!(image.turned_until(1, || true).is_err());
+        }
+    }
+
+    #[test]
+    fn a_chosen_shape_keeps_only_the_box_it_stands_in() {
+        let mut image = Image::new(300, 200, WHITE).unwrap();
+        image
+            .fill(Rect::new(100, 50, 12, 9), BLUE, Paint::Replace)
+            .unwrap();
+        let area = image.flood_area(105, 55, 0).unwrap();
+        assert_eq!(area.bounds(), Rect::new(100, 50, 12, 9));
+        assert_eq!(area.bytes(), 12 * 9);
+        assert_eq!(area.share(100, 50), 255);
+        assert_eq!(area.share(99, 50), 0);
+        let moved = area.shifted(195, -55).unwrap();
+        assert_eq!(moved.bounds(), Rect::new(295, 0, 5, 4));
+        assert_eq!(moved.bytes(), 5 * 4);
+        assert_eq!(moved.share(299, 3), 255);
+        let gone = area.shifted(400, 0).unwrap();
+        assert!(gone.bounds().is_empty());
+        assert_eq!((gone.bytes(), gone.share(299, 50)), (0, 0));
+        let cut = area.on_canvas(Rect::new(105, 40, 50, 15)).unwrap().unwrap();
+        assert_eq!(cut.bounds(), Rect::new(0, 10, 7, 5));
+        assert_eq!(cut.bytes(), 7 * 5);
+    }
+
     #[test]
     fn drawing_refused_the_memory_for_its_own_pixels_leaves_the_picture_as_it_was() {
         let image = Image::new(12, 9, WHITE).unwrap();
@@ -2918,7 +3621,7 @@ mod tests {
 
         let piece = Image::new(3, 3, RED).unwrap();
         let mut mask = Coverage::over(image.bounds()).unwrap();
-        mask.lay(&[(4.5, 4.5)], 2.0);
+        mask.lay(&[(4.5, 4.5)], 2.0).unwrap();
         let area = image.flood_area(0, 0, 0).unwrap();
         type Refused = fn(&mut Image, &Image, &Coverage, &FloodArea) -> bool;
         let operations: [(&str, Refused); 11] = [
@@ -2930,7 +3633,7 @@ mod tests {
             }),
             ("rectangle", |image, _, _, _| {
                 image
-                    .rectangle(Rect::new(1, 1, 6, 5), 15.0, 2.0, RED, Paint::Over)
+                    .rectangle(Rect::new(1, 1, 6, 5), 15.0, 0.0, 2.0, RED, Paint::Over)
                     .is_err()
             }),
             ("ellipse", |image, _, _, _| {
@@ -3025,7 +3728,13 @@ mod tests {
                 if !border.is_empty() {
                     image.feather(&border, &mut share, target, tolerance);
                 }
-                assert_eq!(image.flood_area(x, y, tolerance).unwrap().share, share);
+                let area = image.flood_area(x, y, tolerance).unwrap();
+                let (kept, bounds, ..) = area.parts();
+                assert_eq!(kept.len() as i32, bounds.width * bounds.height);
+                for (index, share) in share.iter().enumerate() {
+                    let at = (index as i32 % image.width, index as i32 / image.width);
+                    assert_eq!(area.share(at.0, at.1), *share, "{at:?}");
+                }
             }
         }
     }

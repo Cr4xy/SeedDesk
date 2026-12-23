@@ -102,11 +102,11 @@ pub fn payload(app: &App, x: f64, y: f64) -> Option<WidgetInspectionPayload> {
                 layout::DEFINITION,
             ],
         );
-    } else if layout.retry.holds(x, y) {
+    } else if !layout.retry.is_empty() && layout.retry.holds(x, y) {
         nodes.push_rect(
             crate::locale::text("Retry"),
             "button",
-            app.retry_available(),
+            app.retry_pointer_enabled(),
             layout.retry,
             &[
                 paint::CONTROL_DRAW,
@@ -116,7 +116,7 @@ pub fn payload(app: &App, x: f64, y: f64) -> Option<WidgetInspectionPayload> {
             ],
         );
     } else if layout.status.holds(x, y) {
-        paint::status_bar(app, layout.status).inspect(
+        paint::status_bar(app, layout.status, layout.retry_reserve).inspect(
             &mut nodes,
             x,
             y,
@@ -189,7 +189,7 @@ pub fn inventory(app: &App, max_nodes: u32) -> Inventory {
         probe!(&mut points, window, control.area);
     }
     probe!(&mut points, window, layout.retry);
-    for area in paint::status_bar(app, layout.status).areas() {
+    for area in paint::status_bar(app, layout.status, layout.retry_reserve).areas() {
         probe!(&mut points, window, area);
     }
     if let Some(split) = layout.split {
@@ -269,7 +269,7 @@ fn inventory_interaction(app: &App, layout: &Layout, node: &PointNode) -> Intera
                     .is_some_and(|face| seeddesk_app_ui::inventory_is_rect!(node, face.cell)),
             );
         }
-        "button" if matches!(node.label.as_str(), app::CHIME_ON | app::CHIME_OFF) => {
+        "checkbox" if seeddesk_app_ui::inventory_is_rect!(node, layout.tabs.chime) => {
             state.checked = Some(!app.session.muted);
         }
         _ => {}
@@ -292,7 +292,7 @@ fn tabs(app: &App, tabs: &Tabs, nodes: &mut Hierarchy, x: f64, y: f64) {
     if tabs.chime.holds(x, y) {
         nodes.push_rect(
             app.chime_label(),
-            "button",
+            "checkbox",
             app.clock_controls_ready(),
             tabs.chime,
             &[paint::TABS_DRAW, app::HIT_TEST, app::CHIME_ACTION],
@@ -861,5 +861,38 @@ mod tests {
             let start = find(&obs, "button", "Start").interaction;
             assert!(start.enabled && start.supports_press);
         }
+    }
+
+    #[test]
+    fn chime_checkbox_reports_checked_state_in_english_and_german() {
+        let mut app = fixture::app("inspect-chime-checkbox");
+        let on = inventory(&app, 128);
+        assert_inventory(&on, |x, y| payload(&app, x, y));
+        let chime = find(&on, "checkbox", "Chime");
+        assert_eq!(chime.interaction.checked, Some(true));
+        assert!(chime.interaction.enabled && chime.interaction.supports_press);
+
+        app.toggle_chime();
+        let off = inventory(&app, 128);
+        assert_inventory(&off, |x, y| payload(&app, x, y));
+        let chime_off = find(&off, "checkbox", "Chime");
+        assert_eq!(chime_off.interaction.checked, Some(false));
+
+        seeddesk_app_services::regional::with_preferences(&fixture::german(), || {
+            let de = inventory(&app, 128);
+            assert_inventory(&de, |x, y| payload(&app, x, y));
+            let de_chime = find(&de, "checkbox", "Signalton");
+            assert_eq!(de_chime.interaction.checked, Some(false));
+            let needed = seeddesk_app_widgets::controls::check_box_width(
+                &app.text,
+                crate::locale::text(app::CHIME),
+                crate::theme::button_height(),
+            );
+            assert!(
+                layout::compute(&app).tabs.chime.width >= needed,
+                "German Signalton checkbox must fit without truncation"
+            );
+            assert_eq!(crate::locale::text(app::CLEAR), "Zurücksetzen");
+        });
     }
 }

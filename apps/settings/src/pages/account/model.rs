@@ -2,6 +2,7 @@
 //! short-lived native conversation, never to this model or its inspection.
 
 use super::password;
+use crate::service_locale::{deferred, DeferredText};
 use seeddesk_app_media::picture::Picture;
 use seeddesk_app_toolkit::user_profile::{self, Error, Snapshot};
 use std::{path::PathBuf, sync::Arc};
@@ -113,6 +114,51 @@ pub enum Reply {
     Picture(PreparedPicture),
 }
 
+const OTHER_ACCOUNT: &str =
+    "The account service returned a different login identity. Reopen Account settings.";
+pub const NAME_REFUSED: &str = "Use a full name without control characters, colons or commas.";
+pub const PICTURE_UNREADABLE: &str =
+    "This picture could not be opened. Choose a supported image with at most 64 million pixels.";
+pub const PICTURE_UNCONVERTED: &str = "This picture could not be converted. Choose another image.";
+pub const HOME_UNSENDABLE: &str = "Your home folder's path cannot be sent to the account service.";
+pub const PICTURE_MISSING: &str = "Choose a picture first.";
+const UNEXPECTED_REPLY: &str =
+    "The account request returned an unexpected result. Refresh to try again.";
+
+/// Every sentence SeedDesk itself gives an [`Error::Invalid`]: this page's own,
+/// then the account client's. Anything else in one is shown as it came.
+const OWN_REASONS: [&str; 10] = [
+    NAME_REFUSED,
+    PICTURE_UNREADABLE,
+    PICTURE_UNCONVERTED,
+    HOME_UNSENDABLE,
+    PICTURE_MISSING,
+    UNEXPECTED_REPLY,
+    "The converted account picture could not be submitted.",
+    "Your account picture could not be prepared in your home folder.",
+    "Your account picture could not be prepared.",
+    "The account service returned an invalid account. Refresh to try again.",
+];
+
+/// Why the account service did not do something, following the language.
+fn service_failure(error: &Error) -> DeferredText {
+    let key = match error {
+        Error::Unavailable => "The account service is unavailable. Refresh to try again.",
+        Error::Denied => "The host did not authorize this account change.",
+        Error::Cancelled => "The account change was cancelled.",
+        Error::Uncertain => {
+            "The account service did not confirm the result. Refresh to check your account."
+        }
+        Error::Invalid(reason) => {
+            return match OWN_REASONS.iter().find(|own| *own == reason) {
+                Some(own) => deferred(own, &[]),
+                None => reason.as_str().into(),
+            }
+        }
+    };
+    deferred(key, &[])
+}
+
 #[derive(Clone, Debug)]
 pub struct State {
     uid: u32,
@@ -121,7 +167,7 @@ pub struct State {
     pub name_draft: String,
     pub picture_draft: PictureDraft,
     pub pending: Option<Pending>,
-    pub error: Option<String>,
+    pub error: Option<DeferredText>,
     pub password: Option<PasswordDialog>,
     pub password_outcome: Option<password::Outcome>,
     /// The latest submitted mutation, retained through refresh/conversion.
@@ -179,12 +225,19 @@ impl State {
         self.work
             .is_some_and(|w| matches!(w.status, WorkStatus::Pending | WorkStatus::NeedsInput))
     }
+    /// Why the name as it is typed cannot be saved. It follows every edit, so it stands beside
+    /// the box from the character that caused it until that character is gone. It is a key of
+    /// the page's catalog.
+    pub fn name_error(&self) -> Option<&'static str> {
+        (self.name_unsaved() && !user_profile::valid_real_name(&self.name_draft))
+            .then_some(NAME_REFUSED)
+    }
     pub fn can_apply_name(&self) -> bool {
         !self.mutation_busy()
             && self.pending.is_none()
             && self.profile.is_some()
             && self.name_unsaved()
-            && user_profile::valid_real_name(&self.name_draft)
+            && self.name_error().is_none()
     }
     pub fn can_apply_picture(&self) -> bool {
         !self.mutation_busy()
@@ -246,14 +299,7 @@ impl State {
                 },
                 Pending::Name,
             ),
-            Action::ApplyName => {
-                if !user_profile::valid_real_name(&self.name_draft) {
-                    self.error = Some(
-                        "Use a full name without control characters, colons or commas.".into(),
-                    );
-                }
-                Vec::new()
-            }
+            Action::ApplyName => Vec::new(), // `name_error` says why beside the box.
             Action::ChoosePicture(path) => {
                 if self.pending.is_some() {
                     return Vec::new();
@@ -348,7 +394,7 @@ impl State {
         match result {
             Ok(snapshot) => {
                 if !self.matches_identity(&snapshot) {
-                    self.error = Some("The account service returned a different login identity. Reopen Account settings.".into());
+                    self.error = Some(deferred(OTHER_ACCOUNT, &[]));
                     return;
                 }
                 let keep_name = self.name_unsaved();
@@ -360,9 +406,12 @@ impl State {
                 self.profile = Some(snapshot);
             }
             Err(error) => {
-                self.error = Some(error.to_string());
+                self.observation_failed(&error);
             }
         }
+    }
+    pub fn observation_failed(&mut self, error: &Error) {
+        self.error = Some(service_failure(error));
     }
     pub fn complete(&mut self, id: u64, result: Result<Reply, Error>) {
         if self.in_flight.as_ref().map(|(pending, _, _)| *pending) != Some(id) {
@@ -375,9 +424,7 @@ impl State {
             | (
                 Request::Refresh | Request::SetName { .. } | Request::SetPicture { .. },
                 Ok(Reply::Picture(_)),
-            ) => Err(Error::Invalid(
-                "The account request returned an unexpected result. Refresh to try again.".into(),
-            )),
+            ) => Err(Error::Invalid(UNEXPECTED_REPLY.into())),
             (_, result) => result,
         };
         self.work_finished(id, result.is_ok());
@@ -385,7 +432,7 @@ impl State {
             Ok(Reply::Profile(snapshot)) => {
                 if !self.matches_identity(&snapshot) {
                     self.work_finished(id, false);
-                    self.error = Some("The account service returned a different login identity. Reopen Account settings.".into());
+                    self.error = Some(deferred(OTHER_ACCOUNT, &[]));
                     return;
                 }
                 let replace_name = matches!(request, Request::SetName { revision, .. } if revision == self.name_revision);
@@ -410,7 +457,7 @@ impl State {
                 }
             }
             Err(error) => {
-                self.error = Some(error.to_string());
+                self.error = Some(service_failure(&error));
             }
         }
     }
@@ -468,7 +515,7 @@ impl State {
                 WorkStatus::Pending
             }
             Err(error) => {
-                self.error = Some(error.to_string());
+                self.error = Some(deferred(error.message(), &[]));
                 WorkStatus::NeedsInput
             }
         };

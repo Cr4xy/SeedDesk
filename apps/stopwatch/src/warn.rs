@@ -93,45 +93,54 @@ fn rows(session: &Session, window_open: bool, zone: &TimeZone, trouble: &Trouble
             format!("{RANG_KEY}:{}:{ordinal}", missed.at)
         };
         *ordinal += 1;
-        rows.push(Warning::new(
-            key,
-            crate::locale::text("A countdown ran out while Stopwatch was closed"),
-            crate::locale::message(
-                "{name} was set for {duration} and finished at {time}",
-                &[
-                    (
-                        "name",
-                        &(seeddesk_app_documents::markup::shortened(
-                            label_of(&missed.name),
-                            crate::lock_card::MAX_TEXT_CHARS - 1,
-                        ))
-                        .to_string(),
-                    ),
-                    ("duration", &(phrase(missed.total)).to_string()),
-                    ("time", &(time_of_day(missed.at, zone)).to_string()),
-                ],
-            ),
-        ));
+        rows.push(Warning {
+            section: Some(crate::activation::SECTION_COUNTDOWN.to_owned()),
+            ..Warning::new(
+                key,
+                crate::locale::text("A countdown ran out while Stopwatch was closed"),
+                crate::locale::message(
+                    "{name} was set for {duration} and finished at {time}",
+                    &[
+                        (
+                            "name",
+                            &(seeddesk_app_documents::markup::shortened(
+                                label_of(&missed.name),
+                                crate::lock_card::MAX_TEXT_CHARS - 1,
+                            ))
+                            .to_string(),
+                        ),
+                        ("duration", &(phrase(missed.total)).to_string()),
+                        ("time", &(time_of_day(missed.at, zone)).to_string()),
+                    ],
+                ),
+            )
+        });
     }
     if missed.len() > visible {
-        rows.push(Warning::new(
-            "countdowns-more",
-            crate::locale::message(
-                "{count} more countdowns",
-                &[("count", &(missed.len() - visible).to_string())],
-            ),
-            crate::locale::text("Open Stopwatch to see them"),
-        ));
+        rows.push(Warning {
+            section: Some(crate::activation::SECTION_COUNTDOWN.to_owned()),
+            ..Warning::new(
+                "countdowns-more",
+                crate::locale::message(
+                    "{count} more countdowns",
+                    &[("count", &(missed.len() - visible).to_string())],
+                ),
+                crate::locale::text("Open Stopwatch to see them"),
+            )
+        });
     }
     if let Some(since) = session.stopwatch.since {
-        rows.push(Warning::new(
-            RUNNING_KEY,
-            crate::locale::text("The stopwatch is still running"),
-            crate::locale::message(
-                "It was started at {time}",
-                &[("time", &(time_of_day(since, zone)).to_string())],
-            ),
-        ));
+        rows.push(Warning {
+            section: Some(crate::activation::SECTION_STOPWATCH.to_owned()),
+            ..Warning::new(
+                RUNNING_KEY,
+                crate::locale::text("The stopwatch is still running"),
+                crate::locale::message(
+                    "It was started at {time}",
+                    &[("time", &(time_of_day(since, zone)).to_string())],
+                ),
+            )
+        });
     }
     rows
 }
@@ -353,5 +362,32 @@ mod tests {
             ..Trouble::default()
         };
         assert_eq!(rows_for(&session, false, &partly)[0].key, UNSAVED_KEY);
+        assert_eq!(rows_for(&session, false, &partly)[0].section, None);
+    }
+
+    #[test]
+    fn warning_rows_target_the_matching_tab_section() {
+        let mut session = Session {
+            missed: (0..40)
+                .map(|at| missed("Tea", MINUTE, AFTERNOON + at))
+                .collect(),
+            ..Session::default()
+        };
+        session.stopwatch.start(AFTERNOON);
+        let rows = rows_for(&session, false, &Trouble::default());
+        assert_eq!(
+            rows.first().unwrap().section.as_deref(),
+            Some(crate::activation::SECTION_COUNTDOWN)
+        );
+        let more = rows.iter().find(|r| r.key == "countdowns-more").unwrap();
+        assert_eq!(
+            more.section.as_deref(),
+            Some(crate::activation::SECTION_COUNTDOWN)
+        );
+        let running = rows.iter().find(|r| r.key == RUNNING_KEY).unwrap();
+        assert_eq!(
+            running.section.as_deref(),
+            Some(crate::activation::SECTION_STOPWATCH)
+        );
     }
 }

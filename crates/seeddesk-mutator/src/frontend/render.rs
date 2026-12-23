@@ -1009,6 +1009,7 @@ impl Mutator {
             );
         } else {
             let carried = self.stacked_chat_rows();
+            let (attention, waiting_count) = self.attention_shown();
             let selected_chats = if self.multi_selection_shown() {
                 self.selected_chat_indices()
             } else {
@@ -1103,8 +1104,10 @@ impl Mutator {
                     chat_link_drag,
                     manager_open: self.manager_open,
                     manager_scroll: self.manager_scroll,
+                    dependency_first: self.dependency_first(),
                     manager_detail: self.manager_detail.as_ref(),
                     hovered_manager_event: hovered.manager_event,
+                    held_manager_rows: self.readiness.held.manager.as_ref(),
                     merge_manager: &self.merge_manager_model,
                     now_unix_ms: now,
                     settings_open: self.settings_open,
@@ -1239,7 +1242,8 @@ impl Mutator {
                     window_control_open: self.window_control_open,
                     window_control_presented: self.window_control_is_presented(),
                     maximized: self.maximized,
-                    attention: self.attention_sign(),
+                    attention,
+                    waiting_count,
                     hovered_attention: hovered.attention_badge,
                     hovered_window_control: hovered.window_control,
                     hovered_button: self.hovered_button(),

@@ -79,7 +79,10 @@ fn a_new_draft_is_offered_after_the_last_shipped_theme_and_drawn_as_its_file_say
         .collect();
     let mut expected: Vec<_> = SHIPPED.iter().map(|shipped| shipped.name).collect();
     expected.push("aurora");
-    assert_eq!(names, expected, "appended where its line in SHIPPED goes");
+    assert_eq!(
+        names, expected,
+        "a draft that replaces no shipped theme stands after them all"
+    );
     let theme = drafted.named("aurora").expect("the draft is carried");
     assert_eq!(theme, &Theme::parse(file).expect("the draft parses"));
     assert_eq!(theme.palette.shell.panel, Color::rgb(0x10, 0x20, 0x30));
@@ -136,7 +139,7 @@ fn a_draft_is_refused_where_a_shipped_file_would_be_and_under_a_gallery_name() {
         panic!("a role no theme has is refused");
     };
     assert!(refusal.contains("could not be read"), "{refusal}");
-    for name in [probe::NAME, "effect-crt", "Shouting"] {
+    for name in [probe::NAME, "Shouting"] {
         let file = renamed(SHIPPED[0].file, name, "A name", None);
         assert!(built_in.with_draft(file).is_err(), "{name}");
     }

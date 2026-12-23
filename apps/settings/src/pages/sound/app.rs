@@ -376,7 +376,7 @@ pub struct App {
     hardware_failures: Vec<HardwareFailure>,
     hardware_applied: std::collections::BTreeMap<u64, u64>,
     hardware_asked: u64,
-    tab: Tab,
+    pub(super) tab: Tab,
     show_monitors: bool,
     scroll: ScrollView,
     focus: Option<Subject>,
@@ -995,11 +995,9 @@ impl App {
         if let Some(latest) = self.stable_hardware.pending() {
             project_hardware(&mut projected_hardware, &latest.devices);
         }
-        self.shown_hardware = hardware::place(
-            &projected_hardware,
-            &self.shown,
-            &hardware::usb_device_of_sound_card,
-        );
+        self.shown_hardware = hardware::place(&projected_hardware, &self.shown, &|card| {
+            self.shown.usb_devices.get(&card).cloned()
+        });
         // A control being dragged stays where the pointer holds it.
         if let Some((
             Target::HardwareLevel(number, id) | Target::HardwareChannel(number, id, _),
@@ -1519,17 +1517,21 @@ impl App {
 
     /// Ignores unknown sections (desktop shares one section vocabulary across apps) and missing
     /// devices (keeps current selection rather than falling back by index).
+    pub fn show_tab(&mut self, tab: Tab) {
+        if self.tab != tab {
+            self.act(&Target::Show(tab));
+        }
+        self.dirty = true;
+    }
+
     pub fn show_section(&mut self, ask: &crate::activation::Show) {
         let (tab, kind) = match ask.section.as_str() {
             crate::activation::SECTION_OUTPUTS => (Tab::Outputs, DeviceKind::Output),
             crate::activation::SECTION_INPUTS => (Tab::Inputs, DeviceKind::Input),
             _ => return,
         };
-        if self.tab != tab {
-            self.act(&Target::Show(tab));
-        }
+        self.show_tab(tab);
         let Some(device) = ask.device.as_deref() else {
-            self.dirty = true;
             return;
         };
         // By the server's own identifier, never by where a device stood in a
@@ -3648,6 +3650,33 @@ mod tests {
         app.pointer_left();
         assert_eq!(app.shown.inputs.len(), before + 1);
     }
+    /// The window pairs a device with its card by what the thread following
+    /// the server found, and looks nothing up itself.
+    #[test]
+    fn a_device_is_paired_by_the_usb_devices_the_description_brought() {
+        use crate::pages::sound::fixture::{
+            machine_with_microphone, MICROPHONE_CARD, MICROPHONE_INPUT,
+        };
+        let mut world = machine_with_microphone();
+        for card in &mut world.cards {
+            card.properties.retain(|(name, _)| name != "device.serial");
+        }
+        let mut offered = microphone();
+        let usb = offered.device.usb.as_mut().unwrap();
+        usb.sysfs = "/nowhere/usb1/1-4".into();
+        let mut app = window_with_device(offered.clone());
+        app.describes(Update::Described(Box::new(world.clone())));
+        assert_eq!(app.shown_hardware[0].beside, None);
+        world
+            .usb_devices
+            .insert(MICROPHONE_CARD, "/nowhere/usb1/1-4".into());
+        app.describes(Update::Described(Box::new(world)));
+        assert_eq!(
+            app.shown_hardware[0].beside,
+            Some((DeviceKind::Input, MICROPHONE_INPUT))
+        );
+    }
+
     #[test]
     fn unchanged_applied_and_held_device_reports_do_not_rebuild_the_world_or_placements() {
         for held in [false, true] {

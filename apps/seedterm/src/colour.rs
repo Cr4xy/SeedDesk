@@ -212,6 +212,70 @@ pub const fn pixel(red: u8, green: u8, blue: u8) -> u32 {
     0xff00_0000 | ((red as u32) << 16) | ((green as u32) << 8) | (blue as u32) // theme-ratchet: content
 }
 
+/// Minimum WCAG AA normal-text contrast ratio enforced when SeedTerm overrides
+/// a cell's background for selection or Find match highlights.
+pub const MIN_HIGHLIGHT_CONTRAST: f64 = 4.5;
+
+fn linear_channel(byte: u8) -> f64 {
+    let s = f64::from(byte) / 255.0;
+    if s <= 0.03928 {
+        s / 12.92
+    } else {
+        ((s + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// Relative luminance in `[0.0, 1.0]` per WCAG 2.1.
+#[must_use]
+pub fn relative_luminance(argb: u32) -> f64 {
+    let r = linear_channel(((argb >> 16) & 0xff) as u8);
+    let g = linear_channel(((argb >> 8) & 0xff) as u8);
+    let b = linear_channel((argb & 0xff) as u8);
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+/// WCAG 2.1 contrast ratio in `[1.0, 21.0]`.
+#[must_use]
+pub fn contrast_ratio(a: u32, b: u32) -> f64 {
+    let la = relative_luminance(a);
+    let lb = relative_luminance(b);
+    let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+/// Keeps `foreground` when it already meets [`MIN_HIGHLIGHT_CONTRAST`] against
+/// an app-supplied highlight `background`; otherwise picks the best contrasting
+/// terminal ink (`light_fallback`, `dark_fallback`, or pure white/black if
+/// neither reaches 4.5:1).
+#[must_use]
+pub fn contrasting_foreground(
+    foreground: u32,
+    background: u32,
+    light_fallback: u32,
+    dark_fallback: u32,
+) -> u32 {
+    if contrast_ratio(foreground, background) >= MIN_HIGHLIGHT_CONTRAST {
+        return foreground;
+    }
+    let light_ratio = contrast_ratio(light_fallback, background);
+    let dark_ratio = contrast_ratio(dark_fallback, background);
+    let (best_palette, best_ratio) = if light_ratio >= dark_ratio {
+        (light_fallback, light_ratio)
+    } else {
+        (dark_fallback, dark_ratio)
+    };
+    if best_ratio >= MIN_HIGHLIGHT_CONTRAST {
+        return best_palette;
+    }
+    let white = pixel(0xff, 0xff, 0xff);
+    let black = pixel(0x00, 0x00, 0x00);
+    if contrast_ratio(white, background) >= contrast_ratio(black, background) {
+        white
+    } else {
+        black
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Attributes, Cell, Colour, Palette, Style, WIDE_TAIL};
@@ -338,5 +402,56 @@ mod tests {
         };
         assert!(tail.is_wide_tail());
         assert!(!Cell::BLANK.is_wide_tail());
+    }
+
+    #[test]
+    fn highlight_foreground_enforces_wcag_aa_contrast() {
+        let palette = palette();
+        let bright_yellow = super::pixel(0xf2, 0xc9, 0x4c);
+        let dark_selection = super::pixel(0x2b, 0x57, 0x98);
+        let light_selection = super::pixel(0xc2, 0xd6, 0xf2);
+
+        // Light foreground on bright Find match flips to dark ink.
+        let on_yellow = super::contrasting_foreground(
+            palette.foreground,
+            bright_yellow,
+            palette.foreground,
+            palette.background,
+        );
+        assert_eq!(on_yellow, palette.background);
+        assert!(super::contrast_ratio(on_yellow, bright_yellow) >= super::MIN_HIGHLIGHT_CONTRAST);
+
+        // Light foreground on dark selection already meets 4.5:1 and is kept.
+        let kept = super::contrasting_foreground(
+            palette.foreground,
+            dark_selection,
+            palette.foreground,
+            palette.background,
+        );
+        assert_eq!(kept, palette.foreground);
+
+        // Dark blue foreground on dark selection flips to light ink.
+        let on_dark_sel = super::contrasting_foreground(
+            palette.named[0],
+            dark_selection,
+            palette.foreground,
+            palette.background,
+        );
+        assert_eq!(on_dark_sel, palette.foreground);
+        assert!(
+            super::contrast_ratio(on_dark_sel, dark_selection) >= super::MIN_HIGHLIGHT_CONTRAST
+        );
+
+        // Light foreground on a light-theme selection flips to dark ink.
+        let on_light_sel = super::contrasting_foreground(
+            palette.foreground,
+            light_selection,
+            palette.foreground,
+            palette.background,
+        );
+        assert_eq!(on_light_sel, palette.background);
+        assert!(
+            super::contrast_ratio(on_light_sel, light_selection) >= super::MIN_HIGHLIGHT_CONTRAST
+        );
     }
 }

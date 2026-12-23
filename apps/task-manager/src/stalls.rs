@@ -20,6 +20,7 @@
 //! a window can tell a receiver that cleared the record from one that
 //! predates the request and merely closed.
 
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs;
@@ -1226,6 +1227,31 @@ pub fn stopwatch() -> SeedDeskComponent {
 
 #[cfg(test)]
 impl Finding {
+    pub fn missed_by(process_id: u32, occurred_at_ms: u64) -> Self {
+        let frame = FrameOccurrence {
+            occurred_at_ms,
+            frame_number: 7,
+            process_id,
+            trigger: stall::FrameTrigger::Update,
+            view: stall::FrameView::Primary,
+            change: stall::FrameChange::First,
+            elapsed_ns: 40_000_000,
+            cpu_ns: Some(36_000_000),
+            budget_ns: 16_666_666,
+            refresh_millihertz: 60_000,
+            logical_width: 800,
+            logical_height: 600,
+            scale_percent: 100,
+            stages: Vec::new(),
+        };
+        Self {
+            last_stall_at_ms: Some(occurred_at_ms),
+            worst: Some(frame),
+            ..Self::missed_once()
+        }
+    }
+
+    #[cfg(test)]
     pub fn missed_once() -> Self {
         let mut latency_buckets = vec![0; stall::LATENCY_BUCKETS];
         latency_buckets[40] = 10;
@@ -1447,22 +1473,28 @@ impl Record {
         }
         self.stamp = Some(stamp);
         self.missing = false;
-        Some(read_document(directory).map_or_else(Vec::new, |document| {
-            document
-                .findings
-                .into_iter()
-                .filter(|finding| finding.total_occurrences > 0)
-                .map(Row::from)
-                .chain(
-                    document
-                        .measured
-                        .into_iter()
-                        .filter(MeasuredApplication::stalled)
-                        .map(Row::Measured),
-                )
-                .collect()
-        }))
+        Some(read_document(directory).map_or_else(Vec::new, rows_of))
     }
+}
+
+/// The rows of one document: the latest stall first, whoever measured it, and
+/// the undated ones last.
+fn rows_of(document: Document) -> Vec<Row> {
+    let mut rows: Vec<Row> = document
+        .findings
+        .into_iter()
+        .filter(|finding| finding.total_occurrences > 0)
+        .map(Row::from)
+        .chain(
+            document
+                .measured
+                .into_iter()
+                .filter(MeasuredApplication::stalled)
+                .map(Row::Measured),
+        )
+        .collect();
+    rows.sort_by_key(|row| (Reverse(row.last_stall_at_ms()), row.key()));
+    rows
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1472,6 +1504,46 @@ pub enum Row {
     /// of the other kind.
     Reported(Box<Finding>),
     Measured(MeasuredApplication),
+}
+
+/// What a row is about, whatever its figures are by now. Every document holds
+/// at most one row of each.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum RowKey {
+    Reported(SeedDeskComponent, FrameSite),
+    Measured(String),
+}
+
+impl Row {
+    #[must_use]
+    pub fn key(&self) -> RowKey {
+        match self {
+            Self::Reported(finding) => RowKey::Reported(finding.component, finding.site),
+            Self::Measured(measured) => RowKey::Measured(measured.application.clone()),
+        }
+    }
+
+    #[must_use]
+    pub fn last_stall_at_ms(&self) -> Option<u64> {
+        match self {
+            Self::Reported(finding) => finding.last_stall_at_ms,
+            Self::Measured(measured) => measured.last_stall_at_ms,
+        }
+    }
+
+    /// The process that drew the worst frame, and when in Unix seconds. An
+    /// application SeedDesk measured from outside names no process.
+    #[must_use]
+    pub fn process(&self) -> Option<(i32, i64)> {
+        let Self::Reported(finding) = self else {
+            return None;
+        };
+        let worst = finding.worst.as_ref()?;
+        Some((
+            i32::try_from(worst.process_id).ok()?,
+            i64::try_from(worst.occurred_at_ms / 1_000).ok()?,
+        ))
+    }
 }
 
 impl From<Finding> for Row {
@@ -1616,9 +1688,8 @@ impl Service {
         if stamp.is_none() || stamp == self.broker_stamp {
             return;
         }
-        self.broker_stamp = stamp;
         // SeedDesk's snapshot rather than a document of this app's, read with
-        // the same bound.
+        // the same bound. One that could not be read is looked at again.
         let Some(snapshot) = saved::read_bounded(broker_snapshot, MAX_FILE_BYTES)
             .ok()
             .flatten()
@@ -1626,6 +1697,7 @@ impl Service {
         else {
             return;
         };
+        self.broker_stamp = stamp;
         if self
             .document
             .fold_measured(&snapshot, &run_id, self.cleared_at_ms)
@@ -2953,6 +3025,61 @@ mod tests {
         outside.broker_snapshot = service.broker_snapshot.clone();
         outside.fold_broker_snapshot();
         assert!(outside.document.measured.is_empty());
+    }
+
+    #[test]
+    fn a_snapshot_that_could_not_be_read_is_read_again_once_it_can_be() {
+        let (scratch, _, mut service) = service_at("stall-unreadable", Some(RUN));
+        let path = scratch.path.as_path().join("broker.json");
+        service.broker_snapshot = Some(path.clone());
+        publish(&path, "{\"run_id\":");
+        service.fold_broker_snapshot();
+        assert_eq!(
+            service.broker_stamp, None,
+            "nothing read is nothing taken in"
+        );
+        publish(&path, &broker_snapshot(RUN, 1, 1_000, 900, 0));
+        service.fold_broker_snapshot();
+        assert_eq!(service.document.measured[0].frames, 1_000);
+        assert_eq!(service.broker_stamp, path_stamp(&path));
+    }
+
+    #[test]
+    fn reported_and_measured_rows_stand_together_latest_stall_first() {
+        let reported = |component: SeedDeskComponent, at: Option<u64>| Finding {
+            component,
+            last_stall_at_ms: at,
+            ..Finding::missed_once()
+        };
+        let measured = |application: &str, at: u64| MeasuredApplication {
+            application: application.to_owned(),
+            last_frame_at_ms: at,
+            last_stall_at_ms: Some(at),
+            ..MeasuredApplication::late_without_reporting()
+        };
+        let document = Document {
+            findings: vec![
+                reported(calculator(), None),
+                reported(stopwatch(), Some(1_500)),
+            ],
+            measured: vec![
+                measured("zeta", 61_000),
+                measured("alpha", 61_000),
+                measured("newest", 90_000),
+            ],
+            ..Document::default()
+        };
+        let rows = rows_of(document);
+        assert_eq!(
+            rows.iter().map(Row::key).collect::<Vec<_>>(),
+            [
+                RowKey::Measured("newest".to_owned()),
+                RowKey::Measured("alpha".to_owned()),
+                RowKey::Measured("zeta".to_owned()),
+                RowKey::Reported(stopwatch(), FrameSite::WindowFrame),
+                RowKey::Reported(calculator(), FrameSite::WindowFrame),
+            ]
+        );
     }
 
     #[test]

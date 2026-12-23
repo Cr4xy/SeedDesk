@@ -279,7 +279,7 @@ fn pump(app: &mut App) -> Vec<Request> {
 }
 
 #[track_caller]
-fn pump_with_visible_work(app: &mut App, limit: usize) -> Vec<Request> {
+pub(in crate::app) fn pump_with_visible_work(app: &mut App, limit: usize) -> Vec<Request> {
     pump_inner(app, true, Some(limit))
 }
 
@@ -356,7 +356,7 @@ fn install_listing_window(
 }
 
 #[track_caller]
-fn window(count: usize, page_bytes: usize) -> (Directory, App) {
+pub(in crate::app) fn window(count: usize, page_bytes: usize) -> (Directory, App) {
     window_named(count, page_bytes, "txt")
 }
 
@@ -999,8 +999,8 @@ fn immediate_copy_rename_permissions_and_archive_use_the_new_choice_after_an_emp
             0 => assert!(app.press_char(control(), "c")),
             1 => assert!(app.press_key(Key::F2)),
             2 => {
-                assert!(app.permissions_available());
-                app.begin_permissions();
+                assert!(app.properties_available());
+                app.begin_properties();
             }
             3 => {
                 assert!(app.archive_action_enabled());
@@ -1961,7 +1961,7 @@ fn commands_act_on_the_choice_and_not_on_a_cursor_row_toggled_off() {
     app.cancel_dialog();
     pump(&mut app);
 
-    assert!(app.window_command(ContextMenuAction::Permissions as u32).0);
+    assert!(app.window_command(ContextMenuAction::Properties as u32).0);
     pump(&mut app);
     assert_eq!(app.file_permissions().unwrap().path, chosen);
     assert!(
@@ -2278,4 +2278,112 @@ fn a_refresh_that_settles_a_right_click_keeps_the_menu_it_opened() {
         app.single_selection().unwrap().path,
         scratch.join("item-00001.txt")
     );
+}
+
+#[test]
+fn a_tab_keeps_a_choice_larger_than_the_window_holds_and_where_it_was_scrolled() {
+    let (scratch, mut app) = window(600, 512);
+    for index in 0..600 {
+        scratch.write(format!("item-{index:05}.txt"), b"");
+    }
+    app.select_all();
+    app.toggle_selection(7);
+    pump(&mut app);
+    assert_eq!(app.selection_count(), 599);
+    app.scroll_to_line(300);
+    app.queue_visible_work();
+    pump(&mut app);
+    assert!(
+        app.selected_paths().len() < 599,
+        "the window itself knows only some of them"
+    );
+
+    for closing in [false, true] {
+        app.open_tab(PathBuf::from("/"), true);
+        pump(&mut app);
+        if closing {
+            app.close_tab(0);
+            app.reopen_tab();
+        } else {
+            app.show_tab(0);
+        }
+        assert_eq!(app.scroll.offset(), 300, "at once, before it is read again");
+        assert_eq!(app.selection_count(), 599);
+        pump(&mut app);
+        assert!(!app.showing_remembered());
+        assert_eq!(app.scroll.offset(), 300);
+        assert_eq!(app.selection_count(), 599);
+        assert!(!app.is_selected(7));
+        while app.tab_count() > 1 {
+            app.close_tab(1);
+        }
+    }
+}
+
+#[test]
+fn a_look_steps_onto_rows_that_were_never_loaded() {
+    let (scratch, mut app) = window(600, 512);
+    let last = layout::table(&app).drawn().last().unwrap();
+    app.select(last);
+    pump(&mut app);
+    assert!(app.begin_look());
+    let title = |app: &App| app.dialog.as_ref().unwrap().title.clone();
+    for step in 1..=40 {
+        assert!(app.press_key(Key::Right));
+        pump(&mut app);
+        let expected = format!("item-{:05}.txt", last + step);
+        assert_eq!(title(&app), expected);
+        assert_eq!(
+            app.single_selection().unwrap().path,
+            scratch.join(&expected)
+        );
+    }
+    assert!(layout::table(&app).drawn().contains(&(last + 40)));
+    app.press_key(Key::Left);
+    pump(&mut app);
+    assert_eq!(title(&app), format!("item-{:05}.txt", last + 39));
+}
+
+#[test]
+fn a_prepared_listing_mixes_folders_into_the_order_when_they_do_not_come_first() {
+    let scratch = Directory::new("browser-listing-mixed");
+    let mut app = fixture_app(&scratch.path);
+    let entry = |name: &str, kind| entry_of(scratch.join(name), kind, 1);
+    let source = vec![
+        entry("alpha", files::Kind::File),
+        entry("beta", files::Kind::Directory),
+        entry("gamma", files::Kind::File),
+    ];
+    install_listing_window(&mut app, source, 4096, false);
+    assert_eq!(app.row_names(), ["beta", "alpha", "gamma"]);
+    app.toggle_directories_first();
+    pump(&mut app);
+    assert_eq!(app.row_names(), ["alpha", "beta", "gamma"]);
+}
+
+#[test]
+fn reading_the_folder_again_changes_the_window_only_when_the_folder_did() {
+    let (scratch, mut app) = rename_window(40);
+    pump(&mut app);
+    let read_again = |app: &mut App| {
+        app.reload();
+        let read = app.take_listing_command();
+        let replies = read.replies.clone();
+        replies.replace(execute(read));
+        let changed = app.worker_event(crate::worker::Event::ListingReady(replies));
+        assert!(!app.reading_directory(), "the reading is over either way");
+        changed
+    };
+    // The window starts with rows made up for it.
+    read_again(&mut app);
+    assert!(!read_again(&mut app), "the folder is as it was");
+    app.select(3);
+    pump(&mut app);
+    assert!(!read_again(&mut app), "and so is what is chosen in it");
+    scratch.write("item-00000.txt", "longer than it was");
+    assert!(read_again(&mut app), "a file on screen grew");
+    assert!(!read_again(&mut app));
+    scratch.write("zzz.txt", "below the screen");
+    assert!(read_again(&mut app), "the count in the status bar moved");
+    assert_eq!(app.row_count(), 41);
 }

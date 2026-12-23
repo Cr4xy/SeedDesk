@@ -696,6 +696,7 @@ mod tests {
                     attempt: 2,
                     notice: None,
                     repositories: Vec::new(),
+                    failure: None,
                 },
             },
         );
@@ -1652,6 +1653,7 @@ mod tests {
             coordinator: false,
             children: false,
             child_change: None,
+            child_changes: Vec::new(),
             id: "c".repeat(32),
             model,
             wake_on: crate::landing_wait::WakeOn::All,

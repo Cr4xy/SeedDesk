@@ -1,4 +1,16 @@
 {
+  "hardware.rs": {
+    "jobs": [
+      "fmt-seeddesk-mutator",
+      "build-runtime-mutator",
+      "build-rust-mutator",
+      "build-rust-mutator-fault",
+      "clippy-seeddesk-mutator",
+      "tests-mutator-ui",
+      "tests-mutator-frontend",
+      "theme-ratchet"
+    ]
+  },
   "tests.rs": {
     "jobs": [
       "fmt-seeddesk-mutator",

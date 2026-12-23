@@ -97,7 +97,14 @@ pub struct Pty {
 /// fences a late cwd read against the original process ending.
 pub enum DirectorySource {
     Command(PathBuf),
-    Shell { pid: u32, process: OwnedFd },
+    Osc7 {
+        path: PathBuf,
+        fallback: Option<Box<DirectorySource>>,
+    },
+    Shell {
+        pid: u32,
+        process: OwnedFd,
+    },
 }
 impl DirectorySource {
     /// Retain the same pinned source for a deliberate retry, without reading
@@ -105,6 +112,14 @@ impl DirectorySource {
     pub fn try_clone(&self) -> io::Result<Self> {
         Ok(match self {
             Self::Command(path) => Self::Command(path.clone()),
+            Self::Osc7 { path, fallback } => Self::Osc7 {
+                path: path.clone(),
+                fallback: fallback
+                    .as_deref()
+                    .map(Self::try_clone)
+                    .transpose()?
+                    .map(Box::new),
+            },
             Self::Shell { pid, process } => Self::Shell {
                 pid: *pid,
                 process: process.as_fd().try_clone_to_owned()?,
@@ -113,8 +128,19 @@ impl DirectorySource {
     }
 
     pub fn resolve(self) -> Option<PathBuf> {
-        let directory = self.read()?;
-        can_start_in(&directory).then_some(directory)
+        match self {
+            Self::Osc7 { path, fallback } => {
+                if can_start_in(&path) {
+                    Some(path)
+                } else {
+                    fallback.and_then(|source| source.resolve())
+                }
+            }
+            other => {
+                let directory = other.read()?;
+                can_start_in(&directory).then_some(directory)
+            }
+        }
     }
 
     /// Reads the kernel's cwd link without checking whether a shell could start there; avoids
@@ -122,7 +148,7 @@ impl DirectorySource {
     /// storage.
     pub fn read(self) -> Option<PathBuf> {
         match self {
-            Self::Command(path) => Some(path),
+            Self::Command(path) | Self::Osc7 { path, .. } => Some(path),
             Self::Shell { pid, process } => {
                 let ended = || {
                     seeddesk_wait::ready(&process, Interest::Readable, &seeddesk_wait::Now)
@@ -147,6 +173,7 @@ impl Pty {
     pub fn open(
         columns: u16,
         rows: u16,
+        pixels: (u16, u16),
         directory: Option<&Path>,
         application_commands: Option<&Path>,
         initial_input: Option<&str>,
@@ -154,6 +181,7 @@ impl Pty {
         Self::open_with_session_commands(
             columns,
             rows,
+            pixels,
             directory,
             &login_shell(),
             application_commands,
@@ -175,9 +203,22 @@ impl Pty {
 
     /// The same; `agent` for the tab the launch was asked for to run an agent,
     /// whose group of its own is marked as an agent's ([`crate::tab_group`]).
+    #[cfg(test)]
     pub fn open_command_for(
         columns: u16,
         rows: u16,
+        directory: Option<&Path>,
+        arguments: &[OsString],
+        agent: bool,
+    ) -> io::Result<Self> {
+        Self::open_command_sized(columns, rows, (0, 0), directory, arguments, agent)
+    }
+
+    /// Opens a PTY for one exact argv with explicit cell and pixel geometry.
+    pub fn open_command_sized(
+        columns: u16,
+        rows: u16,
+        pixels: (u16, u16),
         directory: Option<&Path>,
         arguments: &[OsString],
         agent: bool,
@@ -196,7 +237,7 @@ impl Pty {
         rustix::pty::grantpt(&master)?;
         rustix::pty::unlockpt(&master)?;
         let slave = open_slave(&master)?;
-        set_size(&master, columns, rows)?;
+        set_size(&master, columns, rows, pixels)?;
 
         let flags = rustix::fs::fcntl_getfl(&master)?;
         rustix::fs::fcntl_setfl(&master, flags | OFlags::NONBLOCK)?;
@@ -250,7 +291,7 @@ impl Pty {
 
         // The size is set before the shell starts, so that the very first
         // prompt is drawn for the window that really exists.
-        set_size(&master, columns, rows)?;
+        set_size(&master, columns, rows, (0, 0))?;
 
         let flags = rustix::fs::fcntl_getfl(&master)?;
         rustix::fs::fcntl_setfl(&master, flags | OFlags::NONBLOCK)?;
@@ -300,6 +341,7 @@ impl Pty {
         Self::open_with_session_commands(
             columns,
             rows,
+            (0, 0),
             directory,
             shell,
             Some(application_commands),
@@ -310,6 +352,7 @@ impl Pty {
     fn open_with_session_commands(
         columns: u16,
         rows: u16,
+        pixels: (u16, u16),
         directory: Option<&Path>,
         shell: &Path,
         application_commands: Option<&Path>,
@@ -320,7 +363,7 @@ impl Pty {
         rustix::pty::grantpt(&master)?;
         rustix::pty::unlockpt(&master)?;
         let slave = open_slave(&master)?;
-        set_size(&master, columns, rows)?;
+        set_size(&master, columns, rows, pixels)?;
 
         // Suppress echo only for the queued initializer line, which restores echo before the
         // prompt.
@@ -512,11 +555,16 @@ impl Pty {
         Ok(rustix::io::write(self.fd(), bytes)?)
     }
 
+    #[cfg(test)]
     pub fn resize(&self, columns: u16, rows: u16) {
+        self.resize_pixels(columns, rows, (0, 0));
+    }
+
+    pub fn resize_pixels(&self, columns: u16, rows: u16, pixels: (u16, u16)) {
         // A window that has been made too small to hold one cell is reported
         // as one cell rather than as zero, because zero means "unknown" to
         // every program that reads it.
-        let _ = set_size(self.fd(), columns, rows);
+        let _ = set_size(self.fd(), columns, rows, pixels);
     }
 
     /// Returns the foreground process group's name when it differs from the shell (or always for
@@ -1133,12 +1181,12 @@ fn can_start_in(directory: &Path) -> bool {
         && rustix::fs::access(directory, rustix::fs::Access::EXEC_OK).is_ok()
 }
 
-fn set_size(master: impl AsFd, columns: u16, rows: u16) -> io::Result<()> {
+fn set_size(master: impl AsFd, columns: u16, rows: u16, pixels: (u16, u16)) -> io::Result<()> {
     let size = Winsize {
         ws_row: rows.max(1),
         ws_col: columns.max(1),
-        ws_xpixel: 0,
-        ws_ypixel: 0,
+        ws_xpixel: pixels.0,
+        ws_ypixel: pixels.1,
     };
     Ok(rustix::termios::tcsetwinsize(master, size)?)
 }
@@ -1270,12 +1318,14 @@ fn spawn_on_terminal(
 }
 
 /// Append command dirs at the end of PATH so same-named installed tools are not shadowed.
+/// A leading space keeps the internal initializer line out of shell history in shells that
+/// honour `ignorespace` / `HIST_IGNORE_SPACE` (bash, zsh, fish).
 fn shell_initializer(shell: &Path) -> &'static [u8] {
     // Each form begins with [`POSIX_PATH`] or [`FISH_PATH`] written out, so
     // the line the shell reads is one literal (the VM harness executes the
     // Bash form as written).
     if shell.file_name() == Some(OsStr::new("fish")) {
-        b"if test -n \"$SEEDTERM_DESKTOP_COMMANDS\"; and not contains -- \"$SEEDTERM_DESKTOP_COMMANDS\" $PATH; set -gx PATH $PATH \"$SEEDTERM_DESKTOP_COMMANDS\"; end; if test -n \"$SEEDTERM_APPLICATION_COMMANDS\"; set -gx PATH $PATH \"$SEEDTERM_APPLICATION_COMMANDS\"; end; stty echo -echonl; printf '\\r\\033[2K\\033[1A\\r\\033[2K\\033]777;seedterm-startup-ready\\007'\n"
+        b" if test -n \"$SEEDTERM_DESKTOP_COMMANDS\"; and not contains -- \"$SEEDTERM_DESKTOP_COMMANDS\" $PATH; set -gx PATH $PATH \"$SEEDTERM_DESKTOP_COMMANDS\"; end; if test -n \"$SEEDTERM_APPLICATION_COMMANDS\"; set -gx PATH $PATH \"$SEEDTERM_APPLICATION_COMMANDS\"; end; stty echo -echonl; printf '\\r\\033[2K\\033[1A\\r\\033[2K\\033]777;seedterm-startup-ready\\007'\n"
     } else if matches!(
         shell.file_name(),
         Some(name)
@@ -1285,18 +1335,18 @@ fn shell_initializer(shell: &Path) -> &'static [u8] {
     ) {
         // Interactive line editors advance a row on Enter even with ECHO off, so move up one row
         // before clearing.
-        b"if test -n \"$SEEDTERM_DESKTOP_COMMANDS\"; then case \":$PATH:\" in *\":$SEEDTERM_DESKTOP_COMMANDS:\"*) ;; *) PATH=\"${PATH:+$PATH:}$SEEDTERM_DESKTOP_COMMANDS\";; esac; fi; if test -n \"$SEEDTERM_APPLICATION_COMMANDS\"; then PATH=\"${PATH:+$PATH:}$SEEDTERM_APPLICATION_COMMANDS\"; fi; export PATH; stty echo -echonl; printf '\\r\\033[2K\\033[1A\\r\\033[2K\\033]777;seedterm-startup-ready\\007'\n"
+        b" if test -n \"$SEEDTERM_DESKTOP_COMMANDS\"; then case \":$PATH:\" in *\":$SEEDTERM_DESKTOP_COMMANDS:\"*) ;; *) PATH=\"${PATH:+$PATH:}$SEEDTERM_DESKTOP_COMMANDS\";; esac; fi; if test -n \"$SEEDTERM_APPLICATION_COMMANDS\"; then PATH=\"${PATH:+$PATH:}$SEEDTERM_APPLICATION_COMMANDS\"; fi; export PATH; stty echo -echonl; printf '\\r\\033[2K\\033[1A\\r\\033[2K\\033]777;seedterm-startup-ready\\007'\n"
     } else {
-        b"if test -n \"$SEEDTERM_DESKTOP_COMMANDS\"; then case \":$PATH:\" in *\":$SEEDTERM_DESKTOP_COMMANDS:\"*) ;; *) PATH=\"${PATH:+$PATH:}$SEEDTERM_DESKTOP_COMMANDS\";; esac; fi; if test -n \"$SEEDTERM_APPLICATION_COMMANDS\"; then PATH=\"${PATH:+$PATH:}$SEEDTERM_APPLICATION_COMMANDS\"; fi; export PATH; stty echo -echonl; printf '\\r\\033[2K\\033]777;seedterm-startup-ready\\007'\n"
+        b" if test -n \"$SEEDTERM_DESKTOP_COMMANDS\"; then case \":$PATH:\" in *\":$SEEDTERM_DESKTOP_COMMANDS:\"*) ;; *) PATH=\"${PATH:+$PATH:}$SEEDTERM_DESKTOP_COMMANDS\";; esac; fi; if test -n \"$SEEDTERM_APPLICATION_COMMANDS\"; then PATH=\"${PATH:+$PATH:}$SEEDTERM_APPLICATION_COMMANDS\"; fi; export PATH; stty echo -echonl; printf '\\r\\033[2K\\033]777;seedterm-startup-ready\\007'\n"
     }
 }
 
 /// How a POSIX shell's `PATH` is completed: SeedDesk's commands unless the
 /// login files kept them, then the terminal's application commands.
 #[cfg(test)]
-const POSIX_PATH: &str = "if test -n \"$SEEDTERM_DESKTOP_COMMANDS\"; then case \":$PATH:\" in *\":$SEEDTERM_DESKTOP_COMMANDS:\"*) ;; *) PATH=\"${PATH:+$PATH:}$SEEDTERM_DESKTOP_COMMANDS\";; esac; fi; if test -n \"$SEEDTERM_APPLICATION_COMMANDS\"; then PATH=\"${PATH:+$PATH:}$SEEDTERM_APPLICATION_COMMANDS\"; fi; export PATH; ";
+const POSIX_PATH: &str = " if test -n \"$SEEDTERM_DESKTOP_COMMANDS\"; then case \":$PATH:\" in *\":$SEEDTERM_DESKTOP_COMMANDS:\"*) ;; *) PATH=\"${PATH:+$PATH:}$SEEDTERM_DESKTOP_COMMANDS\";; esac; fi; if test -n \"$SEEDTERM_APPLICATION_COMMANDS\"; then PATH=\"${PATH:+$PATH:}$SEEDTERM_APPLICATION_COMMANDS\"; fi; export PATH; ";
 #[cfg(test)]
-const FISH_PATH: &str = "if test -n \"$SEEDTERM_DESKTOP_COMMANDS\"; and not contains -- \"$SEEDTERM_DESKTOP_COMMANDS\" $PATH; set -gx PATH $PATH \"$SEEDTERM_DESKTOP_COMMANDS\"; end; if test -n \"$SEEDTERM_APPLICATION_COMMANDS\"; set -gx PATH $PATH \"$SEEDTERM_APPLICATION_COMMANDS\"; end; ";
+const FISH_PATH: &str = " if test -n \"$SEEDTERM_DESKTOP_COMMANDS\"; and not contains -- \"$SEEDTERM_DESKTOP_COMMANDS\" $PATH; set -gx PATH $PATH \"$SEEDTERM_DESKTOP_COMMANDS\"; end; if test -n \"$SEEDTERM_APPLICATION_COMMANDS\"; set -gx PATH $PATH \"$SEEDTERM_APPLICATION_COMMANDS\"; end; ";
 
 fn write_all(fd: &OwnedFd, mut bytes: &[u8]) -> io::Result<()> {
     while !bytes.is_empty() {
@@ -1356,3 +1406,52 @@ mod tests;
 #[cfg(test)]
 #[path = "pty_chain_tests.rs"]
 mod chain;
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+
+    #[test]
+    fn shell_initializers_start_with_space_to_avoid_history_pollution() {
+        for sh in ["/bin/sh", "/bin/bash", "/usr/bin/zsh", "/usr/bin/fish"] {
+            assert!(
+                shell_initializer(Path::new(sh)).starts_with(b" "),
+                "{sh} initializer must start with a leading space"
+            );
+        }
+    }
+
+    #[test]
+    fn open_command_sized_and_resize_pixels_report_pixel_dimensions() {
+        let pty = Pty::open_command_sized(
+            80,
+            24,
+            (640, 384),
+            Some(Path::new("/")),
+            &[OsString::from("/bin/true")],
+            false,
+        )
+        .unwrap();
+        let initial = rustix::termios::tcgetwinsize(pty.fd()).unwrap();
+        assert_eq!(
+            (
+                initial.ws_col,
+                initial.ws_row,
+                initial.ws_xpixel,
+                initial.ws_ypixel
+            ),
+            (80, 24, 640, 384)
+        );
+        pty.resize_pixels(100, 30, (800, 480));
+        let resized = rustix::termios::tcgetwinsize(pty.fd()).unwrap();
+        assert_eq!(
+            (
+                resized.ws_col,
+                resized.ws_row,
+                resized.ws_xpixel,
+                resized.ws_ypixel
+            ),
+            (100, 30, 800, 480)
+        );
+    }
+}

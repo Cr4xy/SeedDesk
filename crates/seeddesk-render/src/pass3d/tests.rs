@@ -1132,7 +1132,7 @@ fn evaluated_pass(inputs: Vec<MaterialInput>) -> (EvaluatedScene, EvaluatedNode)
 }
 
 #[test]
-fn a_screen_blind_material_is_planned_with_no_input() {
+fn a_screen_blind_material_is_planned_with_no_screen_input() {
     let mut registry = CustomShaderRegistry::new();
     registry
         .register_verified(POINTER_MARK, &verify_material(&pointer_mark_wgsl()))
@@ -1157,6 +1157,41 @@ fn a_screen_blind_material_is_planned_with_no_input() {
         !registry.set_input_limits(&marked, &none),
         "nothing changed"
     );
+
+    // A simulation or picture read before the screen stays in its slot; nothing after the first
+    // input reading the screen does, so nothing moves into an earlier slot.
+    for (inputs, kept) in [
+        (
+            vec![MaterialInput::PingPong(1), MaterialInput::Backdrop],
+            vec![MaterialInput::PingPong(1)],
+        ),
+        (
+            vec![
+                MaterialInput::PingPong(1),
+                MaterialInput::Resource(ResourceId(9)),
+            ],
+            vec![
+                MaterialInput::PingPong(1),
+                MaterialInput::Resource(ResourceId(9)),
+            ],
+        ),
+        (
+            vec![
+                MaterialInput::Resource(ResourceId(9)),
+                MaterialInput::Surface(seeddesk_scene::SurfaceId(3)),
+                MaterialInput::PingPong(1),
+            ],
+            vec![MaterialInput::Resource(ResourceId(9))],
+        ),
+        (
+            vec![MaterialInput::Backdrop, MaterialInput::PingPong(1)],
+            Vec::new(),
+        ),
+    ] {
+        let (_, node) = evaluated_pass(inputs.clone());
+        let plan = plan_custom_pass(&node, &registry, budget, [64, 64]).expect("the pass runs");
+        assert_eq!(plan.inputs, kept, "{inputs:?}");
+    }
 }
 
 #[test]
@@ -1188,10 +1223,12 @@ fn the_shown_part_of_a_pass_is_cut_where_its_source_is() {
             world_rect,
             viewport,
             ping_pong: None,
+            format: PingPongFormat::Rgba8,
             target_size,
             scale: [0, 1].map(|i| target_size[i] as f32 / viewport[i] as f32),
             params: [0.0; 16],
             inputs: Vec::new(),
+            bounds: world_rect,
         }
         .shown()
     };
@@ -1231,6 +1268,11 @@ fn the_shown_part_of_a_pass_is_cut_where_its_source_is() {
     assert_eq!(
         shown(inside, [1920, 1080], [960, 540]),
         part(inside, [4, 4, 17, 17])
+    );
+    // Drawn at the viewport's own scale, it goes back on the very pixels it was drawn on.
+    assert_eq!(
+        shown(inside, [1920, 1080], [1920, 1080]),
+        part(RectF::new(8.0, 8.0, 33.0, 33.0), [8, 8, 33, 33])
     );
     assert_eq!(
         shown(
@@ -1366,8 +1408,8 @@ fn fs_main(v: MaterialVertex) -> @location(0) vec4<f32> {{
         .register_material_shader(id, &extra_binding, ShaderPolicy::theme_material())
         .is_err());
     let oversized = accumulator_wgsl().replace(
-        "    input1_size: vec4<f32>,\n}",
-        "    input1_size: vec4<f32>,\n    beyond: array<vec4<f32>, 8>,\n}",
+        "    window_size: vec4<f32>,\n}",
+        "    window_size: vec4<f32>,\n    beyond: array<vec4<f32>, 8>,\n}",
     );
     assert_ne!(oversized, accumulator_wgsl());
     assert!(renderer
@@ -1375,7 +1417,7 @@ fn fs_main(v: MaterialVertex) -> @location(0) vec4<f32> {{
         .is_err());
     assert!(renderer
         .register_material_shader(
-            BuiltinEffect::Scanlines.shader_id(),
+            BuiltinEffect::Particles.shader_id(),
             &accumulator_wgsl(),
             ShaderPolicy::theme_material(),
         )
@@ -1544,24 +1586,41 @@ fn the_quality_ladder_steps_mesh_and_simulation_controls_down() {
 fn the_ping_pong_pool_is_bounded_and_evicts_the_least_recently_used() {
     let mut pool: PingPongPool<u32> = PingPongPool::new();
     for id in 0..MAX_PING_PONG_TARGETS as u64 {
-        assert!(pool.insert(id, [4, 4], [0, 1]).is_empty());
+        assert!(pool
+            .insert(id, [4, 4], PingPongFormat::Rgba8, [0, 1])
+            .is_empty());
     }
-    assert!(pool.get_mut(0, [4, 4]).is_some());
-    let released = pool.insert(99, [4, 4], [2, 3]);
+    assert!(pool.get_mut(0, [4, 4], PingPongFormat::Rgba8).is_some());
+    let released = pool.insert(99, [4, 4], PingPongFormat::Rgba8, [2, 3]);
     assert_eq!(released, vec![[0, 1]]);
     assert_eq!(pool.len(), MAX_PING_PONG_TARGETS);
     assert!(pool.contains(0) && !pool.contains(1) && pool.contains(99));
-    assert!(pool.get_mut(0, [8, 8]).is_none());
+    assert!(pool.get_mut(0, [8, 8], PingPongFormat::Rgba8).is_none());
 
-    let entry = pool.get_mut(99, [4, 4]).unwrap();
+    assert!(
+        pool.get_mut(99, [4, 4], PingPongFormat::Rgba32f).is_none(),
+        "targets of another format are no use"
+    );
+    let entry = pool.get_mut(99, [4, 4], PingPongFormat::Rgba8).unwrap();
     assert_eq!((*entry.read_prev(), *entry.write_next()), (2, 3));
     entry.swap();
     assert_eq!((*entry.read_prev(), *entry.write_next()), (3, 2));
     assert_eq!(entry.iterations, 1);
 
-    assert_eq!(ping_pong_size([100, 50], 0.5), [50, 25]);
-    let [w, h] = ping_pong_size([8192, 8192], 1.0);
-    assert!(u64::from(w) * u64::from(h) <= MAX_PING_PONG_PIXELS);
+    for format in [
+        PingPongFormat::Rgba8,
+        PingPongFormat::Rgba16f,
+        PingPongFormat::Rgba32f,
+    ] {
+        assert_eq!(ping_pong_size([100, 50], 0.5, format), [50, 25]);
+        let [w, h] = ping_pong_size([8192, 8192], 1.0, format);
+        let bytes = u64::from(w) * u64::from(h) * format.bytes_per_pixel() as u64;
+        assert!(bytes <= MAX_PING_PONG_BYTES, "{format:?}: {bytes}");
+        assert!(
+            bytes > MAX_PING_PONG_BYTES / 2,
+            "{format:?} uses its budget: {bytes}"
+        );
+    }
 }
 
 #[test]
@@ -1582,6 +1641,53 @@ fn resource_textures_are_bounded_and_checked() {
     assert_eq!(renderer.resource_textures().len(), 1);
     renderer.unregister_resource_texture(ResourceId(1));
     assert!(renderer.resource_textures().is_empty());
+
+    // Dedicated particle-sprite slots (16) stay non-starvable even when all 256 general
+    // resource texture slots are occupied, and general vs particle IDs cannot collide.
+    for slot in 1..=pingpong::MAX_RESOURCE_TEXTURES as u64 {
+        renderer
+            .register_resource_texture(ResourceId(slot), 2, 2, vec![255; 16])
+            .unwrap();
+    }
+    assert!(renderer
+        .register_resource_texture(
+            ResourceId(pingpong::MAX_RESOURCE_TEXTURES as u64 + 1),
+            2,
+            2,
+            vec![255; 16]
+        )
+        .is_err());
+    for slot in 1..=pingpong::MAX_PARTICLE_SPRITE_RESOURCE_TEXTURES as u64 {
+        renderer
+            .register_particle_sprite_texture(
+                ResourceId(0x5EBC_0000_0000_0000 | slot),
+                4,
+                4,
+                vec![0; 64],
+            )
+            .unwrap();
+    }
+    assert!(renderer
+        .register_particle_sprite_texture(
+            ResourceId(
+                0x5EBC_0000_0000_0000
+                    | (pingpong::MAX_PARTICLE_SPRITE_RESOURCE_TEXTURES as u64 + 1)
+            ),
+            4,
+            4,
+            vec![0; 64]
+        )
+        .is_err());
+    assert!(renderer
+        .register_particle_sprite_texture(ResourceId(1), 4, 4, vec![0; 64])
+        .is_err());
+    assert!(renderer
+        .register_resource_texture(ResourceId(0x5EBC_0000_0000_0001), 4, 4, vec![0; 64])
+        .is_err());
+    renderer.unregister_resource_texture(ResourceId(0x5EBC_0000_0000_0001));
+    renderer
+        .register_particle_sprite_texture(ResourceId(0x5EBC_0000_0000_0099), 4, 4, vec![0; 64])
+        .unwrap();
 }
 
 fn verify_material(wgsl: &str) -> pingpong::VerifiedMaterialShader {
@@ -1591,9 +1697,30 @@ fn verify_material(wgsl: &str) -> pingpong::VerifiedMaterialShader {
     pingpong::VerifiedMaterialShader::verify(compiled).expect("the material interface holds")
 }
 
+fn shipped_material_spec(id: &str) -> (String, [f32; 16]) {
+    use crate::theme_bundle::{shipped_bundle_source, BundleAssetSource, MAX_MATERIAL_WGSL_BYTES};
+    use seeddesk_appearance::appearance::theme::{Theme, SHIPPED};
+    for shipped in SHIPPED {
+        let theme = Theme::parse(shipped.file).expect("shipped theme parses");
+        let Some(bundle) = theme.bundle else {
+            continue;
+        };
+        if let Some(material) = bundle.materials.iter().find(|m| m.id == id) {
+            let source = shipped_bundle_source(shipped.name).expect("bundled theme carries files");
+            let bytes = source
+                .read_asset(&material.wgsl_path, MAX_MATERIAL_WGSL_BYTES)
+                .expect("material WGSL file exists");
+            return (
+                String::from_utf8(bytes).expect("material WGSL is UTF-8"),
+                material.uniforms,
+            );
+        }
+    }
+    panic!("SeedDesk ships {id}");
+}
+
 #[test]
 fn verification_records_whether_a_material_reads_the_clock_or_the_pointer() {
-    use crate::theme_bundle::shipped_bundles::SHIPPED_MATERIALS;
     let expected = [
         ("paper-rag-fiber", false, false),
         ("pit-warm-weave", false, false),
@@ -1601,11 +1728,8 @@ fn verification_records_whether_a_material_reads_the_clock_or_the_pointer() {
         ("scifi-phosphor-trail", false, true),
     ];
     for (id, time, pointer) in expected {
-        let material = SHIPPED_MATERIALS
-            .iter()
-            .find(|m| m.id == id)
-            .unwrap_or_else(|| panic!("SeedDesk ships {id}"));
-        let verified = verify_material(&material.wgsl());
+        let (wgsl, _) = shipped_material_spec(id);
+        let verified = verify_material(&wgsl);
         assert_eq!(
             (verified.uses_time(), verified.uses_pointer()),
             (time, pointer),
@@ -1649,7 +1773,9 @@ fn fs_main(v: MaterialVertex) -> @location(0) vec4<f32> {{
     assert!(!commented.uses_time() && !commented.uses_pointer());
     let renamed = verify_material(
         "struct Block {
-    head: array<vec4<f32>, 6>,
+    head: array<vec4<f32>, 4>,
+    size: vec4<f32>,
+    area: vec4<f32>,
     clock: vec4<f32>,
     rest: array<vec4<f32>, 3>,
 }
@@ -1658,7 +1784,9 @@ fn fs_main(v: MaterialVertex) -> @location(0) vec4<f32> {{
 @group(1) @binding(1) var input1: texture_2d<f32>;
 @vertex
 fn vs_main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
-    return vec4<f32>(f32(index), 0.0, 0.0, 1.0);
+    let corner = vec2<f32>(f32(index == 1u || index > 3u), f32(index == 2u || index == 3u || index == 5u));
+    let at = (block.area.xy + (block.area.zw - block.area.xy) * corner) / block.size.xy;
+    return vec4<f32>(at.x * 2.0 - 1.0, 1.0 - at.y * 2.0, 0.0, 1.0);
 }
 @fragment
 fn fs_main(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
@@ -1673,21 +1801,20 @@ fn shipped_material_scene(
     id: &str,
     shader_id: ShaderId,
 ) -> (SceneTree, pingpong::VerifiedMaterialShader) {
-    use crate::theme_bundle::shipped_bundles::SHIPPED_MATERIALS;
-    let material = SHIPPED_MATERIALS.iter().find(|m| m.id == id).unwrap();
+    let (wgsl, uniforms) = shipped_material_spec(id);
     let tree = scene(
         90,
         Transform3D::IDENTITY,
         NodeKind::MaterialPass {
             bounds: RectF::new(0.0, 0.0, W as f32, H as f32),
             shader_id,
-            uniforms: material.uniforms,
+            uniforms,
             inputs: vec![MaterialInput::Backdrop],
             ping_pong_id: None,
             quality_cost: 1,
         },
     );
-    (tree, verify_material(&material.wgsl()))
+    (tree, verify_material(&wgsl))
 }
 
 #[test]
@@ -1834,4 +1961,648 @@ fn the_quality_level_steps_an_expensive_material_down_by_its_shader_class() {
             );
         }
     }
+}
+
+/// Every material SeedDesk ships, and whether it keeps a simulation.
+const SHIPPED_MATERIALS: [(&str, bool); 8] = [
+    ("paper-rag-fiber", false),
+    ("pit-warm-weave", false),
+    ("kintsugi-lacquer-gold", false),
+    ("kintsugi-gold-ripple", true),
+    ("scifi-holo-grid", false),
+    ("scifi-phosphor-trail", true),
+    ("vitrail-leaded-prism", false),
+    ("vitrail-caustic-trail", true),
+];
+
+/// A picture of soft colours, opaque but for a clear strip down its left.
+fn soft_picture() -> Vec<u8> {
+    (0..H)
+        .flat_map(|y| (0..W).map(move |x| [x * 2 + 40, y * 2 + 30, (x + y) + 20, 255]))
+        .enumerate()
+        .flat_map(|(at, texel)| if at as u32 % W < 6 { [0; 4] } else { texel })
+        .map(|channel| channel as u8)
+        .collect()
+}
+
+/// `id`'s own CPU program over a soft picture, changed by `change`, with the uniforms used.
+fn shade_shipped(
+    id: &str,
+    change: impl Fn(&mut MaterialPassUniforms),
+) -> (Vec<[f32; 4]>, MaterialPassUniforms) {
+    let (wgsl, params) = shipped_material_spec(id);
+    let mut registry = CustomShaderRegistry::new();
+    let shader_id = ShaderId(0x5eed_0110);
+    registry
+        .register_verified(shader_id, &verify_material(&wgsl))
+        .unwrap();
+    let registered = registry.get(shader_id).unwrap();
+    assert!(registered.cpu_hook.is_none());
+    let shader = registered.cpu_shader().expect("it runs on the CPU");
+    let size = [W as f32, H as f32];
+    let mut uniforms = MaterialPassUniforms {
+        target_size: [size[0], size[1], 1.0, 1.0],
+        rect: [0.0, 0.0, size[0], size[1]],
+        time: [1.25, 3.0, 0.0, 0.0],
+        pointer: [20.0, 24.0, 20.0, 24.0],
+        input0_size: [size[0], size[1], 1.0, 3.0],
+        ..MaterialPassUniforms::default()
+    };
+    uniforms.set_params(params);
+    change(&mut uniforms);
+    let picture = soft_picture();
+    let format = PingPongFormat::Rgba32f;
+    let mut target = vec![0u8; (W * H) as usize * format.bytes_per_pixel()];
+    cpu::run_material_pass_cpu(
+        &mut target,
+        format,
+        [W, H],
+        &uniforms,
+        [Some(InputImage::rgba8(W, H, &picture)), None],
+        cpu::MaterialKernel::Shader(shader),
+    );
+    let shaded = target
+        .chunks_exact(format.bytes_per_pixel())
+        .map(|texel| format.decode(texel))
+        .collect();
+    (shaded, uniforms)
+}
+
+#[test]
+fn every_shipped_material_draws_itself_on_the_cpu() {
+    for (id, _) in SHIPPED_MATERIALS {
+        let (shaded, _) = shade_shipped(id, |_| {});
+        assert!(
+            shaded.iter().flatten().all(|c| (0.0..=1.0).contains(c)),
+            "{id} draws colours"
+        );
+        let colours: std::collections::BTreeSet<[u32; 4]> =
+            shaded.iter().map(|c| c.map(f32::to_bits)).collect();
+        assert!(colours.len() > 64, "{id} draws {} colours", colours.len());
+
+        let (wgsl, _) = shipped_material_spec(id);
+        let verified = verify_material(&wgsl);
+        let (later, _) = shade_shipped(id, |u| u.time[0] += 2.0);
+        assert_eq!(later != shaded, verified.uses_time(), "{id} and the clock");
+        let (elsewhere, _) = shade_shipped(id, |u| u.pointer = [50.0, 40.0, 50.0, 40.0]);
+        assert_eq!(
+            elsewhere != shaded,
+            verified.uses_pointer(),
+            "{id} and the pointer"
+        );
+        let (tinted, _) = shade_shipped(id, |u| {
+            for param in u.params.iter_mut().flatten() {
+                *param = *param * 0.5 + 0.1;
+            }
+        });
+        assert_ne!(tinted, shaded, "{id} and its parameters");
+    }
+}
+
+fn smoothstep(low: f32, high: f32, x: f32) -> f32 {
+    let t = ((x - low) / (high - low)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Holds `id`'s CPU program against `reference`, given the uniforms, the pixel's centre, its
+/// `uv` and the picture below it.
+fn assert_shipped_agrees(
+    id: &str,
+    reference: impl Fn(&MaterialPassUniforms, [f32; 2], [f32; 2], [f32; 4]) -> [f32; 4],
+) {
+    let picture = soft_picture();
+    let (shaded, uniforms) = shade_shipped(id, |_| {});
+    for (at, got) in shaded.into_iter().enumerate() {
+        let (x, y) = (at as u32 % W, at as u32 / W);
+        let p = [x as f32 + 0.5, y as f32 + 0.5];
+        let below = std::array::from_fn(|c| f32::from(picture[at * 4 + c]) / 255.0);
+        let want = reference(&uniforms, p, [p[0] / W as f32, p[1] / H as f32], below);
+        for c in 0..4 {
+            assert!(
+                (got[c] - want[c]).abs() <= 2e-6,
+                "{id} at ({x}, {y}): {got:?}, not {want:?}"
+            );
+        }
+    }
+}
+
+/// How bright the rim of the pass and the pointer's surroundings are.
+fn rim_and_near(u: &MaterialPassUniforms, p: [f32; 2], uv: [f32; 2]) -> (f32, f32) {
+    let size = [u.rect[2] - u.rect[0], u.rect[3] - u.rect[1]];
+    let edge = (uv[0].min(1.0 - uv[0]) * size[0]).min(uv[1].min(1.0 - uv[1]) * size[1]);
+    let away = (p[0] - u.pointer[0]).hypot(p[1] - u.pointer[1]);
+    (
+        1.0 - smoothstep(0.0, u.params[1][2].max(1.0), edge),
+        1.0 - smoothstep(0.0, u.params[2][0].max(1.0), away),
+    )
+}
+
+#[test]
+fn shipped_materials_agree_with_the_same_arithmetic_in_rust() {
+    assert_shipped_agrees("scifi-holo-grid", |u, p, uv, below| {
+        let pitch = u.params[1][0].max(2.0);
+        let cell = p.map(|v| (v / pitch).fract());
+        let rule = (1.0 - smoothstep(0.0, 0.1, cell[0])).max(1.0 - smoothstep(0.0, 0.1, cell[1]));
+        let sweep = 0.75 + 0.25 * (p[1] * 0.15 - u.time[0] * u.params[2][1]).sin();
+        let (rim, near) = rim_and_near(u, p, uv);
+        let glow = rule * u.params[1][1] * sweep + rim * u.params[1][3] * (0.35 + 0.65 * near);
+        let cyan = [0.3, 0.9, 1.0];
+        std::array::from_fn(|c| match c {
+            3 => below[3].max(glow).clamp(0.0, 1.0),
+            _ => (below[c] + u.params[0][c] + cyan[c] * glow).clamp(0.0, 1.0),
+        })
+    });
+    assert_shipped_agrees("vitrail-leaded-prism", |u, p, uv, below| {
+        let base = if below[3] > 0.0 { below } else { u.params[3] };
+        let pitch = u.params[1][0].max(4.0);
+        let q = [(p[0] + p[1]) / pitch, (p[0] - p[1]) / pitch].map(|v| v - v.floor());
+        let edge = q[0].min(1.0 - q[0]).min(q[1].min(1.0 - q[1]));
+        let quarry = (1.0 - smoothstep(0.0, 0.09, edge)) * u.params[1][1];
+        let (rim, near) = rim_and_near(u, p, uv);
+        let violet = [0.76, 0.55, 1.0];
+        let glint = rim * u.params[1][3] * (0.32 + 0.68 * near) + quarry * (0.40 + 0.60 * near);
+        std::array::from_fn(|c| match c {
+            3 => base[3],
+            _ => {
+                let prism = u.params[2][c + 1] * (1.0 - uv[0]) + violet[c] * uv[0];
+                (base[c] + u.params[0][c] + prism * glint).clamp(0.0, 1.0)
+            }
+        })
+    });
+    assert_shipped_agrees("vitrail-caustic-trail", |u, p, _, below| {
+        let decay = u.params[1][0].clamp(0.0, 0.99);
+        let away = (p[0] - u.pointer[0]).hypot(p[1] - u.pointer[1]);
+        let beam = 1.0 - smoothstep(0.0, u.params[1][1].max(1.0), away);
+        let cooling = [0.95, 0.90, 1.0, 1.0];
+        std::array::from_fn(|c| {
+            let faded = below[c] * (decay * cooling[c]) + u.params[0][c];
+            faded
+                .max(u.params[2][c] * (beam * u.params[1][2]))
+                .clamp(0.0, 1.0)
+        })
+    });
+}
+
+#[test]
+fn shipped_materials_look_the_same_on_every_tier() {
+    let shader_id = ShaderId(0x5eed_0111);
+    let ctx = FrameEvalContext {
+        present_time_ns: 1_250_000_000,
+        pointer_pos: [20.0, 24.0],
+        ..FrameEvalContext::default()
+    };
+    for (id, simulates) in SHIPPED_MATERIALS {
+        let (wgsl, uniforms) = shipped_material_spec(id);
+        let verified = verify_material(&wgsl);
+        let tree = scene(
+            93,
+            Transform3D::IDENTITY,
+            NodeKind::MaterialPass {
+                bounds: RectF::new(0.0, 0.0, W as f32, H as f32),
+                shader_id,
+                uniforms,
+                inputs: vec![if simulates {
+                    MaterialInput::PingPong(1)
+                } else {
+                    MaterialInput::Resource(ResourceId(6))
+                }],
+                ping_pong_id: simulates.then_some(1),
+                quality_cost: 1,
+            },
+        );
+        let [on_cpu, on_vulkan, on_gles] = [cpu(), vulkan(), gles()].map(|mut renderer| {
+            renderer
+                .register_verified_material_shader(shader_id, &verified)
+                .unwrap();
+            renderer
+                .register_resource_texture(ResourceId(6), W, H, soft_picture())
+                .unwrap();
+            for _ in 0..2 {
+                renderer.render_scene(&tree, &ctx, [W, H]).unwrap();
+            }
+            renderer.render_scene(&tree, &ctx, [W, H]).unwrap()
+        });
+        for frame in [on_vulkan, on_gles] {
+            let diff = max_lsb_diff(&on_cpu.pixels, &frame.pixels);
+            assert!(diff <= 2, "{id}: {:?} is {diff} off the CPU", frame.tier);
+        }
+    }
+}
+
+#[test]
+fn custom_window_effect_respects_screen_blind_and_pointer_blind_while_preserving_surface_slot0() {
+    use seeddesk_scene::{BoxFill, CornerSpec, SurfaceId};
+
+    let shader_id = ShaderId(0x5eed_c002);
+    // R = window surface red (slot 0), G = backdrop green (slot 1), B = 1.0 when pointer.x > 8.0.
+    let wgsl = format!(
+        "{}\n@fragment\nfn fs_main(v: MaterialVertex) -> @location(0) vec4<f32> {{\n\
+            let win = load_input0(v.uv * mp.input0_size.xy);\n\
+            let back = load_input1(v.position.xy);\n\
+            let ptr = select(0.0, 1.0, mp.pointer.x > 8.0);\n\
+            return vec4<f32>(win.r, back.g, ptr, 1.0);\n\
+        }}\n",
+        MATERIAL_PASS_PRELUDE_WGSL
+    );
+    let surface_id = SurfaceId(91);
+    let window_rect = RectF::new(0.0, 0.0, 32.0, 32.0);
+    let pass_node = crate::effects::window_effect_node(
+        shader_id,
+        window_rect,
+        [0.0; 4],
+        surface_id,
+        [0.0; 16],
+        true, // slot 0 = Surface(91), slot 1 = Backdrop
+        1,
+    );
+    let tree = crate::test_support::scene_of(
+        94,
+        1,
+        vec![
+            SceneNode::new(
+                NodeId(2),
+                NodeKind::SdfBox {
+                    bounds: window_rect,
+                    corners: [CornerSpec::Square; 4],
+                    fill: BoxFill::Solid(ColorRgba([0.0, 1.0, 0.0, 1.0])),
+                    border_width: 0.0,
+                    border_color: ColorRgba::TRANSPARENT,
+                    shadow: None,
+                },
+            ),
+            SceneNode::new(NodeId(3), pass_node),
+        ],
+    );
+    let ctx = FrameEvalContext {
+        pointer_pos: [20.0, 16.0],
+        ..FrameEvalContext::default()
+    };
+    let window_rgba = [200u8, 0, 0, 255].repeat(32 * 32);
+
+    // Check planning directly (M2 + N4):
+    // 1. A non-WindowEffect shader (e.g. ScreenPost) under screen_blind gets NO inputs even if a
+    //    pass lists MaterialInput::Surface in slot 0.
+    // 2. A WindowEffect shader under screen_blind keeps slot 0 (its own wrapped Surface), blocks
+    //    slot 1 Backdrop AND slot 1 another Surface, and allows slot 1 Resource / PingPong.
+    let mut registry = CustomShaderRegistry::new();
+    registry
+        .register_verified(shader_id, &verify_material(&wgsl))
+        .unwrap();
+    let evaluated = tree.evaluate(&ctx);
+    let pass_eval = evaluated
+        .nodes
+        .iter()
+        .find(|n| matches!(n.kind, NodeKind::MaterialPass { .. }))
+        .unwrap();
+    let open_plan =
+        plan_custom_pass(pass_eval, &registry, QualityLevel::High.budget(), [32, 32]).unwrap();
+    assert_eq!(
+        open_plan.inputs,
+        vec![MaterialInput::Surface(surface_id), MaterialInput::Backdrop]
+    );
+    let marked = std::collections::BTreeSet::from([shader_id]);
+    let empty = std::collections::BTreeSet::new();
+    registry.set_input_limits(&marked, &empty);
+    let screen_post_blind =
+        plan_custom_pass(pass_eval, &registry, QualityLevel::High.budget(), [32, 32]).unwrap();
+    assert!(
+        screen_post_blind.inputs.is_empty(),
+        "blinded ScreenPost must never retain slot 0 Surface, got {:?}",
+        screen_post_blind.inputs
+    );
+
+    assert!(registry.set_window_effect_role(shader_id, true));
+    let blind_plan =
+        plan_custom_pass(pass_eval, &registry, QualityLevel::High.budget(), [32, 32]).unwrap();
+    assert_eq!(blind_plan.inputs, vec![MaterialInput::Surface(surface_id)]);
+
+    // Slot 1 explicit allow-list under screen_blind: another window's Surface is blocked, while
+    // Resource texture is allowed.
+    let other_surface_node = SceneNode::new(
+        NodeId(4),
+        NodeKind::MaterialPass {
+            bounds: window_rect,
+            shader_id,
+            uniforms: [0.0; 16],
+            inputs: vec![
+                MaterialInput::Surface(surface_id),
+                MaterialInput::Surface(SurfaceId(999)),
+            ],
+            ping_pong_id: None,
+            quality_cost: 1,
+        },
+    );
+    let other_tree = crate::test_support::scene_of(95, 1, vec![other_surface_node]);
+    let other_eval = other_tree.evaluate(&ctx);
+    let other_pass = other_eval
+        .nodes
+        .iter()
+        .find(|n| matches!(n.kind, NodeKind::MaterialPass { .. }))
+        .unwrap();
+    let other_blind =
+        plan_custom_pass(other_pass, &registry, QualityLevel::High.budget(), [32, 32]).unwrap();
+    assert_eq!(
+        other_blind.inputs,
+        vec![MaterialInput::Surface(surface_id)],
+        "blinded WindowEffect must strip another client Surface from slot 1"
+    );
+
+    let resource_slot1_node = SceneNode::new(
+        NodeId(5),
+        NodeKind::MaterialPass {
+            bounds: window_rect,
+            shader_id,
+            uniforms: [0.0; 16],
+            inputs: vec![
+                MaterialInput::Surface(surface_id),
+                MaterialInput::Resource(ResourceId(42)),
+            ],
+            ping_pong_id: None,
+            quality_cost: 1,
+        },
+    );
+    let resource_tree = crate::test_support::scene_of(96, 1, vec![resource_slot1_node]);
+    let resource_eval = resource_tree.evaluate(&ctx);
+    let resource_pass = resource_eval
+        .nodes
+        .iter()
+        .find(|n| matches!(n.kind, NodeKind::MaterialPass { .. }))
+        .unwrap();
+    let resource_blind = plan_custom_pass(
+        resource_pass,
+        &registry,
+        QualityLevel::High.budget(),
+        [32, 32],
+    )
+    .unwrap();
+    assert_eq!(
+        resource_blind.inputs,
+        vec![
+            MaterialInput::Surface(surface_id),
+            MaterialInput::Resource(ResourceId(42)),
+        ],
+        "blinded WindowEffect may still read its bundle Resource texture in slot 1"
+    );
+
+    // End-to-end across CPU (cpu_eval) and Vulkan.
+    for mut renderer in [cpu(), vulkan()] {
+        let tier = renderer.active_tier();
+        renderer
+            .register_material_shader(shader_id, &wgsl, ShaderPolicy::theme_material())
+            .unwrap();
+        renderer.set_material_window_effect_role(shader_id, true);
+        renderer
+            .register_external_surface(
+                surface_id,
+                32,
+                32,
+                window_rgba.clone(),
+                crate::SurfaceAlpha::Straight,
+            )
+            .unwrap();
+
+        // Both screen and pointer allowed: sees window R (~200), backdrop G (255), pointer B (255).
+        let open = renderer.render_scene(&tree, &ctx, [32, 32]).unwrap();
+        let p = px(&open, 16, 16);
+        assert!(
+            p[0].abs_diff(200) <= 2 && p[1] >= 253 && p[2] >= 253,
+            "{tier:?} open: {p:?}"
+        );
+
+        // screen_blind: still sees window R (~200) in slot 0 and pointer B (255), but backdrop G is 0.
+        renderer.set_material_input_limits(&marked, &empty);
+        let screen_blind = renderer.render_scene(&tree, &ctx, [32, 32]).unwrap();
+        let p = px(&screen_blind, 16, 16);
+        assert!(
+            p[0].abs_diff(200) <= 2 && p[1] == 0 && p[2] >= 253,
+            "{tier:?} screen_blind: {p:?}"
+        );
+
+        // screen_blind + pointer_blind: still sees window R (~200), backdrop G == 0, pointer B == 0.
+        renderer.set_material_input_limits(&marked, &marked);
+        let both_blind = renderer.render_scene(&tree, &ctx, [32, 32]).unwrap();
+        let p = px(&both_blind, 16, 16);
+        assert!(
+            p[0].abs_diff(200) <= 2 && p[1] == 0 && p[2] == 0,
+            "{tier:?} screen_blind+pointer_blind: {p:?}"
+        );
+
+        // Revoking the WindowEffect role turns screen_blind into full stripping (even slot 0).
+        renderer.set_material_window_effect_role(shader_id, false);
+        let non_window_blind = renderer.render_scene(&tree, &ctx, [32, 32]).unwrap();
+        let p = px(&non_window_blind, 16, 16);
+        assert_eq!(
+            p[0], 0,
+            "{tier:?}: non-WindowEffect blinded shader must read transparent slot 0, got {p:?}"
+        );
+    }
+}
+
+#[test]
+fn custom_window_effect_reads_progress_in_time_y_and_effect_seconds_in_time_x() {
+    let shader_id = ShaderId(0x5eed_c009);
+    let surface_id = seeddesk_scene::SurfaceId(509);
+    let wgsl = format!(
+        "{}\n@fragment\nfn fs_main(v: MaterialVertex) -> @location(0) vec4<f32> {{\n\
+            let src = load_input0(v.uv * mp.input0_size.xy);\n\
+            let t = clamp(mp.time.x / 2.0, 0.0, 1.0);\n\
+            let prog = clamp(mp.time.y, 0.0, 1.0);\n\
+            return vec4<f32>(prog, t, src.b, 1.0);\n\
+        }}\n",
+        MATERIAL_PASS_PRELUDE_WGSL
+    );
+    let rect = RectF::new(0.0, 0.0, 16.0, 16.0);
+    let pass = crate::effects::window_effect_node(
+        shader_id, rect, [0.0; 4], surface_id, [0.0; 16], false, 1,
+    );
+    let tree = crate::test_support::scene_of(97, 1, vec![SceneNode::new(NodeId(2), pass)]);
+    let rgba = [0u8, 0, 180, 255].repeat(16 * 16);
+    let mut ctx = FrameEvalContext {
+        present_time_ns: 9_000_000_000,
+        ..FrameEvalContext::default()
+    };
+    ctx.transition_progress.insert(surface_id.0, 0.4);
+    ctx.transition_time_seconds.insert(surface_id.0, 1.0);
+
+    for mut renderer in [cpu(), vulkan()] {
+        let tier = renderer.active_tier();
+        renderer
+            .register_material_shader(shader_id, &wgsl, ShaderPolicy::theme_material())
+            .unwrap();
+        renderer.set_material_window_effect_role(shader_id, true);
+        renderer
+            .register_external_surface(
+                surface_id,
+                16,
+                16,
+                rgba.clone(),
+                crate::SurfaceAlpha::Straight,
+            )
+            .unwrap();
+
+        let first = renderer.render_scene(&tree, &ctx, [16, 16]).unwrap();
+        let p = px(&first, 8, 8);
+        assert!(
+            p[0].abs_diff(102) <= 2 && p[1].abs_diff(128) <= 2 && p[2].abs_diff(180) <= 2,
+            "{tier:?}: expected R~102 (progress 0.4), G~128 (time 1.0s/2.0), B~180, got {p:?}"
+        );
+
+        // Advancing transition_time_seconds alone must invalidate the idle frame.
+        let mut ctx2 = ctx.clone();
+        ctx2.transition_time_seconds.insert(surface_id.0, 1.8);
+        let second = renderer.render_scene(&tree, &ctx2, [16, 16]).unwrap();
+        assert!(
+            !second.reused_idle_frame,
+            "{tier:?}: time change must redraw"
+        );
+        let p2 = px(&second, 8, 8);
+        assert!(
+            p2[1].abs_diff(230) <= 2,
+            "{tier:?}: expected G~230 (time 1.8s/2.0), got {p2:?}"
+        );
+    }
+}
+
+#[test]
+fn custom_window_effect_reads_morph_reach_in_window_size_zw_and_invalidates_idle() {
+    let shader_id = ShaderId(0x5eed_c00a);
+    let surface_id = seeddesk_scene::SurfaceId(510);
+    let wgsl = format!(
+        "{}\n@fragment\nfn fs_main(v: MaterialVertex) -> @location(0) vec4<f32> {{\n\
+            let src = load_input0(v.uv * mp.input0_size.xy);\n\
+            return vec4<f32>(clamp(mp.window_size.z, 0.0, 1.0), clamp(mp.window_size.w, 0.0, 1.0), src.b, 1.0);\n\
+        }}\n",
+        MATERIAL_PASS_PRELUDE_WGSL
+    );
+    let rect = RectF::new(0.0, 0.0, 16.0, 16.0);
+    let pass = crate::effects::window_effect_node(
+        shader_id, rect, [0.0; 4], surface_id, [0.0; 16], false, 1,
+    );
+    let tree = crate::test_support::scene_of(98, 1, vec![SceneNode::new(NodeId(2), pass)]);
+    let rgba = [0u8, 0, 180, 255].repeat(16 * 16);
+
+    for mut renderer in [cpu(), vulkan()] {
+        let tier = renderer.active_tier();
+        renderer
+            .register_material_shader(shader_id, &wgsl, ShaderPolicy::theme_material())
+            .unwrap();
+        renderer.set_material_window_effect_role(shader_id, true);
+        renderer
+            .register_external_surface(
+                surface_id,
+                16,
+                16,
+                rgba.clone(),
+                crate::SurfaceAlpha::Straight,
+            )
+            .unwrap();
+
+        // 1. Outside morphs (transition_morph_reach omitted), mp.window_size.zw defaults to (1, 1).
+        let ctx_default = FrameEvalContext {
+            present_time_ns: 1_000_000_000,
+            ..FrameEvalContext::default()
+        };
+        let default_frame = renderer
+            .render_scene(&tree, &ctx_default, [16, 16])
+            .unwrap();
+        let p0 = px(&default_frame, 8, 8);
+        assert!(
+            p0[0] >= 253 && p0[1] >= 253 && p0[2].abs_diff(180) <= 2,
+            "{tier:?}: expected default morph_reach (1, 1) -> R~255, G~255, B~180, got {p0:?}"
+        );
+
+        // 2. Setting transition_morph_reach exposes (rx, ry) in mp.window_size.zw and redraws.
+        let mut ctx_morph = ctx_default.clone();
+        ctx_morph
+            .transition_morph_reach
+            .insert(surface_id.0, [0.4, 0.8]);
+        let morph_frame = renderer.render_scene(&tree, &ctx_morph, [16, 16]).unwrap();
+        assert!(
+            !morph_frame.reused_idle_frame,
+            "{tier:?}: morph_reach change must invalidate idle frame"
+        );
+        let p1 = px(&morph_frame, 8, 8);
+        assert!(
+            p1[0].abs_diff(102) <= 2 && p1[1].abs_diff(204) <= 2 && p1[2].abs_diff(180) <= 2,
+            "{tier:?}: expected morph_reach (0.4, 0.8) -> R~102, G~204, B~180, got {p1:?}"
+        );
+
+        // 3. Advancing transition_morph_reach alone invalidates idle frame reuse.
+        let mut ctx_next = ctx_morph.clone();
+        ctx_next
+            .transition_morph_reach
+            .insert(surface_id.0, [0.75, 0.25]);
+        let next_frame = renderer.render_scene(&tree, &ctx_next, [16, 16]).unwrap();
+        assert!(
+            !next_frame.reused_idle_frame,
+            "{tier:?}: advancing morph_reach alone must redraw"
+        );
+        let p2 = px(&next_frame, 8, 8);
+        assert!(
+            p2[0].abs_diff(191) <= 2 && p2[1].abs_diff(64) <= 2,
+            "{tier:?}: expected morph_reach (0.75, 0.25) -> R~191, G~64, got {p2:?}"
+        );
+    }
+
+    // 4. CombinedDeformEffectPlan::uniforms also propagates morph_reach into window_size.zw.
+    let mut registry = CustomShaderRegistry::new();
+    registry
+        .register(shader_id, &wgsl, &ShaderPolicy::theme_material())
+        .unwrap();
+    registry.set_window_effect_role(shader_id, true);
+    let resources = ResourceTextureStore::new();
+    let effect_pass = seeddesk_scene::SurfaceEffectPass {
+        shader_id,
+        uniforms: [0.0; 16],
+        margin: [0.0; 4],
+        window_bounds: rect,
+        unscaled_size: [16.0, 16.0],
+        reads_backdrop: false,
+        quality_cost: 1,
+    };
+    let mut deform_node = SceneNode::new(
+        NodeId(3),
+        NodeKind::Mesh3D {
+            bounds: rect,
+            vertices: Vec::new(),
+            indices: Vec::new(),
+            material: seeddesk_scene::MaterialRef {
+                shader_id: Some(crate::effects::BuiltinEffect::Deform.shader_id()),
+                albedo_texture: Some(seeddesk_scene::ResourceId(surface_id.0)),
+                ..seeddesk_scene::MaterialRef::default()
+            },
+            lights: Vec::new(),
+        },
+    );
+    deform_node.surface_effect = Some(Box::new(effect_pass));
+    let combined_tree = crate::test_support::scene_of(99, 1, vec![deform_node]);
+    let evaluated = combined_tree.evaluate(&FrameEvalContext::default());
+    let plan = plan_combined_deform_effect(
+        &evaluated.nodes[0],
+        &registry,
+        QualityBudget::for_level(QualityLevel::Ultra),
+        AccessibilityOverrides::default(),
+    )
+    .expect("combined plan");
+    let frame_desc = Pass3dFrame {
+        registry: &registry,
+        resources: &resources,
+        pointer: [0.0; 2],
+        overrides: AccessibilityOverrides::default(),
+        base_color: ColorRgba([0.0; 4]),
+    };
+    let default_inputs = crate::effects::FrameInputs::of(0, None, false);
+    assert_eq!(
+        plan.uniforms(&default_inputs, &frame_desc, [None, None])
+            .window_size,
+        [16.0, 16.0, 1.0, 1.0]
+    );
+    let mut ctx = FrameEvalContext::default();
+    ctx.transition_morph_reach.insert(surface_id.0, [0.35, 0.9]);
+    let morph_inputs = crate::effects::FrameInputs::of(0, Some(&ctx), false);
+    assert_eq!(
+        plan.uniforms(&morph_inputs, &frame_desc, [None, None])
+            .window_size,
+        [16.0, 16.0, 0.35, 0.9]
+    );
 }

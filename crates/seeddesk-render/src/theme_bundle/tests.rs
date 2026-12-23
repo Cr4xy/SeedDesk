@@ -7,6 +7,7 @@ use seeddesk_appearance::appearance::theme::bundle::WASM_PAGE_BYTES;
 use seeddesk_appearance::appearance::theme::Color;
 use seeddesk_scene::{NodeKind, ShaderId};
 
+use super::shipped_bundles::bundle_source;
 use super::*;
 use crate::engine::SceneRenderer;
 use crate::pass3d::MATERIAL_PASS_PRELUDE_WGSL;
@@ -98,6 +99,9 @@ impl Fixture {
             assets: Vec::new(),
             materials: Vec::new(),
             wasm: None,
+            accent: None,
+            background_image: None,
+            fonts: seeddesk_appearance::appearance::theme::BundleFonts::default(),
         });
         Self {
             theme,
@@ -130,8 +134,16 @@ impl Fixture {
             wgsl_path: path,
             sha256: bundle_file_sha256(wgsl.as_bytes()),
             ping_pong_id: None,
+            ping_pong_format: None,
+            ping_pong_scale: None,
+            read_ping_pong_id: None,
             quality_cost: 1,
             kept_under_reduce_motion: false,
+            uniforms: [0.0; 16],
+            uses_clock: false,
+            uses_pointer: false,
+            uses_rain: false,
+            reads_screen: true,
         });
     }
 
@@ -153,6 +165,10 @@ impl Fixture {
             max_fuel_per_frame: 500_000,
             max_memory_bytes: 16 * WASM_PAGE_BYTES,
             origin,
+            uses_pointer: false,
+            deforms_windows: false,
+            chrome_slots: Vec::new(),
+            links_controls: false,
             allowed_layers: vec![
                 WasmDecorationLayer::Background,
                 WasmDecorationLayer::AmbientForeground,
@@ -193,6 +209,194 @@ impl Fixture {
     ) -> anyhow::Result<PreparedThemeBundle> {
         ThemeBundleLoader::prepare(self.theme.clone(), trust, &self.source, &worker(), renderer)
     }
+}
+
+/// A bundle stepping simulation 1 in half floats at a quarter size, and showing it on the
+/// desktop's background with uniforms of its own.
+fn simulating(name: &str) -> Fixture {
+    let mut fixture = Fixture::new(name);
+    fixture.material("field", &material_wgsl());
+    fixture.material("shown", &material_wgsl());
+    let materials = &mut fixture.bundle().materials;
+    materials[0].role = BundleMaterialRole::PingPongSim;
+    materials[0].reads_screen = false;
+    materials[0].ping_pong_id = Some(1);
+    materials[0].ping_pong_format = Some(BundlePingPongFormat::Rgba16f);
+    materials[0].ping_pong_scale = Some(0.25);
+    materials[1].role = BundleMaterialRole::LivingBackground;
+    materials[1].reads_screen = false;
+    materials[1].read_ping_pong_id = Some(1);
+    materials[1].uniforms[5] = 0.75;
+    fixture.wasm(decoration_module(&[0]), WasmOriginPolicy::BuiltIn);
+    fixture
+}
+
+/// A module finds each material where its bundle's manifest declares it, also when materials
+/// before it were withheld for want of a permission.
+#[test]
+fn a_module_finds_materials_at_their_declared_places_around_withheld_ones() {
+    let fixture = simulating("tide-withheld");
+    let places = |withheld: &[usize]| -> Vec<usize> {
+        let prepared = ThemeBundleLoader::prepare_withholding(
+            fixture.theme.clone(),
+            withheld,
+            WasmTrustContext::BuiltInTheme,
+            &fixture.source,
+            &worker(),
+            &mut cpu_renderer(),
+        )
+        .unwrap();
+        let config = prepared.module.as_ref().unwrap().config();
+        config
+            .allowed_materials
+            .iter()
+            .map(|m| m.declared_index)
+            .collect()
+    };
+    assert_eq!(places(&[]), [0, 1]);
+    assert_eq!(places(&[0]), [1, 2]);
+    assert_eq!(places(&[1, 3]), [0, 2]);
+}
+
+/// A screen post reading a simulation of its bundle finds it in `input0` without asking to read
+/// the screen; one sampling `input0` with neither is still refused.
+#[test]
+fn a_screen_post_reads_its_simulation_without_reading_the_screen() {
+    let with_post = |reads: Option<u64>| {
+        let mut fixture = simulating("tide-post");
+        fixture.material("post", &material_wgsl());
+        let post = fixture.bundle().materials.last_mut().unwrap();
+        post.reads_screen = false;
+        post.read_ping_pong_id = reads;
+        fixture.prepare(WasmTrustContext::BuiltInTheme)
+    };
+    let prepared = with_post(Some(1)).unwrap();
+    let post = prepared.materials.last().unwrap();
+    assert_eq!(post.role, BundleMaterialRole::ScreenPost);
+    assert_eq!(post.read_ping_pong_id, Some(1));
+    assert!(refusal(with_post(None)).contains("samples input0 without declaring"));
+}
+
+#[test]
+fn a_theme_s_simulations_take_its_format_and_scale_and_start_over_on_every_switch() {
+    use crate::pass3d::PingPongFormat;
+    use crate::test_support::scene_of;
+    use seeddesk_scene::{FrameEvalContext, MaterialInput, NodeId, RectF, SceneNode};
+
+    let mut renderer = cpu_renderer();
+    let prepare = |name: &str| {
+        simulating(name)
+            .prepare(WasmTrustContext::BuiltInTheme)
+            .unwrap()
+    };
+    let a = prepare("tide-a");
+    let field = &a.materials[0];
+    assert_eq!(
+        (field.ping_pong_format, field.ping_pong_scale),
+        (PingPongFormat::Rgba16f, 0.25)
+    );
+    let shown = &a.materials[1];
+    assert_eq!(shown.read_ping_pong_id, Some(1));
+    assert_eq!(shown.uniforms[5], 0.75);
+    assert_eq!(
+        (shown.ping_pong_format, shown.ping_pong_scale),
+        (PingPongFormat::Rgba8, 1.0)
+    );
+    // The module may draw the materials as the bundle lists them, with their uniforms.
+    let allowed = &a.module.as_ref().unwrap().config().allowed_materials;
+    let listed: Vec<_> = allowed
+        .iter()
+        .map(|m| {
+            (
+                m.shader_id,
+                m.ping_pong_id,
+                m.read_ping_pong_id,
+                m.default_uniforms[5],
+            )
+        })
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            (field.shader_id, Some(1), None, 0.0),
+            (shown.shader_id, None, Some(1), 0.75)
+        ]
+    );
+    let step = field.shader_id;
+
+    let mut switcher = AtomicThemeSwitcher::new();
+    switcher.stage(a);
+    switcher
+        .commit_on_vblank(&mut renderer, 1)
+        .unwrap()
+        .unwrap();
+    assert_eq!(renderer.ping_pong_format(1), PingPongFormat::Rgba16f);
+    assert_eq!(renderer.ping_pong_scale(1), 0.25);
+    let stepping = |renderer: &mut SceneRenderer, shader| {
+        let pass = SceneNode::new(
+            NodeId(2),
+            NodeKind::MaterialPass {
+                bounds: RectF::new(0.0, 0.0, 32.0, 32.0),
+                shader_id: shader,
+                uniforms: [0.0; 16],
+                inputs: vec![MaterialInput::PingPong(1)],
+                ping_pong_id: Some(1),
+                quality_cost: 1,
+            },
+        );
+        let tree = scene_of(71, 1, vec![pass]);
+        renderer
+            .render_scene(&tree, &FrameEvalContext::default(), [32, 32])
+            .unwrap();
+    };
+    stepping(&mut renderer, step);
+    assert_eq!(renderer.ping_pong_iterations(1), Some(1));
+
+    // The same theme under another name holds its simulation alike, and starts it over.
+    let renamed = prepare("tide-renamed");
+    let renamed_step = renamed.materials[0].shader_id;
+    assert_ne!(renamed_step, step);
+    switcher.stage(renamed);
+    switcher
+        .commit_on_vblank(&mut renderer, 2)
+        .unwrap()
+        .unwrap();
+    assert_eq!(renderer.ping_pong_format(1), PingPongFormat::Rgba16f);
+    assert_eq!(renderer.ping_pong_scale(1), 0.25);
+    assert_eq!(
+        renderer.ping_pong_iterations(1),
+        None,
+        "nothing carried over"
+    );
+    stepping(&mut renderer, renamed_step);
+    assert_eq!(renderer.ping_pong_iterations(1), Some(1));
+
+    // A theme without simulations leaves none in a format or size of the one before.
+    switcher.stage(
+        Fixture::complete("plain")
+            .prepare(WasmTrustContext::BuiltInTheme)
+            .unwrap(),
+    );
+    switcher
+        .commit_on_vblank(&mut renderer, 3)
+        .unwrap()
+        .unwrap();
+    assert_eq!(renderer.ping_pong_format(1), PingPongFormat::Rgba8);
+    assert_eq!(renderer.ping_pong_scale(1), 1.0);
+    assert_eq!(renderer.ping_pong_iterations(1), None);
+
+    // Nor does clearing one.
+    switcher.stage(prepare("tide-a"));
+    switcher
+        .commit_on_vblank(&mut renderer, 4)
+        .unwrap()
+        .unwrap();
+    stepping(&mut renderer, step);
+    assert_eq!(renderer.ping_pong_iterations(1), Some(1));
+    switcher.clear_active(&mut renderer);
+    assert_eq!(renderer.ping_pong_format(1), PingPongFormat::Rgba8);
+    assert_eq!(renderer.ping_pong_scale(1), 1.0);
+    assert_eq!(renderer.ping_pong_iterations(1), None);
 }
 
 fn refusal(result: anyhow::Result<PreparedThemeBundle>) -> String {
@@ -295,7 +499,14 @@ fn a_complete_bundle_prepares_off_thread_stages_quietly_and_goes_live_on_one_vbl
         sandbox.config().allowed_materials,
         vec![SandboxMaterial {
             shader_id: glow,
+            declared_index: 0,
             ping_pong_id: prepared.materials[0].ping_pong_id,
+            read_ping_pong_id: None,
+            default_uniforms: [0.0; 16],
+            living_background: false,
+            kept_under_reduce_motion: false,
+            ping_pong_scale: 1.0,
+            ping_pong_format: crate::pass3d::PingPongFormat::Rgba8,
             quality_cost: prepared.materials[0].quality_cost,
             measured_cost: prepared.materials[0].compiled().cost,
         }]
@@ -480,6 +691,8 @@ fn a_modules_material_is_weighed_by_its_measured_cost_whatever_the_bundle_declar
     let drawn = |quality_cost: u16| -> (usize, u16) {
         let mut fixture = Fixture::new("ledger");
         fixture.material("dear", &expensive_material_wgsl());
+        fixture.bundle().materials[0].role = BundleMaterialRole::SurfaceMaterial;
+        fixture.bundle().materials[0].reads_screen = false;
         fixture.bundle().materials[0].quality_cost = quality_cost;
         fixture.wasm(
             material_pass_module(shader, full_outputs),
@@ -588,6 +801,53 @@ fn a_module_whose_origin_may_not_load_for_its_repository_is_refused() {
     fixture.source.insert(path, decoration_module(&[1]));
     let found = refusal(fixture.prepare(approved));
     assert!(found.contains("module"), "{found}");
+}
+
+#[test]
+fn only_a_built_in_theme_s_built_in_module_may_come_without_a_digest() {
+    let mut fixture = Fixture::complete("aurora");
+    fixture.bundle().wasm.as_mut().unwrap().sha256.clear();
+    let ready = fixture.prepare(WasmTrustContext::BuiltInTheme).unwrap();
+    assert!(ready.has_module());
+
+    // The digest it does name still has to be the module's.
+    fixture.bundle().wasm.as_mut().unwrap().sha256 = "0".repeat(64);
+    let found = refusal(fixture.prepare(WasmTrustContext::BuiltInTheme));
+    assert!(found.contains("does not match the SHA-256"), "{found}");
+
+    for trust in [
+        WasmTrustContext::ExternalRepository {
+            approved_module: None,
+            sighted: false,
+        },
+        approved_external(&Fixture::complete("aurora")),
+        WasmTrustContext::CoDevRepository {
+            approved_commit: true,
+        },
+    ] {
+        for origin in [WasmOriginPolicy::BuiltIn, hermetic()] {
+            let wasm = fixture.bundle().wasm.as_mut().unwrap();
+            wasm.sha256.clear();
+            wasm.origin = origin;
+            refusal(fixture.prepare(trust));
+        }
+    }
+}
+
+#[test]
+fn a_compiled_module_joins_its_theme_s_files_or_stands_alone() {
+    let compiled = seeddesk_theme_wasm::ShippedThemeWasm {
+        theme_name: "aurora",
+        wasm_path: "wasm/aurora.wasm",
+        bytes: b"module",
+        sha256: "",
+    };
+    assert!(bundle_source(&[], None).is_none());
+    let alone = bundle_source(&[], Some(&compiled)).expect("a module is a bundle");
+    assert_eq!(alone.read_asset("wasm/aurora.wasm", 64).unwrap(), b"module");
+    let both = bundle_source(&[("a.svg", b"svg")], Some(&compiled)).unwrap();
+    assert_eq!(both.read_asset("a.svg", 64).unwrap(), b"svg");
+    assert_eq!(both.read_asset("wasm/aurora.wasm", 64).unwrap(), b"module");
 }
 
 #[test]
@@ -836,6 +1096,42 @@ fn switching_a_to_b_to_original_replaces_every_shader_and_texture() {
 }
 
 #[test]
+fn a_refused_bundle_gives_back_the_data_texture_its_picture_replaced() {
+    let mut renderer = cpu_renderer();
+    let grain = derive_bundle_resource_id("borealis", "grain");
+    let texels = [[-1.5, 1.0e6, 1.0 / 3.0, 0.25]; 3];
+    renderer
+        .register_data_texture(grain, 3, 1, &texels)
+        .unwrap();
+    let before = renderer.resource_textures().get(grain).unwrap().clone();
+
+    let mut borealis = Fixture::complete("borealis");
+    borealis.asset(
+        "speck",
+        BundleAssetKind::Texture,
+        "textures/speck.png",
+        png_header(2, 2),
+    );
+    let b = borealis.prepare(WasmTrustContext::BuiltInTheme).unwrap();
+    let mut switcher = AtomicThemeSwitcher::new();
+    switcher.stage(with_pixels(with_pixels(b, "grain", 16), "speck", 15));
+    assert!(switcher.commit_on_vblank(&mut renderer, 1).is_err());
+
+    let after = renderer.resource_textures().get(grain).unwrap();
+    assert_eq!((after.width, after.height), (3, 1));
+    assert_eq!(after.format, before.format);
+    assert_eq!(after.rgba, before.rgba);
+    assert!(
+        after.generation > before.generation,
+        "the GPU tiers upload it again"
+    );
+    assert!(
+        renderer.atlas().peek_image(grain).is_none(),
+        "the refused picture is not left behind as an image"
+    );
+}
+
+#[test]
 fn a_bundle_refused_on_its_vblank_rolls_back_and_leaves_the_previous_theme_whole() {
     let mut renderer = cpu_renderer();
     let mut aurora = Fixture::complete("aurora");
@@ -945,7 +1241,7 @@ fn a_bundle_refused_on_its_vblank_rolls_back_and_leaves_the_previous_theme_whole
     c.material("first", &material_wgsl());
     c.material("second", &material_wgsl());
     let mut c = c.prepare(WasmTrustContext::BuiltInTheme).unwrap();
-    c.materials[1].shader_id = BuiltinEffect::Scanlines.shader_id();
+    c.materials[1].shader_id = BuiltinEffect::Particles.shader_id();
     switcher.stage(c);
     assert!(switcher.commit_on_vblank(&mut renderer, 4).is_err());
     assert!(!renderer
@@ -1029,4 +1325,323 @@ fn shipped_svg_emblems_go_live_as_pictures_the_scene_draws_and_clear_with_their_
             "{theme}: gone once cleared"
         );
     }
+}
+
+#[test]
+fn every_shipped_bundled_theme_loads_all_declared_files_with_matching_sha256() {
+    use seeddesk_appearance::appearance::theme::{AssetDecodeBudgets, SHIPPED};
+
+    let mut bundled = 0usize;
+    for shipped in SHIPPED {
+        let theme = Theme::parse(shipped.file).expect("shipped theme parses");
+        let Some(bundle) = theme.bundle else {
+            assert!(
+                shipped_bundle_source(shipped.name).is_none(),
+                "{}: theme without bundle has no bundle source",
+                shipped.name
+            );
+            continue;
+        };
+        bundled += 1;
+        let source = shipped_bundle_source(shipped.name)
+            .unwrap_or_else(|| panic!("{}: bundled theme exposes sidecar files", shipped.name));
+        for material in &bundle.materials {
+            let bytes = source
+                .read_asset(&material.wgsl_path, MAX_MATERIAL_WGSL_BYTES)
+                .unwrap_or_else(|e| panic!("{}/{}: {e:#}", shipped.name, material.wgsl_path));
+            assert_eq!(
+                bundle_file_sha256(&bytes),
+                material.sha256,
+                "{}/{}: WGSL SHA-256 matches theme.json",
+                shipped.name,
+                material.wgsl_path
+            );
+        }
+        for asset in &bundle.assets {
+            let bytes = source
+                .read_asset(&asset.path, asset.max_bytes)
+                .unwrap_or_else(|e| panic!("{}/{}: {e:#}", shipped.name, asset.path));
+            assert_eq!(
+                bundle_file_sha256(&bytes),
+                asset.sha256,
+                "{}/{}: asset SHA-256 matches theme.json",
+                shipped.name,
+                asset.path
+            );
+        }
+        if let Some(wasm) = &bundle.wasm {
+            let bytes = source
+                .read_asset(&wasm.path, AssetDecodeBudgets::DEFAULT.max_wasm_bytes)
+                .unwrap_or_else(|e| panic!("{}/{}: {e:#}", shipped.name, wasm.path));
+            // A module compiled along with SeedDesk is named by none.
+            if !wasm.sha256.is_empty() {
+                assert_eq!(
+                    bundle_file_sha256(&bytes),
+                    wasm.sha256,
+                    "{}/{}: wasm SHA-256 matches theme.json",
+                    shipped.name,
+                    wasm.path
+                );
+            }
+        }
+    }
+    assert!(bundled > 0, "at least one shipped theme carries a bundle");
+}
+
+#[test]
+fn text_bundle_assets_prepare_without_gpu_texture_and_refuse_invalid_content() {
+    use seeddesk_appearance::appearance::theme::AssetDecodeBudgets;
+    let mut fixture = Fixture::new("lettered");
+    let story = "The harbour lights are steady across the water.\n";
+    fixture.asset(
+        "edition",
+        BundleAssetKind::Text,
+        "text/edition.txt",
+        story.as_bytes().to_vec(),
+    );
+
+    let mut renderer = cpu_renderer();
+    let prepared = fixture
+        .prepare_on(WasmTrustContext::BuiltInTheme, &mut renderer)
+        .expect("valid UTF-8 text bundle prepares");
+    assert_eq!(prepared.assets.len(), 1);
+    let asset = &prepared.assets[0];
+    assert_eq!(asset.kind, BundleAssetKind::Text);
+    assert_eq!(asset.decoded_rgba, None);
+    assert_eq!(asset.text.as_deref(), Some(story));
+    assert_eq!(prepared.total_asset_bytes, story.len() as u64);
+
+    let id = asset.resource_id;
+    let switcher = live(prepared, &mut renderer);
+    assert_eq!(switcher.active_theme_name(), Some("lettered"));
+    assert!(
+        renderer.resource_textures().get(id).is_none(),
+        "text assets must not upload a GPU texture"
+    );
+    assert!(
+        renderer.atlas().peek_image(id).is_none(),
+        "text assets must not register a raster atlas image"
+    );
+
+    // Invalid UTF-8 and NUL bytes are refused at preparation time.
+    for bad in [&b"bad\0text"[..], &[0x68, 0xFF, 0xFE][..]] {
+        let mut invalid = Fixture::new("bad-text");
+        invalid.asset(
+            "broken",
+            BundleAssetKind::Text,
+            "text/broken.txt",
+            bad.to_vec(),
+        );
+        let err = refusal(invalid.prepare(WasmTrustContext::BuiltInTheme));
+        assert!(err.contains("broken"), "{err}");
+    }
+
+    // Over STRICT_UNTRUSTED text budget is refused for external repositories.
+    let mut big = Fixture::new("big-text");
+    let text = vec![b'x'; (AssetDecodeBudgets::STRICT_UNTRUSTED.max_text_bytes + 1) as usize];
+    big.asset("long", BundleAssetKind::Text, "text/long.txt", text);
+    assert!(big.prepare(WasmTrustContext::BuiltInTheme).is_ok());
+    let err = refusal(big.prepare(WasmTrustContext::ExternalRepository {
+        approved_module: None,
+        sighted: false,
+    }));
+    assert!(err.contains("512 KiB"), "{err}");
+
+    // Cumulative text bytes are capped per bundle (2 MiB strict / 4 MiB default).
+    let mut multi = Fixture::new("many-texts");
+    let chunk = vec![b'a'; AssetDecodeBudgets::STRICT_UNTRUSTED.max_text_bytes as usize];
+    for idx in 0..5 {
+        multi.asset(
+            &format!("page-{idx}"),
+            BundleAssetKind::Text,
+            &format!("text/page-{idx}.txt"),
+            chunk.clone(),
+        );
+    }
+    // 5 x 1 MiB declared max_bytes exceeds DEFAULT 4 MiB cap at manifest validation.
+    let err = refusal(multi.prepare(WasmTrustContext::BuiltInTheme));
+    assert!(err.contains("text documents together"), "{err}");
+    // Lowering declared max_bytes to actual 512 KiB (2.5 MiB total) passes DEFAULT,
+    // while STRICT_UNTRUSTED (2 MiB) still refuses the external bundle.
+    for asset in &mut multi.bundle().assets {
+        asset.max_bytes = chunk.len() as u64;
+    }
+    assert!(multi.prepare(WasmTrustContext::BuiltInTheme).is_ok());
+    let err = refusal(multi.prepare(WasmTrustContext::ExternalRepository {
+        approved_module: None,
+        sighted: false,
+    }));
+    assert!(err.contains("2 MiB"), "{err}");
+}
+
+#[test]
+fn background_image_asset_requires_non_interlaced_png_at_prepare() {
+    use seeddesk_appearance::appearance::theme::BundleBackgroundImage;
+
+    let png_ihdr = |interlace: u8| {
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.extend_from_slice(&13_u32.to_be_bytes());
+        png.extend_from_slice(b"IHDR");
+        png.extend_from_slice(&16_u32.to_be_bytes());
+        png.extend_from_slice(&16_u32.to_be_bytes());
+        png.extend_from_slice(&[8, 6, 0, 0, interlace, 0, 0, 0, 0]);
+        png
+    };
+    let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xC0, 0, 11, 8];
+    jpeg.extend(16_u16.to_be_bytes());
+    jpeg.extend(16_u16.to_be_bytes());
+    jpeg.extend([1, 1, 0x11, 0]);
+
+    let mut ok = Fixture::new("still-ok");
+    ok.asset(
+        "backdrop",
+        BundleAssetKind::Texture,
+        "assets/bg.png",
+        png_ihdr(0),
+    );
+    ok.bundle().background_image = Some(BundleBackgroundImage {
+        asset: "backdrop".into(),
+        rotate_portrait: false,
+    });
+    assert!(ok.prepare(WasmTrustContext::BuiltInTheme).is_ok());
+
+    for (label, bytes, expected) in [
+        ("jpeg-bg", jpeg, "not PNG"),
+        ("interlaced-bg", png_ihdr(1), "interlaced"),
+    ] {
+        let mut bad = Fixture::new(label);
+        bad.asset("backdrop", BundleAssetKind::Texture, "assets/bg.img", bytes);
+        bad.bundle().background_image = Some(BundleBackgroundImage {
+            asset: "backdrop".into(),
+            rotate_portrait: false,
+        });
+        let err = refusal(bad.prepare(WasmTrustContext::BuiltInTheme));
+        assert!(err.contains(expected), "{label}: {err}");
+    }
+}
+
+#[test]
+fn font_and_sample_audio_assets_are_validated_at_prepare() {
+    use seeddesk_appearance::appearance::theme::sounds::Sound;
+    use seeddesk_appearance::appearance::theme::BundleFonts;
+
+    let make_pcm16_wav = |rate: u32, samples: &[i16]| {
+        let data_bytes = (samples.len() * 2) as u32;
+        let mut out = Vec::with_capacity(44 + data_bytes as usize);
+        out.extend_from_slice(b"RIFF");
+        out.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+        out.extend_from_slice(b"WAVEfmt ");
+        out.extend_from_slice(&16_u32.to_le_bytes());
+        out.extend_from_slice(&1_u16.to_le_bytes());
+        out.extend_from_slice(&1_u16.to_le_bytes());
+        out.extend_from_slice(&rate.to_le_bytes());
+        out.extend_from_slice(&(rate * 2).to_le_bytes());
+        out.extend_from_slice(&2_u16.to_le_bytes());
+        out.extend_from_slice(&16_u16.to_le_bytes());
+        out.extend_from_slice(b"data");
+        out.extend_from_slice(&data_bytes.to_le_bytes());
+        for &s in samples {
+            out.extend_from_slice(&s.to_le_bytes());
+        }
+        out
+    };
+
+    // Valid TTF font + valid <=3s WAV sample audio pass prepare.
+    let valid_ttf = seeddesk_appearance::appearance::theme::Face::Orbitron
+        .proportional_bytes()
+        .unwrap()
+        .to_vec();
+    let valid_wav = make_pcm16_wav(48_000, &vec![500_i16; 4_800]);
+    let mut ok = Fixture::new("font-audio-ok");
+    ok.asset("ui", BundleAssetKind::Font, "assets/ui.ttf", valid_ttf);
+    ok.asset(
+        "chime",
+        BundleAssetKind::Audio,
+        "assets/chime.wav",
+        valid_wav,
+    );
+    ok.bundle().fonts = BundleFonts {
+        interface: Some("ui".into()),
+        heading: None,
+        display: None,
+        monospace: None,
+    };
+    ok.theme.sounds.notification = Sound::Sample {
+        asset: "chime".into(),
+        gain: 0.25,
+        variation: None,
+        stereo: false,
+    };
+    assert!(ok.prepare(WasmTrustContext::BuiltInTheme).is_ok());
+
+    // WOFF2 font is refused at prepare.
+    let mut woff2 = Fixture::new("woff2-bad");
+    woff2.asset(
+        "ui",
+        BundleAssetKind::Font,
+        "assets/ui.woff2",
+        b"wOF2\x00\x01\x00\x00\x00\x00\x00\x20".to_vec(),
+    );
+    woff2.bundle().fonts.interface = Some("ui".into());
+    let err = refusal(woff2.prepare(WasmTrustContext::BuiltInTheme));
+    assert!(err.contains("WOFF"), "{err}");
+
+    // Over-3s WAV referenced by Sound::Sample is refused at prepare.
+    let long_wav = make_pcm16_wav(8_000, &vec![200_i16; 8_000 * 3 + 16]);
+    let mut too_long = Fixture::new("audio-too-long");
+    too_long.asset("chime", BundleAssetKind::Audio, "assets/long.wav", long_wav);
+    too_long.theme.sounds.notification = Sound::Sample {
+        asset: "chime".into(),
+        gain: 0.25,
+        variation: None,
+        stereo: false,
+    };
+    let err = refusal(too_long.prepare(WasmTrustContext::BuiltInTheme));
+    assert!(err.contains("longer than"), "{err}");
+}
+
+#[test]
+fn screen_post_sampling_input0_requires_reads_screen_true() {
+    // 1. Calling load_input0() without `reads_screen: true` is refused.
+    let mut via_helper = Fixture::new("sneaky-helper");
+    via_helper.material("veil", &material_wgsl());
+    via_helper.bundle().materials[0].reads_screen = false;
+    let err = refusal(via_helper.prepare(WasmTrustContext::BuiltInTheme));
+    assert!(err.contains("reads_screen"), "{err}");
+
+    // 2. Direct textureLoad(input0, ...) without `reads_screen: true` is refused.
+    let direct_wgsl = format!(
+        "{MATERIAL_PASS_PRELUDE_WGSL}
+@fragment
+fn fs_main(_v: MaterialVertex) -> @location(0) vec4<f32> {{
+    return textureLoad(input0, vec2<i32>(0, 0), 0);
+}}
+"
+    );
+    let mut direct = Fixture::new("sneaky-direct");
+    direct.material("veil", &direct_wgsl);
+    direct.bundle().materials[0].reads_screen = false;
+    let err = refusal(direct.prepare(WasmTrustContext::BuiltInTheme));
+    assert!(err.contains("reads_screen"), "{err}");
+
+    // 3. Pure overlay (prelude declares load_input0, but fs_main never calls it) succeeds with
+    //    `reads_screen: false`.
+    let overlay_wgsl = format!(
+        "{MATERIAL_PASS_PRELUDE_WGSL}
+@fragment
+fn fs_main(_v: MaterialVertex) -> @location(0) vec4<f32> {{
+    return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+}}
+"
+    );
+    let mut pure = Fixture::new("pure-overlay");
+    pure.material("veil", &overlay_wgsl);
+    pure.bundle().materials[0].reads_screen = false;
+    assert!(pure.prepare(WasmTrustContext::BuiltInTheme).is_ok());
+
+    // 4. Sampling input0 with `reads_screen: true` succeeds.
+    let mut declared = Fixture::new("declared-screen-reader");
+    declared.material("veil", &material_wgsl());
+    declared.bundle().materials[0].reads_screen = true;
+    assert!(declared.prepare(WasmTrustContext::BuiltInTheme).is_ok());
 }

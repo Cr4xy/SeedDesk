@@ -67,14 +67,16 @@ use seeddesk_asset_repositories::{
     local_work::{self, LocalWork},
     remote, snapshot,
     status::{self, CandidateProfile, CloneState, RepositoryStatus, Status},
+    theme_installation,
     user_layer::{self, UserLayer},
     Locations, RepositoryEntry, RepositoryName, RepositoryTrust,
 };
 use seeddesk_control_ui::{Action, Model, Row, View};
-use seeddesk_ui::appearance::theme::repository::{AvailableThemes, CatalogueCache};
+use seeddesk_ui::appearance::theme::repository::{self, AvailableThemes, CatalogueCache};
 use seeddesk_ui::hidden_characters;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 /// How many removed repositories still being removed are listed one by one.
@@ -83,7 +85,7 @@ const MAX_KEPT_ROWS: usize = 16;
 /// How much of what Git said is shown under a failure.
 const MAX_SHOWN_DETAIL_BYTES: usize = 400;
 
-/// Form rows admit at most 4096 UTF-8 bytes. Raw rows keep the data's
+/// The most one raw row holds, in UTF-8 bytes. Raw rows keep the data's
 /// boundaries in every language, and show it with every control character
 /// but the line break and every hidden character named.
 pub(super) const MAX_RAW_ROW_BYTES: usize = 4096;
@@ -2091,6 +2093,37 @@ impl Model for AssetRepositories {
 
     fn refresh(&mut self) {
         self.read();
+    }
+
+    /// Everything this page shows is kept in files the Mutator, the desktop
+    /// and this page replace as they change: the list and the choices made
+    /// about it, what became of each repository, and what is installed.
+    fn followed(&self) -> Vec<PathBuf> {
+        let Some(locations) = &self.locations else {
+            return Vec::new();
+        };
+        let mut files = vec![
+            locations.configuration().to_owned(),
+            locations.credentials(),
+            locations.approvals(),
+            locations.theme_modules(),
+            locations.theme_sight(),
+            locations.theme_permissions(),
+            locations.status_file(),
+            theme_installation::record_path(locations),
+            repository::catalogue_path(locations.home()),
+            repository::preview_path(locations.home()),
+        ];
+        let listed = self
+            .configuration
+            .iter()
+            .flat_map(|configuration| &configuration.repositories)
+            .map(|entry| &entry.name);
+        for name in listed.chain(self.removing.keys()) {
+            files.push(installation::record_path(locations, name));
+            files.push(locations.removal_record(name));
+        }
+        files
     }
 }
 
@@ -6046,8 +6079,15 @@ mod tests {
                     toolchain_pin: "1.95.0".into(),
                     source_sha256: "0".repeat(64),
                 },
+                uses_pointer: false,
+                deforms_windows: false,
+                chrome_slots: Vec::new(),
+                links_controls: false,
                 allowed_layers: vec![WasmDecorationLayer::Background],
             }),
+            accent: None,
+            background_image: None,
+            fonts: seeddesk_ui::appearance::theme::BundleFonts::default(),
         });
         write_catalogue(&locations, vec![entry]);
         page.refresh();
@@ -6873,5 +6913,24 @@ mod tests {
             );
         });
         draw(page);
+    }
+
+    /// No timer reads this page again, so everything another program changes
+    /// about a listed repository has to be among the files it follows.
+    #[test]
+    fn the_page_follows_the_lists_and_the_record_of_every_repository_on_them() {
+        let (_home, locations, mut page) = apps_repo();
+        page.refresh();
+        let name = RepositoryName::parse("apps").unwrap();
+        let followed = page.followed();
+        for file in [
+            locations.configuration().to_owned(),
+            locations.status_file(),
+            locations.approvals(),
+            installation::record_path(&locations, &name),
+        ] {
+            assert!(followed.contains(&file), "{}", file.display());
+        }
+        assert!(page_at(None).followed().is_empty());
     }
 }

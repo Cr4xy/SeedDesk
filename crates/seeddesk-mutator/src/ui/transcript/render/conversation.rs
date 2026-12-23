@@ -331,7 +331,7 @@ pub(crate) fn render_transcript(
                 font,
                 area.x + area.width / 2,
                 area.y + 24,
-                "Use a template",
+                crate::ui::view::panels_localization::text("p1600"),
                 theme.text(theme.typography().transcript.use_template),
                 theme.color(theme.palette().transcript.use_template_text),
             );
@@ -355,7 +355,7 @@ pub(crate) fn render_transcript(
         );
         let (_, widest) = transcript_mark_card_room(sidebar, width);
         let lines = block.map_or_else(
-            || vec!["Click to read this message.".to_owned()],
+            || vec![crate::ui::view::panels_localization::text("transcript.read_mark").to_owned()],
             |block| {
                 transcript_mark_card_lines(font, block, (widest - HOVER_CARD_PADDING * 2).max(1))
             },
@@ -389,7 +389,7 @@ pub(crate) fn render_transcript(
             canvas,
             font,
             message_inlay_card(font, width, height, area, &lines),
-            MESSAGE_INLAY_CARD_HEADING,
+            message_inlay_card_heading(),
             &lines,
         );
     }

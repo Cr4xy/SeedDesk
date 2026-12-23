@@ -22,15 +22,27 @@ paths = [
   # The made-up private key of the Settings proxy test's certificate.
   '''^apps/settings/fixtures/proxy-https-test-key\.der$''',
 ]
-# Made-up values in tests, a model's name and the public fingerprints of
-# release signing keys. Each pattern matches the whole value.
+# Made-up values in tests and the public fingerprints of release signing keys.
+# Each pattern matches the whole value.
 regexes = [
   '''^(0123456789abcdef){1,2}$''',
   '''^(fedcba9876543210){2}$''',
   '''^(fixture-secret|isolated-passphrase|removable-passphrase)-[0-9]+$''',
   '''^sk-secret-foreign-99$''',
   '''^desk-activation-1$''',
-  '''^claude-mythos52$''',
   '''^4A193C06D35E7C670FA4EF0BA2FB9E081F2D130E$''',
   '''^2F7DBCAD5B30E668BBD516C1CFDF148828C642A7$''',
 ]
+
+# Model identifiers in src/agent_models.json sit in JSON "key" fields and can
+# cross generic-api-key's entropy threshold. Exempt only those catalog keys from
+# generic-api-key so real tokens and other fields in the file stay scanned.
+[[rules]]
+id = "generic-api-key"
+
+  [[rules.allowlists]]
+  description = "Model catalog keys in src/agent_models.json"
+  condition = "AND"
+  paths = ['''(^|/)src/agent_models\.json$''']
+  regexTarget = "line"
+  regexes = ['''^\s*"key":\s*"[a-z]+-[a-z0-9-]+",?$''']

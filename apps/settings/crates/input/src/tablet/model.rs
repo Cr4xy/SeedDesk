@@ -2,7 +2,6 @@
 use super::service::{
     self, Area, Button, Device, Failure, Inventory, Output, Pressure, Request, Settings,
 };
-use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Target {
@@ -46,16 +45,6 @@ impl Change {
             Self::Reset => true,
         }
     }
-    fn control(&self) -> u32 {
-        match self {
-            Self::Output(_) => 1,
-            Self::Area(_) => 2,
-            Self::Aspect(_) => 3,
-            Self::Pressure(_) => 4,
-            Self::Button(button) => button.from,
-            Self::Reset => 0,
-        }
-    }
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
@@ -70,8 +59,6 @@ pub struct Job {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Notice {
-    Loading,
-    Changing,
     Unconfirmed,
     Unreachable,
     Incompatible,
@@ -94,9 +81,11 @@ pub struct PageModel {
     pub inventory: Inventory,
     pub selected: Option<u64>,
     pub notice: Option<Notice>,
+    /// Whether the desktop has answered yet. An answer with no tablets may
+    /// carry serial zero, so the serial alone cannot tell.
+    pub read: bool,
     sequence: u64,
     pending: Option<Pending>,
-    queued: Option<(u64, BTreeMap<u32, Change>)>,
 }
 impl PageModel {
     pub fn selected(&self) -> Option<&Device> {
@@ -124,11 +113,7 @@ impl PageModel {
             job: job.clone(),
             target,
         });
-        self.notice = Some(if target.is_some() {
-            Notice::Changing
-        } else {
-            Notice::Loading
-        });
+        self.notice = None;
         Some(job)
     }
     /// UI actions retain the device/list shown when activated. Old controls
@@ -154,6 +139,9 @@ impl PageModel {
                 }
             }
             Action::Change { target, change } => {
+                if self.busy() {
+                    return None;
+                }
                 if self.target() != Some(target) || target.serial == 0 {
                     self.notice = Some(Notice::Stale);
                     return None;
@@ -165,24 +153,6 @@ impl PageModel {
                 if device.problem.is_some() || self.inventory.truncated || !change.supported(device)
                 {
                     self.notice = Some(Notice::Refused);
-                    return None;
-                }
-                if self.busy() {
-                    // Fold only the latest desired value per control. A reset
-                    // replaces all queued values; another device cannot inherit
-                    // this queue merely because selection changed meanwhile.
-                    if self
-                        .queued
-                        .as_ref()
-                        .is_none_or(|(device, _)| *device != target.device)
-                    {
-                        self.queued = Some((target.device, BTreeMap::new()));
-                    }
-                    let changes = &mut self.queued.as_mut().expect("queue").1;
-                    if matches!(change, Change::Reset) {
-                        changes.clear();
-                    }
-                    changes.insert(change.control(), change);
                     return None;
                 }
                 self.change(target, [change])
@@ -273,7 +243,7 @@ impl PageModel {
                         None => {
                             self.notice = None;
                             self.observe(inventory);
-                            return self.next_queued();
+                            return None;
                         }
                     });
                     self.observe(inventory);
@@ -291,11 +261,9 @@ impl PageModel {
                 if pending.target.is_some() && matches!(self.notice, Some(Notice::Unconfirmed)) {
                     return self.begin(Request::query(), None);
                 }
-                self.queued = None;
-                return None;
             }
         }
-        self.next_queued()
+        None
     }
     fn observe(&mut self, inventory: Inventory) {
         let selected_present = inventory
@@ -307,36 +275,9 @@ impl PageModel {
                 self.notice = Some(Notice::Removed);
             }
             self.selected = inventory.devices.first().map(|device| device.device);
-            // Never move an intent for an unplugged device to its successor.
-            if self
-                .queued
-                .as_ref()
-                .is_some_and(|(id, _)| !inventory.devices.iter().any(|device| device.device == *id))
-            {
-                self.queued = None;
-            }
         }
         self.inventory = inventory;
-    }
-    fn next_queued(&mut self) -> Option<Job> {
-        let (device, changes) = self.queued.take()?;
-        if !self
-            .inventory
-            .devices
-            .iter()
-            .any(|entry| entry.device == device && entry.problem.is_none())
-            || self.inventory.truncated
-        {
-            self.notice = Some(Notice::Removed);
-            return None;
-        }
-        self.change(
-            Target {
-                serial: self.inventory.serial,
-                device,
-            },
-            changes.into_values(),
-        )
+        self.read = true;
     }
 }
 
@@ -379,39 +320,6 @@ mod tests {
         model
     }
     #[test]
-    fn latest_queued_control_wins_without_losing_other_control_intents() {
-        let mut model = model();
-        let target = model.target().unwrap();
-        let first = model
-            .action(Action::Change {
-                target,
-                change: Change::Pressure(Pressure { gamma: 2.0 }),
-            })
-            .unwrap();
-        for gamma in [3.0, 4.0] {
-            model.action(Action::Change {
-                target,
-                change: Change::Pressure(Pressure { gamma }),
-            });
-        }
-        model.action(Action::Change {
-            target,
-            change: Change::Aspect(true),
-        });
-        let mut reply = inventory(2);
-        reply.devices[0].configured.pressure_curve = Some(Pressure { gamma: 2.0 });
-        let second = model.complete(first.identity, Ok(reply)).unwrap();
-        let Request::Set {
-            serial, settings, ..
-        } = second.request
-        else {
-            panic!()
-        };
-        assert_eq!(serial, 2);
-        assert_eq!(settings.pressure_curve.unwrap().gamma, 4.0);
-        assert_eq!(settings.preserve_aspect, Some(true));
-    }
-    #[test]
     fn stale_actions_replies_and_removal_never_retarget_a_change() {
         let mut model = model();
         let target = model.target().unwrap();
@@ -421,10 +329,12 @@ mod tests {
                 change: Change::Aspect(true),
             })
             .unwrap();
-        model.action(Action::Change {
-            target,
-            change: Change::Aspect(false),
-        });
+        assert!(model
+            .action(Action::Change {
+                target,
+                change: Change::Aspect(false),
+            })
+            .is_none());
         assert!(model
             .complete(job.identity + 1, Ok(inventory(99)))
             .is_none());

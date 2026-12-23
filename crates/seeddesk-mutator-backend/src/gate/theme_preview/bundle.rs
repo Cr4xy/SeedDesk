@@ -11,13 +11,16 @@ use seeddesk_asset_repositories::capabilities::{ThemePermission, ThemePermission
 use seeddesk_ui::appearance::theme::{
     bundle::{
         budgets_for_trust, validate_relative_asset_path, AssetDecodeBudgets, BundleAsset,
-        ModuleDigest, ThemeBundleSpec, WasmTrustContext, MAX_BUNDLE_MATERIALS,
+        BundleAssetKind, ModuleDigest, ThemeBundleSpec, WasmTrustContext, MAX_BUNDLE_MATERIALS,
         MAX_MATERIAL_WGSL_BYTES,
     },
     bundle_assets::{
-        size_text, validate_wasm_header, AssetCheckError, AssetCheckKind, BundleBudgetTracker,
+        size_text, validate_background_image_png, validate_bundle_font, validate_sample_audio_wav,
+        validate_wasm_header, validate_wav_audio, AssetCheckError, AssetCheckKind,
+        BundleBudgetTracker,
     },
     repository::{RequestedAccess, BUNDLE_MANIFEST_FILE, MAX_THEME_BYTES},
+    sounds::Sounds,
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -451,7 +454,7 @@ fn check_totals(
     });
     if assets > budgets.max_bundle_total_bytes {
         return Err(format!(
-            "The pictures, fonts, meshes and sounds of the theme bundle together hold more than {}, the most {} may hold.",
+            "The pictures, fonts, meshes, sounds and text documents of the theme bundle together hold more than {}, the most {} may hold.",
             size_text(budgets.max_bundle_total_bytes),
             offered_by(trust)
         ));
@@ -463,6 +466,7 @@ fn check_totals(
 /// fonts, sounds, WASM, and cumulative texture memory) in bundle order under `trust`'s budgets.
 fn check_headers(
     bundle: &ThemeBundleSpec,
+    sounds: Option<&Sounds>,
     trust: WasmTrustContext,
     files: &Files,
 ) -> Result<(), String> {
@@ -510,6 +514,42 @@ fn check_headers(
         tracker
             .add_bundle_asset(asset.kind, bytes, seeddesk_scene::count_svg_path_commands)
             .map_err(|reason| refused(&asset.path, asset.kind.described(), reason))?;
+        if bundle
+            .background_image
+            .as_ref()
+            .is_some_and(|bg| bg.asset == asset.id)
+        {
+            validate_background_image_png(bytes, &budgets)
+                .map_err(|reason| refused(&asset.path, asset.kind.described(), reason))?;
+            seeddesk_core::icon::decode_png_rows(
+                bytes,
+                seeddesk_core::icon::PngLimits {
+                    max_edge: budgets.max_image_dimension,
+                    max_pixels: budgets.max_image_pixels,
+                },
+                |_, _, _, _| Ok(()),
+            )
+            .map_err(|error| {
+                refused(
+                    &asset.path,
+                    asset.kind.described(),
+                    AssetCheckError::new(error.to_string()),
+                )
+            })?;
+        }
+        if asset.kind == BundleAssetKind::Font {
+            validate_bundle_font(bytes, &budgets)
+                .map_err(|reason| refused(&asset.path, asset.kind.described(), reason))?;
+        }
+        if asset.kind == BundleAssetKind::Audio {
+            if sounds.is_some_and(|s| s.references_sample_asset(&asset.id)) {
+                validate_sample_audio_wav(bytes, &budgets)
+                    .map_err(|reason| refused(&asset.path, asset.kind.described(), reason))?;
+            } else if bytes.starts_with(b"RIFF") {
+                validate_wav_audio(bytes, &budgets, budgets.max_audio_duration_ms)
+                    .map_err(|reason| refused(&asset.path, asset.kind.described(), reason))?;
+            }
+        }
     }
     if let Some(module) = &bundle.wasm {
         let bytes = files
@@ -531,8 +571,21 @@ fn capitalized(text: &str) -> String {
 /// Read and verify every declared file of a theme as it is `offered`. `read`
 /// receives each declaration once and must refuse more than its `read_limit`
 /// bytes before allocating them; [`check`] then holds it to its `limit`.
+#[cfg(test)]
 pub(crate) fn collect(
     bundle: &ThemeBundleSpec,
+    offered: impl Into<Offered>,
+    read: impl FnMut(&Declared) -> Result<Vec<u8>, SourceError>,
+) -> Result<Files, SourceError> {
+    collect_for_sounds(bundle, None, offered, read)
+}
+
+/// Like [`collect`], also enforcing `Sound::Sample` WAV duration and PCM
+/// decoding bounds for any `BundleAssetKind::Audio` asset referenced by
+/// `sounds`.
+pub(crate) fn collect_for_sounds(
+    bundle: &ThemeBundleSpec,
+    sounds: Option<&Sounds>,
     offered: impl Into<Offered>,
     mut read: impl FnMut(&Declared) -> Result<Vec<u8>, SourceError>,
 ) -> Result<Files, SourceError> {
@@ -561,15 +614,27 @@ pub(crate) fn collect(
         files.insert(declared.path, bytes);
     }
     check_totals(bundle, trust, &files).map_err(SourceError::Refused)?;
-    check_headers(bundle, trust, &files).map_err(SourceError::Refused)?;
+    check_headers(bundle, sounds, trust, &files).map_err(SourceError::Refused)?;
     Ok(files)
 }
 
 /// Whether `files` is exactly the verified set the bundle of a theme offered
 /// as `trust` describes declares, as a retained copy must be before it is
 /// trusted again.
+#[cfg(test)]
 pub(crate) fn verify(
     bundle: &ThemeBundleSpec,
+    offered: impl Into<Offered>,
+    files: &Files,
+) -> Result<(), String> {
+    verify_for_sounds(bundle, None, offered, files)
+}
+
+/// Like [`verify`], also enforcing `Sound::Sample` WAV bounds for any
+/// `BundleAssetKind::Audio` asset referenced by `sounds`.
+pub(crate) fn verify_for_sounds(
+    bundle: &ThemeBundleSpec,
+    sounds: Option<&Sounds>,
     offered: impl Into<Offered>,
     files: &Files,
 ) -> Result<(), String> {
@@ -589,7 +654,7 @@ pub(crate) fn verify(
         check(declared, &files[&declared.path])?;
     }
     check_totals(bundle, trust, files)?;
-    check_headers(bundle, trust, files)
+    check_headers(bundle, sounds, trust, files)
 }
 
 fn c_name(name: &std::ffi::OsStr) -> io::Result<CString> {
@@ -726,12 +791,14 @@ pub(crate) enum Materialized {
     Unreadable,
 }
 
-/// Whether the bundle materialized at `target` still passes [`verify`] for a
-/// theme offered as `trust` describes, as when its repository's trust or
-/// SeedDesk's limits changed since it was accepted.
-pub(crate) fn check_materialized(
+/// Whether the bundle materialized at `target` still passes
+/// [`verify_for_sounds`] for a theme offered as `trust` describes, as when its
+/// repository's trust or SeedDesk's limits changed since it was accepted, also
+/// validating `Sound::Sample`-referenced WAV clips under `sounds`.
+pub(crate) fn check_materialized_for_sounds(
     target: &Path,
     bundle: &ThemeBundleSpec,
+    sounds: Option<&Sounds>,
     offered: impl Into<Offered>,
 ) -> Materialized {
     let offered = offered.into();
@@ -768,7 +835,7 @@ pub(crate) fn check_materialized(
         };
         files.insert(declared.path.clone(), bytes);
     }
-    match verify(bundle, offered, &files) {
+    match verify_for_sounds(bundle, sounds, offered, &files) {
         Ok(()) => Materialized::Passes,
         Err(reason) => refused(reason),
     }

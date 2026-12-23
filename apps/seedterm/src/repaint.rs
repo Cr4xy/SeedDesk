@@ -35,7 +35,6 @@ struct Chrome {
     first_line: u64,
     total_rows: usize,
     reverse_video: bool,
-    selection: Option<Selection>,
     focused: bool,
 }
 
@@ -51,6 +50,7 @@ struct CursorLook {
 pub struct Shown {
     chrome: Chrome,
     rows: Vec<Option<Line>>,
+    selection: Option<Selection>,
     cursor: Option<CursorLook>,
 }
 
@@ -62,9 +62,12 @@ impl Shown {
         let screen = &tab.screen;
         if app.flash
             || app.confirm.is_some()
+            || app.menu.is_some()
             || app.link.is_some()
+            || app.tab_hover.shown().is_some()
             || app.search.bar.is_open()
             || app.terminal_preedit().is_some()
+            || app.unicode_preedit.is_some()
         {
             return None;
         }
@@ -84,11 +87,11 @@ impl Shown {
                 first_line: screen.number_of(screen.first_visible_row()),
                 total_rows: screen.total_rows(),
                 reverse_video: screen.modes.reverse_video,
-                selection: app.selection,
                 focused: app.focused,
                 layout,
             },
             rows,
+            selection: app.selection.filter(|selection| !selection.is_empty()),
             cursor,
         })
     }
@@ -116,6 +119,14 @@ impl Shown {
                 changed = changed.union(ink_reach(layout, area));
             }
         }
+        if self.selection != next.selection {
+            changed = changed.union(selection_damage(
+                self.selection,
+                next.selection,
+                next.chrome.first_line,
+                layout,
+            ));
+        }
         if self.cursor != next.cursor {
             for cursor in self.cursor.iter().chain(&next.cursor) {
                 changed = changed.union(cursor.changes);
@@ -123,6 +134,67 @@ impl Shown {
         }
         Damage::area(changed.intersect(layout.grid))
     }
+}
+
+fn selected_columns(
+    selection: Option<Selection>,
+    line: u64,
+    columns: usize,
+) -> Option<std::ops::Range<usize>> {
+    let selection = selection?;
+    let (start, end) = selection.ends();
+    if line < start.line || line > end.line {
+        return None;
+    }
+    let from = if line == start.line {
+        start.column.min(columns)
+    } else {
+        0
+    };
+    let to = if line == end.line {
+        end.column.min(columns)
+    } else {
+        columns
+    };
+    (from < to).then_some(from..to)
+}
+
+fn selection_damage(
+    old: Option<Selection>,
+    new: Option<Selection>,
+    first_line: u64,
+    layout: &Layout,
+) -> Rect {
+    let mut changed = Rect::EMPTY;
+    for row in 0..layout.rows {
+        let line = first_line + row as u64;
+        let a = selected_columns(old, line, layout.columns);
+        let b = selected_columns(new, line, layout.columns);
+        if a == b {
+            continue;
+        }
+        let range = match (a, b) {
+            (Some(a), None) => a,
+            (None, Some(b)) => b,
+            (Some(a), Some(b)) => {
+                if a.start == b.start {
+                    a.end.min(b.end)..a.end.max(b.end)
+                } else if a.end == b.end {
+                    a.start.min(b.start)..a.start.max(b.start)
+                } else {
+                    a.start.min(b.start)..a.end.max(b.end)
+                }
+            }
+            (None, None) => continue,
+        };
+        if range.start < range.end {
+            let first = range.start.saturating_sub(1).min(layout.columns);
+            let end = (range.end + 1).min(layout.columns);
+            let area = layout.cell_box(row, first, end.saturating_sub(first));
+            changed = changed.union(ink_reach(layout, area));
+        }
+    }
+    changed
 }
 
 fn cursor(app: &App, layout: &Layout) -> Option<CursorLook> {

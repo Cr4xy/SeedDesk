@@ -80,7 +80,7 @@ fn the_secondary_button_on_the_desktop_opens_the_menu_about_the_desktop() {
             "Open Terminal Here",
             "Open Desktop Folder",
             "Change background",
-            "Settings",
+            "Displays & Power",
         ]
     );
     let (_, layout) = open_desktop_menu(&state).expect("the menu must be open");
@@ -584,7 +584,7 @@ fn the_display_settings_row_opens_the_panel() {
     let _home = desktop_session(&[]);
     let (entries, _) = desktop_listing();
     let state = open_desktop_menu_by_pressing(bare_desktop_state(), bare_point(&entries));
-    let (state, action) = pick_desktop_menu(state, "Settings");
+    let (state, action) = pick_desktop_menu(state, "Displays & Power");
     assert_eq!(action, DesktopAction::None);
     assert_eq!(
         settings_state(&state).map(|settings| settings.output),
@@ -904,7 +904,7 @@ fn a_state_written_before_this_menu_existed_is_read_as_no_menu() {
 }
 
 #[test]
-fn change_background_opens_settings_appearance_on_the_monitor_whose_menu_was_pressed() {
+fn change_background_opens_settings_background_on_the_monitor_whose_menu_was_pressed() {
     let _home = desktop_session(&[]);
     let catalog = hold_catalog(vec![catalog_app(SETTINGS_APPLICATION_ID, 900, 700)]);
     let mut state = bare_desktop_state();
@@ -922,8 +922,8 @@ fn change_background_opens_settings_appearance_on_the_monitor_whose_menu_was_pre
         pending
             .iter()
             .any(|pending| pending.application_id == SETTINGS_APPLICATION_ID
-                && pending.section == activation::SECTION_APPEARANCE),
-        "Settings was not asked for its appearance page: {pending:?}"
+                && pending.section == activation::SECTION_BACKGROUND),
+        "Settings was not asked for its background tab: {pending:?}"
     );
 }
 

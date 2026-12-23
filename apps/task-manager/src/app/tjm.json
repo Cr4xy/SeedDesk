@@ -9,6 +9,25 @@
       "check-app-task-manager"
     ]
   },
+  "columns.rs": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin",
+      "build-app-task-manager",
+      "check-app-task-manager"
+    ]
+  },
+  "columns_tests.rs": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin"
+    ],
+    "flake": true
+  },
   "machine_choice.rs": {
     "jobs": [
       "fmt-app-task-manager",
@@ -18,5 +37,24 @@
       "build-app-task-manager",
       "check-app-task-manager"
     ]
+  },
+  "timeline.rs": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin",
+      "build-app-task-manager",
+      "check-app-task-manager"
+    ]
+  },
+  "watching_tests.rs": {
+    "jobs": [
+      "fmt-app-task-manager",
+      "build-rust-app-task-manager",
+      "clippy-app-task-manager",
+      "tests-app-task-manager-bin"
+    ],
+    "flake": true
   }
 }

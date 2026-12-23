@@ -759,7 +759,7 @@ impl Mutator {
         // A row of a selection of several chats opens the menu on all of
         // them; any other row opens it on its own chat, whatever is selected.
         let selected = self.selected_chat_indices();
-        let menu = if selected.len() > 1 && selected.contains(&index) {
+        let mut menu = if selected.len() > 1 && selected.contains(&index) {
             let states: Vec<ChatMenuState<'_>> = selected
                 .iter()
                 .map(|&selected| {
@@ -850,9 +850,14 @@ impl Mutator {
                 text: None,
             }
         };
+        menu.items.push(archive_menu_item(
+            menu.targets
+                .iter()
+                .filter_map(|identity| self.chats.by_identity(identity))
+                .map(|entry| entry.chat.archived),
+        ));
         // A Quarantine chat keeps only the rows that cannot act for its
         // untrusted agent outside its sealed cell.
-        let mut menu = menu;
         if menu.targets.iter().any(|identity| {
             self.chats
                 .by_identity(identity)
@@ -876,6 +881,45 @@ impl Mutator {
         ));
         self.chat_menu = Some(menu);
         self.frames.invalidate();
+    }
+
+    /// The Menu key and Shift+F10: the menu of the chat row the keyboard ring stands on, or of
+    /// the open chat's row, with the ring on its first item.
+    pub(super) fn open_chat_menu_from_keyboard(&mut self) {
+        let ringed = self
+            .key_ring
+            .as_ref()
+            .and_then(|ring| ring.control.as_ref())
+            .and_then(|control| match control.target {
+                ClickTarget::Chat(index)
+                | ClickTarget::ArchiveChat(index)
+                | ClickTarget::UnarchiveChat(index) => Some(index),
+                _ => None,
+            });
+        let Some(index) = ringed.or(self.active_chat) else {
+            return;
+        };
+        if ringed.is_none() {
+            self.ensure_active_chat_visible();
+        }
+        let Some(top) = self.chat_row_top(index) else {
+            return;
+        };
+        self.close_chat_menu();
+        self.open_chat_menu((
+            f64::from(crate::CHAT_ROW_TEXT_LEFT),
+            f64::from(top + chat_row_height() / 2),
+        ));
+        if self.chat_menu.is_none() {
+            return;
+        }
+        let controls = self.ring_controls();
+        if let Some(first) = controls
+            .iter()
+            .position(|control| matches!(control.target, ClickTarget::ChatMenu(_)))
+        {
+            self.stand_ring_on(&controls, first);
+        }
     }
 
     pub(super) fn open_excuse_lengths(&mut self) {
@@ -973,6 +1017,14 @@ impl Mutator {
             ChatMenuItem::Duplicate => self.open_duplicate_picker(menu.chat),
             ChatMenuItem::Group => self.group_chats(&identities),
             ChatMenuItem::Ungroup => self.ungroup_chats(&identities),
+            // The name is typed into the open chat's own row.
+            ChatMenuItem::Rename => {
+                self.select_chat(indices[0]);
+                if self.active_chat == Some(indices[0]) {
+                    self.begin_chat_rename();
+                }
+            }
+            ChatMenuItem::Archive(true) => self.archive_chats(identities),
             _ => {
                 for identity in identities {
                     // Each action may permute the list or start work that
@@ -1025,7 +1077,9 @@ impl Mutator {
                             Some(ChatExcuse::lasting(length.duration(), now)),
                         ),
                         ChatMenuItem::Count => self.set_chat_excuse(index, None),
+                        ChatMenuItem::Archive(_) => self.set_chat_archived(index, false),
                         ChatMenuItem::Duplicate
+                        | ChatMenuItem::Rename
                         | ChatMenuItem::Group
                         | ChatMenuItem::Ungroup
                         | ChatMenuItem::Excuse
@@ -2015,7 +2069,8 @@ impl Mutator {
     ) -> Result<()> {
         ensure!(
             self.guardian_hosts.is_some(),
-            "this frontend has no guardian-host capability"
+            "{}",
+            crate::ui::view::panels_localization::text("chat.start_unavailable_reason")
         );
         if let Some(reason) = self.chats[index].shared.startup_refusal {
             bail!("{}", reason.explanation());

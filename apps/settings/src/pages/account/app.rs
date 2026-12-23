@@ -27,8 +27,12 @@ use super::service::Controller;
 use super::view;
 use crate::page::{Page, Preclose};
 use crate::pages::Environment;
+use crate::service_locale::{self as loc, deferred, DeferredText};
 
+/// What the close question says is unsaved.
 pub const UNSAVED: &str = "your account details";
+
+pub const PASSWORD_CHANGED: &str = "Your account password was changed.";
 
 const LOOK_AGAIN: Duration = Duration::from_millis(200);
 
@@ -111,9 +115,9 @@ pub struct App {
     pub pressing: ButtonInteraction<Target>,
     pub scroll: ScrollView,
     /// Why File Explorer could not say which picture, until dismissed.
-    pub trouble: Option<String>,
+    pub trouble: Option<DeferredText>,
     /// Why the last typed response was not sent, shown in the dialog.
-    pub complaint: Option<String>,
+    pub complaint: Option<DeferredText>,
     asked: Option<Asked>,
     /// The dialog and question the response box is for; a new one empties it.
     answering: Option<(u64, u64)>,
@@ -251,7 +255,7 @@ impl App {
 
     pub fn picture_note(&self) -> &'static str {
         let state = self.state();
-        match (&state.picture_draft, state.pending) {
+        loc::text(match (&state.picture_draft, state.pending) {
             (_, Some(Pending::PictureConversion)) => "Preparing the picture…",
             (PictureDraft::Chosen(_), _) => "New picture, not saved yet.",
             (PictureDraft::Reset, _) => "The picture will be removed when you save.",
@@ -259,16 +263,16 @@ impl App {
                 "Shown on the lock screen and in the Start menu."
             }
             (PictureDraft::Unchanged, _) => "No picture yet.",
-        }
+        })
     }
 
     pub fn status(&self) -> Option<(String, bool)> {
         let state = self.state();
         if let Some(error) = &state.error {
-            return Some((error.clone(), true));
+            return Some((shown(error), true));
         }
         if let Some(trouble) = &self.trouble {
-            return Some((trouble.clone(), true));
+            return Some((shown(trouble), true));
         }
         let pending = match state.pending {
             Some(Pending::Refresh) => Some("Reading your account…"),
@@ -279,24 +283,29 @@ impl App {
             None => None,
         };
         if let Some(pending) = pending {
-            return Some((pending.to_owned(), false));
+            return Some((loc::text(pending).to_owned(), false));
         }
         match state.work {
             Some(work) if work.status == WorkStatus::Succeeded => match work.kind {
-                WorkKind::Name => Some(("Your full name was saved.".to_owned(), false)),
-                WorkKind::Picture => Some(("Your picture was saved.".to_owned(), false)),
+                WorkKind::Name => Some((loc::text("Your full name was saved.").to_owned(), false)),
+                WorkKind::Picture => Some((loc::text("Your picture was saved.").to_owned(), false)),
                 WorkKind::Password => None,
             },
             _ => None,
         }
     }
 
-    pub fn status_action(&self) -> Option<&'static str> {
+    /// Whether the account has never been read, and reading it ended in an error.
+    fn unread(&self) -> bool {
         let state = self.state();
-        if state.profile.is_none() && state.pending.is_none() && state.error.is_some() {
-            Some("Read again")
-        } else if state.error.is_some() || self.trouble.is_some() {
-            Some("Dismiss")
+        state.profile.is_none() && state.pending.is_none() && state.error.is_some()
+    }
+
+    pub fn status_action(&self) -> Option<&'static str> {
+        if self.unread() {
+            Some(loc::text("Read again"))
+        } else if self.state().error.is_some() || self.trouble.is_some() {
+            Some(loc::text("Dismiss"))
         } else {
             None
         }
@@ -308,8 +317,8 @@ impl App {
             return None;
         }
         match state.password_outcome.as_ref()? {
-            Outcome::Changed => Some(("Your account password was changed.".to_owned(), false)),
-            Outcome::Failed(error) => Some((error.to_string(), true)),
+            Outcome::Changed => Some((loc::text(PASSWORD_CHANGED).to_owned(), false)),
+            Outcome::Failed(error) => Some((loc::text(error.message()).to_owned(), true)),
         }
     }
 
@@ -324,7 +333,13 @@ impl App {
             .prompt
             .as_ref()
             .filter(|_| dialog.view.outcome.is_none())
-            .map(|prompt| prompt.text.as_str())
+            .map(|prompt| {
+                if prompt.text.is_empty() {
+                    loc::text("Response to the host password program")
+                } else {
+                    prompt.text.as_str()
+                }
+            })
     }
 
     pub fn dialog_finished(&self) -> bool {
@@ -407,7 +422,7 @@ impl App {
             Target::DiscardName => self.dispatch(Action::DiscardName),
             Target::ChangePassword => self.dispatch(Action::PasswordStart),
             Target::Status => {
-                if self.status_action() == Some("Read again") {
+                if self.unread() {
                     self.dispatch(Action::Refresh);
                 } else {
                     self.trouble = None;
@@ -422,7 +437,10 @@ impl App {
 
     fn open_chooser(&mut self) {
         let question = document::file_question(Purpose::Open, &places::home(), Vec::new(), "")
-            .called("Choose your account picture", "Choose picture");
+            .called(
+                loc::text("Choose your account picture"),
+                loc::text("Choose picture"),
+            );
         self.trouble = None;
         self.asked = Some(question.ask());
     }
@@ -434,7 +452,7 @@ impl App {
                     self.dispatch(Action::ChoosePicture(path));
                 }
             }
-            Answer::Unavailable(reason) => self.trouble = Some(reason),
+            Answer::Unavailable(reason) => self.trouble = Some(reason.into()),
             Answer::Item { .. } | Answer::Cancelled => {}
         }
     }
@@ -457,7 +475,7 @@ impl App {
                     self.complaint = self.state().error.clone();
                 }
             }
-            Err(error) => self.complaint = Some(error.to_string()),
+            Err(error) => self.complaint = Some(deferred(error.message(), &[])),
         }
     }
 
@@ -481,9 +499,11 @@ impl App {
         // would otherwise hold every draft's save behind it.
         self.end_dialog();
         let state = self.state();
+        // Whatever the account is busy with now only delays a draft. A name it would refuse is
+        // left unsaved with the reason beside its box, which the window then shows.
         self.close_save = Some(CloseSave {
-            name: state.can_apply_name(),
-            picture: state.can_apply_picture(),
+            name: state.name_unsaved() && state.name_error().is_none(),
+            picture: state.picture_unsaved(),
         });
         self.continue_close_save();
     }
@@ -593,7 +613,10 @@ impl App {
 
     fn reveal_target(&mut self, target: Target) -> Option<bool> {
         let layout = view::layout(self);
-        let area = layout.unscrolled(target)?;
+        let mut area = layout.unscrolled(target)?;
+        if let Some(reason) = layout.name_error.filter(|_| target == Target::Name) {
+            area.height = reason.offset(0, layout.scroll).bottom() - area.y;
+        }
         let extent = layout.extent(self.height);
         Some(self.scroll.reveal(
             usize::try_from(area.y.max(0)).unwrap_or(0),
@@ -742,8 +765,13 @@ impl Host for App {
     }
 
     fn refused_sensitive_copy(&mut self) {
-        self.complaint = Some("A password cannot be copied or cut.".to_owned());
+        self.complaint = Some(deferred("A password cannot be copied or cut.", &[]));
     }
+}
+
+/// What a kept message says in the language shown now.
+pub fn shown(text: &DeferredText) -> String {
+    text.for_language(seeddesk_app_services::regional::preferences().language)
 }
 
 /// Empty a box whose words may be a password, wiping them on the way out.
@@ -795,9 +823,9 @@ impl Page for AccountPage {
     }
     fn preclose(&self) -> Preclose<'_> {
         if self.0.saving() {
-            Preclose::Saving(UNSAVED)
+            Preclose::Saving(loc::text(UNSAVED))
         } else if self.0.state().unsaved() {
-            Preclose::Unsaved(UNSAVED)
+            Preclose::Unsaved(loc::text(UNSAVED))
         } else {
             Preclose::Clean
         }

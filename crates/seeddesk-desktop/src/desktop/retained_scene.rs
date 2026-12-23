@@ -26,11 +26,7 @@
 //! remain zero-cost. The session is shared copy-on-write, so the rollback
 //! checkpoint taken before every broker request copies a pointer.
 
-use super::contours::ActiveContourChartOutput;
-use super::living_background::ActiveLivingBackground;
-use super::magnetism::ActiveMagneticFieldOutput;
 use super::pointer_flair::RetainedPointerFlairSnapshot;
-use super::screen_effect::ActiveScreenEffect;
 use super::shell_motion::{RetainedMotionSnapshot, RetainedSurfaceTrack};
 use super::title_bar_live::TitleSweepSnapshot;
 use super::window_bend::{RetainedBendKind, RetainedWindowBend};
@@ -41,21 +37,25 @@ use seeddesk_core::desktop_protocol::{
     RetainedScenePayload, SceneBackdrop, SceneBox, ScenePrimitive, ShapedBox,
     EFFECT_PARAMETER_COUNT, MAX_RETAINED_SCENE_DELTA_BYTES,
 };
-use seeddesk_core::renderer_protocol::DESKTOP_DECORATION_TAG;
+use seeddesk_core::renderer_protocol::{
+    panel_bar_group, window_chrome_group, window_chrome_of, WindowChromePart,
+    DESKTOP_BACKGROUND_LAYER_NODE, DESKTOP_DECORATION_TAG,
+};
 use seeddesk_scene::{
     encode_batch, AnimatableProperty, AnimationBinding, AnimationCurve, AnimationTrack,
-    AnimationValue, BoxFill, BoxShadow, ClipShape, ColorRgba, ContourBand, ControlAnchor,
-    CornerSpec, FillRule, ImageSampling, Keyframe, LightSource, LoopMode, MaterialInput,
-    MaterialRef, NodeId, NodeKind, PositionedGlyph, RectF, ResourceId, SceneBudget, SceneDelta,
-    SceneDeltaBatch, SceneId, SceneNode, ShaderId, ShownLine, ShownTextMeta, SolidRun,
-    SourceLocation, SpringSpec, StrokeCap, StrokeJoin, TileCacheHint, Transform3D,
-    VectorPathCommand, VectorStroke, Vertex3D,
+    AnimationValue, BoxFill, BoxShadow, ClipShape, ColorRgba, ControlAnchor, CornerSpec, FillRule,
+    ImageSampling, Keyframe, LightSource, LoopMode, MaterialInput, MaterialRef, NodeId, NodeKind,
+    PositionedGlyph, RectF, ResourceId, SceneBudget, SceneDelta, SceneDeltaBatch, SceneId,
+    SceneNode, ShaderId, ShownLine, ShownTextMeta, SolidRun, SourceLocation, SpringSpec, StrokeCap,
+    StrokeJoin, TileCacheHint, Transform3D, VectorPathCommand, VectorStroke, Vertex3D,
 };
 use seeddesk_ui::appearance::theme::motion::{
     Curve as ThemeCurve, Easing as ThemeEasing, SwitchStyle,
 };
 use seeddesk_ui::appearance::theme::{
-    BundleAssetKind, BundleMaterial, BundleMaterialRole, ThemeBundleSpec,
+    AccentPathCommand, BundleAccentFrame, BundleAssetKind, BundleMaterial, BundleMaterialRole,
+    ThemeBundleSpec, EMBLEM_INSET_SHARE, EMBLEM_LEAST_INSET, EMBLEM_PLINTH_SHARE, EMBLEM_SHARE,
+    EMBLEM_SIDES,
 };
 use std::collections::BTreeSet;
 
@@ -67,7 +67,7 @@ pub(super) const PARTICLES_MATERIAL_URI: &str = "seeddesk:particles";
 
 // Fixed structural group NodeIds so layer containers never churn across frames.
 const ROOT_ID: NodeId = NodeId(1);
-pub(super) const GROUP_LIVING_BACKGROUND: NodeId = NodeId(2);
+pub(super) const GROUP_LIVING_BACKGROUND: NodeId = NodeId(DESKTOP_BACKGROUND_LAYER_NODE);
 const GROUP_BACKGROUND_GRID: NodeId = NodeId(3);
 const GROUP_WINDOWS_MOTION: NodeId = NodeId(4);
 pub(super) const GROUP_SHELL_CHROME: NodeId = NodeId(5);
@@ -94,7 +94,11 @@ pub(super) const GROUP_PARTICLES_WINDOWS: NodeId = NodeId(16);
 /// every dialog. They draw nothing, and are taken in before anything else, so
 /// no scene is ever too full for them.
 pub(super) const GROUP_PRIVATE_INPUT: NodeId = NodeId(17);
-const LAST_STRUCTURAL_ID: NodeId = GROUP_PRIVATE_INPUT;
+/// Hidden node carrying live material environment state `(day, rain, screen_post_still)` in its
+/// translation so author `MaterialPass::uniforms[0..16]` stay 100% untouched. Matches
+/// `seeddesk_render::pass3d::MATERIAL_ENV_NODE_ID`.
+pub(super) const GROUP_MATERIAL_ENV: NodeId = NodeId(18);
+const LAST_STRUCTURAL_ID: NodeId = GROUP_MATERIAL_ENV;
 
 // Domain tags in the top byte of 64-bit deterministic NodeIds.
 const TAG_BG_SOLID: u8 = 0x10;
@@ -107,25 +111,18 @@ const TAG_GLYPH_RUN: u8 = 0x16;
 const TAG_CONTROL_ANCHOR: u8 = 0x17;
 const TAG_SURFACE_MOTION: u8 = 0x19;
 const TAG_WINDOW_MOTION: u8 = 0x1A;
-const TAG_WINDOW_EFFECT: u8 = 0x1B;
 const TAG_TITLE_SWEEP: u8 = 0x1C;
 const TAG_TITLE_TRACE: u8 = 0x1D;
 const TAG_FLAIR_RETICLE: u8 = 0x1E;
 const TAG_FLAIR_TRAIL: u8 = 0x1F;
 const TAG_FLAIR_BURST: u8 = 0x20;
 const TAG_PARTICLE_PASS: u8 = 0x21;
-const TAG_LIVING_BG_PASS: u8 = 0x22;
-const TAG_SCREEN_FX_PASS: u8 = 0x23;
 const TAG_PRIMITIVE_CLIP: u8 = 0x24;
 const TAG_FOREGROUND_SOLID: u8 = 0x25;
 const TAG_BUNDLE_PASS: u8 = 0x26;
 const TAG_BUNDLE_IMAGE: u8 = 0x27;
 const TAG_BUNDLE_PATH: u8 = 0x28;
 const TAG_BUNDLE_MESH: u8 = 0x29;
-const TAG_WAVE_FIELD: u8 = 0x2A;
-const TAG_OPTICS: u8 = 0x2B;
-const TAG_CONTOUR_CHART: u8 = 0x2C;
-const TAG_MAGNETIC_FIELD: u8 = 0x2D;
 
 /// Max SolidRuns nodes per legacy SolidSceneElement list (up to MAX_SOLIDS_PER_NODE coalesced
 /// solids each): exceeds any broker-accepted composition while staying under
@@ -135,60 +132,24 @@ const MAX_GLYPH_RUN_NODES: usize = 2_048;
 const MAX_RASTER_NODES: usize = 1_024;
 /// Both retained trees have room for this many background placements,
 /// even when several placements refer to the same image.
-pub(super) const MAX_BACKGROUND_RASTERS: usize = MAX_RASTER_NODES / 2;
+const MAX_BACKGROUND_RASTERS: usize = MAX_RASTER_NODES / 2;
 const _: () = assert!(MAX_BACKGROUND_RASTERS <= MAX_RASTER_SCENE_ELEMENTS);
 const MAX_CONTROL_ANCHOR_NODES: usize = 512;
 
-/// The bit of a built-in effect's [`ShaderId`] that holds its clock at zero,
-/// as `seeddesk-render`'s `effects::STILL_CLOCK_BIT` reads it.
-const STILL_CLOCK_BIT: u64 = 1 << 63;
-/// The bit of a living background's [`ShaderId`] that draws its ground alone
-/// (`seeddesk-render`'s `effects::GROUND_ONLY_BIT`); nothing here sets it.
-const GROUND_ONLY_BIT: u64 = 1 << 62;
-/// Both flag bits, which a built-in effect's name hash always leaves clear.
-const SHADER_FLAG_BITS: u64 = STILL_CLOCK_BIT | GROUND_ONLY_BIT;
+/// Reserved flag bits cleared from built-in effect hashes, matching
+/// `seeddesk-render`'s `effects::FLAG_BITS`.
+const SHADER_FLAG_BITS: u64 = (1 << 63) | (1 << 62);
 
 /// Every built-in effect the renderer registers, by the name a scene knows
 /// it by (`seeddesk-render`'s `BuiltinEffect::ALL`). A bundle's ids skip
 /// theirs, as the renderer's loader does.
-const BUILTIN_EFFECT_NAMES: [&str; 22] = [
-    "seeddesk:screen/scanlines",
-    "seeddesk:screen/vignette",
-    "seeddesk:screen/grain",
-    "seeddesk:screen/aberration",
-    "seeddesk:screen/crt",
-    "seeddesk:screen/sweep",
-    "seeddesk:background/starfield",
-    "seeddesk:background/desk_light",
-    "seeddesk:background/lava",
-    "seeddesk:background/lagoon",
-    "seeddesk:background/kintsugi",
-    "seeddesk:background/vitrail",
-    "seeddesk:window/burn",
-    "seeddesk:window/wipe",
-    "seeddesk:window/hologram",
-    "seeddesk:window/slices",
-    "seeddesk:window/glitch",
-    "seeddesk:window/materialise",
-    "seeddesk:window/fold",
-    "seeddesk:window/prism",
-    PARTICLES_MATERIAL_URI,
-    "seeddesk:window/deform",
-];
+const BUILTIN_EFFECT_NAMES: [&str; 2] = [PARTICLES_MATERIAL_URI, "seeddesk:window/deform"];
 
 /// Built-in material ShaderId (64-bit FNV-1a hash of URI with both flag bits cleared, matching the
-/// renderer). Leaving a flag bit set would hold the effect still or draw its ground alone.
+/// renderer).
 #[must_use]
 pub(super) fn material_shader_id(uri: &str) -> ShaderId {
     ShaderId((fnv1a_64(uri.as_bytes()) & !SHADER_FLAG_BITS).max(1))
-}
-
-/// The [`ShaderId`] of the same built-in material with its clock held at
-/// zero: what a pass that must not move (Reduce motion, on battery, a still
-/// background) names.
-#[must_use]
-pub(super) fn still_material_shader_id(uri: &str) -> ShaderId {
-    ShaderId(material_shader_id(uri).0 | STILL_CLOCK_BIT)
 }
 
 /// The tag in the top 16 bits of a bundle material's [`ShaderId`]
@@ -250,11 +211,6 @@ pub(super) fn bundle_resource_id(theme_name: &str, asset_id: &str) -> ResourceId
     ))
 }
 
-#[must_use]
-pub(super) fn window_effect_material_uri(name: &str) -> String {
-    format!("seeddesk:window/{name}")
-}
-
 // Independently cached segments; index is an ID while assembler visit order sets painter's order.
 // Mixing segment index into bits 51..56 keeps NodeId spaces disjoint for isolated reuse and
 // diffing.
@@ -275,9 +231,7 @@ const SEG_SCREEN_EFFECT: usize = 13;
 const SEG_PARTICLES_DESKTOP: usize = 14;
 const SEG_PARTICLES_WINDOWS: usize = 15;
 const SEG_PRIVATE_INPUT: usize = 16;
-const SEG_BACKGROUND_ART: usize = 17;
-const SEG_OPTICS: usize = 18;
-pub(super) const SEGMENT_COUNT: usize = 19;
+pub(super) const SEGMENT_COUNT: usize = 17;
 const SEGMENT_BITS: u32 = 5;
 const _: () = assert!(
     SEGMENT_COUNT <= 1 << SEGMENT_BITS,
@@ -332,14 +286,12 @@ enum SegmentKey {
         high_contrast: bool,
         background_id: u64,
         primitives: Vec<ScenePrimitive>,
-        contour_charts: Vec<ActiveContourChartOutput>,
-        magnetic_fields: Vec<ActiveMagneticFieldOutput>,
-        optics_split: bool,
     },
     Primitives {
         high_contrast: bool,
         primitives: Vec<ScenePrimitive>,
         backdrops: Vec<SceneBackdrop>,
+        veils: Vec<WindowVeil>,
     },
     /// Legacy solids and rasters, named by the composition identity the
     /// broker itself uses for them (`scene_id` / `capture_scene_id`).
@@ -347,6 +299,7 @@ enum SegmentKey {
         boxes: Vec<SceneBox>,
         composition_id: u64,
         decorations: Vec<[u32; 2]>,
+        windows: Vec<WindowChrome>,
     },
     Text {
         hash: u64,
@@ -365,19 +318,18 @@ enum SegmentInputs<'a> {
         high_contrast: bool,
         background_id: u64,
         primitives: &'a [ScenePrimitive],
-        contour_charts: &'a [ActiveContourChartOutput],
-        magnetic_fields: &'a [ActiveMagneticFieldOutput],
-        optics_split: bool,
     },
     Primitives {
         high_contrast: bool,
         primitives: &'a [ScenePrimitive],
         backdrops: &'a [SceneBackdrop],
+        veils: &'a [WindowVeil],
     },
     Chrome {
         boxes: &'a [SceneBox],
         composition_id: u64,
         decorations: &'a [[u32; 2]],
+        windows: &'a [WindowChrome],
     },
     Text {
         hash: u64,
@@ -399,39 +351,33 @@ impl SegmentInputs<'_> {
                     high_contrast,
                     background_id,
                     primitives,
-                    contour_charts,
-                    magnetic_fields,
-                    optics_split,
                 },
                 SegmentKey::Background {
                     high_contrast: key_contrast,
                     background_id: key_id,
                     primitives: key_primitives,
-                    contour_charts: key_contours,
-                    magnetic_fields: key_magnetics,
-                    optics_split: key_split,
                 },
             ) => {
                 high_contrast == key_contrast
                     && background_id == key_id
-                    && optics_split == key_split
                     && *primitives == key_primitives.as_slice()
-                    && *contour_charts == key_contours.as_slice()
-                    && *magnetic_fields == key_magnetics.as_slice()
             }
             (
                 Self::Primitives {
                     high_contrast,
                     primitives,
                     backdrops,
+                    veils,
                 },
                 SegmentKey::Primitives {
                     high_contrast: key_contrast,
                     primitives: key_primitives,
                     backdrops: key_backdrops,
+                    veils: key_veils,
                 },
             ) => {
                 high_contrast == key_contrast
+                    && *veils == key_veils.as_slice()
                     && *primitives == key_primitives.as_slice()
                     && *backdrops == key_backdrops.as_slice()
             }
@@ -440,14 +386,17 @@ impl SegmentInputs<'_> {
                     boxes,
                     composition_id,
                     decorations,
+                    windows,
                 },
                 SegmentKey::Chrome {
                     boxes: key_boxes,
                     composition_id: key_id,
                     decorations: key_decorations,
+                    windows: key_windows,
                 },
             ) => {
                 composition_id == key_id
+                    && *windows == key_windows.as_slice()
                     && *boxes == key_boxes.as_slice()
                     && *decorations == key_decorations.as_slice()
             }
@@ -466,22 +415,18 @@ impl SegmentInputs<'_> {
                 high_contrast,
                 background_id,
                 primitives,
-                contour_charts,
-                magnetic_fields,
-                optics_split,
             } => SegmentKey::Background {
                 high_contrast: *high_contrast,
                 background_id: *background_id,
                 primitives: primitives.to_vec(),
-                contour_charts: contour_charts.to_vec(),
-                magnetic_fields: magnetic_fields.to_vec(),
-                optics_split: *optics_split,
             },
             Self::Primitives {
                 high_contrast,
                 primitives,
                 backdrops,
+                veils,
             } => SegmentKey::Primitives {
+                veils: veils.to_vec(),
                 high_contrast: *high_contrast,
                 primitives: primitives.to_vec(),
                 backdrops: backdrops.to_vec(),
@@ -490,7 +435,9 @@ impl SegmentInputs<'_> {
                 boxes,
                 composition_id,
                 decorations,
+                windows,
             } => SegmentKey::Chrome {
+                windows: windows.to_vec(),
                 boxes: boxes.to_vec(),
                 composition_id: *composition_id,
                 decorations: decorations.to_vec(),
@@ -547,6 +494,21 @@ impl BuiltScene {
             })
             && self.layers == other.layers
             && self.root == other.root
+    }
+
+    /// Sorted, deduplicated window IDs that have at least one `window_chrome_group` node in
+    /// this retained scene, matching what `seeddesk-renderer::window_chrome` finds when carrying
+    /// moving chrome.
+    fn chrome_windows(&self) -> Vec<u64> {
+        let mut windows = std::collections::BTreeSet::new();
+        for segment in self.segments.iter().flatten() {
+            for node in &segment.nodes {
+                if let Some((window, _)) = window_chrome_of(node.id.0) {
+                    windows.insert(window);
+                }
+            }
+        }
+        windows.into_iter().collect()
     }
 
     fn private_input_only(&self) -> Self {
@@ -630,6 +592,7 @@ fn payload_eq(a: &RetainedScenePayload, b: &RetainedScenePayload) -> bool {
         && a.revision == b.revision
         && a.is_full_reset == b.is_full_reset
         && a.has_active_animations == b.has_active_animations
+        && a.chrome_windows == b.chrome_windows
         && (Arc::ptr_eq(&a.delta_bytes, &b.delta_bytes) || a.delta_bytes == b.delta_bytes)
 }
 
@@ -741,12 +704,14 @@ impl RetainedSlot {
             },
         };
 
+        let chrome_windows = scene.chrome_windows();
         let payload = RetainedScenePayload {
             scene_id: scene_id_u32,
             revision,
             is_full_reset,
             has_active_animations,
             delta_bytes: Arc::from(bytes),
+            chrome_windows,
         };
         if payload.validate().is_err() {
             return None;
@@ -835,7 +800,7 @@ pub(super) fn checkpoint_is_current(checkpoint: &RetainedCheckpoint) -> bool {
 
 #[cfg(test)]
 pub(super) fn coalesced_solid_count(solids: &[SolidSceneElement]) -> usize {
-    chrome_paint_order(solids, &[], &[]).len()
+    chrome_paint_order(solids, &[], &[], &[]).len()
 }
 
 #[cfg(test)]
@@ -844,6 +809,8 @@ pub(super) enum PaintedChrome {
     Solid(RectF),
     Plate(RectF),
     Raster(String),
+    /// The group of one window's chrome, by its id.
+    Window(u64, Vec<PaintedChrome>),
 }
 
 #[cfg(test)]
@@ -851,38 +818,52 @@ pub(super) fn chrome_paint_order(
     solids: &[SolidSceneElement],
     rasters: &[RasterSceneElement],
     boxes: &[SceneBox],
+    windows: &[WindowChrome],
 ) -> Vec<PaintedChrome> {
+    fn painted(
+        nodes: &[SceneNode],
+        id: NodeId,
+        rasters: &[RasterSceneElement],
+    ) -> Vec<PaintedChrome> {
+        let node = nodes
+            .iter()
+            .find(|node| node.id == id)
+            .expect("emitted node exists");
+        match &node.kind {
+            NodeKind::SolidRuns { runs, .. } => runs
+                .iter()
+                .map(|run| PaintedChrome::Solid(run.rect))
+                .collect(),
+            NodeKind::SdfBox { bounds, .. } => vec![PaintedChrome::Plate(*bounds)],
+            NodeKind::Image { resource_id, .. } => rasters
+                .iter()
+                .map(|raster| &raster.image.id)
+                .find(|image| fnv1a_64(image.as_bytes()).max(1) == resource_id.0)
+                .map(|image| PaintedChrome::Raster(image.clone()))
+                .into_iter()
+                .collect(),
+            NodeKind::Group { children, .. } => vec![PaintedChrome::Window(
+                id.0,
+                children
+                    .iter()
+                    .flat_map(|child| painted(nodes, *child, rasters))
+                    .collect(),
+            )],
+            other => panic!("unexpected chrome node {other:?}"),
+        }
+    }
     let mut builder = TreeBuilder::new(SEG_CHROME, 0, SceneBudget::default());
     let mut out = Vec::new();
-    emit_chrome(&mut builder, solids, rasters, boxes, &[], &mut out);
-    let images: std::collections::HashMap<u64, &str> = rasters
-        .iter()
-        .map(|raster| {
-            (
-                fnv1a_64(raster.image.id.as_bytes()).max(1),
-                raster.image.id.as_str(),
-            )
-        })
-        .collect();
+    emit_chrome(
+        &mut builder,
+        solids,
+        rasters,
+        boxes,
+        (&[], windows),
+        &mut out,
+    );
     out.iter()
-        .flat_map(|id| {
-            let node = builder
-                .nodes
-                .iter()
-                .find(|node| node.id == *id)
-                .expect("emitted node exists");
-            match &node.kind {
-                NodeKind::SolidRuns { runs, .. } => runs
-                    .iter()
-                    .map(|run| PaintedChrome::Solid(run.rect))
-                    .collect::<Vec<_>>(),
-                NodeKind::SdfBox { bounds, .. } => vec![PaintedChrome::Plate(*bounds)],
-                NodeKind::Image { resource_id, .. } => {
-                    vec![PaintedChrome::Raster(images[&resource_id.0].to_owned())]
-                }
-                other => panic!("unexpected chrome node {other:?}"),
-            }
-        })
+        .flat_map(|id| painted(&builder.nodes, *id, rasters))
         .collect()
 }
 
@@ -909,14 +890,82 @@ pub(super) fn restore_session_checkpoint(checkpoint: RetainedCheckpoint) {
     });
 }
 
-/// Builds and diffs visible (SceneId(1)) and privacy-filtered capture (SceneId(2)) scenes into
-/// state.appearance.gpu_scene, reusing unchanged static segments and leaving the session untouched
-/// on no-ops.
+/// Part of one window's chrome among the visible scene's shell art, by its
+/// places in the front-to-back lists of solids, boxes, backdrops and rasters.
+///
+/// Its nodes go under a group of their own, whose id names the window
+/// ([`window_chrome_group`]). A renderer that moves, fades or bends the window
+/// finds its title bar, frame and ring there and takes them along.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct WindowChrome {
+    pub(super) owner: ChromeOwner,
+    pub(super) solids: std::ops::Range<usize>,
+    pub(super) boxes: std::ops::Range<usize>,
+    pub(super) backdrops: std::ops::Range<usize>,
+    pub(super) rasters: Vec<usize>,
+}
+
+/// Whose chrome a run of the shell's art is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ChromeOwner {
+    /// `part` of a window's chrome ([`window_chrome_group`]).
+    Window(u64, WindowChromePart),
+    /// The panel bar of the output at this index ([`panel_bar_group`]), which a theme's chrome
+    /// slot decorates at the bar's own depth.
+    PanelBar(u32),
+}
+
+impl ChromeOwner {
+    /// The group its nodes go under, if it can have one.
+    pub(super) const fn group(self) -> Option<u64> {
+        match self {
+            Self::Window(window, part) => window_chrome_group(window, part),
+            Self::PanelBar(output) => Some(panel_bar_group(output)),
+        }
+    }
+}
+
+/// The backdrops of `scene_backdrops` one window's chrome placed.
+#[derive(Clone, Debug, PartialEq)]
+struct WindowVeil {
+    window: u64,
+    backdrops: std::ops::Range<usize>,
+}
+
+fn window_veils(chrome: &[WindowChrome]) -> Vec<WindowVeil> {
+    chrome
+        .iter()
+        .filter(|run| !run.backdrops.is_empty())
+        .filter_map(|run| match run.owner {
+            ChromeOwner::Window(window, _) => Some(WindowVeil {
+                window,
+                backdrops: run.backdrops.clone(),
+            }),
+            ChromeOwner::PanelBar(_) => None,
+        })
+        .collect()
+}
+
+/// [`emit_composed_scenes`] of a scene naming no window's chrome.
+#[cfg(test)]
 pub(super) fn emit_desktop_scenes(
     state: &mut DesktopState,
     scene_drawn: &[shown_text::Drawn],
     capture_drawn: &[shown_text::Drawn],
     background_drawn: &[shown_text::Drawn],
+) {
+    emit_composed_scenes(state, scene_drawn, capture_drawn, background_drawn, &[]);
+}
+
+/// Builds and diffs visible (SceneId(1)) and privacy-filtered capture (SceneId(2)) scenes into
+/// state.appearance.gpu_scene, reusing unchanged static segments and leaving the session untouched
+/// on no-ops.
+pub(super) fn emit_composed_scenes(
+    state: &mut DesktopState,
+    scene_drawn: &[shown_text::Drawn],
+    capture_drawn: &[shown_text::Drawn],
+    background_drawn: &[shown_text::Drawn],
+    window_chrome: &[WindowChrome],
 ) {
     let generation = generation_state(state);
     let locked = generation.locked() || state.appearance.lock_screen;
@@ -929,7 +978,7 @@ pub(super) fn emit_desktop_scenes(
     let high_contrast = seeddesk_ui::appearance::high_contrast();
     let screen_effects_on = seeddesk_ui::appearance::screen_effects();
     let reduced_motion = seeddesk_ui::appearance::reduced_motion();
-    let on_battery = super::screen_effect::on_battery(state);
+    let on_battery = super::backgrounds::on_battery(state);
 
     let motion_snapshot = super::shell_motion::retained_motion_snapshot(state);
     let bends_snapshot = super::window_bend::retained_bends_snapshot();
@@ -945,25 +994,6 @@ pub(super) fn emit_desktop_scenes(
     } else {
         super::pointer_flair::retained_flair_snapshot(state)
     };
-    let screen_fx = if exclusive || has_credentials || high_contrast || !screen_effects_on {
-        Vec::new()
-    } else {
-        super::screen_effect::active_materials(on_battery)
-    };
-    let living_bg = if exclusive || high_contrast || !screen_effects_on {
-        None
-    } else {
-        super::living_background::active_material(state)
-    };
-    let (contour_charts, magnetic_fields) =
-        if locked || high_contrast || reduced_motion || !screen_effects_on {
-            (Vec::new(), Vec::new())
-        } else {
-            (
-                super::contours::active_charts(),
-                super::magnetism::active_fields(),
-            )
-        };
     let allow_particles = !exclusive
         && !has_credentials
         && !high_contrast
@@ -978,12 +1008,46 @@ pub(super) fn emit_desktop_scenes(
     let bundle = theme
         .bundle
         .as_ref()
-        .filter(|_| !exclusive && !has_credentials && !high_contrast && screen_effects_on)
+        .filter(|bundle| {
+            !exclusive
+                && !has_credentials
+                && !high_contrast
+                && screen_effects_on
+                && (!bundle.materials.is_empty() || bundle.accent.is_some())
+        })
         .map(|bundle| ThemeBundleInputs {
             theme_name: &theme.name,
             bundle,
         });
-    let shows_built_in_bg = super::living_background::shows_built_in(state);
+    let shows_built_in_bg = super::backgrounds::shows_built_in(state);
+    // Group panel-bar chrome only for themes whose WebAssembly module can decorate a panel-bar
+    // chrome slot, and group per-window chrome whenever a theme either runs a module or defines
+    // window motion (so the render daemon can carry SSD title bars with window transitions and
+    // `effect_material` shaders without falling back to `ShellArtPresented`). Original has neither,
+    // keeping its retained scene unchanged.
+    let has_wasm_chrome = !exclusive
+        && !has_credentials
+        && !high_contrast
+        && screen_effects_on
+        && theme
+            .bundle
+            .as_ref()
+            .is_some_and(|bundle| bundle.wasm.is_some());
+    let has_window_chrome =
+        !exclusive && !has_credentials && (has_wasm_chrome || theme.motion.has_window_motion());
+    let filtered_chrome: Vec<WindowChrome>;
+    let window_chrome: &[WindowChrome] = if has_wasm_chrome {
+        window_chrome
+    } else if has_window_chrome {
+        filtered_chrome = window_chrome
+            .iter()
+            .filter(|entry| matches!(entry.owner, ChromeOwner::Window(..)))
+            .cloned()
+            .collect();
+        &filtered_chrome
+    } else {
+        &[]
+    };
 
     let now_ns = motion_snapshot.now_micros.saturating_mul(1_000);
 
@@ -1004,18 +1068,15 @@ pub(super) fn emit_desktop_scenes(
             private_input,
             high_contrast,
             reduced_motion,
-            screen_effects_on,
+            on_battery,
             allow_particles,
             motion: &motion_snapshot,
             bends: &bends_snapshot,
             title_sweep,
             pointer_flair: pointer_flair.as_ref(),
-            screen_fx: &screen_fx,
-            living_bg: living_bg.as_ref(),
-            contour_charts: &contour_charts,
-            magnetic_fields: &magnetic_fields,
             shows_built_in_bg,
             bundle,
+            window_chrome,
         },
         visible_previous.as_deref(),
     );
@@ -1036,10 +1097,8 @@ pub(super) fn emit_desktop_scenes(
                 private_input,
                 high_contrast,
                 reduced_motion,
+                on_battery,
                 motion: &motion_snapshot,
-                contour_charts: &contour_charts,
-                magnetic_fields: &magnetic_fields,
-                living_bg: living_bg.as_ref().filter(|_| !has_credentials),
                 shows_built_in_bg,
                 bundle,
             },
@@ -1113,12 +1172,14 @@ pub(super) fn active_theme_hint(
     } else {
         (None, false)
     };
+    let event_sounds = seeddesk_ui::appearance::event_sounds();
     let hint = ActiveThemeHint {
         reference: theme.name.clone(),
         commit,
         preview,
         high_contrast,
         reduce_motion,
+        event_sounds,
     };
     if hint.validate().is_ok() {
         hint
@@ -1129,6 +1190,7 @@ pub(super) fn active_theme_hint(
             preview: false,
             high_contrast,
             reduce_motion,
+            event_sounds,
         }
     }
 }
@@ -1141,21 +1203,18 @@ struct VisibleBuildInputs<'a> {
     private_input: bool,
     high_contrast: bool,
     reduced_motion: bool,
-    screen_effects_on: bool,
+    on_battery: bool,
     allow_particles: bool,
     motion: &'a RetainedMotionSnapshot,
     bends: &'a [RetainedWindowBend],
     title_sweep: Option<TitleSweepSnapshot>,
     pointer_flair: Option<&'a RetainedPointerFlairSnapshot>,
-    screen_fx: &'a [ActiveScreenEffect],
-    living_bg: Option<&'a ActiveLivingBackground>,
-    contour_charts: &'a [ActiveContourChartOutput],
-    magnetic_fields: &'a [ActiveMagneticFieldOutput],
     /// Whether some display shows the theme's own background rather than a
     /// picture or colour the person chose, which is drawn above the theme's
     /// desktop layer and would hide it.
     shows_built_in_bg: bool,
     bundle: Option<ThemeBundleInputs<'a>>,
+    window_chrome: &'a [WindowChrome],
 }
 
 #[derive(Clone, Copy)]
@@ -1172,10 +1231,8 @@ struct CaptureBuildInputs<'a> {
     private_input: bool,
     high_contrast: bool,
     reduced_motion: bool,
+    on_battery: bool,
     motion: &'a RetainedMotionSnapshot,
-    contour_charts: &'a [ActiveContourChartOutput],
-    magnetic_fields: &'a [ActiveMagneticFieldOutput],
-    living_bg: Option<&'a ActiveLivingBackground>,
     shows_built_in_bg: bool,
     bundle: Option<ThemeBundleInputs<'a>>,
 }
@@ -1395,6 +1452,55 @@ impl<'p> SceneAssembler<'p> {
         );
     }
 
+    /// Emits a hidden empty group (`GROUP_MATERIAL_ENV`) whose translation carries
+    /// `(day, rain, screen_post_still)` for the renderer's `mp.env` and battery-still policy
+    /// without clobbering any author `MaterialPass::uniforms[0..16]` slot.
+    fn material_env(
+        &mut self,
+        state: &DesktopState,
+        bundle: ThemeBundleInputs<'_>,
+        screen_post_still: bool,
+    ) {
+        if self.used >= self.budget.max_nodes {
+            return;
+        }
+        let has_living_bg = bundle
+            .bundle
+            .materials
+            .iter()
+            .any(|m| m.role == BundleMaterialRole::LivingBackground);
+        let has_rain_bg = bundle
+            .bundle
+            .materials
+            .iter()
+            .any(|m| m.role == BundleMaterialRole::LivingBackground && m.uses_rain);
+        let day = if has_living_bg {
+            super::backgrounds::day_of(generation_state(state).clock)
+        } else {
+            0.5
+        };
+        let rain = has_rain_bg && raining_now();
+        self.used += 1;
+        let mut node = group_node(
+            GROUP_MATERIAL_ENV,
+            GroupSpec {
+                transform: Transform3D::translation(
+                    day.clamp(0.0, 1.0),
+                    if rain { 1.0 } else { 0.0 },
+                    if screen_post_still { 1.0 } else { 0.0 },
+                ),
+                clip: None,
+                opacity: 1.0,
+                tile_cache: TileCacheHint::Auto,
+                children: Vec::new(),
+                animations: Vec::new(),
+            },
+        );
+        node.visible = false;
+        self.layers.push(node);
+        self.root_children.push(GROUP_MATERIAL_ENV);
+    }
+
     fn finish(self, root_transform: Transform3D) -> BuiltScene {
         let transform = if root_transform.is_finite() {
             root_transform
@@ -1485,23 +1591,11 @@ fn build_visible_scene(
     let desktop_bundle = inputs
         .bundle
         .filter(|_| inputs.shows_built_in_bg && !inputs.private_input);
-    let wave_fields = if inputs.exclusive
-        || inputs.locked
-        || inputs.high_contrast
-        || inputs.reduced_motion
-        || !inputs.screen_effects_on
-    {
-        Vec::new()
-    } else {
-        super::living_background::active_wave_fields()
-    };
     emit_living_background_layer(
         &mut a,
         state,
         desktop_rect,
         LivingBackgroundLayerInputs {
-            living_bg: inputs.living_bg,
-            wave_fields: &wave_fields,
             desktop_bundle,
             reduced_motion: inputs.reduced_motion,
             include_ping_pong: true,
@@ -1510,82 +1604,21 @@ fn build_visible_scene(
     );
 
     if !inputs.locked {
-        let active_optics = if inputs.exclusive
-            || inputs.high_contrast
-            || inputs.reduced_motion
-            || !inputs.screen_effects_on
-        {
-            Vec::new()
-        } else {
-            super::optics::active()
-        };
-        if active_optics.is_empty() {
-            let children = a.segment(
-                SEG_BACKGROUND,
-                SegmentInputs::Background {
-                    high_contrast: inputs.high_contrast,
-                    background_id: state.background_id,
-                    primitives: &gpu.background,
-                    contour_charts: inputs.contour_charts,
-                    magnetic_fields: inputs.magnetic_fields,
-                    optics_split: false,
-                },
-                |b, out| {
-                    emit_background(
-                        b,
-                        state,
-                        inputs.high_contrast,
-                        inputs.contour_charts,
-                        inputs.magnetic_fields,
-                        out,
-                    )
-                },
-            );
-            a.layer(
-                GROUP_BACKGROUND_GRID,
-                TileCacheHint::Cache,
-                children,
-                &[SEG_BACKGROUND],
-            );
-        } else {
-            let art = a.segment(
-                SEG_BACKGROUND_ART,
-                SegmentInputs::Background {
-                    high_contrast: inputs.high_contrast,
-                    background_id: state.background_id,
-                    primitives: &gpu.background,
-                    contour_charts: &[],
-                    magnetic_fields: &[],
-                    optics_split: true,
-                },
-                |b, out| emit_background_under_optics(b, state, inputs.high_contrast, out),
-            );
-            let beams = a.segment(SEG_OPTICS, SegmentInputs::Dynamic, |b, out| {
-                emit_optics_nodes(b, &active_optics, out);
-            });
-            let icons = a.segment(
-                SEG_BACKGROUND,
-                SegmentInputs::Background {
-                    high_contrast: inputs.high_contrast,
-                    background_id: state.background_id,
-                    primitives: &[],
-                    contour_charts: &[],
-                    magnetic_fields: &[],
-                    optics_split: true,
-                },
-                |b, out| emit_background_over_optics(b, state, out),
-            );
-            let mut children = Vec::with_capacity(art.len() + beams.len() + icons.len());
-            children.extend(art);
-            children.extend(beams);
-            children.extend(icons);
-            a.layer(
-                GROUP_BACKGROUND_GRID,
-                TileCacheHint::Dynamic,
-                children,
-                &[SEG_BACKGROUND_ART, SEG_OPTICS, SEG_BACKGROUND],
-            );
-        }
+        let children = a.segment(
+            SEG_BACKGROUND,
+            SegmentInputs::Background {
+                high_contrast: inputs.high_contrast,
+                background_id: state.background_id,
+                primitives: &gpu.background,
+            },
+            |b, out| emit_background(b, state, inputs.high_contrast, out),
+        );
+        a.layer(
+            GROUP_BACKGROUND_GRID,
+            TileCacheHint::Cache,
+            children,
+            &[SEG_BACKGROUND],
+        );
     }
 
     particle_layer(
@@ -1604,7 +1637,6 @@ fn build_visible_scene(
                 state,
                 inputs.motion,
                 inputs.bends,
-                inputs.screen_effects_on && !inputs.high_contrast,
                 inputs.reduced_motion,
                 out,
             );
@@ -1618,17 +1650,19 @@ fn build_visible_scene(
     }
 
     {
+        let veils = window_veils(inputs.window_chrome);
         let children = a.segment(
             SEG_PRIMITIVES,
             SegmentInputs::Primitives {
                 high_contrast: inputs.high_contrast,
                 primitives: &gpu.scene,
                 backdrops: &gpu.scene_backdrops,
+                veils: &veils,
             },
             |b, out| {
                 emit_shell_primitives(
                     b,
-                    (&gpu.scene, &gpu.scene_backdrops),
+                    (&gpu.scene, &gpu.scene_backdrops, &veils),
                     inputs.high_contrast,
                     out,
                 );
@@ -1661,6 +1695,7 @@ fn build_visible_scene(
                 boxes: &gpu.scene_boxes,
                 composition_id: state.scene_id,
                 decorations: &gpu.scene_decorations,
+                windows: inputs.window_chrome,
             },
             |b, out| {
                 emit_chrome(
@@ -1668,7 +1703,7 @@ fn build_visible_scene(
                     &state.scene,
                     &state.scene_rasters,
                     &gpu.scene_boxes,
-                    &gpu.scene_decorations,
+                    (&gpu.scene_decorations, inputs.window_chrome),
                     out,
                 )
             },
@@ -1767,7 +1802,7 @@ fn build_visible_scene(
                     b,
                     (foreground, &[]),
                     &[],
-                    &[],
+                    (&[], &[]),
                     (TAG_FOREGROUND_SOLID, TAG_SHELL_RASTER),
                     (MAX_LEGACY_SOLID_NODES / 4, 0),
                     out,
@@ -1791,7 +1826,7 @@ fn build_visible_scene(
                     b,
                     (&overlay.elements, &[]),
                     &overlay.boxes,
-                    &all_decorative,
+                    (&all_decorative, &[]),
                     (DESKTOP_DECORATION_TAG, TAG_SHELL_RASTER),
                     (MAX_LEGACY_SOLID_NODES / 4, 0),
                     out,
@@ -1809,29 +1844,15 @@ fn build_visible_scene(
         );
     }
 
-    if (!inputs.screen_fx.is_empty() || inputs.bundle.is_some()) && !desktop_rect.is_empty() {
+    if let Some(bundle) = inputs.bundle.filter(|_| !desktop_rect.is_empty()) {
         let children = a.segment(SEG_SCREEN_EFFECT, SegmentInputs::Dynamic, |b, out| {
-            for (index, fx) in inputs.screen_fx.iter().enumerate() {
-                out.extend(push_screen_effect(
-                    b,
-                    fx,
-                    index,
-                    desktop_rect,
-                    inputs.reduced_motion,
-                ));
-            }
-            if let Some(bundle) = inputs.bundle {
-                emit_bundle_materials(
-                    b,
-                    bundle,
-                    desktop_rect,
-                    inputs.reduced_motion,
-                    BundleLayer::ScreenPost,
-                    true,
-                    true,
-                    out,
-                );
-            }
+            emit_bundle_screen_posts(
+                b,
+                state,
+                bundle,
+                inputs.reduced_motion || inputs.on_battery,
+                out,
+            );
         });
         a.layer(
             GROUP_SCREEN_EFFECT,
@@ -1839,157 +1860,14 @@ fn build_visible_scene(
             children,
             &[SEG_SCREEN_EFFECT],
         );
+        a.material_env(state, bundle, inputs.reduced_motion || inputs.on_battery);
     }
 
     // Visible scene carries magnification transform when active (capture NEVER does).
     a.finish(magnification_transform(state))
 }
 
-fn push_screen_effect(
-    b: &mut TreeBuilder,
-    fx: &ActiveScreenEffect,
-    layer_index: usize,
-    desktop_rect: RectF,
-    reduced_motion: bool,
-) -> Option<NodeId> {
-    let id = b.alloc_id(
-        TAG_SCREEN_FX_PASS,
-        combine_hash(fnv1a_64(fx.material_uri.as_bytes()), layer_index as u64),
-    );
-    let mut node = SceneNode::new(
-        id,
-        NodeKind::MaterialPass {
-            bounds: desktop_rect,
-            shader_id: if fx.still {
-                still_material_shader_id(&fx.material_uri)
-            } else {
-                material_shader_id(&fx.material_uri)
-            },
-            uniforms: fx.uniforms,
-            inputs: vec![MaterialInput::Backdrop],
-            ping_pong_id: None,
-            quality_cost: fx.quality_cost,
-        },
-    );
-    if fx.animated && !reduced_motion {
-        keep_drawing_with_the_clock(&mut node, 15);
-    }
-    if fx.pointer_reactive && !reduced_motion {
-        for (slot, source) in [
-            (13, seeddesk_scene::LiveSource::PointerX),
-            (14, seeddesk_scene::LiveSource::PointerY),
-        ] {
-            node.animations.push(AnimationBinding {
-                property: AnimatableProperty::Uniform(slot),
-                track: AnimationTrack::Live {
-                    source,
-                    scale: 1.0,
-                    bias: 0.0,
-                    min: None,
-                    max: None,
-                },
-            });
-        }
-    }
-    b.push_leaf(node)
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum BundleLayer {
-    /// The living-background layer, behind the desktop's art and every
-    /// window: background, surface and simulation materials.
-    Desktop,
-    ScreenPost,
-}
-
-/// The layer a bundle material's role composes it in, or nothing for a
-/// window effect, which draws through a window's own transition.
-fn bundle_layer(role: BundleMaterialRole) -> Option<BundleLayer> {
-    match role {
-        BundleMaterialRole::LivingBackground
-        | BundleMaterialRole::SurfaceMaterial
-        | BundleMaterialRole::PingPongSim => Some(BundleLayer::Desktop),
-        BundleMaterialRole::ScreenPost => Some(BundleLayer::ScreenPost),
-        BundleMaterialRole::WindowEffect => None,
-    }
-}
-
-/// The uniforms SeedDesk's own themes draw their bundle materials with
-/// (`seeddesk-render`'s `SHIPPED_MATERIALS`), or sixteen zeros for a material
-/// another theme brings, which its author writes against.
-fn bundle_material_uniforms(theme_name: &str, material_id: &str) -> [f32; 16] {
-    match (theme_name, material_id) {
-        ("paper", "paper-rag-fiber") => [
-            0.035, 0.026, 0.012, 0.0, // lamp warmth
-            0.2, 0.1, 0.9, 0.03, // lamp position, reach, fibre strength
-            0.96, 0.93, 0.86, 1.0, // the sheet with nothing below it
-            0.0, 0.0, 0.0, 0.0,
-        ],
-        ("sci-fi", "scifi-holo-grid") => [
-            0.0, 0.03, 0.045, 0.0, // cyan lift
-            8.0, 0.16, 6.0, 0.35, // grid pitch, grid strength, rim width, rim strength
-            48.0, 1.5, 0.0, 0.0, // pointer reach, sweep speed
-            0.0, 0.0, 0.0, 0.0,
-        ],
-        ("sci-fi", "scifi-phosphor-trail") => [
-            0.0, 0.0, 0.0, 0.0, // only the pointer feeds the trail
-            0.92, 10.0, 1.0, 0.0, // decay, beam radius, beam strength
-            0.25, 1.0, 0.85, 1.0, // beam colour
-            0.0, 0.0, 0.0, 0.0,
-        ],
-        ("conversation-pit", "pit-warm-weave") => [
-            0.04, 0.022, 0.006, 0.0, // amber lift
-            6.0, 0.05, 1.0, 0.0, // weave pitch, sheen, lamp strength
-            1.0, 0.72, 0.38, 0.0, // lamp colour at the top
-            0.93, 0.87, 0.78, 1.0, // the cloth with nothing below it
-        ],
-        ("kintsugi", "kintsugi-lacquer-gold") => [
-            0.018, 0.013, 0.004, 0.0, // warm lacquer gold lift
-            6.0, 0.14, 5.0, 0.28, // nashiji pitch, speck strength, rim width, rim strength
-            56.0, 0.94, 0.74, 0.28, // pointer reach, gold RGB
-            0.07, 0.06, 0.05, 1.0, // obsidian lacquer with nothing below it
-        ],
-        ("kintsugi", "kintsugi-gold-ripple") => [
-            0.0, 0.0, 0.0, 0.0, // only the pointer feeds the trail
-            0.91, 11.0, 1.0, 0.0, // decay, beam radius, beam strength
-            0.98, 0.80, 0.34, 1.0, // molten gold beam colour
-            0.0, 0.0, 0.0, 0.0,
-        ],
-        ("vitrail", "vitrail-leaded-prism") => [
-            0.008, 0.014, 0.026, 0.0, // sapphire glass lift
-            24.0, 0.12, 6.0, 0.30, // quarry pitch, lead sheen, rim width, rim strength
-            64.0, 0.41, 0.65, 1.0, // pointer reach, Chartres sapphire RGB
-            0.05, 0.07, 0.14, 1.0, // cathedral midnight sapphire with nothing below it
-        ],
-        ("vitrail", "vitrail-caustic-trail") => [
-            0.0, 0.0, 0.0, 0.0, // only the pointer feeds the trail
-            0.92, 12.0, 1.0, 0.0, // decay, beam radius, beam strength
-            0.52, 0.76, 1.0, 1.0, // crystal sapphire-white beam colour
-            0.0, 0.0, 0.0, 0.0,
-        ],
-        _ => [0.0; 16],
-    }
-}
-
-/// Returns (moves_with_clock, follows_pointer) when motion is allowed: simulations always move and
-/// track, while among surfaces only Sci-Fi's grid moves (Paper and Conversation Pit stay idle).
-/// Live pointer uniform bindings (13, 14) are emitted only for SeedDesk's own themes so repository
-/// themes go through the render daemon's mp.pointer gate.
-fn bundle_material_motion(theme_name: &str, material: &BundleMaterial) -> (bool, bool) {
-    match material.role {
-        BundleMaterialRole::PingPongSim => (true, true),
-        BundleMaterialRole::SurfaceMaterial => (
-            (theme_name == "sci-fi" && material.id == "scifi-holo-grid")
-                || (theme_name == "vitrail" && material.id == "vitrail-leaded-prism"),
-            theme_name == "vitrail" && material.id == "vitrail-leaded-prism",
-        ),
-        _ => (false, false),
-    }
-}
-
 struct LivingBackgroundLayerInputs<'a> {
-    living_bg: Option<&'a ActiveLivingBackground>,
-    wave_fields: &'a [super::living_background::ActiveWaveFieldOutput],
     desktop_bundle: Option<ThemeBundleInputs<'a>>,
     reduced_motion: bool,
     include_ping_pong: bool,
@@ -2002,102 +1880,35 @@ fn emit_living_background_layer(
     desktop_rect: RectF,
     inputs: LivingBackgroundLayerInputs<'_>,
 ) {
-    if (inputs.living_bg.is_none()
-        && inputs.wave_fields.is_empty()
-        && inputs.desktop_bundle.is_none())
-        || desktop_rect.is_empty()
-    {
+    let Some(bundle) = inputs.desktop_bundle.filter(|_| !desktop_rect.is_empty()) else {
         return;
-    }
+    };
     let children = a.segment(SEG_LIVING_BACKGROUND, SegmentInputs::Dynamic, |b, out| {
-        if let Some(bg) = inputs.living_bg {
-            // The broker evaluates seeddesk_background in each output's
-            // local coordinates. A desktop-wide quad changes both the
-            // aspect ratio and phase whenever a moving window hands off.
-            for (index, rect) in state.outputs.iter().copied().enumerate() {
-                if state
-                    .displays
-                    .get(index)
-                    .is_some_and(|d| d.mirror_of.is_some())
-                    || !super::living_background::output_shows_built_in(state, index)
-                    || rect.width <= 0
-                    || rect.height <= 0
-                {
-                    continue;
-                }
-                let uniforms = bg.uniforms;
-                let id = b.alloc_id(TAG_LIVING_BG_PASS, fnv1a_64(bg.material_uri.as_bytes()));
-                let moving = bg.animated && !inputs.reduced_motion;
-                let mut node = SceneNode::new(
-                    id,
-                    NodeKind::MaterialPass {
-                        bounds: logical_rect_to_rect_f(rect),
-                        shader_id: if moving {
-                            material_shader_id(&bg.material_uri)
-                        } else {
-                            still_material_shader_id(&bg.material_uri)
-                        },
-                        uniforms,
-                        inputs: Vec::new(),
-                        ping_pong_id: None,
-                        quality_cost: bg.quality_cost,
-                    },
-                );
-                if moving && inputs.keep_clock_alive {
-                    keep_drawing_with_the_clock(&mut node, 15);
-                }
-                out.extend(b.push_leaf(node));
-            }
-        }
-        for wf in inputs.wave_fields {
-            let mut key_bytes = [0u8; 24];
-            key_bytes[0..8].copy_from_slice(&wf.epoch.to_le_bytes());
-            key_bytes[8..12].copy_from_slice(&wf.output.x.to_le_bytes());
-            key_bytes[12..16].copy_from_slice(&wf.output.y.to_le_bytes());
-            key_bytes[16..20].copy_from_slice(&wf.output.width.to_le_bytes());
-            key_bytes[20..24].copy_from_slice(&wf.output.height.to_le_bytes());
-            let id = b.alloc_id(TAG_WAVE_FIELD, fnv1a_64(&key_bytes));
-            let node = SceneNode::new(
-                id,
-                NodeKind::WaveField {
-                    bounds: logical_rect_to_rect_f(wf.output),
-                    base: straight_rgba(wf.base),
-                    crest: straight_rgba(wf.field.crest.to_rgba()),
-                    swell: straight_rgba(wf.field.swell.to_rgba()),
-                    trough: straight_rgba(wf.field.trough.to_rgba()),
-                    speed: wf.field.speed,
-                    damping: wf.field.damping,
-                    displacement: wf.field.displacement,
-                    walls: wf
-                        .walls
-                        .iter()
-                        .copied()
-                        .map(logical_rect_to_rect_f)
-                        .collect(),
-                },
-            );
-            out.extend(b.push_leaf(node));
-        }
-        if let Some(bundle) = inputs.desktop_bundle {
-            emit_bundle_materials(
-                b,
-                bundle,
-                desktop_rect,
-                inputs.reduced_motion,
-                BundleLayer::Desktop,
-                inputs.include_ping_pong,
-                inputs.keep_clock_alive,
-                out,
-            );
-            emit_bundle_accents(
-                b,
-                bundle,
-                &state.outputs,
-                |index| super::living_background::output_shows_built_in(state, index),
-                inputs.reduced_motion,
-                out,
-            );
-        }
+        emit_bundle_living_backgrounds(
+            b,
+            state,
+            bundle,
+            inputs.reduced_motion,
+            inputs.keep_clock_alive,
+            out,
+        );
+        emit_bundle_surface_materials(
+            b,
+            bundle,
+            desktop_rect,
+            inputs.reduced_motion,
+            inputs.include_ping_pong,
+            inputs.keep_clock_alive,
+            out,
+        );
+        emit_bundle_accents(
+            b,
+            bundle,
+            &state.outputs,
+            |index| super::backgrounds::output_shows_built_in(state, index),
+            inputs.reduced_motion,
+            out,
+        );
     });
     a.layer(
         GROUP_LIVING_BACKGROUND,
@@ -2107,39 +1918,110 @@ fn emit_living_background_layer(
     );
 }
 
-/// Emits a MaterialPass per bundle material in layer order; under Reduce motion, non-persistent
-/// materials are omitted and the rest are drawn still. Captures omit `PingPongSim` pointer trails
-/// and skip clock keep-alive bindings while still evaluating timed shaders at capture time.
-/// Live pointer uniforms (13, 14) are bound only for SeedDesk themes because the desktop lacks
-/// repository trust; external themes read mp.pointer if the render daemon permits screen access.
-#[allow(clippy::too_many_arguments)]
-fn emit_bundle_materials(
+/// What a bundle pass of `material` reads: the simulation it declares in `read_ping_pong_id`
+/// first, as `input0`, then what its role reads of its own.
+fn bundle_pass_inputs(material: &BundleMaterial, own: Vec<MaterialInput>) -> Vec<MaterialInput> {
+    match material.read_ping_pong_id {
+        Some(id) => std::iter::once(MaterialInput::PingPong(id))
+            .chain(own)
+            .collect(),
+        None => own,
+    }
+}
+
+/// Emits each `LivingBackground` bundle material per non-mirrored display showing the built-in
+/// background, preserving all 16 author `uniforms` intact (the engine feeds `mp.base_color` from
+/// `background_rgba`, `mp.env` from `GROUP_MATERIAL_ENV`, and `mp.pointer` directly).
+fn emit_bundle_living_backgrounds(
     b: &mut TreeBuilder,
+    state: &DesktopState,
     bundle: ThemeBundleInputs<'_>,
-    bounds: RectF,
     reduced_motion: bool,
-    layer: BundleLayer,
-    include_ping_pong: bool,
     keep_clock_alive: bool,
     out: &mut Vec<NodeId>,
 ) {
     for material in &bundle.bundle.materials {
-        if bundle_layer(material.role) != Some(layer)
-            || (!include_ping_pong && material.role == BundleMaterialRole::PingPongSim)
+        if material.role != BundleMaterialRole::LivingBackground
             || (reduced_motion && !material.kept_under_reduce_motion)
         {
             continue;
         }
         let shader_id = bundle_shader_id(bundle.theme_name, &material.id);
-        let (inputs, ping_pong_id) = match material.role {
-            BundleMaterialRole::LivingBackground => (Vec::new(), None),
-            BundleMaterialRole::PingPongSim => (
+        let raining = material.uses_rain && raining_now();
+        let timed = material.uses_clock || raining;
+        for (index, rect) in state.outputs.iter().copied().enumerate() {
+            if state
+                .displays
+                .get(index)
+                .is_some_and(|d| d.mirror_of.is_some())
+                || !super::backgrounds::output_shows_built_in(state, index)
+                || rect.width <= 0
+                || rect.height <= 0
+            {
+                continue;
+            }
+            let id = b.alloc_id(TAG_BUNDLE_PASS, combine_hash(shader_id.0, index as u64));
+            let mut node = SceneNode::new(
+                id,
+                NodeKind::MaterialPass {
+                    bounds: logical_rect_to_rect_f(rect),
+                    shader_id,
+                    uniforms: material.uniforms,
+                    inputs: bundle_pass_inputs(material, Vec::new()),
+                    ping_pong_id: None,
+                    quality_cost: material.quality_cost,
+                },
+            );
+            if timed && keep_clock_alive && !reduced_motion {
+                keep_drawing_with_the_clock(&mut node, 15);
+            }
+            if material.uses_pointer
+                && !reduced_motion
+                && !bundle.theme_name.starts_with("repository:")
+            {
+                keep_drawing_with_the_pointer(&mut node);
+            }
+            out.extend(b.push_leaf(node));
+        }
+    }
+}
+
+/// Emits `SurfaceMaterial` and `PingPongSim` bundle passes in declaration order; under Reduce
+/// motion, non-persistent materials are omitted and the rest are drawn still. Captures omit
+/// `PingPongSim` pointer trails and skip clock keep-alive bindings while still evaluating timed
+/// shaders at capture time.
+#[allow(clippy::too_many_arguments)]
+fn emit_bundle_surface_materials(
+    b: &mut TreeBuilder,
+    bundle: ThemeBundleInputs<'_>,
+    bounds: RectF,
+    reduced_motion: bool,
+    include_ping_pong: bool,
+    keep_clock_alive: bool,
+    out: &mut Vec<NodeId>,
+) {
+    for material in &bundle.bundle.materials {
+        let is_surface = material.role == BundleMaterialRole::SurfaceMaterial;
+        let is_ping_pong = material.role == BundleMaterialRole::PingPongSim;
+        if (!is_surface && !is_ping_pong)
+            || (!include_ping_pong && is_ping_pong)
+            || (reduced_motion && !material.kept_under_reduce_motion)
+        {
+            continue;
+        }
+        let shader_id = bundle_shader_id(bundle.theme_name, &material.id);
+        let (inputs, ping_pong_id) = if is_ping_pong {
+            (
                 material
                     .ping_pong_id
                     .map_or_else(Vec::new, |id| vec![MaterialInput::PingPong(id)]),
                 material.ping_pong_id,
-            ),
-            _ => (vec![MaterialInput::Backdrop], None),
+            )
+        } else {
+            (
+                bundle_pass_inputs(material, vec![MaterialInput::Backdrop]),
+                None,
+            )
         };
         let id = b.alloc_id(TAG_BUNDLE_PASS, shader_id.0);
         let mut node = SceneNode::new(
@@ -2147,98 +2029,139 @@ fn emit_bundle_materials(
             NodeKind::MaterialPass {
                 bounds,
                 shader_id,
-                uniforms: bundle_material_uniforms(bundle.theme_name, &material.id),
+                uniforms: material.uniforms,
                 inputs,
                 ping_pong_id,
                 quality_cost: material.quality_cost,
             },
         );
-        let (timed, pointer) = bundle_material_motion(bundle.theme_name, material);
+        let timed = material.uses_clock || is_ping_pong;
         if timed && keep_clock_alive && !reduced_motion {
             keep_drawing_with_the_clock(&mut node, 15);
         }
-        if pointer && !reduced_motion && !bundle.theme_name.starts_with("repository:") {
-            node.animations.extend(pointer_uniform_bindings());
+        if material.uses_pointer && !reduced_motion && !bundle.theme_name.starts_with("repository:")
+        {
+            keep_drawing_with_the_pointer(&mut node);
         }
         out.extend(b.push_leaf(node));
     }
 }
 
-fn pointer_uniform_bindings() -> [AnimationBinding; 2] {
-    [
-        (13, seeddesk_scene::LiveSource::PointerX),
-        (14, seeddesk_scene::LiveSource::PointerY),
-    ]
-    .map(|(slot, source)| AnimationBinding {
-        property: AnimatableProperty::Uniform(slot),
-        track: AnimationTrack::Live {
-            source,
-            scale: 1.0,
-            bias: 0.0,
-            min: None,
-            max: None,
-        },
-    })
-}
-
-struct AccentStyle {
-    line: ColorRgba,
-    /// The 2.5D plinth the emblem stands on, for the themes that build one,
-    /// and whether its light follows the pointer while motion is allowed.
-    plinth: Option<(ColorRgba, bool)>,
-    frame: AccentFrame,
-}
-
-enum AccentFrame {
-    Brackets,
-    Arch,
-    Lancet,
-    Rule,
-}
-
-fn accent_style(theme_name: &str) -> AccentStyle {
-    match theme_name {
-        "sci-fi" => AccentStyle {
-            line: ColorRgba([0.5, 0.91, 1.0, 0.38]),
-            plinth: Some((ColorRgba([0.12, 0.45, 0.55, 0.32]), true)),
-            frame: AccentFrame::Brackets,
-        },
-        "conversation-pit" => AccentStyle {
-            line: ColorRgba([0.71, 0.33, 0.16, 0.3]),
-            plinth: Some((ColorRgba([0.55, 0.32, 0.18, 0.3]), false)),
-            frame: AccentFrame::Arch,
-        },
-        "paper" => AccentStyle {
-            line: ColorRgba([0.17, 0.13, 0.09, 0.22]),
-            plinth: None,
-            frame: AccentFrame::Rule,
-        },
-        "kintsugi" => AccentStyle {
-            line: ColorRgba([0.92, 0.71, 0.27, 0.40]),
-            plinth: Some((ColorRgba([0.46, 0.32, 0.12, 0.34]), true)),
-            frame: AccentFrame::Rule,
-        },
-        "vitrail" => AccentStyle {
-            line: ColorRgba([0.41, 0.65, 1.0, 0.44]),
-            plinth: Some((ColorRgba([0.14, 0.22, 0.48, 0.36]), true)),
-            frame: AccentFrame::Lancet,
-        },
-        _ => AccentStyle {
-            line: ColorRgba([1.0, 1.0, 1.0, 0.2]),
-            plinth: None,
-            frame: AccentFrame::Rule,
-        },
+/// Whether a `ScreenPost` bundle overlay must be suppressed on `rect`.
+/// Built-in themes only pause on exclusive/auth planes (already filtered out of
+/// `inputs.bundle`); repository themes pause everywhere for shell dialogs,
+/// notices, warnings, and unplaced private surfaces, and only on displays
+/// reached by a placed client card or private field.
+fn screen_post_paused_on_output(state: &DesktopState, rect: Rect) -> bool {
+    if !shown_text::theme_effects_paused(state) {
+        return false;
+    }
+    if shown_text::client_private_areas(state).is_some_and(|areas| !areas.is_empty()) {
+        let center = Point {
+            x: f64::from(rect.x + rect.width / 2),
+            y: f64::from(rect.y + rect.height / 2),
+        };
+        shown_text::theme_effects_paused_at(state, center)
+    } else {
+        true
     }
 }
 
-const EMBLEM_OPACITY: f32 = 0.14;
+/// Emits `ScreenPost` bundle passes per non-mirrored output so overlays (vignettes, arches,
+/// scanlines) frame each monitor in its own coordinates. Pure overlays omit `Backdrop` unless
+/// `reads_screen` is declared; under Reduce motion or on battery (`still`), non-persistent passes
+/// are omitted and clock/pointer bindings are withheld.
+fn emit_bundle_screen_posts(
+    b: &mut TreeBuilder,
+    state: &DesktopState,
+    bundle: ThemeBundleInputs<'_>,
+    still: bool,
+    out: &mut Vec<NodeId>,
+) {
+    for material in &bundle.bundle.materials {
+        if material.role != BundleMaterialRole::ScreenPost
+            || (still && !material.kept_under_reduce_motion)
+        {
+            continue;
+        }
+        let shader_id = bundle_shader_id(bundle.theme_name, &material.id);
+        let inputs = bundle_pass_inputs(
+            material,
+            if material.reads_screen {
+                vec![MaterialInput::Backdrop]
+            } else {
+                Vec::new()
+            },
+        );
+        for (index, rect) in state.outputs.iter().copied().enumerate() {
+            if state
+                .displays
+                .get(index)
+                .is_some_and(|d| d.mirror_of.is_some())
+                || rect.width <= 0
+                || rect.height <= 0
+                || screen_post_paused_on_output(state, rect)
+            {
+                continue;
+            }
+            let id = b.alloc_id(TAG_BUNDLE_PASS, combine_hash(shader_id.0, index as u64));
+            let mut node = SceneNode::new(
+                id,
+                NodeKind::MaterialPass {
+                    bounds: logical_rect_to_rect_f(rect),
+                    shader_id,
+                    uniforms: material.uniforms,
+                    inputs: inputs.clone(),
+                    ping_pong_id: None,
+                    quality_cost: material.quality_cost,
+                },
+            );
+            if material.uses_clock && !still {
+                keep_drawing_with_the_clock(&mut node, 15);
+            }
+            if material.uses_pointer && !still && !bundle.theme_name.starts_with("repository:") {
+                keep_drawing_with_the_pointer(&mut node);
+            }
+            out.extend(b.push_leaf(node));
+        }
+    }
+}
+
+/// Holds uniform slots 13 and 14 at their authored values via pointer bindings purely to signal
+/// pointer liveness while the renderer supplies `mp.pointer` directly, never overwriting author
+/// `params[0..16]`.
+fn keep_drawing_with_the_pointer(node: &mut SceneNode) {
+    let values = match &node.kind {
+        NodeKind::MaterialPass { uniforms, .. } => [uniforms[13], uniforms[14]],
+        _ => [0.0, 0.0],
+    };
+    for ((slot, source), value) in [
+        (13, seeddesk_scene::LiveSource::PointerX),
+        (14, seeddesk_scene::LiveSource::PointerY),
+    ]
+    .into_iter()
+    .zip(values)
+    {
+        node.animations.push(AnimationBinding {
+            property: AnimatableProperty::Uniform(slot),
+            track: AnimationTrack::Live {
+                source,
+                scale: 0.0,
+                bias: value,
+                min: None,
+                max: None,
+            },
+        });
+    }
+}
 
 /// The emblem's square in the lower-right corner of `output`, inset well
 /// clear of the screen's edges, the top bar and the desktop's icon grid, or
 /// nothing on an output too small to hold it quietly.
 fn emblem_rect(output: RectF) -> Option<RectF> {
-    let side = (output.width.min(output.height) * 0.09).clamp(64.0, 128.0);
-    let inset = (side * 0.5).max(40.0);
+    let side =
+        (output.width.min(output.height) * EMBLEM_SHARE).clamp(EMBLEM_SIDES[0], EMBLEM_SIDES[1]);
+    let inset = (side * EMBLEM_INSET_SHARE).max(EMBLEM_LEAST_INSET);
     if output.width < side * 6.0 || output.height < side * 4.0 {
         return None;
     }
@@ -2250,9 +2173,34 @@ fn emblem_rect(output: RectF) -> Option<RectF> {
     ))
 }
 
-/// Emits a 2.5D plinth, the bundle's first SVG as a faint emblem, and a framing line on every
-/// output where shows_built_in is true (outputs showing the theme's own background).
-/// Only Sci-Fi's plinth light follows the pointer, and not under Reduce motion.
+thread_local! {
+    /// Caches the most recently parsed normalized SVG accent frame path so steady-state
+    /// frames scale pre-parsed commands without reparsing the path string every frame.
+    static ACCENT_FRAME_PATH_CACHE: RefCell<Option<(String, Vec<AccentPathCommand>)>> =
+        const { RefCell::new(None) };
+}
+
+fn with_cached_accent_frame_commands<R>(
+    frame_spec: &BundleAccentFrame,
+    f: impl FnOnce(&[AccentPathCommand]) -> R,
+) -> Option<R> {
+    ACCENT_FRAME_PATH_CACHE.with(|cache| {
+        let mut slot = cache.borrow_mut();
+        let matches = slot
+            .as_ref()
+            .is_some_and(|(cached_path, _)| cached_path.as_str() == frame_spec.path.as_str());
+        if !matches {
+            let parsed = frame_spec.parse_commands().ok()?;
+            *slot = Some((frame_spec.path.clone(), parsed));
+        }
+        let (_, commands) = slot.as_ref()?;
+        Some(f(commands))
+    })
+}
+
+/// Emits the declarative lower-right desktop accent from `ThemeBundleSpec::accent`
+/// (optional 2.5D plinth, optional SVG emblem, optional vector frame) on every
+/// output where `shows_built_in` is true.
 fn emit_bundle_accents(
     b: &mut TreeBuilder,
     bundle: ThemeBundleInputs<'_>,
@@ -2261,14 +2209,28 @@ fn emit_bundle_accents(
     reduced_motion: bool,
     out: &mut Vec<NodeId>,
 ) {
-    let style = accent_style(bundle.theme_name);
-    let emblem = bundle
-        .bundle
-        .assets
-        .iter()
-        .find(|asset| asset.kind == BundleAssetKind::Svg)
-        .map(|asset| bundle_resource_id(bundle.theme_name, &asset.id));
-    if emblem.is_none() && style.plinth.is_none() {
+    let Some(accent) = bundle.bundle.accent.as_ref() else {
+        return;
+    };
+    let emblem = match accent.emblem_asset.as_deref() {
+        Some(id) => bundle
+            .bundle
+            .assets
+            .iter()
+            .find(|asset| asset.id == id && asset.kind == BundleAssetKind::Svg)
+            .map(|asset| bundle_resource_id(bundle.theme_name, &asset.id)),
+        None => bundle
+            .bundle
+            .assets
+            .iter()
+            .find(|asset| asset.kind == BundleAssetKind::Svg)
+            .map(|asset| bundle_resource_id(bundle.theme_name, &asset.id)),
+    };
+    let has_valid_frame = accent
+        .frame
+        .as_ref()
+        .is_some_and(|frame_spec| with_cached_accent_frame_commands(frame_spec, |_| ()).is_some());
+    if emblem.is_none() && accent.plinth.is_none() && !has_valid_frame {
         return;
     }
     for (_, output) in outputs
@@ -2281,9 +2243,9 @@ fn emit_bundle_accents(
             continue;
         };
         let key = area_key(rect.x as i32, rect.y as i32, rect.width as i32, 0);
-        if let Some((color, follows_pointer)) = style.plinth {
+        if let Some(plinth) = &accent.plinth {
             let id = b.alloc_id(TAG_BUNDLE_MESH, key);
-            let pad = rect.width * 0.18;
+            let pad = rect.width * EMBLEM_PLINTH_SHARE;
             let base = RectF::new(
                 rect.x - pad,
                 rect.y - pad,
@@ -2296,10 +2258,10 @@ fn emit_bundle_accents(
                 color: ColorRgba::WHITE,
                 intensity: 0.6,
             }];
-            if follows_pointer && !reduced_motion {
+            if let Some(pointer_light) = plinth.pointer_light.filter(|_| !reduced_motion) {
                 lights.push(LightSource::PointerBound {
                     z_height: rect.width,
-                    color: ColorRgba([0.5, 0.91, 1.0, 1.0]),
+                    color: straight_rgba(pointer_light.to_rgba()),
                     intensity: 0.35,
                     radius: rect.width * 3.0,
                 });
@@ -2311,145 +2273,96 @@ fn emit_bundle_accents(
                     vertices,
                     indices,
                     material: MaterialRef {
-                        roughness: 0.7,
-                        ..MaterialRef::solid(color)
+                        roughness: plinth.roughness,
+                        ..MaterialRef::solid(straight_rgba(plinth.color.to_rgba()))
                     },
                     lights,
                 },
             )));
         }
-        let Some(resource_id) = emblem else {
-            continue;
-        };
-        let id = b.alloc_id(TAG_BUNDLE_IMAGE, key);
-        out.extend(b.push_leaf(SceneNode::new(
-            id,
-            NodeKind::Image {
-                bounds: rect,
-                // Empty: the whole rasterized picture, whatever size the
-                // renderer rasterized it at.
-                source_rect: RectF::new(0.0, 0.0, 0.0, 0.0),
-                resource_id,
-                tint: ColorRgba([1.0, 1.0, 1.0, EMBLEM_OPACITY]),
-                sampling: ImageSampling::Bilinear,
-            },
-        )));
-        let margin = rect.width * 0.12;
-        let frame = RectF::new(
-            rect.x - margin,
-            rect.y - margin,
-            rect.width + margin * 2.0,
-            rect.height + margin * 2.0,
-        );
-        let id = b.alloc_id(TAG_BUNDLE_PATH, key);
-        out.extend(b.push_leaf(SceneNode::new(
-            id,
-            NodeKind::VectorPath {
-                bounds: frame,
-                commands: accent_frame_commands(&style.frame, frame),
-                fill: None,
-                stroke: Some(VectorStroke {
-                    color: style.line,
-                    width: 1.5,
-                    cap: StrokeCap::Round,
-                    join: StrokeJoin::Round,
-                    miter_limit: 4.0,
-                }),
-                fill_rule: FillRule::NonZero,
-            },
-        )));
+        if let Some(resource_id) = emblem.filter(|_| accent.emblem_opacity > 0.0) {
+            let id = b.alloc_id(TAG_BUNDLE_IMAGE, key);
+            out.extend(b.push_leaf(SceneNode::new(
+                id,
+                NodeKind::Image {
+                    bounds: rect,
+                    // Empty: the whole rasterized picture, whatever size the
+                    // renderer rasterized it at.
+                    source_rect: RectF::new(0.0, 0.0, 0.0, 0.0),
+                    resource_id,
+                    tint: ColorRgba([1.0, 1.0, 1.0, accent.emblem_opacity]),
+                    sampling: ImageSampling::Bilinear,
+                },
+            )));
+        }
+        if let Some(frame_spec) = accent.frame.as_ref().filter(|_| has_valid_frame) {
+            let margin = rect.width * 0.12;
+            let frame = RectF::new(
+                rect.x - margin,
+                rect.y - margin,
+                rect.width + margin * 2.0,
+                rect.height + margin * 2.0,
+            );
+            if let Some(commands) = with_cached_accent_frame_commands(frame_spec, |parsed| {
+                scale_accent_frame_commands(parsed, frame)
+            }) {
+                let id = b.alloc_id(TAG_BUNDLE_PATH, key);
+                out.extend(b.push_leaf(SceneNode::new(
+                    id,
+                    NodeKind::VectorPath {
+                        bounds: frame,
+                        commands,
+                        fill: None,
+                        stroke: Some(VectorStroke {
+                            color: straight_rgba(frame_spec.color.to_rgba()),
+                            width: frame_spec.width,
+                            cap: StrokeCap::Round,
+                            join: StrokeJoin::Round,
+                            miter_limit: 4.0,
+                        }),
+                        fill_rule: FillRule::NonZero,
+                    },
+                )));
+            }
+        }
     }
 }
 
-fn accent_frame_commands(frame_style: &AccentFrame, frame: RectF) -> Vec<VectorPathCommand> {
-    let (x0, y0) = (frame.x, frame.y);
-    let (x1, y1) = (frame.x + frame.width, frame.y + frame.height);
-    let line = |x: f32, y: f32| VectorPathCommand::LineTo { x, y };
-    let start = |x: f32, y: f32| VectorPathCommand::MoveTo { x, y };
-    match frame_style {
-        AccentFrame::Rule => vec![
-            start(x0, y0),
-            line(x1, y0),
-            line(x1, y1),
-            line(x0, y1),
-            VectorPathCommand::Close,
-        ],
-        AccentFrame::Brackets => {
-            let arm = frame.width * 0.28;
-            let cut = frame.width * 0.08;
-            vec![
-                start(x0, y0 + arm),
-                line(x0, y0 + cut),
-                line(x0 + cut, y0),
-                line(x0 + arm, y0),
-                start(x1 - arm, y0),
-                line(x1 - cut, y0),
-                line(x1, y0 + cut),
-                line(x1, y0 + arm),
-                start(x1, y1 - arm),
-                line(x1, y1 - cut),
-                line(x1 - cut, y1),
-                line(x1 - arm, y1),
-                start(x0 + arm, y1),
-                line(x0 + cut, y1),
-                line(x0, y1 - cut),
-                line(x0, y1 - arm),
-            ]
-        }
-        AccentFrame::Arch => {
-            let half = frame.width * 0.5;
-            let spring = y0 + half;
-            // Cubic control offset approximating a quarter circle.
-            let k = half * 0.552_284_8;
-            let mid = x0 + half;
-            vec![
-                start(x0, y1),
-                line(x0, spring),
-                VectorPathCommand::CubicTo {
-                    x1: x0,
-                    y1: spring - k,
-                    x2: mid - k,
-                    y2: y0,
-                    x: mid,
-                    y: y0,
-                },
-                VectorPathCommand::CubicTo {
-                    x1: mid + k,
-                    y1: y0,
-                    x2: x1,
-                    y2: spring - k,
-                    x: x1,
-                    y: spring,
-                },
-                line(x1, y1),
-            ]
-        }
-        AccentFrame::Lancet => {
-            let mid = x0 + frame.width * 0.5;
-            let spring = y0 + frame.height * 0.46;
-            vec![
-                start(x0, y1),
-                line(x0, spring),
-                VectorPathCommand::CubicTo {
-                    x1: x0,
-                    y1: y0 + frame.height * 0.20,
-                    x2: mid - frame.width * 0.16,
-                    y2: y0 + frame.height * 0.06,
-                    x: mid,
-                    y: y0,
-                },
-                VectorPathCommand::CubicTo {
-                    x1: mid + frame.width * 0.16,
-                    y1: y0 + frame.height * 0.06,
-                    x2: x1,
-                    y2: y0 + frame.height * 0.20,
-                    x: x1,
-                    y: spring,
-                },
-                line(x1, y1),
-            ]
-        }
-    }
+fn scale_accent_frame_commands(
+    commands: &[AccentPathCommand],
+    frame: RectF,
+) -> Vec<VectorPathCommand> {
+    let sx = |u: f32| frame.x + frame.width * (u / 100.0);
+    let sy = |v: f32| frame.y + frame.height * (v / 100.0);
+    commands
+        .iter()
+        .map(|command| match *command {
+            AccentPathCommand::MoveTo { x, y } => VectorPathCommand::MoveTo { x: sx(x), y: sy(y) },
+            AccentPathCommand::LineTo { x, y } => VectorPathCommand::LineTo { x: sx(x), y: sy(y) },
+            AccentPathCommand::QuadTo { x1, y1, x, y } => VectorPathCommand::QuadTo {
+                x1: sx(x1),
+                y1: sy(y1),
+                x: sx(x),
+                y: sy(y),
+            },
+            AccentPathCommand::CubicTo {
+                x1,
+                y1,
+                x2,
+                y2,
+                x,
+                y,
+            } => VectorPathCommand::CubicTo {
+                x1: sx(x1),
+                y1: sy(y1),
+                x2: sx(x2),
+                y2: sy(y2),
+                x: sx(x),
+                y: sy(y),
+            },
+            AccentPathCommand::Close => VectorPathCommand::Close,
+        })
+        .collect()
 }
 
 /// A shallow slab over `base`, `depth` pixels toward the viewer, its top
@@ -2542,8 +2455,8 @@ fn build_capture_scene(
 
     // Capture carries the desktop's theme background (living background, static desktop
     // bundle materials, and corner accents) while strictly omitting full-screen post
-    // effects, stateful GPU simulations (`PingPongSim` pointer trails and `WaveField`
-    // water ripples), window effects, particles, pointer flair, remote-control
+    // effects, stateful GPU simulations (`PingPongSim` pointer trails), window
+    // effects, particles, pointer flair, remote-control
     // foreground art, lock/exclusive planes, credential prompts, and magnification
     // transforms.
 
@@ -2558,42 +2471,26 @@ fn build_capture_scene(
             state,
             desktop_rect,
             LivingBackgroundLayerInputs {
-                living_bg: inputs.living_bg,
-                wave_fields: &[],
                 desktop_bundle,
                 reduced_motion: inputs.reduced_motion,
                 include_ping_pong: false,
                 keep_clock_alive: false,
             },
         );
+        if let Some(bundle) = desktop_bundle.filter(|_| !desktop_rect.is_empty()) {
+            a.material_env(state, bundle, inputs.reduced_motion || inputs.on_battery);
+        }
     }
 
     {
-        let (contour_charts, magnetic_fields) = if inputs.has_credentials {
-            (&[][..], &[][..])
-        } else {
-            (inputs.contour_charts, inputs.magnetic_fields)
-        };
         let children = a.segment(
             SEG_BACKGROUND,
             SegmentInputs::Background {
                 high_contrast: inputs.high_contrast,
                 background_id: state.background_id,
                 primitives: &gpu.background,
-                contour_charts,
-                magnetic_fields,
-                optics_split: false,
             },
-            |b, out| {
-                emit_background(
-                    b,
-                    state,
-                    inputs.high_contrast,
-                    contour_charts,
-                    magnetic_fields,
-                    out,
-                )
-            },
+            |b, out| emit_background(b, state, inputs.high_contrast, out),
         );
         a.layer(
             GROUP_BACKGROUND_GRID,
@@ -2610,11 +2507,12 @@ fn build_capture_scene(
                 high_contrast: inputs.high_contrast,
                 primitives: &gpu.capture,
                 backdrops: &gpu.capture_backdrops,
+                veils: &[],
             },
             |b, out| {
                 emit_shell_primitives(
                     b,
-                    (&gpu.capture, &gpu.capture_backdrops),
+                    (&gpu.capture, &gpu.capture_backdrops, &[]),
                     inputs.high_contrast,
                     out,
                 );
@@ -2636,6 +2534,7 @@ fn build_capture_scene(
                 boxes: &gpu.capture_boxes,
                 composition_id: state.capture_scene_id,
                 decorations: &[],
+                windows: &[],
             },
             |b, out| {
                 emit_chrome(
@@ -2643,7 +2542,7 @@ fn build_capture_scene(
                     &state.capture_scene,
                     &state.capture_scene_rasters,
                     &gpu.capture_boxes,
-                    &[],
+                    (&[], &[]),
                     out,
                 );
             },
@@ -2716,8 +2615,6 @@ fn emit_background(
     b: &mut TreeBuilder,
     state: &DesktopState,
     high_contrast: bool,
-    contour_charts: &[ActiveContourChartOutput],
-    magnetic_fields: &[ActiveMagneticFieldOutput],
     out: &mut Vec<NodeId>,
 ) {
     emit_primitives(
@@ -2726,183 +2623,11 @@ fn emit_background(
         high_contrast,
         out,
     );
-    emit_contour_charts(b, contour_charts, out);
-    emit_magnetic_fields(b, magnetic_fields, out);
     emit_layered(
         b,
         (&state.background, &state.background_rasters),
         &[],
-        &[],
-        (TAG_BG_SOLID, TAG_BG_RASTER),
-        (MAX_LEGACY_SOLID_NODES / 4, MAX_BACKGROUND_RASTERS),
-        out,
-    );
-}
-
-fn emit_contour_charts(
-    b: &mut TreeBuilder,
-    charts: &[ActiveContourChartOutput],
-    out: &mut Vec<NodeId>,
-) {
-    for chart in charts {
-        let bounds = logical_rect_to_rect_f(chart.output);
-        if bounds.is_empty() {
-            continue;
-        }
-        let key = area_key(
-            chart.output.x,
-            chart.output.y,
-            chart.output.width,
-            chart.output.height,
-        );
-        let id = b.alloc_id(TAG_CONTOUR_CHART, key);
-        let node = SceneNode::new(
-            id,
-            NodeKind::ContourChart {
-                bounds,
-                reach: f32::from(chart.spec.reach),
-                roughness: f32::from(chart.spec.roughness),
-                deep: straight_rgba(chart.spec.deep.to_rgba()),
-                ink: straight_rgba(chart.spec.ink.to_rgba()),
-                coast: straight_rgba(chart.spec.coast.to_rgba()),
-                bands: chart
-                    .spec
-                    .bands
-                    .iter()
-                    .map(|band| ContourBand {
-                        level: f32::from(band.level),
-                        fill: straight_rgba(band.fill.to_rgba()),
-                    })
-                    .collect(),
-                walls: chart
-                    .walls
-                    .iter()
-                    .copied()
-                    .map(logical_rect_to_rect_f)
-                    .collect(),
-            },
-        );
-        out.extend(b.push_leaf(node));
-    }
-}
-
-fn emit_magnetic_fields(
-    b: &mut TreeBuilder,
-    fields: &[ActiveMagneticFieldOutput],
-    out: &mut Vec<NodeId>,
-) {
-    for field in fields {
-        let bounds = logical_rect_to_rect_f(field.output);
-        if bounds.is_empty() {
-            continue;
-        }
-        let key = area_key(
-            field.output.x,
-            field.output.y,
-            field.output.width,
-            field.output.height,
-        );
-        let id = b.alloc_id(TAG_MAGNETIC_FIELD, key);
-        let node = SceneNode::new(
-            id,
-            NodeKind::MagneticField {
-                bounds,
-                pitch: f32::from(field.spec.pitch),
-                core: f32::from(field.spec.core),
-                strength: f32::from(field.spec.strength),
-                step: field.step,
-                glass: straight_rgba(field.spec.glass.to_rgba()),
-                iron: straight_rgba(field.spec.iron.to_rgba()),
-                filament: straight_rgba(field.spec.filament.to_rgba()),
-                dipoles: field.dipoles.clone(),
-            },
-        );
-        out.extend(b.push_leaf(node));
-    }
-}
-
-fn emit_background_under_optics(
-    b: &mut TreeBuilder,
-    state: &DesktopState,
-    high_contrast: bool,
-    out: &mut Vec<NodeId>,
-) {
-    emit_primitives(
-        b,
-        &state.appearance.gpu_scene.background,
-        high_contrast,
-        out,
-    );
-    let solid_count = state.background.len();
-    let mut emitted = 0usize;
-    for raster in state.background_rasters.iter().rev() {
-        if (raster.solid_elements_before as usize) < solid_count {
-            continue;
-        }
-        if emitted >= MAX_BACKGROUND_RASTERS {
-            break;
-        }
-        match push_raster(b, raster, TAG_BG_RASTER) {
-            Some(Some(id)) => {
-                out.push(id);
-                emitted += 1;
-            }
-            Some(None) => {}
-            None => return,
-        }
-    }
-}
-
-fn emit_optics_nodes(
-    b: &mut TreeBuilder,
-    outputs: &[super::optics::ActiveOpticsOutput],
-    out: &mut Vec<NodeId>,
-) {
-    for opt in outputs {
-        let key = area_key(
-            opt.output.x,
-            opt.output.y,
-            opt.output.width,
-            opt.output.height,
-        );
-        let id = b.alloc_id(TAG_OPTICS, key);
-        let node = SceneNode::new(
-            id,
-            NodeKind::Optics {
-                bounds: logical_rect_to_rect_f(opt.output),
-                centre: opt.spec.centre,
-                height: opt.spec.height,
-                apex: opt.spec.apex,
-                rise: opt.spec.rise,
-                red_index: opt.spec.red_index,
-                dispersion: opt.spec.dispersion,
-                bounces: opt.spec.bounces,
-                warm: straight_rgba(opt.spec.colours[4].to_rgba()),
-                walls: opt
-                    .walls
-                    .iter()
-                    .copied()
-                    .map(logical_rect_to_rect_f)
-                    .collect(),
-            },
-        );
-        out.extend(b.push_leaf(node));
-    }
-}
-
-fn emit_background_over_optics(b: &mut TreeBuilder, state: &DesktopState, out: &mut Vec<NodeId>) {
-    let solid_count = state.background.len();
-    let front_rasters: Vec<RasterSceneElement> = state
-        .background_rasters
-        .iter()
-        .filter(|r| (r.solid_elements_before as usize) < solid_count)
-        .cloned()
-        .collect();
-    emit_layered(
-        b,
-        (&state.background, &front_rasters),
-        &[],
-        &[],
+        (&[], &[]),
         (TAG_BG_SOLID, TAG_BG_RASTER),
         (MAX_LEGACY_SOLID_NODES / 4, MAX_BACKGROUND_RASTERS),
         out,
@@ -2911,13 +2636,13 @@ fn emit_background_over_optics(b: &mut TreeBuilder, state: &DesktopState, out: &
 
 fn emit_shell_primitives(
     b: &mut TreeBuilder,
-    (primitives, backdrops): (&[ScenePrimitive], &[SceneBackdrop]),
+    (primitives, backdrops, veils): (&[ScenePrimitive], &[SceneBackdrop], &[WindowVeil]),
     high_contrast: bool,
     out: &mut Vec<NodeId>,
 ) {
     emit_primitives(b, primitives, high_contrast, out);
     if !high_contrast {
-        emit_placed_backdrops(b, backdrops, out);
+        emit_placed_backdrops(b, backdrops, veils, out);
     }
 }
 
@@ -2926,14 +2651,14 @@ fn emit_chrome(
     solids: &[SolidSceneElement],
     rasters: &[RasterSceneElement],
     boxes: &[SceneBox],
-    decorations: &[[u32; 2]],
+    (decorations, windows): (&[[u32; 2]], &[WindowChrome]),
     out: &mut Vec<NodeId>,
 ) {
     emit_layered(
         b,
         (solids, rasters),
         boxes,
-        decorations,
+        (decorations, windows),
         (TAG_SHELL_SOLID, TAG_SHELL_RASTER),
         (MAX_LEGACY_SOLID_NODES, MAX_RASTER_NODES),
         out,
@@ -2993,21 +2718,30 @@ fn coalesce_solid(run: &SolidSceneElement, next: &SolidSceneElement) -> Option<S
 /// order; past-end/out-of-order emit when reached).
 /// Adjacent same-colour solids coalesce only without an intervening raster; each list enforces its
 /// own node limit until the segment is full.
+///
+/// Where `windows` names chrome, what stands between the same two solids is painted window by window
+/// ([`place_images_by_window`]), so that each run is contiguous and fills one group.
 fn emit_layered(
     b: &mut TreeBuilder,
     (solids_front_to_back, rasters_front_to_back): (&[SolidSceneElement], &[RasterSceneElement]),
     boxes: &[SceneBox],
-    decorations: &[[u32; 2]],
+    (decorations, windows): (&[[u32; 2]], &[WindowChrome]),
     (solid_tag, raster_tag): (u8, u8),
     (solid_limit, raster_limit): (usize, usize),
     out: &mut Vec<NodeId>,
 ) {
     let mut runs = SolidRuns::new(solid_tag, solid_limit);
-    let mut placements = boxes.iter().rev().peekable();
+    let mut placements = boxes.iter().enumerate().rev().peekable();
+    let mut group = WindowGroup::default();
+    let run_of = |holds: &dyn Fn(&WindowChrome) -> bool| windows.iter().position(holds);
+    let named = |run: Option<usize>| {
+        run.map(|run| &windows[run])
+            .and_then(|run| run.owner.group())
+    };
     let mut ranges = decorations;
     let mut rasters_left = rasters_front_to_back.len();
     let mut rasters_emitted = 0usize;
-    for slot in (0..=solids_front_to_back.len()).rev() {
+    'scene: for slot in (0..=solids_front_to_back.len()).rev() {
         if let Some(solid) = solids_front_to_back.get(slot) {
             // Never coalesce decorative art with a neighboring control,
             // even if the two happen to have the very same colour.
@@ -3019,50 +2753,162 @@ fn emit_layered(
             } else {
                 solid_tag
             };
-            if tag != runs.tag {
+            let chrome = named(run_of(&|run| run.solids.contains(&slot)));
+            if tag != runs.tag || !group.holds(chrome) {
                 if !runs.flush(b, out) {
-                    return;
+                    break 'scene;
                 }
                 runs.tag = tag;
+                group.enter(b, chrome, out);
             }
             if !runs.add(b, solid, out) {
-                return;
+                break 'scene;
             }
         }
         // Match the broker's visit_with_boxes. An edge can follow flat
         // button fills, yet precede their marks at this very slot.
-        while let Some(placed) = placements.next_if(|p| p.solid_elements_before as usize == slot) {
-            if !runs.flush(b, out) {
-                return;
-            }
-            let decorative = decorations
-                .iter()
-                .any(|&[start, end]| (start..end).contains(&placed.solid_elements_before));
-            push_shaped_box(b, &placed.value, &placed.clip, decorative, out);
+        let mut placed_here = Vec::new();
+        while let Some((index, placed)) =
+            placements.next_if(|(_, p)| p.solid_elements_before as usize == slot)
+        {
+            placed_here.push((
+                run_of(&|run| run.boxes.contains(&index)),
+                PlacedArt::Box(placed),
+            ));
         }
+        let mut images_here = Vec::new();
         while rasters_left > 0
             && rasters_front_to_back[rasters_left - 1].solid_elements_before as usize >= slot
         {
             rasters_left -= 1;
-            // The raster paints over the run so far: nothing behind it may
-            // merge with anything in front of it.
+            images_here.push((
+                run_of(&|run| run.rasters.contains(&rasters_left)),
+                PlacedArt::Raster(&rasters_front_to_back[rasters_left]),
+            ));
+        }
+        // The run the solid in front of this place belongs to.
+        let opening = slot
+            .checked_sub(1)
+            .and_then(|front| run_of(&|run| run.solids.contains(&front)));
+        place_images_by_window(&mut placed_here, images_here, opening);
+        for (run, art) in placed_here {
+            // It paints over the run so far: nothing behind it may merge with
+            // anything in front of it.
             if !runs.flush(b, out) {
-                return;
+                break 'scene;
             }
-            if rasters_emitted >= raster_limit {
-                continue;
-            }
-            match push_raster(b, &rasters_front_to_back[rasters_left], raster_tag) {
-                Some(Some(id)) => {
-                    out.push(id);
-                    rasters_emitted += 1;
+            match art {
+                PlacedArt::Box(placed) => {
+                    group.enter(b, named(run), out);
+                    let decorative = decorations
+                        .iter()
+                        .any(|&[start, end]| (start..end).contains(&placed.solid_elements_before));
+                    push_shaped_box(b, &placed.value, &placed.clip, decorative, out);
                 }
-                Some(None) => {}
-                None => return,
+                PlacedArt::Raster(_) if rasters_emitted >= raster_limit => {}
+                PlacedArt::Raster(raster) => {
+                    group.enter(b, named(run), out);
+                    match push_raster(b, raster, raster_tag) {
+                        Some(Some(id)) => {
+                            out.push(id);
+                            rasters_emitted += 1;
+                        }
+                        Some(None) => {}
+                        None => break 'scene,
+                    }
+                }
             }
         }
     }
     runs.flush(b, out);
+    group.enter(b, None, out);
+}
+
+/// A box or an image that stands between two solids.
+enum PlacedArt<'a> {
+    Box(&'a SceneBox),
+    Raster(&'a RasterSceneElement),
+}
+
+/// Adds `images` to the boxes that stand with them between the same two solids,
+/// so that every run of a window's chrome stays contiguous.
+///
+/// The lists say that both lie there, not which came first, and one window's
+/// title bar may end and the next begin in one such place. Images are painted
+/// after the boxes, as the broker does, but for two kinds: one of a window's
+/// chrome follows the last box of its run, and one of no window's comes before
+/// the run that goes on in front of this place, `opening`.
+fn place_images_by_window<T>(
+    placed: &mut Vec<(Option<usize>, T)>,
+    images: Vec<(Option<usize>, T)>,
+    opening: Option<usize>,
+) {
+    for (run, image) in images {
+        let after_last_of = |run| {
+            placed
+                .iter()
+                .rposition(|(of, _)| *of == run)
+                .map(|at| at + 1)
+        };
+        let at = match run {
+            // A run without a box here has either ended behind this place, or
+            // begins with this image.
+            Some(_) => after_last_of(run).unwrap_or(if run == opening { placed.len() } else { 0 }),
+            None => opening
+                .and_then(|_| placed.iter().position(|(of, _)| *of == opening))
+                .unwrap_or(placed.len()),
+        };
+        placed.insert(at, (run, image));
+    }
+}
+
+/// Gathers the nodes of one window's chrome, which the painter comes to one
+/// after another, under the group that names them.
+#[derive(Default)]
+struct WindowGroup {
+    /// The group being filled, and how many nodes `out` held before it.
+    open: Option<(u64, usize)>,
+}
+
+impl WindowGroup {
+    fn holds(&self, chrome: Option<u64>) -> bool {
+        self.open.map(|(id, _)| id) == chrome
+    }
+
+    /// Everything pushed onto `out` from here on belongs to `chrome`, or to no
+    /// window. A group no node or no room is left for stays out, and what it
+    /// would have held stands among the shell's other art.
+    fn enter(&mut self, b: &mut TreeBuilder, chrome: Option<u64>, out: &mut Vec<NodeId>) {
+        if self.holds(chrome) {
+            return;
+        }
+        if let Some((id, first)) = self.open.take().filter(|(_, first)| *first < out.len()) {
+            let id = NodeId(id);
+            let children = out.split_off(first);
+            let grouped = b
+                .seen_ids
+                .insert(id)
+                .then(|| {
+                    b.push_group(
+                        id,
+                        GroupSpec {
+                            transform: Transform3D::IDENTITY,
+                            clip: None,
+                            opacity: 1.0,
+                            tile_cache: TileCacheHint::Auto,
+                            children: children.clone(),
+                            animations: Vec::new(),
+                        },
+                    )
+                })
+                .flatten();
+            match grouped {
+                Some(group) => out.push(group),
+                None => out.extend(children),
+            }
+        }
+        self.open = chrome.map(|id| (id, out.len()));
+    }
 }
 
 const MAX_SOLIDS_PER_NODE: usize = 1024;
@@ -3244,10 +3090,22 @@ fn emit_primitives(
     }
 }
 
-fn emit_placed_backdrops(b: &mut TreeBuilder, backdrops: &[SceneBackdrop], out: &mut Vec<NodeId>) {
-    for placed in backdrops.iter().rev() {
+fn emit_placed_backdrops(
+    b: &mut TreeBuilder,
+    backdrops: &[SceneBackdrop],
+    veils: &[WindowVeil],
+    out: &mut Vec<NodeId>,
+) {
+    let mut group = WindowGroup::default();
+    for (index, placed) in backdrops.iter().enumerate().rev() {
+        let veil = veils
+            .iter()
+            .find(|veil| veil.backdrops.contains(&index))
+            .and_then(|veil| window_chrome_group(veil.window, WindowChromePart::Veil));
+        group.enter(b, veil, out);
         push_backdrop(b, &placed.value, &placed.clip, out);
     }
+    group.enter(b, None, out);
 }
 
 fn push_shaped_box(
@@ -3910,7 +3768,6 @@ fn emit_window_motion_nodes(
     state: &DesktopState,
     motion: &RetainedMotionSnapshot,
     bends: &[RetainedWindowBend],
-    allow_window_effects: bool,
     reduced_motion: bool,
     out: &mut Vec<NodeId>,
 ) {
@@ -3918,47 +3775,6 @@ fn emit_window_motion_nodes(
 
     for track in &motion.windows {
         handled_windows.insert(track.window);
-        let mut children = Vec::new();
-
-        if allow_window_effects {
-            if let Some(effect_name) = track.effect_name {
-                let bounds = logical_rect_to_rect_f(track.extent);
-                if !bounds.is_empty() {
-                    let uri = window_effect_material_uri(effect_name);
-                    let fx_id = b.alloc_id(TAG_WINDOW_EFFECT, track.window);
-                    let mut uniforms = track.effect_params;
-                    uniforms[0] = track.effect_from_progress;
-                    let mut fx_node = SceneNode::new(
-                        fx_id,
-                        NodeKind::MaterialPass {
-                            bounds,
-                            shader_id: material_shader_id(&uri),
-                            uniforms,
-                            inputs: vec![MaterialInput::Backdrop],
-                            ping_pong_id: None,
-                            quality_cost: 35,
-                        },
-                    );
-                    if !reduced_motion && track.duration_micros > 0 {
-                        let start_ns = track.since_micros.saturating_mul(1_000);
-                        let duration_ns = track.duration_micros.saturating_mul(1_000);
-                        push_scalar_keyframe_if_moving(
-                            &mut fx_node.animations,
-                            AnimatableProperty::Uniform(0),
-                            track.effect_from_progress,
-                            track.effect_to_progress,
-                            start_ns,
-                            duration_ns,
-                            convert_easing(track.easing),
-                        );
-                    }
-                    if let Some(leaf) = b.push_leaf(fx_node) {
-                        children.push(leaf);
-                    }
-                }
-            }
-        }
-
         let mut animations = Vec::new();
         if !reduced_motion && track.duration_micros > 0 {
             let start_ns = track.since_micros.saturating_mul(1_000);
@@ -4025,7 +3841,7 @@ fn emit_window_motion_nodes(
                 clip: None,
                 opacity,
                 tile_cache: TileCacheHint::Dynamic,
-                children,
+                children: Vec::new(),
                 animations,
             },
         ) {
@@ -4033,7 +3849,6 @@ fn emit_window_motion_nodes(
         }
     }
 
-    let now_ns = motion.now_micros.saturating_mul(1_000);
     for bend in bends {
         if handled_windows.contains(&bend.window) {
             continue;
@@ -4050,52 +3865,6 @@ fn emit_window_motion_nodes(
         let mut opacity = 1.0_f32;
 
         match bend.kind {
-            RetainedBendKind::Wobble {
-                stiffness,
-                damping,
-                lag,
-                velocity,
-                settled,
-            } => {
-                if !reduced_motion && !settled && stiffness > 0.0 && damping >= 0.0 {
-                    if lag[0].abs() > 0.05 || velocity[0].abs() > 0.5 {
-                        animations.push(AnimationBinding {
-                            property: AnimatableProperty::TranslationX,
-                            track: AnimationTrack::Spring {
-                                start_time_ns: now_ns,
-                                spec: SpringSpec {
-                                    from: lag[0],
-                                    to: 0.0,
-                                    initial_velocity: velocity[0],
-                                    stiffness,
-                                    damping,
-                                    mass: 1.0,
-                                    settle_epsilon: 0.25,
-                                },
-                                reduce_motion_snap: true,
-                            },
-                        });
-                    }
-                    if lag[1].abs() > 0.05 || velocity[1].abs() > 0.5 {
-                        animations.push(AnimationBinding {
-                            property: AnimatableProperty::TranslationY,
-                            track: AnimationTrack::Spring {
-                                start_time_ns: now_ns,
-                                spec: SpringSpec {
-                                    from: lag[1],
-                                    to: 0.0,
-                                    initial_velocity: velocity[1],
-                                    stiffness,
-                                    damping,
-                                    mass: 1.0,
-                                    settle_epsilon: 0.25,
-                                },
-                                reduce_motion_snap: true,
-                            },
-                        });
-                    }
-                }
-            }
             RetainedBendKind::DesktopSwitch {
                 style,
                 direction,

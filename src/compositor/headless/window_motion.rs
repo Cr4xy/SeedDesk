@@ -7,11 +7,11 @@ use super::probe::*;
 use super::*;
 use seeddesk_ui::appearance::{self as visual, Preferences, Snapshot};
 
-const OUTPUT: &str = "Virtual-1";
+pub(super) const OUTPUT: &str = "Virtual-1";
 
 /// A session on one display with `theme` chosen, once the desktop has
 /// adopted it.
-fn themed(theme: &str) -> HeadlessSession {
+pub(super) fn themed(theme: &str) -> HeadlessSession {
     themed_with(theme, |start| start)
 }
 
@@ -131,8 +131,11 @@ fn a_maximised_window_is_cut_to_where_it_stood_until_it_travels_whatever_its_pro
         .find(|transform| transform.window == id)
         .unwrap_or_else(|| panic!("the window is presented on its way: {:?}", scene.windows));
     assert!(
-        presented.effect.is_some() && !scene.window_effects.is_empty(),
-        "drawn through the morph's program: {presented:?}"
+        presented
+            .effect
+            .as_ref()
+            .is_some_and(|effect| effect.morph.is_some()),
+        "drawn through native morph crop: {presented:?}"
     );
     assert!(
         shows_window(held.pixel(middle(before).0, middle(before).1)),

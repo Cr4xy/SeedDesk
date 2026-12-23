@@ -34,7 +34,7 @@
 //! the build identity, the build directory, and the clock.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     path::{Component, Path, PathBuf},
     rc::Rc,
     sync::Mutex,
@@ -324,34 +324,56 @@ pub fn root_code_changes_for_range(
 }
 
 fn root_closure_changes_between(repository: &Path, base: &str, head: &str) -> Result<Vec<String>> {
-    // Immutable Git object IDs make this answer reusable on every refresh,
-    // without repeating the hundreds of source reads the walk performs.
-    type Answer = (String, String, Vec<String>);
-    static ANSWERS: std::sync::Mutex<std::collections::VecDeque<Answer>> =
-        std::sync::Mutex::new(std::collections::VecDeque::new());
-    let cacheable = [base, head]
-        .iter()
-        .all(|oid| oid.len() == 40 && oid.bytes().all(|byte| byte.is_ascii_hexdigit()));
-    if cacheable {
-        if let Ok(answers) = ANSWERS.lock() {
+    static ANSWERS: CommitPairAnswers = CommitPairAnswers::new();
+    ANSWERS.get_or_walk(base, head, || {
+        root_closure_changes(
+            &GitRevisionTree::at(repository, base)?,
+            &GitRevisionTree::at(repository, head)?,
+        )
+    })
+}
+
+/// How many commit pairs one classifier remembers its answer for.
+const COMMIT_PAIR_ANSWERS: usize = 32;
+
+/// What a two-revision walk answered for recent commit pairs. Immutable Git
+/// object IDs make an answer reusable on every later question, without
+/// repeating the hundreds of source reads the walk performs. Anything but two
+/// full object IDs, and every failed walk, is asked again.
+struct CommitPairAnswers(Mutex<VecDeque<(String, String, Vec<String>)>>);
+
+impl CommitPairAnswers {
+    const fn new() -> Self {
+        Self(Mutex::new(VecDeque::new()))
+    }
+
+    /// The walk runs outside the lock, so a slow one delays no other pair.
+    fn get_or_walk(
+        &self,
+        base: &str,
+        head: &str,
+        walk: impl FnOnce() -> Result<Vec<String>>,
+    ) -> Result<Vec<String>> {
+        let cacheable = [base, head]
+            .iter()
+            .all(|oid| oid.len() == 40 && oid.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        if !cacheable {
+            return walk();
+        }
+        if let Ok(answers) = self.0.lock() {
             if let Some((_, _, paths)) = answers.iter().find(|(b, h, _)| b == base && h == head) {
                 return Ok(paths.clone());
             }
         }
-    }
-    let paths = root_closure_changes(
-        &GitRevisionTree::at(repository, base)?,
-        &GitRevisionTree::at(repository, head)?,
-    )?;
-    if cacheable {
-        if let Ok(mut answers) = ANSWERS.lock() {
-            if answers.len() == 32 {
+        let paths = walk()?;
+        if let Ok(mut answers) = self.0.lock() {
+            if answers.len() == COMMIT_PAIR_ANSWERS {
                 answers.pop_front();
             }
             answers.push_back((base.to_owned(), head.to_owned(), paths.clone()));
         }
+        Ok(paths)
     }
-    Ok(paths)
 }
 
 /// Inputs compiled into every standing binary. src/lib.rs is listed here because its mod
@@ -506,9 +528,13 @@ pub fn standing_closure_changes_between(
     base: &str,
     head: &str,
 ) -> Result<Vec<String>> {
-    let base = GitRevisionTree::at(repository, base)?;
-    let head = GitRevisionTree::at(repository, head)?;
-    standing_closure_changes(&base, &head)
+    static ANSWERS: CommitPairAnswers = CommitPairAnswers::new();
+    ANSWERS.get_or_walk(base, head, || {
+        standing_closure_changes(
+            &GitRevisionTree::at(repository, base)?,
+            &GitRevisionTree::at(repository, head)?,
+        )
+    })
 }
 
 fn git(repository: &Path, arguments: &[&str]) -> Result<Vec<u8>> {
@@ -1685,7 +1711,7 @@ impl<T: RevisionTree> Walk<'_, T> {
             let script = self.source("build.rs")?;
             let mut inputs = build_script_inputs(&script);
             inputs.extend(
-                json_build_script_inputs(self.tree, &script, "")
+                documented_build_script_inputs(self.tree, &script, "")
                     .map_err(SourceWalkRefusal::from_source)?,
             );
             for declared in inputs {
@@ -2027,8 +2053,8 @@ impl<T: RevisionTree> Walk<'_, T> {
     }
 
     /// Returns `None` (take package whole) if the build script declares no `rerun-if-changed`
-    /// inputs (so Cargo re-runs on any file change) or computes paths dynamically instead of
-    /// stating literals.
+    /// inputs (so Cargo re-runs on any file change) or computes paths dynamically without stating
+    /// them in literals or a declaration ([`documented_build_script_inputs`]).
     fn build_script_entry(
         &mut self,
         manifest: &str,
@@ -2044,7 +2070,7 @@ impl<T: RevisionTree> Walk<'_, T> {
         if !source.contains("rerun-if-changed") {
             return Ok(None);
         }
-        let documented = json_build_script_inputs(tree, &source, base)
+        let documented = documented_build_script_inputs(tree, &source, base)
             .map_err(SourceWalkRefusal::from_source)?;
         if documented.is_empty() && build_script_computes_inputs(&source) {
             return Ok(None);
@@ -3652,6 +3678,56 @@ fn build_script_computes_inputs(source: &str) -> bool {
             .next()
             .is_none_or(|c| c == '{' || c == '"' || c.is_whitespace())
     })
+}
+
+/// Every input the build script names in a declaration of its own rather than through a literal
+/// `cargo:rerun-if-changed=`: each file a JSON document selects, and each directory taken whole.
+fn documented_build_script_inputs<T: RevisionTree>(
+    tree: &T,
+    source: &str,
+    base: &str,
+) -> Result<Vec<String>> {
+    let mut inputs = json_build_script_inputs(tree, source, base)?;
+    inputs.extend(directory_build_script_inputs(tree, source, base)?);
+    Ok(inputs)
+}
+
+/// Reads `// seeddesk-build-inputs-dir: <directory>` declarations relative to `base`: every file
+/// below the directory, so one added there joins without an edit to the script. Test Job mappings
+/// stay out, as they do everywhere; a directory holding nothing else is refused.
+fn directory_build_script_inputs<T: RevisionTree>(
+    tree: &T,
+    source: &str,
+    base: &str,
+) -> Result<Vec<String>> {
+    let mut inputs = Vec::new();
+    for declared in source
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("// seeddesk-build-inputs-dir:"))
+    {
+        let directory = declared.trim();
+        let prefix = relative_to_tree(base, directory)
+            .filter(|path| {
+                !directory.is_empty()
+                    && !directory.contains(char::is_whitespace)
+                    && format!("{path}/") != base
+                    && !path.is_empty()
+            })
+            .map(|path| format!("{}/", path.trim_end_matches('/')))
+            .with_context(|| format!("invalid build input directory: {directory:?}"))?;
+        let before = inputs.len();
+        inputs.extend(
+            tree.entries()
+                .keys()
+                .filter(|path| path.starts_with(&prefix) && !is_test_job_mapping(path))
+                .cloned(),
+        );
+        ensure!(
+            inputs.len() > before,
+            "the build input directory {prefix} holds no file"
+        );
+    }
+    Ok(inputs)
 }
 
 /// Reads `// seeddesk-build-inputs-json: <document> <field>` directives relative to `base`.
@@ -5306,6 +5382,89 @@ pub fn run() {}
     }
 
     #[test]
+    fn a_commit_pairs_answer_is_walked_once_and_the_oldest_pair_is_forgotten_first() {
+        let answers = CommitPairAnswers::new();
+        let walks = std::cell::Cell::new(0);
+        let ask = |base: &str, head: &str| {
+            answers
+                .get_or_walk(base, head, || {
+                    walks.set(walks.get() + 1);
+                    Ok(vec![format!("{base}..{head}")])
+                })
+                .unwrap()
+        };
+        let oid = |number: usize| format!("{number:040x}");
+        let first = ask(&oid(0), &oid(1));
+        assert_eq!(first, [format!("{}..{}", oid(0), oid(1))]);
+        assert_eq!(ask(&oid(0), &oid(1)), first);
+        assert_eq!(walks.get(), 1);
+        // The direction of a range is part of the question.
+        assert_ne!(ask(&oid(1), &oid(0)), first);
+        assert_eq!(walks.get(), 2);
+
+        for number in 2..=COMMIT_PAIR_ANSWERS {
+            ask(&oid(0), &oid(number));
+        }
+        assert_eq!(walks.get(), COMMIT_PAIR_ANSWERS + 1);
+        assert_eq!(answers.0.lock().unwrap().len(), COMMIT_PAIR_ANSWERS);
+        ask(&oid(0), &oid(COMMIT_PAIR_ANSWERS));
+        assert_eq!(walks.get(), COMMIT_PAIR_ANSWERS + 1);
+        ask(&oid(0), &oid(1));
+        assert_eq!(walks.get(), COMMIT_PAIR_ANSWERS + 2, "forgotten, so walked");
+
+        // A name can move, and a failed walk says nothing about the commits.
+        ask("HEAD", &oid(1));
+        ask("HEAD", &oid(1));
+        assert_eq!(walks.get(), COMMIT_PAIR_ANSWERS + 4);
+        assert!(answers
+            .get_or_walk(&oid(900), &oid(901), || bail!("unreadable"))
+            .is_err());
+        assert_eq!(
+            ask(&oid(900), &oid(901)),
+            [format!("{}..{}", oid(900), oid(901))]
+        );
+    }
+
+    /// The daemon asks about one range while submitting, integrating,
+    /// validating, landing and repairing it; only the first reads Git.
+    #[test]
+    fn a_standing_range_is_answered_again_without_its_repository() {
+        let repository = tempfile::tempdir().unwrap();
+        let run = |arguments: &[&str]| source_checkout_git(repository.path(), arguments);
+        run(&["init", "--quiet"]);
+        let commit = |files: &[(&str, &str)]| {
+            for (path, contents) in files {
+                let path = repository.path().join(path);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                seeddesk_atomic_file::write(&path, contents).unwrap();
+            }
+            run(&["add", "--all"]);
+            run(&[
+                "-c",
+                "user.name=Closure",
+                "-c",
+                "user.email=closure@example.invalid",
+                "commit",
+                "--quiet",
+                "--message",
+                "fixture",
+            ]);
+            run(&["rev-parse", "HEAD"])
+        };
+        let base = commit(&Tree::minimal());
+        let head = commit(&[("src/hardware.rs", "pub fn run() { /* changed */ }")]);
+        let changed = standing_closure_changes_between(repository.path(), &base, &head).unwrap();
+        assert_eq!(changed, ["src/hardware.rs"]);
+
+        let gone = repository.path().join("no-repository-here");
+        assert_eq!(
+            standing_closure_changes_between(&gone, &base, &head).unwrap(),
+            changed
+        );
+        assert!(standing_closure_changes_between(&gone, &head, &base).is_err());
+    }
+
+    #[test]
     fn reached_rust_modules_need_no_source_directory_exception() {
         let files = |pencil: &'static str, unused: &'static str| {
             let mut files = Tree::with(
@@ -5889,6 +6048,55 @@ pub fn run() {}
             .unwrap(),
             ["crates/fixture-shelf/data/grades.txt"]
         );
+    }
+
+    /// A build script that lists a directory computes the paths it hands Cargo. Naming the
+    /// directory keeps its crate read module by module, with every file below it an input.
+    #[test]
+    fn a_directory_a_build_script_lists_joins_whole_and_its_crate_stays_read_by_module() {
+        const SCRIPT: &str = "crates/fixture-shelf/build.rs";
+        let mut files = shelf("pub fn run() { fixture_shelf::pencil::draw() }");
+        files.extend([
+            (
+                SCRIPT,
+                "// seeddesk-build-inputs-dir: grades\nfn main() { for path in list() { println!(\"cargo:rerun-if-changed={path}\"); } }",
+            ),
+            ("crates/fixture-shelf/grades/hard.txt", "HB"),
+            ("crates/fixture-shelf/grades/soft/grade.txt", "2B"),
+            ("crates/fixture-shelf/grades/tjm.json", "{}"),
+            ("crates/fixture-shelf/grades-unread.txt", "4H"),
+        ]);
+        let base = Tree::new(&files);
+        let closure = standing_closure(&base).unwrap();
+        for path in [
+            SCRIPT,
+            "crates/fixture-shelf/grades/hard.txt",
+            "crates/fixture-shelf/grades/soft/grade.txt",
+        ] {
+            assert!(closure.contains(path), "{path} is a build input");
+        }
+        for path in [
+            "crates/fixture-shelf/grades/tjm.json",
+            "crates/fixture-shelf/grades-unread.txt",
+            "crates/fixture-shelf/src/eraser.rs",
+        ] {
+            assert!(!closure.contains(path), "{path} is no build input");
+        }
+        const ADDED: &str = "crates/fixture-shelf/grades/extra.txt";
+        let mut added = files.clone();
+        added.push((ADDED, "6B"));
+        assert_eq!(
+            standing_closure_changes(&base, &Tree::new(&added)).unwrap(),
+            [ADDED]
+        );
+
+        for declared in ["missing", "", ".", "/grades", "../../..", "grades soft"] {
+            let source = format!("// seeddesk-build-inputs-dir: {declared}\nfn main() {{}}");
+            assert!(
+                documented_build_script_inputs(&base, &source, "crates/fixture-shelf/").is_err(),
+                "{declared:?} names no directory of inputs"
+            );
+        }
     }
 
     /// Crate-root exported macros (invoked by crate name) and `#[macro_use]` module macros (invoked
@@ -6995,6 +7203,9 @@ pub fn run() {}
             // crate root, whose items the broker uses.
             "crates/seeddesk-ui/Cargo.toml",
             "crates/seeddesk-ui/src/lib.rs",
+            // The built-in themes, which that library's build script lists.
+            "crates/seeddesk-appearance/build.rs",
+            "crates/seeddesk-appearance/themes/original.json",
             "root/controller/main.rs",
         ] {
             assert!(
@@ -7145,6 +7356,8 @@ pub fn run() {}
             // A module of that shared library only the desktop generation and
             // the Mutator use: the walk reads its crate module by module.
             "crates/seeddesk-ui/src/file_chooser.rs",
+            // A test module of a library whose build script lists a directory.
+            "crates/seeddesk-appearance/src/appearance/theme/tests.rs",
             "scripts/build.sh",
             "scripts/test-all.sh",
             "tests/vm/vm_test.py",

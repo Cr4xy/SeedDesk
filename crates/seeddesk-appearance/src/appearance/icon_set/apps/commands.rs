@@ -28,6 +28,9 @@ pub enum CommandIcon {
     Rectangle,
     Ellipse,
     Crop,
+    Resize,
+    FlipAcross,
+    FlipDown,
     Rotate,
     Grid,
     Move,
@@ -189,6 +192,9 @@ impl Picture for CommandIcon {
                 s.stroke(&[(0.28, 0.14), (0.28, 0.72), (0.86, 0.72)], W);
                 s.stroke(&[(0.14, 0.28), (0.72, 0.28), (0.72, 0.86)], W);
             }
+            Self::Resize => resize(s),
+            Self::FlipAcross => flip_across(s),
+            Self::FlipDown => flip_down(s),
             Self::Rotate => {
                 s.frame((0.38, 0.39), (0.73, 0.74), W * 0.8);
                 s.arc((0.5, 0.5), 0.34, PI * 0.9, PI * 0.95, W);
@@ -297,6 +303,38 @@ impl Picture for CommandIcon {
                 }
             }
         }
+    }
+}
+
+fn resize(sketch: &mut Sketch) {
+    sketch.frame((0.10, 0.10), (0.58, 0.58), 0.110);
+    sketch.stroke(&[(0.42, 0.42), (0.85, 0.85)], 0.110);
+    sketch.stroke(&[(0.85, 0.60), (0.87, 0.87), (0.60, 0.85)], 0.110);
+}
+
+/// Dash width for the flip axis: thinner than the flanking triangles so it reads as a mirror axis
+/// rather than a third shape.
+const MIRROR_DASH: f64 = 0.064;
+
+fn flip_across(sketch: &mut Sketch) {
+    sketch.fill(&[(0.40, 0.22), (0.40, 0.78), (0.12, 0.78)]);
+    sketch.stroke(
+        &[(0.60, 0.24), (0.60, 0.76), (0.86, 0.76), (0.60, 0.24)],
+        0.080,
+    );
+    for (from, to) in [(0.12, 0.24), (0.44, 0.56), (0.76, 0.88)] {
+        sketch.stroke(&[(0.50, from), (0.50, to)], MIRROR_DASH);
+    }
+}
+
+fn flip_down(sketch: &mut Sketch) {
+    sketch.fill(&[(0.22, 0.40), (0.78, 0.40), (0.78, 0.12)]);
+    sketch.stroke(
+        &[(0.24, 0.60), (0.76, 0.60), (0.76, 0.86), (0.24, 0.60)],
+        0.080,
+    );
+    for (from, to) in [(0.12, 0.24), (0.44, 0.56), (0.76, 0.88)] {
+        sketch.stroke(&[(from, 0.50), (to, 0.50)], MIRROR_DASH);
     }
 }
 

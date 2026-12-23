@@ -154,7 +154,6 @@ mod tests {
         }
         @group(0) @binding(0) var<uniform> params: BlurParams;
         @group(1) @binding(0) var src_tex: texture_2d<f32>;
-        @group(1) @binding(1) var src_sampler: sampler;
 
         struct VsOut {
             @builtin(position) pos: vec4<f32>,
@@ -175,7 +174,8 @@ mod tests {
             for (var i: i32 = -8; i <= 8; i += 1) {
                 let fi = f32(i);
                 let w = exp(-0.5 * fi * fi / max(params.sigma * params.sigma, 0.01));
-                sum += textureSample(src_tex, src_sampler, input.uv + params.texel_step * fi) * w;
+                let at = vec2<i32>(input.pos.xy + params.texel_step * fi);
+                sum += textureLoad(src_tex, at, 0) * w;
                 wsum += w;
             }
             return sum / max(wsum, 0.0001);
@@ -253,10 +253,9 @@ mod tests {
         }
         assert_eq!(compiled.cost.estimated_texture_samples, 17);
         assert_eq!(compiled.cost.max_loop_trip_count, 17);
-        assert_eq!(compiled.bindings.len(), 3);
+        assert_eq!(compiled.bindings.len(), 2);
         assert_eq!(compiled.bindings[0].kind, ShaderBindingKind::UniformBuffer);
         assert_eq!(compiled.bindings[1].kind, ShaderBindingKind::SampledTexture);
-        assert_eq!(compiled.bindings[2].kind, ShaderBindingKind::Sampler);
         assert_eq!(compiled.entry_points.len(), 2);
         assert_eq!(compiled.entry_points[0].stage, ShaderStageKind::Vertex);
         assert_eq!(compiled.entry_points[1].stage, ShaderStageKind::Fragment);

@@ -311,6 +311,20 @@ impl ClaudeClient {
             } => {
                 self.turn_active = false;
                 diagnostic_turn_failed(chat_id, Backend::Claude, &detail)?;
+                if usage_limit.is_none()
+                    && crate::handle_model_refusal(
+                        chat,
+                        turn_epoch,
+                        self.model,
+                        &detail,
+                        self.account
+                            .as_mut()
+                            .map(|account| (&account.accounts, &mut account.selected)),
+                    )?
+                {
+                    chat.interrupt_provider_activity_turn(self.model, turn_epoch)?;
+                    return Ok(());
+                }
                 match chat.provider_wait_window(usage_limit, &detail) {
                     Some(window) => {
                         if window == crate::UsageLimitWindowKind::Credential

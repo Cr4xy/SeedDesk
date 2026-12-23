@@ -917,8 +917,12 @@ pub struct RepairRecord {
     #[serde(deserialize_with = "Option::deserialize")]
     pub resulting_oid: Option<String>,
     pub status: RepairStatus,
-    /// How many models have been handed this repair.
+    /// How many models have been handed this repair, counting those of the
+    /// earlier repairs its chat carried on from.
     pub attempt: u32,
+    /// How many results in a row the manager returned to the current model.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub returned_results: u32,
     pub created_unix_ms: u64,
     /// The Mutator chat carrying this repair, once one is bound. Every model
     /// the repair is handed to works in this one chat.
@@ -933,6 +937,39 @@ pub struct RepairRecord {
     pub notice: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub repositories: Vec<RepairRepository>,
+    /// What failed and what was being tested, for a validation repair that is
+    /// not settled yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<ValidationFailureContext>,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // the signature serde calls
+fn is_zero(count: &u32) -> bool {
+    *count == 0
+}
+
+/// What a repair chat is told about the gate that failed. It is recorded once,
+/// when the failure is registered, so every delivery of an instruction reads
+/// the same however the log and the queue have changed since.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ValidationFailureContext {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failed_jobs: Vec<String>,
+    /// Bounded excerpts of the gate's framed failure diagnostics.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub diagnostics: String,
+    /// The proposals the failed integration commit carries, in queue order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub proposals: Vec<BatchedProposal>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BatchedProposal {
+    pub title: String,
+    pub chat_id: String,
+    pub commit_oid: String,
 }
 
 impl RepairRecord {
@@ -1901,6 +1938,8 @@ mod tests {
             exhausted_terminal_models: vec![RepairModel::CodexSol],
             unknown_usage_terminal_failures: vec![RepairModel::ClaudeOpus],
             clean_validation_retry: true,
+            returned_results: 0,
+            failure: None,
             before_oid: "b".repeat(40),
             target_oid: "b".repeat(40),
             resulting_oid: None,

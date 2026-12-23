@@ -2,6 +2,13 @@
 //! apps. Deliberately excludes directory access and path-grant authority, which each surface
 //! enforces separately.
 
+use crate::file_glob;
+use crate::mime_database::MimeDatabase;
+
+/// Where media types are looked up. Asked for only once a rule needs it, so a
+/// filter of plain endings never reads the database.
+type Types = fn() -> &'static MimeDatabase;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FilterRule {
     Glob(String),
@@ -16,6 +23,8 @@ pub struct Filter {
     /// Kept separate from rules because extensions match ASCII case-insensitively while portal
     /// globs are case-sensitive.
     extensions: Vec<String>,
+    /// The endings the globs stand for, lower-cased, for saving only.
+    endings: Vec<String>,
 }
 
 impl Default for Filter {
@@ -31,6 +40,7 @@ impl Filter {
             label: "All files".to_owned(),
             rules: Vec::new(),
             extensions: Vec::new(),
+            endings: Vec::new(),
         }
     }
 
@@ -39,6 +49,13 @@ impl Filter {
     pub fn from_rules(label: impl Into<String>, rules: Vec<FilterRule>) -> Self {
         Self {
             label: label.into(),
+            endings: rules
+                .iter()
+                .filter_map(|rule| match rule {
+                    FilterRule::Glob(pattern) => file_glob::ending(pattern),
+                    FilterRule::MimeType(_) => None,
+                })
+                .collect(),
             rules,
             extensions: Vec::new(),
         }
@@ -60,6 +77,7 @@ impl Filter {
             label: label.into(),
             rules: Vec::new(),
             extensions,
+            endings: Vec::new(),
         }
     }
 
@@ -77,130 +95,131 @@ impl Filter {
     /// represented here: every chooser always offers those for navigation.
     #[must_use]
     pub fn offers_name(&self, name: &[u8]) -> bool {
-        self.offers_everything()
-            || self.extensions.iter().any(|extension| {
-                name.rsplit(|byte| *byte == b'.')
-                    .next()
-                    .filter(|ending| ending.len() != name.len())
-                    .and_then(|ending| std::str::from_utf8(ending).ok())
-                    .is_some_and(|ending| ending.to_lowercase() == *extension)
-            })
-            || self.rules.iter().any(|rule| match rule {
-                FilterRule::Glob(pattern) => glob_matches(pattern.as_bytes(), name),
-                FilterRule::MimeType(pattern) => mime_matches(pattern, mime_type_for_name(name)),
-            })
+        self.offers_name_by(MimeDatabase::shared, name)
     }
 
-    /// The first unambiguous `*.extension` rule, used only as a friendly save
-    /// suggestion. More expressive globs and MIME rules never invent a suffix.
-    #[must_use]
-    pub fn default_extension(&self) -> Option<&str> {
-        self.extensions.first().map(String::as_str).or_else(|| {
-            self.rules.iter().find_map(|rule| {
-                let FilterRule::Glob(pattern) = rule else {
-                    return None;
-                };
-                let extension = pattern.strip_prefix("*.")?;
-                (!extension.is_empty()
-                    && extension
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')))
-                .then_some(extension)
+    fn offers_name_by(&self, types: Types, name: &[u8]) -> bool {
+        self.offers_everything()
+            || self
+                .extensions
+                .iter()
+                .any(|extension| extension_at(name, extension).is_some())
+            || self.rules.iter().any(|rule| match rule {
+                FilterRule::Glob(pattern) => {
+                    file_glob::matches(&file_glob::tokens(pattern.as_bytes()), name)
+                }
+                FilterRule::MimeType(_) => false,
             })
+            || (self.media_types().next().is_some() && types().is_any(name, self.media_types()))
+    }
+
+    fn media_types(&self) -> impl Iterator<Item = &str> {
+        self.rules.iter().filter_map(|rule| match rule {
+            FilterRule::MimeType(pattern) => Some(pattern.as_str()),
+            FilterRule::Glob(_) => None,
         })
     }
 
+    /// The ending a name saved under this filter gets: the first one it
+    /// states itself, or else the usual one of the first single media type it
+    /// names. A wildcard says nothing about how a file should be called.
     #[must_use]
-    pub fn without_its_ending<'a>(&self, name: &'a str) -> &'a str {
-        let Some((stem, extension)) = name.rsplit_once('.') else {
-            return name;
-        };
-        let is_offered = self
-            .extensions
-            .iter()
-            .any(|offered| *offered == extension.to_lowercase())
-            || self
-                .rules
-                .iter()
-                .filter_map(|rule| match rule {
-                    FilterRule::Glob(pattern) => pattern.strip_prefix("*."),
-                    FilterRule::MimeType(_) => None,
-                })
-                .any(|offered| offered.eq_ignore_ascii_case(extension));
-        if is_offered {
-            stem
-        } else {
-            name
-        }
+    pub fn default_extension(&self) -> Option<&str> {
+        self.default_extension_by(MimeDatabase::shared)
     }
 
-    /// Adds the filter's simple default suffix when the typed name matches no
-    /// rule. This is a suggestion, not validation: a person may still type a
-    /// name covered by a more expressive glob or MIME rule.
+    fn default_extension_by(&self, types: Types) -> Option<&str> {
+        self.extensions
+            .first()
+            .or_else(|| self.endings.first())
+            .map(String::as_str)
+            .or_else(|| {
+                self.media_types()
+                    .filter(|kind| !kind.ends_with("/*"))
+                    .find_map(|kind| types().extension_for(kind))
+            })
+    }
+
+    /// `name` without the ending that makes it one of this filter's, however
+    /// many dots that has.
+    #[must_use]
+    pub fn without_its_ending<'a>(&self, name: &'a str) -> &'a str {
+        self.without_its_ending_by(MimeDatabase::shared, name)
+    }
+
+    fn without_its_ending_by<'a>(&self, types: Types, name: &'a str) -> &'a str {
+        self.extensions
+            .iter()
+            .chain(&self.endings)
+            .filter_map(|extension| extension_at(name.as_bytes(), extension))
+            .chain(self.media_types().filter_map(|kind| {
+                types()
+                    .ending_of(name, kind)
+                    .map(|length| name.len() - length)
+            }))
+            .min()
+            .map_or(name, |dot| &name[..dot])
+    }
+
+    /// Adds the filter's default ending when the typed name matches no rule.
+    /// This is a suggestion, not validation: a person may still type a name
+    /// covered by a more expressive glob or media type.
     #[must_use]
     pub fn ended_the_right_way(&self, name: &str) -> String {
-        if name.is_empty() || self.offers_name(name.as_bytes()) {
+        self.ended_the_right_way_by(MimeDatabase::shared, name)
+    }
+
+    fn ended_the_right_way_by(&self, types: Types, name: &str) -> String {
+        if name.is_empty() || self.offers_name_by(types, name.as_bytes()) {
             return name.to_owned();
         }
-        self.default_extension().map_or_else(
-            || name.to_owned(),
-            |extension| format!("{}.{extension}", name.trim_end_matches('.')),
-        )
+        let Some(extension) = self.default_extension_by(types) else {
+            return name.to_owned();
+        };
+        let stem = name.trim_end_matches('.');
+        // `backup.tar` is already half way to `backup.tar.gz`.
+        let begun = extension
+            .match_indices('.')
+            .filter_map(|(at, _)| extension_at(stem.as_bytes(), &extension[..at]))
+            .min()
+            .filter(|dot| *dot > 0);
+        format!("{}.{extension}", &stem[..begun.unwrap_or(stem.len())])
+    }
+
+    /// What `name` becomes when a person who had chosen `previous` chooses
+    /// this filter. The old ending gives way to the new one; a name this
+    /// filter offers already, or has no ending for, stays as it is.
+    #[must_use]
+    pub fn renamed_from(&self, previous: &Self, name: &str) -> String {
+        self.renamed_from_by(MimeDatabase::shared, previous, name)
+    }
+
+    fn renamed_from_by(&self, types: Types, previous: &Self, name: &str) -> String {
+        if self.offers_name_by(types, name.as_bytes()) || self.default_extension_by(types).is_none()
+        {
+            return name.to_owned();
+        }
+        match previous.without_its_ending_by(types, name) {
+            "" => name.to_owned(),
+            stem => self.ended_the_right_way_by(types, stem),
+        }
     }
 }
 
-/// Conservative, content-independent media type for presentation filtering only (never authority).
-/// Unknown names remain `application/octet-stream` and stay reachable via globs or the all-files
-/// filter.
-#[must_use]
-pub fn mime_type_for_name(name: &[u8]) -> &'static str {
-    let extension = name
-        .rsplit(|byte| *byte == b'.')
-        .next()
-        .filter(|extension| extension.len() != name.len());
-    let Some(extension) = extension else {
-        return "application/octet-stream";
-    };
-    if extension.eq_ignore_ascii_case(b"txt")
-        || extension.eq_ignore_ascii_case(b"md")
-        || extension.eq_ignore_ascii_case(b"log")
-    {
-        "text/plain"
-    } else if extension.eq_ignore_ascii_case(b"png") {
-        "image/png"
-    } else if extension.eq_ignore_ascii_case(b"jpg") || extension.eq_ignore_ascii_case(b"jpeg") {
-        "image/jpeg"
-    } else if extension.eq_ignore_ascii_case(b"gif") {
-        "image/gif"
-    } else if extension.eq_ignore_ascii_case(b"webp") {
-        "image/webp"
-    } else if extension.eq_ignore_ascii_case(b"svg") {
-        "image/svg+xml"
-    } else if extension.eq_ignore_ascii_case(b"pdf") {
-        "application/pdf"
-    } else if extension.eq_ignore_ascii_case(b"json") {
-        "application/json"
-    } else if extension.eq_ignore_ascii_case(b"xml") {
-        "application/xml"
-    } else if extension.eq_ignore_ascii_case(b"csv") {
-        "text/csv"
-    } else if extension.eq_ignore_ascii_case(b"html") || extension.eq_ignore_ascii_case(b"htm") {
-        "text/html"
-    } else if extension.eq_ignore_ascii_case(b"mp3") {
-        "audio/mpeg"
-    } else if extension.eq_ignore_ascii_case(b"wav") {
-        "audio/x-wav"
-    } else if extension.eq_ignore_ascii_case(b"ogg") {
-        "audio/ogg"
-    } else if extension.eq_ignore_ascii_case(b"mp4") {
-        "video/mp4"
-    } else if extension.eq_ignore_ascii_case(b"webm") {
-        "video/webm"
-    } else if extension.eq_ignore_ascii_case(b"zip") {
-        "application/zip"
-    } else {
-        "application/octet-stream"
-    }
+/// Where the dot of `extension` stands in `name`, when the name ends with it
+/// in any case. `extension` is lower-case and may have dots of its own.
+fn extension_at(name: &[u8], extension: &str) -> Option<usize> {
+    name.iter()
+        .enumerate()
+        .filter(|(_, byte)| **byte == b'.')
+        .map(|(dot, _)| dot)
+        .find(|dot| {
+            let ending = &name[dot + 1..];
+            if extension.is_ascii() {
+                return ending.eq_ignore_ascii_case(extension.as_bytes());
+            }
+            std::str::from_utf8(ending).is_ok_and(|ending| ending.to_lowercase() == extension)
+        })
 }
 
 /// Whether a portal MIME filter uses the registered media-type token grammar
@@ -229,133 +248,6 @@ fn valid_mime_token(token: &str) -> bool {
                     b'!' | b'#' | b'$' | b'&' | b'^' | b'_' | b'.' | b'+' | b'-'
                 )
         })
-}
-
-fn mime_matches(pattern: &str, actual: &str) -> bool {
-    pattern.eq_ignore_ascii_case(actual)
-        || pattern.strip_suffix("/*").is_some_and(|kind| {
-            actual.as_bytes().get(kind.len()) == Some(&b'/')
-                && actual[..kind.len()].eq_ignore_ascii_case(kind)
-        })
-}
-
-/// Bounded dynamic-programming matcher for the filename-glob grammar used by
-/// portal filters. `*`, `?`, bracket classes, ranges, negation, and backslash
-/// escapes are supported without recursive backtracking.
-fn glob_matches(pattern: &[u8], text: &[u8]) -> bool {
-    let tokens = glob_tokens(pattern);
-    let mut previous = vec![false; text.len() + 1];
-    previous[0] = true;
-    for token in tokens {
-        let mut next = vec![false; text.len() + 1];
-        match token {
-            GlobToken::Star => {
-                next[0] = previous[0];
-                for index in 1..=text.len() {
-                    next[index] = previous[index] || next[index - 1];
-                }
-            }
-            token => {
-                for index in 1..=text.len() {
-                    next[index] = previous[index - 1] && token.matches(text[index - 1]);
-                }
-            }
-        }
-        previous = next;
-    }
-    previous[text.len()]
-}
-
-enum GlobToken {
-    Star,
-    Any,
-    Literal(u8),
-    Class {
-        inverted: bool,
-        ranges: Vec<(u8, u8)>,
-    },
-}
-
-impl GlobToken {
-    fn matches(&self, byte: u8) -> bool {
-        match self {
-            Self::Star => true,
-            Self::Any => true,
-            Self::Literal(literal) => *literal == byte,
-            Self::Class { inverted, ranges } => {
-                let contained = ranges
-                    .iter()
-                    .any(|(first, last)| (*first..=*last).contains(&byte));
-                contained != *inverted
-            }
-        }
-    }
-}
-
-fn glob_tokens(pattern: &[u8]) -> Vec<GlobToken> {
-    let mut tokens = Vec::new();
-    let mut index = 0;
-    while index < pattern.len() {
-        match pattern[index] {
-            b'*' => {
-                if !matches!(tokens.last(), Some(GlobToken::Star)) {
-                    tokens.push(GlobToken::Star);
-                }
-                index += 1;
-            }
-            b'?' => {
-                tokens.push(GlobToken::Any);
-                index += 1;
-            }
-            b'\\' if index + 1 < pattern.len() => {
-                tokens.push(GlobToken::Literal(pattern[index + 1]));
-                index += 2;
-            }
-            b'[' => {
-                if let Some((token, consumed)) = bracket_token(&pattern[index + 1..]) {
-                    tokens.push(token);
-                    index += consumed + 1;
-                } else {
-                    tokens.push(GlobToken::Literal(b'['));
-                    index += 1;
-                }
-            }
-            literal => {
-                tokens.push(GlobToken::Literal(literal));
-                index += 1;
-            }
-        }
-    }
-    tokens
-}
-
-fn bracket_token(rest: &[u8]) -> Option<(GlobToken, usize)> {
-    let close = rest.iter().position(|byte| *byte == b']')?;
-    if close == 0 {
-        return None;
-    }
-    let body = &rest[..close];
-    let (inverted, body) = match body.first() {
-        Some(b'!' | b'^') => (true, &body[1..]),
-        _ => (false, body),
-    };
-    if body.is_empty() {
-        return None;
-    }
-    let mut ranges = Vec::new();
-    let mut index = 0;
-    while index < body.len() {
-        if index + 2 < body.len() && body[index + 1] == b'-' {
-            let first = body[index];
-            let last = body[index + 2];
-            ranges.push((first.min(last), first.max(last)));
-            index += 3;
-        } else {
-            ranges.push((body[index], body[index]));
-            index += 1;
-        }
-    }
-    Some((GlobToken::Class { inverted, ranges }, close + 1))
 }
 
 #[cfg(test)]
@@ -404,5 +296,146 @@ mod tests {
         let drawings = Filter::named_extensions("Drawings", ["ÄBC"]);
         assert!(drawings.offers_name("plan.äbc".as_bytes()));
         assert_eq!(drawings.without_its_ending("plan.ÄBC"), "plan");
+    }
+
+    /// Filters against the types known without any installed database, so
+    /// that nothing here depends on the machine testing it.
+    fn types() -> &'static MimeDatabase {
+        static TYPES: std::sync::OnceLock<MimeDatabase> = std::sync::OnceLock::new();
+        TYPES.get_or_init(|| MimeDatabase::read(&[]))
+    }
+
+    fn globs(patterns: &[&str]) -> Filter {
+        let rule = |pattern: &&str| FilterRule::Glob((*pattern).to_owned());
+        Filter::from_rules("Globs", patterns.iter().map(rule).collect())
+    }
+
+    fn media(patterns: &[&str]) -> Filter {
+        let rule = |pattern: &&str| FilterRule::MimeType((*pattern).to_owned());
+        Filter::from_rules("Types", patterns.iter().map(rule).collect())
+    }
+
+    #[test]
+    fn media_types_offer_every_file_of_their_kind() {
+        for (patterns, offered, left_out) in [
+            (
+                &["audio/*"][..],
+                &["a.flac", "a.opus", "a.MP3"][..],
+                &["a.mkv", "a"][..],
+            ),
+            (&["image/*"], &["a.avif", "a.heic", "a.svg"], &["a.pdf"]),
+            (&["video/*"], &["a.mkv", "a.mov"], &["a.flac"]),
+            (
+                &["text/plain"],
+                &["a.py", "a.json", "a.md", "a.txt"],
+                &["a.png"],
+            ),
+            (
+                &["image/png", "audio/x-wav"],
+                &["a.png", "a.wav"],
+                &["a.jpg"],
+            ),
+            (
+                &["application/x-zstd-compressed-tar"],
+                &["a.tar.zst"],
+                &["a.zst"],
+            ),
+        ] {
+            let filter = media(patterns);
+            for name in offered {
+                assert!(
+                    filter.offers_name_by(types, name.as_bytes()),
+                    "{patterns:?} {name}"
+                );
+            }
+            for name in left_out {
+                assert!(
+                    !filter.offers_name_by(types, name.as_bytes()),
+                    "{patterns:?} {name}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn endings_of_several_parts_come_and_go_whole() {
+        let gz = globs(&["*.tar.gz", "*.tgz"]);
+        let zst = globs(&["*.tar.zst"]);
+        assert_eq!(gz.default_extension(), Some("tar.gz"));
+        assert_eq!(gz.without_its_ending("backup.tar.gz"), "backup");
+        assert_eq!(gz.without_its_ending("backup.TGZ"), "backup");
+        assert_eq!(gz.without_its_ending("backup.gz"), "backup.gz");
+        assert_eq!(gz.ended_the_right_way("backup"), "backup.tar.gz");
+        assert_eq!(gz.ended_the_right_way("backup."), "backup.tar.gz");
+        assert_eq!(gz.ended_the_right_way("backup.tar"), "backup.tar.gz");
+        assert_eq!(gz.ended_the_right_way("v1.2"), "v1.2.tar.gz");
+        assert_eq!(gz.ended_the_right_way("backup.tgz"), "backup.tgz");
+        assert_eq!(zst.renamed_from(&gz, "backup.tar.gz"), "backup.tar.zst");
+        assert_eq!(gz.renamed_from(&zst, "backup.tar.zst"), "backup.tar.gz");
+        let named = Filter::named_extensions("Archives", [".tar.gz"]);
+        assert!(named.offers_name(b"BACKUP.TAR.GZ"));
+        assert!(!named.offers_name(b"backup.gz"));
+        assert_eq!(named.without_its_ending("backup.tar.gz"), "backup");
+    }
+
+    #[test]
+    fn a_toolkits_either_case_glob_names_its_ending() {
+        let png = globs(&["*.[pP][nN][gG]"]);
+        let jpeg = globs(&["*.[jJ][pP][gG]"]);
+        assert_eq!(png.default_extension(), Some("png"));
+        assert_eq!(png.ended_the_right_way("holiday"), "holiday.png");
+        assert_eq!(jpeg.renamed_from(&png, "holiday.PNG"), "holiday.jpg");
+    }
+
+    #[test]
+    fn media_types_swap_endings_when_saving() {
+        let renamed =
+            |to: &Filter, from: &Filter, name: &str| to.renamed_from_by(types, from, name);
+        let [png, jpeg, flac, pdf] = [
+            media(&["image/png"]),
+            media(&["image/jpeg"]),
+            media(&["audio/flac"]),
+            media(&["application/pdf"]),
+        ];
+        assert_eq!(png.ended_the_right_way_by(types, "holiday"), "holiday.png");
+        assert_eq!(flac.ended_the_right_way_by(types, "song"), "song.flac");
+        assert_eq!(renamed(&jpeg, &png, "holiday.png"), "holiday.jpg");
+        assert_eq!(renamed(&png, &jpeg, "holiday.JPEG"), "holiday.png");
+        assert_eq!(renamed(&pdf, &png, "v1.2.png"), "v1.2.pdf");
+        assert_eq!(renamed(&globs(&["*.webp"]), &png, "a.png"), "a.webp");
+        let packed = media(&["application/x-zstd-compressed-tar"]);
+        let older = media(&["application/x-compressed-tar"]);
+        assert_eq!(renamed(&packed, &older, "a.tar.gz"), "a.tar.zst");
+        // A glob says how the caller wants its files called.
+        let both = Filter::from_rules(
+            "JPEG",
+            vec![
+                FilterRule::MimeType("image/jpeg".to_owned()),
+                FilterRule::Glob("*.jpe".to_owned()),
+            ],
+        );
+        assert_eq!(both.default_extension_by(types), Some("jpe"));
+    }
+
+    #[test]
+    fn a_name_keeps_an_ending_the_new_filter_takes_or_cannot_replace() {
+        let png = media(&["image/png"]);
+        for next in [
+            Filter::everything(),
+            media(&["image/*"]),
+            globs(&["*.jpg", "*.png"]),
+            media(&["video/*"]),
+        ] {
+            assert_eq!(
+                next.renamed_from_by(types, &png, "holiday.png"),
+                "holiday.png",
+                "{next:?}"
+            );
+        }
+        assert_eq!(
+            media(&["image/jpeg"]).renamed_from_by(types, &png, ".png"),
+            ".png",
+            "an ending alone is all the name there is"
+        );
     }
 }

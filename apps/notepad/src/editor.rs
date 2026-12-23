@@ -98,6 +98,25 @@ impl Expanded {
             .saturating_sub(1)]
         .column
     }
+    /// Whether laying `source` out again would only make this again: the same characters at the
+    /// same places, with every tab reaching the same stop.
+    fn is_of(&self, source: &str) -> bool {
+        let shown = self.paragraph.text();
+        source.len() == self.source_len
+            && if shown.len() == source.len() && !source.contains('\t') {
+                shown == source
+            } else {
+                self.boundaries.windows(2).all(|pair| {
+                    let shown = &shown[pair[0].display..pair[1].display];
+                    source
+                        .get(pair[0].source..pair[1].source)
+                        .is_some_and(|source| {
+                            source == shown
+                                || (source == "\t" && shown.bytes().all(|byte| byte == b' '))
+                        })
+                })
+            }
+    }
     fn retained_bytes(&self) -> usize {
         self.paragraph.retained_bytes()
             + self.boundaries.capacity() * std::mem::size_of::<Boundary>()
@@ -127,11 +146,28 @@ impl Expanded {
         indent: usize,
         cell: i32,
     ) -> Vec<Range<usize>> {
+        AsciiGrid::of(font, size)
+            .and_then(|grid| grid.wrap(source, width, indent, cell))
+            .unwrap_or_else(|| self.wrap_shaped(source, font, size, width, indent, cell))
+    }
+    /// Break a line by shaping every probed row, which is what text needs whose
+    /// characters do not all take one cell.
+    fn wrap_shaped(
+        &self,
+        source: &str,
+        font: &EditorFont,
+        size: i32,
+        width: i32,
+        indent: usize,
+        cell: i32,
+    ) -> Vec<Range<usize>> {
         let mut rows = Vec::new();
         for hard in self.paragraph.wrap_ranges(f32::MAX, |_| 0.0) {
             let hard = self.source_byte(hard.start)..self.source_byte(hard.end);
             rows.extend(
                 text_layout::wrap_ranges_at(&source[hard.clone()], width.max(1) as f32, |part| {
+                    #[cfg(test)]
+                    WRAP_PROBES.with(|probes| probes.set(probes.get() + 1));
                     let range = hard.start + part.start..hard.start + part.end;
                     let extra = if range.start == 0 {
                         0.0
@@ -145,6 +181,95 @@ impl Expanded {
             );
         }
         rows
+    }
+}
+
+#[cfg(test)]
+thread_local! { static WRAP_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+/// How many rows breaking lines has shaped on this thread since last asked.
+#[cfg(test)]
+pub(crate) fn take_wrap_probes() -> usize {
+    WRAP_PROBES.with(|probes| probes.replace(0))
+}
+
+/// Every printable ASCII character, then the runs a code face may draw as one sign, so a face
+/// that gives such a sign another width is found out.
+const GRID_PROBE: &str = concat!(
+    " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~",
+    " -> <- => <= >= == != === !== && || :: := ++ -- ** // /* */ <!-- --> |> <| ... .. ?? ?. ## www fi fl ffi 0x"
+);
+
+/// The one advance a face gives every printable ASCII character at one size. Lines of nothing but
+/// those characters are broken by counting cells, exactly where shaping each row would break them.
+#[derive(Clone, Copy, Debug)]
+pub struct AsciiGrid {
+    cell: f32,
+}
+impl AsciiGrid {
+    /// Nothing for a face that does not keep its ASCII to one advance. The probe is one line the
+    /// shared text keeps shaped, so asking again costs a lookup.
+    pub fn of(font: &EditorFont, size: i32) -> Option<Self> {
+        font.0.set_scale(1);
+        let line = font.0.layout_line(GRID_PROBE, size as f32);
+        let cell = line.glyphs.first()?.advance;
+        (cell.is_finite()
+            && cell > 0.0
+            && line.glyphs.len() == GRID_PROBE.len()
+            && line.glyphs.iter().enumerate().all(|(at, glyph)| {
+                glyph.source == (at..at + 1) && glyph.advance.to_bits() == cell.to_bits()
+            }))
+        .then_some(Self { cell })
+    }
+
+    /// How many cells fit in `width` beside `extra`. A shaped row's width is its advances added
+    /// up one after the other, so they are added the same way here to round the same way.
+    fn fit(self, width: f32, extra: f32) -> usize {
+        let (mut cells, mut taken) = (0, 0.0_f32);
+        loop {
+            taken += self.cell;
+            if !taken.is_finite() || taken + extra > width {
+                return cells;
+            }
+            cells += 1;
+        }
+    }
+
+    /// The rows of one line, or nothing when it holds anything but printable ASCII.
+    pub fn wrap(
+        self,
+        source: &str,
+        width: i32,
+        indent: usize,
+        cell: i32,
+    ) -> Option<Vec<Range<usize>>> {
+        let bytes = source.as_bytes();
+        if !bytes.iter().copied().all(printable_ascii) {
+            return None;
+        }
+        let width = width.max(1) as f32;
+        let first = self.fit(width, 0.0);
+        if bytes.len() <= first.max(1) {
+            return Some(std::iter::once(0..bytes.len()).collect());
+        }
+        let rest = self.fit(width, indent as f32 * cell as f32);
+        let mut rows = Vec::with_capacity(bytes.len() / rest.max(1) + 1);
+        let mut start = 0;
+        while start < bytes.len() {
+            let left = &bytes[start..];
+            let fit = if start == 0 { first } else { rest };
+            let taken = if fit >= left.len() {
+                left.len()
+            } else {
+                left[..fit]
+                    .iter()
+                    .rposition(|byte| *byte == b' ')
+                    .map_or(fit, |space| space + 1)
+                    .max(1)
+            };
+            rows.push(start..start + taken);
+            start += taken;
+        }
+        Some(rows)
     }
 }
 
@@ -297,10 +422,102 @@ pub struct Cache {
     frame: u64,
     in_frame: bool,
     candidate: Option<Key>,
+    /// The lines the document had when the rows were laid out, which says how far an edit moved
+    /// the ones below it.
+    lines: usize,
     #[cfg(test)]
     pub builds: usize,
 }
 impl Cache {
+    /// Keep what was laid out of every line an edit left as it was, under the revision and the
+    /// place it has now. Each is compared with the text it is kept for, so nothing is drawn from
+    /// a line that changed. A kept row is the same row, which is what its glyph index is kept by.
+    pub fn carry(&mut self, document: &crate::document::Document) {
+        let revision = document.revision();
+        let before = std::mem::replace(&mut self.lines, document.line_count());
+        let moved = document.line_count() as isize - before as isize;
+        // A line above the edit is still where it was, and one below it moved with the rest.
+        let places = move |line: usize| {
+            [Some(line), line.checked_add_signed(moved)]
+                .into_iter()
+                .flatten()
+                .filter(move |line| *line < document.line_count())
+        };
+        // The rows of one wrapped line share its paragraph, so it is compared once.
+        let mut compared: Vec<(*const Expanded, usize, Option<usize>)> = Vec::new();
+        let mut place = |expanded: &Arc<Expanded>, line: usize| {
+            let identity = Arc::as_ptr(expanded);
+            if let Some((_, _, now)) = compared
+                .iter()
+                .rev()
+                .find(|(known, at, _)| std::ptr::eq(*known, identity) && *at == line)
+            {
+                return *now;
+            }
+            let now = places(line).find(|line| expanded.is_of(document.line(*line)));
+            compared.push((identity, line, now));
+            now
+        };
+        let mut rekey = |key: &mut Key, row: &mut RowText| {
+            let line = if key.viewport {
+                // A piece of a long line stands only for that piece. Whether the line is still
+                // drawn in pieces is asked where it is drawn, before any piece is looked for.
+                let Some(line) = places(key.line).find(|line| {
+                    document
+                        .line(*line)
+                        .get(key.span.clone())
+                        .is_some_and(|piece| row.expanded.is_of(piece))
+                }) else {
+                    return false;
+                };
+                let start = document.line_start(line);
+                if let Some((full, _)) = &mut row.ascii_line {
+                    *full = start..document.line_end(line);
+                }
+                row.origin = start + key.span.start;
+                row.source = row.origin..row.origin + key.span.len();
+                line
+            } else {
+                let Some(line) = place(&row.expanded, key.line) else {
+                    return false;
+                };
+                row.origin = document.line_start(line);
+                row.source = row.origin + key.span.start..row.origin + key.span.end;
+                line
+            };
+            key.revision = revision;
+            key.line = line;
+            true
+        };
+        let mut rows: VecDeque<(Key, RowText, usize)> = VecDeque::with_capacity(self.rows.len());
+        for (mut key, mut row, bytes) in self.rows.drain(..) {
+            if rekey(&mut key, &mut row) && !rows.iter().any(|(kept, _, _)| *kept == key) {
+                rows.push_back((key, row, bytes));
+            }
+        }
+        self.row_bytes = rows.iter().map(|(_, _, bytes)| bytes).sum();
+        self.rows = rows;
+        self.large_rows.retain_mut(|(key, row, _)| rekey(key, row));
+        let mut paragraphs: VecDeque<(u64, usize, Arc<Expanded>, usize)> =
+            VecDeque::with_capacity(self.paragraphs.len());
+        for (_, line, paragraph, bytes) in self.paragraphs.drain(..) {
+            if let Some(line) = place(&paragraph, line) {
+                if !paragraphs.iter().any(|(_, kept, _, _)| *kept == line) {
+                    paragraphs.push_back((revision, line, paragraph, bytes));
+                }
+            }
+        }
+        self.paragraph_bytes = paragraphs.iter().map(|(_, _, _, bytes)| bytes).sum();
+        self.paragraphs = paragraphs;
+        self.large_paragraph = self
+            .large_paragraph
+            .take()
+            .and_then(|(_, line, paragraph)| {
+                place(&paragraph, line).map(|line| (revision, line, paragraph))
+            });
+        // The caret's row is shaped again wherever the edit left it.
+        self.candidate = None;
+    }
     pub fn paragraph(
         &mut self,
         revision: u64,
@@ -809,7 +1026,7 @@ pub fn document_row(
     text.end_of_line = span.end == document.line(row.line).len();
     Some(text)
 }
-fn editor_affinity(app: &App, byte: usize) -> Affinity {
+pub(crate) fn editor_affinity(app: &App, byte: usize) -> Affinity {
     app.editor_affinities
         .iter()
         .find(|(at, _)| *at == byte)
@@ -853,10 +1070,59 @@ fn caret_row(tab: &crate::app::Tab, caret: Caret) -> usize {
     index
 }
 
+/// Which text of the window the arrow keys move through.
+#[derive(Clone, Copy)]
+enum Side {
+    /// The tab's own text, which is the right side of a comparison.
+    Draft,
+    /// The left side of a comparison.
+    Reference,
+}
+
+impl Side {
+    fn row_of(self, tab: &crate::app::Tab, byte: usize) -> usize {
+        match (self, &tab.comparison) {
+            (Self::Reference, Some(comparison)) => {
+                let line = comparison.left.position_of(byte).line;
+                comparison
+                    .rows()
+                    .iter()
+                    .position(|row| row.left == Some(line))
+                    .unwrap_or(0)
+            }
+            _ => tab.row_of(byte),
+        }
+    }
+
+    /// The nearest row from `from` on, down or up, that shows a line of this side. A comparison
+    /// leaves rows empty beside lines only the other side has, and a caret never stands there.
+    fn text_row(self, tab: &crate::app::Tab, from: usize, down: bool) -> Option<usize> {
+        let Some(comparison) = &tab.comparison else {
+            return (from < tab.row_count()).then_some(from);
+        };
+        let rows = comparison.rows();
+        let shows = |index: &usize| {
+            let row = &rows[*index];
+            match self {
+                Self::Draft => row.right.is_some(),
+                Self::Reference => row.left.is_some(),
+            }
+        };
+        if down {
+            (from..rows.len()).find(shows)
+        } else {
+            (0..rows.len().min(from + 1)).rev().find(shows)
+        }
+    }
+}
+
 impl App {
     /// Reveal the actual shaped primary caret after an edit or key action.
     /// Ordinary scrolling never invokes this, so reading away from it stays put.
     pub fn reveal_shaped(&mut self, layout: &Layout) {
+        if self.shows_stepped_change() {
+            return;
+        }
         if self.reference_has_focus() {
             self.reveal_reference_shaped(layout);
             return;
@@ -910,12 +1176,34 @@ impl App {
         if press.modifiers.control
             || press.modifiers.alt
             || press.modifiers.logo
-            || self.composition_subject_for_visual_key().is_none()
+            || !self.text_has_keys()
         {
             return false;
         }
-        let tab = self.active_tab().unwrap();
-        let mut cursors = tab.document.cursors();
+        // Moving through a text needs no leave to change it, so viewers, captured text and the
+        // reference side of a comparison move as the draft does.
+        let Some(tab) = self
+            .active_tab()
+            .filter(|tab| !tab.rendering() && !self.local_note_deletion_blocks(&tab.record.id))
+        else {
+            return false;
+        };
+        let reference = tab
+            .comparison
+            .as_ref()
+            .filter(|_| self.reference_has_focus())
+            .map(|comparison| &comparison.left);
+        let side = if reference.is_some() {
+            Side::Reference
+        } else {
+            Side::Draft
+        };
+        let document = reference.unwrap_or(&tab.document);
+        let row_text = |index| match side {
+            Side::Draft => row_text(self, layout, index),
+            Side::Reference => crate::view::reference_row(self, layout, index),
+        };
+        let mut cursors = document.cursors();
 
         let right = named == Key::Right;
         let horizontal = matches!(named, Key::Left | Key::Right);
@@ -925,13 +1213,16 @@ impl App {
             let affinity = editor_affinity(self, cursor.caret);
             if horizontal && !press.modifiers.shift && cursor.caret != cursor.anchor {
                 let range = cursor.range();
-                let first = tab.row_of(range.start);
-                let last = tab.row_of(if ends_hard_row(tab.document.text(), range.end) {
-                    range.end
-                } else {
-                    range.end - 1
-                });
-                let Some(row) = row_text(self, layout, if right { last } else { first }) else {
+                let first = side.row_of(tab, range.start);
+                let last = side.row_of(
+                    tab,
+                    if ends_hard_row(document.text(), range.end) {
+                        range.end
+                    } else {
+                        range.end - 1
+                    },
+                );
+                let Some(row) = row_text(if right { last } else { first }) else {
                     return false;
                 };
                 let moved = row.selection_edge(range.clone(), right).unwrap_or(Caret {
@@ -943,31 +1234,36 @@ impl App {
                 affinities.push((moved.byte, moved.affinity));
                 continue;
             }
-            let row = caret_row(
-                tab,
-                Caret {
-                    byte: cursor.caret,
-                    affinity,
-                },
-            );
-            let Some(text) = row_text(self, layout, row) else {
+            let row = match side {
+                Side::Draft => caret_row(
+                    tab,
+                    Caret {
+                        byte: cursor.caret,
+                        affinity,
+                    },
+                ),
+                Side::Reference => side.row_of(tab, cursor.caret),
+            };
+            let Some(text) = row_text(row) else {
                 return false;
             };
+            let forward = matches!(named, Key::Right | Key::Down | Key::PageDown);
+            let neighbor = if forward {
+                side.text_row(tab, row + 1, true)
+            } else {
+                row.checked_sub(1)
+                    .and_then(|above| side.text_row(tab, above, false))
+            };
             let boundary = match named {
-                Key::Up if row == 0 => Some(0),
-                Key::Down if row + 1 == tab.row_count() => Some(tab.document.text().len()),
+                Key::Up if neighbor.is_none() => Some(0),
+                Key::Down if neighbor.is_none() => Some(document.text().len()),
                 _ => None,
             };
             let moved = if horizontal {
                 let moved = text.move_caret(cursor.caret, affinity, right);
                 if moved.byte == cursor.caret && moved.affinity == affinity {
-                    let neighbor = if right {
-                        row.checked_add(1).filter(|r| *r < tab.row_count())
-                    } else {
-                        row.checked_sub(1)
-                    };
                     neighbor
-                        .and_then(|index| row_text(self, layout, index))
+                        .and_then(&row_text)
                         .map_or(moved, |neighbor| neighbor.edge(!right))
                 } else {
                     moved
@@ -989,18 +1285,20 @@ impl App {
                             + self.scroll_column.offset() as i32 * layout.advance,
                         |(_, x)| *x,
                     );
-                let step = if matches!(named, Key::PageUp | Key::PageDown) {
-                    layout.visible_rows().saturating_sub(1).max(1)
+                let next = if matches!(named, Key::PageUp | Key::PageDown) {
+                    let step = layout.visible_rows().saturating_sub(1).max(1);
+                    let next = if forward {
+                        row.saturating_add(step)
+                            .min(tab.row_count().saturating_sub(1))
+                    } else {
+                        row.saturating_sub(step)
+                    };
+                    side.text_row(tab, next, forward)
+                        .or_else(|| side.text_row(tab, next, !forward))
                 } else {
-                    1
+                    neighbor
                 };
-                let next = if matches!(named, Key::Down | Key::PageDown) {
-                    row.saturating_add(step)
-                        .min(tab.row_count().saturating_sub(1))
-                } else {
-                    row.saturating_sub(step)
-                };
-                let target = row_text(self, layout, next).unwrap_or_else(|| text.clone());
+                let target = next.and_then(&row_text).unwrap_or_else(|| text.clone());
                 let caret = target.hit_caret(f64::from(
                     layout.text.x + goal - self.scroll_column.offset() as i32 * layout.advance,
                 ));
@@ -1014,7 +1312,11 @@ impl App {
             affinities.push((moved.byte, moved.affinity));
         }
 
-        self.active_tab_mut().unwrap().document.set_cursors(cursors);
+        let tab = self.active_tab_mut().unwrap();
+        match (side, tab.comparison.as_mut()) {
+            (Side::Reference, Some(comparison)) => comparison.left.set_cursors(cursors),
+            _ => tab.document.set_cursors(cursors),
+        }
         self.editor_affinities = affinities;
         self.editor_goals = goals;
         self.ensure_caret_visible();
@@ -1124,5 +1426,86 @@ mod estimate_tests {
                 &line[..line.char_indices().nth(2).map_or(line.len(), |(at, _)| at)]
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod ascii_wrap_tests {
+    use super::*;
+    use crate::test_support::AppearanceGuard;
+    use seeddesk_ui::appearance::{theme, MonospaceFont};
+
+    /// Every face Notepad sets a document in, at sizes whose advances are no whole number of
+    /// pixels: counting cells breaks a line exactly where shaping every row of it does.
+    #[test]
+    fn printable_ascii_is_broken_where_shaping_would_break_it() {
+        let lines = [
+            String::new(),
+            " ".to_owned(),
+            "x".to_owned(),
+            " ".repeat(300),
+            "word".to_owned(),
+            "    an indented line of ordinary prose, long enough to take several rows. ".repeat(4),
+            "averyveryverylongwordthatneverendsandfitsnowhereatall".repeat(5),
+            "{\"name\":\"sample\",\"value\":123,\"nested\":{\"a\":[1,2,3]}},".repeat(6),
+            "let x = a -> b => c != d <= e >= f && g || h :: i /* j */ // k ffi fl www ".repeat(4),
+            "   trailing spaces      and    runs    of     them        ".repeat(5),
+            (b' '..=b'~').map(char::from).collect::<String>().repeat(3),
+        ];
+        let guard = AppearanceGuard::new();
+        let mut grids = 0;
+        for shipped in theme::SHIPPED {
+            for face in MonospaceFont::ALL {
+                guard.adopt_with(|next| {
+                    next.theme = None;
+                    next.preferences.theme = theme::ThemeName::new(shipped.name).unwrap();
+                    next.preferences.monospace_font = face;
+                });
+                let fonts = crate::font::Fonts::load().unwrap();
+                let font = fonts.editor_font();
+                for size in [11, 15, 23, 30] {
+                    let Some(grid) = AsciiGrid::of(&font, size) else {
+                        continue;
+                    };
+                    grids += 1;
+                    let cell = font.0.layout_line("0", size as f32).width.round() as i32;
+                    for line in &lines {
+                        let expanded = Expanded::new(line, 0, &font);
+                        for (width, indent) in [
+                            (1, 0),
+                            (cell, 0),
+                            (cell * 7 + 3, 3),
+                            (cell * 40, 4),
+                            (cell * 41 - 1, 0),
+                        ] {
+                            assert_eq!(
+                                grid.wrap(line, width, indent, cell).unwrap(),
+                                expanded.wrap_shaped(line, &font, size, width, indent, cell),
+                                "{} {face:?} {size} px, {width} wide, {indent} in: {line:?}",
+                                shipped.name
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        assert!(grids >= 8, "the faces Notepad ships keep ASCII to one cell");
+    }
+
+    #[test]
+    fn ascii_lines_are_broken_without_shaping_a_row_and_others_are_not() {
+        let fonts = crate::font::Fonts::load().unwrap();
+        let font = fonts.editor_font();
+        let grid = AsciiGrid::of(&font, 15).unwrap();
+        for other in ["tab\there", "é", "line\rend", "\u{7f}", "x\u{301}"] {
+            assert!(grid.wrap(other, 100, 0, 9).is_none(), "{other:?}");
+        }
+        take_wrap_probes();
+        let ascii = "ordinary words ".repeat(30);
+        Expanded::new(&ascii, 0, &font).wrap(&ascii, &font, 15, 200, 0, 9);
+        assert_eq!(take_wrap_probes(), 0);
+        let other = "ordinary wörds ".repeat(30);
+        Expanded::new(&other, 0, &font).wrap(&other, &font, 15, 200, 0, 9);
+        assert!(take_wrap_probes() > 0);
     }
 }

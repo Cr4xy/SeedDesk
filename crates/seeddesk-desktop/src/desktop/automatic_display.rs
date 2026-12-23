@@ -29,7 +29,15 @@ pub(super) struct AutomaticDisplayTarget {
 }
 
 impl AutomaticDisplayTarget {
-    fn matches(&self, target: &PhysicalOutputTarget) -> bool {
+    /// The lasting identity of a display, where it has one.
+    pub(super) fn of(target: &PhysicalOutputTarget) -> Option<Self> {
+        Some(Self {
+            connector: target.name.clone(),
+            monitor_fingerprint: target.monitor_fingerprint.clone()?,
+        })
+    }
+
+    pub(super) fn matches(&self, target: &PhysicalOutputTarget) -> bool {
         self.connector == target.name
             && Some(&self.monitor_fingerprint) == target.monitor_fingerprint.as_ref()
             && validate_sensor_target(target).is_ok()
@@ -323,13 +331,7 @@ pub(super) fn automatic_display_command(
             {
                 return DesktopAction::None;
             }
-            Some(AutomaticDisplayTarget {
-                connector: target.name.clone(),
-                monitor_fingerprint: target
-                    .monitor_fingerprint
-                    .clone()
-                    .expect("validated fingerprint"),
-            })
+            Some(AutomaticDisplayTarget::of(target).expect("validated fingerprint"))
         }
         _ => None,
     };
@@ -557,7 +559,8 @@ pub(super) fn settle_automatic_display_action(
     ])
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub(super) enum AutomaticFeatureStatus {
     Off,
     NoTarget,

@@ -1,0 +1,28 @@
+# The drawing toolkit themes are authored with: deterministic randomness and
+# noise, easing and springs, colour, outlines, window warps and 3D meshes. It
+# draws nothing by itself and knows no theme; a theme links what it uses into
+# its own WebAssembly module or into the generator that bakes its files, and
+# the engine never links it.
+[package]
+name = "seeddesk-theme-kit"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+# Nothing but the SDK: a theme's module is compiled straight from these two
+# crates' sources, without Cargo (`crates/seeddesk-theme-wasm`).
+[dependencies]
+# The path and lattice buffers the shapes and warps are written into.
+seeddesk-theme-sdk = { path = "../seeddesk-theme-sdk", default-features = false }
+
+[dev-dependencies]
+# The mock host, to draw the kit's shapes as a module does.
+seeddesk-theme-sdk = { path = "../seeddesk-theme-sdk" }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

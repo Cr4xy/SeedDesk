@@ -36,6 +36,9 @@ pub enum Priority {
     /// nine times an ordinary program's share, and the most SeedDesk allows.
     High,
     Normal,
+    /// Behind every ordinary program when the processor is busy: about a
+    /// tenth of an ordinary program's share.
+    Low,
 }
 
 impl Priority {
@@ -43,13 +46,17 @@ impl Priority {
         match self {
             Self::High => -10,
             Self::Normal => 0,
+            Self::Low => 10,
         }
     }
 
+    /// The priority a niceness is, and nothing for one no choice here gives: a
+    /// process someone set to 5 or 19 has none of these priorities.
     pub const fn of(nice: i32) -> Option<Self> {
         match nice {
             -10 => Some(Self::High),
             0 => Some(Self::Normal),
+            10 => Some(Self::Low),
             _ => None,
         }
     }
@@ -58,6 +65,7 @@ impl Priority {
         match self {
             Self::High => crate::locale::text("High priority"),
             Self::Normal => crate::locale::text("Normal priority"),
+            Self::Low => crate::locale::text("Low priority"),
         }
     }
 
@@ -66,6 +74,7 @@ impl Priority {
         match self {
             Self::High => crate::locale::text("high priority"),
             Self::Normal => crate::locale::text("normal priority"),
+            Self::Low => crate::locale::text("low priority"),
         }
     }
 }
@@ -290,14 +299,18 @@ mod tests {
     use std::thread;
 
     #[test]
-    fn high_and_normal_are_the_two_nicenesses_the_menu_offers() {
+    fn high_normal_and_low_are_the_nicenesses_the_menu_offers() {
         assert_eq!(Priority::High.nice(), -10);
         assert_eq!(Priority::Normal.nice(), 0);
-        for priority in [Priority::High, Priority::Normal] {
+        assert_eq!(Priority::Low.nice(), 10);
+        for priority in [Priority::High, Priority::Normal, Priority::Low] {
             assert_eq!(Priority::of(priority.nice()), Some(priority));
         }
         assert_eq!(Priority::of(5), None);
         assert_eq!(Priority::of(-20), None);
+        assert_eq!(Priority::of(19), None);
+        assert_eq!(Priority::Low.label(), "Low priority");
+        assert_eq!(Priority::Low.words(), "low priority");
         assert_eq!(Priority::High.label(), "High priority");
         assert_eq!(Priority::Normal.words(), "normal priority");
     }

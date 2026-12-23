@@ -1,22 +1,72 @@
-use super::{layout::build::*, layout::model::*, style::*, support::*};
+use super::{layout::build::*, layout::model::*, render::markdown::*, style::*, support::*};
 use crate::markdown::Decoration;
 use crate::ui::skins::{self, looks};
 use seeddesk_ui::appearance::skin::State;
 
-pub(crate) fn draw_code_copy(
+/// Draw the bar a fenced block stands over its code: the language its writer
+/// named and, where `copy` says how it stands, the Copy control. It is drawn
+/// after the code, because the bar of a block scrolled partly away stays at
+/// the top of what is left of it.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_code_bar(
     canvas: &mut Canvas<'_>,
     font: &Font,
-    area: Area,
-    hovered: bool,
-    holding: bool,
+    bar: Area,
+    fence: &markdown::CodeFence,
+    bubble: Color,
+    fade: f32,
+    copy: Option<CodeCopyState>,
+    clip_top: i32,
+    clip_bottom: i32,
 ) {
     let theme = mutator_theme();
-    let palette = &theme.palette().transcript;
     let text_size = theme.text(theme.typography().transcript.code_copy);
-    skins::on(canvas).button(
+    let baseline =
+        bar.y + bar.height / 2 + theme.metric(theme.spacing().transcript.code_copy_baseline_drop);
+    rounded_rect_clipped(
+        canvas,
+        bar.x,
+        bar.y,
+        bar.width,
+        bar.height,
+        0,
+        code_fill(bubble),
+        clip_top,
+        clip_bottom,
+    );
+    rounded_rect_clipped(
+        canvas,
+        bar.x,
+        bar.y + bar.height - RULE_THICKNESS,
+        bar.width,
+        RULE_THICKNESS,
+        0,
+        code_bar_rule(bubble),
+        clip_top,
+        clip_bottom,
+    );
+    if let Some(language) = &fence.language {
+        let room = bar.width - CODE_BAR_LABEL_INSET * 3 - fence.control;
+        draw_text_clipped(
+            canvas,
+            font,
+            bar.x + CODE_BAR_LABEL_INSET,
+            baseline,
+            &fit_text_prefix(font, language, room.max(1), text_size),
+            text_size,
+            mix_color(message_text_color(), window_background_color(), fade),
+            clip_top,
+            clip_bottom,
+        );
+    }
+    let Some((copy, area)) = copy.zip(code_copy_area(bar, fence)) else {
+        return;
+    };
+    let palette = &theme.palette().transcript;
+    skins::on(canvas).rows(clip_top, clip_bottom).button(
         area,
         &looks::transcript::code_copy(
-            theme.color(if hovered {
+            theme.color(if copy.hovered {
                 palette.code_copy_hover
             } else {
                 palette.code_copy
@@ -24,26 +74,33 @@ pub(crate) fn draw_code_copy(
             theme.color(palette.code_copy_edge),
             area.height / 2,
         ),
-        State::REST.hovered(hovered),
+        State::REST.hovered(copy.hovered),
     );
-    draw_centered_text(
+    let label = fit_text_prefix(
+        font,
+        code_copy_label(copy.holding),
+        area.width - CODE_COPY_TEXT_INSET * 2,
+        text_size,
+    );
+    draw_text_clipped(
         canvas,
         font,
-        area.x + area.width / 2,
-        area.y + area.height / 2 + theme.metric(theme.spacing().transcript.code_copy_baseline_drop),
-        &fit_text_prefix(
-            font,
-            if holding {
-                CODE_COPY_HELD_LABEL
-            } else {
-                CODE_COPY_LABEL
-            },
-            area.width - CODE_COPY_TEXT_INSET * 2,
-            text_size,
-        ),
+        area.x + (area.width - text_width(font, &label, text_size).ceil() as i32) / 2,
+        baseline,
+        &label,
         text_size,
         theme.color(palette.code_copy_text),
+        clip_top,
+        clip_bottom,
     );
+}
+
+/// How a block's Copy control stands: under the pointer, and whether the
+/// clipboard still holds what it copied.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CodeCopyState {
+    pub(crate) hovered: bool,
+    pub(crate) holding: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -68,6 +125,9 @@ pub(crate) struct CodeBlockKey {
 pub(crate) struct CodeHit {
     pub(crate) block: CodeBlockKey,
     pub(crate) control: bool,
+    /// On the block's bar beside its control, where the language is written
+    /// and no code is.
+    pub(crate) bar: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -77,6 +137,11 @@ pub(crate) struct CodePanel {
     /// of the conversation offers its control over the half still on screen
     /// rather than off the edge of the band with the rest of itself.
     pub(crate) panel: Area,
+    pub(crate) fence: Arc<markdown::CodeFence>,
+    /// The block's bar, over its first line, or at the top of the band while
+    /// that line is scrolled out of it and the block is not. `None` where the
+    /// surface stands no bar. Not clipped to the band.
+    pub(crate) bar: Option<Area>,
 }
 
 /// Returns visible fenced code panels between clip_top and clip_bottom in reading order; contiguous
@@ -91,23 +156,39 @@ pub(crate) fn code_panels(
     let mut panels: Vec<CodePanel> = Vec::new();
     for line_index in block.visible_line_range(bubble_y, clip_top, clip_bottom) {
         let line = &block.lines[line_index];
-        let (Some(code), Some(Decoration::Panel(width))) = (line.code.as_ref(), line.decoration)
+        let (Some(code), Some(Decoration::Panel(width)), Some(fence)) =
+            (line.code.as_ref(), line.decoration, line.fence.as_ref())
         else {
             continue;
         };
-        let top = block.line_top(bubble_y, line_index).max(clip_top);
-        let bottom = block
-            .line_top(bubble_y, line_index)
-            .saturating_add(line.height)
-            .min(clip_bottom);
+        let line_top = block.line_top(bubble_y, line_index);
+        let line_bottom = line_top.saturating_add(line.height);
+        let top = line_top.max(clip_top);
+        let bottom = line_bottom.min(clip_bottom);
         if bottom <= top {
             continue;
         }
+        let height = fence.fence.bar;
+        // A block already under way holds its bar at the top of the band,
+        // until its last line pushes the bar out with it.
+        let bar = |from: i32| {
+            (height > 0).then(|| Area {
+                x: text_left,
+                y: from.max(clip_top).min(line_bottom - height),
+                width,
+                height,
+            })
+        };
         match panels
             .last_mut()
             .filter(|panel| panel.code == *code && panel.panel.y + panel.panel.height == top)
         {
-            Some(panel) => panel.panel.height = bottom.saturating_sub(panel.panel.y),
+            Some(panel) => {
+                panel.panel.height = bottom.saturating_sub(panel.panel.y);
+                if panel.bar.is_some_and(|held| held.y < clip_top) {
+                    panel.bar = bar(clip_top);
+                }
+            }
             None => panels.push(CodePanel {
                 code: code.clone(),
                 panel: Area {
@@ -116,6 +197,8 @@ pub(crate) fn code_panels(
                     width,
                     height: bottom.saturating_sub(top),
                 },
+                fence: fence.fence.clone(),
+                bar: bar(line_top),
             }),
         }
     }
@@ -156,35 +239,28 @@ pub(crate) fn code_copy_control(
     )
     .into_iter()
     .find(|panel| panel.code.start == key.source)?;
-    code_copy_area(panel.panel)
-}
-
-/// Returns the top-right copy control rect for panel, or None if too small so the button never
-/// obscures short code blocks.
-pub(crate) fn code_copy_area(panel: Area) -> Option<Area> {
-    let theme = mutator_theme();
-    let spacing = &theme.spacing().transcript;
-    let width = theme.metric(spacing.code_copy_width);
-    let height = theme.metric(spacing.code_copy_height);
-    if panel.width < width.saturating_add(CODE_COPY_INSET * 2) || panel.height < height {
-        return None;
-    }
-    Some(Area {
-        x: panel
-            .x
-            .saturating_add(panel.width)
-            .saturating_sub(CODE_COPY_INSET + width),
-        // Inset from the top of the panel, and never past its bottom: a block
-        // of one line is shorter than the inset the control would like.
-        y: panel
-            .y
-            .saturating_add(CODE_COPY_INSET.min(panel.height - height)),
-        width,
-        height,
+    let area = code_copy_area(panel.bar?, &panel.fence)?;
+    let top = area.y.max(layout.band_top);
+    let bottom = (area.y + area.height).min(layout.band_bottom);
+    (bottom > top).then_some(Area {
+        y: top,
+        height: bottom - top,
+        ..area
     })
 }
-/// Hit-tests fenced code blocks and their copy controls; hovering anywhere on a block reveals its
-/// control, while non-control clicks fall through to text selection.
+
+/// The Copy control at the right of a block's bar, or `None` where a very
+/// narrow conversation leaves the bar no room for it.
+pub(crate) fn code_copy_area(bar: Area, fence: &markdown::CodeFence) -> Option<Area> {
+    (bar.width >= fence.control.saturating_add(CODE_COPY_INSET * 2)).then(|| Area {
+        x: bar.x + bar.width - CODE_COPY_INSET - fence.control,
+        y: bar.y + CODE_COPY_INSET,
+        width: fence.control,
+        height: bar.height - CODE_COPY_INSET * 2,
+    })
+}
+/// Hit-tests fenced code blocks, their bars and their copy controls; a press on the code itself
+/// falls through to text selection.
 pub(crate) fn placed_code_block_at(
     layout: &TranscriptLayout,
     sidebar: i32,
@@ -218,7 +294,11 @@ pub(crate) fn placed_code_block_at(
                 block: index,
                 source: panel.code.start,
             },
-            control: code_copy_area(panel.panel).is_some_and(|area| area.contains(x, y)),
+            control: panel
+                .bar
+                .and_then(|bar| code_copy_area(bar, &panel.fence))
+                .is_some_and(|area| area.contains(x, y)),
+            bar: panel.bar.is_some_and(|bar| bar.contains(x, y)),
         });
     }
     None

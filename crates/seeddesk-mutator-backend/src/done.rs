@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 
 pub const TOOL_NAME: &str = "mark_done";
 
-pub const DESCRIPTION: &str = "Mark this chat's task finished (done=true) as the last action after committing and gating, or clear it (done=false). Work waiting for Try/Merge shows a hollow flag until landed. Refused while uncommitted changes, gates, unanswered cards/questions, open plan items, or active children remain. Every message that reaches this chat takes the mark away. No VM grant needed.";
+pub const DESCRIPTION: &str = "Mark this chat's task finished (done=true) as the last action after committing and gating, or clear it (done=false). Not finished while your report asks the person something, a requested part is neither delivered nor explicitly declined by them, or a step of yours remains. Work waiting for Try/Merge shows a hollow flag until landed. Refused while uncommitted changes, gates, unanswered cards/questions, open plan items, or active children remain. Every message that reaches this chat takes the mark away. No VM grant needed.";
 
 pub fn schema() -> Value {
     json!({

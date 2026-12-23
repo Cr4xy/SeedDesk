@@ -27,8 +27,12 @@ pub struct Fingerprints {
 
 impl Fingerprints {
     pub fn new() -> Self {
+        Self::with(Controller::new())
+    }
+
+    pub(super) fn with(controller: Controller) -> Self {
         Self {
-            controller: Controller::new(),
+            controller,
             started: false,
             chosen: None,
             shown: None,
@@ -104,6 +108,7 @@ fn finger_name(finger: Finger) -> &'static str {
 
 fn reader_line(phase: Phase, snapshot: Option<&Snapshot>) -> String {
     match snapshot {
+        _ if phase == Phase::Reading => text("Looking for a fingerprint reader…").to_owned(),
         Some(snapshot) => {
             let reader = snapshot.reader.name.as_str();
             match snapshot.reader.scan_type {
@@ -113,9 +118,7 @@ fn reader_line(phase: Phase, snapshot: Option<&Snapshot>) -> String {
                 }
             }
         }
-        None if phase == Phase::Reading => text("Looking for a fingerprint reader…").to_owned(),
-        // Nothing is being read: before the first look, and after a
-        // cancelled one, which forgets what the last look found.
+        // Nothing is being read: before the first look, and after that one was cancelled.
         None if phase == Phase::Dormant => {
             text("Press Check again to look for the fingerprint reader.").to_owned()
         }
@@ -159,7 +162,7 @@ fn enrol_count(finger: Finger, progress: &Progress) -> String {
 }
 
 /// What went wrong, in words the person can act on. A cancellation the
-/// person asked for is visible in the page itself and says nothing here.
+/// person asked for is no failure: a line below the controls says it.
 fn failure_notice(failure: &Failure) -> Option<String> {
     let line = match failure {
         Failure::Cancelled => return None,
@@ -294,6 +297,10 @@ impl Model for Fingerprints {
                 format("Deleting {finger}…", &[("finger", finger_name(finger))]),
             )),
             Phase::Stopping => rows.push(Row::text("progress:count", text("Stopping…"))),
+            Phase::Ready if state.failure == Some(Failure::Cancelled) => rows.push(Row::text(
+                "progress:count",
+                text("Cancelled. Choose a finger to try again."),
+            )),
             _ => {}
         }
         View {

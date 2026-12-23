@@ -166,6 +166,12 @@ fn restoring_before_the_machine_list_loads_waits_for_it_and_switches_on_arrival(
             "no duplicate sample while the initial one is still in flight"
         );
 
+        assert_eq!(
+            window.startup_state(window.window()),
+            saved,
+            "a window saved again meanwhile keeps the machine it waits for"
+        );
+
         let snapshot = initial_sample_with_machines(initial, known_machines);
         window.with(|manager, desk| {
             manager.worker_event(
@@ -227,6 +233,11 @@ fn restoring_skips_a_removed_machine_while_still_restoring_the_tab() {
     });
     assert_eq!(deferred.app().app.tab, Tab::Stalls);
     assert_eq!(deferred.app().app.remote_machine(), None);
+    assert_eq!(
+        deferred.startup_state(deferred.window()),
+        json!({"v": 1, "tab": "stalls"}),
+        "and lets go of one that is no longer on the list"
+    );
     assert_eq!(
         deferred.app().app.reading.processes.len(),
         1,
@@ -306,7 +317,7 @@ fn choosing_a_machine_before_the_list_loads_cancels_the_pending_startup_machine(
         crate::geom::Rect::from(
             crate::layout::machine_list(&manager.app)
                 .option(1)
-                .expect("Add machine..."),
+                .expect("Add machine…"),
         )
     });
     adding.click_in(add_row);

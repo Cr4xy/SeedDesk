@@ -23,8 +23,8 @@ use super::configuration as c;
 use super::configuration_app::{Action, NewKind, WireGuardEdit};
 use super::configuration_locale::Catalog;
 use super::configuration_view::{
-    BasicField, Control, Field as Input, FileSelection, FileTarget, HotspotField, InputTarget,
-    InputValue, ProfileRow, ProfileView, View, WireGuardField,
+    BasicField, Confirmation, Control, Field as Input, FileSelection, FileTarget, HotspotField,
+    InputTarget, InputValue, ProfileRow, ProfileView, View, WireGuardField,
 };
 use super::enterprise::Secret;
 use super::geom::Rect;
@@ -42,6 +42,11 @@ const ACTION: WidgetSource = widget_source!(Action);
 /// The words the toolbar button and the sheet's title both use.
 pub const TITLE: &str = "Profiles and settings";
 
+const CONFIRMATION: &str = "confirmation:message";
+/// The footer holds at least this many lines, so that a reason that grows a line while the person
+/// types moves nothing either.
+const FOOTER_LINES: usize = 2;
+
 fn column_width() -> i32 {
     seeddesk_ui::appearance::metric(760)
 }
@@ -55,6 +60,8 @@ pub struct Panel {
     /// Only keys whose lossless spelling cannot be published directly.
     overflow: seeddesk_ui::inventory_identity::Identities,
     fields: BTreeMap<String, Field>,
+    /// The secret fields whose characters are shown, until they change or the sheet is closed.
+    shown: BTreeSet<String>,
     pub focused: Option<String>,
     hovered: Option<String>,
     pressed: Option<Item>,
@@ -64,6 +71,10 @@ pub struct Panel {
     /// Something the sheet itself has to say: a refused edit, or why File
     /// Explorer could not ask.
     note: Option<String>,
+    /// The part of the sheet a search asked for, shown again once the saved
+    /// profiles above it have been read and have moved it, unless the person
+    /// has begun using the sheet meanwhile.
+    looked_for: Option<&'static str>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -113,6 +124,12 @@ enum Kind {
         shown: String,
         enabled: bool,
     },
+    /// Shows or hides the characters of the secret field beside it.
+    Reveal {
+        entry: String,
+        face: String,
+        enabled: bool,
+    },
 }
 
 struct Item {
@@ -129,7 +146,7 @@ impl Item {
             Kind::Words(Tone::Heading, _) => "heading",
             Kind::Words(..) if self.id == "configuration:status" => "label",
             Kind::Words(..) => "text",
-            Kind::Close | Kind::Button { .. } | Kind::File { .. } => "button",
+            Kind::Close | Kind::Button { .. } | Kind::File { .. } | Kind::Reveal { .. } => "button",
             Kind::Row { .. } => "list-item",
             Kind::Entry { secret: true, .. } => "password-field",
             Kind::Entry { .. } => "text-field",
@@ -148,7 +165,8 @@ impl Item {
             Kind::Close => true,
             Kind::Button { enabled, .. }
             | Kind::Row { enabled, .. }
-            | Kind::File { enabled, .. } => *enabled,
+            | Kind::File { enabled, .. }
+            | Kind::Reveal { enabled, .. } => *enabled,
             Kind::Entry { read_only, .. }
             | Kind::Toggle { read_only, .. }
             | Kind::Choice { read_only, .. } => read_only.is_none(),
@@ -222,6 +240,8 @@ impl Laid {
 /// Lays the sheet out from top to bottom, in the body's own coordinates.
 struct Builder<'a> {
     text: &'a Text,
+    cat: Catalog,
+    shown: Option<&'a BTreeSet<String>>,
     left: i32,
     width: i32,
     y: i32,
@@ -322,6 +342,17 @@ impl Builder<'_> {
         self.control("", label, control);
     }
 
+    /// A question with its two answers. Answers the identity of the one that withdraws it.
+    fn confirmation(&mut self, app: &App, question: Confirmation) -> String {
+        self.failure(CONFIRMATION, &question.message);
+        let cancel = format!("confirmation:{}", action_id(&question.cancel.action));
+        let label = control_label(app, &question.confirm);
+        self.control("confirmation:", label, question.confirm);
+        let label = question.cancel.label.clone();
+        self.control("confirmation:", label, question.cancel);
+        cancel
+    }
+
     fn captioned(&mut self, id: &str, label: &str, height: i32, trailing: i32) -> Rect {
         self.close_flow();
         let row = Rect::new(self.left, self.y, self.width, height);
@@ -388,10 +419,40 @@ impl Builder<'_> {
                     InputValue::Text(text) => (false, text),
                     _ => unreachable!(),
                 };
-                let room = trailing.as_ref().map_or(0, |(label, _)| {
-                    ui::button_width(self.text, label) + theme::role_gap()
-                });
+                // Both words keep their room, so that pressing one moves nothing.
+                let faces = [self.cat.text("Show"), self.cat.text("Hide")];
+                let room = if secret {
+                    faces
+                        .iter()
+                        .map(|face| ui::button_width(self.text, face))
+                        .max()
+                        .unwrap_or(0)
+                        + theme::role_gap()
+                } else {
+                    trailing.as_ref().map_or(0, |(label, _)| {
+                        ui::button_width(self.text, label) + theme::role_gap()
+                    })
+                };
                 let area = self.captioned(&id, &input.label, theme::field_height(), room);
+                let btn_area = Rect::new(
+                    area.right() + theme::role_gap(),
+                    area.y,
+                    (room - theme::role_gap()).max(0),
+                    area.height,
+                );
+                let reveal = secret.then(|| {
+                    let shown = self.shown.is_some_and(|shown| shown.contains(&id));
+                    let face = faces[usize::from(shown)].clone();
+                    (
+                        format!("{id}.show"),
+                        format!("{face} · {}", input.label),
+                        Kind::Reveal {
+                            entry: id.clone(),
+                            face,
+                            enabled: input.read_only.is_none(),
+                        },
+                    )
+                });
                 self.push(
                     id,
                     input.label,
@@ -403,13 +464,9 @@ impl Builder<'_> {
                         read_only: input.read_only,
                     },
                 );
-                if let Some((label, control)) = trailing {
-                    let btn_area = Rect::new(
-                        area.right() + theme::role_gap(),
-                        area.y,
-                        (room - theme::role_gap()).max(0),
-                        area.height,
-                    );
+                if let Some((id, label, kind)) = reveal {
+                    self.push(id, label, btn_area, kind);
+                } else if let Some((label, control)) = trailing {
                     self.push(
                         action_id(&control.action),
                         label,
@@ -673,8 +730,7 @@ fn action_id(action: &Action) -> String {
         Action::Submit(u) => format!("draft:{u}:save"),
         Action::Cancel(u) => format!("draft:{u}:cancel"),
         Action::LoadWireGuard { uuid, .. } => format!("draft:{uuid}:file"),
-        Action::ProxyLoad => "proxy:load".into(),
-        Action::ProxyReload => "proxy:reload".into(),
+        Action::ProxyLoad | Action::ProxyReload => "proxy:reload".into(),
         Action::ProxyMode(_) => "proxy:mode".into(),
         Action::ProxyEdit(..) => "proxy:edit".into(),
         Action::ProxySave => "proxy:save".into(),
@@ -746,6 +802,8 @@ fn sheet(app: &App) -> Laid {
         .max(0);
     let mut b = Builder {
         text: &app.text,
+        cat,
+        shown: panel.map(|panel| &panel.shown),
         left,
         width: column,
         y: theme::margin(),
@@ -765,12 +823,7 @@ fn sheet(app: &App) -> Laid {
     } = view;
 
     if let Some(conf) = confirmation {
-        b.failure("confirmation:message", &conf.message);
-        cancel = Some(format!("confirmation:{}", action_id(&conf.cancel.action)));
-        let label = control_label(app, &conf.confirm);
-        b.control("confirmation:", label, conf.confirm);
-        let label = conf.cancel.label.clone();
-        b.control("confirmation:", label, conf.cancel);
+        cancel = Some(b.confirmation(app, conf));
         b.space();
     }
     if let Some(message) = &message {
@@ -844,7 +897,7 @@ fn sheet(app: &App) -> Laid {
             Some(name) => format!("{} · {name}", cat.text("Selected profile")),
             None => cat.text("Selected profile"),
         };
-        editor(&mut b, app, profile, &title, cat);
+        cancel = editor(&mut b, app, profile, &title, cat).or(cancel);
     }
 
     b.section("active:heading", &cat.text("Active connections"));
@@ -939,8 +992,17 @@ fn sheet(app: &App) -> Laid {
     }
     b.close_flow();
 
-    // A disabled control explains itself before a previous successful
-    // operation's status. Size the footer for the actual displayed words.
+    // A disabled control explains itself before a previous successful operation's status. The
+    // footer has room for whichever of them is longest: pointing at a control moves nothing.
+    let footer_width = (width - theme::margin() * 2).max(1);
+    let wrapped =
+        |text: &str| words::wrap(&app.text, text, footer_width, theme::small_size()).len();
+    let reasons: BTreeSet<&str> = b.items.iter().filter_map(Item::reason).collect();
+    let reserved = reasons
+        .into_iter()
+        .chain(status.as_deref())
+        .map(wrapped)
+        .fold(FOOTER_LINES, usize::max);
     let footer_text = panel
         .and_then(|p| p.note.clone())
         .or_else(|| {
@@ -958,14 +1020,7 @@ fn sheet(app: &App) -> Laid {
         })
         .or(status)
         .unwrap_or_default();
-    let footer_lines = words::wrap(
-        &app.text,
-        &footer_text,
-        (width - theme::margin() * 2).max(1),
-        theme::small_size(),
-    )
-    .len()
-    .max(1);
+    let footer_lines = wrapped(&footer_text).max(reserved);
     let (body, footer) =
         rest.split_bottom(theme::line_height() * footer_lines as i32 + theme::role_gap() * 2);
     let track = Rect::new(
@@ -1029,7 +1084,14 @@ fn sheet(app: &App) -> Laid {
     }
 }
 
-fn editor(b: &mut Builder<'_>, app: &App, profile: ProfileView, title: &str, cat: Catalog) {
+/// The selected profile. Answers the control that withdraws a question asked in it.
+fn editor(
+    b: &mut Builder<'_>,
+    app: &App,
+    profile: ProfileView,
+    title: &str,
+    cat: Catalog,
+) -> Option<String> {
     let key = profile_key(&profile.identity);
     b.words(format!("profile:{key}:heading"), title, Tone::Heading);
     for (n, status) in profile.statuses.iter().enumerate() {
@@ -1126,6 +1188,11 @@ fn editor(b: &mut Builder<'_>, app: &App, profile: ProfileView, title: &str, cat
         b.btn_for(app, c);
     }
     b.close_flow();
+    profile.confirmation.map(|question| {
+        let cancel = b.confirmation(app, question);
+        b.close_flow();
+        cancel
+    })
 }
 
 fn state_of(panel: &Panel, item: &Item) -> ButtonState {
@@ -1159,7 +1226,9 @@ fn paint_item(canvas: &mut Canvas, text: &Text, panel: &Panel, item: &Item) {
         }
         Kind::Close => d.button(item.area, &item.label, Look::Plain, focused, state),
         Kind::Button { look, .. } => d.button(item.area, &item.label, *look, focused, state),
-        Kind::File { shown, .. } => d.button(item.area, shown, Look::Plain, focused, state),
+        Kind::File { shown: face, .. } | Kind::Reveal { face, .. } => {
+            d.button(item.area, face, Look::Plain, focused, state);
+        }
         Kind::Choice { chosen, .. } => {
             let style = ButtonStyle {
                 label_size: theme::text_size(),
@@ -1378,6 +1447,64 @@ impl App {
         self.dirty = true;
     }
 
+    /// Open the sheet where `part` of it stands: a heading's or a control's
+    /// identity, or the beginning of one.
+    pub(super) fn open_configuration_at(&mut self, part: &'static str) {
+        if self.configuration_ui.is_none() {
+            self.open_configuration();
+        }
+        self.configuration_show(part);
+        let read = self.configuration_read();
+        if let Some(panel) = self.configuration_ui.as_mut() {
+            panel.looked_for = (!read).then_some(part);
+        }
+    }
+
+    /// Whether the saved profiles were read, or could not be.
+    fn configuration_read(&self) -> bool {
+        let profiles = &self.configuration.profiles;
+        profiles.inventory.is_some() || profiles.inventory_error.is_some()
+    }
+
+    /// Bring one part of the sheet into view and give the keyboard to the
+    /// first control there that can be used.
+    fn configuration_show(&mut self, part: &str) {
+        let laid = sheet(self);
+        let Some(panel) = self.configuration_ui.as_mut() else {
+            return;
+        };
+        let Some(found) = laid
+            .items
+            .iter()
+            .position(|item| item.scrolled && item.id.starts_with(part))
+        else {
+            return;
+        };
+        let item = &laid.items[found];
+        let usable = |item: &Item| item.interactive() && item.enabled();
+        let control = if usable(item) {
+            Some(item)
+        } else {
+            laid.items[found + 1..]
+                .iter()
+                .take_while(|item| !matches!(item.kind, Kind::Words(Tone::Heading, _)))
+                .find(|item| usable(item))
+        };
+        panel.focused = control.map(|control| control.id.clone());
+        if let Some(control) = control {
+            laid.reveal(&mut panel.scroll, control);
+        }
+        laid.reveal(&mut panel.scroll, item);
+        self.dirty = true;
+    }
+
+    /// The person took over: what a search asked for stays where it is.
+    fn configuration_taken_up(&mut self) {
+        if let Some(panel) = self.configuration_ui.as_mut() {
+            panel.looked_for = None;
+        }
+    }
+
     /// Take the sheet away. Drafts, the profile being edited and the proxy
     /// draft stay where the business half keeps them.
     pub fn close_configuration(&mut self) {
@@ -1385,7 +1512,64 @@ impl App {
             return;
         }
         self.configuration_ui = None;
+        self.configuration.delete_confirmation = None;
         self.dirty = true;
+    }
+
+    /// The page stopped being shown: what was typed stays, but no secret stays readable and no
+    /// question waits for a press nobody can see the reason of.
+    pub(super) fn configuration_hidden(&mut self) {
+        self.configuration.delete_confirmation = None;
+        if let Some(panel) = self.configuration_ui.as_mut() {
+            for id in std::mem::take(&mut panel.shown) {
+                if let Some(field) = panel.fields.get_mut(&id) {
+                    field.set_secret(true);
+                }
+            }
+        }
+        self.configuration_sync();
+        self.dirty = true;
+    }
+
+    /// The question standing on the sheet, by its identity.
+    pub(super) fn configuration_question(&self) -> Option<(c::ProfileIdentity, bool)> {
+        let model = &self.configuration;
+        let deleting = model.delete_confirmation.clone().map(|p| (p, true));
+        deleting.or_else(|| {
+            let (profile, _) = model.start_confirmation.clone()?;
+            Some((profile, false))
+        })
+    }
+
+    /// Put the keys on the safe answer of a question just asked and bring both into view; once it
+    /// is withdrawn, put them back on the control that asked it.
+    pub(super) fn configuration_asked(&mut self, before: Option<(c::ProfileIdentity, bool)>) {
+        let question = self.configuration_question();
+        if question == before {
+            return;
+        }
+        let laid = sheet(self);
+        let Some(panel) = self.configuration_ui.as_mut() else {
+            return;
+        };
+        let target = match (&question, &before) {
+            (Some(_), _) => laid.cancel.clone(),
+            (None, Some((profile, true))) => {
+                Some(format!("profile:{}:delete", profile_key(profile)))
+            }
+            (None, _) => None,
+        };
+        let Some(item) = target
+            .and_then(|id| laid.find(&id))
+            .filter(|item| item.enabled())
+        else {
+            return;
+        };
+        panel.focused = Some(item.id.clone());
+        laid.reveal(&mut panel.scroll, item);
+        if let Some(words) = question.and_then(|_| laid.find(CONFIRMATION)) {
+            laid.reveal(&mut panel.scroll, words);
+        }
     }
 
     /// Whether File Explorer is asking which file for the sheet.
@@ -1413,6 +1597,15 @@ impl App {
             self.configuration_chosen(target, answer);
         }
         self.configuration_sync();
+        if self.configuration_read() {
+            let part = self
+                .configuration_ui
+                .as_mut()
+                .and_then(|panel| panel.looked_for.take());
+            if let Some(part) = part {
+                self.configuration_show(part);
+            }
+        }
     }
 
     /// Reconcile every field with the authoritative value. Equal accepted text
@@ -1437,7 +1630,15 @@ impl App {
             };
             present.insert(item.id.clone());
             match panel.fields.get_mut(&item.id) {
-                Some(field) => changed |= field.set_if_changed(text),
+                Some(field) => {
+                    if field.set_if_changed(text) {
+                        changed = true;
+                        // Another value than the one the person chose to look at.
+                        if panel.shown.remove(&item.id) {
+                            field.set_secret(true);
+                        }
+                    }
+                }
                 None => {
                     let mut field = if *secret {
                         Field::secret()
@@ -1451,6 +1652,7 @@ impl App {
             }
         }
         panel.fields.retain(|id, _| present.contains(id));
+        panel.shown.retain(|id| present.contains(id));
         if panel
             .focused
             .as_ref()
@@ -1522,6 +1724,17 @@ impl App {
                 self.configuration_input(&target, InputValue::Choice(index));
             }
             Kind::File { target, .. } => self.configuration_ask_file(target, item.label),
+            Kind::Reveal { entry, .. } => {
+                if let Some(panel) = self.configuration_ui.as_mut() {
+                    let show = !panel.shown.remove(&entry);
+                    if let Some(field) = panel.fields.get_mut(&entry) {
+                        field.set_secret(!show);
+                        if show {
+                            panel.shown.insert(entry);
+                        }
+                    }
+                }
+            }
             Kind::Entry { .. } => {
                 if let Some(panel) = self.configuration_ui.as_mut() {
                     panel.focused = Some(item.id);
@@ -1681,6 +1894,7 @@ impl App {
     }
 
     pub fn configuration_pressed(&mut self, x: f64, y: f64) {
+        self.configuration_taken_up();
         let laid = sheet(self);
         let Some(panel) = self.configuration_ui.as_mut().filter(|p| p.asked.is_none()) else {
             return;
@@ -1721,6 +1935,7 @@ impl App {
     }
 
     pub fn configuration_wheel(&mut self, wheel: Wheel) {
+        self.configuration_taken_up();
         let laid = sheet(self);
         let Some(panel) = self.configuration_ui.as_mut() else {
             return;
@@ -1739,6 +1954,7 @@ impl App {
         if self.configuration_asking() {
             return true;
         }
+        self.configuration_taken_up();
         let laid = sheet(self);
         let focused = self
             .configuration_ui
@@ -1816,15 +2032,18 @@ impl App {
             return;
         };
         let laid = sheet(self);
+        canvas.cover(laid.window);
         canvas.fill(laid.window, theme::role_background());
-        for item in laid
-            .items
-            .iter()
-            .filter(|i| i.scrolled && !laid.visible(i).is_empty())
-        {
-            paint_item(canvas, &self.text, panel, item);
-        }
-        // What scrolled under the header or the footer is drawn over.
+        canvas.clipped(laid.body, |canvas| {
+            for item in laid
+                .items
+                .iter()
+                .filter(|i| i.scrolled && !laid.visible(i).is_empty())
+            {
+                paint_item(canvas, &self.text, panel, item);
+            }
+        });
+        canvas.cover(laid.header);
         canvas.fill(laid.header, theme::role_chrome());
         canvas.fill(
             Rect::new(
@@ -1835,6 +2054,7 @@ impl App {
             ),
             theme::role_divider(),
         );
+        canvas.cover(laid.footer);
         canvas.fill(laid.footer, theme::role_chrome());
         canvas.fill(
             Rect::new(laid.footer.x, laid.footer.y, laid.footer.width, 1),

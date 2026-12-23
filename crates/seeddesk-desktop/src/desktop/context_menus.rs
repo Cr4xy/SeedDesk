@@ -335,7 +335,7 @@ pub(super) fn desktop_menu_items(entry: Option<&DesktopEntry>) -> Vec<DesktopMen
             row(DesktopMenuAction::OpenDesktop, "Open Desktop Folder"),
             PanelItem::Separator,
             row(DesktopMenuAction::ChangeBackground, "Change background"),
-            row(DesktopMenuAction::DisplaySettings, "Settings"),
+            row(DesktopMenuAction::DisplaySettings, "Displays & Power"),
         ];
     };
     let mut items = vec![row(DesktopMenuAction::Open, "Open")];
@@ -647,7 +647,7 @@ pub(super) fn activate_desktop_menu(
         DesktopMenuAction::ChangeBackground => activation::reach_application(
             state,
             SETTINGS_APPLICATION_ID,
-            Some(activation::SECTION_APPEARANCE),
+            Some(activation::SECTION_BACKGROUND),
             None,
         ),
         DesktopMenuAction::DisplaySettings => {

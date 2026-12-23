@@ -938,7 +938,7 @@ impl Mutator {
                     if self.insert_staged_attachment(&identity, &prepared, presentation) {
                         self.staged_attachments.push_back((prepared, None));
                     } else {
-                        self.pending_attachment_chats.remove(&identity);
+                        self.settle_attachment(&identity);
                         self.abandoned_attachments.push_back(prepared);
                     }
                 }
@@ -963,8 +963,7 @@ impl Mutator {
                             }
                             self.frames.invalidate();
                         } else {
-                            self.pending_attachment_chats
-                                .remove(&reference.chat_identity);
+                            self.settle_attachment(&reference.chat_identity);
                             let _ = diagnostic_line(format!(
                                 "mutator_frontend_attachment_checkpointed chat={} transaction={}\n",
                                 reference.chat_identity, reference.transaction_id
@@ -974,8 +973,7 @@ impl Mutator {
                 }
                 FrontendDraftOperationResult::AttachmentRecovered(reference) => {
                     self.draft_checkpoint_pending = false;
-                    self.pending_attachment_chats
-                        .remove(&reference.chat_identity);
+                    self.settle_attachment(&reference.chat_identity);
                     self.deferred_attachment_stages
                         .retain(|candidate| candidate.transaction_id != reference.transaction_id);
                 }
@@ -1029,9 +1027,18 @@ impl Mutator {
                     if let Some(prepared) = prepared {
                         self.staged_attachments.push_front((prepared, None));
                     }
+                    let mut dropped = false;
                     let index = if let Some(identity) = chat_identity {
                         self.question_attachments.remove(&identity);
-                        self.pending_attachment_chats.remove(&identity);
+                        if let Some(files) = self
+                            .dropped_files
+                            .get_mut(&identity)
+                            .filter(|files| files.staging.is_some())
+                        {
+                            files.refuse(&error);
+                            dropped = true;
+                        }
+                        self.settle_attachment(&identity);
                         self.chats.index_of(&identity)
                     } else {
                         None
@@ -1041,6 +1048,11 @@ impl Mutator {
                         operation,
                         serde_json::to_string(&error).unwrap_or_default()
                     ));
+                    // A drop tells what it could not attach when its last file is
+                    // through.
+                    if dropped {
+                        continue;
+                    }
                     let text = if operation == "file attachment staging" {
                         format!(
                             "The dropped file was not attached; fix the problem and drop it again: {error}"
@@ -1060,6 +1072,7 @@ impl Mutator {
                 }
             }
         }
+        self.stage_dropped_files();
         self.start_fenced_opening_copies();
         self.request_checkpointed_opening_copies_fence();
         self.dispatch_durable_submissions();
@@ -1122,8 +1135,7 @@ impl Mutator {
             if self.draft_references_prepared_attachment(&prepared) {
                 retained.push_back((prepared, drawn));
             } else {
-                self.pending_attachment_chats
-                    .remove(&prepared.reference().chat_identity);
+                self.settle_attachment(&prepared.reference().chat_identity);
                 self.abandoned_attachments.push_back(prepared);
             }
         }

@@ -30,5 +30,6 @@
   "unconfirmed": "Pulpit nie odpowiedział na czas, więc nie wiadomo, czy ostatnia zmiana została wprowadzona. Odśwież, aby zobaczyć, co obowiązuje teraz.",
   "invalid-reply": "Nie można odczytać odpowiedzi pulpitu. Odśwież, aby spróbować ponownie.",
   "invalid-selection": "Ten wybór nie odpowiada już temu, co pokazuje pulpit. Odśwież, a następnie wybierz ponownie.",
-  "desktop-problem": "Pulpit zgłosił problem z ustawieniami powiadomień:"
+  "desktop-problem": "Pulpit zgłosił problem z ustawieniami powiadomień:",
+  "unsaved-what": "ustawienia powiadomień"
 }

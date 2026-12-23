@@ -395,7 +395,9 @@ fn button_face(
     strength: f64,
 ) -> Rect {
     let look = style.look();
-    let state = looks::state(state);
+    let focused = state != ButtonState::Disabled
+        && matches!(style.edge, ButtonEdge::Outlined { colour, .. } if looks::shows_focus(colour));
+    let state = looks::state(state).focused(focused);
     looks::paint(canvas, strength, |canvas, theme| {
         skin::button(canvas, theme, looks::area(area), &look, state);
         // A pushed bevelled button carries its label down with its face.
@@ -566,7 +568,9 @@ pub fn check_box_square(
             theme,
             looks::area(square),
             &look,
-            looks::state(state).selected(on),
+            looks::state(state)
+                .selected(on)
+                .focused(state != ButtonState::Disabled && looks::shows_focus(edge)),
         );
     });
 }

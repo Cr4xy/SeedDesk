@@ -21,7 +21,7 @@
 //!   graph samples in its owner-only history. Full command lines and accounts
 //!   remain in the live table and are not serialized into that history.
 //!
-//! Three things a process table needs are not in `/proc` as numbers at all:
+//! Four things a process table needs are not in `/proc` as numbers at all:
 //!
 //! - **A processor load is a change, not a reading.** `/proc/<pid>/stat`
 //!   counts the ticks a process has ever spent running. What a task manager
@@ -36,9 +36,10 @@
 //!   this monitor: only that file's fixed boot timestamp is. The counters
 //!   belong to the whole-machine measurement, while both the live window and
 //!   the background recorder use this monitor to measure processes.
-//! - **The page size is not stated anywhere.** A resident set is counted in
-//!   pages in `/proc/<pid>/stat` and in kibibytes in `/proc/<pid>/status`, so
-//!   [`page_size_from`] reads our own process both ways and divides.
+//! - **A process that just started has no earlier reading.** Its start time
+//!   against the machine's uptime at the previous reading says whether every
+//!   tick it has spent was spent since then, which is what keeps a compiler
+//!   that lives for half a second from looking idle.
 //! - **A launch time has two halves.** A process states its start as ticks
 //!   since boot, while `/proc/stat` states when that boot happened on the wall
 //!   clock. The monitor joins those once and keeps the kernel tick for sorting.
@@ -62,10 +63,12 @@ use crate::storage::{self, SolidStateDrive};
 /// kernel reports through this interface, whatever its own tick rate is.
 pub const TICKS_PER_SECOND: u64 = 100;
 
-/// The page sizes a Linux machine is built with, and the one to assume when the
-/// machine cannot be asked.
-const PAGE_SIZES: [u64; 5] = [4096, 8192, 16_384, 32_768, 65_536];
+/// The page size to assume of another machine until it has stated its own.
 pub const DEFAULT_PAGE_SIZE: u64 = 4096;
+
+/// `PF_KTHREAD` in the flags `/proc/<pid>/stat` states: a thread of the
+/// kernel's own, which no program was ever started in.
+const KERNEL_THREAD_FLAG: u64 = 0x0020_0000;
 
 /// The longest command line this window will hold on to. A command line is
 /// shown on one line and has an ellipsis put in it long before this, and a
@@ -205,6 +208,9 @@ pub struct Memory {
     pub available: u64,
     pub free: u64,
     pub buffers: u64,
+    /// Cache the kernel can give back. Shared memory and files in memory are
+    /// counted in the kernel's own figure but cannot be given back, so they
+    /// are left out of this one and stay in [`Self::used`].
     pub cached: u64,
     pub swap_total: u64,
     pub swap_free: u64,
@@ -238,6 +244,7 @@ fn meminfo_value(rest: &str) -> Option<u64> {
 pub fn parse_meminfo(text: &str) -> Memory {
     let mut memory = Memory::default();
     let mut reclaimable = 0;
+    let mut shared = 0;
     let mut available = None;
     for line in text.lines() {
         let Some((name, rest)) = line.split_once(':') else {
@@ -254,12 +261,16 @@ pub fn parse_meminfo(text: &str) -> Memory {
             // The kernel's reclaimable slab is cache too, and a machine with a
             // large one looks like it has lost memory without it.
             "SReclaimable" => reclaimable = value,
+            "Shmem" => shared = value,
             "SwapTotal" => memory.swap_total = value,
             "SwapFree" => memory.swap_free = value,
             _ => {}
         }
     }
-    memory.cached = memory.cached.saturating_add(reclaimable);
+    memory.cached = memory
+        .cached
+        .saturating_sub(shared)
+        .saturating_add(reclaimable);
     // A kernel too old to state MemAvailable still has to answer how much is
     // left, and free plus cache is the estimate that predates it.
     memory.available = available.unwrap_or_else(|| {
@@ -273,11 +284,28 @@ pub fn parse_meminfo(text: &str) -> Memory {
 }
 
 pub fn parse_uptime(text: &str) -> u64 {
-    text.split_ascii_whitespace()
-        .next()
-        .and_then(|value| value.parse::<f64>().ok())
-        .filter(|seconds| seconds.is_finite() && *seconds >= 0.0)
-        .map_or(0, |seconds| seconds as u64)
+    parse_uptime_ticks(text).map_or(0, |ticks| ticks / TICKS_PER_SECOND)
+}
+
+/// How long the machine has been up in the ticks a process's start time is
+/// stated in, read digit by digit so no tick is lost to rounding.
+fn parse_uptime_ticks(text: &str) -> Option<u64> {
+    let stated = text.split_ascii_whitespace().next()?;
+    let (seconds, fraction) = stated.split_once('.').unwrap_or((stated, ""));
+    let hundredths = fraction
+        .bytes()
+        .chain(*b"00")
+        .take(2)
+        .try_fold(0_u64, |ticks, digit| {
+            digit
+                .is_ascii_digit()
+                .then(|| ticks * 10 + u64::from(digit - b'0'))
+        })?;
+    seconds
+        .parse::<u64>()
+        .ok()?
+        .checked_mul(TICKS_PER_SECOND)?
+        .checked_add(hundredths)
 }
 
 pub fn parse_loadavg(text: &str) -> [f64; 3] {
@@ -464,6 +492,7 @@ impl Adapter {
 
 struct GraphicsMonitor {
     provider: Option<task_manager_gpu_probe::Probe>,
+    cards: KnownCards,
     activity: HashMap<String, AdapterActivity>,
     processes: GraphicsProcesses,
 }
@@ -472,6 +501,7 @@ impl GraphicsMonitor {
     fn new() -> Self {
         Self {
             provider: task_manager_gpu_probe::Probe::new(),
+            cards: KnownCards::default(),
             activity: HashMap::new(),
             processes: GraphicsProcesses::default(),
         }
@@ -480,13 +510,14 @@ impl GraphicsMonitor {
     fn without_provider() -> Self {
         Self {
             provider: None,
+            cards: KnownCards::default(),
             activity: HashMap::new(),
             processes: GraphicsProcesses::default(),
         }
     }
 
     fn refresh(&mut self, sys_root: &Path) -> Graphics {
-        let mut adapters = read_adapters(sys_root, self.provider.as_mut());
+        let mut adapters = read_adapters(sys_root, &mut self.cards, self.provider.as_mut());
         let adapters_count = u32::try_from(adapters.len()).unwrap_or(MAX_GRAPHICS_ADAPTERS);
         let keys = adapters
             .iter()
@@ -543,26 +574,80 @@ impl GraphicsMonitor {
     }
 }
 
+/// What sysfs says of one card for as long as it is there.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Card {
+    slot: Option<String>,
+    boot_vga: bool,
+    /// Whether the management library may know the card. Every card it cannot
+    /// know is one it is not asked about each second.
+    managed: bool,
+}
+
+/// The cards below `/sys/class/drm`, and what sysfs said of each, until a card
+/// comes or goes.
+#[derive(Default)]
+struct KnownCards {
+    names: Vec<String>,
+    said: HashMap<String, Card>,
+}
+
+impl KnownCards {
+    fn card(&mut self, name: &str, device: &Path) -> Card {
+        if let Some(said) = self.said.get(name) {
+            return said.clone();
+        }
+        let uevent = fs::read_to_string(device.join("uevent")).ok();
+        let card = Card {
+            slot: uevent.as_deref().and_then(pci_slot),
+            boot_vga: read_counter(&device.join("boot_vga")) == Some(1),
+            managed: uevent
+                .as_deref()
+                .is_some_and(task_manager_gpu_probe::may_manage),
+        };
+        if uevent.is_some() {
+            self.said.insert(name.to_owned(), card.clone());
+        }
+        card
+    }
+}
+
 fn read_adapters(
     sys_root: &Path,
+    known: &mut KnownCards,
     mut provider: Option<&mut task_manager_gpu_probe::Probe>,
 ) -> Vec<Adapter> {
-    let Ok(entries) = fs::read_dir(sys_root.join("class/drm")) else {
+    let root = sys_root.join("class/drm");
+    let Ok(entries) = fs::read_dir(&root) else {
         return Vec::new();
     };
-    let mut paths = entries
+    // The cards and their connectors stand side by side in this one list.
+    let entries = entries
         .flatten()
-        .filter(|entry| entry.file_name().to_str().is_some_and(is_drm_card))
-        .map(|entry| entry.path())
+        .filter_map(|entry| entry.file_name().into_string().ok())
         .collect::<Vec<_>>();
-    paths.sort();
-    paths.truncate(usize::try_from(MAX_GRAPHICS_ADAPTERS).unwrap_or(usize::MAX));
+    let mut cards = entries
+        .iter()
+        .filter(|name| is_drm_card(name))
+        .cloned()
+        .collect::<Vec<_>>();
+    cards.sort();
+    cards.truncate(usize::try_from(MAX_GRAPHICS_ADAPTERS).unwrap_or(usize::MAX));
+    if known.names != cards {
+        known.said.clear();
+        known.names.clone_from(&cards);
+    }
 
-    paths
+    cards
         .into_iter()
         .enumerate()
-        .map(|(order, path)| {
-            let device = path.join("device");
+        .map(|(order, card)| {
+            let device = root.join(&card).join("device");
+            let Card {
+                slot,
+                boot_vga,
+                managed: may_be_managed,
+            } = known.card(&card, &device);
             let sysfs_load = read_counter(&device.join("gpu_busy_percent"))
                 .filter(|load| *load <= 100)
                 .map(|load| load as f64 / 100.0);
@@ -574,9 +659,9 @@ fn read_adapters(
                     used: used.min(total),
                 })
                 .unwrap_or_default();
-            let slot = pci_slot(&device);
             let managed = slot
                 .as_deref()
+                .filter(|_| may_be_managed)
                 .and_then(|slot| provider.as_deref_mut()?.read(slot));
             let load = managed
                 .as_ref()
@@ -590,19 +675,15 @@ fn read_adapters(
                     used: memory.used.min(memory.total),
                 })
                 .unwrap_or(sysfs_memory);
-            let card = path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or("card");
             Adapter {
                 order,
-                key: slot.unwrap_or_else(|| card.to_owned()),
+                connected_outputs: connected_outputs(&root, &entries, &card),
+                key: slot.unwrap_or(card),
                 name: managed
                     .as_ref()
                     .and_then(|reading| reading.name.as_deref())
                     .and_then(bounded_graphics_name),
-                connected_outputs: connected_outputs(sys_root, card),
-                boot_vga: read_counter(&device.join("boot_vga")) == Some(1),
+                boot_vga,
                 load,
                 memory,
                 processes: managed
@@ -620,8 +701,7 @@ fn bounded_graphics_name(name: &str) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
-fn pci_slot(device: &Path) -> Option<String> {
-    let uevent = fs::read_to_string(device.join("uevent")).ok()?;
+fn pci_slot(uevent: &str) -> Option<String> {
     uevent.lines().find_map(|line| {
         line.strip_prefix("PCI_SLOT_NAME=")
             .filter(|slot| {
@@ -635,21 +715,19 @@ fn pci_slot(device: &Path) -> Option<String> {
     })
 }
 
-fn connected_outputs(sys_root: &Path, card: &str) -> u32 {
-    let Ok(entries) = fs::read_dir(sys_root.join("class/drm")) else {
-        return 0;
-    };
-    let prefix = format!("{card}-");
+/// How many of `card`'s connectors among the `entries` of `root` have a
+/// display on them.
+fn connected_outputs(root: &Path, entries: &[String], card: &str) -> u32 {
     entries
-        .flatten()
+        .iter()
+        .filter(|name| {
+            name.strip_prefix(card)
+                .is_some_and(|connector| connector.starts_with('-'))
+        })
         .take(256)
-        .filter(|entry| {
-            entry
-                .file_name()
-                .to_str()
-                .is_some_and(|name| name.starts_with(&prefix))
-                && fs::read_to_string(entry.path().join("status"))
-                    .is_ok_and(|status| status.trim() == "connected")
+        .filter(|name| {
+            fs::read_to_string(root.join(name).join("status"))
+                .is_ok_and(|status| status.trim() == "connected")
         })
         .count()
         .try_into()
@@ -760,29 +838,6 @@ fn network_since(
     }
 }
 
-/// Derives page size from two non-atomic RSS readings (pages and KiB); snaps the ratio to known
-/// hardware page sizes because RSS cannot realistically double or halve between the two reads.
-pub fn page_size_from(rss_pages: u64, rss_kibibytes: u64) -> u64 {
-    if rss_pages == 0 || rss_kibibytes == 0 {
-        return DEFAULT_PAGE_SIZE;
-    }
-    let measured = rss_kibibytes.saturating_mul(1024) / rss_pages;
-    PAGE_SIZES
-        .iter()
-        .copied()
-        .min_by_key(|candidate| candidate.abs_diff(measured))
-        .unwrap_or(DEFAULT_PAGE_SIZE)
-}
-
-/// The kibibytes `/proc/<pid>/status` states as `VmRSS`.
-fn parse_status_rss(text: &str) -> u64 {
-    text.lines()
-        .find_map(|line| line.strip_prefix("VmRSS:"))
-        .and_then(|rest| rest.split_ascii_whitespace().next())
-        .and_then(|value| value.parse::<u64>().ok())
-        .unwrap_or(0)
-}
-
 /// What a process is doing, as `/proc/<pid>/stat` states it in one letter.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum State {
@@ -837,6 +892,9 @@ pub struct StatFields {
     pub comm: String,
     pub state: State,
     pub parent: i32,
+    /// Whether this is one of the kernel's own threads. One that has ended
+    /// says nothing about itself any more and is not counted as one.
+    pub kernel_thread: bool,
     /// User and system time added together, in `USER_HZ` ticks.
     pub cpu_ticks: u64,
     /// The scheduling niceness from -20 (favoured) to 19 (deferred).
@@ -870,6 +928,7 @@ pub fn parse_process_stat(text: &str) -> Option<StatFields> {
         comm,
         state,
         parent: field(4).parse::<i32>().unwrap_or(0),
+        kernel_thread: number(9) & KERNEL_THREAD_FLAG != 0 && state != State::Zombie,
         cpu_ticks: number(14).saturating_add(number(15)),
         nice: field(19).parse::<i32>().unwrap_or(0),
         start_ticks: parse_process_start_ticks(text).unwrap_or(0),
@@ -894,7 +953,7 @@ pub fn parse_process_start_ticks(text: &str) -> Option<u64> {
         .ok()
 }
 
-/// Parses /proc/<pid>/cmdline (NUL-delimited bytes, empty for kernel threads), turning untrusted
+/// Parses /proc/<pid>/cmdline (NUL-delimited bytes, empty for kernel threads and zombies), turning untrusted
 /// process bytes into sanitized single-line text via lossy UTF-8 and control-character replacement.
 pub fn parse_cmdline(bytes: &[u8]) -> Vec<String> {
     bytes
@@ -922,12 +981,15 @@ pub fn sanitize_line(text: &str) -> String {
 
 /// Chooses display name from kernel comm (15-char capped) and argv[0]: if they share a prefix,
 /// picks the longer to recover truncated names (e.g. systemd-journald); if they disagree, trusts
-/// comm so deliberate renames (e.g. browser content processes) win.
-pub fn process_name(comm: &str, arguments: &[String]) -> String {
-    let Some(first) = arguments.first().filter(|argument| !argument.is_empty()) else {
-        // A kernel thread has no command line at all. Brackets are how every
-        // other tool on the machine says so.
+/// comm so deliberate renames (e.g. browser content processes) win. A kernel thread is written in
+/// brackets, as every other tool on the machine writes it; a program that has ended, or that
+/// cleared its command line, has only its comm.
+pub fn process_name(comm: &str, arguments: &[String], kernel_thread: bool) -> String {
+    if kernel_thread {
         return format!("[{comm}]");
+    }
+    let Some(first) = arguments.first().filter(|argument| !argument.is_empty()) else {
+        return comm.to_owned();
     };
     let base = first
         .rsplit('/')
@@ -952,9 +1014,10 @@ pub struct Process {
     pub pid: i32,
     pub parent: i32,
     pub name: String,
-    /// The whole command line, or the kernel's name in brackets for a thread
-    /// that has none.
+    /// The whole command line, or the process's name where it states none,
+    /// which for a kernel thread is in brackets.
     pub command: String,
+    pub kernel_thread: bool,
     pub state: State,
     pub cpu_ticks: u64,
     /// The kernel's scheduling niceness. Lower values receive more favourable
@@ -993,6 +1056,8 @@ pub struct ProcessReading {
     /// it stands in one of the control groups SeedDesk makes for that, which
     /// the program and everything it started share.
     pub dedicated_cores: bool,
+    /// How many whole cores that group has, where the machine says.
+    pub dedicated_core_count: Option<u16>,
     /// What this process caused to be read from and written to storage, and
     /// how long its threads waited for it, as the broker counted it. Nothing
     /// when the broker supplied no two counter readings to compare.
@@ -1457,17 +1522,36 @@ fn unified_control_group_path(membership: &str) -> Option<&Path> {
     Some(relative)
 }
 
+const PROCESSOR_ROOT: &str = "/sys/devices/system/cpu";
+
 /// Must match DEDICATED_CORES_GROUP_PREFIX in SeedDesk's src/dedicated_cores.rs.
 const DEDICATED_CORES_GROUP_PREFIX: &str = "seeddesk-dedicated-cores-";
 
-/// Whether a process whose `/proc/<pid>/cgroup` reads `membership` stands in
-/// a group of dedicated cores, which is always a direct child of the
-/// hierarchy's root.
-fn runs_on_dedicated_cores(membership: &str) -> bool {
+/// The group of dedicated cores a process whose `/proc/<pid>/cgroup` reads
+/// `membership` stands in, which is always a direct child of the hierarchy's
+/// root.
+fn dedicated_cores_group(membership: &str) -> Option<&str> {
     unified_control_group_path(membership)
         .and_then(|path| path.components().next())
         .and_then(|first| first.as_os_str().to_str())
-        .is_some_and(|first| first.starts_with(DEDICATED_CORES_GROUP_PREFIX))
+        .filter(|first| first.starts_with(DEDICATED_CORES_GROUP_PREFIX))
+}
+
+/// The processors a kernel list such as `2-3,10` names, or nothing for one
+/// that is not such a list.
+fn parse_processor_list(list: &str) -> Option<Vec<u32>> {
+    /// More than any machine has, and a stop for a range that is nonsense.
+    const MOST: usize = 4096;
+    let mut processors = Vec::new();
+    for part in list.trim().split(',') {
+        let (first, last) = part.split_once('-').unwrap_or((part, part));
+        let (first, last) = (first.parse::<u32>().ok()?, last.parse::<u32>().ok()?);
+        if last < first || (last - first) as usize >= MOST || processors.len() >= MOST {
+            return None;
+        }
+        processors.extend(first..=last);
+    }
+    Some(processors)
 }
 
 fn control_group_id(root: &Path, relative: &Path) -> Option<u64> {
@@ -1932,8 +2016,16 @@ pub struct Reading {
     pub threads: u64,
 }
 
+/// This machine's page size, which a resident set is counted in.
+fn own_page_size() -> u64 {
+    u64::try_from(rustix::param::page_size()).unwrap_or(DEFAULT_PAGE_SIZE)
+}
+
 struct Previous {
     at: Instant,
+    /// How long the machine had been up just before the processes were
+    /// listed, in ticks.
+    uptime_ticks: Option<u64>,
     /// One entry per process, by PID, holding the ticks it had spent and when
     /// it started.
     processes: HashMap<i32, (u64, u64)>,
@@ -1945,6 +2037,7 @@ pub struct Monitor {
     files: Files,
     root: PathBuf,
     cgroup_root: PathBuf,
+    processor_root: PathBuf,
     page_size: u64,
     users: HashMap<u32, String>,
     boot_time: Option<i64>,
@@ -1999,15 +2092,6 @@ impl Monitor {
         network: Option<PathBuf>,
         cgroup_root: PathBuf,
     ) -> Self {
-        let page_size = fs::read_to_string(root.join("self/stat"))
-            .ok()
-            .and_then(|stat| parse_process_stat(&stat))
-            .map_or(DEFAULT_PAGE_SIZE, |stat| {
-                let kibibytes = fs::read_to_string(root.join("self/status"))
-                    .map(|status| parse_status_rss(&status))
-                    .unwrap_or(0);
-                page_size_from(stat.resident_pages, kibibytes)
-            });
         let users = fs::read_to_string(passwd)
             .map(|text| parse_passwd(&text))
             .unwrap_or_default();
@@ -2018,7 +2102,8 @@ impl Monitor {
             files: Files::Disk,
             root,
             cgroup_root,
-            page_size,
+            processor_root: PathBuf::from(PROCESSOR_ROOT),
+            page_size: own_page_size(),
             users,
             boot_time,
             previous: None,
@@ -2036,6 +2121,7 @@ impl Monitor {
             files: Files::Copy(Default::default()),
             root: PathBuf::from("/proc"),
             cgroup_root: PathBuf::from(CONTROL_GROUP_ROOT),
+            processor_root: PathBuf::from(PROCESSOR_ROOT),
             page_size: DEFAULT_PAGE_SIZE,
             users: HashMap::new(),
             boot_time: None,
@@ -2109,14 +2195,19 @@ impl Monitor {
             .map(|previous| now.saturating_duration_since(previous.at))
             .map(|elapsed| elapsed.as_secs_f64() * processors as f64 * TICKS_PER_SECOND as f64)
             .filter(|available| *available >= 1.0);
-        let previously_seen = previous
-            .map(|previous| previous.processes)
+        let (previously_seen, previous_uptime) = previous
+            .map(|previous| (previous.processes, previous.uptime_ticks))
             .unwrap_or_default();
+        let uptime_ticks = self
+            .files
+            .read_to_string(&self.root.join("uptime"))
+            .and_then(|text| parse_uptime_ticks(&text));
 
         let mut rows = Vec::new();
         let mut threads = 0_u64;
         let mut current = HashMap::new();
         let mut cgroup_ids = HashMap::new();
+        let mut core_counts = HashMap::new();
         let pids = self.pids();
         self.available = pids.is_some();
         for pid in pids.unwrap_or_default() {
@@ -2126,11 +2217,18 @@ impl Monitor {
             threads = threads.saturating_add(u64::from(process.threads));
             current.insert(pid, (process.cpu_ticks, process.start_ticks));
             // A PID that was handed out again is a different process, and the
-            // ticks the last one spent are not this one's to subtract.
-            let spent = previously_seen
+            // ticks the last one spent are not this one's to subtract. One
+            // that started since the last reading spent all of its own since
+            // then; any other that was not seen then is not known.
+            let spent = match previously_seen
                 .get(&pid)
                 .filter(|(_, started)| *started == process.start_ticks)
-                .and_then(|(ticks, _)| process.cpu_ticks.checked_sub(*ticks));
+            {
+                Some((ticks, _)) => process.cpu_ticks.checked_sub(*ticks),
+                None => previous_uptime
+                    .is_some_and(|uptime| process.start_ticks >= uptime)
+                    .then_some(process.cpu_ticks),
+            };
             let load = match (spent, available) {
                 (Some(spent), Some(available)) => Some((spent as f64 / available).clamp(0.0, 1.0)),
                 _ => None,
@@ -2138,10 +2236,19 @@ impl Monitor {
             let membership = self
                 .files
                 .read_to_string(&self.root.join(pid.to_string()).join("cgroup"));
+            let dedicated = membership.as_deref().and_then(dedicated_cores_group);
             rows.push(ProcessReading {
                 gpu: graphics.load(pid),
                 vram: graphics.memory(pid),
-                dedicated_cores: membership.as_deref().is_some_and(runs_on_dedicated_cores),
+                dedicated_cores: dedicated.is_some(),
+                dedicated_core_count: dedicated.and_then(|group| {
+                    if let Some(count) = core_counts.get(group) {
+                        return *count;
+                    }
+                    let count = self.whole_cores(group);
+                    core_counts.insert(group.to_owned(), count);
+                    count
+                }),
                 network_cgroup: membership.and_then(|cgroup| {
                     cached_unified_control_group_id(&self.cgroup_root, &cgroup, &mut cgroup_ids)
                 }),
@@ -2158,6 +2265,7 @@ impl Monitor {
 
         self.previous = Some(Previous {
             at: now,
+            uptime_ticks,
             processes: current,
         });
         ProcessTable {
@@ -2167,6 +2275,25 @@ impl Monitor {
             network_recorded: network.recorded,
             disk_stale: disk.stale,
         }
+    }
+
+    /// How many whole cores the group of dedicated cores named `group` has. Its
+    /// list names processors, of which a core may have several.
+    fn whole_cores(&self, group: &str) -> Option<u16> {
+        let listed = self
+            .files
+            .read_to_string(&self.cgroup_root.join(group).join("cpuset.cpus.effective"))?;
+        let cores = parse_processor_list(&listed)?
+            .into_iter()
+            .map(|processor| {
+                self.files.read_to_string(
+                    &self
+                        .processor_root
+                        .join(format!("cpu{processor}/topology/thread_siblings_list")),
+                )
+            })
+            .collect::<Option<HashSet<String>>>()?;
+        u16::try_from(cores.len()).ok().filter(|count| *count > 0)
     }
 
     fn pids(&self) -> Option<Vec<i32>> {
@@ -2190,9 +2317,9 @@ impl Monitor {
             .read_prefix(&directory.join("cmdline"), MAX_CMDLINE_READ_BYTES)
             .map(|bytes| parse_cmdline(&bytes))
             .unwrap_or_default();
-        let name = process_name(&stat.comm, &arguments);
+        let name = process_name(&stat.comm, &arguments, stat.kernel_thread);
         let command = if arguments.is_empty() {
-            format!("[{}]", stat.comm)
+            name.clone()
         } else {
             let mut command = arguments.join(" ");
             command.truncate(floor_char_boundary(&command, MAX_COMMAND_BYTES));
@@ -2210,6 +2337,7 @@ impl Monitor {
             parent: stat.parent,
             name,
             command,
+            kernel_thread: stat.kernel_thread,
             state: stat.state,
             cpu_ticks: stat.cpu_ticks,
             nice: stat.nice,
@@ -2274,13 +2402,13 @@ mod tests {
 
     use super::{attribute_process_io, Process, ProcessDisk, ProcessIoMonitor, ProcessReading};
     use super::{
-        page_size_from, parse_boot_time, parse_cmdline, parse_loadavg, parse_meminfo,
+        own_page_size, parse_boot_time, parse_cmdline, parse_loadavg, parse_meminfo,
         parse_network_devices, parse_passwd, parse_process_start_ticks, parse_process_stat,
-        parse_stat, parse_status_rss, parse_uptime, process_name, sanitize_line,
+        parse_stat, parse_uptime, parse_uptime_ticks, process_name, read_adapters, sanitize_line,
         unified_control_group_id, AdapterActivity, CpuTicks, Graphics, GraphicsMemory,
-        GraphicsMonitor, GraphicsProcesses, Machine, MachineMonitor, Memory, Monitor,
-        ProcessNetwork, State, DEFAULT_PAGE_SIZE, GRAPHICS_IDLE_SAMPLES, MAX_NETWORK_INTERFACES,
-        MAX_PROCESSORS, TICKS_PER_SECOND,
+        GraphicsMonitor, GraphicsProcesses, KnownCards, Machine, MachineMonitor, Memory, Monitor,
+        ProcessNetwork, State, GRAPHICS_IDLE_SAMPLES, MAX_NETWORK_INTERFACES, MAX_PROCESSORS,
+        TICKS_PER_SECOND,
     };
     use seeddesk_app_storage::test_support::Directory;
     use std::fs;
@@ -2403,6 +2531,28 @@ mod tests {
     }
 
     #[test]
+    fn shared_memory_is_in_use_and_not_cache_that_can_be_given_back() {
+        let stated = |shared: u64| {
+            parse_meminfo(&format!(
+                "MemTotal: 16000 kB\nMemFree: 1000 kB\nMemAvailable: 6000 kB\n\
+                 Buffers: 100 kB\nCached: 12000 kB\nShmem: {shared} kB\nSReclaimable: 500 kB\n"
+            ))
+        };
+        let memory = stated(8000);
+        assert_eq!(memory.cached, 4500 * 1024);
+        assert_eq!(memory.used(), 10_000 * 1024);
+        assert!(
+            memory.used() + memory.cached <= memory.total,
+            "nothing is counted twice"
+        );
+        assert_eq!(
+            stated(99_000).cached,
+            500 * 1024,
+            "two figures read at different moments never go below nothing"
+        );
+    }
+
+    #[test]
     fn a_kernel_that_does_not_state_what_is_available_still_has_to_answer() {
         let memory = parse_meminfo(
             "MemTotal:        1000000 kB\nMemFree:          100000 kB\nCached:  300000 kB\n",
@@ -2421,6 +2571,12 @@ mod tests {
 
     #[test]
     fn the_uptime_and_the_load_average_are_what_their_files_start_with() {
+        assert_eq!(parse_uptime_ticks("12.07 3.00\n"), Some(1207));
+        assert_eq!(parse_uptime_ticks("12.5"), Some(1250));
+        assert_eq!(parse_uptime_ticks("12"), Some(1200));
+        assert_eq!(parse_uptime_ticks("-1.00"), None);
+        assert_eq!(parse_uptime_ticks("1.x0"), None);
+        assert_eq!(parse_uptime_ticks(""), None);
         assert_eq!(parse_uptime("11647.42 92847.11\n"), 11_647);
         assert_eq!(parse_uptime(""), 0);
         assert_eq!(parse_uptime("nonsense"), 0);
@@ -2524,6 +2680,42 @@ mod tests {
         assert_eq!(counters.len(), 1, "loopback and damaged lines are left out");
         assert_eq!(counters["eth0"].received, 100);
         assert_eq!(counters["eth0"].sent, 900);
+    }
+
+    #[test]
+    fn a_card_is_described_once_and_again_when_the_cards_change() {
+        let scratch = Directory::new("known-cards");
+        let uevent =
+            |slot: &str| format!("DRIVER=amdgpu\nPCI_ID=1002:73BF\nPCI_SLOT_NAME={slot}\n");
+        scratch.write("sys/class/drm/card1/device/uevent", uevent("0000:03:00.0"));
+        scratch.write("sys/class/drm/card1/device/boot_vga", "1\n");
+        scratch.write("sys/class/drm/card1-DP-1/status", "connected\n");
+        scratch.write("sys/class/drm/card1-DP-2/status", "disconnected\n");
+        scratch.write("sys/class/drm/card10-DP-1/status", "connected\n");
+        let sys = scratch.join("sys");
+        let mut known = KnownCards::default();
+        let mut read = || {
+            read_adapters(&sys, &mut known, None)
+                .into_iter()
+                .map(|adapter| (adapter.key, adapter.boot_vga, adapter.connected_outputs))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(read(), [("0000:03:00.0".to_owned(), true, 1)]);
+
+        // A display is plugged in at any time; a card's place is not.
+        scratch.write("sys/class/drm/card1/device/uevent", uevent("0000:04:00.0"));
+        scratch.write("sys/class/drm/card1/device/boot_vga", "0\n");
+        scratch.write("sys/class/drm/card1-DP-2/status", "connected\n");
+        assert_eq!(read(), [("0000:03:00.0".to_owned(), true, 2)]);
+
+        scratch.write("sys/class/drm/card10/device/uevent", uevent("0000:0a:00.0"));
+        assert_eq!(
+            read(),
+            [
+                ("0000:04:00.0".to_owned(), false, 2),
+                ("0000:0a:00.0".to_owned(), false, 1)
+            ]
+        );
     }
 
     #[test]
@@ -2730,45 +2922,46 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(
-            process_name("systemd-journal", &argv(&["/lib/systemd/systemd-journald"])),
+            process_name(
+                "systemd-journal",
+                &argv(&["/lib/systemd/systemd-journald"]),
+                false
+            ),
             "systemd-journald",
             "the kernel's fifteen characters are not the whole name"
         );
         assert_eq!(
-            process_name("chrome", &argv(&["/opt/chrome/chrome", "--type=renderer"])),
+            process_name(
+                "chrome",
+                &argv(&["/opt/chrome/chrome", "--type=renderer"]),
+                false
+            ),
             "chrome"
         );
         assert_eq!(
-            process_name("Web Content", &argv(&["/usr/lib/firefox/firefox"])),
+            process_name("Web Content", &argv(&["/usr/lib/firefox/firefox"]), false),
             "Web Content",
             "a process that renamed itself meant to be called that"
         );
         assert_eq!(
-            process_name("postgres", &argv(&["postgres:", "writer", "process"])),
+            process_name(
+                "postgres",
+                &argv(&["postgres:", "writer", "process"]),
+                false
+            ),
             "postgres"
         );
         assert_eq!(
-            process_name("kworker/0:1", &[]),
+            process_name("kworker/0:1", &[], true),
             "[kworker/0:1]",
-            "a thread with no command line is written the way every tool writes it"
+            "a kernel thread is written the way every tool writes it"
         );
-        assert_eq!(process_name("odd", &argv(&["/"])), "odd");
-    }
-
-    #[test]
-    fn a_page_size_is_the_same_resident_set_counted_twice() {
-        assert_eq!(page_size_from(100, 400), 4096);
-        assert_eq!(page_size_from(100, 6400), 65_536);
-        assert_eq!(page_size_from(250, 4000), 16_384);
         assert_eq!(
-            page_size_from(100, 401),
-            4096,
-            "a set that moved between the two readings still lands on a real page size"
+            process_name("cc1", &[], false),
+            "cc1",
+            "a program without a command line is still no kernel thread"
         );
-        assert_eq!(page_size_from(0, 0), DEFAULT_PAGE_SIZE);
-        assert_eq!(page_size_from(100, 0), DEFAULT_PAGE_SIZE);
-        assert_eq!(parse_status_rss("Name:\tx\nVmRSS:\t    2048 kB\n"), 2048);
-        assert_eq!(parse_status_rss("Name:\tx\n"), 0);
+        assert_eq!(process_name("odd", &argv(&["/"]), false), "odd");
     }
 
     #[test]
@@ -2986,6 +3179,108 @@ mod tests {
     }
 
     #[test]
+    fn only_a_living_thread_of_the_kernels_own_is_written_as_one() {
+        let scratch = Directory::new("kernel-threads");
+        // A kernel worker, the same one once it has ended, and a compiler
+        // whose parent has not collected it: none has a command line left.
+        for (pid, comm, state, flags) in [
+            (5, "kworker/0:1", 'I', 69_238_880),
+            (6, "kworker/0:2", 'Z', 2_129_984),
+            (7, "cc1", 'Z', 4_228_100),
+            (8, "bash", 'S', 4_194_304),
+        ] {
+            scratch.write(
+                format!("{pid}/stat"),
+                format!(
+                    "{pid} ({comm}) {state} 2 0 0 0 -1 {flags} 0 0 0 0 0 0 0 0 20 0 1 0 5 0 0 0"
+                ),
+            );
+            scratch.write(format!("{pid}/cmdline"), "");
+        }
+        let mut rows =
+            Monitor::with_root(scratch.path.as_path().to_owned(), Path::new("/etc/passwd"))
+                .refresh(1)
+                .rows;
+        rows.sort_by_key(|row| row.process.pid);
+        let said = rows
+            .iter()
+            .map(|row| {
+                let process = &row.process;
+                assert_eq!(process.command, process.name);
+                (process.name.as_str(), process.kernel_thread)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            said,
+            [
+                ("[kworker/0:1]", true),
+                ("kworker/0:2", false),
+                ("cc1", false),
+                ("bash", false),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_process_that_started_since_the_last_reading_is_charged_everything_it_has_spent() {
+        let scratch = Directory::new("short-lived");
+        let process = |pid: i32, ticks: u64, started: u64| {
+            scratch.write(
+                format!("{pid}/stat"),
+                format!(
+                    "{pid} (p{pid}) R 1 1 1 0 -1 0 0 0 0 0 {ticks} 0 0 0 20 0 1 0 {started} 0 0 0"
+                ),
+            );
+            scratch.write(format!("{pid}/cmdline"), format!("/usr/bin/p{pid}\0"));
+        };
+        scratch.write("uptime", "1000.25 3000.00\n");
+        process(1, 500, 10);
+        let mut monitor =
+            Monitor::with_root(scratch.path.as_path().to_owned(), Path::new("/etc/passwd"));
+        let taken = Instant::now();
+        assert_eq!(monitor.refresh_at(taken, 2).rows[0].load, None);
+
+        // One second later: a compiler started in the very tick the last
+        // reading was taken in, one that has been running for longer and was
+        // missed, and a number given out again to a new process.
+        scratch.write("uptime", "1001.25 3001.00\n");
+        process(1, 40, 100_050);
+        process(20, 100, 100_025);
+        process(21, 900, 100_024);
+        let load = |table: &super::ProcessTable, pid: i32| {
+            table
+                .rows
+                .iter()
+                .find(|row| row.process.pid == pid)
+                .expect("listed")
+                .load
+        };
+        let second = monitor.refresh_at(taken + Duration::from_secs(1), 2);
+        assert_eq!(load(&second, 20), Some(0.5), "one whole core of two");
+        assert_eq!(
+            load(&second, 1),
+            Some(0.2),
+            "a new process, not the old one"
+        );
+        assert_eq!(
+            load(&second, 21),
+            None,
+            "its ticks may have been spent before the last reading"
+        );
+
+        // From then on it is compared with itself.
+        scratch.write("uptime", "1002.25 3002.00\n");
+        process(20, 150, 100_025);
+        let third = monitor.refresh_at(taken + Duration::from_secs(2), 2);
+        assert_eq!(load(&third, 20), Some(0.25));
+
+        // Its history says the same: the compiler is the busiest there was.
+        let history = crate::history::process_history(&second.rows, &[], false, false, false, None);
+        assert_eq!(history.processes[0].pid, 20);
+        assert_eq!(history.processes[0].cpu, Some(0.5));
+    }
+
+    #[test]
     fn a_process_is_charged_the_share_of_the_machine_it_took() {
         let scratch = Directory::new("process-share");
         let process = |ticks: u64, started: u64, pages: u64| {
@@ -2999,7 +3294,7 @@ mod tests {
         scratch.write("1/cmdline", "");
         scratch.write(
             "7/stat",
-            "7 (kthread) S 2 0 0 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 5 0 0 0",
+            "7 (kthread) S 2 0 0 0 -1 2097216 0 0 0 0 0 0 0 0 20 0 1 0 5 0 0 0",
         );
         scratch.write("7/cmdline", "");
 
@@ -3028,11 +3323,10 @@ mod tests {
             "eighty of two hundred ticks is two fifths of the machine, not {:?}",
             busy.load
         );
-        // This one has an empty command line, so it is a kernel thread as far
-        // as anything reading /proc can tell, and it is written like one.
-        assert_eq!(busy.process.name, "[busybee]");
-        assert_eq!(busy.process.command, "[busybee]");
-        assert_eq!(busy.process.memory, 10 * DEFAULT_PAGE_SIZE);
+        // An empty command line alone makes nothing a kernel thread.
+        assert_eq!(busy.process.name, "busybee");
+        assert_eq!(busy.process.command, "busybee");
+        assert_eq!(busy.process.memory, 10 * own_page_size());
 
         // The same PID, started at a different moment, is a different process,
         // and the ticks the old one spent are not this one's.
@@ -3052,6 +3346,8 @@ mod tests {
             .iter()
             .find(|process| process.process.pid == 7)
             .expect("the kernel thread");
+        assert!(unchanged.process.kernel_thread);
+        assert_eq!(unchanged.process.name, "[kthread]");
         assert_eq!(
             unchanged.load,
             Some(0.0),
@@ -3243,10 +3539,66 @@ mod tests {
             ("0::/\n", false),
         ] {
             assert_eq!(
-                super::runs_on_dedicated_cores(membership),
+                super::dedicated_cores_group(membership).is_some(),
                 dedicated,
                 "{membership:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_dedicated_group_counts_whole_cores_rather_than_processors() {
+        let scratch = Directory::new("dedicated-cores");
+        for (pid, group) in [
+            (11, "seeddesk-dedicated-cores-3"),
+            (12, "seeddesk-dedicated-cores-3"),
+            (13, "seeddesk-dedicated-cores-4"),
+            (14, "user.slice"),
+        ] {
+            scratch.write(
+                format!("{pid}/stat"),
+                format!("{pid} (game) S 1 0 0 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 5 0 2 0"),
+            );
+            scratch.write(format!("{pid}/cgroup"), format!("0::/{group}\n"));
+        }
+        scratch.write(
+            "cgroup/seeddesk-dedicated-cores-3/cpuset.cpus.effective",
+            "2-3,10-11\n",
+        );
+        for (processor, siblings) in [(2, "2,10"), (3, "3,11"), (10, "2,10"), (11, "3,11")] {
+            scratch.write(
+                format!("cpu/cpu{processor}/topology/thread_siblings_list"),
+                format!("{siblings}\n"),
+            );
+        }
+        let mut monitor =
+            Monitor::with_root(scratch.path.as_path().to_owned(), Path::new("/nowhere"));
+        monitor.processor_root = scratch.join("cpu");
+        let mut counted: Vec<_> = monitor
+            .refresh(1)
+            .rows
+            .iter()
+            .map(|row| {
+                (
+                    row.process.pid,
+                    row.dedicated_cores,
+                    row.dedicated_core_count,
+                )
+            })
+            .collect();
+        counted.sort_unstable();
+        assert_eq!(
+            counted,
+            [
+                (11, true, Some(2)),
+                (12, true, Some(2)),
+                (13, true, None),
+                (14, false, None)
+            ],
+            "a group whose processors cannot be read has dedicated cores all the same"
+        );
+        for nonsense in ["", "x", "3-2", "0-99999999", "1,,2"] {
+            assert_eq!(super::parse_processor_list(nonsense), None, "{nonsense:?}");
         }
     }
 
@@ -3345,10 +3697,10 @@ mod tests {
 
     #[test]
     fn a_name_is_never_longer_than_a_file_name_can_be() {
-        let name = process_name("aaaa", &[format!("/usr/bin/{}", "a".repeat(1000))]);
+        let name = process_name("aaaa", &[format!("/usr/bin/{}", "a".repeat(1000))], false);
         assert_eq!(name, "a".repeat(255));
         // Two-byte characters are cut where one starts, not in the middle.
-        let name = process_name("ä", &["ä".repeat(600)]);
+        let name = process_name("ä", &["ä".repeat(600)], false);
         assert_eq!(name, "ä".repeat(127));
     }
 

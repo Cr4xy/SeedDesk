@@ -333,9 +333,10 @@ fn open_with_initial_window(
         let mut fonts = Fonts::load().expect("the embedded fonts");
         let layout = view::layout(&mut app, &mut fonts);
         Notepad {
-            app,
+            app: crate::measured::Measured::new(app),
             fonts,
             layout,
+            laid_for: None,
             window,
             logical: (INITIAL_WIDTH, INITIAL_HEIGHT),
             scale: 1,

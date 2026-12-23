@@ -740,26 +740,6 @@
     ],
     "flake": true
   },
-  "screen_effects.rs": {
-    "jobs": [
-      "fmt-seeddesk-desktop",
-      "clippy-seeddesk-desktop",
-      "build-rust-desktop-no-default-features",
-      "build-rust-desktop-all-features",
-      "tests-desktop-bin-seeddesk-desktop"
-    ],
-    "flake": true
-  },
-  "living_backgrounds.rs": {
-    "jobs": [
-      "fmt-seeddesk-desktop",
-      "clippy-seeddesk-desktop",
-      "build-rust-desktop-no-default-features",
-      "build-rust-desktop-all-features",
-      "tests-desktop-bin-seeddesk-desktop"
-    ],
-    "flake": true
-  },
   "portal_color.rs": {
     "jobs": [
       "fmt-seeddesk-desktop",
@@ -771,6 +751,24 @@
     "flake": true
   },
   "desktop_shortcuts.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "power_service.rs": {
+    "jobs": [
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "display_service.rs": {
     "jobs": [
       "clippy-seeddesk-desktop",
       "build-rust-desktop-no-default-features",
@@ -1112,6 +1110,16 @@
     "flake": true
   },
   "cursor_fun.rs": {
+    "jobs": [
+      "fmt-seeddesk-desktop",
+      "clippy-seeddesk-desktop",
+      "build-rust-desktop-no-default-features",
+      "build-rust-desktop-all-features",
+      "tests-desktop-bin-seeddesk-desktop"
+    ],
+    "flake": true
+  },
+  "shell_layout.rs": {
     "jobs": [
       "fmt-seeddesk-desktop",
       "clippy-seeddesk-desktop",

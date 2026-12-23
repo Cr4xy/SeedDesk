@@ -47,21 +47,22 @@ impl PreparedWorker {
     }
 }
 
+/// A bell nobody rings, for a page that is not being closed.
+fn silent() -> Receiver<()> {
+    mpsc::channel().1
+}
+
 fn page(snapshot: Snapshot) -> (DefaultApplications<PreparedWorker>, PreparedWorker) {
     let worker = PreparedWorker::default();
     let mut model = Model::with_worker(worker.clone());
     model.refresh().unwrap();
     worker.complete(None, Ok(snapshot));
     assert!(model.poll());
-    // A disconnected bell makes settle's outstanding-request path return
-    // immediately. No assertion waits for wall time or a background worker.
-    let (ring, woken) = mpsc::channel();
-    drop(ring);
     (
         DefaultApplications {
             model: Some(model),
             stopped: None,
-            woken,
+            woken: silent(),
             entered: true,
             refused: None,
         },
@@ -366,4 +367,250 @@ fn the_page_as_settings_draws_it() {
     worker.complete(None, Ok(snapshot));
     page.refresh();
     keep_painted(page.view(), Some(OPENS_ROW));
+}
+
+#[test]
+fn slow_settings_hold_up_neither_the_status_nor_the_search_and_an_idle_page_asks_for_nothing() {
+    let (mut page, worker) = page(prepared_snapshot());
+    assert_eq!(page.refresh_within(), None, "nothing is on its way");
+
+    // The worker has not answered, and the press is over all the same.
+    activate(&mut page, "role:browser:beta.desktop");
+    let pending = page.view();
+    assert_eq!(row(&pending, "status").label, "Saving your choice…");
+    assert_eq!(page.refresh_within(), Some(ANSWER_LOOK));
+    page.refresh();
+    assert_eq!(row(&page.view(), "status").label, "Saving your choice…");
+
+    // Typing narrows the list while the save is still running.
+    edit(&mut page, SEARCH, "html");
+    assert_eq!(answers(&page.view(), TYPE_ROW), ["type:text/html"]);
+    assert_eq!(worker.commands().len(), 2, "search is local");
+
+    let mut saved = prepared_snapshot();
+    override_choice(&mut saved.browser, &["beta.desktop", "beta.desktop"]);
+    worker.complete(Some(Ok(())), Ok(saved));
+    page.refresh();
+    let view = page.view();
+    assert_eq!(chosen(&view, "role:browser").as_deref(), Some("beta"));
+    assert_eq!(answers(&view, TYPE_ROW), ["type:text/html"]);
+    assert_eq!(page.refresh_within(), None);
+}
+
+#[test]
+fn closing_settings_lets_a_choice_still_being_saved_finish() {
+    let (mut page, worker) = page(prepared_snapshot());
+    let (ring, woken) = mpsc::channel();
+    page.woken = woken;
+    assert_eq!(page.unsaved(), None);
+    activate(&mut page, REFRESH);
+    assert_eq!(page.unsaved(), None, "a reading is nothing to lose");
+    worker.complete(None, Ok(prepared_snapshot()));
+    page.refresh();
+
+    activate(&mut page, "role:browser:beta.desktop");
+    let unsaved = page.unsaved().expect("the choice is not saved yet");
+    assert_eq!(unsaved.what, "the default applications");
+    loc::in_language(seeddesk_locale::Language::German, || {
+        assert_eq!(page.unsaved().unwrap().what, "den Standardanwendungen");
+    });
+    let mut saved = prepared_snapshot();
+    override_choice(&mut saved.browser, &["beta.desktop", "beta.desktop"]);
+    worker.complete(Some(Ok(())), Ok(saved));
+    ring.send(()).unwrap();
+    activate(&mut page, &unsaved.save);
+    assert_eq!(page.unsaved(), None);
+    assert_eq!(
+        chosen(&page.view(), "role:browser").as_deref(),
+        Some("beta")
+    );
+
+    // A worker that is gone holds the window up no longer, and the page still says so.
+    activate(&mut page, "role-reset:browser");
+    drop(ring);
+    activate(&mut page, FINISH_SAVING);
+    assert!(page.unsaved().is_some());
+}
+
+#[test]
+fn the_first_reading_shows_the_settings_in_their_places_and_a_failed_one_offers_another() {
+    let worker = PreparedWorker::default();
+    let mut page = DefaultApplications {
+        model: Some(Model::with_worker(worker.clone())),
+        stopped: None,
+        woken: silent(),
+        entered: false,
+        refused: None,
+    };
+    let named = |view: &View| -> Vec<String> {
+        view.rows
+            .iter()
+            .filter(|row| row.kind.is_heading() || row.kind.control())
+            .map(|row| row.id.clone())
+            .collect()
+    };
+    let before = page.view();
+    page.refresh();
+    assert_eq!(page.refresh_within(), Some(ANSWER_LOOK));
+    let reading = page.view();
+    assert_eq!(named(&before), named(&reading));
+    assert_eq!(
+        dropdown(&reading, "role:browser").shown(),
+        ("Reading…", false)
+    );
+    assert!(!row(&reading, "role:browser").enabled);
+    assert_eq!(
+        row(&reading, "status").label,
+        "Reading which programs open what…"
+    );
+    // A press or a word typed meanwhile is taken without waiting.
+    edit(&mut page, SEARCH, "html");
+    assert_eq!(
+        row(&page.view(), SEARCH).kind,
+        RowKind::Field("html".into())
+    );
+
+    worker.complete(None, Ok(prepared_snapshot()));
+    page.refresh();
+    let read = page.view();
+    assert_eq!(named(&read), named(&reading), "nothing moves");
+    assert_eq!(answers(&read, TYPE_ROW), ["type:text/html"]);
+
+    let worker = PreparedWorker::default();
+    let mut page = DefaultApplications {
+        model: Some(Model::with_worker(worker.clone())),
+        stopped: None,
+        woken: silent(),
+        entered: false,
+        refused: None,
+    };
+    page.refresh();
+    worker.complete(None, Err("catalog unavailable"));
+    page.refresh();
+    let failed = page.view();
+    assert_eq!(named(&failed), [REFRESH]);
+    assert_eq!(
+        failed.notice.as_deref(),
+        Some("The default applications could not be read. catalog unavailable")
+    );
+}
+
+/// No row says anything the catalog translates in English.
+#[track_caller]
+fn nothing_in_english(view: &View) {
+    let mut words: Vec<&str> = vec![&view.title];
+    for row in &view.rows {
+        words.push(&row.label);
+        if let RowKind::Dropdown(dropdown) = &row.kind {
+            words.push(dropdown.shown().0);
+            words.extend(dropdown.options.iter().map(|option| option.label.as_str()));
+        }
+    }
+    for word in words {
+        assert_eq!(
+            loc::CATALOG.text_or_key(seeddesk_locale::Language::German, word),
+            word,
+            "shown in English"
+        );
+    }
+}
+
+#[test]
+fn the_german_page_shows_its_settings_notes_and_refusals_in_german() {
+    use seeddesk_locale::Language;
+    loc::in_language(Language::German, || {
+        let mut snapshot = prepared_snapshot();
+        override_choice(&mut snapshot.browser, &["alpha.desktop", "beta.desktop"]);
+        snapshot.mailer.types[0].resolution.effective = Some("gone.desktop".into());
+        snapshot.mailer.types[0].default_status = Some(DefaultStatus::Missing);
+        snapshot.file_manager.types[0].resolution.user_choice = Some(String::new());
+        let (mut page, worker) = page(snapshot);
+        let view = page.view();
+        nothing_in_english(&view);
+        assert_eq!(view.title, "Standardanwendungen");
+        assert_eq!(row(&view, "role:browser").label, "Webbrowser");
+        assert_eq!(
+            dropdown(&view, "role:browser").shown(),
+            ("Verschiedene Programme", false)
+        );
+        assert_eq!(
+            dropdown(&view, "role:browser")
+                .options
+                .last()
+                .unwrap()
+                .label,
+            "Auswahl des Systems verwenden"
+        );
+        assert_eq!(
+            row(&view, "note:browser").label,
+            "Derzeit öffnen verschiedene Programme Weblinks. Wenn Sie hier eines auswählen, öffnet es alle."
+        );
+        assert_eq!(
+            row(&view, "note:mail").label,
+            "gone soll E-Mail-Adressen öffnen, ist aber nicht mehr installiert. Wählen Sie ein anderes Programm."
+        );
+        assert_eq!(
+            row(&view, "note:file-manager").label,
+            "Nach Ihren Einstellungen öffnet kein Programm Ordner. Wählen Sie eines dafür aus."
+        );
+        assert_eq!(
+            dropdown(&view, "role:mail").shown(),
+            ("Kein installiertes Programm kann dies öffnen", false)
+        );
+        assert_eq!(
+            dropdown(&view, TYPE_ROW).shown(),
+            ("Bitte auswählen", false)
+        );
+        assert_eq!(
+            row(&view, "types-omitted").label,
+            "Dieser Computer kennt 3 Typen mehr, als diese Liste fasst."
+        );
+        keep_painted(view, None);
+
+        edit(&mut page, SEARCH, "zip");
+        assert_eq!(
+            dropdown(&page.view(), TYPE_ROW).shown(),
+            ("Keine Treffer für „zip“", false)
+        );
+        activate(&mut page, "role:browser:beta.desktop");
+        assert_eq!(
+            row(&page.view(), "status").label,
+            "Ihre Auswahl wird gespeichert …"
+        );
+        // A reason of SeedDesk's own is translated, any other stays as it came.
+        for (reason, said) in [
+            (
+                "The application list could not be requested.",
+                "Die Anwendungsliste konnte nicht angefordert werden.",
+            ),
+            ("opaque {reason} ä", "opaque {reason} ä"),
+        ] {
+            worker.complete(Some(Err(reason)), Ok(prepared_snapshot()));
+            page.refresh();
+            assert_eq!(
+                page.view().notice.unwrap(),
+                format!("Ihre Auswahl konnte nicht gespeichert werden. Die Seite zeigt, was jetzt in Ihren Einstellungen steht. {said}")
+            );
+            activate(&mut page, "role:browser:beta.desktop");
+        }
+        activate(&mut page, "role:browser:alpha.desktop");
+        let refused = page.view().notice.unwrap();
+        assert!(refused.starts_with("Die letzte Änderung läuft noch."));
+    });
+    for (count, said) in [
+        (
+            1,
+            "1 more matches. Type more of the name to narrow the list.",
+        ),
+        (2, "2 more match. Type more of the name to narrow the list."),
+    ] {
+        assert_eq!(
+            loc::plural(
+                "default.types.more",
+                count,
+                &[("count", &count.to_string())]
+            ),
+            said
+        );
+    }
 }

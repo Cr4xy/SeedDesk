@@ -84,5 +84,27 @@
       "tests-root-lib-seeddesk-renderer",
       "tests-root-nd-lib-seeddesk-renderer"
     ]
+  },
+  "window_chrome.rs": {
+    "jobs": [
+      "fmt-seeddesk-renderer",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-renderer",
+      "tests-root-lib-seeddesk-renderer",
+      "tests-root-nd-lib-seeddesk-renderer"
+    ]
+  },
+  "world_vm.rs": {
+    "jobs": [
+      "fmt-seeddesk-renderer",
+      "build-runtime-renderer",
+      "build-rust-root-all-features",
+      "build-rust-root-no-default-features",
+      "clippy-seeddesk-renderer",
+      "tests-root-lib-seeddesk-renderer",
+      "tests-root-nd-lib-seeddesk-renderer"
+    ]
   }
 }

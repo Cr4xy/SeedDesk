@@ -316,3 +316,69 @@ fn failed_compensation_is_explicit_and_still_releases_all_snapshot_handles() {
     assert!(error.contains("injected rollback failure"), "{error}");
     io.copies_released();
 }
+
+/// What a console, another compositor or a game leaves behind on each driver
+/// family: an HDR signal, variable refresh and its own colour tables.
+const DRIVER_PROFILES: [(&str, &[&str], bool); 3] = [
+    (
+        "nvidia-drm",
+        &[
+            "GAMMA_LUT",
+            "DEGAMMA_LUT",
+            "CTM",
+            "VRR_ENABLED",
+            "HDR_OUTPUT_METADATA",
+        ],
+        false,
+    ),
+    (
+        "amdgpu",
+        &["GAMMA_LUT", "VRR_ENABLED", "HDR_OUTPUT_METADATA"],
+        false,
+    ),
+    ("a driver with legacy gamma only", &["VRR_ENABLED"], true),
+];
+
+fn neutral(io: &PropertyDevice) -> bool {
+    io.properties
+        .borrow()
+        .iter()
+        .all(|property| property.current == property.desired)
+}
+
+/// A driver that refuses the reset at one resume is left exactly as it was,
+/// its neighbour is reset regardless, and the next resume resets both.
+#[test]
+fn a_display_that_refused_its_neutral_state_takes_it_at_the_next_resume() {
+    for (driver, names, legacy_gamma) in DRIVER_PROFILES {
+        for failure in [Failure::Test, Failure::Apply, Failure::Readback] {
+            let failing = PropertyDevice::new(names, Some(failure));
+            let neighbour = PropertyDevice::new(names, None);
+            let inherited = uniform_gamma(&[0, 9_000, 40_000]);
+            if legacy_gamma {
+                for io in [&failing, &neighbour] {
+                    *io.gamma.borrow_mut() = Some(inherited.clone());
+                }
+            }
+            let before = failing.semantic_values();
+            assert!(establish_native_sdr_baseline(&failing).is_err(), "{driver}");
+            establish_native_sdr_baseline(&neighbour).unwrap();
+            assert_eq!(failing.semantic_values(), before, "{driver}");
+            assert!(!neutral(&failing) && neutral(&neighbour), "{driver}");
+
+            failing.failure.set(None);
+            establish_native_sdr_baseline(&failing)
+                .unwrap_or_else(|error| panic!("{driver}: {error:#}"));
+            assert!(neutral(&failing), "{driver}");
+            failing.copies_released();
+            for io in [&failing, &neighbour] {
+                let gamma = io.gamma.borrow().clone();
+                assert_eq!(
+                    gamma,
+                    legacy_gamma.then(|| uniform_gamma(&[0, 32_768, 65_535])),
+                    "{driver}"
+                );
+            }
+        }
+    }
+}

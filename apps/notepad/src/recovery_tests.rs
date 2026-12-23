@@ -1382,7 +1382,7 @@ fn clear_recent_command_persists_empty_suggestions_and_keeps_document_bytes() {
 
 #[test]
 fn requested_spelling_review_is_lazy_and_correction_is_one_exact_undo_edit() {
-    use crate::spelling::{ReviewState, SuggestionState};
+    use crate::spelling::{Dictionary, ReviewState, SuggestionState};
     use std::sync::{
         atomic::{AtomicUsize, Ordering},
         Arc,
@@ -1394,7 +1394,7 @@ fn requested_spelling_review_is_lazy_and_correction_is_one_exact_undo_edit() {
     let loads = count.clone();
     let dictionary = Arc::new(move || {
         loads.fetch_add(1, Ordering::SeqCst);
-        Ok("cat\nthe\n".to_owned())
+        Dictionary::from_text("cat\nthe\n").map(Arc::new)
     }) as crate::spelling::DictionaryProvider;
     assert_eq!(count.load(Ordering::SeqCst), 0);
     let version = app.tabs[0].document.version();
@@ -1416,6 +1416,10 @@ fn requested_spelling_review_is_lazy_and_correction_is_one_exact_undo_edit() {
     assert!(app.spelling_correct(&issue, "the"));
     assert_eq!(app.tabs[0].document.text(), "the cat");
     assert!(app.tabs[0].document.is_modified());
+    let version = app.tabs[0].document.version();
+    app.spelling.finish_for_test(version);
+    assert!(matches!(app.spelling_state(), ReviewState::Complete));
+    app.sync_spelling_panel();
     assert!(matches!(app.spelling_state(), ReviewState::Closed));
     app.run_command(Command::Undo);
     assert_eq!(app.tabs[0].document.text(), original);
@@ -1424,19 +1428,22 @@ fn requested_spelling_review_is_lazy_and_correction_is_one_exact_undo_edit() {
     assert_eq!(
         count.load(Ordering::SeqCst),
         1,
-        "undo and stale correction never reload the dictionary"
+        "neither going on, undo nor a stale correction loads the dictionary again"
     );
 }
 
 #[test]
 fn spelling_cancellation_content_changes_and_tab_replacement_refuse_old_issue_tokens() {
-    use crate::spelling::ReviewState;
+    use crate::spelling::{Dictionary, ReviewState};
     use std::sync::Arc;
     for change in ["cancel", "edit", "replacement", "tab", "ignore"] {
         let (mut app, _scratch) = App::scratch(&format!("spelling-origin-{change}"));
         app.tabs[0].document = Document::new("teh cat", LineEnding::Lf);
         let version = app.tabs[0].document.version();
-        assert!(app.review_spelling_with(0..7, Arc::new(|| Ok("cat\nthe\n".into()))));
+        assert!(app.review_spelling_with(
+            0..7,
+            Arc::new(|| Dictionary::from_text("cat\nthe\n").map(Arc::new))
+        ));
         app.spelling.finish_for_test(version);
         let ReviewState::Issue(issue) = app.spelling_state() else {
             panic!("an issue is selected")
@@ -1462,20 +1469,23 @@ fn spelling_cancellation_content_changes_and_tab_replacement_refuse_old_issue_to
 }
 
 #[test]
-fn spelling_provider_failure_and_actual_approved_dictionary_are_explicit_requested_results() {
-    use crate::spelling::{ReviewState, SpellingFailure};
+fn spelling_dictionary_failure_and_actual_approved_dictionary_are_explicit_requested_results() {
+    use crate::spelling::{DictionaryError, ReviewState, SpellingFailure};
     use std::sync::Arc;
     let (mut app, _scratch) = App::scratch("spelling-provider-errors");
     app.tabs[0].document = Document::new("hello world", LineEnding::Lf);
     let version = app.tabs[0].document.version();
     assert!(app.review_spelling_with(
         0..11,
-        Arc::new(|| Err("injected dictionary read error".into()))
+        Arc::new(|| Err(DictionaryError::InvalidLine { line: 3 }))
     ));
     app.spelling.finish_for_test(version);
-    assert!(
-        matches!(app.spelling_state(), ReviewState::Failed(SpellingFailure::Provider(error)) if error == "injected dictionary read error")
-    );
+    assert!(matches!(
+        app.spelling_state(),
+        ReviewState::Failed(SpellingFailure::Dictionary(DictionaryError::InvalidLine {
+            line: 3
+        }))
+    ));
     assert!(app.spelling_failure_notice().is_some());
     assert_eq!(app.tabs[0].document.text(), "hello world");
     assert!(app.review_spelling(0..11));
@@ -1630,6 +1640,267 @@ fn local_reload_reads_off_the_window_and_replaces_only_an_unchanged_tab() {
         }
         assert!(app.pending_read().is_none());
     }
+}
+
+fn in_german(app: &mut App, check: impl FnOnce(&App)) {
+    use crate::test_support::with_language;
+    use seeddesk_app_services::regional::Language;
+    with_language(Language::German, || {
+        app.refresh_language();
+        check(app);
+    });
+    with_language(Language::English, || app.refresh_language());
+}
+
+/// Ctrl+R over unsaved edits is one step Undo takes back, text, carets, line
+/// endings and encoding, and each side of it comes back after a crash.
+#[test]
+fn reload_over_edits_is_undone_redone_and_protected() {
+    use crate::representation::Encoding;
+    use seeddesk_app_window::shell::test::{CTRL, CTRL_SHIFT};
+    use seeddesk_app_window::shell::Keysym;
+    for crash_after in ["reload", "undo", "redo"] {
+        let (mut app, scratch, path) = opened_app(
+            &format!("reload-undo-{crash_after}"),
+            "file.txt",
+            "one\ntwo",
+        );
+        edit(&mut app, "mine ");
+        let index = app.active;
+        app.tick(Instant::now() + Duration::from_secs(1));
+        let disk = Encoding::Utf16Le.encode("disk\r\ntext").into_owned();
+        seeddesk_atomic_file::write(&path, &disk).unwrap();
+        let mut window = crate::test_support::open_window(app);
+        let cursors = window.app.tabs[index].document.cursors();
+        window.chord(CTRL, Keysym::r);
+        window.with(|notepad, _| notepad.app.finish_comparison_for_test());
+        let reloaded = |app: &App| {
+            let tab = &app.tabs[index];
+            assert_eq!(tab.document.text(), "disk\ntext");
+            assert_eq!(tab.document.line_ending(), LineEnding::CrLf);
+            assert_eq!(tab.document.encoding(), Encoding::Utf16Le);
+            assert!(!tab.document.is_modified() && !tab.needs_attention());
+        };
+        let edited = |app: &App| {
+            let tab = &app.tabs[index];
+            assert_eq!(tab.document.text(), "mine one\ntwo");
+            assert_eq!(tab.document.line_ending(), LineEnding::Lf);
+            assert_eq!(tab.document.encoding(), Encoding::Utf8);
+            assert!(tab.document.is_modified() && tab.needs_attention());
+        };
+        reloaded(&window.app);
+        assert_eq!(
+            window.app.status_words().text,
+            "Reloaded file.txt. Undo restores your previous edits."
+        );
+        assert!(!window.app.status_words().is_trouble());
+        in_german(&mut window.app_mut().app, |app| {
+            assert_eq!(
+                app.status_words().text,
+                "file.txt wurde neu geladen. „Rückgängig“ stellt Ihre vorherigen Änderungen wieder her."
+            );
+        });
+        assert_eq!(window.app.tab_safety(index), Safety::Safe);
+        if crash_after != "reload" {
+            window.chord(CTRL, Keysym::z);
+            edited(&window.app);
+            assert_eq!(window.app.tabs[index].document.cursors(), cursors);
+        }
+        if crash_after == "redo" {
+            window.chord(CTRL_SHIFT, Keysym::z);
+            reloaded(&window.app);
+        }
+        window.with(|notepad, _| {
+            notepad.app.tick(Instant::now() + Duration::from_secs(1));
+            assert_eq!(notepad.app.tab_safety(index), Safety::Safe);
+            notepad.app.store.release();
+        });
+        drop(window);
+        let restored = open_app(&scratch.root);
+        if crash_after == "undo" {
+            edited(&restored);
+        } else {
+            reloaded(&restored);
+        }
+    }
+}
+
+#[test]
+fn reloading_the_same_file_keeps_the_history_and_promises_no_undo() {
+    let (mut app, _scratch, path) = opened_app("reload-same", "file.txt", b"disk");
+    edit(&mut app, "mine ");
+    seeddesk_atomic_file::write(&path, b"mine disk").unwrap();
+    let index = app.active;
+    let version = app.tabs[index].document.version();
+    app.run_command(Command::Reload);
+    app.finish_comparison_for_test();
+    assert!(!app.tabs[index].document.is_modified());
+    assert_eq!(app.tabs[index].document.version(), version);
+    assert_eq!(app.status_words().text, "Reloaded file.txt");
+    app.run_command(Command::Undo);
+    assert_eq!(app.tabs[index].document.text(), "disk");
+}
+
+/// Reload leaves a comparison with the file's text; Undo goes back over what
+/// was edited beside it to the person's own version and its history.
+#[test]
+fn reloading_out_of_a_comparison_keeps_both_edited_sides_for_undo() {
+    let (mut app, _scratch, path) = comparing("reload-comparison");
+    edit(&mut app, "right edits ");
+    let index = app.active;
+    seeddesk_atomic_file::write(&path, "newest\n").unwrap();
+    app.run_command(Command::Reload);
+    app.finish_comparison_for_test();
+    assert!(app.tabs[index].comparison.is_none());
+    assert!(!app.tabs[index].document.is_modified());
+    assert!(app.status_words().text.contains("Undo restores"));
+    for text in [
+        "newest\n",
+        "right edits disk\nright\n",
+        "mine old\nleft\n",
+        "old\nleft\n",
+    ] {
+        assert_eq!(app.tabs[index].document.text(), text);
+        assert_eq!(
+            app.tabs[index].document.is_modified(),
+            text != "newest\n",
+            "{text:?}"
+        );
+        app.run_command(Command::Undo);
+    }
+    assert!(!app.command_enabled(Command::Undo));
+}
+
+/// Edits too large to keep for Undo are never dropped without asking, and
+/// only the answer Reload drops them.
+#[test]
+fn a_reload_without_room_for_undo_asks_before_it_drops_edits() {
+    let text = "one line of text\n".repeat(200_000);
+    for (answer, comparing) in [
+        (ActionAnswer::Cancel, false),
+        (ActionAnswer::Compare, false),
+        (ActionAnswer::Proceed, false),
+        (ActionAnswer::Proceed, true),
+    ] {
+        let (mut app, _scratch, path) = opened_app(
+            &format!("reload-memory-{answer:?}-{comparing}"),
+            "file.txt",
+            &text,
+        );
+        edit(&mut app, "mine ");
+        let index = app.active;
+        seeddesk_atomic_file::write(&path, b"disk").unwrap();
+        if comparing {
+            app.show_differences();
+            app.finish_comparison_for_test();
+        }
+        app.free_memory = Some(9 << 20);
+        app.run_command(Command::Reload);
+        app.finish_comparison_for_test();
+        let shown = |app: &App| {
+            let tab = &app.tabs[index];
+            tab.draft().1.text().to_owned()
+        };
+        let edited = shown(&app);
+        assert!(edited.starts_with("mine "), "nothing is replaced yet");
+        let Some(Modal::Action { question, .. }) = &app.modal else {
+            panic!("the loss is asked about");
+        };
+        assert_eq!(question.title(), "Reload and lose your edits?");
+        assert!(question.message().contains("your edits to file.txt"));
+        let answers: Vec<_> = question
+            .choices()
+            .iter()
+            .map(|choice| (choice.answer, choice.label.to_string()))
+            .collect();
+        let mut expected = vec![
+            (ActionAnswer::Cancel, "Cancel".to_owned()),
+            (ActionAnswer::Compare, "Show differences".to_owned()),
+            (ActionAnswer::Proceed, "Reload".to_owned()),
+        ];
+        if comparing {
+            expected.remove(1);
+        }
+        assert_eq!(answers, expected);
+        in_german(&mut app, |app| {
+            let Some(Modal::Action { question, .. }) = &app.modal else {
+                panic!("still asked");
+            };
+            assert_eq!(question.title(), "Neu laden und Ihre Änderungen verlieren?");
+            assert!(question.message().contains("Ihre Änderungen an file.txt"));
+            let labels: Vec<_> = question
+                .choices()
+                .iter()
+                .map(|choice| choice.label.clone())
+                .collect();
+            let mut expected = vec!["Abbrechen", "Unterschiede anzeigen", "Neu laden"];
+            if comparing {
+                expected.remove(1);
+            }
+            assert_eq!(labels, expected);
+        });
+
+        let Some(Modal::Action { action, .. }) = app.modal.take() else {
+            unreachable!()
+        };
+        app.answer_action(answer, action);
+        app.finish_comparison_for_test();
+        assert!(app.modal.is_none(), "asked once");
+        match answer {
+            ActionAnswer::Cancel => {
+                assert_eq!(shown(&app), edited);
+                assert!(app.tabs[index].document.can_undo());
+            }
+            ActionAnswer::Compare => {
+                assert_eq!(shown(&app), edited);
+                // Comparing takes more memory still, and says so.
+                let status = app.status_words().text;
+                assert!(
+                    status.contains("Comparing file.txt needs about"),
+                    "{status}"
+                );
+                app.free_memory = Some(256 << 20);
+                app.show_differences();
+                app.finish_comparison_for_test();
+                assert_eq!(shown(&app), edited);
+                assert!(app.tabs[index].comparison.is_some());
+            }
+            ActionAnswer::Proceed => {
+                assert!(app.tabs[index].comparison.is_none());
+                assert_eq!(app.tabs[index].document.text(), "disk");
+                assert!(!app.tabs[index].document.is_modified());
+                assert!(!app.command_enabled(Command::Undo));
+                assert_eq!(app.status_words().text, "Reloaded file.txt");
+            }
+        }
+    }
+}
+
+/// Agreeing to lose one text says nothing about another: edits made after the
+/// answer are asked about again. A text with nothing unsaved never is.
+#[test]
+fn consent_to_a_reload_covers_only_the_text_it_was_given_for() {
+    let text = "one line of text\n".repeat(200_000);
+    let (mut app, _scratch, path) = opened_app("reload-consent", "file.txt", &text);
+    app.free_memory = Some(9 << 20);
+    seeddesk_atomic_file::write(&path, format!("x{text}")).unwrap();
+    app.run_command(Command::Reload);
+    app.finish_comparison_for_test();
+    assert!(app.modal.is_none(), "no unsaved edits to lose");
+    let index = app.active;
+    assert!(app.tabs[index].document.text().starts_with('x'));
+
+    edit(&mut app, "mine ");
+    app.run_command(Command::Reload);
+    app.finish_comparison_for_test();
+    let Some(Modal::Action { action, .. }) = app.modal.take() else {
+        panic!("the loss is asked about");
+    };
+    edit(&mut app, "more ");
+    app.answer_action(ActionAnswer::Proceed, action);
+    app.finish_comparison_for_test();
+    assert!(app.tabs[index].document.text().starts_with("mine more "));
+    assert!(matches!(app.modal, Some(Modal::Action { .. })));
 }
 
 /// A store whose commands wait until the test runs each one, as a slow disk
@@ -1861,7 +2132,7 @@ fn reloading_a_file_through_a_link_is_classified_off_the_window() {
     seeddesk_atomic_file::write(&real, b"first").unwrap();
     app.open_path(&path);
     assert!(app.remote.wait(std::time::Duration::from_secs(30)));
-    app.remote_answers();
+    app.remote_answers(Instant::now());
     let index = app.active;
     assert_eq!(app.tabs[index].document.text(), "first");
     seeddesk_atomic_file::write(&real, b"second").unwrap();
@@ -1873,7 +2144,7 @@ fn reloading_a_file_through_a_link_is_classified_off_the_window() {
         "not before it is read"
     );
     assert!(app.remote.wait(std::time::Duration::from_secs(30)));
-    app.remote_answers();
+    app.remote_answers(Instant::now());
     assert_eq!(app.tabs[index].document.text(), "second");
 }
 

@@ -139,4 +139,48 @@ mod tests {
         assert!(sync.wanted(true, true, true));
         assert_eq!(sync.state(), DisplayAdaptiveSyncState::Inactive);
     }
+
+    /// The broker's frame decision for one display, `accepts` being the
+    /// driver's answer to the test commit.
+    fn frame(sync: &mut AdaptiveSync, advertised: bool, immersive: bool, accepts: bool) -> bool {
+        if let Some(value) = sync.change(sync.wanted(advertised, true, immersive)) {
+            if accepts || !value {
+                sync.adopted(value);
+            } else {
+                sync.refused();
+            }
+        }
+        sync.active()
+    }
+
+    #[test]
+    fn a_connector_that_needs_a_modeset_never_engages_and_is_never_called_refused() {
+        let mut sync = chosen();
+        for immersive in [false, true, true, false, true] {
+            assert!(!frame(&mut sync, false, immersive, true));
+            assert_eq!(sync.state(), DisplayAdaptiveSyncState::Inactive);
+        }
+    }
+
+    #[test]
+    fn one_displays_refusal_leaves_its_neighbour_adaptive_until_the_session_resumes() {
+        let (mut fast, mut slow) = (chosen(), chosen());
+        for _ in 0..3 {
+            assert!(frame(&mut fast, true, true, true));
+            assert!(!frame(&mut slow, true, true, false));
+        }
+        assert_eq!(slow.state(), DisplayAdaptiveSyncState::Refused);
+        // Leaving fullscreen turns it off, and coming back on again.
+        assert!(!frame(&mut fast, true, false, true));
+        assert!(frame(&mut fast, true, true, true));
+        // The refused display is not asked again, even if it would accept.
+        assert!(!frame(&mut slow, true, true, true));
+
+        for sync in [&mut fast, &mut slow] {
+            sync.reset();
+            assert!(!sync.active());
+            assert_eq!(sync.preference(), DisplayAdaptiveSync::Fullscreen);
+            assert!(frame(sync, true, true, true), "asked again after resume");
+        }
+    }
 }

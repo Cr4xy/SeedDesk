@@ -15,9 +15,12 @@ pub(crate) struct MarkdownLayoutKey {
     pub(in crate::ui::transcript) text_size_bits: u32,
     pub(in crate::ui::transcript) output_scale_bits: u32,
     pub(in crate::ui::transcript) font_identity: usize,
-    pub(in crate::ui::transcript) interface_font: seeddesk_ui::appearance::theme::Face,
-    pub(in crate::ui::transcript) monospace_font: seeddesk_ui::appearance::theme::Face,
+    pub(in crate::ui::transcript) interface_font: seeddesk_ui::appearance::theme::FaceKey,
+    pub(in crate::ui::transcript) monospace_font: seeddesk_ui::appearance::theme::FaceKey,
     pub(in crate::ui::transcript) chinese_characters: seeddesk_locale::ChineseCharacters,
+    /// The language a code block's Copy control is measured in and a chart's
+    /// caption is written in.
+    pub(in crate::ui::transcript) language: seeddesk_locale::Language,
     pub(in crate::ui::transcript) style_epoch: u32,
     /// Whether the conversation is laid out as outside text
     /// (`markdown::outside_text`), as a Quarantine chat's is: no links,
@@ -235,6 +238,35 @@ impl TranscriptMarkdownCache {
         self.picture_sources = pictures;
         bytes
     }
+    /// Forget how the messages naming the picture or video at `path` were
+    /// laid out, once its thumbnail can be drawn or is known to be missing.
+    /// Every other message keeps its layout and its measurements. Returns how
+    /// many messages name it.
+    pub(crate) fn release_picture(&mut self, path: &Path) -> usize {
+        let naming: Vec<(u8, usize)> = self
+            .picture_sources
+            .iter()
+            .filter(|(_, sources)| sources.iter().any(|(_, source)| source == path))
+            .map(|(key, _)| *key)
+            .collect();
+        for &(kind, at) in &naming {
+            self.geometry.remove(&(kind, at));
+            self.active.forget((kind, at));
+            let (standing, index) = match kind {
+                0 => (
+                    MessageStanding::Recorded,
+                    at.checked_sub(self.recorded_base),
+                ),
+                1 => (MessageStanding::Queued, Some(at)),
+                _ => (MessageStanding::Prepared, Some(at)),
+            };
+            if let Some(index) = index {
+                self.remove(standing, index);
+            }
+        }
+        naming.len()
+    }
+
     pub(crate) fn release(&mut self) -> usize {
         let released = self.allocation_bytes();
         self.key = None;

@@ -27,5 +27,6 @@
   "unconfirmed": "桌面未及时响应，因此无法确定您的上一次更改是否已生效。请刷新以查看当前设置。",
   "invalid-reply": "无法读取桌面的响应。请刷新以重试。",
   "invalid-selection": "该选择与桌面显示的内容不再一致。请刷新后重新选择。",
-  "desktop-problem": "桌面报告通知设置出现问题："
+  "desktop-problem": "桌面报告通知设置出现问题：",
+  "unsaved-what": "通知选择"
 }

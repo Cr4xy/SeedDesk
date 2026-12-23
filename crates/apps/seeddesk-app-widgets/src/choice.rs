@@ -246,7 +246,8 @@ pub fn segmented_with(
     let face_box = |canvas: &mut Canvas, face: u32| {
         looks::paint(canvas, 1.0, |canvas, theme| {
             let look = box_in(face);
-            skin::button(canvas, theme, looks::area(area), &look, skin::State::REST);
+            let state = skin::State::REST.focused(looks::shows_focus(style.edge));
+            skin::button(canvas, theme, looks::area(area), &look, state);
             look.button_outline_inset(theme)
         })
     };

@@ -899,7 +899,6 @@
   "The last official update check failed: {detail}": "前回の公式アップデートの確認に失敗しました：{detail}",
   "The last status was reported by the app. It does not show process health or whether the app is still running.": "最後の状態はアプリが報告したものです。プロセスの健全性や、アプリがまだ実行中かどうかは示しません。",
   "The last successful check found no incoming official SeedDesk commits.": "前回成功した確認では、SeedDesk の新しい公式コミットは見つかりませんでした。",
-  "The last successful check found {count} incoming official SeedDesk commits. Open Warnings to review and integrate them.": "前回成功した確認で、SeedDesk の新しい公式コミットが {count} 件見つかりました。確認して取り込むには「警告」を開いてください。",
   "The list already holds the {count} repositories SeedDesk keeps. Remove one first.": "一覧には、SeedDesk が保持できる {count} 個のリポジトリがすでにあります。先に 1 つ削除してください。",
   "The list of repositories cannot be used: {error}. Correct or remove {value} to change the list here.": "リポジトリの一覧を使用できません：{error}。ここで一覧を変更するには、{value} を修正または削除してください。",
   "The machine gave no reason.": "コンピューターは理由を示しませんでした。",
@@ -1082,7 +1081,6 @@
   "This window has reached its request limit. Close and reopen the app.": "このウィンドウは要求の上限に達しました。アプリを閉じて開き直してください。",
   "Throughput": "転送速度",
   "Time": "時刻",
-  "Time Control": "時刻の管理",
   "Time: {time}": "時刻：{time}",
   "Trust device": "自動接続を許可",
   "Trust source": "信頼の基準",
@@ -1159,7 +1157,6 @@
   "You cancelled the pairing.": "ペアリングをキャンセルしました。",
   "Your default printer and preferences were saved.": "既定のプリンターと設定を保存しました。",
   "Your jobs": "自分のジョブ",
-  "Your keyrings": "キーリング",
   "Your print preferences were not saved. {reason} They are still shown here; press {retry} to try again.": "印刷の設定は保存されませんでした。{reason} 設定はここに表示されたままです。もう一度試すには {retry} を押してください。",
   "Your print preferences were not saved: {value}. They are still shown here; press {retry} to try again.": "印刷の設定は保存されませんでした：{value}。設定はここに表示されたままです。もう一度試すには {retry} を押してください。",
   "Your print preferences were saved.": "印刷の設定を保存しました。",
@@ -1474,5 +1471,14 @@
   "The device did not take the change.": "デバイスが変更を受け付けませんでした。",
   "repository.profile.channel_peer": "{name} はチャネル「{channel}」をネットワークにアクセスできるアプリと共有しているため、それらを通じてデータが外に出る可能性があります：{apps}。",
   "repository.profile.control_desktop_warning": "警告: {name} は「デスクトップの操作」を求めており、あなたのアプリで確認なしに完全なアクセス権を得ます。自分自身と同じくらい信頼できるアプリにのみ許可してください。",
-  "repository.profile.control_network": "{name} のネットワーク設定は守られません。「デスクトップの操作」があるため、ほかのアプリを通じてデータを送れます。"
+  "repository.profile.control_network": "{name} のネットワーク設定は守られません。「デスクトップの操作」があるため、ほかのアプリを通じてデータを送れます。",
+  "SeedDesk found no graphics adapter on this computer, so this choice changes nothing here.": "このコンピューターにグラフィックスアダプターが見つからないため、この選択による変化はありません。",
+  "The saved graphics preference could not be read, so SeedDesk uses the fastest adapter. Choose an adapter to save it again.": "保存されたグラフィックス設定を読み取れなかったため、SeedDesk は最も速いアダプターを使用しています。アダプターを選ぶと、もう一度保存されます。",
+  "Clock and synchronization": "時計と同期",
+  "Date and time": "日付と時刻",
+  "Time zone": "タイムゾーン",
+  "Regional formats": "地域の形式",
+  "official.incoming": {
+    "other": "前回成功した確認で、SeedDesk の新しい公式コミットが {count} 件見つかりました。確認して取り込むには「警告」を開いてください。"
+  }
 }

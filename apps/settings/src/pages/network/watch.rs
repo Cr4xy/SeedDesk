@@ -35,6 +35,7 @@ use seeddesk_app_storage::homes::Home;
 use seeddesk_app_storage::lock::{HeldLock, LockPurpose};
 
 use seeddesk_app_window::shell::calloop::EventLoop;
+use seeddesk_locale::Language;
 
 use super::host::{self, Update};
 use super::model::{Device, Kind, Machine, Reach};
@@ -130,15 +131,9 @@ pub fn run() -> i32 {
         }
         // Rows carry `show_after` timestamps so the desktop reveals them when grace periods elapse;
         // this watcher needs no timers and can sleep between updates.
-        if let Err(reason) = super::warn::publish(&home, &watch.concerns) {
-            // A home directory that has stopped being writable is not a reason
-            // to stop watching: it is one this half says once and keeps going
-            // through, because it may well be writable again in a minute.
-            watch.complain(&reason);
-            retry_at = Some(std::time::Instant::now() + RETRY);
-        } else {
-            retry_at = None;
-        }
+        let language = seeddesk_app_services::regional::preferences().language;
+        let stated = watch.publish(language, |concerns| super::warn::publish(&home, concerns));
+        retry_at = (!stated).then(|| std::time::Instant::now() + RETRY);
     }
 }
 
@@ -191,9 +186,44 @@ struct Watch {
     /// What it last said it could not write, so that it says it once rather
     /// than every two seconds for the life of the session.
     said: Option<String>,
+    /// What the warning list is known to state, and the language it states it
+    /// in. Only this half writes that document, so while neither changes
+    /// there is nothing to read it again for.
+    published: Option<(Concerns, Language)>,
 }
 
 impl Watch {
+    /// State the concerns through `write` unless they already stand, and say
+    /// whether they do now.
+    fn publish(
+        &mut self,
+        language: Language,
+        write: impl FnOnce(&Concerns) -> Result<bool, String>,
+    ) -> bool {
+        if self
+            .published
+            .as_ref()
+            .is_some_and(|(concerns, said)| *said == language && *concerns == self.concerns)
+        {
+            return true;
+        }
+        match write(&self.concerns) {
+            Ok(_) => {
+                self.published = Some((self.concerns.clone(), language));
+                true
+            }
+            Err(reason) => {
+                // A home directory that has stopped being writable is not a
+                // reason to stop watching: it is one this half says once and
+                // keeps going through, because it may well be writable again
+                // in a minute. What the document states is unknown until then.
+                self.published = None;
+                self.complain(&reason);
+                false
+            }
+        }
+    }
+
     fn absorb(&mut self, update: &Update, now: u64) {
         match update {
             Update::Described(machine, _) => {
@@ -292,6 +322,53 @@ mod tests {
     use crate::pages::network::model::{Active, Device, Kind, Machine, Reach, State};
     use crate::pages::network::warn::Concerns;
     use seeddesk_app_storage::test_support::Directory;
+    use seeddesk_locale::Language;
+
+    #[test]
+    fn warnings_that_already_stand_are_not_looked_at_again() {
+        let mut watch = Watch::default();
+        let mut written = Vec::new();
+        let mut state = |watch: &mut Watch, language, answer: Result<bool, String>| {
+            let before = written.len();
+            let stands = watch.publish(language, |concerns| {
+                written.push(concerns.clone());
+                answer
+            });
+            (stands, written.len() > before)
+        };
+        let english = Language::English;
+        assert_eq!(state(&mut watch, english, Ok(true)), (true, true));
+        // Every reading of a machine that stays as it was comes to the same.
+        watch.absorb(&described(fixture::described()), 100);
+        assert_eq!(state(&mut watch, english, Ok(true)), (true, false));
+        assert_eq!(
+            state(&mut watch, Language::German, Ok(true)),
+            (true, true),
+            "the same warnings are written again in another language"
+        );
+        watch.absorb(&described(offline()), 200);
+        let refused = || Err("cannot write".to_owned());
+        assert_eq!(
+            state(&mut watch, Language::German, refused()),
+            (false, true)
+        );
+        assert_eq!(
+            state(&mut watch, Language::German, refused()),
+            (false, true),
+            "a refused write is tried again"
+        );
+        assert_eq!(state(&mut watch, Language::German, Ok(false)), (true, true));
+        assert_eq!(state(&mut watch, Language::German, Ok(true)), (true, false));
+        // A write that failed leaves the document unknown, so going back to
+        // what stood before it is written too.
+        watch.absorb(&described(fixture::described()), 300);
+        assert_eq!(
+            state(&mut watch, Language::German, refused()),
+            (false, true)
+        );
+        watch.absorb(&described(offline()), 200);
+        assert_eq!(state(&mut watch, Language::German, Ok(true)), (true, true));
+    }
 
     fn described(machine: Machine) -> Update {
         Update::Described(Box::new(machine), 0)

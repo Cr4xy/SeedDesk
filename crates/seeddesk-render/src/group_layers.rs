@@ -27,10 +27,6 @@ pub(crate) fn isolates(group: &EvaluatedGroup, nodes: &[EvaluatedNode]) -> bool 
                 leaf.kind,
                 NodeKind::BackdropBlur { .. }
                     | NodeKind::MaterialPass { .. }
-                    | NodeKind::WaveField { .. }
-                    | NodeKind::Optics { .. }
-                    | NodeKind::ContourChart { .. }
-                    | NodeKind::MagneticField { .. }
                     | NodeKind::ExternalSurface { .. }
             ) || crate::effects::builtin_of(&leaf.kind).is_some()
         })

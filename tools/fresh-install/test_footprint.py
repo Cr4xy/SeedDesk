@@ -8,6 +8,7 @@ import errno
 import gzip
 import hashlib
 import io
+import itertools
 import json
 import os
 import shlex
@@ -2183,17 +2184,25 @@ class HarnessFlowTests(FreshInstallTestCase):
         self.assertEqual(events, ["request", "off", "stop", "start", "ssh", "desktop", "screen:updated-stock"])
         self.assertEqual((root / "serial-before-updated-stock.log").read_text(), "old boot")
         events.clear()
+        atomic_file.write_text(root / "serial.log", "forked boot")
+        with patch.object(fresh_install.subprocess, "run"):
+            fresh_install.reboot_guest(guest, "after-reboot", powered_off=lambda: events.append("fork"))
+        self.assertEqual(events, ["off", "stop", "fork", "start", "ssh", "desktop", "screen:after-reboot"])
+        events.clear()
         machine.wait_until_off.side_effect = fresh_install.Failure("did not exit")
         with patch.object(fresh_install.subprocess, "run"), self.assertRaises(fresh_install.Failure):
-            fresh_install.reboot_guest(guest, "never-new")
+            fresh_install.reboot_guest(guest, "never-new", powered_off=lambda: events.append("fork"))
         self.assertEqual(events, [])
 
     def exercise(self, mode, failure=None, distro="mint", dependency_output="", footprint=True, control_revision=None, *,
                  relative_cache=False, account_controller=False, root_controller_present=True,
-                 installation_results=None, with_uninstall=True):
+                 installation_results=None, with_uninstall=True, desktop_checks_branch=False, keep=False):
         import guest_profiles
         profile = guest_profiles.PROFILES[distro]
         events = []
+        # What a caller may check beyond the returned evidence: every machine as built, the order in which machines
+        # started and stopped, the disks created, and the working disks left behind.
+        self.machines, self.power, self.overlays = [], [], []
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             cwd = root / "cwd"
@@ -2204,6 +2213,7 @@ class HarnessFlowTests(FreshInstallTestCase):
             (cache / profile.base_name).touch()
             atomic_file.write_bytes(cache / (profile.base_name + ".vars.fd"), b"firmware")
             machine = Mock(artifacts=root)
+            machine.stop.side_effect = lambda: self.power.append("stop measured guest")
             guest = Mock(machine=machine, command_results=[])
             def output(command):
                 if command == runtime_probe.ROOT_MODE_QUERY:
@@ -2228,6 +2238,8 @@ class HarnessFlowTests(FreshInstallTestCase):
                     atomic_file.write_text(root / f"{name}.log", '{"active_timers": {"system": [], "user": []}}\n')
                 if name == failure:
                     raise fresh_install.Failure("synthetic command failure")
+                if (name, "interrupt") == failure:
+                    raise KeyboardInterrupt("synthetic cancellation")
             guest.run.side_effect = command
             guest.answer.side_effect = lambda name, *args, **kwargs: command(name, *args, **kwargs)
             recorder = SimpleNamespace(records=[], uninstall_results=[], installation_results=installation_results or [], complete=True, prepare=lambda: events.append("tools"), guest_directory="/var/tmp/fixture", baseline={}, probe_before={}, probe_transaction={})
@@ -2239,7 +2251,30 @@ class HarnessFlowTests(FreshInstallTestCase):
                     recorder.uninstall_results.append({"verdict": "passed"})
             recorder.capture = capture
 
-            def reboot(unused, label):
+            def build_machine(disk, artifacts, memory_mib, cpus, display, *, firmware, extra):
+                built = machine if not self.machines else Mock(artifacts=artifacts)
+                built.disk, built.firmware, built.extra = disk, firmware, extra
+                if built is not machine:
+                    built.start.side_effect = lambda: self.power.append("start desktop checks")
+                    built.stop.side_effect = lambda: self.power.append("stop desktop checks")
+                self.machines.append(built)
+                return built
+
+            def build_guest(built, key):
+                if built is machine:
+                    return guest
+                branch = Mock(machine=built, command_results=[])
+                branch.output.side_effect, branch.privileged_output.side_effect = output, guest.privileged_output.side_effect
+                branch.run.side_effect = lambda name, *args, **kwargs: command("desktop:" + name)
+                return branch
+
+            def firmware(variables, *, template=None):
+                atomic_file.write_bytes(variables, template.read_bytes())
+                return ["firmware", str(variables)]
+
+            def reboot(unused, label, *, powered_off=None):
+                if powered_off is not None:
+                    powered_off()
                 events.append("reboot:" + label)
                 if label == failure:
                     raise fresh_install.Failure("synthetic reboot failure")
@@ -2256,12 +2291,19 @@ class HarnessFlowTests(FreshInstallTestCase):
                 options += ["--footprint", "--footprint-reboot"]
                 if profile.supports_uninstall and with_uninstall:
                     options.append("--uninstall")
+                if desktop_checks_branch:
+                    options.append("--desktop-checks-after-footprint")
+            if keep:
+                options.append("--keep")
 
             def process(argv, *args, **kwargs):
                 if relative_cache and "-b" in argv:
                     backing = Path(argv[argv.index("-b") + 1])
                     self.assertEqual(backing, cache / profile.base_name)
                     self.assertTrue(backing.is_file())
+                if "-b" in argv:
+                    self.overlays.append((Path(argv[argv.index("-b") + 1]).name, Path(argv[-1]).name))
+                    atomic_file.write_bytes(Path(argv[-1]), b"disk")
                 if any("install_report.py" in str(part) for part in argv):
                     events.append("install-report")
                     return SimpleNamespace(stdout=b"report archive", returncode=0)
@@ -2271,8 +2313,10 @@ class HarnessFlowTests(FreshInstallTestCase):
                 for replacement in (
                         patch.dict(os.environ, {}, clear=True), patch.object(fresh_install.execution, "require_admission"), patch.object(fresh_install.execution, "disk_preflight", return_value=[]),
                         patch.object(fresh_install, "require_host"), patch.object(fresh_install, "ensure_key", return_value=root / "key"),
-                        patch.object(fresh_install, "artifacts_for", return_value=root), patch.object(fresh_install, "uefi_drives", return_value=[]),
-                        patch.object(fresh_install, "Machine", return_value=machine), patch.object(fresh_install, "Guest", return_value=guest),
+                        patch.object(fresh_install, "artifacts_for", return_value=root), patch.object(fresh_install, "uefi_drives", side_effect=firmware),
+                        patch.object(fresh_install, "Machine", side_effect=build_machine), patch.object(fresh_install, "Guest", side_effect=build_guest),
+                        patch.object(fresh_install, "log_in_at_login_screen", side_effect=lambda *args: command("desktop:login")),
+                        patch.object(fresh_install, "record_screen_with_sound", side_effect=lambda *args: command("desktop:recording")),
                         patch.object(fresh_install, "FootprintRecorder", return_value=recorder),
                         patch.object(probe_packages, "prepare", side_effect=lambda *args: events.append("portal-prerequisites")),
                         patch.object(probe_packages, "cleanup", side_effect=lambda *args: events.append("probe-cleanup")),
@@ -2287,6 +2331,7 @@ class HarnessFlowTests(FreshInstallTestCase):
                 processes = patches.enter_context(patch.object(fresh_install.subprocess, "run", side_effect=process))
                 archives = patches.enter_context(patch.object(fresh_install.subprocess, "Popen", return_value=archive))
                 status = fresh_install.main(options)
+            self.left_disks = sorted(path.name for path in root.iterdir() if path.name in fresh_install.execution.WORKING_DISK_FILES)
             summary = json.loads((root / "summary.json").read_text())
             report = root / "install-report.tar.gz"
             if report.exists():
@@ -2378,6 +2423,101 @@ class HarnessFlowTests(FreshInstallTestCase):
                 self.assertEqual(len(summary["uninstall"]), 2)
                 self.assertLess(events.index("user-purge"), events.index("probe-cleanup"))
                 self.assertLess(events.index("probe-cleanup"), events.index("after-uninstall"))
+
+    def test_desktop_checks_use_their_own_disk_after_the_measured_guest_ended(self):
+        for profile in seeddesk_profiles():
+            with self.subTest(profile=profile.name):
+                _, plain, _, _, _, _ = self.exercise("run", distro=profile.name)
+                self.assertEqual((self.overlays, len(self.machines)), ([(profile.base_name, "guest.qcow2")], 1))
+                status, events, summary, _, _, _ = self.exercise("run", distro=profile.name, desktop_checks_branch=True)
+                self.assertEqual((status, summary["verdict"]), (0, "passed"))
+                self.assertEqual(self.overlays, [(profile.base_name, "guest.qcow2"), ("guest.qcow2", "guest-footprint.qcow2"),
+                                                 ("guest.qcow2", "guest-desktop-checks.qcow2")])
+                # The measured guest does exactly what it does without the checks, with the same hardware.
+                self.assertEqual([event for event in events if not event.startswith("desktop:")], plain)
+                measured, checked = self.machines
+                self.assertEqual((measured.disk.name, measured.extra), ("guest-footprint.qcow2", []))
+                self.assertEqual((checked.disk.name, checked.extra),
+                                 ("guest-desktop-checks.qcow2", list(fresh_install.RECORDING_AUDIO_DEVICES) if profile.recording_evidence else []))
+                self.assertEqual([Path(built.firmware[-1]).name if built.firmware else None for built in self.machines],
+                                 ["guest-footprint.qcow2.vars.fd", "guest-desktop-checks.qcow2.vars.fd"] if profile.uefi else [None, None])
+                # One guest at a time: no second guest's memory on top of the first.
+                self.assertEqual(self.power, ["stop measured guest", "start desktop checks", "stop desktop checks"])
+                expected = ["login", *(name for _, name, _, _ in (*profile.login_evidence_steps, *profile.installed_evidence_steps)),
+                            *(["recording"] if profile.recording_evidence else []),
+                            *(["access-denials-desktop-checks"] if profile.access_denials_command else [])]
+                self.assertEqual([event.removeprefix("desktop:") for event in events if event.startswith("desktop:")], expected)
+                self.assertEqual(self.left_disks, [])
+                branches = summary["branches"]
+                self.assertEqual({name: branch["outcome"] for name, branch in branches.items()},
+                                 {"footprint": "passed", "desktop-checks": "passed"})
+                self.assertEqual({name: branch["sound_card"] for name, branch in branches.items()},
+                                 {"footprint": False, "desktop-checks": profile.recording_evidence})
+                self.assertTrue(all(branch["disk_usage"]["apparent_bytes"] == 4 for branch in branches.values()))
+                steps = {name: [step["name"] for step in summary["steps"] if step.get("branch") == name] for name in branches}
+                self.assertEqual((steps["footprint"][0], steps["footprint"][-1]), ("footprint after-reboot", "footprint after uninstall reboot"))
+                self.assertEqual(steps["desktop-checks"][:2], ["boot the desktop-checks branch",
+                                                               "log in to SeedDesk at the login screen after a reboot"])
+
+    def test_either_branch_fails_the_run_without_hiding_the_other_or_leaking_disks(self):
+        fedora = {"distro": "fedora", "desktop_checks_branch": True}
+        for failure, outcomes, error in (
+                ("user-purge", ("failed", "passed"), "synthetic command failure"),
+                ("after-uninstall-reboot", ("failed", "passed"), "synthetic reboot failure"),
+                ("desktop:login", ("passed", "failed"), "desktop checks: synthetic command failure"),
+                ("desktop:openh264-provider", ("passed", "failed"), "desktop checks: synthetic command failure"),
+                ("desktop:recording", ("passed", "failed"), "desktop checks: synthetic command failure"),
+                ("launch", ("not run", "not run"), "synthetic command failure")):
+            with self.subTest(failure=failure):
+                status, events, summary, _, _, _ = self.exercise("run", failure=failure, **fedora)
+                self.assertEqual((status, summary["verdict"], summary["error"]), (1, "failed", error))
+                self.assertEqual(tuple(branch["outcome"] for branch in summary["branches"].values()), outcomes)
+                self.assertEqual(self.left_disks, [])
+                # The denials of a failed login or recording are the ones worth reading.
+                self.assertEqual("desktop:access-denials-desktop-checks" in events, outcomes[1] != "not run")
+                self.assertEqual(self.power.count("start desktop checks"), self.power.count("stop desktop checks"))
+                if failure == "launch":
+                    self.assertEqual(len(self.overlays), 1)
+        for failure, checked in ((("user-purge", "interrupt"), False), (("desktop:login", "interrupt"), True)):
+            with self.subTest(failure=failure):
+                status, _, summary, _, _, _ = self.exercise("run", failure=failure, **fedora)
+                self.assertEqual((status, summary["verdict"]), (130, "interrupted"))
+                self.assertEqual(self.left_disks, [])
+                self.assertEqual("stop desktop checks" in self.power, checked)
+        _, _, _, _, _, _ = self.exercise("run", keep=True, **fedora)
+        self.assertEqual(self.left_disks, sorted(fresh_install.execution.WORKING_DISK_FILES))
+
+    def test_forked_disks_leave_the_closed_parent_and_its_firmware_untouched(self):
+        root = write_tree(self.temp_dir(), {"guest.qcow2": b"closed disk", "guest.qcow2.vars.fd": b"boot entries", "code": b"", "stock": b""})
+        overlay = root / "guest.qcow2"
+        for profile in (guest_profiles.MINT, guest_profiles.FEDORA):
+            branches = {name: fresh_install.DiskBranch(root / f"{profile.name}-{name}.qcow2") for name in ("one", "two")}
+            with self.subTest(profile=profile.name), \
+                    patch.object(fresh_install.host_tools, "find_firmware", return_value=(root / "code", root / "stock")), \
+                    patch.object(fresh_install, "host_tool", side_effect=str), \
+                    patch.object(fresh_install.subprocess, "run") as created:
+                fresh_install.fork_disk(overlay, branches, profile)
+                self.assertEqual([call.args[0][-3:] for call in created.call_args_list],
+                                 [["-b", str(overlay), str(branch.disk)] for branch in branches.values()])
+                variables = [Path(str(branch.disk) + ".vars.fd") for branch in branches.values()]
+                self.assertEqual([path.exists() for path in variables], [profile.uefi] * 2)
+                if profile.uefi:
+                    self.assertEqual([path.read_bytes() for path in variables], [b"boot entries"] * 2)
+                    atomic_file.write_bytes(variables[0], b"changed by one guest")
+                    self.assertEqual(variables[1].read_bytes(), b"boot entries")
+                self.assertEqual((overlay.read_bytes(), Path(str(overlay) + ".vars.fd").read_bytes()), (b"closed disk", b"boot entries"))
+
+    def test_release_gate_fresh_installs_check_the_desktop_after_the_footprint(self):
+        checks = {check["id"]: check for check in json.loads((fresh_install.ROOT / "config/release_checks.json").read_text())["checks"]}
+        for profile in seeddesk_profiles():
+            with self.subTest(profile=profile.name), admitted_sds(env={}) as (call, _):
+                command = checks["fresh-install-" + profile.name]["steps"][-1]
+                self.assertEqual(command[:2], ["make", "fresh-install-test"])
+                self.assertEqual(fresh_install.main(shlex.split(command[2].removeprefix("ARGS="))), 0)
+                self.assertEqual(call.call_args.kwargs["history_key"], f"fresh-install-{profile.name}-run-uninstall-desktop")
+        for options in ([], ["--footprint"]):
+            self.assertMainRefused(["run", *options, "--desktop-checks-after-footprint"],
+                                   "--desktop-checks-after-footprint requires --footprint --footprint-reboot", env={})
 
     def test_account_controller_round_trip_and_root_refusals(self):
         status, events, summary, _, _, _ = self.exercise("run", account_controller=True, root_controller_present=False)
@@ -2696,8 +2836,7 @@ class GuestProfileTests(FreshInstallTestCase):
         self.assertEqual(guest_profiles.MINT.stock_steps[0][2], expected_command)
         self.assertEqual(guest_profiles.UBUNTU.stock_steps[0][2], expected_command)
 
-    def test_apt_full_upgrade_retries_stale_index_404_and_stops_on_other_errors(self):
-        import guest_profiles
+    def test_apt_transactions_retry_a_stale_index_404_and_stop_on_other_errors(self):
         stale_404 = (
             "Err:1 http://security.ubuntu.com/ubuntu noble-security/main amd64 python3.12 3.12.3-1ubuntu0.19\n"
             "  404  Not Found [IP: 185.125.190.82 80]\n"
@@ -2708,18 +2847,24 @@ class GuestProfileTests(FreshInstallTestCase):
             "E: Failed to fetch http://security.ubuntu.com/ubuntu/pool/main/p/python3.12/python3.12_amd64.deb  403  Forbidden\n"
             "E: Unable to fetch some archives, maybe run apt-get update or try with --fix-missing?\n"
         )
-        for replies, expected_status, expected_calls in (
-            (["ok"], 0, ["full-upgrade"]),
-            (["stale-404", "update-ok", "ok"], 0, ["full-upgrade", "update", "full-upgrade"]),
+        only_404 = "E: Failed to fetch http://security.ubuntu.com/ubuntu/dists/noble/InRelease  404  Not Found\n"
+        cases = (
+            (["ok"], 0, ["transaction"]),
+            (["stale-404", "update-ok", "ok"], 0, ["transaction", "update", "transaction"]),
             (["stale-404", "update-ok", "stale-404", "update-ok", "stale-404"], 100,
-             ["full-upgrade", "update", "full-upgrade", "update", "full-upgrade"]),
-            (["stale-404", "update-fail"], 100, ["full-upgrade", "update"]),
-            (["other-403"], 100, ["full-upgrade"]),
-            (["other-1"], 1, ["full-upgrade"]),
-        ):
-            with self.subTest(replies=replies):
+             ["transaction", "update", "transaction", "update", "transaction"]),
+            (["stale-404", "update-fail"], 100, ["transaction", "update"]),
+            (["other-403"], 100, ["transaction"]),
+            (["only-404"], 100, ["transaction"]),
+            (["other-1"], 1, ["transaction"]),
+        )
+        builders = (("full-upgrade", "upgrade", guest_profiles.apt_full_upgrade_retrying_stale_index),
+                    ("install", "install", lambda **options: guest_profiles.apt_install_retrying_stale_index("git", "make", **options)))
+        for (operation, log_name, build), (replies, expected_status, calls) in itertools.product(builders, cases):
+            expected_calls = [operation if call == "transaction" else call for call in calls]
+            with self.subTest(operation=operation, replies=replies):
                 tools = self.temp_dir()
-                upgrade_log = tools / "apt-upgrade.log"
+                transaction_log = tools / "apt-transaction.log"
                 update_log = tools / "apt-update.log"
                 atomic_file.write_text(tools / "replies", "\n".join(replies) + "\n")
                 write_stubs(tools, {
@@ -2727,7 +2872,7 @@ class GuestProfileTests(FreshInstallTestCase):
                         "#!/bin/sh\n"
                         "subcmd='other'\n"
                         "for arg in \"$@\"; do\n"
-                        "  case \"$arg\" in update|full-upgrade) subcmd=\"$arg\";; esac\n"
+                        "  case \"$arg\" in update|full-upgrade|install) subcmd=\"$arg\";; esac\n"
                         "done\n"
                         f"echo \"$subcmd\" >> {shlex.quote(str(tools / 'calls'))}\n"  # atomic-write: exempt stub recorder read after process exits
                         f"reply=$(head -n1 {shlex.quote(str(tools / 'replies'))}); "
@@ -2735,6 +2880,7 @@ class GuestProfileTests(FreshInstallTestCase):
                         "case \"$reply\" in\n"
                         f"  stale-404) printf %s {shlex.quote(stale_404)} >&2; exit 100;;\n"
                         f"  other-403) printf %s {shlex.quote(other_403)} >&2; exit 100;;\n"
+                        f"  only-404) printf %s {shlex.quote(only_404)} >&2; exit 100;;\n"
                         "  update-fail) echo 'E: Failed to fetch mirror' >&2; exit 100;;\n"
                         "  update-ok) echo 'Reading package lists...'; exit 0;;\n"
                         "  other-1) echo 'unexpected failure' >&2; exit 1;;\n"
@@ -2742,19 +2888,25 @@ class GuestProfileTests(FreshInstallTestCase):
                         "esac\n"
                     ),
                 })
-                command = guest_profiles.apt_full_upgrade_retrying_stale_index(wait_seconds=0, attempts=3)
-                command = command.replace("/tmp/seeddesk-apt-upgrade.log", str(upgrade_log))
+                command = build(wait_seconds=0, attempts=3)
+                command = command.replace(f"/tmp/seeddesk-apt-{log_name}.log", str(transaction_log))
                 command = command.replace("/tmp/seeddesk-apt-update.log", str(update_log))
                 result = subprocess.run(["/bin/sh", "-c", command],
                                         env={"PATH": f"{tools}:/usr/bin:/bin"},
                                         capture_output=True, text=True)
                 self.assertEqual(result.returncode, expected_status, result.stdout + result.stderr)
                 self.assertEqual((tools / "calls").read_text().splitlines(), expected_calls)
-                self.assertFalse(upgrade_log.exists())
+                self.assertFalse(transaction_log.exists())
                 self.assertFalse(update_log.exists())
         expected_upgrade = guest_profiles.apt_full_upgrade_retrying_stale_index()
         self.assertEqual(guest_profiles.MINT.stock_steps[1][2], expected_upgrade)
         self.assertEqual(guest_profiles.UBUNTU.stock_steps[1][2], expected_upgrade)
+        for profile in (guest_profiles.MINT, guest_profiles.UBUNTU):
+            self.assertEqual(profile.stock_steps[2][1:], ("git-and-make", guest_profiles.apt_install_retrying_stale_index("git", "make")))
+        guest = Mock()
+        probe_packages.DpkgProbeBackend().install(guest, ["probe-binding"])
+        self.assertEqual(guest.run.call_args_list[0], unittest.mock.call("portal-prerequisites", guest_profiles.apt_install_retrying_stale_index(
+            "probe-binding", options="-o DPkg::Lock::Timeout=600 -o Acquire::Retries=5"), sudo=True))
 
     def test_control_uses_one_flow_for_every_profile(self):
         import guest_profiles
@@ -5138,15 +5290,16 @@ class DiagnosticExecutionTests(FreshInstallTestCase):
         kept = execution.artifacts_for(root, "control")
         for directory in (stopped, active, kept):
             (directory / ".run.lock").touch()
-            write_tree(directory, {"guest.qcow2": b"guest disk", "serial.log": "evidence"})
+            write_tree(directory, {**dict.fromkeys(execution.WORKING_DISK_FILES, b"guest disk"), "serial.log": "evidence"})
             execution.report(directory / "summary.json", mode="control", profile="mint", verdict="running",
                              status=None, started="start", keep=directory == kept)
         with execution.run_lease(active):
             execution.cleanup_stopped(root)
             self.assertTrue((active / "guest.qcow2").is_file())
             self.assertEqual(json.loads((active / "summary.json").read_text())["verdict"], "running")
-        self.assertFalse((stopped / "guest.qcow2").exists())
-        self.assertTrue((kept / "guest.qcow2").exists())
+        for name in execution.WORKING_DISK_FILES:
+            self.assertFalse((stopped / name).exists())
+            self.assertTrue((kept / name).exists())
         self.assertEqual(json.loads((stopped / "summary.json").read_text())["verdict"], "interrupted")
         self.assertTrue((stopped / "serial.log").is_file())
         # Payload links are never removed or followed.
@@ -6442,6 +6595,7 @@ class RecoveryTests(FreshInstallTestCase):
 
 class InspectTests(FreshInstallTestCase):
     def test_source_requires_own_compatible_recipe_and_regular_guest(self):
+        import execution
         import inspect_guest
         root = self.temp_dir()
         directory = write_tree(root / ".artifacts/fresh-install/source", {
@@ -6459,6 +6613,16 @@ class InspectTests(FreshInstallTestCase):
             with self.assertRaisesRegex(ValueError, "compatible kept"):
                 inspect_guest.source(root, directory, profile)
         write_json(directory / "summary.json", base)
+        self.assertEqual(execution.last_guest_disk(directory), directory / "guest.qcow2")
+        write_tree(directory, {"guest-footprint.qcow2": b"fixture", "guest-footprint.qcow2.vars.fd": b"fixture"})
+        inspect_guest.source(root, directory, profile)
+        self.assertEqual(execution.last_guest_disk(directory), directory / "guest-footprint.qcow2")
+        (directory / "guest-footprint.qcow2.vars.fd").unlink()
+        (directory / "guest-footprint.qcow2.vars.fd").symlink_to("guest.qcow2.vars.fd")
+        with self.assertRaisesRegex(ValueError, "regular kept"):
+            inspect_guest.source(root, directory, profile)
+        for name in ("guest-footprint.qcow2", "guest-footprint.qcow2.vars.fd"):
+            (directory / name).unlink()
         (directory / "guest.qcow2").unlink()
         (directory / "guest.qcow2").symlink_to("guest.qcow2.vars.fd")
         with self.assertRaisesRegex(ValueError, "regular kept"):

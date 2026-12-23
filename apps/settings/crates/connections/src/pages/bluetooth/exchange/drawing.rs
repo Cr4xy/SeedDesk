@@ -1,6 +1,6 @@
 //! One measured layout supplies paint, hit testing, keyboard reveal and inspection.
 use super::super::{inspect::collect_inventory, theme};
-use super::{locale::text as tr, Action, Key, Panel, Target};
+use super::{locale::text as tr, Action, Key, Panel, Row, Target};
 use seeddesk_app_drawing::{
     canvas::Canvas,
     geom::Rect,
@@ -26,6 +26,7 @@ pub(super) struct Words {
     pub text: String,
     strong: bool,
 }
+#[derive(Debug, PartialEq, Eq)]
 struct PlacedButton {
     area: Rect,
     target: Target,
@@ -41,6 +42,17 @@ pub(super) struct Layout {
     rows: Vec<(Rect, String)>,
 }
 impl Layout {
+    /// The control under `(x, y)` and where it stands.
+    fn control_at(&self, x: f64, y: f64) -> Option<(Target, Rect)> {
+        let target = self.target(x, y)?;
+        let area = self.area(Some(&target))?;
+        Some((target, area))
+    }
+    /// Whether every control stands exactly where it does in `other`, so only
+    /// words differ.
+    pub fn same_controls(&self, other: &Self) -> bool {
+        self.extent == other.extent && self.buttons == other.buttons && self.fields == other.fields
+    }
     pub fn area(&self, target: Option<&Target>) -> Option<Rect> {
         match target? {
             Target::Name(key) => self.fields.iter().find(|(_, k)| k == key).map(|(a, _)| *a),
@@ -79,6 +91,28 @@ fn button_label_layout(text: &Text, style: &ButtonStyle) -> WrappedLabel {
 
 impl Panel {
     pub(super) fn layout(&self) -> Layout {
+        self.layout_of(&self.shown)
+    }
+    /// Whether the pointer rests on something showing `next` would move or
+    /// give another meaning: a row with something to press, the scrollbar, or
+    /// any control that would not stay exactly where it is.
+    pub(super) fn holds_still(&self, next: &[Row]) -> bool {
+        let Some((x, y)) = self.pointer else {
+            return false;
+        };
+        let now = self.layout();
+        if self.scroll.held() || (now.bar.is_shown() && now.bar.track.holds(x, y)) {
+            return true;
+        }
+        let on_a_row = now.viewport.holds(x, y)
+            && self.shown.iter().zip(&now.rows).any(|(row, (area, _))| {
+                row.key != Key::Toolbar
+                    && !(row.buttons.is_empty() && row.name.is_none())
+                    && area.holds(x, y)
+            });
+        on_a_row || now.control_at(x, y) != self.layout_of(next).control_at(x, y)
+    }
+    pub(super) fn layout_of(&self, shown: &[Row]) -> Layout {
         let gap = theme::role_gap().max(1);
         let pad = theme::role_padding().max(1);
         let window = Rect::new(0, 0, self.width, self.height);
@@ -110,7 +144,7 @@ impl Panel {
         };
         let plain = ButtonStyle::standard(Look::Plain);
         let label_layout = button_label_layout(&self.text, &plain);
-        for row in &self.shown {
+        for row in shown {
             let top = y;
             push_wrapped(&mut y, &row.title, true);
             for detail in &row.detail {

@@ -56,13 +56,11 @@ fn render_within(source: &str, rows: Rows, limit: usize) -> Option<Vec<Piece>> {
     writer.finish()
 }
 
-/// Whether `source` could open a formula at all: the cheap scan that decides
-/// whether a message pays [`EXPANSION`] for its layout allowance.
-pub(super) fn may_open(source: &str) -> bool {
-    source.contains('$')
-        || source.contains("\\(")
-        || source.contains("\\[")
-        || is_written_in_tex(source)
+/// Whether `row` could hold an inline formula at all: the cheap scan that
+/// decides whether a row pays [`EXPANSION`] for its layout allowance. A formula
+/// between dollar signs needs two of them, so a lone `$PATH` pays nothing.
+pub(super) fn may_hold_inline(row: &str) -> bool {
+    row.matches('$').nth(1).is_some() || row.contains("\\(") || row.contains("\\[")
 }
 
 /// Whether `name` names a LaTeX math environment that opens a displayed

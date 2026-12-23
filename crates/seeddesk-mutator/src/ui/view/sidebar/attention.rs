@@ -1,5 +1,5 @@
 use super::*;
-use crate::{themed, themed_fraction};
+use crate::{themed, themed_fraction, themed_text};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
@@ -543,16 +543,88 @@ pub(crate) fn next_attention_chat(waiting: &[usize], active: Option<usize>) -> O
         .or_else(|| waiting.first().copied())
 }
 
+/// Where the number of waiting chats stands: the clear columns the title bar always keeps between
+/// the sign and the window controls, so a count that comes, goes or grows moves nothing.
+pub(crate) fn attention_count_area(width: u32) -> Area {
+    let sign = attention_badge_area(width);
+    let left = sign.x + sign.width;
+    let height = sign.height * 2 / 3;
+    Area {
+        x: left,
+        y: sign.y + (sign.height - height) / 2,
+        width: window_control_area(width, WindowControl::Minimize).x - ATTENTION_COUNT_GAP - left,
+        height,
+    }
+}
+
+/// The sign and its number are one control.
+pub(crate) fn attention_press_area(width: u32) -> Area {
+    let sign = attention_badge_area(width);
+    let count = attention_count_area(width);
+    Area {
+        width: count.x + count.width - sign.x,
+        ..sign
+    }
+}
+
+const ATTENTION_COUNT_GAP: i32 = 2;
+
+/// How many chats wait, as short as the title bar has room for.
+pub(crate) fn attention_count_label(waiting: usize) -> Option<String> {
+    match waiting {
+        0 => None,
+        1..=99 => Some(waiting.to_string()),
+        _ => Some("99+".to_owned()),
+    }
+}
+
+fn render_attention_count(canvas: &mut Canvas<'_>, font: &Font, width: i32, waiting: usize) {
+    let Some(label) = attention_count_label(waiting) else {
+        return;
+    };
+    let area = attention_count_area(u32::try_from(width).unwrap_or(u32::MAX));
+    // The title bar keeps its size at every text size, so the number is
+    // fitted to its place instead of growing out of it.
+    let wanted = themed_text(|typography| typography.sidebar.archive_count);
+    let room = (area.width - 2) as f32;
+    let mut size = wanted.min(area.height as f32 - 2.0);
+    size *= (room / text_width(font, &label, size).max(1.0)).min(1.0);
+    rounded_rect(
+        canvas,
+        area.x,
+        area.y,
+        area.width,
+        area.height,
+        area.height / 2,
+        attention_badge_color(),
+    );
+    let digit = font.metrics('0', size);
+    let height = i32::try_from(digit.height).unwrap_or(0);
+    draw_text(
+        canvas,
+        font,
+        area.x + ((area.width as f32 - text_width(font, &label, size)) / 2.0).round() as i32,
+        area.y + area.height / 2 + digit.ymin + height / 2,
+        &label,
+        size,
+        attention_badge_mark_color(),
+    );
+}
+
 /// Draws the title-bar attention sign left of the window controls and lights up on hover because
 /// clicking walks waiting chats.
 /// Silenced+waiting keeps its yellow triangle (adding the slash or X only to mark suppressed
 /// subscribers); silenced+quiet turns grey as an un-silence switch.
+/// `waiting_count` is how many chats a press walks, silenced or not.
 pub(crate) fn render_attention_badge(
     canvas: &mut Canvas<'_>,
+    font: &Font,
     width: i32,
     hovered: bool,
     sign: AttentionSign,
+    waiting_count: usize,
 ) {
+    render_attention_count(canvas, font, width, waiting_count);
     let area = attention_badge_area(u32::try_from(width).unwrap_or(u32::MAX));
     skins::on(canvas).button(
         area,

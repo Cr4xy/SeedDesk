@@ -899,7 +899,6 @@
   "The last official update check failed: {detail}": "Остання перевірка офіційних оновлень не вдалася: {detail}",
   "The last status was reported by the app. It does not show process health or whether the app is still running.": "Останній стан повідомила програма. Він не показує стан процесу чи те, чи програма ще працює.",
   "The last successful check found no incoming official SeedDesk commits.": "Остання успішна перевірка не знайшла нових офіційних комітів SeedDesk.",
-  "The last successful check found {count} incoming official SeedDesk commits. Open Warnings to review and integrate them.": "Остання успішна перевірка знайшла нових офіційних комітів SeedDesk: {count}. Відкрийте «Попередження», щоб переглянути та інтегрувати їх.",
   "The list already holds the {count} repositories SeedDesk keeps. Remove one first.": "Список уже містить максимальну кількість репозиторіїв, яку зберігає SeedDesk ({count}). Спершу видаліть один.",
   "The list of repositories cannot be used: {error}. Correct or remove {value} to change the list here.": "Список репозиторіїв неможливо використати: {error}. Виправте або видаліть {value}, щоб змінювати список тут.",
   "The machine gave no reason.": "Комп'ютер не вказав причини.",
@@ -1082,7 +1081,6 @@
   "This window has reached its request limit. Close and reopen the app.": "Це вікно досягло ліміту запитів. Закрийте й знову відкрийте програму.",
   "Throughput": "Швидкість передавання",
   "Time": "Час",
-  "Time Control": "Керування часом",
   "Time: {time}": "Час: {time}",
   "Trust device": "Довіряти пристрою",
   "Trust source": "Джерело довіри",
@@ -1159,7 +1157,6 @@
   "You cancelled the pairing.": "Ви скасували сполучення.",
   "Your default printer and preferences were saved.": "Ваш типовий принтер і параметри збережено.",
   "Your jobs": "Ваші завдання друку",
-  "Your keyrings": "Ваші в'язки ключів",
   "Your print preferences were not saved. {reason} They are still shown here; press {retry} to try again.": "Ваші параметри друку не збережено. {reason} Їх досі показано тут; натисніть {retry}, щоб спробувати знову.",
   "Your print preferences were not saved: {value}. They are still shown here; press {retry} to try again.": "Ваші параметри друку не збережено: {value}. Їх досі показано тут; натисніть {retry}, щоб спробувати знову.",
   "Your print preferences were saved.": "Ваші параметри друку збережено.",
@@ -1528,5 +1525,17 @@
   "The device did not take the change.": "Пристрій не прийняв зміну.",
   "repository.profile.channel_peer": "{name} спільно використовує канал «{channel}» із програмами, що мають доступ до мережі, тож дані можуть вийти через них: {apps}.",
   "repository.profile.control_desktop_warning": "Попередження: {name} запитує «Керування робочим столом», що без запиту надає їй ваш повний доступ у ваших програмах. Надавайте це лише програмі, якій довіряєте так само, як собі.",
-  "repository.profile.control_network": "Мережеве налаштування {name} не діє: із правом «Керування робочим столом» вона може надсилати дані через ваші інші програми."
+  "repository.profile.control_network": "Мережеве налаштування {name} не діє: із правом «Керування робочим столом» вона може надсилати дані через ваші інші програми.",
+  "SeedDesk found no graphics adapter on this computer, so this choice changes nothing here.": "SeedDesk не знайшов на цьому комп'ютері графічних адаптерів, тож тут цей вибір нічого не змінює.",
+  "The saved graphics preference could not be read, so SeedDesk uses the fastest adapter. Choose an adapter to save it again.": "Не вдалося прочитати збережене налаштування графіки, тож SeedDesk використовує найшвидший адаптер. Виберіть адаптер, щоб зберегти його знову.",
+  "Clock and synchronization": "Годинник і синхронізація",
+  "Date and time": "Дата й час",
+  "Time zone": "Часовий пояс",
+  "Regional formats": "Регіональні формати",
+  "official.incoming": {
+    "one": "Остання успішна перевірка знайшла нових офіційних комітів SeedDesk: {count}. Відкрийте «Попередження», щоб переглянути та інтегрувати їх.",
+    "few": "Остання успішна перевірка знайшла нових офіційних комітів SeedDesk: {count}. Відкрийте «Попередження», щоб переглянути та інтегрувати їх.",
+    "many": "Остання успішна перевірка знайшла нових офіційних комітів SeedDesk: {count}. Відкрийте «Попередження», щоб переглянути та інтегрувати їх.",
+    "other": "Остання успішна перевірка знайшла нових офіційних комітів SeedDesk: {count}. Відкрийте «Попередження», щоб переглянути та інтегрувати їх."
+  }
 }

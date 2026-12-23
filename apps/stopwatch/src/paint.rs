@@ -55,51 +55,76 @@ pub const LAPS_DRAW: WidgetSource = widget_source!(Draw);
 pub fn frame(canvas: &mut Canvas, app: &App) {
     let layout = layout::compute(app);
     let hovered = app.hovered();
+    let reach = canvas.reach();
     canvas.clear(theme::role_background());
-    tabs(canvas, app, &layout.tabs, hovered);
-    canvas.clipped(layout.face_view, |canvas| {
-        for face in &layout.faces {
-            self::face(
-                canvas,
-                app,
-                face,
-                if app.tab == Tab::Countdown {
-                    app.session.countdowns.len()
-                } else {
-                    1
-                },
-                hovered,
-            );
-        }
-    });
-    layout
-        .grid_bar
-        .paint(canvas, seeddesk_app_widgets::scrollbar::Look::standard());
-    controls(canvas, app, &layout, hovered);
+    if !layout.tabs.strip.area.intersect(reach).is_empty()
+        || !layout.tabs.chime.intersect(reach).is_empty()
+    {
+        tabs(canvas, app, &layout.tabs, hovered);
+    }
+    if !layout.face_view.intersect(reach).is_empty() {
+        canvas.clipped(layout.face_view, |canvas| {
+            let among = if app.tab == Tab::Countdown {
+                app.session.countdowns.len()
+            } else {
+                1
+            };
+            for face in &layout.faces {
+                if !face.cell.intersect(reach).is_empty() {
+                    self::face(canvas, app, face, among, hovered);
+                }
+            }
+        });
+    }
+    if layout.grid_bar.is_shown() && !layout.grid_bar.track.intersect(reach).is_empty() {
+        layout
+            .grid_bar
+            .paint(canvas, seeddesk_app_widgets::scrollbar::Look::standard());
+    }
+    if layout
+        .controls
+        .iter()
+        .any(|box_| !box_.area.intersect(reach).is_empty())
+    {
+        controls(canvas, app, &layout, hovered);
+    }
     match &layout.tail {
-        Tail::Laps(laps) => self::laps(canvas, app, laps, hovered),
+        Tail::Laps(laps) => {
+            if !laps.area.intersect(reach).is_empty() {
+                self::laps(canvas, app, laps, hovered);
+            }
+        }
         Tail::Setter(setter) => {
-            setter
-                .tree
-                .paint(canvas, &app.text, &crate::setter::Face::new(app, hovered));
+            if !setter.area.intersect(reach).is_empty() {
+                setter
+                    .tree
+                    .paint(canvas, &app.text, &crate::setter::Face::new(app, hovered));
+            }
         }
     }
-    status(canvas, app, layout.status);
-    if !layout.retry.is_empty() {
+    if !layout.status.intersect(reach).is_empty() {
+        status(canvas, app, layout.status, layout.retry_reserve);
+    }
+    if !layout.retry.is_empty() && !layout.retry.intersect(reach).is_empty() {
         controls::button(
             canvas,
             &app.text,
             layout.retry,
             crate::locale::text("Retry"),
             &ButtonStyle::standard(Look::Plain),
-            app.buttons
-                .state(&Target::Retry, hovered.as_ref(), app.retry_available()),
+            app.buttons.state(
+                &Target::Retry,
+                hovered.as_ref(),
+                app.retry_pointer_enabled(),
+            ),
         );
     }
     // The divider above the laps, drawn after the panes either side of it
     // because the band that says it is in use lies over both their edges.
     if let Some(split) = layout.split {
-        split.paint(canvas, app.laps_split.look(), &SplitStyle::standard());
+        if !split.grip.intersect(reach).is_empty() || !split.divider.intersect(reach).is_empty() {
+            split.paint(canvas, app.laps_split.look(), &SplitStyle::standard());
+        }
     }
 
     if let Some(picker) = app.picker_layout() {
@@ -127,14 +152,15 @@ fn tabs(canvas: &mut Canvas, app: &App, tabs: &Tabs, hovered: Option<Target>) {
         &style,
         ButtonState::Idle,
     );
-    controls::button(
+    controls::styled_check_box(
         canvas,
         &app.text,
         tabs.chime,
         app.chime_label(),
-        &theme::chip(),
+        !app.session.muted,
         app.buttons
             .state(&Target::Chime, hovered.as_ref(), app.clock_controls_ready()),
+        &controls::CheckBoxStyle::standard(),
     );
 }
 
@@ -260,26 +286,43 @@ fn dial(canvas: &mut Canvas, app: &App, face: &Face, accent: u32) {
             (theme::role_dial_tick(), theme::role_dial_tick_strong()),
         );
     }
+    let sweep = layout::sweep_of(app, face);
     art::arc(
         canvas,
         face.ring,
         theme::dial_thickness(),
         0.0,
-        layout::sweep_of(app, face),
+        sweep,
         accent,
     );
     if app.tab == Tab::Stopwatch {
+        let high_contrast = seeddesk_ui::appearance::high_contrast();
         let mut cache = app.lap_cache.borrow_mut();
         cache.update(&app.session.stopwatch.laps, face.ring.width);
         for angle in cache.angles() {
-            art::mark(
-                canvas,
-                face.ring,
-                theme::dial_thickness(),
-                angle,
-                theme::LAP_MARK_TURNS,
-                theme::role_dial_lap(),
-            );
+            if high_contrast && angle <= sweep {
+                // Cut a contrasting notch across the solid high-contrast arc
+                // so lap marks never vanish into bright foreground ink.
+                canvas.inked(seeddesk_ui::appearance::Ink::Fill, |canvas| {
+                    art::mark(
+                        canvas,
+                        face.ring,
+                        theme::dial_thickness(),
+                        angle,
+                        theme::LAP_MARK_TURNS,
+                        theme::role_background(),
+                    );
+                });
+            } else {
+                art::mark(
+                    canvas,
+                    face.ring,
+                    theme::dial_thickness(),
+                    angle,
+                    theme::LAP_MARK_TURNS,
+                    theme::role_dial_lap(),
+                );
+            }
         }
     }
 }
@@ -388,17 +431,17 @@ pub fn with_hundredths(millis: format::Millis) -> String {
     )
 }
 
-pub fn status_bar(app: &App, area: Rect) -> StatusLine {
+pub fn status_bar(app: &App, area: Rect, retry_reserve: i32) -> StatusLine {
     status_line::lay_out(
         &app.text,
         area,
-        Line::new(app.status()).keep(layout::compute(app).retry.width),
+        Line::new(app.status()).keep(retry_reserve),
         &Style::standard(),
     )
 }
 
-fn status(canvas: &mut Canvas, app: &App, area: Rect) {
-    status_bar(app, area).paint(canvas, &app.text);
+fn status(canvas: &mut Canvas, app: &App, area: Rect, retry_reserve: i32) {
+    status_bar(app, area, retry_reserve).paint(canvas, &app.text);
 }
 
 #[cfg(test)]
@@ -1063,5 +1106,94 @@ mod tests {
         assert_eq!(with_hundredths(4_250), "00:04.25");
         assert_eq!(with_hundredths(0), "00:00.00");
         assert_eq!(with_hundredths(3_600_000 + 1_230), "1:00:01.23");
+    }
+
+    #[test]
+    fn high_contrast_dial_track_arc_and_lap_marks_are_distinct_in_dark_and_light() {
+        use seeddesk_ui::appearance::{self, theme::ThemeName};
+        for theme_name in ["original", "paper"] {
+            let _guard = fixture::AppearanceGuard::with(|snapshot| {
+                snapshot.preferences.theme = ThemeName::new(theme_name).unwrap();
+                snapshot.preferences.high_contrast = true;
+            });
+            let mut app = fixture::app(&format!("hc-dial-{theme_name}"));
+            app.act(Action::StartStop);
+            // Put one lap at 15 s (90° right, inside the 30 s filled arc) and stop at 30 s (180°).
+            app.now = 15 * SECOND;
+            app.act(Action::Lap);
+            app.now = 30 * SECOND;
+            let mut window = fixture::window(app);
+            let layout = layout::compute(&window.app);
+            let ring = layout.faces[0].ring;
+            let frame = window.repaint();
+            let bg = frame.at(2, 2);
+
+            let cx = ring.centre_x();
+            let cy = ring.centre_y();
+            let outer_r = ring.width.min(ring.height) / 2;
+            let thick = theme::dial_thickness();
+            let inner_r = outer_r - thick;
+
+            // Unused left side of the track (270°): ring center stays at low-contrast Fill
+            // ink (never washed out to bright Text ink), while outer/inner edges draw distinct
+            // outline pixels differing from that interior fill.
+            let expected_fill =
+                appearance::presented_argb(theme::role_dial_track(), appearance::Ink::Fill);
+            let wrong_text_wash =
+                appearance::presented_argb(theme::role_dial_track(), appearance::Ink::Text);
+            let mid_left = frame.at(cx - inner_r - thick / 2, cy);
+            assert_eq!(
+                mid_left, expected_fill,
+                "{theme_name}: high-contrast track interior must use Ink::Fill instead of Ink::Text wash ({wrong_text_wash:#010x})"
+            );
+            assert_ne!(mid_left, wrong_text_wash);
+            let left_band = crate::geom::Rect::new(cx - outer_r - 1, cy - 2, thick + 2, 5);
+            let outline_pixels = (left_band.x..left_band.right())
+                .filter(|&x| {
+                    let pixel = frame.at(x, cy);
+                    pixel != bg && pixel != expected_fill
+                })
+                .count();
+            assert!(
+                outline_pixels > 0,
+                "{theme_name}: high-contrast unused track must show visible outline pixels"
+            );
+
+            // Filled right side at 15 s (90°, exact lap mark) vs 10 s (60°, plain arc):
+            // the lap mark must cut a contrasting notch into the filled arc.
+            let plain_angle = std::f64::consts::FRAC_PI_3;
+            let mid_r = f64::from(inner_r + thick / 2);
+            let px = (f64::from(cx) + mid_r * plain_angle.sin()).round() as i32;
+            let py = (f64::from(cy) - mid_r * plain_angle.cos()).round() as i32;
+            let arc_colour = frame.at(px, py);
+            assert_ne!(
+                arc_colour, bg,
+                "{theme_name}: filled arc must differ from window background"
+            );
+
+            let lap_patch = crate::geom::Rect::new(cx + inner_r, cy - 3, thick, 7);
+            let mut notch_pixels = 0;
+            for y in lap_patch.y..lap_patch.bottom() {
+                for x in lap_patch.x..lap_patch.right() {
+                    if frame.at(x, y) != arc_colour {
+                        notch_pixels += 1;
+                    }
+                }
+            }
+            assert!(
+                notch_pixels > 0,
+                "{theme_name}: lap mark inside filled arc must stand out under high contrast"
+            );
+            assert!(appearance::high_contrast());
+        }
+    }
+
+    #[test]
+    fn a_stopped_stopwatch_with_hundredths_is_painted_whole() {
+        let mut app = fixture::lapped("dump-stopped-stopwatch", 4);
+        app.now = 28_470;
+        app.act(Action::StartStop);
+        assert_eq!(app.face_text(), "00:28.47");
+        painted_whole(app);
     }
 }

@@ -16,11 +16,12 @@ use crate::shared::{
     number_field::{self, Format, NumberField, NumberStyle, Part},
     text::Text,
     wait::{Forever, Interest, Once, Shared, Wake},
-    watch::Watcher,
+    watch::{Watched, Watcher},
     widget::WidgetSource,
     widget_source,
 };
 use crate::theme::{self, Style};
+use seeddesk_app_ui::search::{Query, Rank};
 use seeddesk_ui::{ButtonState, TextFieldKey, TextFieldModifiers};
 use std::{
     cell::{Ref, RefCell},
@@ -114,6 +115,11 @@ impl RowKind {
             self,
             RowKind::Text | RowKind::Warning | RowKind::Heading | RowKind::GroupHeading
         )
+    }
+
+    /// A dropdown without a single answer: there is nothing to open.
+    pub fn offers_nothing(&self) -> bool {
+        matches!(self, RowKind::Dropdown(row) if row.options.is_empty())
     }
 
     pub const fn is_heading(&self) -> bool {
@@ -303,7 +309,8 @@ pub trait Model: Send + 'static {
     fn action(&mut self, action: Action);
     fn refresh(&mut self);
     /// Files watched to trigger immediate refresh instead of polling every [`REFRESH_EVERY`];
-    /// return empty for models that query services without file notifications.
+    /// return empty for models that query services without file notifications. Asked again after
+    /// every refresh and action, so the files may follow from what was read.
     fn followed(&self) -> Vec<PathBuf> {
         Vec::new()
     }
@@ -313,7 +320,8 @@ pub trait Model: Send + 'static {
         None
     }
     /// Poll interval override when not following files (e.g. shorter during enrollment; None
-    /// disables idle timer refreshes). Polled no faster than press checks.
+    /// disables idle timer refreshes). Polled no faster than press checks, and not at all while
+    /// the form is hidden ([`App::set_shown`]) with nothing unsaved.
     fn refresh_within(&self) -> Option<Duration> {
         Some(REFRESH_EVERY)
     }
@@ -325,27 +333,66 @@ pub const REFRESH_EVERY: Duration = Duration::from_secs(2);
 /// files are watched or watching fails.
 struct Refreshing {
     following: Option<Watcher>,
+    followed: BTreeMap<PathBuf, Option<Watched>>,
+    /// A file was followed only after the model last read it, so a change in between went
+    /// unnoticed: the model reads once more.
+    reread: bool,
     last: Instant,
 }
 
 impl Refreshing {
     fn of(model: &dyn Model, now: Instant) -> Self {
-        let followed = model.followed();
-        let following = if followed.is_empty() {
-            None
-        } else {
-            Watcher::new()
-                .and_then(|watcher| {
-                    for path in &followed {
-                        watcher.file(path)?;
-                    }
-                    Ok(watcher)
-                })
-                .ok()
-        };
-        Self {
-            following,
+        let mut refreshing = Self {
+            following: None,
+            followed: BTreeMap::new(),
+            reread: false,
             last: now,
+        };
+        refreshing.follow(model);
+        // The first refresh comes after this and reads them all.
+        refreshing.reread = false;
+        refreshing
+    }
+
+    /// Follow the files the model reads now, which may differ from those it read before.
+    fn follow(&mut self, model: &dyn Model) {
+        let files = model.followed();
+        if files.len() == self.followed.len()
+            && files.iter().all(|path| self.followed.contains_key(path))
+        {
+            return;
+        }
+        if self.following.is_none() {
+            // Watching that failed or stopped is not tried again: the timer
+            // refreshes from then on.
+            self.following = self
+                .followed
+                .is_empty()
+                .then(Watcher::new)
+                .and_then(Result::ok);
+        }
+        let Some(watcher) = &self.following else {
+            self.followed = files.into_iter().map(|path| (path, None)).collect();
+            return;
+        };
+        let mut before = std::mem::take(&mut self.followed);
+        let mut failed = false;
+        for path in files {
+            if self.followed.contains_key(&path) {
+                continue;
+            }
+            let watched = before.remove(&path).flatten().or_else(|| {
+                self.reread = true;
+                watcher.file(&path).ok()
+            });
+            failed |= watched.is_none();
+            self.followed.insert(path, watched);
+        }
+        for watched in before.into_values().flatten() {
+            watcher.forget(watched);
+        }
+        if failed || self.followed.is_empty() {
+            self.following = None;
         }
     }
 
@@ -355,6 +402,9 @@ impl Refreshing {
     }
 
     fn due_within(&mut self, now: Instant, within: Option<Duration>) -> bool {
+        if std::mem::take(&mut self.reread) {
+            return true;
+        }
         if let Some(watcher) = &self.following {
             let changed = watcher.changes().is_ok_and(|changes| !changes.is_empty());
             if !watcher.stopped() {
@@ -382,6 +432,9 @@ impl Refreshing {
     /// How long the actor may sleep before its next timed refresh, or `None`
     /// when a live file watcher or idle model needs no periodic wakeup.
     fn next_wait(&self, now: Instant, within: Option<Duration>) -> Option<Duration> {
+        if self.reread {
+            return Some(Duration::ZERO);
+        }
         if self
             .following
             .as_ref()
@@ -425,11 +478,47 @@ fn publish(replies: &Shared<Option<Reply>>, reply: Reply, wake: &dyn Fn()) {
     wake();
 }
 
+/// The actor's side of the form's answers, holding the last one so that a refresh that found
+/// nothing new wakes nobody.
+struct Publisher {
+    answers: Arc<Shared<Option<Reply>>>,
+    last: Option<Reply>,
+}
+
+impl Publisher {
+    /// Answer an operation, which the form waits for whatever it changed.
+    fn answer(&mut self, sequence: u64, model: &dyn Model, wake: &dyn Fn()) {
+        self.send((sequence, model.view(), model.unsaved()), wake);
+    }
+
+    /// Report a refresh nobody asked for, only when it shows something else.
+    fn refreshed(&mut self, sequence: u64, model: &dyn Model, wake: &dyn Fn()) {
+        let reply = (sequence, model.view(), model.unsaved());
+        if self.last.as_ref() != Some(&reply) {
+            self.send(reply, wake);
+        }
+    }
+
+    fn send(&mut self, reply: Reply, wake: &dyn Fn()) {
+        self.last = Some(reply.clone());
+        publish(&self.answers, reply, wake);
+    }
+}
+
+/// Whether the person can see the form, told to its actor.
+struct Visibility {
+    shown: AtomicBool,
+    /// The form came back into view and has not been read again since.
+    returned: AtomicBool,
+}
+
 // Only measurements are retained: labels stay owned by the model's view.
 #[derive(Default)]
 struct Measurements {
     metrics: Vec<i32>,
     rows: Vec<MeasuredRow>,
+    /// How tall a line of text is, for keeping the same line in view when the text size changes.
+    line: i32,
     source_offset: usize,
     offset: usize,
     measured: usize,
@@ -437,30 +526,52 @@ struct Measurements {
 struct MeasuredRow {
     key: (u8, u8, usize, u64),
     lines: usize,
+    /// How wide the row is, without its indent.
+    width: i32,
     /// How tall the row is, with the room left above it ([`Self::lead`]).
     height: i32,
     /// Top spacing counted in height; separates adjacent radio groups so they do not read as one
     /// list.
     lead: i32,
-    start: usize,
-    units: usize,
+    /// Where the row starts in the form's content, in pixels.
+    start: i32,
+}
+impl MeasuredRow {
+    /// The row itself, without the room above it.
+    const fn top(&self) -> i32 {
+        self.start + self.lead
+    }
+    const fn end(&self) -> i32 {
+        self.start + self.height
+    }
 }
 impl Measurements {
-    fn anchor(&self) -> (usize, usize) {
-        let index = self
-            .rows
-            .partition_point(|row| row.start <= self.offset)
-            .saturating_sub(1);
+    fn first_at(&self, offset: i32) -> usize {
+        self.rows
+            .partition_point(|row| row.start <= offset)
+            .saturating_sub(1)
+    }
+    fn anchor(&self) -> (usize, i32) {
+        let offset = length(self.offset);
+        let index = self.first_at(offset);
         (
             index,
             self.rows
                 .get(index)
-                .map_or(0, |row| self.offset.saturating_sub(row.start)),
+                .map_or(0, |row| (offset - row.start).max(0)),
         )
     }
-    fn total(&self) -> usize {
-        self.rows.last().map_or(0, |row| row.start + row.units)
+    fn total(&self) -> i32 {
+        self.rows.last().map_or(0, MeasuredRow::end)
     }
+}
+
+fn length(pixels: usize) -> i32 {
+    i32::try_from(pixels).unwrap_or(i32::MAX)
+}
+
+fn offset_of(pixels: i32) -> usize {
+    usize::try_from(pixels).unwrap_or(0)
 }
 
 pub struct App {
@@ -477,8 +588,8 @@ pub struct App {
     pub pressed: Option<String>,
     personal: Option<press::PersonalPress>,
     press_notice: Option<&'static str>,
-    /// How far the form is scrolled, in rows and oversized text lines. Its
-    /// scrollbar's thumb while the pointer holds it.
+    /// How far the form is scrolled, in pixels. Its scrollbar's thumb while the
+    /// pointer holds it.
     pub scroll: ScrollView,
     pub style: Style,
     theme_style: Option<fn() -> Style>,
@@ -491,6 +602,9 @@ pub struct App {
     presentation_replies: Arc<Shared<Option<Reply>>>,
     pub(crate) sequence: u64,
     acknowledged: u64,
+    /// The model has answered since the form opened, which it first does once it has read what it
+    /// shows ([`App::loaded`]).
+    loaded: bool,
     close_waiting: bool,
     /// Enclosing window confirmed "Don't save": suppresses this form's unsaved-changes check
     /// regardless of model state until that close attempt is withdrawn.
@@ -503,10 +617,11 @@ pub struct App {
     busy: Option<u64>,
     cancel: Arc<AtomicBool>,
     actor_wake: Option<Arc<Wake>>,
+    visibility: Arc<Visibility>,
     unstable: BTreeMap<String, Instant>,
     measurements: RefCell<Measurements>,
-    /// Accumulates fractional touchpad scroll separately from scroll position (which layout resets)
-    /// so slow strokes add up.
+    /// Adds slow touchpad strokes over an open list or picker up to whole rows; the form itself
+    /// follows the fingers by the pixel ([`ScrollView::wheel`]).
     wheel_rows: WheelAccumulator,
     wheel_destination: Option<WheelDestination>,
     pub(crate) command_ids: RefCell<crate::shared::commands::Identities<crate::commands::Binding>>,
@@ -570,6 +685,7 @@ impl App {
         let presentation_request = app.presentation_request.clone();
         let presentation_replies = app.presentation_replies.clone();
         let done = app.actor_done.clone();
+        let visibility = app.visibility.clone();
         std::thread::spawn(move || {
             struct Finished {
                 done: Arc<AtomicBool>,
@@ -586,13 +702,15 @@ impl App {
             // before Finished publishes completion while unwinding.
             let mut model = model;
             let mut refreshing = Refreshing::of(model.as_ref(), Instant::now());
+            let wake_form = finished.wake.as_ref();
             model.refresh();
+            refreshing.follow(model.as_ref());
             let mut sequence = 0;
-            publish(
-                &answers,
-                (sequence, model.view(), model.unsaved()),
-                finished.wake.as_ref(),
-            );
+            let mut publisher = Publisher {
+                answers,
+                last: None,
+            };
+            publisher.answer(sequence, model.as_ref(), wake_form);
             while !stopped.load(Ordering::Acquire) {
                 if let Some(wake) = &actor_wake {
                     let _ = wake.clear();
@@ -604,7 +722,8 @@ impl App {
                     // Rebuild cached model presentation only. This invokes neither
                     // refresh nor action, and acknowledges no new user operation.
                     let reply = presentation_reply(model.as_ref(), sequence, &preferences);
-                    publish(&presentation_replies, reply, finished.wake.as_ref());
+                    publisher.last = Some(reply.clone());
+                    publish(&presentation_replies, reply, wake_form);
                     continue;
                 }
                 match requests.try_recv() {
@@ -614,37 +733,43 @@ impl App {
                         if stopped.load(Ordering::Acquire) {
                             break;
                         }
-                        publish(
-                            &answers,
-                            (sequence, model.view(), model.unsaved()),
-                            finished.wake.as_ref(),
-                        );
+                        refreshing.follow(model.as_ref());
+                        publisher.answer(sequence, model.as_ref(), wake_form);
                         continue;
                     }
                     Err(mpsc::TryRecvError::Disconnected) => break,
                     Err(mpsc::TryRecvError::Empty) => {}
                 }
-                if refreshing.due_within(Instant::now(), model.refresh_within()) {
+                // Nobody sees a hidden form, so it looks at nothing on its own —
+                // except while something is unsaved: the window asks about that
+                // before closing, so a save finishing meanwhile has to be heard.
+                let watching =
+                    visibility.shown.load(Ordering::Acquire) || model.unsaved().is_some();
+                let returned = visibility.returned.swap(false, Ordering::AcqRel);
+                if returned
+                    || (watching && refreshing.due_within(Instant::now(), model.refresh_within()))
+                {
                     model.refresh();
                     refreshing.refreshed(Instant::now());
                     if stopped.load(Ordering::Acquire) {
                         break;
                     }
-                    publish(
-                        &answers,
-                        (sequence, model.view(), model.unsaved()),
-                        finished.wake.as_ref(),
-                    );
+                    refreshing.follow(model.as_ref());
+                    publisher.refreshed(sequence, model.as_ref(), wake_form);
                     continue;
                 }
                 if let Some(wake) = &actor_wake {
                     let mut watched = Vec::with_capacity(2);
                     watched.push((wake.as_fd(), Interest::Readable));
-                    if let Some(fd) = refreshing.watcher_fd() {
+                    if let Some(fd) = refreshing.watcher_fd().filter(|_| watching) {
                         watched.push((fd, Interest::Readable));
                     }
-                    let result = match refreshing.next_wait(Instant::now(), model.refresh_within())
-                    {
+                    let next = if watching {
+                        refreshing.next_wait(Instant::now(), model.refresh_within())
+                    } else {
+                        None
+                    };
+                    let result = match next {
                         Some(duration) if duration.is_zero() => continue,
                         Some(duration) => {
                             let bound = Once::after(duration);
@@ -663,11 +788,8 @@ impl App {
                             if stopped.load(Ordering::Acquire) {
                                 break;
                             }
-                            publish(
-                                &answers,
-                                (sequence, model.view(), model.unsaved()),
-                                finished.wake.as_ref(),
-                            );
+                            refreshing.follow(model.as_ref());
+                            publisher.answer(sequence, model.as_ref(), wake_form);
                         }
                         Err(mpsc::RecvTimeoutError::Timeout) => {}
                         Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -737,6 +859,7 @@ impl App {
             presentation_replies: Arc::new(Shared::new(None)),
             sequence: 0,
             acknowledged: 0,
+            loaded: false,
             close_waiting: false,
             parent_discarded: false,
             actor_done: Arc::new(AtomicBool::new(false)),
@@ -747,6 +870,10 @@ impl App {
             busy: None,
             cancel,
             actor_wake: None,
+            visibility: Arc::new(Visibility {
+                shown: AtomicBool::new(true),
+                returned: AtomicBool::new(false),
+            }),
             unstable: BTreeMap::new(),
             measurements: RefCell::new(Measurements::default()),
             wheel_rows: WheelAccumulator::new(),
@@ -802,6 +929,18 @@ impl App {
         if let Some(wake) = &self.actor_wake {
             let _ = wake.wake();
         }
+    }
+
+    /// Whether the person can see the form. A hidden form carries out what it is asked but looks
+    /// at nothing on its own; coming back into view it reads everything again at once.
+    pub fn set_shown(&mut self, shown: bool) {
+        if self.visibility.shown.swap(shown, Ordering::AcqRel) == shown {
+            return;
+        }
+        if shown {
+            self.visibility.returned.store(true, Ordering::Release);
+        }
+        self.wake_actor();
     }
 
     /// Rebuild model-owned labels from cached data after a locale/theme change.
@@ -862,6 +1001,7 @@ impl App {
         }
         let reply = self.replies.update(Option::take);
         if let Some(reply) = reply {
+            self.loaded = true;
             changed |= self.apply_reply(reply);
         }
         if self.close_waiting {
@@ -908,28 +1048,6 @@ impl App {
             } else {
                 self.view.notice.clone().or(view.notice)
             };
-        }
-        // Action IDs have room for a bounded 128-byte service resource
-        // name and its operation prefix.
-        if view.title.len() > 4096
-            || view
-                .notice
-                .as_ref()
-                .is_some_and(|notice| notice.len() > 4096)
-            || view.rows.len() > 128
-            || view.rows.iter().any(|r| {
-                r.label.len() > 4096
-                    || r.id.len() > 128
-                    || r.action_id.as_ref().is_some_and(|id| id.len() > 256)
-                    || matches!(&r.kind, RowKind::Dropdown(dropdown)
-                    if dropdown.options.len() > crate::dropdown::MAX_OPTIONS
-                        || dropdown.placeholder.len() > 4096
-                        || dropdown.options.iter().any(|option| {
-                            option.label.len() > 4096 || option.id.len() > 256
-                        }))
-            })
-        {
-            return false;
         }
         let question_changed = self.leaving.refresh_language_with_unsaved(unsaved);
         if view == self.view {
@@ -1064,12 +1182,17 @@ impl App {
     pub fn wrapped(&self, value: &str, width: i32) -> Vec<String> {
         crate::shared::text::wrap(&self.text, value, width, theme::body_pixels())
     }
-    pub fn wrapped_row(&self, row: &Row, width: i32) -> Vec<String> {
-        if row.kind == RowKind::GroupHeading {
-            crate::shared::text::wrap(&self.text, &row.label, width, theme::group_heading_pixels())
-        } else {
-            self.wrapped(&row.label, width)
+    /// The size a row's words are drawn in. A warning's bold words are as wide as regular ones
+    /// ([`Text::bold`]), so the size alone decides where a row wraps.
+    pub fn words_pixels(row: &Row) -> f32 {
+        match row.kind {
+            RowKind::GroupHeading => theme::group_heading_pixels(),
+            RowKind::Heading => theme::heading_pixels(),
+            _ => theme::body_pixels(),
         }
+    }
+    pub fn wrapped_row(&self, row: &Row, width: i32) -> Vec<String> {
+        crate::shared::text::wrap(&self.text, &row.label, width, Self::words_pixels(row))
     }
     pub fn line_of(row: &Row) -> i32 {
         if row.kind == RowKind::GroupHeading {
@@ -1091,25 +1214,24 @@ impl App {
         }
     }
     fn measurements(&self) -> Ref<'_, Measurements> {
-        let room = (self.content_bottom() - self.current_style().content_top()).max(1);
+        let line = theme::line_height();
         let metrics = vec![
             crate::shared::field_input::Metrics::layout_key(&self.text) as i32,
             self.text.scale(),
-            self.width,
-            self.current_style().side_margin(),
+            self.content_width(),
             theme::row_padding(),
             theme::choice_inset(),
             theme::body_pixels().to_bits() as i32,
             theme::heading_pixels().to_bits() as i32,
-            theme::line_height(),
+            line,
             theme::text_row_extra(),
             theme::heading_row_extra(),
             theme::button_row_extra(),
             theme::field_row_extra(),
             theme::group_heading_pixels().to_bits() as i32,
             theme::group_heading_row_extra(),
-            room,
             theme::row_gap(),
+            theme::button_minimum_width(),
         ];
         let raw = self.scroll.offset();
         let mut cache = self.measurements.borrow_mut();
@@ -1118,8 +1240,8 @@ impl App {
             cache.offset = raw;
         }
         let anchor = cache.anchor();
-        let rewrap = cache.metrics.get(..15) != Some(&metrics[..15]);
-        let mut changed = cache.metrics != metrics || cache.rows.len() != self.view.rows.len();
+        let rewrap = cache.metrics != metrics;
+        let mut changed = rewrap || cache.rows.len() != self.view.rows.len();
         let mut start = 0;
         for (index, row) in self.view.rows.iter().enumerate() {
             let kind = match row.kind {
@@ -1138,13 +1260,17 @@ impl App {
             let mut hash = std::collections::hash_map::DefaultHasher::new();
             row.label.hash(&mut hash);
             let key = (kind, row.indent, row.label.len(), hash.finish());
-            let lines = if !rewrap && cache.rows.get(index).is_some_and(|old| old.key == key) {
-                cache.rows[index].lines
-            } else {
+            let kept = cache
+                .rows
+                .get(index)
+                .filter(|old| !rewrap && old.key == key)
+                .map(|old| (old.lines, old.width));
+            let (lines, width) = kept.unwrap_or_else(|| {
                 changed = true;
                 cache.measured += 1;
-                self.wrapped_row(row, self.label_width(row)).len()
-            };
+                let words = self.wrapped_row(row, self.label_width(row));
+                (words.len(), self.width_of(row, &words))
+            });
             let extra = match kind {
                 0 => theme::text_row_extra(),
                 1 => theme::heading_row_extra(),
@@ -1157,21 +1283,18 @@ impl App {
             } else {
                 0
             };
-            let height = lines as i32 * Self::line_of(row) + extra + lead;
-            let units = if (kind <= 1 || kind == 10) && height > room {
-                lines.max(1)
-            } else {
-                1
-            };
+            if index > 0 {
+                start += theme::row_gap();
+            }
             let measured = MeasuredRow {
                 key,
                 lines,
-                height,
+                width,
+                height: lines as i32 * Self::line_of(row) + extra + lead,
                 lead,
                 start,
-                units,
             };
-            start += units;
+            start = measured.end();
             if index < cache.rows.len() {
                 cache.rows[index] = measured;
             } else {
@@ -1180,13 +1303,42 @@ impl App {
         }
         cache.rows.truncate(self.view.rows.len());
         if changed {
-            cache.offset = cache.rows.get(anchor.0).map_or(start, |row| {
-                row.start + anchor.1.min(row.units.saturating_sub(1))
-            });
+            // The line at the top of the form stays there, however tall lines are now.
+            let (index, into) = anchor;
+            let into = if cache.line > 0 && cache.line != line {
+                (i64::from(into) * i64::from(line) / i64::from(cache.line)) as i32
+            } else {
+                into
+            };
+            let offset = cache
+                .rows
+                .get(index)
+                .map_or(start, |row| row.start + into.min(row.height));
+            cache.offset = offset_of(offset);
         }
+        cache.line = line;
         cache.metrics = metrics;
         drop(cache);
         self.measurements.borrow()
+    }
+    /// How wide the column of rows is: as wide as the window allows beside the margin and the
+    /// scrollbar's reserved gutter, and no wider than is comfortable to read. Everything that
+    /// places, draws, describes or hits a row starts from this.
+    pub fn content_width(&self) -> i32 {
+        let margin = self.current_style().side_margin();
+        let right = (self.width - margin).min(self.track_left() - theme::track_gap());
+        (right - margin).clamp(0, theme::content_maximum_width())
+    }
+    /// A button is as wide as its words need; every other row fills the column.
+    fn width_of(&self, row: &Row, words: &[String]) -> i32 {
+        let room = (self.content_width() - Self::indent(row)).max(0);
+        match (&row.kind, words) {
+            (RowKind::Button, [line]) => (self.text.measure(line, Self::words_pixels(row))
+                + theme::row_padding() * 2)
+                .max(theme::button_minimum_width())
+                .min(room),
+            _ => room,
+        }
     }
     pub fn label_height(&self, row: &Row) -> i32 {
         if let Some(index) = self
@@ -1217,11 +1369,7 @@ impl App {
         } else {
             0
         };
-        self.width
-            - self.current_style().side_margin() * 2
-            - Self::indent(row)
-            - theme::row_padding() * 2
-            - lead
+        self.content_width() - Self::indent(row) - theme::row_padding() * 2 - lead
     }
     #[cfg(test)]
     fn row_height(&self, row: &Row) -> i32 {
@@ -1236,89 +1384,101 @@ impl App {
                 _ => theme::field_row_extra(),
             }
     }
-    /// Ordinary rows are whole units; an oversized reading has one per line.
+    /// The rows' height and how much of it the form shows, in pixels.
     pub fn extent(&self) -> Extent {
-        let cache = self.measurements();
-        let room = cache.metrics[15];
-        let mut used = 0;
-        let mut fit = 0;
-        for row in cache.rows.iter().rev() {
-            if used + row.height <= room {
-                used += row.height + theme::row_gap();
-                fit += row.units;
-            } else {
-                if row.units > 1 {
-                    let extra = row.height - row.lines as i32 * theme::line_height();
-                    fit += ((room - used - extra).max(0) / theme::line_height()) as usize;
-                }
-                break;
-            }
-        }
-        Extent::new(cache.total(), fit.max(1))
+        Extent::pixels(
+            self.measurements().total(),
+            self.content_viewport().height.max(1),
+        )
     }
     fn sync_scroll(&mut self) {
         let offset = self.measurements().offset;
         let extent = self.extent();
-        self.scroll.set(offset, extent);
+        if offset == self.scroll.offset() {
+            self.scroll.clamp(extent);
+        } else {
+            self.scroll.set(offset, extent);
+        }
         let mut cache = self.measurements.borrow_mut();
         cache.source_offset = self.scroll.offset();
         cache.offset = self.scroll.offset();
     }
-    pub(crate) fn content_viewport(&self) -> Rect {
+    /// Where the rows are shown and can be pressed. A row reaching past either end is drawn,
+    /// described and hit only as far as it lies in here.
+    pub fn content_viewport(&self) -> Rect {
         let top = self.current_style().content_top();
         Rect::new(
             self.current_style().side_margin(),
             top,
-            self.width - self.current_style().side_margin() * 2,
+            self.content_width(),
             (self.content_bottom() - top).max(0),
         )
     }
-    pub(crate) fn visible_rect(&self, rect: Rect) -> Rect {
+    pub fn visible_rect(&self, rect: Rect) -> Rect {
         rect.intersect(self.content_viewport())
     }
-    pub fn scrollbar(&self) -> Scrollbar {
+    /// The scrollbar's place at the window's right edge, the same whether or not there is
+    /// anything to scroll, so that a bar appearing moves nothing.
+    fn track(&self) -> Rect {
         let top = self.current_style().content_top();
-        let track = Rect::new(
-            self.width - theme::track_inset(),
+        Rect::new(
+            self.track_left(),
             top,
-            theme::track_width(),
+            self.current_style().track_width(),
             (self.content_bottom() - top).max(1),
-        );
-        let offset = self.measurements().offset;
-        ScrollView::at(offset).bar(track, self.extent())
+        )
     }
+    fn track_left(&self) -> i32 {
+        self.width - theme::track_inset().max(self.current_style().track_width())
+    }
+    pub fn scrollbar(&self) -> Scrollbar {
+        let offset = self.measurements().offset;
+        ScrollView::at(offset).bar(self.track(), self.extent())
+    }
+    /// Every row any part of which is in view, where it stands. Its rectangle is the whole row;
+    /// [`Self::visible_rect`] is the part that shows.
     pub fn layout(&self) -> Vec<(usize, Rect)> {
-        let margin = self.current_style().side_margin();
+        let viewport = self.content_viewport();
         let furthest = self.extent().furthest();
         let cache = self.measurements();
-        let offset = cache.offset.min(furthest);
-        let first = cache
+        let offset = length(cache.offset.min(furthest));
+        cache
             .rows
-            .partition_point(|row| row.start <= offset)
-            .saturating_sub(1);
-        let mut y = self.current_style().content_top();
-        let bottom = self.content_bottom();
-        let mut layout = Vec::new();
-        for (index, row) in cache.rows.iter().enumerate().skip(first) {
-            if index == first && row.units > 1 {
-                y -= (offset - row.start) as i32 * theme::line_height();
-            }
-            if y >= bottom || (y + row.height > bottom && row.units == 1) {
-                break;
-            }
-            let indent = Self::indent(&self.view.rows[index]);
-            layout.push((
-                index,
-                Rect::new(
-                    margin + indent,
-                    y + row.lead,
-                    self.width - margin * 2 - indent,
-                    row.height - row.lead,
-                ),
-            ));
-            y += row.height + theme::row_gap();
+            .iter()
+            .enumerate()
+            .skip(cache.first_at(offset))
+            .take_while(|(_, row)| row.start < offset + viewport.height)
+            .map(|(index, row)| {
+                let indent = Self::indent(&self.view.rows[index]);
+                (
+                    index,
+                    Rect::new(
+                        viewport.x + indent,
+                        viewport.y + row.top() - offset,
+                        row.width,
+                        row.height - row.lead,
+                    ),
+                )
+            })
+            .filter(|(_, rect)| rect.bottom() > viewport.y && rect.y < viewport.bottom())
+            .collect()
+    }
+    /// The row showing at a point, with its whole rectangle.
+    pub(crate) fn row_at(&self, x: f64, y: f64) -> Option<(usize, Rect)> {
+        if !self.content_viewport().holds(x, y) {
+            return None;
         }
-        layout
+        self.layout().into_iter().find(|(_, rect)| rect.holds(x, y))
+    }
+    /// The pointer, while it is on the rows themselves: an open list, picker or question over
+    /// them leaves nothing under it hovered.
+    pub(crate) fn pointer_on_rows(&self) -> Option<(f64, f64)> {
+        self.pointer.filter(|(x, y)| {
+            self.picker.is_none()
+                && self.dropdown.is_none()
+                && !self.leaving.asking()
+                && self.content_viewport().holds(*x, *y)
+        })
     }
     pub fn number_style(&self) -> NumberStyle {
         let palette = (self.current_style().palette)();
@@ -1338,12 +1498,10 @@ impl App {
     }
     fn focused_number(&self) -> Option<String> {
         let id = self.focus.as_ref()?;
-        let (index, _) = self
-            .layout()
-            .into_iter()
-            .find(|(index, _)| &self.view.rows[*index].id == id)?;
+        let index = self.view.rows.iter().position(|row| &row.id == id)?;
         let row = &self.view.rows[index];
         (matches!(row.kind, RowKind::Number(_))
+            && self.shown(index)
             && self.editable(row)
             && self.numbers.contains_key(id))
         .then(|| id.clone())
@@ -1357,27 +1515,25 @@ impl App {
     pub(crate) fn focus_row(&mut self, id: String) {
         if let Some(left) = self.focus.clone().filter(|left| *left != id) {
             if let Some(number) = self.numbers.get_mut(&left) {
+                let before = number.text().to_owned();
                 number.commit();
-                self.number_edited(left);
+                if number.text() != before {
+                    self.number_edited(left);
+                }
             }
         }
         self.focus = Some(id);
     }
+    /// Steps the number row under the pointer, only while it has the keyboard: over any other the
+    /// wheel scrolls the form, so scrolling past a number never changes it.
     pub fn wheel_number(&mut self, x: f64, y: f64, notches: i32) -> bool {
         // The form behind **Save changes?** stays as the question found it.
-        let Some(index) = self.hit(x, y).filter(|_| !self.leaving.asking()) else {
+        let Some((index, rect)) = self.row_at(x, y).filter(|_| !self.leaving.asking()) else {
             return false;
         };
         let row = self.view.rows[index].clone();
-        let Some(rect) = self
-            .layout()
-            .into_iter()
-            .find(|(i, _)| *i == index)
-            .map(|(_, r)| r)
-        else {
-            return false;
-        };
-        if !self.enabled(&row)
+        if self.focus.as_ref() != Some(&row.id)
+            || !self.enabled(&row)
             || self
                 .number_layout(&row, rect)
                 .is_none_or(|layout| layout.hit(x, y).is_none())
@@ -1392,10 +1548,7 @@ impl App {
     }
     pub const HIT_TEST: WidgetSource = widget_source!(HitTest);
     pub fn hit(&self, x: f64, y: f64) -> Option<usize> {
-        self.layout()
-            .into_iter()
-            .find(|(_, r)| r.holds(x, y))
-            .map(|(i, _)| i)
+        self.row_at(x, y).map(|(index, _)| index)
     }
     /// Unlike [`Self::enabled`], ignores the post-move pointer guard so keyboard typing and
     /// already-requested pastes still reach the aimed editor.
@@ -1406,13 +1559,14 @@ impl App {
         row.enabled
             && !self.close_waiting
             && !self.unstable.contains_key(&row.id)
+            && !row.kind.offers_nothing()
             && (!(row.kind.pressable() || matches!(row.kind, RowKind::Dropdown(_)))
                 || (self.busy.is_none() && self.deferred_edits.is_empty()))
     }
     pub fn state(&self, row: &Row) -> ButtonState {
         ButtonState::from_pointer(
             self.enabled(row),
-            self.pointer
+            self.pointer_on_rows()
                 .and_then(|(x, y)| self.hit(x, y))
                 .is_some_and(|i| self.view.rows[i].id == row.id),
             self.pressed.as_deref() == Some(&row.id),
@@ -1422,9 +1576,35 @@ impl App {
         if let Some(question) = self.leaving.question() {
             return question.hovered().map(|answer| question.state(answer));
         }
-        let i = self.pointer.and_then(|(x, y)| self.hit(x, y))?;
-        let row = &self.view.rows[i];
-        row.kind.pressable().then(|| self.state(row))
+        // What lies over the rows has the pointer: an answer of the open list, a day or step of
+        // the open picker, and never the button behind either.
+        if self.dropdown.is_some() {
+            let (_, _, list) = self.open_dropdown()?;
+            let (x, y) = self.pointer?;
+            return list.option_at(x, y).map(|_| ButtonState::Hovered);
+        }
+        if self.picker.is_some() {
+            let (picker, _) = self.open_picker()?;
+            return picker
+                .hovered()
+                .map(|target| ButtonState::from_pointer(picker.enabled(target), true, false));
+        }
+        let (x, y) = self.pointer_on_rows()?;
+        let (index, rect) = self.row_at(x, y)?;
+        let row = &self.view.rows[index];
+        match row.kind {
+            RowKind::Picker(_) => self
+                .picker_button(index, rect)
+                .filter(|button| button.holds(x, y))
+                .map(|button| self.picker_button_state(index, button)),
+            RowKind::Number(_) => self
+                .number_layout(row, rect)
+                .and_then(|layout| layout.hit(x, y))
+                .filter(|part| *part != Part::Text)
+                .map(|_| self.state(row)),
+            RowKind::Dropdown(_) => Some(self.state(row)),
+            _ => row.kind.pressable().then(|| self.state(row)),
+        }
     }
     pub(crate) fn send(&mut self, action: Action) {
         self.personal = None;
@@ -1538,9 +1718,7 @@ impl App {
             // for the next press, as a press on a row would.
             return Some(true);
         }
-        if !self.layout().iter().any(|(i, _)| *i == index) {
-            self.scroll_to(index);
-        }
+        self.scroll_to(index);
         if !matches!(self.view.rows[index].kind, RowKind::Choice(true)) {
             self.activate(index);
         }
@@ -1563,18 +1741,8 @@ impl App {
             .collect()
     }
 
-    pub fn field_start(&self, id: &str) -> usize {
-        let Some(field) = self.fields.get(id) else {
-            return 0;
-        };
-        let prefix = &field.text()[..field.caret()];
-        prefix
-            .char_indices()
-            .map(|(i, _)| i)
-            .chain(std::iter::once(prefix.len()))
-            .find(|i| self.text.measure(&prefix[*i..], 14.0) < self.width - 72)
-            .unwrap_or(0)
-    }
+    /// Answers whether the form had a use for the press. One on its text alone has none, and is the
+    /// window's to select that text with.
     pub fn press(&mut self, x: f64, y: f64) -> bool {
         self.personal = None;
         self.reset_wheel();
@@ -1598,37 +1766,38 @@ impl App {
             self.pressed = None;
             return true;
         }
-        if let Some(i) = self.hit(x, y) {
-            let row = self.view.rows[i].clone();
-            if self.enabled(&row) {
-                self.focus_row(row.id.clone());
-                self.pressed = Some(row.id.clone());
-                self.begin_personal_press(i, false);
-                let arrow = self
-                    .layout()
-                    .into_iter()
-                    .find(|(index, _)| *index == i)
-                    .and_then(|(_, rect)| self.number_layout(&row, rect))
-                    .and_then(|layout| layout.hit(x, y));
-                if let Some(part @ (Part::Up | Part::Down)) = arrow {
-                    if let Some(number) = self.numbers.get_mut(&row.id) {
-                        number.press(part);
-                    }
-                    self.number_edited(row.id.clone());
+        let Some((i, rect)) = self.row_at(x, y) else {
+            return false;
+        };
+        let row = self.view.rows[i].clone();
+        if self.enabled(&row) {
+            self.focus_row(row.id.clone());
+            self.pressed = Some(row.id.clone());
+            self.begin_personal_press(i, false);
+            let arrow = self
+                .number_layout(&row, rect)
+                .and_then(|layout| layout.hit(x, y));
+            if let Some(part @ (Part::Up | Part::Down)) = arrow {
+                if let Some(number) = self.numbers.get_mut(&row.id) {
+                    number.press(part);
                 }
-                if row.kind.is_field() {
-                    let start = self.field_start(&row.id);
-                    let field = self.fields.get_mut(&row.id).unwrap();
-                    field.place_caret(
-                        self.text
-                            .index_at_offset(&field.text()[start..], 14.0, (x - 30.0) as i32)
-                            + start,
-                        false,
-                    );
+                self.number_edited(row.id.clone());
+            }
+            if row.kind.is_field() {
+                let area = self.field_text_box(&row, rect);
+                if let Some(field) = self.fields.get_mut(&row.id) {
+                    let caret = crate::shared::field_input::View {
+                        field,
+                        text: &self.text,
+                        area,
+                        size: theme::body_pixels(),
+                    }
+                    .index_at(x);
+                    field.place_caret(caret, false);
                 }
             }
         }
-        true
+        row.kind.control()
     }
     pub fn release(&mut self, x: f64, y: f64) -> bool {
         if self.close_waiting {
@@ -1691,8 +1860,8 @@ impl App {
     pub fn resized(&mut self, width: i32, height: i32) {
         self.personal = None;
         self.pressed = None;
-        self.width = width.clamp(240, 2048);
-        self.height = height.clamp(160, 1600);
+        self.width = width.max(240);
+        self.height = height.max(160);
         self.sync_scroll();
         self.lay_out_question();
     }
@@ -1815,8 +1984,8 @@ impl App {
                     ..modifiers
                 },
             ),
-            Key::Up => (keys::Key::Left, modifiers),
-            Key::Down => (keys::Key::Right, modifiers),
+            Key::Up | Key::Field(TextFieldKey::Left) => (keys::Key::Left, modifiers),
+            Key::Down | Key::Field(TextFieldKey::Right) => (keys::Key::Right, modifiers),
             _ => return true,
         };
         let Some(question) = self.leaving.question_mut() else {
@@ -1827,6 +1996,7 @@ impl App {
         }
         true
     }
+    /// Turns an open picker or list by rows, or scrolls the form by as many lines of text.
     pub fn scroll_by(&mut self, rows: isize) -> bool {
         if let Some(handled) = self.picker_wheel(rows) {
             return handled;
@@ -1834,17 +2004,22 @@ impl App {
         if let Some(handled) = self.dropdown_wheel(rows) {
             return handled;
         }
-        self.pressed = None;
+        let line = isize::try_from(theme::line_height()).unwrap_or(1);
+        self.scroll_form(|scroll, extent| scroll.scroll_by(rows.saturating_mul(line), extent))
+    }
+    /// Scrolls the form itself, answering whether it moved. Rows that moved under a held button
+    /// are no longer the ones it was pressed on.
+    fn scroll_form(&mut self, scroll: impl FnOnce(&mut ScrollView, Extent) -> bool) -> bool {
         self.sync_scroll();
         let extent = self.extent();
-        if !self.scroll.scroll_by(rows, extent) {
-            // Pushing past either end keeps nothing for the way back.
-            self.wheel_rows.reset();
+        let moved = scroll(&mut self.scroll, extent);
+        if moved {
+            self.pressed = None;
         }
-        true
+        moved
     }
-    /// Accumulates sub-row touchpad strokes across packets into whole rows as long as the pointer
-    /// stays over the same form, list, calendar, or clock part.
+    /// Scrolls the form by the pixel. Over an open list or picker, sub-row touchpad strokes add
+    /// up to whole rows as long as the pointer stays over the same list, calendar or clock part.
     pub fn wheel(&mut self, wheel: Wheel) -> bool {
         if self.leaving.asking() {
             self.reset_wheel();
@@ -1859,8 +2034,13 @@ impl App {
             return rows != 0 && self.scroll_by(rows);
         };
         if self.wheel_destination.as_ref() != Some(&destination) {
-            self.wheel_rows.reset();
-            self.wheel_destination = Some(destination);
+            self.reset_wheel();
+            self.wheel_destination = Some(destination.clone());
+        }
+        if destination == WheelDestination::Form {
+            return self.scroll_form(|scroll, extent| {
+                scroll.wheel(wheel, offset_of(theme::wheel_notch()), 1.0, extent)
+            });
         }
         let rows = self.wheel_rows.distance(wheel, theme::WHEEL_ROWS, unit);
         rows != 0 && self.scroll_by(rows)
@@ -1907,18 +2087,190 @@ impl App {
     }
     fn reset_wheel(&mut self) {
         self.wheel_rows.reset();
+        self.scroll.reset_wheel();
         self.wheel_destination = None;
     }
+    /// The part of a row the keyboard works on, in the form's content: the box of a field, number
+    /// or dropdown, and the whole of any other row.
+    fn control_span(&self, index: usize) -> Option<(i32, i32)> {
+        let boxed = {
+            let kind = &self.view.rows.get(index)?.kind;
+            kind.is_field() || matches!(kind, RowKind::Number(_) | RowKind::Dropdown(_))
+        };
+        let cache = self.measurements();
+        let row = cache.rows.get(index)?;
+        if boxed {
+            let words = row.lines as i32 * theme::line_height();
+            Some((
+                row.top() + words + theme::field_gap(),
+                theme::field_height(),
+            ))
+        } else {
+            Some((row.top(), row.height - row.lead))
+        }
+    }
+    /// Whether enough of a row's control is in view for a key to act on it: half of it, or as
+    /// much as fills half the form.
+    pub(crate) fn shown(&self, index: usize) -> bool {
+        let Some((start, height)) = self.control_span(index) else {
+            return false;
+        };
+        let extent = self.extent();
+        let top = length(self.measurements().offset.min(extent.furthest()));
+        let room = length(extent.viewport);
+        let visible = (start + height).min(top + room) - start.max(top);
+        visible > 0 && visible * 2 >= height.min(room)
+    }
+    /// Brings a row into view, moving the form no further than that takes: a row wholly in view
+    /// moves nothing. A row under a heading brings the heading along when both fit, and of a row
+    /// taller than the form its control comes into view.
     pub(crate) fn scroll_to(&mut self, index: usize) {
         self.reset_wheel();
         self.sync_scroll();
-        let offset = self
-            .measurements()
-            .rows
-            .get(index)
-            .map_or(usize::MAX, |row| row.start);
         let extent = self.extent();
-        self.scroll.set(offset, extent);
+        let room = length(extent.viewport);
+        let Some((control, control_height)) = self.control_span(index) else {
+            return;
+        };
+        let (start, end) = {
+            let cache = self.measurements();
+            let row = &cache.rows[index];
+            let (top, end) = (row.top(), row.end());
+            if end - top > room {
+                let seen = length(self.scroll.offset());
+                if control_height > room
+                    && control <= seen
+                    && control + control_height >= seen + room
+                {
+                    return;
+                }
+                (control, control + control_height)
+            } else {
+                if self
+                    .scroll
+                    .shows(offset_of(top), offset_of(end - top), extent)
+                {
+                    return;
+                }
+                let start = (0..index)
+                    .rev()
+                    .take_while(|above| self.view.rows[*above].kind.is_heading())
+                    .map(|above| cache.rows[above].top())
+                    .take_while(|start| end - start <= room)
+                    .last();
+                (start.unwrap_or(top), end)
+            }
+        };
+        let margin = theme::row_gap().min((room - (end - start)) / 2).max(0);
+        let top = (start - margin).max(0);
+        self.scroll
+            .reveal(offset_of(top), offset_of(end + margin - top), extent);
+    }
+    /// Whether the rows are what the model read, rather than what it could say before it read
+    /// anything.
+    #[must_use]
+    pub const fn loaded(&self) -> bool {
+        self.loaded
+    }
+
+    /// Brings the row or heading `setting` names into view and gives the keyboard to it, or to the
+    /// first control under the heading that can be used. Answers whether the form has one.
+    pub fn reveal_setting(&mut self, setting: &str) -> bool {
+        let Some(found) = self.row_named(setting) else {
+            return false;
+        };
+        if let Some(control) = self.control_to_use(found) {
+            let id = self.view.rows[control].id.clone();
+            self.focus_row(id);
+            self.scroll_to(control);
+        }
+        // Last, so that what the person looked for is in view even where its control is not.
+        self.scroll_to(found);
+        true
+    }
+
+    /// The row whose label answers `setting` best: the same words, then a label beginning with
+    /// them, then one holding them all; or else a heading `setting` is a longer name for, as
+    /// "Pointer swing" is for "Swing".
+    fn row_named(&self, setting: &str) -> Option<usize> {
+        use std::cmp::Reverse;
+        let wanted = Query::new(setting);
+        if wanted.is_empty() {
+            return None;
+        }
+        let rows = || {
+            self.view
+                .rows
+                .iter()
+                .enumerate()
+                .filter(|(_, row)| row.kind.is_heading() || row.kind.control())
+        };
+        rows()
+            .filter_map(|(index, row)| {
+                let rank = wanted.rank(&row.label).filter(Rank::begins_words)?;
+                Some((rank, Reverse(index)))
+            })
+            .max()
+            .map(|(_, Reverse(index))| index)
+            .or_else(|| {
+                rows()
+                    .filter(|(_, row)| row.kind.is_heading())
+                    .filter_map(|(index, row)| {
+                        let heading = Query::new(&row.label);
+                        (!heading.is_empty()
+                            && heading
+                                .rank(setting)
+                                .is_some_and(|rank| rank.begins_words()))
+                        .then(|| (heading.words().len(), Reverse(index)))
+                    })
+                    .max()
+                    .map(|(_, Reverse(index))| index)
+            })
+    }
+
+    /// The control a person looking for the row at `found` wants: the row itself, or the first one
+    /// under a heading, where one of several answers stands for the chosen one.
+    fn control_to_use(&self, found: usize) -> Option<usize> {
+        let rows = &self.view.rows;
+        let usable = |row: &Row| row.enabled && row.kind.control() && !row.kind.offers_nothing();
+        if !rows[found].kind.is_heading() {
+            return usable(&rows[found]).then_some(found);
+        }
+        let group = rows[found].kind == RowKind::GroupHeading;
+        let first = rows
+            .iter()
+            .enumerate()
+            .skip(found + 1)
+            .take_while(|(_, row)| match row.kind {
+                RowKind::GroupHeading => false,
+                RowKind::Heading => group,
+                _ => true,
+            })
+            .find(|(_, row)| usable(row))?;
+        let (index, row) = first;
+        if row.group.is_none() {
+            return Some(index);
+        }
+        rows.iter()
+            .enumerate()
+            .skip(index)
+            .take_while(|(_, other)| other.group == row.group)
+            .find(|(_, other)| usable(other) && other.kind == RowKind::Choice(true))
+            .map(|(chosen, _)| chosen)
+            .or(Some(index))
+    }
+
+    /// Back to the form's first row, whatever is open over it.
+    pub fn scroll_to_start(&mut self) {
+        self.reset_wheel();
+        self.sync_scroll();
+        self.scroll.reset();
+    }
+    fn scroll_to_end(&mut self) {
+        self.reset_wheel();
+        self.sync_scroll();
+        let extent = self.extent();
+        self.scroll.set(extent.furthest(), extent);
     }
     pub fn key(&mut self, key: Key, modifiers: TextFieldModifiers, typed: Option<&str>) -> bool {
         self.personal = None;
@@ -1947,6 +2299,7 @@ impl App {
                 _ => None,
             };
             let number = self.numbers.get_mut(&id).expect("a focused number row");
+            let before = number.text().to_owned();
             let answered = match (stepped, key) {
                 (Some(stepped), _) => number.key(stepped).is_some(),
                 (None, Key::Escape) => number.revert(),
@@ -1961,7 +2314,9 @@ impl App {
                 _ => false,
             };
             if answered {
-                self.number_edited(id);
+                if number.text() != before {
+                    self.number_edited(id);
+                }
                 return true;
             }
         }
@@ -1998,20 +2353,33 @@ impl App {
             });
             let index = candidates[next];
             self.focus_row(self.view.rows[index].id.clone());
-            if !self.layout().iter().any(|(i, _)| *i == index) {
-                self.scroll_to(index);
-            }
+            self.scroll_to(index);
             return true;
         }
+        // Home and End belong to a line being typed; anywhere else they walk the form.
+        let typing = self
+            .focus
+            .as_ref()
+            .is_some_and(|id| self.fields.contains_key(id) || self.numbers.contains_key(id));
+        let key = match key {
+            Key::Field(TextFieldKey::Home) if !typing => Key::Home,
+            Key::Field(TextFieldKey::End) if !typing => Key::End,
+            key => key,
+        };
         match key {
-            Key::PageDown => return self.scroll_by(8),
-            Key::PageUp => return self.scroll_by(-8),
+            Key::PageDown | Key::PageUp => {
+                // A page keeps one line of the last in view, to read on from.
+                let pages = if key == Key::PageDown { 1 } else { -1 };
+                let overlap = offset_of(theme::line_height());
+                self.scroll_form(|scroll, extent| scroll.page_by(pages, overlap, extent));
+                return true;
+            }
             Key::Home => {
-                self.scroll_to(0);
+                self.scroll_to_start();
                 return true;
             }
             Key::End => {
-                self.scroll_to(self.view.rows.len());
+                self.scroll_to_end();
                 return true;
             }
             _ => {}
@@ -2024,7 +2392,7 @@ impl App {
         {
             // A service notice may have moved the focused control offscreen.
             // Reveal it before accepting another edit or activation.
-            if !self.layout().iter().any(|(i, _)| *i == index) {
+            if !self.shown(index) {
                 self.scroll_to(index);
                 self.pressed = None;
                 return true;
@@ -2050,6 +2418,7 @@ impl App {
             }
             let id = self.view.rows[index].id.clone();
             if let Some(field) = self.fields.get_mut(&id) {
+                let before = field.text().to_owned();
                 match key {
                     Key::Field(key) => {
                         field.key(key, modifiers);
@@ -2062,7 +2431,10 @@ impl App {
                     _ => {}
                 }
                 let value = field.text().to_owned();
-                self.send(Action::Edit { id, value });
+                // Moving the caret, selecting or a refused character edits nothing.
+                if value != before {
+                    self.send(Action::Edit { id, value });
+                }
                 return true;
             }
         }
@@ -2113,7 +2485,7 @@ impl crate::shared::field_input::Host for App {
         if self.leaving.asking() || self.picker.is_some() || self.dropdown.is_some() {
             return false;
         }
-        if let Some((i, rect)) = self.layout().into_iter().find(|(_, r)| r.holds(x, y)) {
+        if let Some((i, rect)) = self.row_at(x, y) {
             if self
                 .picker_button(i, rect)
                 .is_some_and(|button| button.holds(x, y))
@@ -2176,7 +2548,7 @@ impl crate::shared::field_input::Host for App {
         let editor = row.kind.is_field() || matches!(row.kind, RowKind::Number(_));
         // A reply that pushed the editor with the keys out of sight brings it
         // back for the key, which then edits it, instead of costing the key.
-        if editor && self.editable(row) && !self.layout().iter().any(|(i, _)| *i == index) {
+        if editor && self.editable(row) && !self.shown(index) {
             self.scroll_to(index);
         }
     }
@@ -2708,7 +3080,7 @@ mod tests {
         let mut view = app.view.clone();
         view.notice = Some("Die Berechtigung wurde verweigert oder abgebrochen. Es wurde keine Änderung bestätigt.".into());
         app.install_view(view);
-        assert!(!app.layout().iter().any(|(i, _)| *i == 4));
+        assert!(!app.shown(4));
         input.poll(&mut app, Instant::now());
         assert!(input.key(
             &mut app,
@@ -3422,6 +3794,8 @@ mod tests {
         let mut app = app(vec![
             Row::field("secret", "Credential", "private-value"),
             Row::field("plain", "Search", "visible"),
+            Row::text("help", "Shown below"),
+            Row::text("more", "Further down"),
         ]);
         app.fields.get_mut("secret").unwrap().set_secret(true);
         let inventory = crate::inspect::inventory(&app, 128);
@@ -3435,7 +3809,9 @@ mod tests {
             .unwrap()
             .contains("private-value"));
         app.resized(780, 160);
-        app.scroll_by(1);
+        let (extent, second) = (app.extent(), app.measurements().rows[1].start);
+        app.scroll.set(offset_of(second), extent);
+        assert_eq!(app.scroll.offset(), offset_of(second));
         let inventory = crate::inspect::inventory(&app, 128);
         assert!(inventory
             .nodes
@@ -3582,10 +3958,10 @@ mod tests {
         let mut view = a.view.clone();
         view.notice = Some("Die Berechtigung wurde verweigert oder abgebrochen. Es wurde keine Änderung bestätigt.".into());
         a.install_view(view);
-        assert!(!a.layout().iter().any(|(i, _)| *i == 4));
+        assert!(!a.shown(4));
         a.key(Key::Enter, TextFieldModifiers::default(), None);
         assert!(a.busy.is_none());
-        assert!(a.layout().iter().any(|(i, _)| *i == 4));
+        assert!(a.shown(4));
         a.key(Key::Enter, TextFieldModifiers::default(), None);
         assert!(a.busy.is_some());
     }
@@ -3924,8 +4300,12 @@ mod tests {
         let layout = a.layout();
         assert_eq!(layout.last().map(|(index, _)| *index), Some(19));
         assert_eq!(
-            layout.len(),
-            extent.viewport,
+            layout.last().map(|(_, rect)| rect.bottom()),
+            Some(a.content_viewport().bottom()),
+            "which ends where the form does"
+        );
+        assert!(
+            layout[0].1.y <= a.content_viewport().y,
             "the rows above it fill the form"
         );
         a.key(Key::Home, TextFieldModifiers::default(), None);
@@ -3972,22 +4352,103 @@ mod tests {
         (app, actions)
     }
     #[test]
+    fn a_press_on_text_alone_is_left_to_the_window() {
+        let mut app = app(vec![
+            Row::text("about", "What this page is for."),
+            Row::button("press", "Press", true),
+        ]);
+        let places: Vec<_> = app
+            .layout()
+            .iter()
+            .map(|(_, rect)| (f64::from(rect.x + 4), f64::from(rect.centre_y())))
+            .collect();
+        for ((x, y), used) in places.into_iter().zip([false, true]) {
+            app.pointer_moved(x, y);
+            assert_eq!(app.press(x, y), used);
+            app.release(x, y);
+        }
+        let below = f64::from(app.content_viewport().bottom() - 2);
+        assert!(!app.press(20.0, below), "nor is one on no row at all");
+    }
+    #[test]
+    fn a_named_setting_is_brought_into_view_with_the_control_that_changes_it() {
+        fn filler(part: &'static str) -> impl Iterator<Item = Row> {
+            (0..30).map(move |index| {
+                Row::button(format!("{part}-{index}"), format!("{part} {index}"), true)
+            })
+        }
+        let mut rows: Vec<Row> = filler("before").collect();
+        rows.extend([
+            Row::group_heading("pointer", "Pointer"),
+            Row::heading("swing", "Swing"),
+            Row::text("swing-about", "The pointer hangs from its tip."),
+            Row::check("swing-on", "Let the pointer swing", true, true),
+            Row::heading("feel", "Feel"),
+            Row::choice("feel-light", "Light", false, true).in_group("feel"),
+            Row::choice("feel-heavy", "Heavy", true, true).in_group("feel"),
+            Row::heading("empty", "Nothing here"),
+            Row::heading("keys", "Typing"),
+            Row::button("sticky-off", "Unavailable (sticky keys)", false),
+            Row::field("zone", "Zone", ""),
+        ]);
+        rows.extend(filler("after"));
+        let mut app = app(rows);
+        for (setting, shown, focus) in [
+            ("Swing", "swing", "swing-on"),
+            ("pointer swing", "swing-on", "swing-on"),
+            ("Pointer", "pointer", "swing-on"),
+            ("Feel", "feel", "feel-heavy"),
+            ("Zone", "zone", "zone"),
+            ("Swing of the pendulum", "swing", "swing-on"),
+        ] {
+            app.focus = None;
+            app.scroll_to_start();
+            assert!(app.reveal_setting(setting), "{setting}");
+            assert_eq!(app.focus.as_deref(), Some(focus), "{setting}");
+            for id in [shown, focus] {
+                let index = app.view.rows.iter().position(|row| row.id == id).unwrap();
+                assert!(app.shown(index), "{setting} shows {id}");
+            }
+        }
+        // A heading with nothing under it, and a row that cannot be used, are only shown.
+        for (setting, id) in [("Nothing here", "empty"), ("Sticky keys", "sticky-off")] {
+            app.focus = None;
+            app.scroll_to_start();
+            assert!(app.reveal_setting(setting), "{setting}");
+            assert_eq!(app.focus, None, "{setting}");
+            let index = app.view.rows.iter().position(|row| row.id == id).unwrap();
+            assert!(app.shown(index), "{setting}");
+        }
+        let offset = app.scroll.offset();
+        for setting in ["", "Wallpaper", "win"] {
+            assert!(!app.reveal_setting(setting), "{setting}");
+        }
+        assert_eq!(
+            app.scroll.offset(),
+            offset,
+            "what is not there moves nothing"
+        );
+    }
+
+    #[test]
     fn oversized_status_lines_are_reachable_without_partial_controls() {
         let (mut app, actions) = oversized_form();
         let full = app.layout()[0].1;
         assert_eq!(full.y, app.style.content_top());
         assert!(app.scrollbar().is_shown());
-        let lines = app.measurements().rows[0].lines;
+        let halfway = offset_of(app.measurements().rows[0].height / 2);
         assert!(app.wheel(Wheel::notches(1)));
-        assert_eq!(app.scroll.offset(), theme::WHEEL_ROWS);
-        assert_eq!(
-            app.layout()[0].1.y,
-            full.y - theme::WHEEL_ROWS as i32 * theme::line_height()
-        );
+        let notch = theme::WHEEL_ROWS as i32 * theme::line_height();
+        assert_eq!(app.scroll.offset(), offset_of(notch));
+        assert_eq!(app.layout()[0].1.y, full.y - notch);
         app.key(Key::PageDown, TextFieldModifiers::default(), None);
-        assert_eq!(app.scroll.offset(), theme::WHEEL_ROWS + 8);
+        assert_eq!(
+            app.scroll.offset(),
+            offset_of(notch + app.content_viewport().height - theme::line_height()),
+            "a page keeps the last line in view"
+        );
         let extent = app.extent();
-        app.scroll.set(lines / 2, extent);
+        app.scroll.set(halfway, extent);
         let rect = app.layout()[0].1;
         let visible = app.visible_rect(rect);
         assert_eq!(visible.y, app.style.content_top());
@@ -4006,10 +4467,11 @@ mod tests {
         app.focus = Some("number".into());
         app.key(Key::Up, TextFieldModifiers::default(), None);
         assert_eq!(app.numbers["number"].value(), 4.0);
-        let (_, settled) = actions.try_recv().expect("leaving the number settles it");
-        assert!(matches!(settled, Action::Edit { id, value } if id == "number" && value == "4"));
-        assert!(actions.try_recv().is_err());
-        app.scroll.set(lines / 2, extent);
+        assert!(
+            actions.try_recv().is_err(),
+            "leaving a number nobody changed tells the model nothing"
+        );
+        app.scroll.set(halfway, extent);
         app.focus = Some("apply".into());
         app.key(Key::Enter, TextFieldModifiers::default(), None);
         assert!(actions.try_recv().is_err());
@@ -4017,7 +4479,7 @@ mod tests {
             app.layout().iter().any(|(index, _)| *index == 1),
             "Enter reveals the focused row"
         );
-        app.scroll.set(lines / 2, extent);
+        app.scroll.set(halfway, extent);
         app.activate(1);
         assert!(actions.try_recv().is_err());
         app.key(Key::End, TextFieldModifiers::default(), None);
@@ -4050,6 +4512,7 @@ mod tests {
             last_line,
             "the complete final line is reachable in the viewport"
         );
+        assert_eq!(app.layout()[0].1.bottom(), reading.bottom());
         app.key(Key::Home, TextFieldModifiers::default(), None);
         let bar = app.scrollbar();
         let x = f64::from(bar.track.x + 1);
@@ -4063,25 +4526,26 @@ mod tests {
     #[test]
     fn form_measurements_reuse_rows_and_preserve_a_line_anchor() {
         let (mut app, _) = oversized_form();
+        let twelve = || offset_of(12 * theme::line_height());
         let extent = app.extent();
-        app.scroll.set(12, extent);
+        app.scroll.set(twelve(), extent);
         app.layout();
         let measured = app.measurements().measured;
         app.layout();
         app.extent();
         app.scrollbar();
         assert_eq!(app.measurements().measured, measured);
-        app.resized(800, 550);
-        assert_eq!(app.scroll.offset(), 12);
+        app.resized(700, 550);
+        assert_eq!(app.scroll.offset(), twelve());
         assert!(app.measurements().measured > measured);
         let measured = app.measurements().measured;
         app.view.notice = Some("An exceptional report".into());
         app.sync_scroll();
-        assert_eq!(app.scroll.offset(), 12);
+        assert_eq!(app.scroll.offset(), twelve());
         assert_eq!(
             app.measurements().measured,
             measured,
-            "room changes only recount units"
+            "a notice takes room from the form without rewrapping its rows"
         );
         app.view.rows[0].label.push_str("Final application\n");
         app.layout();
@@ -4094,13 +4558,19 @@ mod tests {
         assert_eq!(app.measurements().rows.len(), 3);
         use seeddesk_ui::appearance::{self, Snapshot};
         let measured = app.measurements().measured;
+        let before = twelve();
         appearance::adopt(Snapshot::default());
         app.sync_scroll();
         assert!(
             app.measurements().measured > measured,
             "text size invalidates the measurements"
         );
-        assert_eq!(app.scroll.offset(), 12);
+        assert!(twelve() < before);
+        assert_eq!(
+            app.scroll.offset(),
+            twelve(),
+            "the same line stays at the top of the form at another text size"
+        );
         let measured = app.measurements().measured;
         appearance::adopt(Snapshot {
             preferences: appearance::Preferences {
@@ -4114,7 +4584,7 @@ mod tests {
             app.measurements().measured > measured,
             "font choice invalidates wrapping"
         );
-        assert_eq!(app.scroll.offset(), 12);
+        assert_eq!(app.scroll.offset(), twelve());
         let measured = app.measurements().measured;
         app.text.set_scale(2);
         app.sync_scroll();
@@ -4122,62 +4592,64 @@ mod tests {
             app.measurements().measured > measured,
             "render scale invalidates wrapping"
         );
-        assert_eq!(app.scroll.offset(), 12);
+        assert_eq!(app.scroll.offset(), twelve());
+        let kept = app.scroll.offset();
         let (other, _) = oversized_form();
         assert_eq!(other.scroll.offset(), 0);
-        assert_eq!(app.scroll.offset(), 12);
+        assert_eq!(app.scroll.offset(), kept);
+        appearance::adopt(Snapshot::default());
     }
     #[test]
-    fn a_wheel_turns_the_form_by_rows_and_a_touchpad_as_far_as_it_went() {
+    fn a_wheel_notch_turns_the_form_by_three_lines_and_a_touchpad_by_the_pixel() {
         let mut a = long_form();
+        let notch = offset_of(theme::WHEEL_ROWS as i32 * theme::line_height());
         assert!(a.wheel(Wheel::notches(1)));
-        assert_eq!(a.scroll.offset(), theme::WHEEL_ROWS);
-        let two_rows = f64::from(theme::row_height()) * 2.5;
-        assert!(a.wheel(Wheel::pixels(two_rows)));
-        assert_eq!(a.scroll.offset(), theme::WHEEL_ROWS + 2);
-        assert!(!a.wheel(Wheel::pixels(1.0)), "less than a row");
+        assert_eq!(a.scroll.offset(), notch);
+        assert!(a.wheel(Wheel::pixels(17.0)));
+        assert_eq!(a.scroll.offset(), notch + 17);
+        assert!(a.wheel(Wheel::pixels(-1.0)), "a single pixel counts");
+        assert_eq!(a.scroll.offset(), notch + 16);
         assert!(a.wheel(Wheel::notches(-1)));
-        assert_eq!(a.scroll.offset(), 2);
+        assert_eq!(a.scroll.offset(), 16);
+        assert!(a.wheel(Wheel::notches(-1)));
+        assert!(
+            !a.wheel(Wheel::notches(-1)),
+            "it is already at its first row"
+        );
     }
     #[test]
-    fn slow_touchpad_packets_add_up_to_rows_across_layouts() {
+    fn slow_touchpad_packets_add_up_to_pixels_across_layouts() {
         let mut a = long_form();
         a.scroll_by(5);
-        let quarter = f64::from(theme::row_height()) / 4.0;
+        let start = a.scroll.offset();
+        assert_eq!(start, offset_of(5 * theme::line_height()));
         for _ in 0..3 {
-            assert!(!a.wheel(Wheel::pixels(quarter)));
+            assert!(!a.wheel(Wheel::pixels(0.25)));
             a.sync_scroll();
             a.layout();
         }
-        assert_eq!(a.scroll.offset(), 5);
-        assert!(a.wheel(Wheel::pixels(quarter)));
-        assert_eq!(a.scroll.offset(), 6, "four quarters make one row");
+        assert_eq!(a.scroll.offset(), start);
+        assert!(a.wheel(Wheel::pixels(0.25)));
+        assert_eq!(a.scroll.offset(), start + 1, "four quarters make a pixel");
         for _ in 0..8 {
-            a.wheel(Wheel::pixels(-quarter));
+            a.wheel(Wheel::pixels(-0.25));
             a.sync_scroll();
         }
-        assert_eq!(a.scroll.offset(), 4, "and the same holds upward");
-        for _ in 0..4 {
-            a.wheel(Wheel::pixels(quarter * 2.0));
-            a.wheel(Wheel::pixels(-quarter));
-        }
-        assert_eq!(a.scroll.offset(), 5, "reversals keep their sum");
+        assert_eq!(a.scroll.offset(), start - 1, "and the same holds upward");
 
-        a.wheel(Wheel::pixels(quarter * 3.0));
+        a.wheel(Wheel::pixels(0.75));
         a.key(Key::Home, TextFieldModifiers::default(), None);
-        assert_eq!(a.scroll.offset(), 0);
-        a.wheel(Wheel::pixels(quarter));
-        assert_eq!(a.scroll.offset(), 0);
-        a.wheel(Wheel::pixels(quarter * 2.0));
+        a.wheel(Wheel::pixels(0.25));
+        assert_eq!(a.scroll.offset(), 0, "a key ends the stroke");
+        a.wheel(Wheel::pixels(0.5));
         a.press(1.0, 1.0);
         a.release(1.0, 1.0);
-        a.wheel(Wheel::pixels(quarter));
-        assert_eq!(a.scroll.offset(), 0);
-
-        a.wheel(Wheel::pixels(-quarter * 8.0));
-        a.wheel(Wheel::pixels(quarter * 3.0));
-        assert_eq!(a.scroll.offset(), 0);
-        a.wheel(Wheel::pixels(quarter));
+        a.wheel(Wheel::pixels(0.25));
+        assert_eq!(a.scroll.offset(), 0, "and so does a press");
+        a.wheel(Wheel::pixels(-8.0));
+        a.wheel(Wheel::pixels(0.75));
+        assert_eq!(a.scroll.offset(), 0, "pushing past an end keeps nothing");
+        a.wheel(Wheel::pixels(0.25));
         assert_eq!(a.scroll.offset(), 1);
     }
     #[test]
@@ -4346,6 +4818,12 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+#[path = "form_activity_tests.rs"]
+mod activity_tests;
+#[cfg(test)]
+#[path = "form_layout_tests.rs"]
+mod layout_tests;
 #[cfg(test)]
 #[path = "form_locale_tests.rs"]
 mod locale_tests;
