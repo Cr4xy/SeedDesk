@@ -984,6 +984,9 @@ class NativeClaimTests(unittest.TestCase):
                         packages.build(claim, output)
                     files = {path: mode for path, _, mode in build.call_args.kwargs["files"]}
                     self.assertEqual(files[self.WRAPPER], 0o700)
+                    # The grant changes the mode rpm -V would compare; every other file keeps that check.
+                    self.assertEqual(build.call_args.kwargs["changed_modes"], [self.WRAPPER])
+                    self.assertIn("-archive2.sha256.", claim.version)
                     self.assertIn(line, build.call_args.kwargs["post"])
 
     def grant_hooks(self, backend, setfacl):

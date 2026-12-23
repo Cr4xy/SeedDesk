@@ -2386,7 +2386,7 @@ class HarnessFlowTests(FreshInstallTestCase):
         for mode in ("run", "control"):
             status, events, summary, processes, archives, commands = self.exercise(mode)
             self.assertEqual(status, 0)
-            self.assertEqual(events[:6], ["apt-update", "apt-full-upgrade", "git-and-make", "stock-holds",
+            self.assertEqual(events[:7], ["stock-package-service", "apt-update", "apt-full-upgrade", "git-and-make", "stock-holds",
                                           "reboot:updated-stock", "stock-holds-check"])
             self.assertLess(events.index("stock-holds-check"), events.index("before-dependencies"))
             self.assertTrue(summary["stock_holds"]["verified"])
@@ -2709,8 +2709,8 @@ class GuestProfileTests(FreshInstallTestCase):
         events, guest = [], Mock()
         fresh_install.prepare_stock(guest, lambda title, action: (events.append(title), action()),
                                     lambda label: events.append(label))
-        self.assertEqual(events, ["apt update", "apt full upgrade", "git and make", "reboot updated stock", "updated-stock"])
-        self.assertEqual([call.args[0] for call in guest.run.call_args_list], ["apt-update", "apt-full-upgrade", "git-and-make"])
+        self.assertEqual(events, ["quiet apt's background jobs", "apt update", "apt full upgrade", "git and make", "reboot updated stock", "updated-stock"])
+        self.assertEqual([call.args[0] for call in guest.run.call_args_list], ["stock-package-service", "apt-update", "apt-full-upgrade", "git-and-make"])
         self.assertTrue(all(call.kwargs == {"sudo": True} for call in guest.run.call_args_list))
         arch_events, arch_guest = [], Mock()
         arch_guest.run.side_effect = lambda *args, **kw: arch_events.append((args, kw))
@@ -2789,6 +2789,26 @@ class GuestProfileTests(FreshInstallTestCase):
         with patch.dict(states, {"daily.timer": "not-found"}), self.assertRaisesRegex(RuntimeError, "no system unit daily.timer"):
             stock_holds.apply(plan, run=execute)
 
+    def test_apts_background_jobs_are_masked_and_awaited_before_the_first_package_step(self):
+        for profile in (guest_profiles.MINT, guest_profiles.UBUNTU):
+            self.assertEqual(profile.stock_steps[0][1:], ("stock-package-service", guest_profiles.QUIET_APT_BACKGROUND_JOBS))
+            # The same timers stay off after the reboot that drops the runtime mask.
+            self.assertLessEqual({job + ".timer" for job in guest_profiles.APT_BACKGROUND_JOBS},
+                                 {job.name for job in profile.stock_holds.held})
+        for mask_status in (0, 1):
+            with self.subTest(mask_status=mask_status):
+                tools = self.temp_dir()
+                record = f"#!/bin/sh\necho \"${{0##*/}} $*\" >> {shlex.quote(str(tools / 'calls'))}\n"  # atomic-write: exempt the recorder is read after the command exits
+                write_stubs(tools, {"systemctl": record + f"exit {mask_status}\n", "systemd-run": record})
+                result = subprocess.run(["/bin/sh", "-c", guest_profiles.QUIET_APT_BACKGROUND_JOBS],
+                                        env={"PATH": f"{tools}:/usr/bin:/bin"}, capture_output=True, text=True)
+                self.assertEqual(result.returncode, mask_status, result.stderr)
+                # Masked first, so no new run can start while the last one is awaited; nothing stops or kills a run.
+                self.assertEqual((tools / "calls").read_text().splitlines(), [
+                    "systemctl mask --runtime --now apt-daily.timer apt-daily-upgrade.timer",
+                    "systemd-run --quiet --wait --property=After=apt-daily.service "
+                    "--property=After=apt-daily-upgrade.service true"][:1 if mask_status else 2])
+
     def test_apt_update_retries_bounded_times_only_on_mirror_sync(self):
         mirror_sync = (
             "Err:1 http://archive.ubuntu.com/ubuntu noble-updates/main amd64 Packages\n"
@@ -2833,8 +2853,8 @@ class GuestProfileTests(FreshInstallTestCase):
         self.assertGreater(guest_profiles.APT_MIRROR_SYNC_ATTEMPTS, 1)
         self.assertGreater(guest_profiles.APT_MIRROR_SYNC_WAIT_SECONDS, 0)
         expected_command = guest_profiles.apt_update_waiting_for_mirror_sync()
-        self.assertEqual(guest_profiles.MINT.stock_steps[0][2], expected_command)
-        self.assertEqual(guest_profiles.UBUNTU.stock_steps[0][2], expected_command)
+        self.assertEqual(guest_profiles.MINT.stock_steps[1][2], expected_command)
+        self.assertEqual(guest_profiles.UBUNTU.stock_steps[1][2], expected_command)
 
     def test_apt_transactions_retry_a_stale_index_404_and_stop_on_other_errors(self):
         stale_404 = (
@@ -2899,10 +2919,10 @@ class GuestProfileTests(FreshInstallTestCase):
                 self.assertFalse(transaction_log.exists())
                 self.assertFalse(update_log.exists())
         expected_upgrade = guest_profiles.apt_full_upgrade_retrying_stale_index()
-        self.assertEqual(guest_profiles.MINT.stock_steps[1][2], expected_upgrade)
-        self.assertEqual(guest_profiles.UBUNTU.stock_steps[1][2], expected_upgrade)
+        self.assertEqual(guest_profiles.MINT.stock_steps[2][2], expected_upgrade)
+        self.assertEqual(guest_profiles.UBUNTU.stock_steps[2][2], expected_upgrade)
         for profile in (guest_profiles.MINT, guest_profiles.UBUNTU):
-            self.assertEqual(profile.stock_steps[2][1:], ("git-and-make", guest_profiles.apt_install_retrying_stale_index("git", "make")))
+            self.assertEqual(profile.stock_steps[3][1:], ("git-and-make", guest_profiles.apt_install_retrying_stale_index("git", "make")))
         guest = Mock()
         probe_packages.DpkgProbeBackend().install(guest, ["probe-binding"])
         self.assertEqual(guest.run.call_args_list[0], unittest.mock.call("portal-prerequisites", guest_profiles.apt_install_retrying_stale_index(
@@ -6357,6 +6377,48 @@ class StockMeasurementTests(FootprintTestCase):
         log = "[1.0] usb: new device\n[2.0] WARNING: CPU: 0 PID: 1 at kernel/x.c:1 f+0x1/0x2\n[2.1] CPU: 0 Tainted: G W\n[3.0] debugging on\n"
         self.assertEqual(footprint_collect.kernel_warnings(log), log.splitlines()[1:3])
         self.assertEqual(len(footprint_collect.kernel_warnings("BUG: x\n" * 99)), 20)
+
+    DISPLAY_WARNING = ("[   28.898335] seeddesk-fresh kernel: WARNING: drivers/gpu/drm/drm_atomic_helper.c:1921 at "
+                       "drm_atomic_helper_wait_for_vblanks.part.0+0x240/0x260, CPU#2: kworker/u16:0/12")
+
+    def test_only_the_known_display_warning_in_a_boot_without_seeddesk_is_stock(self):
+        warning = self.DISPLAY_WARNING
+        for profile in footprint.EXPECTED_BY_PROFILE:
+            for name, old, new, warnings, ran, ok in (
+                    ("the known warning", "0", "512", [warning], False, True),
+                    ("SeedDesk ran in that boot", "0", "512", [warning], True, False),
+                    ("nobody says whether it ran", "0", "512", [warning], None, False),
+                    ("no reason logged", "0", "512", [], False, False),
+                    ("a second warning", "0", "512", [warning, warning], False, False),
+                    ("another warning", "0", "512", [warning.replace("wait_for_vblanks", "commit_tail")], False, False),
+                    ("another file", "0", "512", [warning.replace("drm_atomic_helper.c", "drm_vblank.c")], False, False),
+                    ("a program's own commit", "0", "512", [warning.replace("kworker/u16:0/12", "seeddesk/900")], False, False),
+                    ("another flag", "0", "128", [warning], False, False),
+                    ("a further flag", "0", "640", [warning], False, False),
+                    ("a flag on top of another", "128", "640", [warning], False, False)):
+                with self.subTest(profile=profile, case=name):
+                    before, after = self.pair(profile=profile)
+                    before["sysctl"]["kernel.tainted"], after["sysctl"]["kernel.tainted"] = {"value": old}, {"value": new}
+                    after["kernel_warnings"] = warnings
+                    if ran is not None:
+                        after["seeddesk_ran"] = ran
+                    self.assertEqual(self.result(before, after)["verdict"], "passed" if ok else "failed")
+
+    def test_the_recorder_knows_the_boots_in_which_the_desktop_ran(self):
+        guest = make_guest(self.temp_dir(), mock=False, run=lambda *args, **kwargs: None, argv=lambda command: [command])
+        recorder, verdicts = fresh_install.FootprintRecorder(guest), {}
+        first, second, third = (f"{digit * 8}-bbbb-bbbb-bbbb-bbbbbbbbbbbb" for digit in "123")
+        for label, boot, tainted in (("before-dependencies", first, "0"), ("after-dependencies", first, "512"),
+                                     ("running", second, "512"), ("after-stop", second, "512"), ("after-reboot", third, "512")):
+            data = self.snapshot(label)
+            data.update(boot_id=boot, kernel_warnings=[self.DISPLAY_WARNING] if tainted != "0" else [])
+            data["sysctl"]["kernel.tainted"] = {"value": tainted}
+            downloaded = SimpleNamespace(returncode=0, stdout=gzip.compress(json.dumps(data).encode()))
+            with patch.object(fresh_install.subprocess, "run", return_value=downloaded):
+                recorder.capture(label)
+            if recorder.installation_results:
+                verdicts[label] = "kernel.tainted" in {entry["key"] for entry in recorder.installation_results[-1]["unexpected"]}
+        self.assertEqual(verdicts, {"after-dependencies": False, "running": True, "after-stop": True, "after-reboot": False})
 
     def test_installation_comparisons_use_the_same_measurement(self):
         stock, before, after = self.measured()

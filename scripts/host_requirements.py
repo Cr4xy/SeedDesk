@@ -1372,7 +1372,7 @@ class DnfBackend(PackageBackend):
                 for name, (version, reason) in self.installed_rows().items()}
 
     def claim_version(self, format_version: str, digest: str) -> str:
-        return format_version + "-sha256." + digest
+        return format_version + "-archive2.sha256." + digest
 
     def valid_claim_version(self, version: str) -> bool:
         # rpm: version and release contain no hyphen; Fedora claims carry no epoch.

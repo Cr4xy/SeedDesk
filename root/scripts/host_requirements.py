@@ -1535,7 +1535,7 @@ class DnfBackend(PackageBackend):
                 for name, (version, reason) in self.installed_rows().items()}
 
     def claim_version(self, format_version: str, digest: str) -> str:
-        return format_version + "-sha256." + digest
+        return format_version + "-archive2.sha256." + digest
 
     def valid_claim_version(self, version: str) -> bool:
         # rpm: version and release contain no hyphen; Fedora claims carry no epoch.
@@ -1604,7 +1604,10 @@ class DnfBackend(PackageBackend):
             license="MIT", requires=claim.dependencies,
             files=[(path, payload(claim, path, content), claim.payload_mode(path)) for path, content in claim.files],
             directories=directories, post=scriptlets.get("post"), preun=scriptlets.get("preun"),
-            postun=scriptlets.get("postun"))
+            postun=scriptlets.get("postun"),
+            # An access list shows its mask as the file's group mode, so a granted file never has its
+            # payload mode. Setup's own check compares the whole list (access_failures).
+            changed_modes=[path for path, _, _ in claim.file_access])
         # Publish the finished package as one file.
         with atomic_file.replacing(archive, "wb") as stream:
             stream.write(data)

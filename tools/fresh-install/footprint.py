@@ -602,6 +602,8 @@ EXPECTED_DIFFERENCES = (
                        actions=("changed",), condition="perf-rate"),
     ExpectedDifference("sysctl", "kernel.tainted", "The stock kernel logged a warning before the baseline was captured, and a proven reboot cleared its flag; a warning after the baseline and every other flag stay unexpected.",
                        actions=("changed",), condition="baseline-kernel-warning"),
+    ExpectedDifference("sysctl", "kernel.tainted", "The virtual display driver's wait for a vertical blank timed out once, in a boot in which SeedDesk never ran; stock boots show the same warning, and every other warning or flag stays unexpected.",
+                       actions=("changed",), condition="stock-display-warning"),
     *(ExpectedDifference("sysctl", name, "Purging newly installed systemd-coredump leaves this exact live setting until reboot; the post-reboot comparison must restore the baseline.",
                          actions=("changed",), condition="live-coredump") for name in COREDUMP_SYSCTLS),
     ExpectedDifference("runtime_system_units", "systemd-coredump.socket", "A purged coredump socket can remain loaded and listening until reboot; the post-reboot comparison allows no residue.",
@@ -640,7 +642,7 @@ EXPECTED_DIFFERENCES = (
 # Initial conservative Arch control declarations. The first real control may
 # discover additional stock churn; retain it as unexpected until investigated.
 ARCH_EXPECTED_DIFFERENCES = tuple(rule for rule in EXPECTED_DIFFERENCES if rule.condition in (
-    "session-scope", "transient-session", "stock-timer", "perf-rate", "baseline-kernel-warning", "group-backup", "live-host-kernel", "live-login-mask",
+    "session-scope", "transient-session", "stock-timer", "perf-rate", "baseline-kernel-warning", "stock-display-warning", "group-backup", "live-host-kernel", "live-login-mask",
     "power-tombstone", "cache-parent", "empty-icons", "nonnegative-counter",
     "x11-guard-account", "x11-guard-database")) + (
     *(ExpectedDifference("filtered_entries", rule.pattern, rule.reason, rule.subtree)
@@ -831,7 +833,7 @@ FONTCONFIG_FALLBACK = "/home/seedtest/.fontconfig"
 LVFS_METADATA = "/var/lib/fwupd/metadata/lvfs/firmware.xml.zst"
 PASSIM_DATA = "/var/lib/passim/data"
 FEDORA_EXPECTED_DIFFERENCES = tuple(rule for rule in EXPECTED_DIFFERENCES if rule.condition in (
-    "session-scope", "transient-session", "stock-timer", "perf-rate", "baseline-kernel-warning", "nonnegative-counter", "stock-anacron",
+    "session-scope", "transient-session", "stock-timer", "perf-rate", "baseline-kernel-warning", "stock-display-warning", "nonnegative-counter", "stock-anacron",
     "ibus-socket", "group-backup", "live-host-kernel", "live-login-mask", "power-tombstone", "empty-icons",
     "empty-evolution-calendar", "x11-guard-account", "x11-guard-database") or rule.pattern in (
     "/etc/cups/subscriptions.conf", "/etc/cups/subscriptions.conf.O", "/var/lib/plymouth/boot-duration",
@@ -1187,6 +1189,8 @@ def compare(before: dict, after: dict) -> dict:
                                   and any(_unchanged_file(before, after, path)
                                           for path in ("/usr/lib/systemd/system/" + name, "/lib/systemd/system/" + name))],
             "dconf_changes": dconf_changes,
+            # Only the recorder knows which boots ran the desktop; without its word, this one did.
+            "seeddesk_ran": after.get("seeddesk_ran", True),
             "kernel_warnings": {side: data.get("kernel_warnings", []) for side, data in sides},
             "dconf_values": "\n".join(value for key, value in dconf_keys(after.get("dconf_user") or "").items()
                                       if key in (dconf_changes or ())),
@@ -1320,6 +1324,12 @@ def render(diff: dict) -> str:
             lines.append(f"Read failures in {side}:")
             lines.extend("  " + json.dumps(error, sort_keys=True) for error in errors)
     return "\n".join(lines) + "\n"
+
+
+# drm_atomic_helper_wait_for_vblanks warns "vblank wait timed out" from exactly this place in the kernel.
+DISPLAY_WAIT_WARNING = re.compile(
+    r"\[ *[0-9]+\.[0-9]+\] \S+ kernel: WARNING: drivers/gpu/drm/drm_atomic_helper\.c:[0-9]+ at "
+    r"drm_atomic_helper_wait_for_vblanks(?:\.[a-z]+\.[0-9]+)?\+0x[0-9a-f]+/0x[0-9a-f]+, CPU#[0-9]+: kworker/\S+")
 
 
 def different_boots(identities: list) -> bool:
@@ -1831,6 +1841,11 @@ def condition_accepts(rule: ExpectedDifference, section: str, key: str, value: d
         # 512 is TAINT_WARN alone. The display driver's "vblank wait timed out" set it on a guest without SeedDesk.
         return (value == {"before": {"value": "512"}, "after": {"value": "0"}} and different_boots(context["boot_ids"])
                 and not context["host_claims_before"])
+    if rule.condition == "stock-display-warning":
+        # A second warning adds a "Tainted" line, so exactly one line means nothing else set or repeated the flag.
+        warnings = context["kernel_warnings"]["after"]
+        return (value == {"before": {"value": "0"}, "after": {"value": "512"}} and context["seeddesk_ran"] is False
+                and len(warnings) == 1 and DISPLAY_WAIT_WARNING.fullmatch(warnings[0]) is not None)
     if rule.condition == "pid-scope":
         if "seeddesk" in key.lower():
             return False

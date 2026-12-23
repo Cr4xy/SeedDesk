@@ -52,7 +52,9 @@ SENSE_RPMLIB = 1 << 24
 OPERATORS = {"<": SENSE_LESS, "<=": SENSE_LESS | SENSE_EQUAL, "=": SENSE_EQUAL,
              ">=": SENSE_GREATER | SENSE_EQUAL, ">": SENSE_GREATER}
 HASH_SHA256 = 8
+# File verification flags (include/rpm/rpmvf.h).
 VERIFY_ALL = 0xFFFFFFFF
+VERIFY_MODE = 1 << 6
 DIRECTORY_SIZE = 0
 SCRIPT_PROGRAM = "/bin/sh"
 RPMLIB_FEATURES = (("CompressedFileNames", "3.0.4-1"), ("FileDigests", "4.6.0-1"),
@@ -202,8 +204,13 @@ def _cpio_entry(name: str, mode: int, inode: int, data: bytes) -> bytes:
 def build(*, name: str, version: str, release: str, architecture: str, summary: str,
           description: str, license: str, requires: Sequence[str],
           files: Sequence[tuple[str, bytes, int]], directories: Sequence[str],
-          post: str | None = None, preun: str | None = None, postun: str | None = None) -> bytes:
-    """Assemble one root-owned binary package; the result depends only on the arguments."""
+          post: str | None = None, preun: str | None = None, postun: str | None = None,
+          changed_modes: Sequence[str] = ()) -> bytes:
+    """Assemble one root-owned binary package; the result depends only on the arguments.
+
+    `changed_modes` names the payload files whose mode %post changes on purpose, as rpmbuild's
+    %verify(not mode) does: `rpm -V` then still checks everything else about them.
+    """
     if NAME.fullmatch(name or "") is None:
         raise ValueError(f"invalid rpm package name {name!r}")
     if VERSION_PART.fullmatch(version or "") is None or VERSION_PART.fullmatch(release or "") is None:
@@ -232,6 +239,9 @@ def build(*, name: str, version: str, release: str, architecture: str, summary: 
         if not isinstance(content, bytes) or type(mode) is not int or mode & ~0o7777 or mode & 0o7000:
             raise ValueError(f"invalid rpm payload file {path!r}")
         entries[path] = (stat.S_IFREG | mode, content)
+    for path in changed_modes:
+        if path not in entries or not stat.S_ISREG(entries[path][0]):
+            raise ValueError(f"rpm payload has no file {path!r} whose mode could change")
 
     # rpmbuild orders the file list by path and numbers inodes from one.
     paths = sorted(entries)
@@ -307,7 +317,8 @@ def build(*, name: str, version: str, release: str, architecture: str, summary: 
         header.add(TAGS["FILEFLAGS"], INT32, [0] * len(paths))
         header.add(TAGS["FILEUSERNAME"], STRING_ARRAY, ["root"] * len(paths))
         header.add(TAGS["FILEGROUPNAME"], STRING_ARRAY, ["root"] * len(paths))
-        header.add(TAGS["FILEVERIFYFLAGS"], INT32, [VERIFY_ALL] * len(paths))
+        header.add(TAGS["FILEVERIFYFLAGS"], INT32,
+                   [VERIFY_ALL & ~VERIFY_MODE if path in changed_modes else VERIFY_ALL for path in paths])
         header.add(TAGS["FILEDEVICES"], INT32, [1] * len(paths))
         header.add(TAGS["FILEINODES"], INT32, list(range(1, len(paths) + 1)))
         header.add(TAGS["FILELANGS"], STRING_ARRAY, [""] * len(paths))

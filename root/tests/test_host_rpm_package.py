@@ -204,6 +204,16 @@ class HostRpmPackageTests(unittest.TestCase):
         self.assertEqual(value("FILEDIGESTALGO"), [8])
         self.assertEqual(set(value("FILEMTIMES")), {0})
 
+    def test_only_a_declared_changed_mode_is_left_out_of_verification(self):
+        # rpm's own flag values: every check, and every check but RPMVERIFY_MODE (bit 6).
+        everything, not_mode = 0xFFFFFFFF, 0xFFFFFFBF
+        self.assertEqual(set(self.package.value("FILEVERIFYFLAGS")), {everything})
+        changed = read_package(rpm.build(**ARGUMENTS, changed_modes=["usr/lib/seeddesk/helper.py"]))
+        flags = dict(zip(changed.value("BASENAMES"), changed.value("FILEVERIFYFLAGS")))
+        self.assertEqual(flags.pop("helper.py"), not_mode)
+        self.assertEqual(set(flags.values()), {everything})
+        self.assertEqual(changed.value("FILEMODES"), self.package.value("FILEMODES"))
+
     def test_output_is_deterministic_and_content_sensitive(self):
         self.assertEqual(rpm.build(**ARGUMENTS), self.data)
         changed = dict(ARGUMENTS, files=[("usr/share/seeddesk/policy.json", b"[]\n", 0o644)])
@@ -225,6 +235,7 @@ class HostRpmPackageTests(unittest.TestCase):
             {"files": [("usr/lib/a", b"", 0o644), ("usr/lib/a", b"", 0o644)]},
             {"directories": ["usr/lib/seeddesk", "usr/lib/seeddesk"]},
             {"directories": ["usr/share/seeddesk/policy.json"]},
+            {"changed_modes": ["usr/lib/seeddesk/absent"]}, {"changed_modes": ["usr/lib/seeddesk"]},
             {"requires": ["(unbalanced or"]}, {"requires": ["(a b)"]}, {"requires": ["a >="]},
             {"requires": ["a => 1"]}, {"requires": ["(a or b) trailing"]}, {"requires": ["-o"]},
         ):

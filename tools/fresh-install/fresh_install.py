@@ -1301,6 +1301,8 @@ class FootprintRecorder:
         self.probe_transaction: dict | None = None
         self.installer_group_records: list[dict] = []
         self.comparison_labels = comparison_labels
+        # Boots in which SeedDesk's desktop ran: what the kernel logs there may be its doing.
+        self.desktop_boots: set[str] = set()
 
     @property
     def complete(self) -> bool:
@@ -1364,6 +1366,9 @@ class FootprintRecorder:
             raise Failure(f"could not retrieve the {label} footprint: {downloaded.stderr.decode(errors='replace')}")
         atomic_file.write_bytes(self.directory / filename, downloaded.stdout)
         snapshot = json.loads(gzip.decompress(downloaded.stdout))
+        if label == "running":
+            self.desktop_boots.add(snapshot["boot_id"])
+        snapshot["seeddesk_ran"] = snapshot["boot_id"] in self.desktop_boots
         if stock or label == footprint.BASELINE_LABEL:
             traces = footprint.seeddesk_traces(snapshot)
             if traces:

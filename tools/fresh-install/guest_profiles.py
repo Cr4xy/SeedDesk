@@ -265,6 +265,16 @@ def apt_full_upgrade_retrying_stale_index(
         "full-upgrade", "/tmp/seeddesk-apt-upgrade.log", wait_seconds, attempts)
 
 
+# Ubuntu's apt-daily-upgrade.timer can start unattended-upgrades as soon as the guest boots, which then holds dpkg's
+# lock for longer than any package step waits. A runtime mask lasts until the reboot that ends the stock steps; the
+# profile's stock_holds keep these timers off after it. A run already under way is never killed, since dpkg may be in
+# the middle of a package: both services are oneshots, so a unit ordered after them starts when their run has ended.
+APT_BACKGROUND_JOBS = ("apt-daily", "apt-daily-upgrade")
+QUIET_APT_BACKGROUND_JOBS = (
+    f"systemctl mask --runtime --now {' '.join(job + '.timer' for job in APT_BACKGROUND_JOBS)} && "
+    f"systemd-run --quiet --wait {' '.join(f'--property=After={job}.service' for job in APT_BACKGROUND_JOBS)} true")
+
+
 def apt_install_retrying_stale_index(
     *packages: str,
     options: str = "-o DPkg::Lock::Timeout=600",
@@ -334,6 +344,7 @@ systemctl disable {first_boot_unit}
 printf '{first_boot_ready}\\n'
 """,
     stock_steps=(
+        ("quiet apt's background jobs", "stock-package-service", QUIET_APT_BACKGROUND_JOBS),
         ("apt update", "apt-update", apt_update_waiting_for_mirror_sync()),
         ("apt full upgrade", "apt-full-upgrade", apt_full_upgrade_retrying_stale_index()),
         ("git and make", "git-and-make", apt_install_retrying_stale_index("git", "make")),
