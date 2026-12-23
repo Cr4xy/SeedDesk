@@ -3427,8 +3427,12 @@ fn a_terminal_start_needs_a_fork_or_a_named_model() {
                 .collect::<Vec<_>>(),
         )
     };
-    let opus = ChatAgent::chosen(AgentModel::ClaudeOpus55);
-    let key = AgentModel::ClaudeOpus55.context_key();
+    let offered = AgentModel::ALL
+        .into_iter()
+        .find(|model| model.backend() == Some(crate::Backend::Claude))
+        .expect("an offered Claude model");
+    let chosen = ChatAgent::chosen(offered);
+    let key = offered.context_key();
     assert_eq!(
         parse(&[]).unwrap(),
         PrepareChatCliRequest {
@@ -3440,7 +3444,7 @@ fn a_terminal_start_needs_a_fork_or_a_named_model() {
     assert_eq!(
         parse(&[key, "--start"]).unwrap(),
         PrepareChatCliRequest {
-            agent: Some(opus),
+            agent: Some(chosen),
             fork: false,
             start: true
         }
@@ -3471,16 +3475,27 @@ fn a_forked_conversation_keeps_the_model_its_latest_answer_ran_on() {
             serde_json::json!({"type": "assistant", "message": {"model": model}})
         )
     };
+    let mut offered_claude = AgentModel::ALL
+        .into_iter()
+        .filter(|model| model.backend() == Some(crate::Backend::Claude));
+    let latest = offered_claude.next().expect("an offered Claude model");
+    let earlier = offered_claude
+        .find(|model| *model != latest)
+        .expect("a second offered Claude model");
+    let other_backend = AgentModel::ALL
+        .into_iter()
+        .find(|model| model.backend() == Some(crate::Backend::Codex))
+        .expect("an offered Codex model");
     let question = "{\"type\":\"user\",\"message\":{\"content\":\"hi\"}}\n";
     let conversation = format!(
         "{question}{}{question}{}{}",
-        answer(AgentModel::ClaudeSonnet.id()),
-        answer(AgentModel::ClaudeOpus55.id()),
+        answer(earlier.id()),
+        answer(latest.id()),
         answer("<synthetic>")
     );
     assert_eq!(
         claude_conversation_model(conversation.as_bytes()).unwrap(),
-        AgentModel::ClaudeOpus55
+        latest
     );
     assert!(claude_conversation_model(question.as_bytes()).is_err());
     let refusal = format!(
@@ -3488,7 +3503,7 @@ fn a_forked_conversation_keeps_the_model_its_latest_answer_ran_on() {
         claude_conversation_model(answer("claude-unknown-1").as_bytes()).unwrap_err()
     );
     assert!(refusal.contains("claude-unknown-1"), "{refusal}");
-    assert!(claude_conversation_model(answer(AgentModel::CodexSol.id()).as_bytes()).is_err());
+    assert!(claude_conversation_model(answer(other_backend.id()).as_bytes()).is_err());
 }
 
 /// The fork and the start request are both in place before the chat can

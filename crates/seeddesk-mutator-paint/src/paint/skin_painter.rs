@@ -852,6 +852,21 @@ mod tests {
         assert_eq!(middle[1], 0);
     }
 
+    fn theme_with_recipes(name: &str, recipes: &str) -> Theme {
+        let file = seeddesk_ui::appearance::theme::SHIPPED[0].file;
+        let anchor = "\"name\": \"original\",";
+        assert!(
+            file.contains(anchor),
+            "Original's theme file must carry its name"
+        );
+        let written = file.replacen(
+            anchor,
+            &format!("\"name\": {name:?},\n  \"skin_recipes\": {{ {recipes} }},"),
+            1,
+        );
+        Theme::parse(&written).expect("a drawable theme")
+    }
+
     /// A theme's recipe reaches the window through the same painter: square fills, faceted boxes,
     /// glows, strokes and polygons, at every scale and inside the rows a control is cut to.
     #[test]
@@ -873,18 +888,7 @@ mod tests {
         ] }"##;
         let recipes = ["button", "switch", "tab", "card"].map(|kind| format!("{kind:?}: {ops}"));
         // Original's own file, under another name and with recipes written into it.
-        let written = seeddesk_ui::appearance::theme::SHIPPED[0]
-            .file
-            .replacen("\"original\"", "\"recipes\"", 1)
-            .replacen(
-                "\"skins\": {}",
-                &format!(
-                    "\"skins\": {{}}, \"skin_recipes\": {{ {} }}",
-                    recipes.join(", ")
-                ),
-                1,
-            );
-        let theme = Theme::parse(&written).expect("a drawable theme");
+        let theme = theme_with_recipes("recipes", &recipes.join(", "));
         assert!(skin::Kind::Button.recipe(&theme).is_some());
         let look = Look::new(Family::Mutator)
             .rest(ThemeColor::rgb(60, 70, 90))
@@ -948,17 +952,12 @@ mod tests {
     fn a_focused_field_or_check_box_keeps_its_outline_under_a_recipe() {
         let flood = r##"{ "ops": [{ "draw": { "box": {
             "fill": { "solid": { "literal": "#203040" } } } } }] }"##;
-        let written = seeddesk_ui::appearance::theme::SHIPPED[0]
-            .file
-            .replacen("\"original\"", "\"covering\"", 1)
-            .replacen(
-                "\"skins\": {}",
-                &format!(
-                    "\"skins\": {{}}, \"skin_recipes\": {{ \"field\": {flood}, \"check_box\": {flood} }}"
-                ),
-                1,
-            );
-        let theme = Theme::parse(&written).expect("a drawable theme");
+        let theme = theme_with_recipes(
+            "covering",
+            &format!("\"field\": {flood}, \"check_box\": {flood}"),
+        );
+        assert!(skin::Kind::Field.recipe(&theme).is_some());
+        assert!(skin::Kind::CheckBox.recipe(&theme).is_some());
         let area = Area::new(10, 8, 60, 32);
         type Control = fn(&mut dyn Painter, &Theme, Area, &Look, State);
         let dialogs = crate::skins::looks::dialogs::new_app_field;
@@ -986,21 +985,10 @@ mod tests {
     }
 
     /// The look's own corners, shadow and check mark reach a recipe in the Mutator as they reach the
-    /// skin it writes down, and a pattern carries on from one plate to the next within the rows
-    /// either is cut to.
+    /// standard painter, and a pattern carries on from one plate to the next within the rows either
+    /// is cut to.
     #[test]
     fn a_recipe_draws_the_look_s_own_shadow_and_mark_and_tiles_across_plates() {
-        let parsed = |skins: &str, recipes: &str| {
-            let written = seeddesk_ui::appearance::theme::SHIPPED[0]
-                .file
-                .replacen("\"original\"", "\"written\"", 1)
-                .replacen(
-                    "\"skins\": {}",
-                    &format!("\"skins\": {{ {skins} }}, \"skin_recipes\": {{ {recipes} }}"),
-                    1,
-                );
-            Theme::parse(&written).expect("a drawable theme")
-        };
         let leaf = r#"{ "draw": { "box": {
             "corners": { "form": "look", "keep": [true, false, true, false] },
             "fill": { "solid": "face" },
@@ -1015,8 +1003,8 @@ mod tests {
             { "when": [{ "selected": true, "family": "mutator" }],
               "draw": { "icon": { "color": "mark" } } }
         ] }"#;
-        let recipes = parsed(
-            "",
+        let recipes = theme_with_recipes(
+            "written",
             &format!(
                 r#""chat_bubble": {{ "ops": [{leaf}] }}, "check_box": {ticked},
                 "card": {{ "ops": [{{ "draw": {{ "tiles": {{ "across": {{ "px": 8.0 }},
@@ -1024,7 +1012,10 @@ mod tests {
                     "height": {{ "px": 2.0 }} }}, "color": "mark" }}] }} }} }}] }}"#
             ),
         );
-        let built_in = parsed("\"chat_bubble\": \"lotus\"", "");
+        assert!(skin::Kind::ChatBubble.recipe(&recipes).is_some());
+        assert!(skin::Kind::CheckBox.recipe(&recipes).is_some());
+        assert!(skin::Kind::Card.recipe(&recipes).is_some());
+        let standard = Theme::original();
         let look = Look::new(Family::Mutator)
             .rest(ThemeColor::rgb(60, 70, 90))
             .edge(1, ThemeColor::rgb(130, 140, 160))
@@ -1036,22 +1027,39 @@ mod tests {
                 color: ThemeColor::rgba(250, 120, 10, 160),
             }))
             .mark(ThemeColor::rgb(220, 225, 235));
+        let leaf_look = look.corners(Corners([
+            Corner::Round(7.0),
+            Corner::Square,
+            Corner::Round(7.0),
+            Corner::Square,
+        ]));
         type Control = fn(&mut dyn Painter, &Theme, Area, &Look, State);
         for scale in [1.0, 1.25, 2.0] {
-            for (control, area) in [
-                (skin::chat_bubble as Control, Area::new(10, 8, 60, 32)),
-                (skin::check_box as Control, Area::new(20, 12, 18, 18)),
+            for (control, area, reference_look) in [
+                (
+                    skin::chat_bubble as Control,
+                    Area::new(10, 8, 60, 32),
+                    &leaf_look,
+                ),
+                (skin::check_box as Control, Area::new(20, 12, 18, 18), &look),
             ] {
                 for state in [State::REST, State::REST.selected(true)] {
-                    let draw = |theme: &Theme| {
+                    let draw = |theme: &Theme, look: &Look| {
                         drawn(80, 50, scale, |canvas| {
-                            control(&mut CanvasPainter::new(canvas), theme, area, &look, state);
+                            control(&mut CanvasPainter::new(canvas), theme, area, look, state);
                         })
                     };
+                    let recipe_pixels = draw(&recipes, &look);
                     assert!(
-                        draw(&recipes) == draw(&built_in),
+                        recipe_pixels == draw(&standard, reference_look),
                         "{area:?} {state:?} at {scale}"
                     );
+                    if reference_look != &look {
+                        assert!(
+                            recipe_pixels != draw(&standard, &look),
+                            "masked corners must differ from keeping all four at {scale}"
+                        );
+                    }
                 }
             }
         }

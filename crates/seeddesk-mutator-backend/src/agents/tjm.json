@@ -113,6 +113,7 @@
       "build-rust-mutator-fault",
       "clippy-seeddesk-mutator",
       "tests-mutator-agents",
+      "tests-mutator-portals",
       "py-gate-records",
       "theme-ratchet",
       "clippy-seeddesk-mutator-backend",

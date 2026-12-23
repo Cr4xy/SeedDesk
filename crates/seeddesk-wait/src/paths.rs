@@ -555,13 +555,15 @@ mod tests {
 
     #[test]
     fn writes_to_unrelated_files_in_strict_ancestors_do_not_wake_the_descriptor() {
+        use std::ffi::OsStr;
         use std::io::Write;
         let temporary = tempfile::tempdir().unwrap();
-        let nested = temporary.path().join("nested/state");
+        let temporary_root = std::path::absolute(temporary.path()).unwrap();
+        let nested = temporary_root.join("nested/state");
         let record = nested.join("record");
         fs::create_dir_all(&nested).unwrap();
         seeddesk_atomic_file::write(&record, "initial").unwrap();
-        let unrelated = temporary.path().join("harness.clock");
+        let unrelated = temporary_root.join("harness.clock");
         let mut clock = fs::OpenOptions::new()
             .create(true)
             .truncate(true)
@@ -571,37 +573,66 @@ mod tests {
             .unwrap();
 
         let mut changes = Paths::new([record.clone()]).unwrap();
+        // Every real ancestor up to `/` is watched, and parallel tests create
+        // and remove entries in shared ancestors such as TMPDIR. Only this
+        // test touches its own tempdir, so inspect events on that subtree's
+        // watch keys rather than raw readability of the whole descriptor.
+        let own_keys = |changes: &Paths| {
+            changes
+                .watched
+                .iter()
+                .filter(|(path, _)| path.starts_with(&temporary_root))
+                .map(|(_, key)| *key)
+                .collect::<BTreeSet<_>>()
+        };
+        let temporary_key = changes.watched[&temporary_root];
+        let keys = own_keys(&changes);
+        assert!(keys.contains(&temporary_key));
+        assert!(!changes.full_keys.contains(&temporary_key));
+        let events = changes.changes.take().unwrap();
         assert!(
-            !crate::ready(&changes, crate::Interest::Readable, &crate::Now).unwrap(),
-            "quiet start"
+            !events.iter().any(|event| keys.contains(&event.key)),
+            "quiet start: {events:?}"
         );
 
         // In-place writes to an unrelated file in a strict ancestor must not
-        // make the inotify descriptor readable at all.
+        // emit any inotify event on our watched subtree.
         clock.write_all(b"tick-1").unwrap();
         clock.flush().unwrap();
         drop(clock);
+        let events = changes.changes.take().unwrap();
         assert!(
-            !crate::ready(&changes, crate::Interest::Readable, &crate::Now).unwrap(),
-            "strict ancestor file writes must not wake the watcher"
+            !events.iter().any(|event| keys.contains(&event.key)),
+            "strict ancestor file writes must not wake the watcher: {events:?}"
         );
 
         // Direct writes to the watched target still wake the descriptor.
         let mut file = fs::OpenOptions::new().write(true).open(&record).unwrap();
         file.write_all(b"updated").unwrap();
         drop(file);
-        assert!(crate::ready(&changes, crate::Interest::Readable, &crate::Now).unwrap());
-        assert!(changes.take().unwrap());
+        let events = changes.changes.take().unwrap();
+        let parent_key = changes.watched[&nested];
+        assert!(
+            events.iter().any(|event| event.key == parent_key
+                && event.name.as_deref() == Some(OsStr::new("record"))),
+            "direct write must emit an event on the target parent: {events:?}"
+        );
+        assert!(changes.apply(events, || {}).unwrap());
         assert!(!changes.take().unwrap());
 
         // Replacing an intermediate directory in that same strict ancestor
         // still wakes the descriptor and reestablishes subscriptions.
-        let moved = temporary.path().join("nested-old");
-        fs::rename(temporary.path().join("nested"), &moved).unwrap();
+        let moved = temporary_root.join("nested-old");
+        fs::rename(temporary_root.join("nested"), &moved).unwrap();
         fs::create_dir_all(&nested).unwrap();
         seeddesk_atomic_file::write(&record, "recreated").unwrap();
-        assert!(crate::ready(&changes, crate::Interest::Readable, &crate::Now).unwrap());
-        assert!(changes.take().unwrap());
+        let keys = own_keys(&changes);
+        let events = changes.changes.take().unwrap();
+        assert!(
+            events.iter().any(|event| keys.contains(&event.key)),
+            "strict ancestor directory replacement must wake the watcher: {events:?}"
+        );
+        assert!(changes.apply(events, || {}).unwrap());
         assert!(!changes.take().unwrap());
     }
 
