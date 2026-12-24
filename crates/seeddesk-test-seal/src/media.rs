@@ -385,6 +385,11 @@ fn wait_observed<T>(
     observe: &mut impl FnMut() -> Option<T>,
     stalled: impl FnOnce() -> T,
 ) -> T {
+    // A watching writer that keeps announcing change is progressing, however
+    // slowly the machine runs it; a hang is the watched files going quiet.
+    // The silence window therefore restarts on progress instead of bounding
+    // total wall time, so contention cannot be mistaken for a stall.
+    let mut deadline = deadline;
     loop {
         if let Some(value) = observe() {
             return value;
@@ -401,6 +406,7 @@ fn wait_observed<T>(
                 return stalled();
             };
             if wakes[index].took_news() {
+                deadline = crate::hang_guard::deadline(GUARD);
                 break;
             }
         }
