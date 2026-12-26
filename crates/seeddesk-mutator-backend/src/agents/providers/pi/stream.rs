@@ -23,7 +23,11 @@ pub enum PiUpdate {
 }
 
 #[derive(Default)]
-pub struct PiStream;
+pub struct PiStream {
+    /// Descriptions captured when a tool starts, so end events that omit
+    /// `args` still name the bash command or file path.
+    tools: std::collections::BTreeMap<String, String>,
+}
 
 impl PiStream {
     pub fn apply(&mut self, record: &Value, chat: &mut ConversationCore) -> Result<PiUpdate> {
@@ -35,7 +39,15 @@ impl PiStream {
                     .get("toolCallId")
                     .and_then(Value::as_str)
                     .unwrap_or("call");
-                let description = tool_description(record);
+                let description = if kind == "tool_execution_end" {
+                    self.tools
+                        .remove(id)
+                        .unwrap_or_else(|| tool_description(record))
+                } else {
+                    let description = tool_description(record);
+                    self.tools.insert(id.to_owned(), description.clone());
+                    description
+                };
                 let text = match kind {
                     "tool_execution_start" => format!("Running {description}"),
                     "tool_execution_update" => format!("Updating {description}"),

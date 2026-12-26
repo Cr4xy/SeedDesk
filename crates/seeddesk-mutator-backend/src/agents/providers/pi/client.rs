@@ -116,7 +116,7 @@ impl PiClient {
         process.provider_state = Some(state);
         let mut client = Self {
             process,
-            stream: PiStream,
+            stream: PiStream::default(),
             model,
             session_id,
             ready: false,
