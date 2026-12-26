@@ -30,10 +30,15 @@ pub struct PiStream {
 }
 
 impl PiStream {
-    pub fn apply(&mut self, record: &Value, chat: &mut ConversationCore) -> Result<PiUpdate> {
+    pub fn apply(
+        &mut self,
+        record: &Value,
+        chat: &mut ConversationCore,
+        turn_epoch: u64,
+    ) -> Result<PiUpdate> {
         let kind = record.get("type").and_then(Value::as_str).unwrap_or("");
         match kind {
-            "message_update" => self.message_update(record, chat),
+            "message_update" => self.message_update(record, chat, turn_epoch),
             "tool_execution_start" | "tool_execution_update" | "tool_execution_end" => {
                 let id = record
                     .get("toolCallId")
@@ -63,7 +68,7 @@ impl PiStream {
                         }
                     }
                 };
-                chat.show_progress_line(&format!("pi-tool-{id}"), &text)
+                chat.show_progress_line(&format!("pi-tool-{turn_epoch}-{id}"), &text)
                     .then_some(())
                     .context("Pi output could not be committed to the durable transcript")?;
                 Ok(PiUpdate::Output)
@@ -86,7 +91,12 @@ impl PiStream {
         }
     }
 
-    fn message_update(&self, record: &Value, chat: &mut ConversationCore) -> Result<PiUpdate> {
+    fn message_update(
+        &self,
+        record: &Value,
+        chat: &mut ConversationCore,
+        turn_epoch: u64,
+    ) -> Result<PiUpdate> {
         let event = record.get("assistantMessageEvent");
         let index = event
             .and_then(|event| event.get("contentIndex"))
@@ -101,7 +111,7 @@ impl PiStream {
                     .and_then(|event| event.get("delta"))
                     .and_then(Value::as_str)
                     .unwrap_or("");
-                chat.append_assistant_delta(&format!("pi-thinking-{index}"), delta)
+                chat.append_assistant_delta(&format!("pi-thinking-{turn_epoch}-{index}"), delta)
                     .then_some(())
                     .context("Pi output could not be committed to the durable transcript")?;
                 Ok(PiUpdate::Delta { bytes: delta.len() })
@@ -111,7 +121,7 @@ impl PiStream {
                     .and_then(|event| event.get("delta"))
                     .and_then(Value::as_str)
                     .unwrap_or("");
-                chat.append_assistant_delta(&format!("pi-text-{index}"), delta)
+                chat.append_assistant_delta(&format!("pi-text-{turn_epoch}-{index}"), delta)
                     .then_some(())
                     .context("Pi output could not be committed to the durable transcript")?;
                 Ok(PiUpdate::Delta { bytes: delta.len() })
@@ -130,7 +140,7 @@ impl PiStream {
                     .and_then(|event| event.get("content"))
                     .and_then(Value::as_str)
                     .unwrap_or("");
-                chat.complete_assistant_item(&format!("{prefix}-{index}"), content)
+                chat.complete_assistant_item(&format!("{prefix}-{turn_epoch}-{index}"), content)
                     .then_some(())
                     .context("Pi output could not be committed to the durable transcript")?;
                 Ok(PiUpdate::Output)

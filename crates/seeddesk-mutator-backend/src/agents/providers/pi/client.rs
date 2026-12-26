@@ -263,7 +263,7 @@ impl PiClient {
             }
             return Ok(());
         }
-        let update = self.stream.apply(&message, chat)?;
+        let update = self.stream.apply(&message, chat, turn_epoch)?;
         match update {
             PiUpdate::None => {}
             PiUpdate::Ready => self.mark_ready(chat, chat_id)?,
