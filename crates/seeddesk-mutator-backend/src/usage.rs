@@ -2326,7 +2326,7 @@ impl UsageRow {
 }
 
 pub fn usage_rows(reading: &UsageReading, now_unix_ms: u64) -> Vec<UsageRow> {
-    Backend::ALL
+    Backend::ACCOUNT_BACKED
         .into_iter()
         .map(|backend| usage_row(backend, reading, now_unix_ms))
         .collect()

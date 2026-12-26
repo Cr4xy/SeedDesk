@@ -103,6 +103,9 @@ impl Backend {
         Backend::Gemini,
         Backend::Pi,
     ];
+    /// Backends with provider accounts and usage polling, which own rows in
+    /// the usage panel. Pi uses the person's own endpoint and has neither.
+    pub const ACCOUNT_BACKED: [Backend; 3] = [Backend::Codex, Backend::Claude, Backend::Gemini];
 
     pub const fn from_repair_backend(backend: RepairBackend) -> Self {
         match backend {
