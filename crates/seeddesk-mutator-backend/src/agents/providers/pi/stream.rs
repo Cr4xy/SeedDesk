@@ -96,6 +96,16 @@ impl PiStream {
             .and_then(|event| event.get("type"))
             .and_then(Value::as_str)
         {
+            Some("thinking_delta") => {
+                let delta = event
+                    .and_then(|event| event.get("delta"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                chat.append_assistant_delta(&format!("pi-thinking-{index}"), delta)
+                    .then_some(())
+                    .context("Pi output could not be committed to the durable transcript")?;
+                Ok(PiUpdate::Delta { bytes: delta.len() })
+            }
             Some("text_delta") => {
                 let delta = event
                     .and_then(|event| event.get("delta"))
