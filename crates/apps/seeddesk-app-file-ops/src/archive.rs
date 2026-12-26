@@ -1495,6 +1495,10 @@ fn explain_failure(action: ArchiveOperation, errors: &[u8]) -> ui::Presented {
     };
     if errors.contains("no space left on device") {
         space_reserve::not_enough_space()
+    } else if errors.contains("bwrap:") || seeddesk_tool_sandbox::sandbox_starts().is_err() {
+        // bwrap launch failure looks like a damaged-archive exit; probe sandbox_starts() to
+        // distinguish them.
+        ui::Presented::from(ui::owned("The protected archive workspace could not start. Close and reopen File Explorer, then try again.", &[]))
     } else if errors.contains("permission denied") {
         ui::owned(
             match action {
@@ -1508,10 +1512,6 @@ fn explain_failure(action: ArchiveOperation, errors: &[u8]) -> ui::Presented {
             &[],
         )
         .into()
-    } else if errors.contains("bwrap:") || seeddesk_tool_sandbox::sandbox_starts().is_err() {
-        // bwrap launch failure looks like a damaged-archive exit; probe sandbox_starts() to
-        // distinguish them.
-        ui::Presented::from(ui::owned("The protected archive workspace could not start. Close and reopen File Explorer, then try again.", &[]))
     } else {
         let reason = if says("error: unsupported method") {
             "archive.unsupported"
