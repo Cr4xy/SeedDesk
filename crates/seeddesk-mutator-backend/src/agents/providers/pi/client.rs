@@ -72,6 +72,21 @@ impl PiClient {
             AgentLaunch::Start => workspace.identity.to_string(),
         };
         let state = crate::agents::ProviderState::prepare_at(workspace, model, &pi_dir, &pi_dir)?;
+        // ProviderState mounts a fresh private directory at `pi_dir`; Pi's
+        // endpoint, credentials and default model must be seeded there too.
+        for name in ["models.json", "auth.json", "settings.json"] {
+            let source = pi_dir.join(name);
+            if source.exists() {
+                fs::copy(&source, state.root.join(name)).with_context(|| {
+                    format!("copy Pi {} into the chat's private provider state", name)
+                })?;
+            }
+        }
+        ensure!(
+            state.root.join("models.json").is_file(),
+            "Pi models.json not found at {}",
+            pi_dir.join("models.json").display()
+        );
         state.clear_parked_turn_files();
         let arguments = vec![
             "--mode".to_owned(),
