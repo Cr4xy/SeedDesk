@@ -12,9 +12,10 @@ use crate::agents::{
     model::{AgentModel, Backend},
     process::AgentProcess,
 };
+use crate::workspace::ProviderFile;
 use crate::{
     diagnostic_chat_ready, diagnostic_stream_delta, diagnostic_turn_completed,
-    diagnostic_turn_failed, ConversationCore, TurnOutcome,
+    diagnostic_turn_failed, vm_bridge, ConversationCore, TurnOutcome,
 };
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::Value;
@@ -53,7 +54,7 @@ impl PiClient {
             native_questions: _,
             subagent_limit: _,
             tool_roles,
-            coordinator_models: _,
+            coordinator_models,
             egress_socket,
         } = provider;
         if tool_roles.quarantine.is_some() {
@@ -88,6 +89,21 @@ impl PiClient {
             pi_dir.join("models.json").display()
         );
         state.clear_parked_turn_files();
+        let bridge = build_access.mcp_bridge(model, tool_roles, &coordinator_models);
+        let mcp_config = serde_json::json!({
+            "mcpServers": {
+                vm_bridge::VM_MCP_SERVER_NAME: {
+                    "command": bridge.command.clone(),
+                    "args": bridge.arguments.clone(),
+                    "env": bridge.environment.clone(),
+                }
+            }
+        });
+        seeddesk_atomic_file::write(
+            state.root.join("mcp.json"),
+            serde_json::to_vec_pretty(&mcp_config)?,
+        )
+        .with_context(|| "write Pi's MCP bridge configuration")?;
         let arguments = vec![
             "--mode".to_owned(),
             "rpc".to_owned(),
@@ -107,7 +123,10 @@ impl PiClient {
             egress_socket
                 .as_ref()
                 .map(|handle| handle.socket_path.as_path()),
-            &[],
+            &[ProviderFile {
+                path: vm_bridge::BRIDGE_SECRETS_PATH,
+                contents: &bridge.secrets_file(),
+            }],
         )?;
         command.env("PI_CODING_AGENT_DIR", &pi_dir);
         let mut process =
