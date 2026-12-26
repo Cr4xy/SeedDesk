@@ -389,6 +389,12 @@ class RecipeTests(unittest.TestCase):
             result = subprocess.run(['/bin/bash', '-n'], input=shell, text=True, capture_output=True, check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_cloud_config_masks_samba_before_package_transaction(self):
+        script = self.document()['runcmd'][0]
+        mask = 'systemctl mask smb.service nmb.service samba.service'
+        self.assertIn(mask, script)
+        self.assertLess(script.index(mask), script.index('pacman -Syu'))
+
     def test_provisioned_cache_key_does_not_replace_package_store_identity(self):
         cache_key = "f" * 64
         rendered = arch_guest.render_cloud_config(

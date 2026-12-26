@@ -709,7 +709,7 @@ curl --fail --connect-timeout 20 --max-time 600 -o /tmp/seeddesk.db http://{tran
 echo '{database_sha256}  /tmp/seeddesk.db' | sha256sum --check --strict
 install -m 0644 /tmp/seeddesk.db /var/lib/pacman/sync/seeddesk.db
 # ALPM must validate the whole curated transaction, including replacements.
-systemctl mask {' '.join(recipe.network.masked_services)}
+systemctl mask {' '.join(NETWORK_SHARES_MASKED_SERVICES)}
 pacman -Syu --print-format '%n %v' -- {' '.join(sorted(expected))}
 {transaction}
 python /usr/local/libexec/seeddesk-verify-packages
