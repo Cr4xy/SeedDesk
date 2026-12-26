@@ -148,10 +148,11 @@ pub(crate) const HANG_GUARD: Duration = Duration::from_secs(120);
 const PROVIDER_FENCING_STEP: Duration = Duration::from_millis(500);
 
 /// The provider doubles and the two helpers they import.
-const PROVIDER_DOUBLES: [&str; 5] = [
+const PROVIDER_DOUBLES: [&str; 6] = [
     "fake_codex.py",
     "fake_claude.py",
     "fake_agy.py",
+    "fake_pi.py",
     "fake_provider_timing.py",
     "fake_mcp.py",
 ];
@@ -175,6 +176,7 @@ impl ProviderDoubles {
             codex: Self::executable(home, Backend::Codex),
             claude: Self::executable(home, Backend::Claude),
             gemini: Self::executable(home, Backend::Gemini),
+            pi: Self::executable(home, Backend::Pi),
             rediscover: false,
         }
     }
@@ -184,6 +186,7 @@ impl ProviderDoubles {
             Backend::Codex => ".local/bin/codex",
             Backend::Claude => ".local/bin/claude",
             Backend::Gemini => ".local/bin/agy",
+            Backend::Pi => ".local/bin/pi",
         })
     }
 
@@ -194,6 +197,7 @@ impl ProviderDoubles {
             Backend::Codex => ".codex",
             Backend::Claude => ".claude",
             Backend::Gemini => ".gemini",
+            Backend::Pi => ".pi",
         })
     }
 
@@ -258,6 +262,7 @@ exec \"${HOSTED_PORTAL_CLIENT}\" --exact {PORTAL_CLIENT_ROLE_TEST} \
             Backend::Codex => "fake_codex.py",
             Backend::Claude => "fake_claude.py",
             Backend::Gemini => "fake_agy.py",
+            Backend::Pi => "fake_pi.py",
         });
         if backend == Backend::Gemini {
             let app_data = Self::state(home, Backend::Gemini).join("antigravity-cli");
@@ -1016,6 +1021,7 @@ impl HeadlessMutator {
             codex,
             claude: absent.join("claude"),
             gemini: absent.join("agy"),
+            pi: absent.join("pi"),
             rediscover: false,
         };
         let hosted = HostedChats::start(temporary.path(), &home, &repository, executables);

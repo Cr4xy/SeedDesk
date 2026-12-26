@@ -1100,6 +1100,7 @@ mod tests {
             let labels: &[&str] = match backend {
                 Backend::Codex => &["weekly"],
                 Backend::Claude | Backend::Gemini => &["weekly", "session"],
+                Backend::Pi => &["weekly"],
             };
             let provider = snapshot.provider_mut(backend.usage_provider());
             provider.record_reading(

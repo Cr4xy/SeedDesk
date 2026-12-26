@@ -298,6 +298,11 @@ impl UsageSnapshot {
     /// model. Retired-provider models and legacy records name no active provider, so their capacity
     /// is unknown.
     pub fn capacity(&self, model: RepairModel, now_unix_ms: u64) -> ProviderCapacity {
+        // Pi chats run on the person's own endpoint and are never repair
+        // targets, so they have no repair capacity to wait for.
+        if model.backend() == Some(RepairBackend::Pi) {
+            return ProviderCapacity::Unavailable;
+        }
         let provider = match model.backend() {
             Some(RepairBackend::Codex) => UsageProvider::Codex,
             Some(RepairBackend::Claude) => UsageProvider::Claude,

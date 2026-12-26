@@ -79,6 +79,7 @@ fn run_guardian_recovery_fixture(
             codex: PathBuf::from("/bin/false"),
             claude: PathBuf::from("/bin/false"),
             gemini: PathBuf::from("/bin/false"),
+            pi: PathBuf::from("/bin/false"),
             rediscover: false,
         },
         hosts,

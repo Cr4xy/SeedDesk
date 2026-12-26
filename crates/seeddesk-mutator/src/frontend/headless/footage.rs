@@ -664,6 +664,7 @@ impl Window {
                     codex: absent.join("codex"),
                     claude: absent.join("claude"),
                     gemini: absent.join("agy"),
+                    pi: absent.join("pi"),
                     rediscover: false,
                 },
                 project_root: repository.to_path_buf(),
@@ -795,6 +796,7 @@ impl Window {
                 Backend::Codex => snapshot.codex.record_reading(windows(), now),
                 Backend::Claude => snapshot.claude.record_reading(windows(), now),
                 Backend::Gemini => snapshot.gemini.record_reading(windows(), now),
+                Backend::Pi => snapshot.pi.record_reading(windows(), now),
             }
         }
         self.mutator

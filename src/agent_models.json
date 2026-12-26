@@ -7,15 +7,11 @@
     },
     {
       "heading": "Budget",
-      "models": ["codex-sol61", "codex-luna", "claude-sonnet"]
+      "models": ["codex-sol61", "codex-luna", "claude-sonnet", "pi-local"]
     },
     {
       "heading": "Security Models",
       "models": ["codex-astra-blue", "codex-sol61-blue", "codex-sol6-blue", "claude-mythos52"]
-    },
-    {
-      "heading": "Local models",
-      "models": ["pi-local"]
     }
   ],
   "models": [
