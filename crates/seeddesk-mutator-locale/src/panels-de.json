@@ -47,7 +47,7 @@
   "p0038": "Standard · ",
   "p0042": "Standard · nicht verfügbar",
   "p0043": "Nicht verfügbar; für neue Chats übersprungen",
-  "p1614": "Unsicher · andere Konten können diesen Ordner ändern · chmod g-w oder chmod +t darauf ausführen; seine Chats warten",
+  "p1614": "Lokale Endpunkte melden Token-Nutzung; SeedDesk bepreist sie nicht.",
   "p1615": "Unsicher · jeder kann diesen Ordner ändern · chmod o-w darauf ausführen; seine Chats warten",
   "p1616": "Unsicher · andere können diesen root-Ordner ändern · ein Administrator muss chmod go-w darauf ausführen",
   "p1617": "Unsicher · dieser Ordner gehört einem anderen Konto · seine Chats können hier nicht starten",

@@ -700,7 +700,7 @@ impl QuarantineGateway {
         if self.accepted_sign_ins.is_empty() {
             let message = match self.backend {
                 Backend::Codex => CODEX_NO_SIGN_IN_MESSAGE,
-                Backend::Claude | Backend::Gemini => CLAUDE_NO_SIGN_IN_MESSAGE,
+                Backend::Claude | Backend::Gemini | Backend::Pi => CLAUDE_NO_SIGN_IN_MESSAGE,
             };
             let _ = write_error_response(&mut client, 400, "Bad Request", self.backend, message);
             return;
@@ -1557,6 +1557,7 @@ fn is_allowed_forwarded_header(backend: Backend, lower: &str) -> bool {
         return true;
     }
     match backend {
+        Backend::Pi => false,
         Backend::Claude => {
             lower == "x-app"
                 || lower.starts_with("anthropic-")
@@ -1952,6 +1953,7 @@ fn validate_tool_entry(
     };
     let tool_type = entries.iter().find(|(k, _)| k == "type").map(|(_, v)| v);
     match backend {
+        Backend::Pi => Ok(()),
         Backend::Claude => match tool_type {
             None => Ok(()),
             Some(StrictJson::String(kind)) if kind == "custom" => Ok(()),
@@ -2692,7 +2694,7 @@ fn write_error_response(
                 "message": message,
             }
         }),
-        Backend::Codex | Backend::Gemini => json!({
+        Backend::Codex | Backend::Gemini | Backend::Pi => json!({
             "error": {
                 "message": message,
                 "type": "invalid_request_error",

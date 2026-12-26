@@ -1399,6 +1399,7 @@ pub struct ChatHostBootstrap {
     pub claude: PathBuf,
     #[serde(default)]
     pub gemini: PathBuf,
+    pub pi: PathBuf,
     #[serde(default)]
     pub rediscover_provider_paths: bool,
 }
@@ -1409,6 +1410,7 @@ impl ChatHostBootstrap {
             codex: self.codex.clone(),
             claude: self.claude.clone(),
             gemini: self.gemini.clone(),
+            pi: self.pi.clone(),
             rediscover: self.rediscover_provider_paths,
         }
     }

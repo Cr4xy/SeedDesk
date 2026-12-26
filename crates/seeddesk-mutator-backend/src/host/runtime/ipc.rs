@@ -1567,7 +1567,7 @@ impl ChatHostRuntime {
             };
             match &mut runner.client {
                 AgentClient::Claude(client) => Some(client.stop_background_tasks(&task_ids)),
-                AgentClient::Codex(_) | AgentClient::Gemini(_) => None,
+                AgentClient::Codex(_) | AgentClient::Gemini(_) | AgentClient::Pi(_) => None,
             }
         };
         match sent {

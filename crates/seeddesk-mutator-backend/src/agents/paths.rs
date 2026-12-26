@@ -15,6 +15,7 @@ fn command_name(backend: Backend) -> &'static str {
         Backend::Codex => "codex",
         Backend::Claude => "claude",
         Backend::Gemini => "agy",
+        Backend::Pi => "pi",
     }
 }
 
@@ -23,6 +24,7 @@ pub fn configured_provider_path(backend: Backend) -> Result<PathBuf> {
         Backend::Codex => "SEEDDESK_CODEX_PATH",
         Backend::Claude => "SEEDDESK_CLAUDE_PATH",
         Backend::Gemini => "SEEDDESK_GEMINI_PATH",
+        Backend::Pi => "SEEDDESK_PI_PATH",
     };
     if let Some(path) = std::env::var_os(variable) {
         return Ok(path.into());
@@ -244,6 +246,7 @@ mod tests {
             codex: discover_provider_path(Backend::Codex, &home, None, &nvm),
             claude: discover_provider_path(Backend::Claude, &home, None, &nvm),
             gemini: discover_provider_path(Backend::Gemini, &home, None, &nvm),
+            pi: discover_provider_path(Backend::Pi, &home, None, &nvm),
             rediscover: true,
         };
         let selected = || {

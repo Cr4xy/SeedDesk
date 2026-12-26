@@ -12,6 +12,10 @@
     {
       "heading": "Security Models",
       "models": ["codex-astra-blue", "codex-sol61-blue", "codex-sol6-blue", "claude-mythos52"]
+    },
+    {
+      "heading": "Local models",
+      "models": ["pi-local"]
     }
   ],
   "models": [
@@ -370,6 +374,14 @@
         "cache_creation": 5.0,
         "cache_creation_1h": 8.0
       }
+    },
+    {
+      "key": "pi-local",
+      "note": "A model served at the person's own OpenAI-compatible endpoint; the Mutator launches Pi against it.",
+      "backend": "pi",
+      "provider_id": "seeddesk-local",
+      "label": "Local model",
+      "short_label": "Local"
     }
   ]
 }

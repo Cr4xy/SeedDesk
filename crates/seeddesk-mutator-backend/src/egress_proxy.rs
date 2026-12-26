@@ -120,6 +120,14 @@ pub struct EgressPolicy {
 
 impl EgressPolicy {
     pub fn for_backend(backend: Backend) -> Result<Self> {
+        if backend == Backend::Pi {
+            // Pi talks to the person's own endpoint: the guard admits public
+            // hosts on any port and keeps blocking private addresses behind it.
+            return Ok(Self {
+                backend,
+                inner: DomainEgressPolicy::any_public_host(),
+            });
+        }
         let (allow, silent_deny): (&[&str], &[&str]) = match backend {
             Backend::Gemini => (
                 &[
@@ -147,6 +155,8 @@ impl EgressPolicy {
                     "http-intake.logs.datadoghq.com",
                 ],
             ),
+            // Pi is handled above; this arm only keeps the match exhaustive.
+            Backend::Pi => (&[], &[]),
             Backend::Codex => (
                 // Requests use the host gateway; former provider hosts stay silently denied so
                 // background/auth traffic raises no alarm.

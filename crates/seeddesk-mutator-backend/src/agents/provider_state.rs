@@ -96,6 +96,7 @@ impl ProviderState {
             keyring_mirrors: Vec::new(),
         };
         match model.active_backend()? {
+            Backend::Pi => {}
             Backend::Codex => {
                 if profile.is_dir() {
                     state.mirrors.push(CredentialMirror::start(
@@ -163,6 +164,7 @@ impl ProviderState {
             keyring_mirrors: Vec::new(),
         };
         match backend {
+            Backend::Pi => {}
             Backend::Codex => {
                 if profile.is_dir() {
                     state.push_quarantine_sign_in(
@@ -2600,6 +2602,7 @@ mod tests {
                         "config/config.json",
                         "config/hooks.json",
                     ],
+                    Backend::Pi => Vec::new(),
                 };
                 for file in written {
                     assert_eq!(mode_of(&held_now.join(file)), 0o600, "{model:?} {file}");

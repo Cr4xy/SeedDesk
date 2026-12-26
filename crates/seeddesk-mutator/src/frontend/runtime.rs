@@ -645,6 +645,7 @@ pub(crate) fn run(
         codex: crate::agents::configured_provider_path(Backend::Codex)?,
         claude: crate::agents::configured_provider_path(Backend::Claude)?,
         gemini: crate::agents::configured_provider_path(Backend::Gemini)?,
+        pi: crate::agents::configured_provider_path(Backend::Pi)?,
         rediscover: true,
     };
     let project_root = required_directory("SEEDDESK_PROJECT_ROOT")?;

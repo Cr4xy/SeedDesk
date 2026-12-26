@@ -282,6 +282,7 @@ pub fn set_all_executables(runtime: &mut ChatHostRuntime, executable: PathBuf) {
     runtime.executables = AgentExecutables {
         codex: executable.clone(),
         claude: executable.clone(),
+        pi: executable.clone(),
         gemini: executable,
         rediscover: false,
     };
@@ -417,6 +418,7 @@ pub fn runner_pid(runner: &AgentRunner) -> u32 {
         AgentClient::Claude(client) => client.process.child.id(),
         AgentClient::Codex(client) => client.process.child.id(),
         AgentClient::Gemini(client) => client.process.child.id(),
+        AgentClient::Pi(client) => client.process.child.id(),
     }
 }
 

@@ -960,6 +960,7 @@ mod tests {
             codex: PathBuf::from("/does/not/exist/codex"),
             claude: executable,
             gemini: PathBuf::from("/does/not/exist/agy"),
+            pi: PathBuf::from("/does/not/exist/pi"),
             rediscover: false,
         };
         session

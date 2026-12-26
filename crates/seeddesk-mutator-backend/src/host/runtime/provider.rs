@@ -166,6 +166,10 @@ pub fn start_quarantine_egress_proxy(
             crate::egress_proxy::HostEgressProxy::start(policy, socket_path, alarm_cb),
             None,
         ),
+        crate::Backend::Pi => (
+            crate::egress_proxy::HostEgressProxy::start(policy, socket_path, alarm_cb),
+            None,
+        ),
     };
     match proxy_result {
         Ok(proxy) => Ok(QuarantineEgressProxyGuard {

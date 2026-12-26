@@ -21,6 +21,7 @@ pub enum Backend {
     Codex,
     Claude,
     Gemini,
+    Pi,
 }
 
 /// Every backend identity durable records may name, including retired
@@ -34,6 +35,7 @@ pub enum RecordedBackend {
     #[serde(rename = "cursor")]
     RetiredCursor,
     Gemini,
+    Pi,
 }
 
 impl From<Backend> for RecordedBackend {
@@ -49,6 +51,7 @@ impl RecordedBackend {
             RecordedRepairBackend::Claude => Self::Claude,
             RecordedRepairBackend::RetiredCursor => Self::RetiredCursor,
             RecordedRepairBackend::Gemini => Self::Gemini,
+            RecordedRepairBackend::Pi => Self::Pi,
         }
     }
 
@@ -58,6 +61,7 @@ impl RecordedBackend {
             Self::Claude => Some(Backend::Claude),
             Self::RetiredCursor => None,
             Self::Gemini => Some(Backend::Gemini),
+            Self::Pi => Some(Backend::Pi),
         }
     }
 
@@ -67,6 +71,7 @@ impl RecordedBackend {
             Self::Claude => "Claude",
             Self::RetiredCursor => "Cursor",
             Self::Gemini => "Gemini",
+            Self::Pi => "Pi",
         }
     }
 
@@ -76,6 +81,7 @@ impl RecordedBackend {
             Self::Claude => "claude",
             Self::RetiredCursor => "cursor",
             Self::Gemini => "gemini",
+            Self::Pi => "pi",
         }
     }
 
@@ -85,18 +91,25 @@ impl RecordedBackend {
             Self::Claude => themed(|palette| palette.models.claude),
             Self::RetiredCursor => themed(|palette| palette.models.cursor),
             Self::Gemini => themed(|palette| palette.models.gemini),
+            Self::Pi => themed(|palette| palette.models.pi),
         }
     }
 }
 
 impl Backend {
-    pub const ALL: [Backend; 3] = [Backend::Codex, Backend::Claude, Backend::Gemini];
+    pub const ALL: [Backend; 4] = [
+        Backend::Codex,
+        Backend::Claude,
+        Backend::Gemini,
+        Backend::Pi,
+    ];
 
     pub const fn from_repair_backend(backend: RepairBackend) -> Self {
         match backend {
             RepairBackend::Codex => Backend::Codex,
             RepairBackend::Claude => Backend::Claude,
             RepairBackend::Gemini => Backend::Gemini,
+            RepairBackend::Pi => Backend::Pi,
         }
     }
 
@@ -105,6 +118,7 @@ impl Backend {
             Backend::Codex => RepairBackend::Codex,
             Backend::Claude => RepairBackend::Claude,
             Backend::Gemini => RepairBackend::Gemini,
+            Backend::Pi => RepairBackend::Pi,
         }
     }
 
@@ -113,6 +127,7 @@ impl Backend {
             Backend::Codex => RecordedBackend::Codex,
             Backend::Claude => RecordedBackend::Claude,
             Backend::Gemini => RecordedBackend::Gemini,
+            Backend::Pi => RecordedBackend::Pi,
         }
     }
 
@@ -121,6 +136,7 @@ impl Backend {
             Backend::Codex => "Codex",
             Backend::Claude => "Claude",
             Backend::Gemini => "Gemini",
+            Backend::Pi => "Pi",
         }
     }
 
@@ -129,6 +145,7 @@ impl Backend {
             Backend::Codex => "codex",
             Backend::Claude => "claude",
             Backend::Gemini => "gemini",
+            Backend::Pi => "pi",
         }
     }
 
@@ -137,6 +154,7 @@ impl Backend {
             Backend::Codex => UsageProvider::Codex,
             Backend::Claude => UsageProvider::Claude,
             Backend::Gemini => UsageProvider::Gemini,
+            Backend::Pi => UsageProvider::Pi,
         }
     }
 
@@ -148,6 +166,7 @@ impl Backend {
             Backend::Codex => "codex login",
             Backend::Claude => "claude auth login",
             Backend::Gemini => "agy acp --login",
+            Backend::Pi => "set your endpoint in Mutator Settings → Providers",
         }
     }
 
@@ -156,6 +175,7 @@ impl Backend {
             Backend::Codex => "OpenAI Codex CLI",
             Backend::Claude => "Anthropic Claude Code",
             Backend::Gemini => "Google Antigravity CLI",
+            Backend::Pi => "Pi coding agent on your own endpoint",
         }
     }
 

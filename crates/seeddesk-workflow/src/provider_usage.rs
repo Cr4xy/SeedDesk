@@ -21,6 +21,7 @@ pub enum UsageProvider {
     Codex,
     Claude,
     Gemini,
+    Pi,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -236,6 +237,8 @@ struct UsageSnapshotWire {
     _retired_cursor: RetiredUsageField,
     #[serde(default)]
     gemini: ProviderUsage,
+    #[serde(default)]
+    pi: ProviderUsage,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -245,6 +248,7 @@ pub struct UsageSnapshot {
     pub codex: ProviderUsage,
     pub claude: ProviderUsage,
     pub gemini: ProviderUsage,
+    pub pi: ProviderUsage,
 }
 
 impl From<UsageSnapshotWire> for UsageSnapshot {
@@ -253,6 +257,7 @@ impl From<UsageSnapshotWire> for UsageSnapshot {
             schema: wire.schema,
             codex: wire.codex,
             claude: wire.claude,
+            pi: wire.pi,
             gemini: wire.gemini,
         }
     }
@@ -265,6 +270,7 @@ impl Default for UsageSnapshot {
             codex: ProviderUsage::default(),
             claude: ProviderUsage::default(),
             gemini: ProviderUsage::default(),
+            pi: ProviderUsage::default(),
         }
     }
 }
@@ -275,6 +281,7 @@ impl UsageSnapshot {
             UsageProvider::Codex => &self.codex,
             UsageProvider::Claude => &self.claude,
             UsageProvider::Gemini => &self.gemini,
+            UsageProvider::Pi => &self.pi,
         }
     }
 
@@ -283,6 +290,7 @@ impl UsageSnapshot {
             UsageProvider::Codex => &mut self.codex,
             UsageProvider::Claude => &mut self.claude,
             UsageProvider::Gemini => &mut self.gemini,
+            UsageProvider::Pi => &mut self.pi,
         }
     }
 
@@ -294,6 +302,7 @@ impl UsageSnapshot {
             Some(RepairBackend::Codex) => UsageProvider::Codex,
             Some(RepairBackend::Claude) => UsageProvider::Claude,
             Some(RepairBackend::Gemini) => UsageProvider::Gemini,
+            Some(RepairBackend::Pi) => UsageProvider::Pi,
             None => return ProviderCapacity::Unknown,
         };
         self.provider(provider).capacity(model, now_unix_ms)

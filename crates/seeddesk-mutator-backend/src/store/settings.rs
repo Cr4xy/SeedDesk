@@ -141,6 +141,15 @@ pub fn read_live_chat_host_limit(directory: &Path) -> Result<usize> {
         };
     validate_live_chat_host_limit(limit)
 }
+/// The person's own OpenAI-compatible endpoint for Pi chats: its address and
+/// the model it serves. The endpoint key is held beside the Mutator's private
+/// Pi agent directory, never in this shared file.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PiProviderConfig {
+    pub base_url: String,
+    pub model_id: String,
+}
+
 /// Durable per-repository settings shared across all windows, holding Test Worker Pool choices and
 /// read-only host mounts restored after the home allowlist.
 #[derive(Clone, Debug)]
@@ -217,6 +226,10 @@ pub struct MutatorSettingsFile {
     /// provider until the person checks the new installation.
     #[serde(default, deserialize_with = "deserialize_recorded_provider_paths")]
     pub provider_paths: std::collections::BTreeMap<crate::Backend, PathBuf>,
+    /// The person's own OpenAI-compatible endpoint for Pi chats; absent until
+    /// they save one in Settings → Providers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pi_provider: Option<crate::PiProviderConfig>,
     /// A provider remains usable for chats with automatic usage polling off.
     /// Older settings keep the existing polling choice for enabled providers.
     #[serde(default, deserialize_with = "deserialize_recorded_backends")]
@@ -449,6 +462,7 @@ impl MutatorSettingsStore {
                         live_chat_host_limit: default_live_chat_host_limit(),
                         enabled_providers: Default::default(),
                         provider_paths: Default::default(),
+                        pi_provider: None,
                         usage_polling_disabled: Default::default(),
                         read_only_mounts: Vec::new(),
                         worktree_storage_bases: Vec::new(),

@@ -13,6 +13,7 @@ pub struct AgentExecutables {
     pub codex: PathBuf,
     pub claude: PathBuf,
     pub gemini: PathBuf,
+    pub pi: PathBuf,
     /// Production paths are discovered again at each check and launch; a
     /// harness may supply fixed paths without consulting the host's installs.
     pub rediscover: bool,
@@ -44,6 +45,7 @@ impl AgentExecutables {
                 Backend::Codex => selected.codex = path,
                 Backend::Claude => selected.claude = path,
                 Backend::Gemini => selected.gemini = path,
+                Backend::Pi => selected.pi = path,
             }
         }
         selected.rediscover = false;
@@ -55,6 +57,7 @@ impl AgentExecutables {
             Backend::Codex => &self.codex,
             Backend::Claude => &self.claude,
             Backend::Gemini => &self.gemini,
+            Backend::Pi => &self.pi,
         }
     }
 }

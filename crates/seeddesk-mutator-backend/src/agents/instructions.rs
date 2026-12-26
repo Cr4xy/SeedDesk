@@ -458,6 +458,9 @@ pub(crate) fn quarantine_file_tools(backend: crate::Backend) -> String {
     );
     match backend {
         crate::Backend::Claude => "Your file tools are `Read`, `Grep` and `Glob`.".to_owned(),
+        crate::Backend::Pi => {
+            "Your file tools are your own `read`, `edit` and `bash` tools.".to_owned()
+        }
         crate::Backend::Codex => format!(
             "Your file tools are the tools of the MCP server `{server}`: {seeddesk_tools}. That \
              server offers no MCP resources."

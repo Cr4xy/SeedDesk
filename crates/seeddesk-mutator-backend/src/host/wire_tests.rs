@@ -1317,6 +1317,7 @@ fn settings_sync_failure_is_a_committed_pending_value_recovered_by_a_new_store()
         live_chat_host_limit: crate::default_live_chat_host_limit(),
         enabled_providers: Default::default(),
         provider_paths: Default::default(),
+        pi_provider: None,
         usage_polling_disabled: Default::default(),
         read_only_mounts: vec!["/retained".to_owned()],
         worktree_storage_bases: Vec::new(),

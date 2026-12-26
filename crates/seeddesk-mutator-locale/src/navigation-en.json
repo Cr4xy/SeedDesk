@@ -782,5 +782,6 @@
   "progress.Stopping the check…": "Stopping the check…",
   "progress.Switching the loop on…": "Switching the loop on…",
   "progress.Switching the loop off…": "Switching the loop off…",
-  "progress.Starting the next run…": "Starting the next run…"
+  "progress.Starting the next run…": "Starting the next run…",
+  "setup.instructions.pi": "Install the Pi coding agent with npm install -g @earendil-works/pi-coding-agent, then save your OpenAI-compatible endpoint here: its address, its API key and the model name it serves."
 }

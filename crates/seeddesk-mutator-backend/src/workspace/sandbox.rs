@@ -992,6 +992,7 @@ impl ChatWorkspace {
                 Some(crate::quarantine::gateway::QUARANTINE_GATEWAY_PORT.to_string())
             }
             crate::Backend::Gemini => None,
+            crate::Backend::Pi => None,
         };
         if use_bridge_test_role {
             let mut bridge_args = vec![vm_bridge::QUARANTINE_EGRESS_SOCKET_PATH.to_owned()];

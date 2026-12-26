@@ -1027,6 +1027,7 @@ pub fn spawn_usage_poller(
                             &settings,
                             backend,
                             |executable| match backend {
+                                Backend::Pi => Ok(None),
                                 Backend::Codex => (|| {
                                     let accounts = crate::AccountsStore::discover(
                                         crate::AccountProvider::Codex,
@@ -2983,6 +2984,7 @@ mod tests {
             codex: temporary.path().join("missing-startup-codex"),
             claude: temporary.path().join("missing-startup-claude"),
             gemini: temporary.path().join("missing-startup-agy"),
+            pi: temporary.path().join("missing-startup-pi"),
             rediscover: false,
         };
         // The CLI login's reading needs no configured account list.
@@ -5467,6 +5469,7 @@ mod tests {
             let labels: &[&str] = match provider {
                 UsageProvider::Codex => &["weekly"],
                 UsageProvider::Claude | UsageProvider::Gemini => &["weekly", "session"],
+                UsageProvider::Pi => &[],
             };
             snapshot.provider_mut(provider).record_reading(
                 labels

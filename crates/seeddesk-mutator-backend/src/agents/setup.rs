@@ -20,6 +20,7 @@ pub fn provider_setup_instructions(backend: Backend) -> &'static str {
         Backend::Codex => "setup.instructions.codex",
         Backend::Claude => "setup.instructions.claude",
         Backend::Gemini => "setup.instructions.gemini",
+        Backend::Pi => "setup.instructions.pi",
     })
 }
 
@@ -71,6 +72,15 @@ pub fn verify_provider_executable(backend: Backend, executable: &Path) -> Result
 
 fn valid_version(backend: Backend, text: &str) -> bool {
     let version = match backend {
+        Backend::Pi => {
+            let trimmed = text.trim();
+            let trimmed = trimmed.strip_prefix("pi ").unwrap_or(trimmed);
+            let parts: Vec<&str> = trimmed.split('.').collect();
+            return parts.len() == 3
+                && parts.iter().all(|part| {
+                    !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit())
+                });
+        }
         Backend::Codex => text.strip_prefix("codex-cli "),
         Backend::Claude => text.strip_suffix(" (Claude Code)"),
         Backend::Gemini => {
@@ -94,6 +104,7 @@ fn valid_version(backend: Backend, text: &str) -> bool {
 
 fn authenticated(backend: Backend, stdout: &[u8], stderr: &[u8]) -> bool {
     match backend {
+        Backend::Pi => !String::from_utf8_lossy(stdout).trim().is_empty(),
         Backend::Codex => String::from_utf8_lossy(stdout)
             .lines()
             .chain(String::from_utf8_lossy(stderr).lines())
@@ -206,6 +217,7 @@ fn verify_provider_setup_with_accounts(
             let path = super::provider_search_path(executable)?;
             if let Some((home, managed, _)) = &account_home {
                 match backend {
+                    Backend::Pi => {}
                     Backend::Codex => {
                         command.env("CODEX_HOME", home);
                         if *managed {
@@ -287,10 +299,18 @@ fn verify_provider_setup_with_probe(
         Backend::Codex => &["login", "status"],
         Backend::Claude => &["auth", "status"],
         Backend::Gemini => &["--print", "/usage", "--output-format", "json"],
+        Backend::Pi => &["--list-models"],
     };
     let login = probe(args)?;
-    ensure!(login.status.success() && authenticated(backend, &login.stdout, &login.stderr),
-        "{} is not signed in or could not confirm its account. Run {} in a terminal, then check again in Settings → Providers.", backend.label(), backend.login_command());
+    if backend == Backend::Pi {
+        ensure!(
+            login.status.success() && authenticated(backend, &login.stdout, &login.stderr),
+            "Pi could not list a model from your endpoint. Check the address, API key and model name in Settings → Providers, then check again."
+        );
+    } else {
+        ensure!(login.status.success() && authenticated(backend, &login.stdout, &login.stderr),
+            "{} is not signed in or could not confirm its account. Run {} in a terminal, then check again in Settings → Providers.", backend.label(), backend.login_command());
+    }
     if backend == Backend::Gemini {
         let arguments = super::gemini_arguments(None);
         let args = arguments.iter().map(String::as_str).collect::<Vec<_>>();
@@ -490,6 +510,7 @@ mod tests {
                     r#"{}"#
                 },
             ),
+            Backend::Pi => ("pi 1.0.0", "--list-models", "seeddesk-local-model"),
         };
         seeddesk_atomic_file::write(&executable, format!("#!/bin/sh\ncase \"$*\" in\n--version) printf '%s\\n' '{version}';;\n'{status_args}') printf '%s\\n' '{status}';;\n'acp --stdio --dangerously-skip-permissions --disable-telemetry') read -r request; printf '%s\\n' '{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{{\"protocolVersion\":1,\"authMethods\":[{{\"id\":\"oauth-personal\"}}],\"agentCapabilities\":{{\"loadSession\":true,\"sessionCapabilities\":{{\"resume\":{{}}}}}}}}}}';;\n*) exit 91;;\nesac\n")).unwrap();
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).unwrap();
@@ -755,6 +776,7 @@ esac
                 Backend::Codex => "codex-cli 999.0.0",
                 Backend::Claude => "999.0.0 (Claude Code)",
                 Backend::Gemini => "1.5.17",
+                Backend::Pi => "1.0.0",
             };
             let mut calls = Vec::new();
             let error = verify_provider_setup_with_probe(backend, &executable, |args| {
@@ -777,6 +799,7 @@ esac
                     Backend::Codex => "login status",
                     Backend::Claude => "auth status",
                     Backend::Gemini => "--print /usage --output-format json",
+                    Backend::Pi => "--list-models",
                 }
             );
             let error = verify_provider_setup_with_probe(backend, &executable, |_| {
@@ -881,6 +904,7 @@ esac
             codex: "/missing-codex".into(),
             claude: "/missing-claude".into(),
             gemini: "/missing-gemini".into(),
+            pi: "/missing-pi".into(),
             rediscover: false,
         };
         assert_eq!(defaults.selected(&store).unwrap().codex, executable);
@@ -916,6 +940,7 @@ esac
         let executables = AgentExecutables {
             codex: unavailable.clone(),
             claude: unavailable.clone(),
+            pi: unavailable.clone(),
             gemini: unavailable,
             rediscover: false,
         };
