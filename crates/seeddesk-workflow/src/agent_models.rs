@@ -159,11 +159,11 @@ agent_model_variants!(declare_repair_model);
 impl RepairModel {
     /// Every model the new-chat picker offers, row by row from the top and
     /// left to right within a row, as [`OFFERED`] lists them.
-    pub const PICKER: [RepairModel; OFFERED.len()] = {
-        let mut offered = [RepairModel::LegacyUnspecified; OFFERED.len()];
+    pub const PICKER: [RepairModel; REPAIR_OFFERED.len()] = {
+        let mut offered = [RepairModel::LegacyUnspecified; REPAIR_OFFERED.len()];
         let mut index = 0;
         while index < offered.len() {
-            offered[index] = RepairModel::CATALOGUED[OFFERED[index]];
+            offered[index] = RepairModel::CATALOGUED[REPAIR_OFFERED[index]];
             index += 1;
         }
         offered
@@ -171,7 +171,7 @@ impl RepairModel {
 
     pub fn picker_rows() -> impl Iterator<Item = &'static [RepairModel]> {
         let mut start = 0;
-        PICKER_ROWS.iter().map(move |row| {
+        REPAIR_PICKER_ROWS.iter().map(move |row| {
             let models = &Self::PICKER[start..start + row.models];
             start += row.models;
             models
@@ -187,8 +187,8 @@ impl RepairModel {
     /// while coordinator Changes cards flag harness edits by any other model.
     pub const fn is_flagship(self) -> bool {
         let mut index = 0;
-        while index < PICKER_ROWS[0].models {
-            if OFFERED[index] == self as usize {
+        while index < REPAIR_PICKER_ROWS[0].models {
+            if REPAIR_OFFERED[index] == self as usize {
                 return true;
             }
             index += 1;

@@ -316,6 +316,19 @@ fn agent_models(source: &str) -> Result<String, String> {
         "pub const OFFERED: [usize; {}] = {offered:?};\n",
         offered.len()
     );
+    // Repairs only ever run on backends with provider accounts. Pi chats use
+    // the person's own endpoint and are never repair targets, so the repair
+    // picker omits them even though the Mutator's new-chat picker offers them.
+    let repair_offered: Vec<usize> = offered
+        .iter()
+        .copied()
+        .filter(|index| models[*index].backend != "pi")
+        .collect();
+    let _ = writeln!(
+        out,
+        "pub const REPAIR_OFFERED: [usize; {}] = {repair_offered:?};\n",
+        repair_offered.len()
+    );
     let _ = writeln!(
         out,
         "pub const PICKER_ROWS: [PickerRow; {}] = [",
@@ -327,6 +340,35 @@ fn agent_models(source: &str) -> Result<String, String> {
             "    PickerRow {{ heading: {:?}, models: {} }},",
             row.heading,
             row.models.len()
+        );
+    }
+    out.push_str("];\n\n");
+    let _ = writeln!(
+        out,
+        "pub const REPAIR_PICKER_ROWS: [PickerRow; {}] = [",
+        catalog
+            .picker
+            .iter()
+            .filter(|row| {
+                row.models
+                    .iter()
+                    .any(|key| repair_offered.contains(&index_of(key, "repair picker").unwrap()))
+            })
+            .count()
+    );
+    for row in &catalog.picker {
+        let models = row
+            .models
+            .iter()
+            .filter(|key| repair_offered.contains(&index_of(key, "repair picker").unwrap()))
+            .count();
+        if models == 0 {
+            continue;
+        }
+        let _ = writeln!(
+            out,
+            "    PickerRow {{ heading: {:?}, models: {} }},",
+            row.heading, models
         );
     }
     out.push_str("];\n");
