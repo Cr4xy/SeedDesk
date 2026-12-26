@@ -433,12 +433,12 @@ finally:
 constexpr auto diagnosticInputsPreflightScript = SDS_DIAGNOSTIC_INPUTS_PREFLIGHT_SCRIPT;
 
 // Runs `$1` in sandbox, recording status in `$2` (verifying `$3` diagnostic inputs before `$1` if
-// set). Soft limits match JOB_WORLD_LIMITS (scripts/test_job_runner.py: nofile=1024, core=0,
+// set). Soft limits match JOB_WORLD_LIMITS (scripts/test_job_runner.py: nofile=4096, core=0,
 // stack=8 MiB). If disk-full prevents recording exit status, emits status 78 and "SeedDesk host
 // unusable: " (scripts/host_storage.py) so the gate leaves the job unjudged.
 constexpr auto jobCommandScript = R"sh(
 printf 'started\n' > "$2/started" || exit 1
-ulimit -S -n 1024 && ulimit -S -c 0 && ulimit -S -s 8192 || exit 1
+ulimit -S -n 4096 && ulimit -S -c 0 && ulimit -S -s 8192 || exit 1
 if [ "$#" -ge 3 ] && [ -n "$3" ]; then
     if /usr/bin/python3 -I -c ')sh" SDS_DIAGNOSTIC_INPUTS_PREFLIGHT_SCRIPT R"sh(' "$3"; then
         /usr/bin/bash -c "$1"
