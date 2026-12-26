@@ -1,7 +1,7 @@
 use super::{
     delivery::{
         claude_delivery_evidence, codex_delivery_evidence, gemini_delivery_evidence,
-        ProviderDeliveryEvidence,
+        pi_delivery_evidence, ProviderDeliveryEvidence,
     },
     events::AgentEventReceiver,
     identity::AgentIdentity,
@@ -104,7 +104,7 @@ impl AgentClient {
                 .resumed_session_id
                 .as_deref()
                 .filter(|_| !client.ready()),
-            AgentClient::Pi(_) => None,
+            AgentClient::Pi(client) => (!client.ready).then_some(client.session_id.as_str()),
         }
     }
 
@@ -118,7 +118,7 @@ impl AgentClient {
                 (Backend::Gemini, client.session_id.clone()?)
             }
             AgentClient::Gemini(_) => return None,
-            AgentClient::Pi(client) => (Backend::Pi, client.session_id.clone()?),
+            AgentClient::Pi(client) => (Backend::Pi, client.session_id.clone()),
         };
         Some(AgentSession {
             schema: CHAT_SIDECAR_SCHEMA,
@@ -378,7 +378,12 @@ impl AgentClient {
                 disposition,
                 message,
             ),
-            AgentClient::Pi(_) => ProviderDeliveryEvidence::None,
+            AgentClient::Pi(client) => pi_delivery_evidence(
+                client.prompt_request_id.as_deref(),
+                client.pending_steer_request_id.as_deref(),
+                disposition,
+                message,
+            ),
         }
     }
 

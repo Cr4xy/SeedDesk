@@ -8,7 +8,7 @@ use super::{
     stream::{PiStream, PiUpdate},
 };
 use crate::agents::{
-    launch::ProviderProcessLaunch,
+    launch::{AgentLaunch, ProviderProcessLaunch},
     model::{AgentModel, Backend},
     process::AgentProcess,
 };
@@ -16,7 +16,7 @@ use crate::{
     diagnostic_chat_ready, diagnostic_stream_delta, diagnostic_turn_completed,
     diagnostic_turn_failed, ConversationCore, TurnOutcome,
 };
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use serde_json::Value;
 use std::{fs, os::fd::AsRawFd, path::Path};
 
@@ -24,13 +24,18 @@ pub struct PiClient {
     pub process: AgentProcess,
     pub stream: PiStream,
     pub model: AgentModel,
-    pub session_id: Option<String>,
+    /// The persistent Pi session identity. It is chosen from the chat identity
+    /// (or the recorded session on resume), so restarts reopen the same Pi
+    /// session instead of creating an unrelated one.
+    pub session_id: String,
     pub ready: bool,
     pub turn_active: bool,
     /// Set when this window asked for the abort, so the settled run that
     /// follows is recorded as stopped rather than failed.
     aborted_by_mutator: bool,
     next_request_id: u64,
+    pub(in crate::agents) prompt_request_id: Option<String>,
+    pub(in crate::agents) pending_steer_request_id: Option<String>,
 }
 
 impl PiClient {
@@ -44,7 +49,7 @@ impl PiClient {
     ) -> Result<Self> {
         let ProviderProcessLaunch {
             lease: provider_lease,
-            conversation: _launch,
+            conversation: launch,
             native_questions: _,
             subagent_limit: _,
             tool_roles,
@@ -58,14 +63,24 @@ impl PiClient {
         // the way Pi does natively; SeedDesk only points the sandboxed Pi at
         // it and never re-states its address or key.
         let pi_dir = crate::agent_home_directory()?.join(".pi");
-        fs::create_dir_all(&pi_dir)
-            .with_context(|| format!("create the Pi agent directory {}", pi_dir.display()))?;
+        let sessions_dir = pi_dir.join("sessions");
+        fs::create_dir_all(&sessions_dir).with_context(|| {
+            format!("create the Pi session directory {}", sessions_dir.display())
+        })?;
+        let session_id = match launch {
+            AgentLaunch::Resume(session) => session.id.clone(),
+            AgentLaunch::Start => workspace.identity.to_string(),
+        };
         let state = crate::agents::ProviderState::prepare_at(workspace, model, &pi_dir, &pi_dir)?;
         state.clear_parked_turn_files();
-        let arguments: Vec<String> = ["--mode", "rpc", "--no-session"]
-            .iter()
-            .map(|argument| (*argument).to_owned())
-            .collect();
+        let arguments = vec![
+            "--mode".to_owned(),
+            "rpc".to_owned(),
+            "--session-dir".to_owned(),
+            sessions_dir.to_string_lossy().into_owned(),
+            "--session-id".to_owned(),
+            session_id.clone(),
+        ];
         let mut command = workspace.sandboxed_agent_command_with_provider_state_and_egress(
             executable,
             &arguments,
@@ -88,11 +103,13 @@ impl PiClient {
             process,
             stream: PiStream,
             model,
-            session_id: None,
+            session_id,
             ready: false,
             turn_active: false,
             aborted_by_mutator: false,
             next_request_id: 1,
+            prompt_request_id: None,
+            pending_steer_request_id: None,
         };
         let id = client.request_id();
         client
@@ -110,13 +127,19 @@ impl PiClient {
         }
         self.process.begin_turn(turn_epoch)?;
         let id = self.request_id();
-        let delivery_id = self
-            .process
-            .send_tracked(&serde_json::to_value(PiCommand::Prompt {
-                id,
-                message: text.to_owned(),
-                streaming_behavior: None,
-            })?)?;
+        self.prompt_request_id = Some(id.clone());
+        let command = serde_json::to_value(PiCommand::Prompt {
+            id,
+            message: text.to_owned(),
+            streaming_behavior: None,
+        })?;
+        let delivery_id = match self.process.send_tracked(&command) {
+            Ok(delivery_id) => delivery_id,
+            Err(error) => {
+                self.prompt_request_id = None;
+                return Err(error);
+            }
+        };
         self.turn_active = true;
         Ok(delivery_id)
     }
@@ -135,12 +158,19 @@ impl PiClient {
             bail!("Pi is not answering a message");
         }
         let id = self.request_id();
-        self.process
-            .send_tracked(&serde_json::to_value(PiCommand::Prompt {
-                id,
-                message: text.to_owned(),
-                streaming_behavior: Some("steer".to_owned()),
-            })?)
+        self.pending_steer_request_id = Some(id.clone());
+        let command = serde_json::to_value(PiCommand::Prompt {
+            id,
+            message: text.to_owned(),
+            streaming_behavior: Some("steer".to_owned()),
+        })?;
+        match self.process.send_tracked(&command) {
+            Ok(delivery_id) => Ok(delivery_id),
+            Err(error) => {
+                self.pending_steer_request_id = None;
+                Err(error)
+            }
+        }
     }
 
     /// Ends the run under way. The settled run that follows is recorded as
@@ -165,22 +195,40 @@ impl PiClient {
             let response: PiResponse =
                 serde_json::from_value(message.clone()).context("read the Pi command response")?;
             if response.command_is("get_state") && response.success {
-                self.session_id = response
+                let reported = response
                     .data
                     .get("sessionId")
                     .and_then(Value::as_str)
-                    .map(str::to_owned);
+                    .unwrap_or("");
+                ensure!(
+                    reported == self.session_id,
+                    "Pi opened session {reported}, but this chat recorded {}",
+                    self.session_id
+                );
                 self.mark_ready(chat, chat_id)?;
                 return Ok(());
             }
-            if !response.success && self.turn_active {
-                let detail = response
-                    .data
-                    .get("message")
-                    .and_then(Value::as_str)
-                    .unwrap_or("Pi refused the message before accepting it")
-                    .to_owned();
-                return self.fail_turn(chat, turn_epoch, chat_id, detail);
+            if response.command_is("prompt") {
+                let response_id = response.id.as_str();
+                let is_steer = self.pending_steer_request_id.as_deref() == Some(response_id);
+                let is_prompt = self.prompt_request_id.as_deref() == Some(response_id);
+                if is_steer {
+                    self.pending_steer_request_id = None;
+                } else if is_prompt {
+                    self.prompt_request_id = None;
+                } else {
+                    return Ok(());
+                }
+                if !response.success && !is_steer && self.turn_active {
+                    let detail = response
+                        .data
+                        .get("message")
+                        .and_then(Value::as_str)
+                        .unwrap_or("Pi refused the message before accepting it")
+                        .to_owned();
+                    return self.fail_turn(chat, turn_epoch, chat_id, detail);
+                }
+                return Ok(());
             }
             return Ok(());
         }
