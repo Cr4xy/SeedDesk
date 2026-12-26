@@ -4,7 +4,7 @@
 //! arrives.
 
 use crate::ConversationCore;
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde_json::Value;
 
 pub enum PiUpdate {
@@ -68,9 +68,7 @@ impl PiStream {
                         }
                     }
                 };
-                chat.show_progress_line(&format!("pi-tool-{turn_epoch}-{id}"), &text)
-                    .then_some(())
-                    .context("Pi output could not be committed to the durable transcript")?;
+                chat.show_progress_line(&format!("pi-tool-{turn_epoch}-{id}"), &text);
                 Ok(PiUpdate::Output)
             }
             "turn_end" | "agent_settled" => {
@@ -111,9 +109,7 @@ impl PiStream {
                     .and_then(|event| event.get("delta"))
                     .and_then(Value::as_str)
                     .unwrap_or("");
-                chat.append_assistant_delta(&format!("pi-thinking-{turn_epoch}-{index}"), delta)
-                    .then_some(())
-                    .context("Pi output could not be committed to the durable transcript")?;
+                chat.append_assistant_delta(&format!("pi-thinking-{turn_epoch}-{index}"), delta);
                 Ok(PiUpdate::Delta { bytes: delta.len() })
             }
             Some("text_delta") => {
@@ -121,9 +117,7 @@ impl PiStream {
                     .and_then(|event| event.get("delta"))
                     .and_then(Value::as_str)
                     .unwrap_or("");
-                chat.append_assistant_delta(&format!("pi-text-{turn_epoch}-{index}"), delta)
-                    .then_some(())
-                    .context("Pi output could not be committed to the durable transcript")?;
+                chat.append_assistant_delta(&format!("pi-text-{turn_epoch}-{index}"), delta);
                 Ok(PiUpdate::Delta { bytes: delta.len() })
             }
             Some("text_end") | Some("thinking_end") => {
@@ -140,9 +134,7 @@ impl PiStream {
                     .and_then(|event| event.get("content"))
                     .and_then(Value::as_str)
                     .unwrap_or("");
-                chat.complete_assistant_item(&format!("{prefix}-{turn_epoch}-{index}"), content)
-                    .then_some(())
-                    .context("Pi output could not be committed to the durable transcript")?;
+                chat.complete_assistant_item(&format!("{prefix}-{turn_epoch}-{index}"), content);
                 Ok(PiUpdate::Output)
             }
             Some("error") => {
