@@ -2165,6 +2165,7 @@ impl ConversationCore {
         } else if let TranscriptRecord::Retargeted { to, .. } = record {
             self.agent = *to;
         }
+
         let before = self.messages.len();
         let changed = apply_transcript_record(&mut self.messages, record);
         if changed {

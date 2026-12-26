@@ -220,6 +220,22 @@ impl PiClient {
                     "Pi opened session {reported}, but this chat recorded {}",
                     self.session_id
                 );
+                if let Some(name) = response
+                    .data
+                    .get("model")
+                    .and_then(|model| model.get("name"))
+                    .and_then(Value::as_str)
+                    .or_else(|| {
+                        response
+                            .data
+                            .get("model")
+                            .and_then(|model| model.get("id"))
+                            .and_then(Value::as_str)
+                    })
+                    .filter(|name| !name.is_empty() && *name != "unknown")
+                {
+                    chat.show_progress_line("pi-model", &format!("Pi model: {name}"));
+                }
                 self.mark_ready(chat, chat_id)?;
                 return Ok(());
             }

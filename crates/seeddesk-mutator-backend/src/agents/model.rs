@@ -409,7 +409,7 @@ impl ChatAgent {
 
     pub fn label(self) -> &'static str {
         match self {
-            ChatAgent::Single { model, .. } => model.label(),
+            ChatAgent::Single { model } => model.label(),
             ChatAgent::Mixed => "Mixed",
         }
     }
@@ -452,7 +452,7 @@ impl ChatAgent {
 
     pub fn diagnostic_model(self) -> &'static str {
         match self {
-            ChatAgent::Single { model, .. } => model.context_key(),
+            ChatAgent::Single { model } => model.context_key(),
             ChatAgent::Mixed => "mixed",
         }
     }
