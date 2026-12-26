@@ -104,7 +104,18 @@ fn valid_version(backend: Backend, text: &str) -> bool {
 
 fn authenticated(backend: Backend, stdout: &[u8], stderr: &[u8]) -> bool {
     match backend {
-        Backend::Pi => !String::from_utf8_lossy(stdout).trim().is_empty(),
+        Backend::Pi => {
+            // `pi --list-models` prints a table headed by `provider` and
+            // `model`, with one row per model; junk is not evidence of a
+            // working endpoint.
+            let text = String::from_utf8_lossy(stdout);
+            let mut lines = text.lines();
+            let header = lines.find(|line| {
+                let fields: Vec<&str> = line.split_whitespace().collect();
+                fields.first() == Some(&"provider") && fields.contains(&"model")
+            });
+            header.is_some() && lines.any(|line| !line.trim().is_empty())
+        }
         Backend::Codex => String::from_utf8_lossy(stdout)
             .lines()
             .chain(String::from_utf8_lossy(stderr).lines())
@@ -305,7 +316,8 @@ fn verify_provider_setup_with_probe(
     if backend == Backend::Pi {
         ensure!(
             login.status.success() && authenticated(backend, &login.stdout, &login.stderr),
-            "Pi could not list a model from your endpoint. Check the address, API key and model name in Settings → Providers, then check again."
+            "Pi could not list a model from your endpoint. {} then check again.",
+            backend.login_command()
         );
     } else {
         ensure!(login.status.success() && authenticated(backend, &login.stdout, &login.stderr),
@@ -510,7 +522,11 @@ mod tests {
                     r#"{}"#
                 },
             ),
-            Backend::Pi => ("pi 1.0.0", "--list-models", "seeddesk-local-model"),
+            Backend::Pi => (
+                "pi 1.0.0",
+                "--list-models",
+                "provider  model\nseeddesk-local  seeddesk-local-model",
+            ),
         };
         seeddesk_atomic_file::write(&executable, format!("#!/bin/sh\ncase \"$*\" in\n--version) printf '%s\\n' '{version}';;\n'{status_args}') printf '%s\\n' '{status}';;\n'acp --stdio --dangerously-skip-permissions --disable-telemetry') read -r request; printf '%s\\n' '{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{{\"protocolVersion\":1,\"authMethods\":[{{\"id\":\"oauth-personal\"}}],\"agentCapabilities\":{{\"loadSession\":true,\"sessionCapabilities\":{{\"resume\":{{}}}}}}}}}}';;\n*) exit 91;;\nesac\n")).unwrap();
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).unwrap();

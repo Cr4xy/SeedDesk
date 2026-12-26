@@ -783,5 +783,5 @@
   "progress.Switching the loop on…": "Dauerlauf wird eingeschaltet …",
   "progress.Switching the loop off…": "Dauerlauf wird ausgeschaltet …",
   "progress.Starting the next run…": "Nächster Lauf wird gestartet …",
-  "setup.instructions.pi": "Installieren Sie den Pi-Coding-Agenten mit npm install -g @earendil-works/pi-coding-agent und speichern Sie hier Ihren OpenAI-kompatiblen Endpunkt: Adresse, API-Schlüssel und den Namen des Modells, das er bereitstellt."
+  "setup.instructions.pi": "Installieren Sie den Pi-Coding-Agenten mit npm install -g @earendil-works/pi-coding-agent und konfigurieren Sie Ihren OpenAI-kompatiblen Endpunkt in ~/.pi/models.json: Adresse, API-Schlüssel und den Namen des Modells, das er bereitstellt."
 }
