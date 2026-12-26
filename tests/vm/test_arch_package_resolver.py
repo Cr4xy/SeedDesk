@@ -5,6 +5,7 @@ from dataclasses import replace
 import io
 import json
 from pathlib import Path
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -871,6 +872,49 @@ class HostManifestTests(unittest.TestCase):
         (entry / "desc").symlink_to(root / "elsewhere")
         with self.assertRaisesRegex(resolver.ResolutionError, "untrusted"):
             resolver.read_installed_database(root, require_root_owner=False)
+
+    def test_installed_metadata_accepts_only_unmapped_host_root_in_a_user_namespace(self):
+        self.assertTrue(resolver._immutable_root_owner(0, 65534, "1000 1000 1\n"))
+        self.assertTrue(resolver._immutable_root_owner(65534, 65534, "1000 1000 1\n"))
+        self.assertFalse(resolver._immutable_root_owner(65534, 65534, "0 0 4294967295\n"))
+        self.assertFalse(resolver._immutable_root_owner(1000, 65534, "1000 1000 1\n"))
+        self.assertFalse(resolver._immutable_root_owner(65534, 65534, None))
+
+        root = Path("/var/lib/pacman/local")
+        entry = root / "library-1.0-1"
+        desc = entry / "desc"
+
+        def fake_lstat(path):
+            if path == Path("/"):
+                return SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=1000)
+            if path == desc:
+                return SimpleNamespace(st_mode=stat.S_IFREG | 0o644, st_uid=65534, st_size=128)
+            return SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=65534)
+
+        text = "%NAME%\nlibrary\n%VERSION%\n1.0-1\n"
+        with mock.patch.object(resolver, "_root_owner_context", return_value=(65534, "1000 1000 1\n")), \
+             mock.patch.object(Path, "lstat", fake_lstat), \
+             mock.patch.object(Path, "iterdir", return_value=iter([entry])), \
+             mock.patch.object(Path, "read_text", return_value=text):
+            packages = resolver.read_installed_database(root)
+        self.assertEqual([package.name for package in packages], ["library"])
+
+    def test_sync_metadata_uses_the_same_namespace_owner_rule(self):
+        path = Path("/var/lib/pacman/sync/core.db")
+
+        def fake_lstat(candidate):
+            if candidate == Path("/"):
+                return SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=1000)
+            if candidate == path:
+                return SimpleNamespace(st_mode=stat.S_IFREG | 0o644, st_uid=65534)
+            return SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=65534)
+
+        with mock.patch.object(resolver, "_root_owner_context", return_value=(65534, "1000 1000 1\n")), \
+             mock.patch.object(Path, "lstat", fake_lstat), \
+             mock.patch("builtins.open", mock.mock_open(read_data=b"database")), \
+             mock.patch.object(resolver, "authenticate_database", return_value="authenticated"):
+            result = resolver.freeze_sync_database(path, "core")
+        self.assertEqual(result, "authenticated")
 
     def test_version_order_is_pacmans_including_epochs_and_pkgrel(self):
         calls = []

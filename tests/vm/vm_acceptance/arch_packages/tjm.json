@@ -12,6 +12,7 @@
   },
   "resolver.py": {
     "jobs": [
+      "prepare-guest-planning-inputs",
       "py-vm-harness-runtime"
     ]
   },

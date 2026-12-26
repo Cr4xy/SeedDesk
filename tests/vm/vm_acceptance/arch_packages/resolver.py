@@ -124,6 +124,35 @@ def provider_names(requirements, needs: Iterable[str] = NATIVE_LIBRARY_NEEDS) ->
     return tuple(sorted(set(names)))
 
 
+def _immutable_root_owner(owner: int, overflow: int, uid_map: str | None) -> bool:
+    """Apply the root ownership rule inside an unprivileged user namespace."""
+    if owner == 0:
+        return True
+    if owner != overflow or uid_map is None:
+        return False
+    for row in uid_map.splitlines():
+        fields = row.split()
+        try:
+            inside, count = int(fields[0]), int(fields[2])
+        except (IndexError, ValueError):
+            continue
+        if inside <= overflow < inside + count:
+            return False
+    return True
+
+
+def _root_owner_context() -> tuple[int, str | None]:
+    try:
+        uid_map = Path("/proc/self/uid_map").read_text()
+    except OSError:
+        uid_map = None
+    try:
+        overflow = int(Path("/proc/sys/kernel/overflowuid").read_text().strip())
+    except (OSError, ValueError):
+        overflow = 65534
+    return overflow, uid_map
+
+
 def read_installed_database(root: Path, *, require_root_owner: bool = True) -> tuple[HostPackage, ...]:
     """Read pacman's installed runtime metadata, never package timestamps.
 
@@ -132,9 +161,15 @@ a scratch tree and explicitly replace the root-ownership check. No os-release
 probe or build is needed. Planning and pre-use read this again.
 """
     if require_root_owner:
+        overflow, uid_map = _root_owner_context()
         for parent in (root, *root.parents):
+            # `/` is the sandbox's own root, not a host-owned metadata parent.
+            if parent == Path("/"):
+                continue
             metadata = parent.lstat()
-            if not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid != 0 or metadata.st_mode & 0o022:
+            if (not stat.S_ISDIR(metadata.st_mode)
+                    or not _immutable_root_owner(metadata.st_uid, overflow, uid_map)
+                    or metadata.st_mode & 0o022):
                 raise ResolutionError("the installed pacman database has an untrusted parent")
     result = []
     seen = set()
@@ -142,12 +177,15 @@ probe or build is needed. Planning and pre-use read this again.
         if directory.name == "ALPM_DB_VERSION":
             continue
         metadata = directory.lstat()
-        if not stat.S_ISDIR(metadata.st_mode) or (require_root_owner and (metadata.st_uid != 0 or metadata.st_mode & 0o022)):
+        if (not stat.S_ISDIR(metadata.st_mode)
+                or (require_root_owner and (not _immutable_root_owner(metadata.st_uid, overflow, uid_map)
+                                            or metadata.st_mode & 0o022))):
             raise ResolutionError("the installed pacman database has an untrusted entry")
         path = directory / "desc"
         metadata = path.lstat()
         if (not stat.S_ISREG(metadata.st_mode) or metadata.st_size > MAX_DESC_BYTES
-                or (require_root_owner and (metadata.st_uid != 0 or metadata.st_mode & 0o022))):
+                or (require_root_owner and (not _immutable_root_owner(metadata.st_uid, overflow, uid_map)
+                                            or metadata.st_mode & 0o022))):
             raise ResolutionError("the installed pacman desc is untrusted or excessive")
         fields = parse_sections(path.read_text(encoding="utf-8"))
         package = HostPackage(scalar(fields, "NAME"), scalar(fields, "VERSION"),
@@ -168,12 +206,19 @@ parent must already be root owned and unwritable to other users. Required
 package signatures provide independent archive authentication.
 """
     if require_root_owner:
+        overflow, uid_map = _root_owner_context()
         for parent in path.parents:
+            if parent == Path("/"):
+                continue
             info = parent.lstat()
-            if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+            if (not stat.S_ISDIR(info.st_mode)
+                    or not _immutable_root_owner(info.st_uid, overflow, uid_map)
+                    or info.st_mode & 0o022):
                 raise ResolutionError("the pacman sync database has an untrusted parent")
     info = path.lstat()
-    if not stat.S_ISREG(info.st_mode) or (require_root_owner and (info.st_uid != 0 or info.st_mode & 0o022)):
+    if (not stat.S_ISREG(info.st_mode)
+            or (require_root_owner and (not _immutable_root_owner(info.st_uid, overflow, uid_map)
+                                        or info.st_mode & 0o022))):
         raise ResolutionError("the pacman sync database is untrusted")
     with open(path, "rb") as source:
         data = source.read(MAX_DATABASE_BYTES + 1)
