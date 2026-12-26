@@ -220,6 +220,15 @@ class RecipeTests(unittest.TestCase):
         self.trust = dict(TRUST_FILES)
         self.recipe = arch_guest.ARCH
 
+    def test_arch_udisks_mount_root_is_run_media(self):
+        from vm_acceptance import removable_diagnostics, removable_mounts
+        self.assertEqual(self.recipe.removable_mount_root, '/run/media/seedtest')
+        with mock.patch.object(removable_mounts, 'selected_guest_recipe', return_value=self.recipe):
+            self.assertEqual(removable_diagnostics.mounts(),
+                             ('/run/media/seedtest/SEEDUSB', '/run/media/seedtest/SEEDISO'))
+            self.assertEqual(removable_mounts.for_guest("mount = '/media/seedtest/SEEDUSB'"),
+                             "mount = '/run/media/seedtest/SEEDUSB'")
+
     def test_nested_guests_receive_the_native_graphical_vm_tools(self):
         requirements = arch_guest.profile()
         packages = requirements.names_for_needs((

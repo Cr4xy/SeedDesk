@@ -355,6 +355,8 @@ class ArchGuestRecipe(RollingGuestRecipe):
     }
     package_store: ClassVar = ArchiveBackend
     package_queries: ClassVar = PacmanQueries()
+    # Arch udisks2 mounts removable filesystems below /run/media.
+    removable_mount_root: ClassVar = '/run/media/seedtest'
     display_manager_packages: ClassVar = (
         'lightdm', 'lightdm-gtk-greeter', 'at-spi2-core', 'xorg-server', 'xorg-xauth', 'xf86-input-libinput',
     )
