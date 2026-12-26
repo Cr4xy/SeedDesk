@@ -1,7 +1,7 @@
 //! Turns Pi's session events into Mutator transcript updates. The wire
-//! records are delta-only: a live display buffers the deltas, and the
-//! completed block content replaces them when an `*_end` or `message_end`
-//! arrives.
+//! records are delta-only: a live display buffers the deltas, and completed
+//! content replaces them when an `*_end` or `message_end` arrives. Text
+//! content blocks in one turn share one answer item; thinking stays separate.
 
 use crate::ConversationCore;
 use anyhow::Result;
@@ -28,6 +28,9 @@ pub struct PiStream {
     tools: std::collections::BTreeMap<String, String>,
     /// Distinguishes transcript items from earlier provider processes.
     session: String,
+    /// Text content blocks for the current turn, keyed by Pi's content index.
+    text_turn: Option<u64>,
+    text_blocks: std::collections::BTreeMap<u64, String>,
 }
 
 impl Default for PiStream {
@@ -35,6 +38,8 @@ impl Default for PiStream {
         Self {
             tools: std::collections::BTreeMap::new(),
             session: uuid::Uuid::new_v4().simple().to_string(),
+            text_turn: None,
+            text_blocks: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -42,6 +47,13 @@ impl Default for PiStream {
 impl PiStream {
     fn item_id(&self, kind: &str, turn_epoch: u64, suffix: &str) -> String {
         format!("pi-{}-{}-{}-{}", self.session, kind, turn_epoch, suffix)
+    }
+
+    fn ensure_text_turn(&mut self, turn_epoch: u64) {
+        if self.text_turn != Some(turn_epoch) {
+            self.text_turn = Some(turn_epoch);
+            self.text_blocks.clear();
+        }
     }
 
     pub fn apply(
@@ -104,11 +116,12 @@ impl PiStream {
     }
 
     fn message_update(
-        &self,
+        &mut self,
         record: &Value,
         chat: &mut ConversationCore,
         turn_epoch: u64,
     ) -> Result<PiUpdate> {
+        self.ensure_text_turn(turn_epoch);
         let event = record.get("assistantMessageEvent");
         let index = event
             .and_then(|event| event.get("contentIndex"))
@@ -134,28 +147,27 @@ impl PiStream {
                     .and_then(|event| event.get("delta"))
                     .and_then(Value::as_str)
                     .unwrap_or("");
-                chat.append_assistant_delta(
-                    &self.item_id("text", turn_epoch, &index.to_string()),
-                    delta,
-                );
+                self.text_blocks.entry(index).or_default().push_str(delta);
+                chat.append_assistant_delta(&self.item_id("text", turn_epoch, "0"), delta);
                 Ok(PiUpdate::Delta { bytes: delta.len() })
             }
-            Some("text_end") | Some("thinking_end") => {
-                let kind = if event
-                    .and_then(|event| event.get("type"))
+            Some("text_end") => {
+                let content = event
+                    .and_then(|event| event.get("content"))
                     .and_then(Value::as_str)
-                    == Some("thinking_end")
-                {
-                    "thinking"
-                } else {
-                    "text"
-                };
+                    .unwrap_or("");
+                self.text_blocks.insert(index, content.to_owned());
+                let text = self.text_blocks.values().cloned().collect::<String>();
+                chat.complete_assistant_item(&self.item_id("text", turn_epoch, "0"), &text);
+                Ok(PiUpdate::Output)
+            }
+            Some("thinking_end") => {
                 let content = event
                     .and_then(|event| event.get("content"))
                     .and_then(Value::as_str)
                     .unwrap_or("");
                 chat.complete_assistant_item(
-                    &self.item_id(kind, turn_epoch, &index.to_string()),
+                    &self.item_id("thinking", turn_epoch, &index.to_string()),
                     content,
                 );
                 Ok(PiUpdate::Output)
@@ -277,6 +289,55 @@ mod tests {
         assert!(first.ends_with("-text-1-0"), "{first}");
         assert!(second.ends_with("-text-2-0"), "{second}");
         assert_ne!(first, second);
+    }
+
+    #[test]
+    fn multiple_text_blocks_form_one_response_item() {
+        use crate::{agents::model::ChatAgent, ConversationCore};
+        use serde_json::json;
+
+        let model = crate::agents::model::AgentModel::ALL
+            .into_iter()
+            .find(|model| model.context_key() == "pi:seeddesk-local")
+            .expect("Pi model is catalogued");
+        let mut chat = ConversationCore::new(ChatAgent::chosen(model));
+        let mut stream = PiStream::default();
+        let delta = |index: u64, text: &str| {
+            json!({
+                "type": "message_update",
+                "assistantMessageEvent": {
+                    "type": "text_delta",
+                    "contentIndex": index,
+                    "delta": text,
+                },
+            })
+        };
+        let end = |index: u64, text: &str| {
+            json!({
+                "type": "message_update",
+                "assistantMessageEvent": {
+                    "type": "text_end",
+                    "contentIndex": index,
+                    "content": text,
+                },
+            })
+        };
+
+        stream.apply(&delta(0, "No"), &mut chat, 1).unwrap();
+        stream.apply(&end(0, "No"), &mut chat, 1).unwrap();
+        stream
+            .apply(&delta(1, " flake for arch_guest."), &mut chat, 1)
+            .unwrap();
+        stream
+            .apply(&end(1, " flake for arch_guest."), &mut chat, 1)
+            .unwrap();
+
+        assert_eq!(chat.messages.len(), 1);
+        assert_eq!(chat.messages[0].text, "No flake for arch_guest.");
+        assert!(chat.messages[0]
+            .item_id
+            .as_deref()
+            .is_some_and(|item| item.ends_with("-text-1-0")));
     }
 
     #[test]
