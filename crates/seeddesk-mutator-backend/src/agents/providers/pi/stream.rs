@@ -204,7 +204,7 @@ fn tool_description(record: &Value) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::tool_description;
+    use super::{tool_description, PiStream};
     use serde_json::json;
 
     #[test]
@@ -230,5 +230,37 @@ mod tests {
         assert_eq!(tool_description(&other), "web: {\"query\":\"x\"}");
         let long = json!({"toolName": "bash", "args": {"command": "x".repeat(400)}});
         assert!(tool_description(&long).len() <= 301);
+    }
+
+    #[test]
+    fn separate_turns_create_separate_transcript_items() {
+        use crate::{agents::model::ChatAgent, ConversationCore};
+        use serde_json::json;
+
+        let model = crate::agents::model::AgentModel::ALL
+            .into_iter()
+            .find(|model| model.context_key() == "pi:seeddesk-local")
+            .expect("Pi model is catalogued");
+        let mut chat = ConversationCore::new(ChatAgent::chosen(model));
+        let mut stream = PiStream::default();
+        let delta = |text: &str| {
+            json!({
+                "type": "message_update",
+                "assistantMessageEvent": {
+                    "type": "text_delta",
+                    "contentIndex": 0,
+                    "delta": text,
+                },
+            })
+        };
+        stream.apply(&delta("first"), &mut chat, 1).unwrap();
+        stream.apply(&delta("second"), &mut chat, 2).unwrap();
+
+        assert_eq!(chat.messages.len(), 2);
+        let first = chat.messages[0].item_id.as_deref().unwrap_or("");
+        let second = chat.messages[1].item_id.as_deref().unwrap_or("");
+        assert!(first.ends_with("pi-text-1-0"), "{first}");
+        assert!(second.ends_with("pi-text-2-0"), "{second}");
+        assert_ne!(first, second);
     }
 }
