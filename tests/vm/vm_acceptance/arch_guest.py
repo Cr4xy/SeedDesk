@@ -571,8 +571,16 @@ DM_PACKAGES'''
         return 'sudo pacman -U --noconfirm -- ' + shlex.quote('/mnt/seeddesk-artifacts/' + self.host_policy_filename) + '; '
 
     def cloud_config(self, public_key: str, cache_key: str, host_key: GuestHostKey | None = None) -> str:
-        if cache_key != 'CACHE_KEY' and (_ACTIVE is None or cache_key != _ACTIVE.vm_image):
-            raise store.StoreError('cloud-config requires the exact frozen Arch plan')
+        if cache_key != 'CACHE_KEY':
+            if _ACTIVE is None:
+                raise store.StoreError('cloud-config requires the exact frozen Arch plan')
+            if host_key is None:
+                expected_key = _ACTIVE.vm_image
+            else:
+                from .provisioning import cache_identity
+                expected_key = cache_identity(public_key, host_key.public)[0]
+            if cache_key != expected_key:
+                raise store.StoreError('cloud-config requires the exact frozen Arch plan')
         return render_cloud_config(self, public_key, cache_key, None if cache_key == 'CACHE_KEY' else _ACTIVE,
                                    host_key=host_key)
 
@@ -587,7 +595,7 @@ DM_PACKAGES'''
         actual = dict(line.partition(' ')[2].split() for line in facts if line.partition(' ')[0] == 'package')
         check_rolling_boot_facts(
             facts, cache_key, repair_image, expected_packages=expected, actual_packages=actual,
-            repo_config_digest=store.digest(pacman_config(cache_key).encode()),
+            repo_config_digest=store.digest(pacman_config(_ACTIVE.vm_image).encode()),
             repo_config_path='/etc/pacman.conf', distro_label='Arch',
         )
 
@@ -642,6 +650,7 @@ def render_cloud_config(recipe: ArchGuestRecipe, public_key: str, cache_key: str
 
     expected = {value.record.name: value.record.version for value in plan.packages} if plan else {'RESOLVED_PACKAGES': 'VERSION'}
     database_sha256 = plan.database_resource().sha256 if plan else 'CURATED_DATABASE_SHA256'
+    package_image = plan.vm_image if plan else cache_key
     if plan and trust_files is None:
         from .configuration import CACHE
         path = CACHE / 'arch-inputs/keyring.pkg.tar.zst'
@@ -649,7 +658,7 @@ def render_cloud_config(recipe: ArchGuestRecipe, public_key: str, cache_key: str
         trust_files = store.bootstrap_files(path, KEYRING)
     writes = common_rolling_prefix_writes(
         recipe.name, json.dumps(expected, sort_keys=True) + '\n', Path(boot.__file__).read_text(),
-        extra_before_network=[{'path': '/etc/pacman.conf', 'permissions': '0644', 'content': pacman_config(cache_key)}],
+        extra_before_network=[{'path': '/etc/pacman.conf', 'permissions': '0644', 'content': pacman_config(package_image)}],
     )
     writes.append({'path': '/etc/mkinitcpio.conf', 'permissions': '0644', 'content': MKINITCPIO_CONFIG})
     writes.extend(desktop_session_writes(recipe.user))
@@ -694,7 +703,7 @@ btrfs filesystem resize max /
 # Trust is established before the first package transaction, as of the snapshot.
 {frozen_pacman_keyring(GUEST_PACMAN_KEYRING)}
 rm -f /var/lib/pacman/sync/*.db /var/lib/pacman/sync/*.db.sig
-curl --fail --connect-timeout 20 --max-time 600 -o /tmp/seeddesk.db http://{transport.GUEST_ADDRESS}/arch/{cache_key}/seeddesk/seeddesk.db
+curl --fail --connect-timeout 20 --max-time 600 -o /tmp/seeddesk.db http://{transport.GUEST_ADDRESS}/arch/{package_image}/seeddesk/seeddesk.db
 echo '{database_sha256}  /tmp/seeddesk.db' | sha256sum --check --strict
 install -m 0644 /tmp/seeddesk.db /var/lib/pacman/sync/seeddesk.db
 # ALPM must validate the whole curated transaction, including replacements.

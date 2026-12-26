@@ -380,6 +380,32 @@ class RecipeTests(unittest.TestCase):
             result = subprocess.run(['/bin/bash', '-n'], input=shell, text=True, capture_output=True, check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_provisioned_cache_key_does_not_replace_package_store_identity(self):
+        cache_key = "f" * 64
+        rendered = arch_guest.render_cloud_config(
+            self.recipe, "ssh-ed25519 fixture comment", cache_key, self.plan, self.trust)
+        document = json.loads(rendered.split('\n', 1)[1])
+        writes = {row['path']: row for row in document['write_files']}
+        self.assertEqual(writes['/etc/pacman.conf']['content'],
+                         arch_guest.pacman_config(self.plan.vm_image))
+        script = document['runcmd'][0]
+        self.assertIn(f"/arch/{self.plan.vm_image}/seeddesk/seeddesk.db", script)
+        self.assertNotIn(f"/arch/{cache_key}/seeddesk/seeddesk.db", script)
+        self.assertIn(cache_key, writes['/usr/local/libexec/seeddesk-cache-finalize']['content'])
+
+    def test_cloud_config_accepts_the_matching_provisioned_cache_key(self):
+        cache_key = "f" * 64
+        host = SimpleNamespace(public="ssh-ed25519 fixture")
+        with mock.patch.object(arch_guest, "_ACTIVE", self.plan), \
+             mock.patch("vm_acceptance.provisioning.cache_identity", return_value=(cache_key, {})), \
+             mock.patch.object(arch_guest, "render_cloud_config", return_value="rendered"):
+            self.assertEqual(self.recipe.cloud_config("key", cache_key, host), "rendered")
+        with mock.patch.object(arch_guest, "_ACTIVE", self.plan), \
+             mock.patch("vm_acceptance.provisioning.cache_identity", return_value=("0" * 64, {})), \
+             mock.patch.object(arch_guest, "render_cloud_config", return_value="rendered"):
+            with self.assertRaisesRegex(store.StoreError, "exact frozen Arch plan"):
+                self.recipe.cloud_config("key", cache_key, host)
+
     def test_reboot_finalization_has_no_cloud_final_target_ordering_cycle(self):
         import host_unit_fixture
         name = 'seeddesk-cache-finalize.service'
@@ -558,13 +584,14 @@ class RecipeTests(unittest.TestCase):
                 self.recipe.cloud_config('key', 'image')
 
     def test_guest_boot_facts_require_the_complete_transaction_and_canonical_source(self):
-        facts = ['marker ' + self.plan.vm_image, 'cloud-init-disabled 1', 'bwrap 1',
+        cache_key = "f" * 64
+        facts = ['marker ' + cache_key, 'cloud-init-disabled 1', 'bwrap 1',
                  'repository-config ' + store.digest(arch_guest.pacman_config(self.plan.vm_image).encode()) + '  /etc/pacman.conf',
                  'root-blocks 12582912', 'package fixture 1.0-1', 'package library 1.0-1',
                  'sshd-login passwordauthentication no', 'sshd-login kbdinteractiveauthentication no']
         with mock.patch.object(arch_guest, '_ACTIVE', self.plan), \
              mock.patch.object(arch_guest, 'capture_host', return_value=self.plan.host):
-            self.recipe.verify_boot_facts(facts, self.plan.vm_image, Path('fixture.img'))
+            self.recipe.verify_boot_facts(facts, cache_key, Path('fixture.img'))
             for old, new in (('package library 1.0-1', 'package library 2.0-1'),
                              ('cloud-init-disabled 1', 'cloud-init-disabled 0'),
                              ('root-blocks 12582912', 'root-blocks 1024'),
