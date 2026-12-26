@@ -1472,7 +1472,7 @@ pub(crate) fn sidebar_target(
         first_visible,
         visible,
         archive_open,
-        Backend::ALL.len(),
+        Backend::ACCOUNT_BACKED.len(),
     )
 }
 #[cfg(test)]
@@ -1498,7 +1498,7 @@ pub(crate) fn click_target(
         archive_open,
         picker_open.then(PickerGrid::every_backend).as_ref(),
         form_open,
-        Backend::ALL.len(),
+        Backend::ACCOUNT_BACKED.len(),
         true,
     )
 }

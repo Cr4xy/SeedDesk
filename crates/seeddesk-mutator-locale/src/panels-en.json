@@ -47,7 +47,7 @@
   "p0038": "Default · ",
   "p0042": "Default · unavailable",
   "p0043": "Unavailable; skipped for new chats",
-  "p1614": "Local endpoints report token usage; SeedDesk does not price them.",
+  "p1614": "Unsafe · other accounts can change this folder · run chmod g-w or chmod +t on it; its chats wait",
   "p1615": "Unsafe · everyone can change this folder · run chmod o-w on it; its chats wait",
   "p1616": "Unsafe · others can change this root-owned folder · an administrator must run chmod go-w on it",
   "p1617": "Unsafe · this folder belongs to another account · its chats cannot start here",
@@ -2486,5 +2486,6 @@
     "one": "The renderer failed, and {count} picture had to be drawn without it.",
     "other": "The renderer failed, and {count} pictures had to be drawn without it."
   },
-  "release_gate.hardware.crashes.unreadable": "The crash reports of this computer could not be read."
+  "release_gate.hardware.crashes.unreadable": "The crash reports of this computer could not be read.",
+  "p1618": "Local endpoints report token usage; SeedDesk does not price them."
 }

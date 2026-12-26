@@ -47,7 +47,7 @@
   "p0038": "Standard · ",
   "p0042": "Standard · nicht verfügbar",
   "p0043": "Nicht verfügbar; für neue Chats übersprungen",
-  "p1614": "Lokale Endpunkte melden Token-Nutzung; SeedDesk bepreist sie nicht.",
+  "p1614": "Unsicher · andere Konten können diesen Ordner ändern · chmod g-w oder chmod +t darauf ausführen; seine Chats warten",
   "p1615": "Unsicher · jeder kann diesen Ordner ändern · chmod o-w darauf ausführen; seine Chats warten",
   "p1616": "Unsicher · andere können diesen root-Ordner ändern · ein Administrator muss chmod go-w darauf ausführen",
   "p1617": "Unsicher · dieser Ordner gehört einem anderen Konto · seine Chats können hier nicht starten",
@@ -2486,5 +2486,6 @@
     "one": "Der Renderer ist ausgefallen, {count} Bild musste ohne ihn gezeichnet werden.",
     "other": "Der Renderer ist ausgefallen, {count} Bilder mussten ohne ihn gezeichnet werden."
   },
-  "release_gate.hardware.crashes.unreadable": "Die Absturzberichte dieses Computers ließen sich nicht lesen."
+  "release_gate.hardware.crashes.unreadable": "Die Absturzberichte dieses Computers ließen sich nicht lesen.",
+  "p1618": "Lokale Endpunkte melden Token-Nutzung; SeedDesk bepreist sie nicht."
 }
