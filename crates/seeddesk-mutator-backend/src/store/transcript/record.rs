@@ -424,10 +424,14 @@ pub fn transcript_record_changes(messages: &[ChatMessage], record: &TranscriptRe
         TranscriptRecord::Delta { item, text, .. } => {
             message_position(messages, item, Speaker::Agent).is_none() || !text.is_empty()
         }
-        TranscriptRecord::Final { item, text, .. } => {
-            message_position(messages, item, Speaker::Agent)
-                .is_none_or(|index| messages[index].text != *text)
-        }
+        TranscriptRecord::Final {
+            item,
+            text,
+            at_unix_ms,
+            ..
+        } => message_position(messages, item, Speaker::Agent).is_none_or(|index| {
+            messages[index].text != *text || messages[index].at_unix_ms != *at_unix_ms
+        }),
         TranscriptRecord::Notice { item, text, .. } => {
             message_position(messages, item, Speaker::System)
                 .is_none_or(|index| messages[index].text != *text)

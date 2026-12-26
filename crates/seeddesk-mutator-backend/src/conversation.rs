@@ -2168,6 +2168,16 @@ impl ConversationCore {
 
         let before = self.messages.len();
         let changed = apply_transcript_record(&mut self.messages, record);
+        if let TranscriptRecord::Final {
+            item,
+            at_unix_ms: Some(at),
+            ..
+        } = record
+        {
+            if let Some(index) = message_position(&self.messages, item, Speaker::Agent) {
+                self.messages[index].at_unix_ms = Some(*at);
+            }
+        }
         if changed {
             self.transcript_messages_total = self
                 .transcript_messages_total
@@ -2398,7 +2408,7 @@ impl ConversationCore {
             item,
             text: text.to_owned(),
             model,
-            at_unix_ms: None,
+            at_unix_ms: Some(now_unix_ms()),
         })
     }
 
