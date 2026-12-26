@@ -265,6 +265,9 @@ impl PiClient {
                 }
             }
             PiUpdate::TurnCompleted => {
+                if !self.turn_active {
+                    return Ok(());
+                }
                 chat.interrupt_provider_activity_turn(self.model, turn_epoch)?;
                 self.turn_active = false;
                 self.aborted_by_mutator = false;
@@ -277,6 +280,9 @@ impl PiClient {
                 diagnostic_turn_completed(chat.completed_turns, chat_id, Backend::Pi)?;
             }
             PiUpdate::TurnFailed { detail } => {
+                if !self.turn_active {
+                    return Ok(());
+                }
                 if self.aborted_by_mutator {
                     self.aborted_by_mutator = false;
                     self.turn_active = false;

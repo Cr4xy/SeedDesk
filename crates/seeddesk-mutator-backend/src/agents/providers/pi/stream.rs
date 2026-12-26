@@ -68,11 +68,12 @@ impl PiStream {
                     .context("Pi output could not be committed to the durable transcript")?;
                 Ok(PiUpdate::Output)
             }
-            "agent_settled" => {
-                if record
-                    .get("aborted")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false)
+            "turn_end" | "agent_settled" => {
+                if kind == "agent_settled"
+                    && record
+                        .get("aborted")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false)
                 {
                     Ok(PiUpdate::TurnFailed {
                         detail: "the Pi run ended before finishing".to_owned(),
