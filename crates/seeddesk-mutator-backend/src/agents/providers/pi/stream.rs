@@ -22,14 +22,28 @@ pub enum PiUpdate {
     },
 }
 
-#[derive(Default)]
 pub struct PiStream {
     /// Descriptions captured when a tool starts, so end events that omit
     /// `args` still name the bash command or file path.
     tools: std::collections::BTreeMap<String, String>,
+    /// Distinguishes transcript items from earlier provider processes.
+    session: String,
+}
+
+impl Default for PiStream {
+    fn default() -> Self {
+        Self {
+            tools: std::collections::BTreeMap::new(),
+            session: uuid::Uuid::new_v4().simple().to_string(),
+        }
+    }
 }
 
 impl PiStream {
+    fn item_id(&self, kind: &str, turn_epoch: u64, suffix: &str) -> String {
+        format!("pi-{}-{}-{}-{}", self.session, kind, turn_epoch, suffix)
+    }
+
     pub fn apply(
         &mut self,
         record: &Value,
@@ -68,7 +82,7 @@ impl PiStream {
                         }
                     }
                 };
-                chat.show_progress_line(&format!("pi-tool-{turn_epoch}-{id}"), &text);
+                chat.show_progress_line(&self.item_id("tool", turn_epoch, id), &text);
                 Ok(PiUpdate::Output)
             }
             "turn_end" | "agent_settled" => {
@@ -109,7 +123,10 @@ impl PiStream {
                     .and_then(|event| event.get("delta"))
                     .and_then(Value::as_str)
                     .unwrap_or("");
-                chat.append_assistant_delta(&format!("pi-thinking-{turn_epoch}-{index}"), delta);
+                chat.append_assistant_delta(
+                    &self.item_id("thinking", turn_epoch, &index.to_string()),
+                    delta,
+                );
                 Ok(PiUpdate::Delta { bytes: delta.len() })
             }
             Some("text_delta") => {
@@ -117,24 +134,30 @@ impl PiStream {
                     .and_then(|event| event.get("delta"))
                     .and_then(Value::as_str)
                     .unwrap_or("");
-                chat.append_assistant_delta(&format!("pi-text-{turn_epoch}-{index}"), delta);
+                chat.append_assistant_delta(
+                    &self.item_id("text", turn_epoch, &index.to_string()),
+                    delta,
+                );
                 Ok(PiUpdate::Delta { bytes: delta.len() })
             }
             Some("text_end") | Some("thinking_end") => {
-                let prefix = if event
+                let kind = if event
                     .and_then(|event| event.get("type"))
                     .and_then(Value::as_str)
                     == Some("thinking_end")
                 {
-                    "pi-thinking"
+                    "thinking"
                 } else {
-                    "pi-text"
+                    "text"
                 };
                 let content = event
                     .and_then(|event| event.get("content"))
                     .and_then(Value::as_str)
                     .unwrap_or("");
-                chat.complete_assistant_item(&format!("{prefix}-{turn_epoch}-{index}"), content);
+                chat.complete_assistant_item(
+                    &self.item_id(kind, turn_epoch, &index.to_string()),
+                    content,
+                );
                 Ok(PiUpdate::Output)
             }
             Some("error") => {
@@ -251,8 +274,40 @@ mod tests {
         assert_eq!(chat.messages.len(), 2);
         let first = chat.messages[0].item_id.as_deref().unwrap_or("");
         let second = chat.messages[1].item_id.as_deref().unwrap_or("");
-        assert!(first.ends_with("pi-text-1-0"), "{first}");
-        assert!(second.ends_with("pi-text-2-0"), "{second}");
+        assert!(first.ends_with("-text-1-0"), "{first}");
+        assert!(second.ends_with("-text-2-0"), "{second}");
         assert_ne!(first, second);
+    }
+
+    #[test]
+    fn restarted_providers_do_not_reuse_transcript_items() {
+        use crate::{agents::model::ChatAgent, ConversationCore};
+        use serde_json::json;
+
+        let model = crate::agents::model::AgentModel::ALL
+            .into_iter()
+            .find(|model| model.context_key() == "pi:seeddesk-local")
+            .expect("Pi model is catalogued");
+        let mut chat = ConversationCore::new(ChatAgent::chosen(model));
+        let delta = |text: &str| {
+            json!({
+                "type": "message_update",
+                "assistantMessageEvent": {
+                    "type": "text_delta",
+                    "contentIndex": 0,
+                    "delta": text,
+                },
+            })
+        };
+
+        PiStream::default()
+            .apply(&delta("first"), &mut chat, 1)
+            .unwrap();
+        PiStream::default()
+            .apply(&delta("second"), &mut chat, 1)
+            .unwrap();
+
+        assert_eq!(chat.messages.len(), 2);
+        assert_ne!(chat.messages[0].item_id, chat.messages[1].item_id);
     }
 }
