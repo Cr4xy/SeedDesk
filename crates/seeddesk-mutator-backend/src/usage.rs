@@ -5572,13 +5572,13 @@ mod tests {
     #[test]
     fn nothing_published_and_something_untrustworthy_are_told_apart() {
         let pending = usage_rows(&UsageReading::Pending, 0);
-        assert_eq!(pending.len(), Backend::ALL.len());
+        assert_eq!(pending.len(), Backend::ACCOUNT_BACKED.len());
         assert!(pending
             .iter()
             .all(|row| !row.failed && row.detail == "reading"));
 
         let unreadable = usage_rows(&UsageReading::Unreadable("torn file".to_owned()), 0);
-        assert_eq!(unreadable.len(), Backend::ALL.len());
+        assert_eq!(unreadable.len(), Backend::ACCOUNT_BACKED.len());
         assert!(unreadable
             .iter()
             .all(|row| row.failed && row.detail == "torn file"));
