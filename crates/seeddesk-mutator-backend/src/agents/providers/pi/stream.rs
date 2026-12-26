@@ -64,6 +64,10 @@ impl PiStream {
     ) -> Result<PiUpdate> {
         let kind = record.get("type").and_then(Value::as_str).unwrap_or("");
         match kind {
+            // Pi announces an unprompted turn before its first content delta. Mutator assigns
+            // the turn epoch when it first observes activity, so these events must arrive before
+            // that delta to keep all transcript items in the same turn.
+            "agent_start" | "turn_start" | "text_start" | "thinking_start" => Ok(PiUpdate::Output),
             "message_update" => self.message_update(record, chat, turn_epoch),
             "tool_execution_start" | "tool_execution_update" | "tool_execution_end" => {
                 let id = record
@@ -231,7 +235,7 @@ fn tool_description(record: &Value) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{tool_description, PiStream};
+    use super::{tool_description, PiStream, PiUpdate};
     use serde_json::json;
 
     #[test]
@@ -338,6 +342,22 @@ mod tests {
             .item_id
             .as_deref()
             .is_some_and(|item| item.ends_with("-text-1-0")));
+    }
+
+    #[test]
+    fn agent_start_marks_turn_activity_before_the_first_delta() {
+        use crate::ConversationCore;
+        use serde_json::json;
+
+        let mut chat = ConversationCore::new(crate::ChatAgent::Mixed);
+        let mut stream = PiStream::default();
+        for kind in ["agent_start", "turn_start", "text_start", "thinking_start"] {
+            let update = stream.apply(&json!({"type": kind}), &mut chat, 0).unwrap();
+            assert!(
+                matches!(update, PiUpdate::Output),
+                "{kind} must mark turn activity"
+            );
+        }
     }
 
     #[test]
