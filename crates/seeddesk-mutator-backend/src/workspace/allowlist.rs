@@ -24,6 +24,9 @@ const KEPT_HOST_PATHS: &[&str] = &[
     "/var/lib/dpkg/status",
     "/var/lib/dpkg/info",
     "/var/lib/pacman/local",
+    // Pacman's preflight reads the sync database too. The host root is
+    // already read-only, so exposing it does not grant package changes.
+    "/var/lib/pacman/sync",
     "/var/lib/dbus/machine-id",
 ];
 
