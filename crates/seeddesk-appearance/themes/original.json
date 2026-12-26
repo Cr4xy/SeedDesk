@@ -410,9 +410,9 @@
         "claude": "#ef916d",
         "cursor": "#71aaff",
         "gemini": "#e9c46a",
+        "pi": "#b4d75a",
         "daybreak_blue": "#6fcfff",
-        "mythos": "#ff9fc6",
-        "pi": "#b4d75a"
+        "mythos": "#ff9fc6"
       },
       "menu": {
         "edge": "#3e4252",
