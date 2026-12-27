@@ -616,7 +616,7 @@ class RecipeTests(unittest.TestCase):
                              (facts[3], 'repository-config wrong')):
                 with self.subTest(changed=old), self.assertRaises(RuntimeError):
                     self.recipe.verify_boot_facts([new if line == old else line for line in facts],
-                                                  self.plan.vm_image, Path('fixture.img'))
+                                                  cache_key, Path('fixture.img'))
 
     def test_planning_freezes_fixture_databases_and_hashes_rendered_recipe_inputs(self):
         snapshot, data = database([self.library, self.fixture])
@@ -957,6 +957,34 @@ class HostManifestTests(unittest.TestCase):
              mock.patch.object(resolver, "authenticate_database", return_value="authenticated"):
             result = resolver.freeze_sync_database(path, "core")
         self.assertEqual(result, "authenticated")
+
+    def test_only_the_sandboxs_own_tmpfs_folders_may_lie_above_the_databases(self):
+        tmpfs, ext4 = resolver.TMPFS_MAGIC, 0xef53
+        sandbox, host = "1000 1000 1\n", "0 0 4294967295\n"
+        database = Path("/var/lib/pacman/local")
+        scaffolding = {Path("/var"), Path("/var/lib"), Path("/var/lib/pacman")}
+        for case, owner, mode, kind, uid_map, database_owner, accepted in (
+                ("job sandbox", 1000, 0o755, tmpfs, sandbox, 65534, True),
+                ("planning sandbox", 1000, 0o700, tmpfs, sandbox, 65534, True),
+                ("caller's folder on disk", 1000, 0o755, ext4, sandbox, 65534, False),
+                ("another account's folder", 1001, 0o755, tmpfs, sandbox, 65534, False),
+                ("group writable", 1000, 0o775, tmpfs, sandbox, 65534, False),
+                ("world writable", 1000, 0o757, tmpfs, sandbox, 65534, False),
+                ("outside a sandbox", 1000, 0o755, tmpfs, host, 0, False),
+                ("caller's own database", 1000, 0o755, tmpfs, sandbox, 1000, False)):
+            def fake_lstat(path):
+                if path in scaffolding:
+                    return SimpleNamespace(st_mode=stat.S_IFDIR | mode, st_uid=owner)
+                return SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=database_owner)
+            with self.subTest(case=case), \
+                 mock.patch.object(resolver.os, "geteuid", return_value=1000), \
+                 mock.patch.object(resolver, "filesystem_type", return_value=kind), \
+                 mock.patch.object(Path, "lstat", fake_lstat):
+                if accepted:
+                    resolver._require_trusted_parents(database, (65534, uid_map), "untrusted parent")
+                else:
+                    with self.assertRaisesRegex(resolver.ResolutionError, "untrusted parent"):
+                        resolver._require_trusted_parents(database, (65534, uid_map), "untrusted parent")
 
     def test_version_order_is_pacmans_including_epochs_and_pkgrel(self):
         calls = []

@@ -1065,6 +1065,17 @@ pub(super) fn quarantine_identity_inputs(
     Ok(())
 }
 
+/// The `alpm` account of the host's `/etc/passwd`, as a line of its own, or nothing. Arch's pacman
+/// resolves its configured `DownloadUser` before every command, so even the read-only dependency
+/// check `pacman -T` fails where that account has no name.
+fn pacman_download_account(host_passwd: &str) -> String {
+    host_passwd
+        .lines()
+        .find(|line| line.starts_with("alpm:"))
+        .map(|line| format!("{line}\n"))
+        .unwrap_or_default()
+}
+
 /// Account databases and Git identity contain no authentication configuration.
 pub(super) fn identity_inputs(
     command: &mut Command,
@@ -1083,9 +1094,11 @@ pub(super) fn identity_inputs(
                     .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
         })
         .unwrap_or_else(|| "seeddesk".into());
+    let host_passwd = fs::read_to_string("/etc/passwd").unwrap_or_default();
     let passwd = format!(
-        "root:x:0:0:root:/root:/bin/sh\n{user}:x:{uid}:{gid}:SeedDesk:{}:/bin/sh\n",
-        home.display()
+        "root:x:0:0:root:/root:/bin/sh\n{user}:x:{uid}:{gid}:SeedDesk:{}:/bin/sh\n{}",
+        home.display(),
+        pacman_download_account(&host_passwd)
     );
     let group = format!("root:x:0:\nseeddesk:x:{gid}:\n");
     for (name, contents, destination) in [
@@ -1800,6 +1813,14 @@ mod tests {
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
+    }
+
+    #[test]
+    fn only_pacmans_download_account_is_taken_from_the_host() {
+        let alpm = "alpm:x:946:946:Arch Linux Package Management:/:/usr/bin/nologin\n";
+        let host = format!("root:x:0:0::/root:/bin/bash\nalpmish:x:7:7::/:/bin/sh\n{alpm}person:x:1000:1000::/home/person:/bin/sh\n");
+        assert_eq!(pacman_download_account(&host), alpm);
+        assert_eq!(pacman_download_account("root:x:0:0::/root:/bin/bash\n"), "");
     }
 
     /// Security guard: sandboxes can write the published-files folder, so any symlink left at a

@@ -14,6 +14,7 @@ from dataclasses import asdict, dataclass
 import gzip
 import io
 import json
+import os
 from pathlib import Path
 import re
 import stat
@@ -21,6 +22,7 @@ import subprocess
 import tarfile
 from typing import Callable, Iterable
 
+from diagnostic_inputs import filesystem_type
 from host_pressure import dilated, timeout_report
 
 from .recipe_data import NATIVE_LIBRARY_NEEDS
@@ -153,6 +155,33 @@ def _root_owner_context() -> tuple[int, str | None]:
     return overflow, uid_map
 
 
+TMPFS_MAGIC = 0x01021994
+
+
+def _require_trusted_parents(database: Path, context: tuple[int, str | None], detail: str) -> None:
+    """Refuse a database directory, or a folder above it, that another account could replace.
+
+    SDScheduler's sandboxes mount the databases below folders they create
+    themselves: these belong to the calling user and lie on the sandbox's own
+    tmpfs. Only folders above the database may be such folders, and only
+    inside a user namespace that leaves the host's root unmapped.
+    """
+    overflow, uid_map = context
+    for parent in (database, *database.parents):
+        # `/` is the sandbox's own root, not a host-owned metadata parent.
+        if parent == Path("/"):
+            continue
+        info = parent.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_mode & 0o022:
+            raise ResolutionError(detail)
+        if _immutable_root_owner(info.st_uid, overflow, uid_map):
+            continue
+        if (parent == database or info.st_uid != os.geteuid()
+                or not _immutable_root_owner(overflow, overflow, uid_map)
+                or filesystem_type(parent) != TMPFS_MAGIC):
+            raise ResolutionError(detail)
+
+
 def read_installed_database(root: Path, *, require_root_owner: bool = True) -> tuple[HostPackage, ...]:
     """Read pacman's installed runtime metadata, never package timestamps.
 
@@ -162,15 +191,7 @@ probe or build is needed. Planning and pre-use read this again.
 """
     if require_root_owner:
         overflow, uid_map = _root_owner_context()
-        for parent in (root, *root.parents):
-            # `/` is the sandbox's own root, not a host-owned metadata parent.
-            if parent == Path("/"):
-                continue
-            metadata = parent.lstat()
-            if (not stat.S_ISDIR(metadata.st_mode)
-                    or not _immutable_root_owner(metadata.st_uid, overflow, uid_map)
-                    or metadata.st_mode & 0o022):
-                raise ResolutionError("the installed pacman database has an untrusted parent")
+        _require_trusted_parents(root, (overflow, uid_map), "the installed pacman database has an untrusted parent")
     result = []
     seen = set()
     for directory in sorted(root.iterdir()):
@@ -207,14 +228,7 @@ package signatures provide independent archive authentication.
 """
     if require_root_owner:
         overflow, uid_map = _root_owner_context()
-        for parent in path.parents:
-            if parent == Path("/"):
-                continue
-            info = parent.lstat()
-            if (not stat.S_ISDIR(info.st_mode)
-                    or not _immutable_root_owner(info.st_uid, overflow, uid_map)
-                    or info.st_mode & 0o022):
-                raise ResolutionError("the pacman sync database has an untrusted parent")
+        _require_trusted_parents(path.parent, (overflow, uid_map), "the pacman sync database has an untrusted parent")
     info = path.lstat()
     if (not stat.S_ISREG(info.st_mode)
             or (require_root_owner and (not _immutable_root_owner(info.st_uid, overflow, uid_map)

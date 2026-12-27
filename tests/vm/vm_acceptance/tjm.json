@@ -3286,6 +3286,7 @@
       "py-desktop-scenarios",
       "vm-desktop-transfer-devices",
       "vm-full-media-reload",
+      "vm-desktop-removable-media",
       "vm-desktop-network-shares",
       "py-desktop-network-shares",
       "vm-desktop-network"
