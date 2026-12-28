@@ -5,6 +5,7 @@ from dataclasses import replace
 import io
 import json
 from pathlib import Path
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -219,6 +220,15 @@ class RecipeTests(unittest.TestCase):
         self.trust = dict(TRUST_FILES)
         self.recipe = arch_guest.ARCH
 
+    def test_arch_udisks_mount_root_is_run_media(self):
+        from vm_acceptance import removable_diagnostics, removable_mounts
+        self.assertEqual(self.recipe.removable_mount_root, '/run/media/seedtest')
+        with mock.patch.object(removable_mounts, 'selected_guest_recipe', return_value=self.recipe):
+            self.assertEqual(removable_diagnostics.mounts(),
+                             ('/run/media/seedtest/SEEDUSB', '/run/media/seedtest/SEEDISO'))
+            self.assertEqual(removable_mounts.for_guest("mount = '/media/seedtest/SEEDUSB'"),
+                             "mount = '/run/media/seedtest/SEEDUSB'")
+
     def test_nested_guests_receive_the_native_graphical_vm_tools(self):
         requirements = arch_guest.profile()
         packages = requirements.names_for_needs((
@@ -378,6 +388,38 @@ class RecipeTests(unittest.TestCase):
         for shell in (script, finalizer):
             result = subprocess.run(['/bin/bash', '-n'], input=shell, text=True, capture_output=True, check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_cloud_config_masks_samba_before_package_transaction(self):
+        script = self.document()['runcmd'][0]
+        mask = 'systemctl mask smb.service nmb.service samba.service'
+        self.assertIn(mask, script)
+        self.assertLess(script.index(mask), script.index('pacman -Syu'))
+
+    def test_provisioned_cache_key_does_not_replace_package_store_identity(self):
+        cache_key = "f" * 64
+        rendered = arch_guest.render_cloud_config(
+            self.recipe, "ssh-ed25519 fixture comment", cache_key, self.plan, self.trust)
+        document = json.loads(rendered.split('\n', 1)[1])
+        writes = {row['path']: row for row in document['write_files']}
+        self.assertEqual(writes['/etc/pacman.conf']['content'],
+                         arch_guest.pacman_config(self.plan.vm_image))
+        script = document['runcmd'][0]
+        self.assertIn(f"/arch/{self.plan.vm_image}/seeddesk/seeddesk.db", script)
+        self.assertNotIn(f"/arch/{cache_key}/seeddesk/seeddesk.db", script)
+        self.assertIn(cache_key, writes['/usr/local/libexec/seeddesk-cache-finalize']['content'])
+
+    def test_cloud_config_accepts_the_matching_provisioned_cache_key(self):
+        cache_key = "f" * 64
+        host = SimpleNamespace(public="ssh-ed25519 fixture")
+        with mock.patch.object(arch_guest, "_ACTIVE", self.plan), \
+             mock.patch("vm_acceptance.provisioning.cache_identity", return_value=(cache_key, {})), \
+             mock.patch.object(arch_guest, "render_cloud_config", return_value="rendered"):
+            self.assertEqual(self.recipe.cloud_config("key", cache_key, host), "rendered")
+        with mock.patch.object(arch_guest, "_ACTIVE", self.plan), \
+             mock.patch("vm_acceptance.provisioning.cache_identity", return_value=("0" * 64, {})), \
+             mock.patch.object(arch_guest, "render_cloud_config", return_value="rendered"):
+            with self.assertRaisesRegex(store.StoreError, "exact frozen Arch plan"):
+                self.recipe.cloud_config("key", cache_key, host)
 
     def test_reboot_finalization_has_no_cloud_final_target_ordering_cycle(self):
         import host_unit_fixture
@@ -557,13 +599,14 @@ class RecipeTests(unittest.TestCase):
                 self.recipe.cloud_config('key', 'image')
 
     def test_guest_boot_facts_require_the_complete_transaction_and_canonical_source(self):
-        facts = ['marker ' + self.plan.vm_image, 'cloud-init-disabled 1', 'bwrap 1',
+        cache_key = "f" * 64
+        facts = ['marker ' + cache_key, 'cloud-init-disabled 1', 'bwrap 1',
                  'repository-config ' + store.digest(arch_guest.pacman_config(self.plan.vm_image).encode()) + '  /etc/pacman.conf',
                  'root-blocks 12582912', 'package fixture 1.0-1', 'package library 1.0-1',
                  'sshd-login passwordauthentication no', 'sshd-login kbdinteractiveauthentication no']
         with mock.patch.object(arch_guest, '_ACTIVE', self.plan), \
              mock.patch.object(arch_guest, 'capture_host', return_value=self.plan.host):
-            self.recipe.verify_boot_facts(facts, self.plan.vm_image, Path('fixture.img'))
+            self.recipe.verify_boot_facts(facts, cache_key, Path('fixture.img'))
             for old, new in (('package library 1.0-1', 'package library 2.0-1'),
                              ('cloud-init-disabled 1', 'cloud-init-disabled 0'),
                              ('root-blocks 12582912', 'root-blocks 1024'),
@@ -573,7 +616,7 @@ class RecipeTests(unittest.TestCase):
                              (facts[3], 'repository-config wrong')):
                 with self.subTest(changed=old), self.assertRaises(RuntimeError):
                     self.recipe.verify_boot_facts([new if line == old else line for line in facts],
-                                                  self.plan.vm_image, Path('fixture.img'))
+                                                  cache_key, Path('fixture.img'))
 
     def test_planning_freezes_fixture_databases_and_hashes_rendered_recipe_inputs(self):
         snapshot, data = database([self.library, self.fixture])
@@ -871,6 +914,77 @@ class HostManifestTests(unittest.TestCase):
         (entry / "desc").symlink_to(root / "elsewhere")
         with self.assertRaisesRegex(resolver.ResolutionError, "untrusted"):
             resolver.read_installed_database(root, require_root_owner=False)
+
+    def test_installed_metadata_accepts_only_unmapped_host_root_in_a_user_namespace(self):
+        self.assertTrue(resolver._immutable_root_owner(0, 65534, "1000 1000 1\n"))
+        self.assertTrue(resolver._immutable_root_owner(65534, 65534, "1000 1000 1\n"))
+        self.assertFalse(resolver._immutable_root_owner(65534, 65534, "0 0 4294967295\n"))
+        self.assertFalse(resolver._immutable_root_owner(1000, 65534, "1000 1000 1\n"))
+        self.assertFalse(resolver._immutable_root_owner(65534, 65534, None))
+
+        root = Path("/var/lib/pacman/local")
+        entry = root / "library-1.0-1"
+        desc = entry / "desc"
+
+        def fake_lstat(path):
+            if path == Path("/"):
+                return SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=1000)
+            if path == desc:
+                return SimpleNamespace(st_mode=stat.S_IFREG | 0o644, st_uid=65534, st_size=128)
+            return SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=65534)
+
+        text = "%NAME%\nlibrary\n%VERSION%\n1.0-1\n"
+        with mock.patch.object(resolver, "_root_owner_context", return_value=(65534, "1000 1000 1\n")), \
+             mock.patch.object(Path, "lstat", fake_lstat), \
+             mock.patch.object(Path, "iterdir", return_value=iter([entry])), \
+             mock.patch.object(Path, "read_text", return_value=text):
+            packages = resolver.read_installed_database(root)
+        self.assertEqual([package.name for package in packages], ["library"])
+
+    def test_sync_metadata_uses_the_same_namespace_owner_rule(self):
+        path = Path("/var/lib/pacman/sync/core.db")
+
+        def fake_lstat(candidate):
+            if candidate == Path("/"):
+                return SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=1000)
+            if candidate == path:
+                return SimpleNamespace(st_mode=stat.S_IFREG | 0o644, st_uid=65534)
+            return SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=65534)
+
+        with mock.patch.object(resolver, "_root_owner_context", return_value=(65534, "1000 1000 1\n")), \
+             mock.patch.object(Path, "lstat", fake_lstat), \
+             mock.patch("builtins.open", mock.mock_open(read_data=b"database")), \
+             mock.patch.object(resolver, "authenticate_database", return_value="authenticated"):
+            result = resolver.freeze_sync_database(path, "core")
+        self.assertEqual(result, "authenticated")
+
+    def test_only_the_sandboxs_own_tmpfs_folders_may_lie_above_the_databases(self):
+        tmpfs, ext4 = resolver.TMPFS_MAGIC, 0xef53
+        sandbox, host = "1000 1000 1\n", "0 0 4294967295\n"
+        database = Path("/var/lib/pacman/local")
+        scaffolding = {Path("/var"), Path("/var/lib"), Path("/var/lib/pacman")}
+        for case, owner, mode, kind, uid_map, database_owner, accepted in (
+                ("job sandbox", 1000, 0o755, tmpfs, sandbox, 65534, True),
+                ("planning sandbox", 1000, 0o700, tmpfs, sandbox, 65534, True),
+                ("caller's folder on disk", 1000, 0o755, ext4, sandbox, 65534, False),
+                ("another account's folder", 1001, 0o755, tmpfs, sandbox, 65534, False),
+                ("group writable", 1000, 0o775, tmpfs, sandbox, 65534, False),
+                ("world writable", 1000, 0o757, tmpfs, sandbox, 65534, False),
+                ("outside a sandbox", 1000, 0o755, tmpfs, host, 0, False),
+                ("caller's own database", 1000, 0o755, tmpfs, sandbox, 1000, False)):
+            def fake_lstat(path):
+                if path in scaffolding:
+                    return SimpleNamespace(st_mode=stat.S_IFDIR | mode, st_uid=owner)
+                return SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=database_owner)
+            with self.subTest(case=case), \
+                 mock.patch.object(resolver.os, "geteuid", return_value=1000), \
+                 mock.patch.object(resolver, "filesystem_type", return_value=kind), \
+                 mock.patch.object(Path, "lstat", fake_lstat):
+                if accepted:
+                    resolver._require_trusted_parents(database, (65534, uid_map), "untrusted parent")
+                else:
+                    with self.assertRaisesRegex(resolver.ResolutionError, "untrusted parent"):
+                        resolver._require_trusted_parents(database, (65534, uid_map), "untrusted parent")
 
     def test_version_order_is_pacmans_including_epochs_and_pkgrel(self):
         calls = []
