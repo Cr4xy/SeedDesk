@@ -22,7 +22,9 @@
 //!   namespace maps exactly the test's own account, so it runs as that account
 //!   and reads what that account may read. The network namespace holds only a
 //!   loopback interface, so no abstract socket and no port of the host is
-//!   reachable. The PID namespace's first process is the seal's own reaper;
+//!   reachable; `seal_test!(network_link)` also adds a private dummy IPv4
+//!   interface with its own default route, still unable to reach the host.
+//!   The PID namespace's first process is the seal's own reaper;
 //!   `/proc` is that namespace's, so no process of the host is visible or
 //!   signalled, and every process the test started dies with it.
 //! - **`/run` is empty** but for an empty runtime directory for the account.
@@ -45,6 +47,8 @@
 //!   writable.
 //! - **`/dev` holds only** `null`, `zero`, `full`, `random`, `urandom`, `tty`,
 //!   a private `pts` and `shm`: no GPU, sound, input, HID or USB device.
+//!   `seal_test!(network_link)` also exposes `/dev/net/tun` when present, so
+//!   pasta can make a tap in a nested sandbox's own network namespace.
 //! - **`/sys` is a read-only sysfs of the seal's network namespace.**
 //! - [`WITHHELD_HOST_DIRECTORIES`] are empty and [`WITHHELD_HOST_PROGRAMS`]
 //!   answer as `true` does. The installed SeedDesk's private files below
@@ -326,6 +330,15 @@ macro_rules! seal_test {
                 &$crate::test_name(::std::any::type_name_of_val(&sealed_test_marker)),
                 &outside.environment(),
             );
+            return;
+        }
+    }};
+    (network_link) => {{
+        fn sealed_test_marker() {}
+        if !$crate::is_sealed() {
+            $crate::run_sealed_with_network_link(&$crate::test_name(::std::any::type_name_of_val(
+                &sealed_test_marker,
+            )));
             return;
         }
     }};
@@ -674,6 +687,21 @@ pub fn run_sealed(name: &str, environment: &[(&str, OsString)]) {
     run_planned(name, environment, &executable, seal);
 }
 
+/// Runs test name in a sealed copy whose network namespace has one private
+/// dummy IPv4 link and default route, and exposes `/dev/net/tun` when present.
+/// The link has no peer, so it reaches neither the host nor another machine.
+#[doc(hidden)]
+pub fn run_sealed_with_network_link(name: &str) {
+    admission::require_admission(name);
+    prepare_frame_directory(frame_directory(&host_variable).as_deref(), &checkout())
+        .unwrap_or_else(|error| panic!("keep the pictures' directory: {error}"));
+    let executable = std::env::current_exe().expect("the test executable");
+    let mut seal = Seal::plan(&executable).unwrap_or_else(|error| panic!("plan the seal: {error}"));
+    seal.enable_network_link()
+        .unwrap_or_else(|error| panic!("plan the seal's local network link: {error}"));
+    run_planned(name, &[], &executable, seal);
+}
+
 const RUST_TOOLCHAIN_ENV: &str = "SEEDDESK_TEST_SEALED_RUST_TOOLCHAIN";
 const RUST_TOOLCHAIN_NAME_ENV: &str = "SEEDDESK_TEST_SEALED_RUST_TOOLCHAIN_NAME";
 
@@ -1016,6 +1044,10 @@ struct Seal {
     /// before the `/run` pin is hidden. Ordinary hosts need no override.
     native_git: Option<CString>,
     devices: Vec<(CString, CString)>,
+    /// If `network_link` is enabled, `/dev/net` exists before its tun node.
+    device_directories: Vec<CString>,
+    /// Netlink requests prebuilt before fork for the opt-in network link.
+    network: Vec<Vec<u8>>,
     withheld: Vec<CString>,
     quiet: Option<CString>,
     answered: Vec<CString>,
@@ -1044,9 +1076,107 @@ const MOST_EMPTIED: usize = 3;
 const VARIABLE_TEMPORARY: &str = "/var/tmp";
 
 const DEVICES: [&str; 6] = ["null", "zero", "full", "random", "urandom", "tty"];
+/// The six ordinary devices plus one optional network tap device.
+const MAX_DEVICES: usize = 7;
+
+/// The opt-in `seal_test!(network_link)` dummy link: no peer can answer, so
+/// traffic leaves through a stub and reaches no host interface.
+const NETWORK_LINK: &str = "seeddesk0";
+const NETWORK_LINK_INDEX: u32 = 2;
+const NETWORK_LINK_ADDRESS: [u8; 4] = [10, 99, 0, 2];
+const NETWORK_LINK_PREFIX: u8 = 24;
+const NETWORK_LINK_GATEWAY: [u8; 4] = [10, 99, 0, 1];
 
 const OPEN_TREE_CLONE: libc::c_uint = 1;
 const MOVE_MOUNT_F_EMPTY_PATH: libc::c_uint = 4;
+
+fn align(length: usize) -> usize {
+    (length + 3) & !3
+}
+
+fn push_attribute(message: &mut Vec<u8>, kind: u16, value: &[u8]) {
+    let length = u16::try_from(4 + value.len()).expect("a netlink attribute fits its length");
+    message.extend_from_slice(&length.to_ne_bytes());
+    message.extend_from_slice(&kind.to_ne_bytes());
+    message.extend_from_slice(value);
+    message.resize(align(message.len()), 0);
+}
+
+fn push_nested(message: &mut Vec<u8>, kind: u16, fill: impl FnOnce(&mut Vec<u8>)) {
+    let start = message.len();
+    message.extend_from_slice(&[0; 4]);
+    fill(message);
+    let length = u16::try_from(message.len() - start).expect("a netlink attribute fits its length");
+    message[start..start + 2].copy_from_slice(&length.to_ne_bytes());
+    let kind = kind | libc::NLA_F_NESTED as u16;
+    message[start + 2..start + 4].copy_from_slice(&kind.to_ne_bytes());
+}
+
+fn push_string(message: &mut Vec<u8>, kind: u16, text: &str) {
+    let mut value = text.as_bytes().to_vec();
+    value.push(0);
+    push_attribute(message, kind, &value);
+}
+
+fn netlink_message(kind: u16, sequence: u32, body: &[u8]) -> Vec<u8> {
+    let flags =
+        (libc::NLM_F_REQUEST | libc::NLM_F_ACK | libc::NLM_F_CREATE | libc::NLM_F_EXCL) as u16;
+    let length = u32::try_from(16 + body.len()).expect("a netlink message fits its length");
+    let mut message = Vec::with_capacity(16 + body.len());
+    message.extend_from_slice(&length.to_ne_bytes());
+    message.extend_from_slice(&kind.to_ne_bytes());
+    message.extend_from_slice(&flags.to_ne_bytes());
+    message.extend_from_slice(&sequence.to_ne_bytes());
+    message.extend_from_slice(&0_u32.to_ne_bytes());
+    message.extend_from_slice(body);
+    message
+}
+
+/// Netlink requests creating the dummy link, assigning its IPv4 address and
+/// adding its default route. The namespace has only loopback beforehand, so
+/// the new interface always takes index 2.
+fn network_link_requests() -> Vec<Vec<u8>> {
+    const IFLA_IFNAME: u16 = 3;
+    const IFLA_LINKINFO: u16 = 18;
+    const IFLA_INFO_KIND: u16 = 1;
+    let mut requests = Vec::with_capacity(3);
+    let mut body = vec![libc::AF_UNSPEC as u8, 0, 0, 0];
+    body.extend_from_slice(&0_i32.to_ne_bytes());
+    body.extend_from_slice(&(libc::IFF_UP as u32).to_ne_bytes());
+    body.extend_from_slice(&(libc::IFF_UP as u32).to_ne_bytes());
+    push_string(&mut body, IFLA_IFNAME, NETWORK_LINK);
+    push_nested(&mut body, IFLA_LINKINFO, |info| {
+        push_attribute(info, IFLA_INFO_KIND, b"dummy");
+    });
+    requests.push(netlink_message(libc::RTM_NEWLINK, 1, &body));
+    let mut body = vec![
+        libc::AF_INET as u8,
+        NETWORK_LINK_PREFIX,
+        0,
+        libc::RT_SCOPE_UNIVERSE,
+    ];
+    body.extend_from_slice(&NETWORK_LINK_INDEX.to_ne_bytes());
+    push_attribute(&mut body, libc::IFA_LOCAL, &NETWORK_LINK_ADDRESS);
+    push_attribute(&mut body, libc::IFA_ADDRESS, &NETWORK_LINK_ADDRESS);
+    requests.push(netlink_message(libc::RTM_NEWADDR, 2, &body));
+    // rtmsg: family, destination/source lengths, tos, table, protocol,
+    // scope, type, flags, then gateway and interface.
+    let mut body = vec![
+        libc::AF_INET as u8,
+        0,
+        0,
+        0,
+        libc::RT_TABLE_MAIN,
+        libc::RTPROT_BOOT,
+        libc::RT_SCOPE_UNIVERSE,
+        libc::RTN_UNICAST,
+    ];
+    body.extend_from_slice(&0_u32.to_ne_bytes());
+    push_attribute(&mut body, libc::RTA_GATEWAY, &NETWORK_LINK_GATEWAY);
+    push_attribute(&mut body, libc::RTA_OIF, &NETWORK_LINK_INDEX.to_ne_bytes());
+    requests.push(netlink_message(libc::RTM_NEWROUTE, 3, &body));
+    requests
+}
 
 impl Seal {
     fn plan(executable: &Path) -> io::Result<Self> {
@@ -1176,11 +1306,29 @@ impl Seal {
             resolver,
             native_git,
             devices,
+            device_directories: Vec::new(),
+            network: Vec::new(),
             withheld,
             quiet,
             answered,
             persistent: None,
         })
+    }
+
+    /// Adds one private dummy link and default route to the seal, and exposes
+    /// the job's network tap device so pasta can configure a nested sandbox.
+    fn enable_network_link(&mut self) -> io::Result<()> {
+        let tun = Path::new("/dev/net/tun");
+        if tun.exists() {
+            if self.devices.len() >= MAX_DEVICES {
+                return Err(io::Error::other("too many devices to seal"));
+            }
+            let tun = path_cstring(tun)?;
+            self.devices.push((tun.clone(), tun));
+            self.device_directories.push(c"/dev/net".to_owned());
+        }
+        self.network = network_link_requests();
+        Ok(())
     }
 
     /// Plans kept subpaths under directory at both their test-named and canonical paths; returns
@@ -1296,6 +1444,9 @@ impl Seal {
             die_with_parent()?;
             self.mount()?;
             bring_up_loopback()?;
+            if !self.network.is_empty() {
+                configure_network_link(&self.network)?;
+            }
             // Setup is finished. The reaper only waits from here, and must be
             // observable by the unprivileged test and generation it starts.
             reaper::drop_capabilities()?;
@@ -1363,7 +1514,7 @@ impl Seal {
                     *slot = clone_tree(source)?;
                 }
             }
-            let mut devices = [-1; DEVICES.len()];
+            let mut devices = [-1; MAX_DEVICES];
             for (slot, (source, _)) in devices.iter_mut().zip(&self.devices) {
                 *slot = clone_tree(source)?;
             }
@@ -1394,6 +1545,9 @@ impl Seal {
             }
 
             empty(c"/dev", c"mode=0755")?;
+            for directory in &self.device_directories {
+                make_directory(directory, 0o755)?;
+            }
             for (tree, (_, target)) in devices.iter().zip(&self.devices) {
                 create_file(target)?;
                 attach_tree(*tree, target)?;
@@ -1615,6 +1769,102 @@ unsafe fn attach_tree(tree: libc::c_int, target: &CStr) -> io::Result<()> {
         return Err(io::Error::last_os_error());
     }
     Ok(())
+}
+
+/// Sends the prebuilt requests in the fresh network namespace and consumes
+/// their acknowledgements without allocating in the forked reaper.
+fn configure_network_link(requests: &[Vec<u8>]) -> io::Result<()> {
+    // SAFETY: socket has no memory preconditions; the result is checked.
+    let socket = unsafe {
+        libc::socket(
+            libc::AF_NETLINK,
+            libc::SOCK_RAW | libc::SOCK_CLOEXEC,
+            libc::NETLINK_ROUTE,
+        )
+    };
+    if socket < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let result = (|| {
+        // SAFETY: an all-zero sockaddr_nl is a valid value; nl_pid 0 is the kernel.
+        let mut kernel: libc::sockaddr_nl = unsafe { std::mem::zeroed() };
+        kernel.nl_family = libc::AF_NETLINK as libc::sa_family_t;
+        let mut buffer = [0_u8; 4096];
+        for request in requests {
+            loop {
+                // SAFETY: the request and kernel address are live for their lengths.
+                let sent = unsafe {
+                    libc::sendto(
+                        socket,
+                        request.as_ptr().cast(),
+                        request.len(),
+                        0,
+                        std::ptr::from_ref(&kernel).cast(),
+                        std::mem::size_of::<libc::sockaddr_nl>() as libc::socklen_t,
+                    )
+                };
+                if sent >= 0 {
+                    if sent as usize == request.len() {
+                        break;
+                    }
+                    return Err(io::Error::other(
+                        "the kernel took part of a netlink request",
+                    ));
+                }
+                let error = io::Error::last_os_error();
+                if error.kind() != io::ErrorKind::Interrupted {
+                    return Err(error);
+                }
+            }
+            loop {
+                // SAFETY: the buffer is live and writable for its whole length.
+                let read =
+                    unsafe { libc::recv(socket, buffer.as_mut_ptr().cast(), buffer.len(), 0) };
+                if read < 0 {
+                    let error = io::Error::last_os_error();
+                    if error.kind() == io::ErrorKind::Interrupted {
+                        continue;
+                    }
+                    return Err(error);
+                }
+                let read = read as usize;
+                let mut offset = 0_usize;
+                let mut acknowledged = false;
+                while read.saturating_sub(offset) >= 16 {
+                    let header = &buffer[offset..offset + 16];
+                    let length =
+                        u32::from_ne_bytes(header[0..4].try_into().expect("four bytes")) as usize;
+                    if length < 16 || offset + length > read {
+                        return Err(io::Error::other("a netlink answer is malformed"));
+                    }
+                    let kind = u16::from_ne_bytes([header[4], header[5]]);
+                    if i32::from(kind) == libc::NLMSG_ERROR {
+                        if length < 20 {
+                            return Err(io::Error::other("a netlink answer is malformed"));
+                        }
+                        let code = i32::from_ne_bytes(
+                            buffer[offset + 16..offset + 20]
+                                .try_into()
+                                .expect("four bytes"),
+                        );
+                        if code != 0 {
+                            return Err(io::Error::from_raw_os_error(-code));
+                        }
+                        acknowledged = true;
+                        break;
+                    }
+                    offset += align(length);
+                }
+                if acknowledged {
+                    break;
+                }
+            }
+        }
+        Ok(())
+    })();
+    // SAFETY: `socket` is owned by this function and closed on every path.
+    unsafe { libc::close(socket) };
+    result
 }
 
 /// Brings the network namespace's loopback interface up, its only one.
