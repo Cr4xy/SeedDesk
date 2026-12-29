@@ -1234,6 +1234,8 @@ pub(crate) struct Mutator {
     /// sorted: the open chat, or every chat of a selection of several.
     pub(crate) chat_settings_menu: Option<Vec<String>>,
     pub(crate) chat_settings_scroll: i32,
+    /// Whether the Pi model dropdown inside the standing Settings card is expanded.
+    pub(crate) chat_settings_models_expanded: bool,
     /// The protected two-answer confirmation card standing over the window,
     /// while one does: either an archive confirmation or a path-write
     /// confirmation. Until it is answered nothing has been changed.

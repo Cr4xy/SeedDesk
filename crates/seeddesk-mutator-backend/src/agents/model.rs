@@ -169,7 +169,7 @@ impl Backend {
             Backend::Codex => "codex login",
             Backend::Claude => "claude auth login",
             Backend::Gemini => "agy acp --login",
-            Backend::Pi => "set your endpoint in Mutator Settings → Providers",
+            Backend::Pi => "configure Pi's endpoint in ~/.pi/agent/models.json",
         }
     }
 

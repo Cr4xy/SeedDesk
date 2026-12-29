@@ -783,5 +783,5 @@
   "progress.Switching the loop on…": "Switching the loop on…",
   "progress.Switching the loop off…": "Switching the loop off…",
   "progress.Starting the next run…": "Starting the next run…",
-  "setup.instructions.pi": "Install the Pi coding agent with npm install -g @earendil-works/pi-coding-agent, then configure your OpenAI-compatible endpoint in ~/.pi/models.json: its address, its API key and the model name it serves."
+  "setup.instructions.pi": "Install the Pi coding agent with npm install -g @earendil-works/pi-coding-agent, then configure your OpenAI-compatible endpoint in ~/.pi/agent/models.json: its address, its API key and the models it serves. New chats start on Pi’s default model; choose another model from the chat’s Settings menu."
 }

@@ -4,7 +4,7 @@
 //! transcript and the turn lifecycle.
 
 use super::{
-    protocol::{PiCommand, PiResponse},
+    protocol::{pi_available_models, PiCommand, PiModel, PiResponse},
     stream::{PiStream, PiUpdate},
 };
 use crate::agents::{
@@ -31,6 +31,13 @@ pub struct PiClient {
     pub session_id: String,
     pub ready: bool,
     pub turn_active: bool,
+    /// The model Pi currently uses, and the chat models it offers. Both come
+    /// from Pi's own RPC so the Mutator shows what Pi itself can switch to.
+    pub(in crate::agents) current_model: Option<PiModel>,
+    pub(in crate::agents) available_models: Vec<PiModel>,
+    /// The latest model switch this client asked Pi for. A refusal is shown
+    /// only while that exact request is still the latest one.
+    pending_model_request_id: Option<String>,
     /// Set when this window asked for the abort, so the settled run that
     /// follows is recorded as stopped rather than failed.
     aborted_by_mutator: bool,
@@ -60,34 +67,18 @@ impl PiClient {
         if tool_roles.quarantine.is_some() {
             bail!("a Pi chat cannot run the Quarantine reviewer");
         }
-        // The person configures their endpoint in Pi's own agent directory,
-        // the way Pi does natively; SeedDesk only points the sandboxed Pi at
-        // it and never re-states its address or key.
-        let pi_dir = crate::agent_home_directory()?.join(".pi");
-        let sessions_dir = pi_dir.join("sessions");
-        fs::create_dir_all(&sessions_dir).with_context(|| {
-            format!("create the Pi session directory {}", sessions_dir.display())
-        })?;
+        // The person configures Pi natively in `~/.pi/agent`, so SeedDesk
+        // mounts a private copy of that agent directory and points Pi at it.
+        // `models.json`, `auth.json` and `settings.json` are independent Pi
+        // choices: any may be absent, and a new session picks its default
+        // model from `settings.json` itself.
+        let pi_dir = crate::agent_home_directory()?.join(".pi").join("agent");
         let session_id = match launch {
             AgentLaunch::Resume(session) => session.id.clone(),
             AgentLaunch::Start => workspace.identity.to_string(),
         };
         let state = crate::agents::ProviderState::prepare_at(workspace, model, &pi_dir, &pi_dir)?;
-        // ProviderState mounts a fresh private directory at `pi_dir`; Pi's
-        // endpoint, credentials and default model must be seeded there too.
-        for name in ["models.json", "auth.json", "settings.json"] {
-            let source = pi_dir.join(name);
-            if source.exists() {
-                fs::copy(&source, state.root.join(name)).with_context(|| {
-                    format!("copy Pi {} into the chat's private provider state", name)
-                })?;
-            }
-        }
-        ensure!(
-            state.root.join("models.json").is_file(),
-            "Pi models.json not found at {}",
-            pi_dir.join("models.json").display()
-        );
+        seed_pi_agent_state(&pi_dir, &state.root)?;
         state.clear_parked_turn_files();
         let bridge = build_access.mcp_bridge(model, tool_roles, &coordinator_models);
         let mcp_config = serde_json::json!({
@@ -108,7 +99,7 @@ impl PiClient {
             "--mode".to_owned(),
             "rpc".to_owned(),
             "--session-dir".to_owned(),
-            sessions_dir.to_string_lossy().into_owned(),
+            pi_dir.join("sessions").to_string_lossy().into_owned(),
             "--session-id".to_owned(),
             session_id.clone(),
         ];
@@ -140,6 +131,9 @@ impl PiClient {
             session_id,
             ready: false,
             turn_active: false,
+            current_model: None,
+            available_models: Vec::new(),
+            pending_model_request_id: None,
             aborted_by_mutator: false,
             next_request_id: 1,
             prompt_request_id: None,
@@ -149,7 +143,31 @@ impl PiClient {
         client
             .process
             .send(&serde_json::to_value(PiCommand::GetState { id })?)?;
+        let id = client.request_id();
+        client
+            .process
+            .send(&serde_json::to_value(PiCommand::GetAvailableModels { id })?)?;
         Ok(client)
+    }
+
+    /// Ask Pi to switch the running conversation to one model it offers.
+    pub fn request_model_switch(&mut self, provider: &str, model_id: &str) -> Result<()> {
+        ensure!(self.ready, "the Pi session is not ready");
+        ensure!(
+            self.available_models
+                .iter()
+                .any(|model| model.provider == provider && model.id == model_id),
+            "Pi does not offer {provider}/{model_id} in this chat"
+        );
+        let id = self.request_id();
+        let command = serde_json::to_value(PiCommand::SetModel {
+            id: id.clone(),
+            provider: provider.to_owned(),
+            model_id: model_id.to_owned(),
+        })?;
+        self.process.send(&command)?;
+        self.pending_model_request_id = Some(id);
+        Ok(())
     }
 
     pub fn submit(&mut self, text: &str, turn_epoch: u64) -> Result<u64> {
@@ -239,23 +257,53 @@ impl PiClient {
                     "Pi opened session {reported}, but this chat recorded {}",
                     self.session_id
                 );
-                if let Some(name) = response
+                if let Some(model) = response.data.get("model").and_then(PiModel::from_value) {
+                    self.current_model = Some(model.clone());
+                    chat.show_progress_line("pi-model", &format!("Pi model: {}", model.name));
+                } else if let Some(name) = response
                     .data
                     .get("model")
                     .and_then(|model| model.get("name"))
                     .and_then(Value::as_str)
-                    .or_else(|| {
-                        response
-                            .data
-                            .get("model")
-                            .and_then(|model| model.get("id"))
-                            .and_then(Value::as_str)
-                    })
                     .filter(|name| !name.is_empty() && *name != "unknown")
                 {
                     chat.show_progress_line("pi-model", &format!("Pi model: {name}"));
                 }
                 self.mark_ready(chat, chat_id)?;
+                return Ok(());
+            }
+            if response.command_is("get_available_models") {
+                if response.success {
+                    self.available_models = pi_available_models(&response.data);
+                }
+                return Ok(());
+            }
+            if response.command_is("set_model") {
+                let latest = self.pending_model_request_id.as_deref() == Some(response.id.as_str());
+                if response.success {
+                    if let Some(model) = PiModel::from_value(&response.data) {
+                        self.current_model = Some(model.clone());
+                        if latest {
+                            chat.show_progress_line(
+                                "pi-model",
+                                &format!("Pi model: {}", model.name),
+                            );
+                        }
+                    }
+                } else if latest {
+                    let detail = response
+                        .error
+                        .as_deref()
+                        .or_else(|| response.data.get("message").and_then(Value::as_str))
+                        .unwrap_or("Pi refused the model change");
+                    chat.show_progress_line(
+                        "pi-model",
+                        &format!("Could not change Pi model: {detail}"),
+                    );
+                }
+                if latest {
+                    self.pending_model_request_id = None;
+                }
                 return Ok(());
             }
             if response.command_is("prompt") {
@@ -368,5 +416,174 @@ impl PiClient {
 impl PiResponse {
     fn command_is(&self, command: &str) -> bool {
         self.command == command
+    }
+}
+
+/// Copies Pi's optional native agent configuration into this chat's private
+/// agent directory and prepares its session directory. None of the config
+/// files is required.
+fn seed_pi_agent_state(source: &Path, root: &Path) -> Result<()> {
+    for name in ["models.json", "auth.json", "settings.json"] {
+        let destination = root.join(name);
+        match fs::symlink_metadata(&destination) {
+            Ok(metadata) if metadata.file_type().is_file() || metadata.file_type().is_symlink() => {
+                fs::remove_file(&destination).with_context(|| {
+                    format!("replace Pi {} in the chat's private agent state", name)
+                })?;
+            }
+            Ok(_) => bail!("Pi {name} in the chat's private agent state is not a regular file"),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(error).with_context(|| {
+                    format!("inspect Pi {name} in the chat's private agent state")
+                });
+            }
+        }
+        let source = source.join(name);
+        if source.is_file() {
+            fs::copy(&source, &destination)
+                .with_context(|| format!("copy Pi {} into the chat's private agent state", name))?;
+        }
+    }
+    let sessions = root.join("sessions");
+    fs::create_dir_all(&sessions)
+        .with_context(|| format!("create the Pi session directory {}", sessions.display()))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agents::model::ChatAgent;
+
+    fn test_client() -> (PiClient, ConversationCore) {
+        let model = AgentModel::ALL
+            .into_iter()
+            .find(|model| model.context_key() == "pi:seeddesk-local")
+            .expect("Pi model is catalogued");
+        let process =
+            AgentProcess::start(std::process::Command::new("/bin/cat"), Backend::Pi).unwrap();
+        let client = PiClient {
+            process,
+            stream: PiStream::default(),
+            model,
+            session_id: "00000000-0000-0000-0000-000000000001".to_owned(),
+            ready: true,
+            turn_active: false,
+            current_model: None,
+            available_models: Vec::new(),
+            pending_model_request_id: None,
+            aborted_by_mutator: false,
+            next_request_id: 1,
+            prompt_request_id: None,
+            pending_steer_request_id: None,
+        };
+        let chat = ConversationCore::new(ChatAgent::chosen(model));
+        (client, chat)
+    }
+
+    #[test]
+    fn pi_model_list_and_switch_responses_update_the_snapshot_state() {
+        let (mut client, mut chat) = test_client();
+        let first = serde_json::json!({
+            "id": "seeddesk-local-model",
+            "provider": "seeddesk-local",
+            "name": "First"
+        });
+        let second = serde_json::json!({
+            "id": "seeddesk-local-model-two",
+            "provider": "seeddesk-local",
+            "name": "Second"
+        });
+        client
+            .handle_message(
+                serde_json::json!({
+                    "id": "seeddesk-1",
+                    "type": "response",
+                    "command": "get_available_models",
+                    "success": true,
+                    "data": {"models": [first, second]}
+                }),
+                &mut chat,
+                7,
+                1,
+            )
+            .unwrap();
+        assert_eq!(client.available_models.len(), 2);
+        client.pending_model_request_id = Some("seeddesk-2".to_owned());
+        client
+            .handle_message(
+                serde_json::json!({
+                    "id": "seeddesk-2",
+                    "type": "response",
+                    "command": "set_model",
+                    "success": true,
+                    "data": second
+                }),
+                &mut chat,
+                7,
+                1,
+            )
+            .unwrap();
+        assert_eq!(
+            client.current_model.as_ref().unwrap().id,
+            "seeddesk-local-model-two"
+        );
+        assert!(client.pending_model_request_id.is_none());
+        assert!(chat
+            .messages
+            .iter()
+            .any(|message| message.text.contains("Pi model: Second")));
+    }
+
+    #[test]
+    fn a_refused_pi_model_switch_keeps_the_current_model_and_reports_why() {
+        let (mut client, mut chat) = test_client();
+        client.current_model = Some(PiModel {
+            provider: "seeddesk-local".to_owned(),
+            id: "seeddesk-local-model".to_owned(),
+            name: "First".to_owned(),
+        });
+        client.pending_model_request_id = Some("seeddesk-3".to_owned());
+        client
+            .handle_message(
+                serde_json::json!({
+                    "id": "seeddesk-3",
+                    "type": "response",
+                    "command": "set_model",
+                    "success": false,
+                    "error": "No API key for other/model"
+                }),
+                &mut chat,
+                7,
+                1,
+            )
+            .unwrap();
+        assert_eq!(client.current_model.as_ref().unwrap().name, "First");
+        assert!(client.pending_model_request_id.is_none());
+        assert!(chat.messages.iter().any(|message| message
+            .text
+            .contains("Could not change Pi model: No API key for other/model")));
+    }
+
+    #[test]
+    fn pi_config_files_are_optional_and_sessions_are_always_ready() {
+        let temporary = tempfile::tempdir().unwrap();
+        let source = temporary.path().join("agent");
+        let root = temporary.path().join("private-agent");
+        fs::create_dir_all(&source).unwrap();
+        fs::create_dir_all(&root).unwrap();
+
+        seed_pi_agent_state(&source, &root).unwrap();
+        assert!(root.join("sessions").is_dir());
+        assert!(!root.join("models.json").exists());
+
+        seeddesk_atomic_file::write(source.join("models.json"), b"{}\n").unwrap();
+        seeddesk_atomic_file::write(source.join("settings.json"), b"{\"defaultModel\":\"m\"}\n")
+            .unwrap();
+        seed_pi_agent_state(&source, &root).unwrap();
+        assert_eq!(fs::read(root.join("models.json")).unwrap(), b"{}\n");
+        assert!(root.join("settings.json").is_file());
+        assert!(!root.join("auth.json").exists());
     }
 }

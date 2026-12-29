@@ -3612,6 +3612,33 @@ impl Mutator {
                 };
                 (label, "checkbox", area.unwrap_or_else(fallback))
             }
+            ClickTarget::PiModelToggle => {
+                let area = self
+                    .active_chat_settings_menu()
+                    .and_then(|menu| {
+                        crate::chat_settings_menu_layout(&menu, self.width, self.height)
+                            .pi_model
+                            .map(|layout| layout.field)
+                    })
+                    .unwrap_or_else(fallback);
+                (panel_text("settings.pi_model").to_owned(), "combobox", area)
+            }
+            ClickTarget::PiModelChoice(index) => {
+                let menu = self.active_chat_settings_menu();
+                let area = menu
+                    .as_ref()
+                    .and_then(|menu| {
+                        crate::chat_settings_menu_layout(menu, self.width, self.height)
+                            .pi_model
+                            .and_then(|layout| layout.choices.into_iter().find(|(choice, _)| *choice == index))
+                    })
+                    .map(|(_, area)| area)
+                    .unwrap_or_else(fallback);
+                let label = menu
+                    .and_then(|menu| menu.shown.pi_model_choices().get(index).cloned())
+                    .map_or_else(String::new, |model| crate::pi_model_label(&model));
+                (label, "menu_item", area)
+            }
             ClickTarget::ChatSettingsCard => {
                 let area = self
                     .active_chat_settings_menu()
@@ -4968,6 +4995,8 @@ impl Mutator {
             | ClickTarget::RemoveChatPath(_)
             | ClickTarget::KeepGoing(_)
             | ClickTarget::CoordinatorModel(_)
+            | ClickTarget::PiModelToggle
+            | ClickTarget::PiModelChoice(_)
             | ClickTarget::ChatSettingsCard
             | ClickTarget::CloseChatSettingsMenu
             | ClickTarget::AccountMenu(_)
@@ -5250,6 +5279,10 @@ impl Mutator {
                     }
                     Some(crate::ChatSettingsItem::CoordinatorModel(choice)) => {
                         ClickTarget::CoordinatorModel(choice)
+                    }
+                    Some(crate::ChatSettingsItem::PiModelToggle) => ClickTarget::PiModelToggle,
+                    Some(crate::ChatSettingsItem::PiModelChoice(index)) => {
+                        ClickTarget::PiModelChoice(index)
                     }
                     None if crate::chat_settings_menu_contains(
                         &menu,

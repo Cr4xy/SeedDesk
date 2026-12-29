@@ -1822,6 +1822,12 @@ pub enum ChatHostWireCommand {
         parent: String,
     },
     Stop,
+    /// Switches this chat's running Pi session to another model Pi offers.
+    /// The host validates the exact model against Pi's own available list.
+    SetPiModel {
+        provider: String,
+        model_id: String,
+    },
 }
 
 impl ChatHostWireCommand {
@@ -1890,6 +1896,7 @@ chat_host_command_kinds! {
     WithdrawQueued => "withdraw_queued",
     CoordinatorStop => "coordinator_stop",
     Stop => "stop",
+    SetPiModel => "set_pi_model",
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -2261,6 +2268,26 @@ pub struct ChatHostSnapshotWire {
     pub provider_account: Option<ChatHostAccountWire>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quarantine: Option<QuarantineSnapshotWire>,
+    /// The running Pi session's current model and every chat model it offers.
+    /// Omitted for other providers, dormant chats and older hosts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pi_models: Option<ChatHostPiModelsWire>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChatHostPiModelWire {
+    pub provider: String,
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChatHostPiModelsWire {
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub current: Option<ChatHostPiModelWire>,
+    pub models: Vec<ChatHostPiModelWire>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -2792,6 +2819,11 @@ pub fn chat_host_wire_fingerprint(command: &ChatHostWireCommand) -> [u8; 32] {
         ChatHostWireCommand::VmControl { action } => {
             hash.update([11]);
             hash_host_command_part(&mut hash, action.wire().as_bytes());
+        }
+        ChatHostWireCommand::SetPiModel { provider, model_id } => {
+            hash.update(b"set-pi-model");
+            hash_host_command_part(&mut hash, provider.as_bytes());
+            hash_host_command_part(&mut hash, model_id.as_bytes());
         }
     }
     hash.finalize().into()

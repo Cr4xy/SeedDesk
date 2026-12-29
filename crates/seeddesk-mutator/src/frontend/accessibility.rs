@@ -816,9 +816,22 @@ impl Mutator {
         if let Some(menu) = self.active_chat_settings_menu() {
             let layout = crate::chat_settings_menu_layout(&menu, self.width, self.height);
             return layout
-                .subagent_chips
+                .pi_model
                 .iter()
-                .map(|&(choice, area)| (ClickTarget::SubagentLimitChoice(choice), area))
+                .flat_map(|section| {
+                    std::iter::once((ClickTarget::PiModelToggle, section.field)).chain(
+                        section
+                            .choices
+                            .iter()
+                            .map(|&(index, area)| (ClickTarget::PiModelChoice(index), area)),
+                    )
+                })
+                .chain(
+                    layout
+                        .subagent_chips
+                        .iter()
+                        .map(|&(choice, area)| (ClickTarget::SubagentLimitChoice(choice), area)),
+                )
                 // The Keep Going section stands under the Subagents choices,
                 // so the ring reaches it before the Coordinator section.
                 .chain(std::iter::once((

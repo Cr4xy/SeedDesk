@@ -1667,6 +1667,7 @@ impl Mutator {
             account_menu: None,
             chat_settings_menu: None,
             chat_settings_scroll: 0,
+            chat_settings_models_expanded: false,
             chat_menu: None,
             window_question: None,
             rename: None,

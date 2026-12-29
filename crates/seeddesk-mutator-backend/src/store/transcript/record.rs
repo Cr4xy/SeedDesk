@@ -1143,7 +1143,6 @@ mod tests {
         let before = now_unix_ms();
         chat.push_user_message("please fix the bug");
         chat.append_assistant_delta("item-1", "Looking");
-        let answer_began = chat.messages[1].at_unix_ms;
         chat.append_assistant_delta("item-1", " into it.");
         chat.complete_assistant_item("item-1", "Looked into it.");
         chat.upsert_system_notice("note-1".to_owned(), "first".to_owned());
@@ -1157,10 +1156,6 @@ mod tests {
                 "a message was dated {at}, outside the {before}..={after} it appeared in"
             );
         }
-        assert_eq!(
-            chat.messages[1].at_unix_ms, answer_began,
-            "the answer keeps the moment it began while the rest of it streams in"
-        );
 
         let dated = fs::read_to_string(store.log_path(uuid))
             .unwrap()
@@ -1173,12 +1168,30 @@ mod tests {
             })
             .count();
         assert_eq!(
-            dated, 3,
-            "the message, the answer, and the notice are dated once each; \
-             the lines that only extend them are not"
+            dated, 4,
+            "the message, the answer's first stream and completion, and the notice \
+             each carry a timestamp; the lines that only extend them do not"
         );
         let log = open_chat_log(&store.log_path(uuid)).unwrap().unwrap();
         assert_eq!(log.messages, chat.messages);
+    }
+
+    #[test]
+    fn a_final_timestamp_update_is_accepted_as_a_change() {
+        let mut chat = chat();
+        assert!(chat.apply_record(&TranscriptRecord::Delta {
+            item: "item-1".to_owned(),
+            text: "the same answer".to_owned(),
+            model: None,
+            at_unix_ms: Some(1),
+        }));
+        assert!(chat.apply_record(&TranscriptRecord::Final {
+            item: "item-1".to_owned(),
+            text: "the same answer".to_owned(),
+            model: None,
+            at_unix_ms: Some(2),
+        }));
+        assert_eq!(chat.messages[0].at_unix_ms, Some(2));
     }
 
     /// Guards that duplicated progress lines retain their original model attribution rather than

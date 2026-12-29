@@ -2,10 +2,10 @@
 """A deterministic Pi RPC double for the Mutator's hosted frontend tests.
 
 It speaks the small JSONL dialect SeedDesk's Pi client uses: `get_state`,
-`prompt` (including steering), `abort`, and `get_available_models`, plus the
-`--version` and `--list-models` probes used by provider setup. Every command
-is appended to `SEEDDESK_FAKE_INPUT_LOG` when that variable is set, so tests
-can inspect what the Mutator dispatched.
+`prompt` (including steering), `abort`, `get_available_models` and
+`set_model`, plus the `--version` and `--list-models` probes used by provider
+setup. Every command is appended to `SEEDDESK_FAKE_INPUT_LOG` when that
+variable is set, so tests can inspect what the Mutator dispatched.
 """
 
 from __future__ import annotations
@@ -31,6 +31,18 @@ def respond(command: str, request_id: str, data: dict[str, object]) -> None:
     )
 
 
+def refuse(command: str, request_id: str, message: str) -> None:
+    emit(
+        {
+            "id": request_id,
+            "type": "response",
+            "command": command,
+            "success": False,
+            "error": message,
+        }
+    )
+
+
 def record(command: dict[str, object]) -> None:
     path = os.environ.get("SEEDDESK_FAKE_INPUT_LOG")
     if path:
@@ -38,7 +50,20 @@ def record(command: dict[str, object]) -> None:
             log.write(json.dumps(command, separators=(",", ":")) + "\n")
 
 
-def rpc() -> None:
+def rpc(session_id: str) -> None:
+    models = [
+        {
+            "id": "seeddesk-local-model",
+            "provider": "seeddesk-local",
+            "name": "SeedDesk Local Model",
+        },
+        {
+            "id": "seeddesk-local-model-two",
+            "provider": "seeddesk-local",
+            "name": "SeedDesk Local Model Two",
+        },
+    ]
+    current = models[0]
     active = False
     for line in sys.stdin:
         try:
@@ -53,16 +78,33 @@ def rpc() -> None:
                 "get_state",
                 request_id,
                 {
-                    "sessionId": "00000000-0000-0000-0000-000000000001",
+                    "sessionId": session_id,
+                    "model": current,
                     "isStreaming": active,
                 },
             )
         elif kind == "get_available_models":
-            respond(
-                "get_available_models",
-                request_id,
-                {"models": [{"id": "seeddesk-local-model", "provider": "seeddesk-local"}]},
+            respond("get_available_models", request_id, {"models": models})
+        elif kind == "set_model":
+            wanted = models
+            chosen = next(
+                (
+                    model
+                    for model in wanted
+                    if model["provider"] == command.get("provider")
+                    and model["id"] == command.get("modelId")
+                ),
+                None,
             )
+            if chosen is None:
+                refuse(
+                    "set_model",
+                    request_id,
+                    f"Model not found: {command.get('provider')}/{command.get('modelId')}",
+                )
+            else:
+                current = chosen
+                respond("set_model", request_id, chosen)
         elif kind == "prompt":
             respond("prompt", request_id, {"disposition": "started"})
             if command.get("streamingBehavior") == "steer":
@@ -105,7 +147,12 @@ def main() -> None:
         print("seeddesk-local  seeddesk-local-model")
         return
     if "--mode" in arguments and "rpc" in arguments:
-        rpc()
+        session_id = "00000000-0000-0000-0000-000000000001"
+        if "--session-id" in arguments:
+            index = arguments.index("--session-id")
+            if index + 1 < len(arguments):
+                session_id = arguments[index + 1]
+        rpc(session_id)
 
 
 if __name__ == "__main__":

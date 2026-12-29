@@ -1356,6 +1356,9 @@ pub(crate) struct SharedChat {
     /// Provider account currently or last used; persists across host exits so the next provider
     /// resumes on the same account unless exhausted or removed.
     pub(crate) provider_account: Option<ChatHostAccountWire>,
+    /// The running Pi session's current model and the chat models Pi offers, as its host last
+    /// reported them. Absent for other providers, dormant chats and older hosts.
+    pub(crate) pi_models: Option<crate::ChatHostPiModelsWire>,
     /// Trusted Quarantine evidence projected by the host (never from agent output); drives the PR
     /// fact sheet/warnings and outlives the host because its bundle is immutable.
     pub(crate) quarantine: Option<crate::host::wire::QuarantineSnapshotWire>,
@@ -1691,6 +1694,7 @@ impl SharedChat {
             pending_soak: None,
             flake_gate: None,
             provider_account: None,
+            pi_models: None,
             quarantine: None,
             questions: Vec::new(),
             held_questions: Vec::new(),
@@ -2626,6 +2630,9 @@ pub(crate) fn frontend_host_operation_kind(
         // So is a person's press widening a chat's coordinator setting, for
         // the same reason.
         ChatHostWireCommand::CoordinatorDecision { .. } => None,
+        // Switching the current Pi model names one exact model and changes no
+        // durable Mutator state while it waits for Pi's own confirmation.
+        ChatHostWireCommand::SetPiModel { .. } => None,
         // A press on Merge submitted work names exactly the proposal it
         // approves, so a repeat changes nothing, and it must not wait behind
         // other work.
@@ -3198,6 +3205,7 @@ pub(crate) fn refused_operation_is_reported_in_the_band(command: &ChatHostWireCo
         command,
         ChatHostWireCommand::VmControl { .. }
             | ChatHostWireCommand::WindowControl { .. }
+            | ChatHostWireCommand::SetPiModel { .. }
             | ChatHostWireCommand::BrowseAsAgent
             | ChatHostWireCommand::Candidate {
                 action: CandidateAction::UseAsMergeRepair,

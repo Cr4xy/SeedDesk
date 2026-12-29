@@ -124,8 +124,19 @@ impl ChatHostRuntime {
             .runner
             .as_ref()
             .is_some_and(|runner| runner.client.account_recovery_requested());
+        let pi_models = self
+            .host
+            .session
+            .runner
+            .as_ref()
+            .and_then(|runner| runner.client.pi_model_state())
+            .map(|(models, current)| crate::ChatHostPiModelsWire {
+                current: current.map(pi_model_wire),
+                models: models.iter().map(pi_model_wire).collect(),
+            });
         ChatHostSnapshotWire {
             provider_account: self.provider_account.clone(),
+            pi_models,
             quarantine: self.quarantine_snapshot.project(
                 &self.host.session.ownership.store,
                 &self.host.session.workspace.identity,
@@ -305,6 +316,14 @@ impl ChatHostRuntime {
                 .window_control
                 .badge_answered(),
         }
+    }
+}
+
+fn pi_model_wire(model: &crate::agents::PiModel) -> crate::ChatHostPiModelWire {
+    crate::ChatHostPiModelWire {
+        provider: model.provider.clone(),
+        id: model.id.clone(),
+        name: model.name.clone(),
     }
 }
 

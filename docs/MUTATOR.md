@@ -18,7 +18,7 @@ program (CLI) and sign in with the matching command.
 - [Codex CLI](https://learn.chatgpt.com/docs/codex/cli) — `codex login` (uses a ChatGPT subscription with Codex access; API keys aren't accepted).
 - [Claude Code](https://code.claude.com/docs/en/setup#install-claude-code) — `claude auth login`.
 - [Antigravity CLI](https://antigravity.google/docs/getting-started/?tab=cli) for Google's Gemini models — `agy acp --login`.
-- [Pi](https://pi.dev) — a coding agent that runs against an OpenAI-compatible endpoint you operate. Install with `npm install -g @earendil-works/pi-coding-agent`, then configure the endpoint in Pi itself: add your server's address, API key and model name to `~/.pi/models.json`, as Pi's documentation describes under compatible endpoints. SeedDesk then runs Pi inside each chat's sandbox against that endpoint; no provider account is involved and no chat content goes to a vendor.
+- [Pi](https://pi.dev) — a coding agent that runs against an OpenAI-compatible endpoint you operate. Install with `npm install -g @earendil-works/pi-coding-agent`, then configure the endpoint in Pi itself: add your server's address, API key and model names to `~/.pi/agent/models.json`, as Pi's documentation describes under compatible endpoints. SeedDesk then runs Pi inside each chat's sandbox against that endpoint; no provider account is involved and no chat content goes to a vendor. New Pi chats start on Pi's default model; to switch an open Pi chat to another model, open its **Settings** menu and choose the model under **Pi model**.
 
 Agents save their work under your [Git](../README.md#a-few-words-you-will-meet)
 name and email address. If Git doesn't know them yet, the provider page

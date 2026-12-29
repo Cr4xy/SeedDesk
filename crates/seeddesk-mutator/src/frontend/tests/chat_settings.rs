@@ -1413,3 +1413,70 @@ fn switching_a_hidden_folder_to_read_write_asks_and_requires_deliberate_confirma
     window.mutator.reconcile_window_question();
     assert!(window.mutator.window_question.is_none());
 }
+
+/// The Pi provider adds a dropdown to the Settings card showing the models Pi
+/// offers for this chat; picking another asks the chat's host to switch Pi.
+#[test]
+fn pi_model_dropdown_lists_pi_models_and_switches_through_the_host() {
+    seeddesk_test_seal::seal_test!();
+    let pi_model = AgentModel::ALL
+        .into_iter()
+        .find(|model| model.backend() == Some(Backend::Pi))
+        .expect("Pi model is catalogued");
+    let (mut window, index) = window_with_chat(ChatAgent::chosen(pi_model));
+    window.attach_host(index);
+    let first = crate::ChatHostPiModelWire {
+        provider: "seeddesk-local".to_owned(),
+        id: "seeddesk-local-model".to_owned(),
+        name: "SeedDesk Local Model".to_owned(),
+    };
+    let second = crate::ChatHostPiModelWire {
+        provider: "seeddesk-local".to_owned(),
+        id: "seeddesk-local-model-two".to_owned(),
+        name: "SeedDesk Local Model Two".to_owned(),
+    };
+    window.mutator.chats[index].shared.pi_models = Some(crate::ChatHostPiModelsWire {
+        current: Some(first.clone()),
+        models: vec![first, second],
+    });
+    window.draw();
+
+    open_settings(&mut window);
+    let section = layout(&window)
+        .pi_model
+        .expect("a Pi chat's Settings card offers the Pi model field");
+    assert!(section.choices.is_empty(), "the model list starts folded");
+    window.click_area(section.field);
+    window.settle_filesystem();
+    let expanded = layout(&window).pi_model.unwrap();
+    assert_eq!(expanded.choices.len(), 2);
+    assert!(
+        window
+            .mutator
+            .active_chat_settings_menu()
+            .unwrap()
+            .pi_models_expanded
+    );
+
+    window.click_area(expanded.choices[1].1);
+    window.settle_filesystem();
+    let request = std::iter::from_fn(|| window.host_request())
+        .find(|request| matches!(&request.command, ChatHostWireCommand::SetPiModel { .. }))
+        .expect("choosing a model asks the chat's host to switch Pi");
+    assert_eq!(
+        request.command,
+        ChatHostWireCommand::SetPiModel {
+            provider: "seeddesk-local".to_owned(),
+            model_id: "seeddesk-local-model-two".to_owned(),
+        }
+    );
+    assert!(
+        !window
+            .mutator
+            .active_chat_settings_menu()
+            .expect("the card stays open after choosing")
+            .pi_models_expanded
+    );
+    assert!(layout(&window).pi_model.unwrap().choices.is_empty());
+    window.keep_frame("pi-model-dropdown");
+}

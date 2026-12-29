@@ -358,6 +358,10 @@ pub(crate) enum ClickTarget {
     /// The toggle on that card allowing or disallowing one of the New chat
     /// picker's options for a coordinator.
     CoordinatorModel(PickerChoice),
+    /// The Pi model field on that card, opening or folding its model list.
+    PiModelToggle,
+    /// One model in that field's open list, by its place in Pi's list.
+    PiModelChoice(usize),
     /// Inert space on that card, which keeps a press from putting it away.
     ChatSettingsCard,
     CloseChatSettingsMenu,
@@ -624,6 +628,8 @@ impl ClickTarget {
             | Self::RemoveChatPath(_)
             | Self::KeepGoing(_)
             | Self::CoordinatorModel(_)
+            | Self::PiModelToggle
+            | Self::PiModelChoice(_)
             | Self::CloseChatSettingsMenu
             | Self::TranscriptJump(_)
             | Self::TranscriptMark(_)
@@ -741,6 +747,7 @@ impl ClickTarget {
             | Self::ChatPathAccess(_)
             | Self::RemoveChatPath(_)
             | Self::CoordinatorModel(_)
+            | Self::PiModelChoice(_)
             | Self::AccountMenu(_)
             | Self::NewAppLocationItem(_) => Corner(shape.menu.item),
             Self::ManagerEvent(_) => Corner(shape.manager.event_row),
@@ -770,6 +777,7 @@ impl ClickTarget {
             | Self::SettingsSaveGitIdentity
             | Self::SettingsUsagePolling(_)
             | Self::SettingsAccount(..)
+            | Self::PiModelToggle
             | Self::SettingsStoragePage
             | Self::SettingsBackupPage => Corner(shape.settings.button),
             Self::SettingsServer(control) if control.is_text() => return None,

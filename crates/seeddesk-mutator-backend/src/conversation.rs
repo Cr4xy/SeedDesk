@@ -2167,7 +2167,7 @@ impl ConversationCore {
         }
 
         let before = self.messages.len();
-        let changed = apply_transcript_record(&mut self.messages, record);
+        let mut changed = apply_transcript_record(&mut self.messages, record);
         if let TranscriptRecord::Final {
             item,
             at_unix_ms: Some(at),
@@ -2175,7 +2175,10 @@ impl ConversationCore {
         } = record
         {
             if let Some(index) = message_position(&self.messages, item, Speaker::Agent) {
-                self.messages[index].at_unix_ms = Some(*at);
+                if self.messages[index].at_unix_ms != Some(*at) {
+                    self.messages[index].at_unix_ms = Some(*at);
+                    changed = true;
+                }
             }
         }
         if changed {

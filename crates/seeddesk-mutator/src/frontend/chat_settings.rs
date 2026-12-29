@@ -70,6 +70,7 @@ impl Mutator {
         Some(crate::ChatSettingsMenu {
             chats: chats.clone(),
             scroll: self.chat_settings_scroll,
+            pi_models_expanded: self.chat_settings_models_expanded && shown.pi_models.is_some(),
             at: (control.x, control.y + control.height),
             subagent_choices: entries
                 .iter()
@@ -99,6 +100,7 @@ impl Mutator {
         }
         self.chat_settings_menu = (!chats.is_empty()).then_some(chats);
         self.chat_settings_scroll = 0;
+        self.chat_settings_models_expanded = false;
         self.frames.invalidate();
     }
 
@@ -117,9 +119,69 @@ impl Mutator {
     }
 
     pub(super) fn close_chat_settings_menu(&mut self) {
+        self.chat_settings_models_expanded = false;
         if self.chat_settings_menu.take().is_some() {
             self.frames.invalidate();
         }
+    }
+
+    /// Opens or folds the Pi model list inside the standing Settings card.
+    pub(super) fn toggle_pi_model_list(&mut self) {
+        let Some(menu) = self.active_chat_settings_menu() else {
+            return;
+        };
+        if menu.shown.pi_models.is_none() {
+            return;
+        }
+        self.chat_settings_models_expanded = !self.chat_settings_models_expanded;
+        self.frames.invalidate();
+    }
+
+    /// Switches the single Pi chat this card stands for to the chosen model.
+    /// The host asks Pi itself; the next snapshot confirms the current model.
+    pub(super) fn choose_pi_model(&mut self, choice: usize) {
+        let Some(menu) = self.active_chat_settings_menu() else {
+            return;
+        };
+        let Some(model) = menu
+            .shown
+            .pi_models
+            .as_ref()
+            .and_then(|state| state.models.get(choice))
+            .cloned()
+        else {
+            return;
+        };
+        self.chat_settings_models_expanded = false;
+        let already_current = menu
+            .shown
+            .current_pi_model()
+            .is_some_and(|current| current.provider == model.provider && current.id == model.id);
+        if already_current {
+            self.frames.invalidate();
+            return;
+        }
+        let Some(index) = self
+            .chats
+            .iter()
+            .position(|entry| menu.chats.len() == 1 && entry.identity() == menu.chats[0].as_str())
+        else {
+            return;
+        };
+        self.notice = None;
+        if let Err(error) = self.request_private_chat_host(
+            index,
+            ChatHostWireCommand::SetPiModel {
+                provider: model.provider,
+                model_id: model.id,
+            },
+        ) {
+            self.report_chat_failure(
+                index,
+                format!("Could not ask this chat's Pi session to change model: {error:#}"),
+            );
+        }
+        self.frames.invalidate();
     }
 
     fn is_coordinator(&self, index: usize) -> bool {

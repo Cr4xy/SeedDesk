@@ -273,6 +273,8 @@ impl Mutator {
                 self.press_keep_going(control, position, double);
             }
             Some(ClickTarget::CoordinatorModel(choice)) => self.press_coordinator_model(choice),
+            Some(ClickTarget::PiModelToggle) => self.toggle_pi_model_list(),
+            Some(ClickTarget::PiModelChoice(index)) => self.choose_pi_model(index),
             Some(ClickTarget::ChatSettingsCard) => {}
             Some(ClickTarget::CloseChatSettingsMenu) => self.close_chat_settings_menu(),
             Some(ClickTarget::NewChat) => self.open_picker(),

@@ -2165,6 +2165,7 @@ pub fn test_snapshot_response(text: String) -> ChatHostWireResponse {
                 vm: None,
                 provider_account: None,
                 quarantine: None,
+                pi_models: None,
             },
         }),
     }

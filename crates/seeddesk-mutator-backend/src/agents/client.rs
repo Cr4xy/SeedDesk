@@ -176,6 +176,33 @@ impl AgentClient {
         }
     }
 
+    /// The Pi session's current model and every chat model it offers, while
+    /// its process is alive. Other providers have no Pi model selector.
+    pub fn pi_model_state(
+        &self,
+    ) -> Option<(&[crate::agents::PiModel], Option<&crate::agents::PiModel>)> {
+        let AgentClient::Pi(client) = self else {
+            return None;
+        };
+        if !client.ready || client.available_models.is_empty() {
+            return None;
+        }
+        Some((
+            client.available_models.as_slice(),
+            client.current_model.as_ref(),
+        ))
+    }
+
+    /// Asks this chat's Pi session to switch models. Only Pi accepts it.
+    pub fn request_pi_model_switch(&mut self, provider: &str, model_id: &str) -> Result<()> {
+        match self {
+            AgentClient::Pi(client) => client.request_model_switch(provider, model_id),
+            AgentClient::Codex(_) | AgentClient::Claude(_) | AgentClient::Gemini(_) => {
+                bail!("Only a Pi chat can switch its Pi model")
+            }
+        }
+    }
+
     pub fn mark_startup_complete(&mut self) {
         match self {
             AgentClient::Codex(client) => client.process.mark_startup_complete(),

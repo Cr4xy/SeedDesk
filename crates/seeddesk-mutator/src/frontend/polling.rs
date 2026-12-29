@@ -697,6 +697,7 @@ impl Mutator {
                                 super::scheduler_feed::show_flake_run(flake, live.as_ref());
                             }
                             shared.provider_account = snapshot.provider_account;
+                            shared.pi_models = snapshot.pi_models;
                             shared.quarantine = snapshot.quarantine;
                             shared.questions = snapshot.questions;
                             shared.held_questions = snapshot.held_questions;
@@ -1530,6 +1531,10 @@ impl Mutator {
                         reread_whole_host_account(shared);
                         self.notice = None;
                     }
+                    ChatHostWireCommand::SetPiModel { .. } => {
+                        shared.probe_requested = true;
+                        self.notice = None;
+                    }
                     ChatHostWireCommand::Stop | ChatHostWireCommand::CoordinatorStop { .. } => {
                         project_accepted_frontend_stop(&mut self.chats[index], &result.request_id);
                         let _ = diagnostic_line(format!(
@@ -1611,6 +1616,7 @@ impl Mutator {
                 ChatHostWireCommand::WithdrawQueued { .. } => "delete of a queued message",
                 ChatHostWireCommand::VmControl { .. } => "VM decision",
                 ChatHostWireCommand::CoordinatorDecision { .. } => "coordinator decision",
+                ChatHostWireCommand::SetPiModel { .. } => "Pi model switch",
                 ChatHostWireCommand::KeepGoingMerge { .. } => "Keep Going merge",
                 ChatHostWireCommand::VmScreen => "picture of the VM",
                 ChatHostWireCommand::WindowControl { .. } => "window control",

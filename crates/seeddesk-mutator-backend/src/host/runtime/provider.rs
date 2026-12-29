@@ -22,6 +22,44 @@ use std::{
     time::{Duration, Instant},
 };
 
+impl super::ChatHostRuntime {
+    /// Sends a model switch to this chat's live Pi process. Pi answers
+    /// asynchronously; the response updates the next snapshot and the
+    /// progress line. A chat without a live Pi session refuses.
+    pub fn answer_pi_model(
+        &mut self,
+        request: &crate::ChatHostWireRequest,
+        provider: &str,
+        model_id: &str,
+    ) -> crate::ChatHostWireResponse {
+        let result = (|| -> Result<()> {
+            let runner = self
+                .host
+                .session
+                .runner
+                .as_mut()
+                .filter(|runner| !runner.stream_ended && !runner.client.stop_started())
+                .context("Pi is not connected in this chat")?;
+            runner.client.request_pi_model_switch(provider, model_id)
+        })();
+        match result {
+            Ok(()) => self.success(
+                request,
+                crate::ChatHostWirePayload::Command {
+                    outcome: "Switching the Pi model…".to_owned(),
+                    accepted: true,
+                },
+            ),
+            Err(error) => crate::chat_host_error_response(
+                Some(request.request_id.clone()),
+                &self.guardian_epoch,
+                self.revision,
+                format!("{error:#}"),
+            ),
+        }
+    }
+}
+
 /// Owns the per-process host `HostEgressProxy` and its private `0700` socket
 /// directory for a Quarantine chat. Dropping this guard stops the proxy, joins
 /// its threads, unlinks the Unix socket, and removes the temporary directory.
