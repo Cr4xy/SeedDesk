@@ -1083,9 +1083,9 @@ const MAX_DEVICES: usize = 7;
 /// traffic leaves through a stub and reaches no host interface.
 const NETWORK_LINK: &str = "seeddesk0";
 const NETWORK_LINK_INDEX: u32 = 2;
-const NETWORK_LINK_ADDRESS: [u8; 4] = [10, 99, 0, 2];
+const NETWORK_LINK_ADDRESS: [u8; 4] = [10, 99, 0, 2]; // theme-ratchet: content
 const NETWORK_LINK_PREFIX: u8 = 24;
-const NETWORK_LINK_GATEWAY: [u8; 4] = [10, 99, 0, 1];
+const NETWORK_LINK_GATEWAY: [u8; 4] = [10, 99, 0, 1]; // theme-ratchet: content
 
 const OPEN_TREE_CLONE: libc::c_uint = 1;
 const MOVE_MOUNT_F_EMPTY_PATH: libc::c_uint = 4;
