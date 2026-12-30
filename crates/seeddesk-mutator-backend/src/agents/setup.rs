@@ -133,6 +133,36 @@ fn authenticated(backend: Backend, stdout: &[u8], stderr: &[u8]) -> bool {
     }
 }
 
+/// The chat models Pi offers from its own configuration, read by its
+/// bounded `--list-models` probe for the New Chat and New App picker.
+pub fn pi_chat_models(executable: &Path) -> Result<Vec<super::PiModel>> {
+    verify_provider_executable(Backend::Pi, executable)?;
+    let path = super::provider_search_path(executable)?;
+    let mut command = Command::new(executable);
+    command
+        .args(["--list-models"])
+        .env("PATH", path)
+        .env("LANG", "C.UTF-8");
+    let output = bounded_command_output(
+        &mut command,
+        "list Pi chat models",
+        SETUP_PROBE_TIMEOUT,
+        256 * 1024,
+    )?;
+    ensure!(
+        output.status.success(),
+        "Pi could not list its models. {}",
+        provider_setup_instructions(Backend::Pi)
+    );
+    let models = super::pi_models_from_list(&String::from_utf8_lossy(&output.stdout));
+    ensure!(
+        !models.is_empty(),
+        "Pi listed no chat models. {}",
+        provider_setup_instructions(Backend::Pi)
+    );
+    Ok(models)
+}
+
 /// Bounded status probes only: never create a thread, prompt a model, or ask
 /// for the cloud catalog. Exact model/protocol capabilities are checked by the
 /// existing provider handshake when that model is used.

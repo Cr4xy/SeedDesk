@@ -275,6 +275,12 @@ impl Mutator {
             Some(ClickTarget::CoordinatorModel(choice)) => self.press_coordinator_model(choice),
             Some(ClickTarget::PiModelToggle) => self.toggle_pi_model_list(),
             Some(ClickTarget::PiModelChoice(index)) => self.choose_pi_model(index),
+            Some(ClickTarget::CloseChatSettingsPiModels) => {
+                self.close_chat_settings_pi_model_list()
+            }
+            Some(ClickTarget::PickerPiModelToggle) => self.toggle_picker_pi_model_list(),
+            Some(ClickTarget::PickerPiModelChoice(index)) => self.choose_picker_pi_model(index),
+            Some(ClickTarget::ClosePickerPiModels) => self.close_picker_pi_model_list(),
             Some(ClickTarget::ChatSettingsCard) => {}
             Some(ClickTarget::CloseChatSettingsMenu) => self.close_chat_settings_menu(),
             Some(ClickTarget::NewChat) => self.open_picker(),
@@ -977,6 +983,7 @@ impl Mutator {
         form.location_list = match form.location_list {
             Some(_) => None,
             None => {
+                self.picker_pi_model_list = None;
                 let mut list = NewAppLocationList::default();
                 list.highlight(form.location, visible);
                 Some(list)
@@ -4123,6 +4130,10 @@ impl Mutator {
                 .new_app
                 .as_ref()
                 .is_some_and(|form| form.location_list.is_some()),
+            picker_pi_model_list_open: self.picker.is_some() && self.picker_pi_model_list.is_some(),
+            chat_settings_pi_model_list_open: self
+                .active_chat_settings_menu()
+                .is_some_and(|menu| menu.pi_model_list.is_some()),
             changed_files_open: self.changed_files_open(),
             picture_viewer_open: self.picture_viewer_open(),
             picker_open: self.picker.is_some(),
@@ -4148,6 +4159,8 @@ impl Mutator {
             EscapeOutcome::CloseChangedFiles => self.close_changed_files(),
             EscapeOutcome::ClosePictureViewer => self.close_picture_viewer(),
             EscapeOutcome::CloseNewAppLocations => self.close_new_app_location_list(),
+            EscapeOutcome::ClosePickerPiModels => self.close_picker_pi_model_list(),
+            EscapeOutcome::CloseChatSettingsPiModels => self.close_chat_settings_pi_model_list(),
             EscapeOutcome::ClosePicker => self.close_picker(),
             EscapeOutcome::CancelRename => self.cancel_chat_rename(),
             EscapeOutcome::LeaveMergeManager => self.leave_merge_manager(),

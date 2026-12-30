@@ -185,6 +185,13 @@ pub(crate) enum ClickTarget {
     /// Anywhere else while that list is down: put it away and do nothing
     /// else.
     CloseNewAppLocations,
+    /// The Pi provider's model field inside the open picker tile.
+    PickerPiModelToggle,
+    /// One row of that field's open dropdown: 0 is Pi's default, then the
+    /// models Pi listed.
+    PickerPiModelChoice(usize),
+    /// A press outside the picker's open Pi model dropdown, closing it only.
+    ClosePickerPiModels,
     /// The New App form's title field, which names the app and its directory.
     NewAppTitleField,
     NewAppDescriptionField,
@@ -365,6 +372,8 @@ pub(crate) enum ClickTarget {
     /// Inert space on that card, which keeps a press from putting it away.
     ChatSettingsCard,
     CloseChatSettingsMenu,
+    /// A press outside the Settings card's open Pi model dropdown, closing it only.
+    CloseChatSettingsPiModels,
     TranscriptJump(TranscriptEnd),
     /// Scrollbar rail mark indexed by laid-out block; re-resolved to a transcript ordinal on press
     /// so the rail is not carried across the gesture and stale blocks are refused.
@@ -571,6 +580,9 @@ impl ClickTarget {
             | Self::NewAppLocation
             | Self::NewAppLocationItem(_)
             | Self::CloseNewAppLocations
+            | Self::PickerPiModelToggle
+            | Self::PickerPiModelChoice(_)
+            | Self::ClosePickerPiModels
             | Self::NewAppInteractive
             | Self::CreateApp
             | Self::CancelPicker
@@ -631,6 +643,7 @@ impl ClickTarget {
             | Self::PiModelToggle
             | Self::PiModelChoice(_)
             | Self::CloseChatSettingsMenu
+            | Self::CloseChatSettingsPiModels
             | Self::TranscriptJump(_)
             | Self::TranscriptMark(_)
             | Self::FindControl(_)
@@ -748,6 +761,7 @@ impl ClickTarget {
             | Self::RemoveChatPath(_)
             | Self::CoordinatorModel(_)
             | Self::PiModelChoice(_)
+            | Self::PickerPiModelChoice(_)
             | Self::AccountMenu(_)
             | Self::NewAppLocationItem(_) => Corner(shape.menu.item),
             Self::ManagerEvent(_) => Corner(shape.manager.event_row),
@@ -784,7 +798,9 @@ impl ClickTarget {
             Self::SettingsServer(crate::ServerControl::Add) => Corner(shape.settings.add_button),
             Self::SettingsServer(_) => Corner(shape.settings.button),
             Self::ChooseAgent(_) | Self::ChooseMixed => Corner(shape.dialogs.picker_tile),
-            Self::NewAppLocation => Corner(shape.dialogs.new_app_field),
+            Self::NewAppLocation | Self::PickerPiModelToggle => {
+                Corner(shape.dialogs.new_app_field)
+            }
             Self::NewAppInteractive => Corner(shape.dialogs.new_app_checkbox),
             Self::CreateApp => Corner(shape.dialogs.new_app_create),
             Self::UseTemplate(_) => Corner(shape.dialogs.template_row),
@@ -850,8 +866,10 @@ impl ClickTarget {
             | Self::CloseTextMenu
             | Self::CloseUsageMenu
             | Self::CloseChatSettingsMenu
+            | Self::CloseChatSettingsPiModels
             | Self::CloseAccountMenu
             | Self::CloseNewAppLocations
+            | Self::ClosePickerPiModels
             | Self::WishlistText
             | Self::ManagerEntryText
             | Self::SettingsPathField
@@ -912,6 +930,12 @@ pub(crate) struct EscapeState {
     /// The New App card's location list is dropped down. It is the card's
     /// own popup, so it is given up before the card it stands in.
     pub(crate) new_app_location_list_open: bool,
+    /// The picker's Pi provider model list is dropped down, given up before
+    /// the picker that raised it.
+    pub(crate) picker_pi_model_list_open: bool,
+    /// The Settings card's Pi model list is dropped down, given up before the
+    /// card (or account menu) it stands in.
+    pub(crate) chat_settings_pi_model_list_open: bool,
     /// The open chat's changed-file card stands over the conversation. It was
     /// raised over everything but that menu, so it is given up before them.
     pub(crate) changed_files_open: bool,
@@ -939,6 +963,8 @@ pub(crate) enum EscapeOutcome {
     CloseAccountMenu,
     CloseUsageMenu,
     CloseNewAppLocations,
+    ClosePickerPiModels,
+    CloseChatSettingsPiModels,
     CloseChangedFiles,
     ClosePictureViewer,
     ClosePicker,
@@ -959,6 +985,8 @@ pub(crate) const fn escape_outcome(state: EscapeState) -> Option<EscapeOutcome> 
         Some(EscapeOutcome::ClosePictureMenu)
     } else if state.handover_menu_open {
         Some(EscapeOutcome::CloseHandoverMenu)
+    } else if state.chat_settings_pi_model_list_open {
+        Some(EscapeOutcome::CloseChatSettingsPiModels)
     } else if state.account_menu_open {
         Some(EscapeOutcome::CloseAccountMenu)
     } else if state.usage_menu_open {
@@ -969,6 +997,8 @@ pub(crate) const fn escape_outcome(state: EscapeState) -> Option<EscapeOutcome> 
         Some(EscapeOutcome::ClosePictureViewer)
     } else if state.new_app_location_list_open {
         Some(EscapeOutcome::CloseNewAppLocations)
+    } else if state.picker_pi_model_list_open {
+        Some(EscapeOutcome::ClosePickerPiModels)
     } else if state.picker_open {
         Some(EscapeOutcome::ClosePicker)
     } else if state.rename_open {
@@ -1545,6 +1575,8 @@ mod tests {
             account_menu_open: true,
             usage_menu_open: true,
             new_app_location_list_open: true,
+            picker_pi_model_list_open: false,
+            chat_settings_pi_model_list_open: false,
             changed_files_open: true,
             picture_viewer_open: true,
             picker_open: true,
@@ -1695,6 +1727,57 @@ mod tests {
     }
 
     /// Escape stops at the outermost thing the window holds and never
+    #[test]
+    fn escape_closes_a_pi_model_dropdown_before_the_card_or_picker_it_hangs_under() {
+        let picker_list = EscapeState {
+            chat_menu_open: false,
+            picture_menu_open: false,
+            handover_menu_open: false,
+            account_menu_open: false,
+            usage_menu_open: false,
+            new_app_location_list_open: false,
+            picker_pi_model_list_open: true,
+            chat_settings_pi_model_list_open: false,
+            changed_files_open: false,
+            picture_viewer_open: false,
+            picker_open: true,
+            rename_open: false,
+            manager_open: false,
+            account_rename_open: false,
+            settings_open: false,
+            find_open: false,
+            holds_selection: false,
+        };
+        assert_eq!(
+            escape_outcome(picker_list),
+            Some(EscapeOutcome::ClosePickerPiModels)
+        );
+        assert_eq!(
+            escape_outcome(EscapeState {
+                picker_pi_model_list_open: false,
+                ..picker_list
+            }),
+            Some(EscapeOutcome::ClosePicker)
+        );
+        let settings_list = EscapeState {
+            picker_open: false,
+            chat_settings_pi_model_list_open: true,
+            account_menu_open: true,
+            ..picker_list
+        };
+        assert_eq!(
+            escape_outcome(settings_list),
+            Some(EscapeOutcome::CloseChatSettingsPiModels)
+        );
+        assert_eq!(
+            escape_outcome(EscapeState {
+                chat_settings_pi_model_list_open: false,
+                ..settings_list
+            }),
+            Some(EscapeOutcome::CloseAccountMenu)
+        );
+    }
+
     /// reaches the window itself: no repetition of it closes the Mutator,
     /// which is what the close control in the title bar is for.
     #[test]
@@ -1706,6 +1789,8 @@ mod tests {
             account_menu_open: false,
             usage_menu_open: false,
             new_app_location_list_open: false,
+            picker_pi_model_list_open: false,
+            chat_settings_pi_model_list_open: false,
             changed_files_open: false,
             picture_viewer_open: false,
             picker_open: false,

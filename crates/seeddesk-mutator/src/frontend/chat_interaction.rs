@@ -73,6 +73,8 @@ impl Mutator {
         // confirmed security model offer, and holds it while it stands.
         self.adopt_security_offer();
         self.picker = Some(self.picker_grid().first());
+        self.picker_pi_model_list = None;
+        self.read_picker_pi_models();
         self.frames.invalidate();
         let layout = self.picker_layout();
         let _ = diagnostic_line(format!(
@@ -194,11 +196,126 @@ impl Mutator {
         let _ = diagnostic_line(format!("mutator_fleet_picker_opened chat={identity}\n"));
     }
 
+    /// Reads Pi's chat models for the New Chat and New App picker's Pi
+    /// provider dropdown. A failed probe leaves only Pi's default choice,
+    /// which the chat then uses when its session starts.
+    pub(super) fn read_picker_pi_models(&mut self) {
+        if !self.settings.enabled_providers.contains(&Backend::Pi) {
+            return;
+        }
+        let executables = self.executables.clone();
+        let store = self.settings_store.clone();
+        let queued = self.filesystem_once(
+            "pi-picker-models".to_owned(),
+            crate::frontend::filesystem::ProgressLabel::silent(),
+            move || -> Result<Vec<crate::ChatHostPiModelWire>> {
+                let executable = executables
+                    .selected(&store)?
+                    .path(Backend::Pi)
+                    .to_path_buf();
+                Ok(crate::agents::pi_chat_models(&executable)?
+                    .into_iter()
+                    .map(|model| crate::ChatHostPiModelWire {
+                        provider: model.provider,
+                        id: model.id,
+                        name: model.name,
+                    })
+                    .collect())
+            },
+            move |window, result| {
+                match result {
+                    Ok(models) => {
+                        let chosen_removed =
+                            window.picker_pi_model.as_ref().is_some_and(|chosen| {
+                                !models.iter().any(|known| {
+                                    known.provider == chosen.provider && known.id == chosen.id
+                                })
+                            });
+                        window.picker_pi_models = models;
+                        if chosen_removed {
+                            window.picker_pi_model = None;
+                        }
+                    }
+                    Err(_) => {
+                        window.picker_pi_models.clear();
+                        window.picker_pi_model = None;
+                    }
+                }
+                window.frames.invalidate();
+            },
+        );
+        self.disk_error(queued);
+    }
+
+    fn picker_pi_choice_index(&self) -> usize {
+        self.picker_pi_model
+            .as_ref()
+            .and_then(|chosen| {
+                self.picker_pi_models
+                    .iter()
+                    .position(|model| model.provider == chosen.provider && model.id == chosen.id)
+            })
+            .map_or(0, |index| index + 1)
+    }
+
+    pub(crate) fn picker_pi_model_choices(&self) -> usize {
+        1 + self.picker_pi_models.len()
+    }
+
+    pub(super) fn toggle_picker_pi_model_list(&mut self) {
+        if self.picker.is_none() || self.picker_pi_models.is_empty() {
+            return;
+        }
+        if self.picker_pi_model_list.take().is_some() {
+            self.frames.invalidate();
+            return;
+        }
+        if let Some(form) = self.new_app.as_mut() {
+            form.location_list = None;
+        }
+        let highlighted = self.picker_pi_choice_index();
+        let visible = crate::pi_model_list_rows(self.picker_pi_model_choices(), self.height);
+        let mut list = crate::PiModelListState::default();
+        list.highlight(highlighted, visible);
+        self.picker_pi_model_list = Some(list);
+        self.frames.invalidate();
+    }
+
+    pub(super) fn close_picker_pi_model_list(&mut self) {
+        if self.picker_pi_model_list.take().is_some() {
+            self.frames.invalidate();
+        }
+    }
+
+    pub(super) fn choose_picker_pi_model(&mut self, choice: usize) {
+        self.picker_pi_model_list = None;
+        if choice == 0 {
+            self.picker_pi_model = None;
+        } else if let Some(model) = self.picker_pi_models.get(choice - 1).cloned() {
+            self.picker_pi_model = Some(model);
+        }
+        self.frames.invalidate();
+    }
+
+    pub(super) fn scroll_picker_pi_model_list(&mut self, rows: isize) {
+        let count = self.picker_pi_model_choices();
+        let visible = crate::pi_model_list_rows(count, self.height);
+        let last_first = count.saturating_sub(visible);
+        if let Some(list) = self.picker_pi_model_list.as_mut() {
+            let first = list.first.saturating_add_signed(rows).min(last_first);
+            if first != list.first {
+                list.first = first;
+                self.frames.invalidate();
+            }
+        }
+    }
+
     pub(crate) fn close_picker(&mut self) {
         self.fleet_target = None;
         self.wishlist_picker_entry = None;
         self.flake_hunt_picker = false;
         self.release_gate.chat = None;
+        self.picker_pi_model_list = None;
         if self.picker.take().is_some() {
             self.duplicate_source = None;
             let had_form = self.new_app.take().is_some();
@@ -1141,9 +1258,15 @@ impl Mutator {
         let flake_hunt = self.flake_hunt_picker;
         let release_gate_chat = self.release_gate.chat.take();
         let duplicating = duplicate_source.is_some();
+        let picked_pi_model = match choice {
+            PickerChoice::Single(model) if model.backend() == Some(Backend::Pi) => {
+                self.picker_pi_model.clone()
+            }
+            _ => None,
+        };
         self.close_picker();
         if let Some((name, opening)) = release_gate_chat {
-            self.create_release_gate_chat(name, opening, choice.agent());
+            self.create_release_gate_chat(name, opening, choice.agent(), picked_pi_model);
             return;
         }
         if flake_hunt {
@@ -1166,7 +1289,7 @@ impl Mutator {
         let agent = choice.agent();
         let result = match duplicate_source {
             Some(source) => self.duplicate_chat(&source, agent).map(|_| ()),
-            None => self.start_new_chat(agent),
+            None => self.start_new_chat_with_pi_model(agent, picked_pi_model),
         };
         if let Err(error) = result {
             let model = match choice {
@@ -1254,13 +1377,19 @@ impl Mutator {
                 }
             };
         let agent = choice.agent();
+        let picked_pi_model = match choice {
+            PickerChoice::Single(model) if model.backend() == Some(Backend::Pi) => {
+                self.picker_pi_model.clone()
+            }
+            _ => None,
+        };
         // Keep the New App card open until chat creation succeeds so transient failures do not
         // discard the form text; report errors inside the card because the modal shade covers the
         // notice band.
         if self.workers.filesystem.pending("new-chat") {
             return;
         }
-        let queued = self.create_new_chat(agent, move |window, result| match result {
+        let queued = self.create_new_chat(agent, picked_pi_model, move |window, result| match result {
             Ok(entry) => {
                 let unchanged = window.new_app.as_ref().is_some_and(|form| {
                     form.title.text().trim() == title
@@ -1345,7 +1474,16 @@ impl Mutator {
     /// Open an editable placeholder row immediately while persisting the deferred chat (capacity
     /// selection and fsynced writes) in the background; replace in place on success, or keep edited
     /// drafts for retry while dropping only empty placeholders on failure.
+    #[cfg(test)]
     pub(super) fn start_new_chat(&mut self, agent: ChatAgent) -> Result<()> {
+        self.start_new_chat_with_pi_model(agent, None)
+    }
+
+    pub(super) fn start_new_chat_with_pi_model(
+        &mut self,
+        agent: ChatAgent,
+        initial_pi_model: Option<crate::ChatHostPiModelWire>,
+    ) -> Result<()> {
         let (base, repository) = worktree_storage_names(&self.project_root)?;
         let storage = worktree_storage_path_at_base(base, repository);
         let identity = new_chat_identity();
@@ -1358,6 +1496,7 @@ impl Mutator {
             identity.clone(),
             format!("new-chat:{identity}"),
             None,
+            initial_pi_model,
             move |window, result| match result {
                 Ok(entry) => {
                     window.adopt_created_chat(entry, false, false);
@@ -1466,6 +1605,7 @@ impl Mutator {
             identity.clone(),
             format!("new-chat:{identity}"),
             Some(number),
+            None,
             move |window, result| match result {
                 Ok(entry) => {
                     window.adopt_created_chat(entry, false, false);
@@ -1491,6 +1631,7 @@ impl Mutator {
     pub(super) fn create_new_chat(
         &mut self,
         agent: ChatAgent,
+        initial_pi_model: Option<crate::ChatHostPiModelWire>,
         complete: impl FnOnce(&mut Self, Result<ChatEntry>) + Send + 'static,
     ) -> Result<()> {
         self.queue_new_chat_record(
@@ -1498,6 +1639,7 @@ impl Mutator {
             new_chat_identity(),
             "new-chat".to_owned(),
             None,
+            initial_pi_model,
             complete,
         )
         .map(|_| ())
@@ -1509,6 +1651,7 @@ impl Mutator {
         identity: String,
         key: String,
         reserved_id: Option<u64>,
+        initial_pi_model: Option<crate::ChatHostPiModelWire>,
         complete: impl FnOnce(&mut Self, Result<ChatEntry>) + Send + 'static,
     ) -> Result<Option<u64>> {
         if reserved_id.is_none() {
@@ -1576,6 +1719,22 @@ impl Mutator {
                 let recorder = store
                     .publish_staged_recorder(&identity, recorder)
                     .context("publish the deferred chat in the shared history store")?;
+                if let (Some(chosen), ChatAgent::Single { model }) =
+                    (initial_pi_model.as_ref(), agent)
+                {
+                    if model.backend() == Some(Backend::Pi) {
+                        store
+                            .write_pi_model_setting(
+                                &identity,
+                                &crate::PiModelSetting::new(
+                                    chosen.provider.clone(),
+                                    chosen.id.clone(),
+                                    chosen.name.clone(),
+                                ),
+                            )
+                            .context("record this new Pi chat's selected model")?;
+                    }
+                }
                 let publication = recorder.publication;
                 let transcript_path = recorder.path.clone();
                 let loaded = open_chat_log(&transcript_path)?

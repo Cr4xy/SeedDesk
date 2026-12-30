@@ -12,6 +12,8 @@ pub(crate) struct PickerLayout {
     /// Every option's tile, in the order its [`PickerGrid`] offers them. Tier
     /// choices wrap over bounded rows, and the mixed tile spans its row.
     pub(crate) options: Vec<(PickerChoice, Area)>,
+    /// The model dropdown inside the Pi provider's tile, when Pi is offered.
+    pub(crate) pi_model_field: Option<Area>,
     /// Each row's heading, the baseline it is drawn on above that row, and
     /// whether it is the row of security models, whose heading also says what
     /// its chats promise.
@@ -32,6 +34,22 @@ pub(crate) struct PickerTileText {
     pub(crate) headline: (f32, i32),
     pub(crate) subhead: Option<(f32, i32)>,
     pub(crate) description: Option<(f32, i32)>,
+}
+
+/// The Pi provider's model dropdown sits in the lower part of its tile,
+/// clear of the tile's center so a press on the tile itself still starts a Pi
+/// chat on the chosen or default model.
+pub(crate) fn picker_pi_model_field_area(tile: Area) -> Area {
+    let inset = 12_i32.min(tile.width / 8).max(0);
+    let height = (tile.height / 3)
+        .clamp(12, 26)
+        .min(tile.height.saturating_sub(4));
+    Area {
+        x: tile.x + inset,
+        y: tile.y + tile.height - 4 - height,
+        width: (tile.width - inset * 2).max(1),
+        height: height.max(1),
+    }
 }
 
 pub(crate) fn picker_tile_text(height: i32) -> PickerTileText {
@@ -246,7 +264,7 @@ pub(crate) fn picker_layout(
         }
         row_tops.push(current_y);
     }
-    let options = grid
+    let options: Vec<(PickerChoice, Area)> = grid
         .rows()
         .iter()
         .enumerate()
@@ -287,9 +305,16 @@ pub(crate) fn picker_layout(
             )
         })
         .collect();
+    let pi_model_field = options.iter().find_map(|(choice, area)| match choice {
+        PickerChoice::Single(model) if model.backend() == Some(Backend::Pi) => {
+            Some(picker_pi_model_field_area(*area))
+        }
+        _ => None,
+    });
     PickerLayout {
         card,
         options,
+        pi_model_field,
         row_headings,
         form,
     }
@@ -311,6 +336,11 @@ pub(in crate::ui::view) fn render_picker(
     new_app: Option<&NewAppForm>,
     location_hover: Option<usize>,
     caret_visible: bool,
+    pi_models: &[crate::ChatHostPiModelWire],
+    pi_selected: Option<&crate::ChatHostPiModelWire>,
+    pi_list: Option<&crate::PiModelListState>,
+    pi_field_hovered: bool,
+    pi_list_hovered: Option<usize>,
 ) {
     let theme = mutator_theme();
     let palette = theme.palette();
@@ -490,6 +520,63 @@ pub(in crate::ui::view) fn render_picker(
                 badge,
             );
         }
+        let is_pi = matches!(
+            choice,
+            PickerChoice::Single(model) if model.backend() == Some(Backend::Pi)
+        );
+        if is_pi {
+            let field = picker_pi_model_field_area(area);
+            if field.y - area.y >= theme.metric(50) {
+                let description_size = theme
+                    .text(9.5)
+                    .min(theme.text(typography.picker_description) * 0.75);
+                draw_fitted_text(
+                    canvas,
+                    font,
+                    area.x + inset,
+                    field.y - 5,
+                    choice.description(),
+                    text_width_limit,
+                    description_size,
+                    description_color,
+                );
+            }
+            let field_focused = pi_field_hovered || pi_list.is_some();
+            skins::on(canvas).field(
+                field,
+                &looks::dialogs::new_app_field(field_focused),
+                State::REST.focused(field_focused),
+            );
+            let label_size = theme
+                .text(typography.new_app_field)
+                .min(field.height as f32 * 0.55);
+            let baseline = field.y + field.height / 2 + (label_size * 0.36).round() as i32;
+            let chevron = seeddesk_ui::appearance::metric(7);
+            let chevron_left = field.x + field.width - 8 - chevron;
+            let label = pi_selected
+                .map(crate::pi_model_label)
+                .unwrap_or_else(|| panel_text("settings.pi_model_default").to_owned());
+            draw_fitted_text(
+                canvas,
+                font,
+                field.x + 8,
+                baseline,
+                &label,
+                (chevron_left - field.x - 8 - 4).max(1),
+                label_size,
+                theme.color(palette.field.text),
+            );
+            draw_chevron(
+                canvas,
+                chevron_left,
+                field.y + field.height / 2,
+                true,
+                theme.color(palette.dialogs.new_app_chevron),
+                field.y,
+                field.y + field.height,
+            );
+            continue;
+        }
         for (line, text, color) in [
             (tile.subhead, choice.subhead(), subhead_color),
             (tile.description, choice.description(), description_color),
@@ -537,5 +624,33 @@ pub(in crate::ui::view) fn render_picker(
             );
             render_new_app_location_list(canvas, font, form, &list_layout, location_hover);
         }
+    }
+    if let (Some(list), Some(field)) = (pi_list, layout.pi_model_field) {
+        let count = 1 + pi_models.len();
+        let list_layout = crate::pi_model_list_layout(field, count, *list, width, height);
+        let current = pi_selected.and_then(|selected| {
+            pi_models
+                .iter()
+                .position(|model| model.provider == selected.provider && model.id == selected.id)
+                .map(|index| index + 1)
+        });
+        crate::ui::view::render_pi_model_list(
+            canvas,
+            font,
+            &list_layout,
+            Some(list.highlighted),
+            pi_list_hovered,
+            |index| {
+                if index == 0 {
+                    (
+                        panel_text("settings.pi_model_default").to_owned(),
+                        pi_selected.is_none(),
+                    )
+                } else {
+                    let model = &pi_models[index - 1];
+                    (crate::pi_model_label(model), current == Some(index))
+                }
+            },
+        );
     }
 }

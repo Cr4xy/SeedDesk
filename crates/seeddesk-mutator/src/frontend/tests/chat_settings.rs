@@ -4,7 +4,7 @@
 use super::hosted::{new_codex_chat, projection};
 use super::*;
 use crate::events::mpsc;
-use crate::frontend::headless::HeadlessMutator;
+use crate::frontend::headless::{HeadlessMutator, ProviderDoubles};
 
 const CHAT: &str = "0000000000000000000000000000c0d1";
 
@@ -1442,23 +1442,37 @@ fn pi_model_dropdown_lists_pi_models_and_switches_through_the_host() {
     window.draw();
 
     open_settings(&mut window);
+    let card = layout(&window).card;
     let section = layout(&window)
         .pi_model
         .expect("a Pi chat's Settings card offers the Pi model field");
-    assert!(section.choices.is_empty(), "the model list starts folded");
-    window.click_area(section.field);
-    window.settle_filesystem();
-    let expanded = layout(&window).pi_model.unwrap();
-    assert_eq!(expanded.choices.len(), 2);
     assert!(
         window
             .mutator
-            .active_chat_settings_menu()
-            .unwrap()
-            .pi_models_expanded
+            .chat_settings_pi_model_list_layout()
+            .is_none(),
+        "the model list starts folded"
     );
+    window.click_area(section.field);
+    window.settle_filesystem();
+    assert_eq!(
+        layout(&window).card,
+        card,
+        "opening the model dropdown must not change the card's height"
+    );
+    let list = window
+        .mutator
+        .chat_settings_pi_model_list_layout()
+        .expect("the Pi model dropdown hangs below its field");
+    assert_eq!(list.rows.len(), 2);
+    assert!(window
+        .mutator
+        .active_chat_settings_menu()
+        .unwrap()
+        .pi_model_list
+        .is_some());
 
-    window.click_area(expanded.choices[1].1);
+    window.click_area(list.rows[1].1);
     window.settle_filesystem();
     let request = std::iter::from_fn(|| window.host_request())
         .find(|request| matches!(&request.command, ChatHostWireCommand::SetPiModel { .. }))
@@ -1470,14 +1484,16 @@ fn pi_model_dropdown_lists_pi_models_and_switches_through_the_host() {
             model_id: "seeddesk-local-model-two".to_owned(),
         }
     );
-    assert!(
-        !window
-            .mutator
-            .active_chat_settings_menu()
-            .expect("the card stays open after choosing")
-            .pi_models_expanded
-    );
-    assert!(layout(&window).pi_model.unwrap().choices.is_empty());
+    assert!(window
+        .mutator
+        .active_chat_settings_menu()
+        .expect("the card stays open after choosing")
+        .pi_model_list
+        .is_none());
+    assert!(window
+        .mutator
+        .chat_settings_pi_model_list_layout()
+        .is_none());
     window.keep_frame("pi-model-dropdown");
 }
 
@@ -1573,10 +1589,13 @@ fn a_new_pi_chat_prepares_its_model_picker_from_settings_before_any_message() {
         !window.mutator.chats[index].chat.has_agent_input_ever,
         "the model picker appeared before any message"
     );
-    let section = layout(&window)
+    layout(&window)
         .pi_model
         .expect("the Pi model field now appears before the first message");
-    assert!(section.choices.is_empty(), "the model list starts folded");
+    assert!(window
+        .mutator
+        .chat_settings_pi_model_list_layout()
+        .is_none());
 }
 
 /// On a real host and Pi double, opening Settings on a new Pi chat lists and
@@ -1653,11 +1672,16 @@ fn a_hosted_new_pi_chat_switches_model_from_settings_before_its_first_message() 
     let section = layout(&headless)
         .pi_model
         .expect("the Pi model field stands in Settings");
+    let card = layout(&headless).card;
     headless.click_area(section.field);
     headless.settle_filesystem();
-    let expanded = layout(&headless).pi_model.unwrap();
-    assert_eq!(expanded.choices.len(), 2);
-    headless.click_area(expanded.choices[1].1);
+    assert_eq!(layout(&headless).card, card);
+    let list = headless
+        .mutator
+        .chat_settings_pi_model_list_layout()
+        .expect("the Pi model dropdown hangs below its field");
+    assert_eq!(list.rows.len(), 2);
+    headless.click_area(list.rows[1].1);
     headless.settle_filesystem();
     headless.run_until("Pi to confirm the selected model", |headless| {
         headless.mutator.chats[index]
@@ -1700,5 +1724,246 @@ fn a_hosted_new_pi_chat_switches_model_from_settings_before_its_first_message() 
     assert!(
         set_model < prompt,
         "the model was switched before the first prompt: {after:?}"
+    );
+}
+/// The New Chat and New App pickers share one provider card; the Pi
+/// provider's tile carries a model dropdown that chooses which model the new
+/// Pi chat starts its first session on.
+#[test]
+fn the_new_chat_and_new_app_pickers_offer_pi_model_dropdowns() {
+    seeddesk_test_seal::seal_test!();
+    let pi_model = AgentModel::ALL
+        .into_iter()
+        .find(|model| model.backend() == Some(Backend::Pi))
+        .expect("Pi model is catalogued");
+    let (temporary, repository) = test_repository_with_providers();
+    let home = temporary.path().join("home");
+    let executables = ProviderDoubles::prepare(&home, &[Backend::Pi]);
+    let mut window = HeadlessMutator::open_with_executables(temporary, repository, executables);
+    window.focus();
+
+    let pi_tile = |window: &HeadlessMutator| {
+        window
+            .mutator
+            .picker_layout()
+            .options
+            .into_iter()
+            .find(|(choice, _)| *choice == PickerChoice::Single(pi_model))
+            .expect("the picker offers Pi")
+            .1
+    };
+    let choose_tile = |window: &mut HeadlessMutator, tile: Area| {
+        // The tile's upper part chooses Pi; its lower part is the model field.
+        window.click((f64::from(tile.x + tile.width / 2), f64::from(tile.y + 10)));
+    };
+
+    // New Chat: open the Pi model dropdown inside the Pi provider tile.
+    window.click_area(crate::new_chat_button_area(window.mutator.sidebar_width));
+    window.settle_filesystem();
+    assert_eq!(
+        window.mutator.picker_pi_models.len(),
+        2,
+        "the picker read Pi's own chat models: {:?}",
+        window.mutator.picker_pi_models
+    );
+    let layout = window.mutator.picker_layout();
+    let tile = pi_tile(&window);
+    let field = layout
+        .pi_model_field
+        .expect("the Pi provider tile carries a model dropdown");
+    assert!(
+        field.x >= tile.x
+            && field.y >= tile.y
+            && field.x + field.width <= tile.x + tile.width
+            && field.y + field.height <= tile.y + tile.height,
+        "the model field stands inside the Pi provider tile: {field:?} in {tile:?}"
+    );
+    window.click_area(field);
+    let list = window
+        .mutator
+        .picker_pi_model_list_layout()
+        .expect("the Pi model dropdown hangs below its field");
+    assert_eq!(list.rows.len(), 3, "Pi's default plus its two chat models");
+    window.click_area(list.rows[2].1);
+    assert_eq!(
+        window
+            .mutator
+            .picker_pi_model
+            .as_ref()
+            .map(|model| model.id.as_str()),
+        Some("seeddesk-local-model-two")
+    );
+    assert!(window.mutator.picker_pi_model_list.is_none());
+    choose_tile(&mut window, tile);
+    window.settle_filesystem();
+    let new_chat = window.mutator.active_chat.expect("the new Pi chat opened");
+    assert_eq!(
+        window.mutator.chats[new_chat].chat.agent,
+        ChatAgent::chosen(pi_model)
+    );
+    let new_chat_identity = window.mutator.chats[new_chat].identity().to_owned();
+    let setting = window
+        .mutator
+        .chat_store
+        .read_pi_model_setting(&new_chat_identity)
+        .unwrap()
+        .expect("the new Pi chat records its chosen first model");
+    assert_eq!(setting.provider, "seeddesk-local");
+    assert_eq!(setting.id, "seeddesk-local-model-two");
+
+    // New App uses the same provider card and its Pi provider carries the same dropdown.
+    window.click_area(crate::new_app_button_area(window.mutator.sidebar_width));
+    window.settle_filesystem();
+    assert!(window.mutator.new_app.is_some());
+    let layout = window.mutator.picker_layout();
+    let form = layout
+        .form
+        .expect("the New App form stands over the picker");
+    let tile = pi_tile(&window);
+    let field = layout
+        .pi_model_field
+        .expect("the New App picker's Pi provider carries a model dropdown");
+    window.click_area(field);
+    let list = window
+        .mutator
+        .picker_pi_model_list_layout()
+        .expect("the New App picker's Pi model dropdown hangs below its field");
+    assert_eq!(list.rows.len(), 3);
+    window.click_area(list.rows[1].1);
+    assert_eq!(
+        window
+            .mutator
+            .picker_pi_model
+            .as_ref()
+            .map(|model| model.id.as_str()),
+        Some("seeddesk-local-model")
+    );
+    window.click_area(form.title);
+    window.type_text("Focus timer");
+    window.click_area(form.description);
+    window.type_text("Count down and ring once.");
+    choose_tile(&mut window, tile);
+    window.click_area(form.create);
+    window.settle_filesystem();
+    window.settle_filesystem();
+    let app_chat = window.mutator.active_chat.expect("the new app chat opened");
+    assert_eq!(
+        window.mutator.chats[app_chat].chat.agent,
+        ChatAgent::chosen(pi_model)
+    );
+    let app_identity = window.mutator.chats[app_chat].identity().to_owned();
+    let setting = window
+        .mutator
+        .chat_store
+        .read_pi_model_setting(&app_identity)
+        .unwrap()
+        .expect("the New App Pi chat records its chosen first model");
+    assert_eq!(setting.provider, "seeddesk-local");
+    assert_eq!(setting.id, "seeddesk-local-model");
+}
+
+/// On a real host and Pi double, the model picked inside the New Chat
+/// picker's Pi provider starts the new chat's Pi session; the first prompt
+/// reaches that chosen model without a later switch.
+#[test]
+fn a_hosted_new_pi_chat_uses_the_picker_model_for_its_first_message() {
+    seeddesk_test_seal::seal_test!();
+    let pi_model = AgentModel::ALL
+        .into_iter()
+        .find(|model| model.backend() == Some(Backend::Pi))
+        .expect("Pi model is catalogued");
+    let (temporary, repository) = test_repository_with_providers();
+    let mut headless = HeadlessMutator::open_hosted_with(temporary, repository, &[Backend::Pi]);
+    headless.focus();
+    headless.click_area(crate::new_chat_button_area(headless.mutator.sidebar_width));
+    headless.run_until("the picker to read Pi's models", |headless| {
+        headless.mutator.picker_pi_models.len() == 2
+    });
+    let layout = headless.mutator.picker_layout();
+    let tile = layout
+        .options
+        .into_iter()
+        .find(|(choice, _)| *choice == PickerChoice::Single(pi_model))
+        .expect("the picker offers Pi")
+        .1;
+    let field = layout
+        .pi_model_field
+        .expect("the Pi provider tile carries a model dropdown");
+    headless.click_area(field);
+    let list = headless
+        .mutator
+        .picker_pi_model_list_layout()
+        .expect("the Pi model dropdown hangs below its field");
+    assert_eq!(list.rows.len(), 3);
+    headless.click_area(list.rows[2].1);
+    assert_eq!(
+        headless
+            .mutator
+            .picker_pi_model
+            .as_ref()
+            .map(|model| model.id.as_str()),
+        Some("seeddesk-local-model-two")
+    );
+    headless.click((f64::from(tile.x + tile.width / 2), f64::from(tile.y + 10)));
+    headless.run_until("the new Pi chat to be saved", |headless| {
+        headless.mutator.active_chat.is_some_and(|index| {
+            headless.mutator.chats[index].chat.agent == ChatAgent::chosen(pi_model)
+                && !headless.mutator.chats[index].shared.liveness.is_settling()
+                && headless.mutator.workers.filesystem.is_idle()
+        })
+    });
+    let index = headless.mutator.active_chat.expect("the Pi chat is open");
+    let identity = headless.mutator.chats[index].identity().to_owned();
+    headless.draw();
+    headless.focus();
+    let message_field = crate::message_field_area(
+        headless.mutator.sidebar_width,
+        headless.mutator.width as i32,
+        headless.mutator.height as i32,
+        headless.mutator.field_rows(),
+    );
+    headless.click_area(message_field);
+    headless.type_text("Fresh");
+    headless.press_key(Keysym::Return, None);
+    headless.settle_filesystem();
+    headless.press_key(Keysym::Return, None);
+    headless.run_until("the first Pi answer", |headless| {
+        projection(headless, &identity)
+            .iter()
+            .any(|(speaker, text)| *speaker == Speaker::Agent && text == "Hello from fake Pi")
+            && !headless.mutator.chats[index].agent_is_running()
+    });
+    let log = headless.hosted().provider_input_log_of(Backend::Pi);
+    let commands = log
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .collect::<Vec<_>>();
+    let startup = commands
+        .iter()
+        .find(|command| command["type"] == "startup")
+        .expect("Pi recorded its startup arguments");
+    let arguments = startup["arguments"]
+        .as_array()
+        .expect("startup arguments are a list")
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .collect::<Vec<_>>();
+    let provider = arguments
+        .iter()
+        .position(|argument| *argument == "--provider")
+        .expect("Pi received the chosen provider");
+    let model = arguments
+        .iter()
+        .position(|argument| *argument == "--model")
+        .expect("Pi received the chosen model");
+    assert_eq!(
+        (arguments[provider + 1], arguments[model + 1]),
+        ("seeddesk-local", "seeddesk-local-model-two")
+    );
+    assert!(
+        !commands
+            .iter()
+            .any(|command| command["type"] == "set_model"),
+        "the new chat starts directly on the chosen model: {commands:?}"
     );
 }

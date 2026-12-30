@@ -70,7 +70,9 @@ impl Mutator {
         Some(crate::ChatSettingsMenu {
             chats: chats.clone(),
             scroll: self.chat_settings_scroll,
-            pi_models_expanded: self.chat_settings_models_expanded && shown.pi_models.is_some(),
+            pi_model_list: self
+                .chat_settings_pi_model_list
+                .filter(|_| shown.pi_models.is_some()),
             at: (control.x, control.y + control.height),
             subagent_choices: entries
                 .iter()
@@ -100,7 +102,7 @@ impl Mutator {
         }
         self.chat_settings_menu = (!chats.is_empty()).then_some(chats);
         self.chat_settings_scroll = 0;
-        self.chat_settings_models_expanded = false;
+        self.chat_settings_pi_model_list = None;
         self.chat_settings_pi_models_requested = false;
         self.prepare_pi_model_picker();
         self.frames.invalidate();
@@ -190,23 +192,68 @@ impl Mutator {
     }
 
     pub(super) fn close_chat_settings_menu(&mut self) {
-        self.chat_settings_models_expanded = false;
+        self.chat_settings_pi_model_list = None;
         self.chat_settings_pi_models_requested = false;
         if self.chat_settings_menu.take().is_some() {
             self.frames.invalidate();
         }
     }
 
-    /// Opens or folds the Pi model list inside the standing Settings card.
+    /// Opens or puts away the Pi model dropdown under the standing Settings
+    /// card's field. The dropdown floats over the window rather than changing
+    /// the card's height.
     pub(super) fn toggle_pi_model_list(&mut self) {
         let Some(menu) = self.active_chat_settings_menu() else {
             return;
         };
-        if menu.shown.pi_models.is_none() {
+        let Some(state) = menu.shown.pi_models.as_ref() else {
+            return;
+        };
+        if state.models.is_empty() {
             return;
         }
-        self.chat_settings_models_expanded = !self.chat_settings_models_expanded;
+        if self.chat_settings_pi_model_list.take().is_some() {
+            self.frames.invalidate();
+            return;
+        }
+        let highlighted =
+            menu.shown
+                .current_pi_model()
+                .and_then(|current| {
+                    state.models.iter().position(|model| {
+                        model.provider == current.provider && model.id == current.id
+                    })
+                })
+                .unwrap_or(0);
+        let visible = crate::pi_model_list_rows(state.models.len(), self.height);
+        let mut list = crate::PiModelListState::default();
+        list.highlight(highlighted, visible);
+        self.chat_settings_pi_model_list = Some(list);
         self.frames.invalidate();
+    }
+
+    pub(super) fn close_chat_settings_pi_model_list(&mut self) {
+        if self.chat_settings_pi_model_list.take().is_some() {
+            self.frames.invalidate();
+        }
+    }
+
+    pub(super) fn scroll_chat_settings_pi_model_list(&mut self, rows: isize) {
+        let Some(menu) = self.active_chat_settings_menu() else {
+            return;
+        };
+        let Some(state) = menu.shown.pi_models.as_ref() else {
+            return;
+        };
+        let visible = crate::pi_model_list_rows(state.models.len(), self.height);
+        let last_first = state.models.len().saturating_sub(visible);
+        if let Some(list) = self.chat_settings_pi_model_list.as_mut() {
+            let first = list.first.saturating_add_signed(rows).min(last_first);
+            if first != list.first {
+                list.first = first;
+                self.frames.invalidate();
+            }
+        }
     }
 
     /// Switches the single Pi chat this card stands for to the chosen model.
@@ -224,7 +271,7 @@ impl Mutator {
         else {
             return;
         };
-        self.chat_settings_models_expanded = false;
+        self.chat_settings_pi_model_list = None;
         let already_current = menu
             .shown
             .current_pi_model()

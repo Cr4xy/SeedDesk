@@ -50,7 +50,7 @@ def record(command: dict[str, object]) -> None:
             log.write(json.dumps(command, separators=(",", ":")) + "\n")
 
 
-def rpc(session_id: str) -> None:
+def rpc(session_id: str, arguments: list[str]) -> None:
     models = [
         {
             "id": "seeddesk-local-model",
@@ -64,6 +64,31 @@ def rpc(session_id: str) -> None:
         },
     ]
     current = models[0]
+    record({"type": "startup", "arguments": arguments})
+    provider = None
+    requested = None
+    if "--provider" in arguments:
+        index = arguments.index("--provider")
+        if index + 1 < len(arguments):
+            provider = arguments[index + 1]
+    if "--model" in arguments:
+        index = arguments.index("--model")
+        if index + 1 < len(arguments):
+            requested = arguments[index + 1]
+    if requested is not None:
+        chosen = next(
+            (
+                model
+                for model in models
+                if (provider is None or model["provider"] == provider)
+                and model["id"] == requested
+            ),
+            None,
+        )
+        if chosen is None:
+            sys.stderr.write(f"fake_pi: unknown model {provider}/{requested}\n")
+            sys.exit(2)
+        current = chosen
     active = False
     for line in sys.stdin:
         try:
@@ -145,6 +170,7 @@ def main() -> None:
     if "--list-models" in arguments:
         print("provider  model")
         print("seeddesk-local  seeddesk-local-model")
+        print("seeddesk-local  seeddesk-local-model-two")
         return
     if "--mode" in arguments and "rpc" in arguments:
         session_id = "00000000-0000-0000-0000-000000000001"
@@ -152,7 +178,7 @@ def main() -> None:
             index = arguments.index("--session-id")
             if index + 1 < len(arguments):
                 session_id = arguments[index + 1]
-        rpc(session_id)
+        rpc(session_id, arguments)
 
 
 if __name__ == "__main__":

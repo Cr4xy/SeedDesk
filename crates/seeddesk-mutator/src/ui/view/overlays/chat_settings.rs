@@ -15,8 +15,8 @@ pub(crate) struct ChatSettingsMenu {
     /// is free to move while it stands, and sorted.
     pub(crate) chats: Vec<String>,
     pub(crate) scroll: i32,
-    /// Whether the Pi model field's dropdown list is expanded.
-    pub(crate) pi_models_expanded: bool,
+    /// The open Pi model dropdown under the field, when it is standing.
+    pub(crate) pi_model_list: Option<PiModelListState>,
     /// Where the card hangs from: the bottom left corner of the control.
     pub(crate) at: (i32, i32),
     /// Whether any of its chats' providers takes a subagent limit, so the
@@ -239,15 +239,45 @@ pub(crate) enum ChatSettingsItem {
     RemovePath(usize),
     /// The Pi model field at the head of the card, toggling its option list.
     PiModelToggle,
-    /// One Pi model in that field's open list, by its place in Pi's list.
-    PiModelChoice(usize),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PiModelLayout {
     pub(crate) section: Area,
     pub(crate) field: Area,
-    pub(crate) choices: Vec<(usize, Area)>,
+}
+
+/// Dropdown state for a Pi model list: the keyboard-highlighted row and the
+/// first visible row when the window clips a long list.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PiModelListState {
+    pub(crate) highlighted: usize,
+    pub(crate) first: usize,
+}
+
+impl PiModelListState {
+    pub(crate) fn highlight(&mut self, highlighted: usize, visible: usize) {
+        let visible = visible.max(1);
+        self.highlighted = highlighted;
+        if highlighted < self.first {
+            self.first = highlighted;
+        } else if highlighted >= self.first + visible {
+            self.first = highlighted + 1 - visible;
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PiModelListLayout {
+    pub(crate) card: Area,
+    /// Every visible row, top to bottom, by its place in the caller's list.
+    pub(crate) rows: Vec<(usize, Area)>,
+}
+
+impl PiModelListLayout {
+    pub(crate) fn row_at(&self, position: (f64, f64)) -> Option<usize> {
+        popup_menu_item_at(self.rows.clone(), position)
+    }
 }
 
 pub(crate) struct ChatSettingsLayout {
@@ -319,22 +349,44 @@ pub(crate) fn pi_model_label(model: &crate::ChatHostPiModelWire) -> String {
     format!("{label} · {}", model.provider)
 }
 
-fn pi_model_section_height(theme: &MutatorTheme, shown: &ChatSettingsShown, expanded: bool) -> i32 {
-    let Some(state) = shown.pi_models.as_ref() else {
+fn pi_model_section_height(theme: &MutatorTheme, shown: &ChatSettingsShown) -> i32 {
+    if shown.pi_models.is_none() {
         return 0;
-    };
+    }
     let row_height = theme.metric(theme.spacing().overlays.coordinator_toggle_height);
-    let choices = if expanded {
-        i32::try_from(state.models.len()).unwrap_or(i32::MAX).max(1)
-    } else {
-        0
-    };
-    let list_height = if choices > 0 {
-        CHIP_GAP + choices * row_height + (choices - 1) * CHIP_GAP
-    } else {
-        0
-    };
-    grid_top(theme) + row_height + list_height + CARD_PADDING
+    grid_top(theme) + row_height + CARD_PADDING
+}
+
+/// How many Pi model rows fit in one dropdown at this window height.
+pub(crate) fn pi_model_list_rows(count: usize, height: u32) -> usize {
+    let height = i32::try_from(height).unwrap_or(i32::MAX);
+    let room = (height - CHAT_MENU_MARGIN * 2 - CHAT_MENU_PADDING * 2) / chat_menu_item_height();
+    count.min(usize::try_from(room.max(1)).unwrap_or(1)).max(1)
+}
+
+/// Lays out a Pi model dropdown hanging below `anchor`, showing `state.first`
+/// and as many rows as fit. The card floats over the window instead of
+/// changing the card that raised it.
+pub(crate) fn pi_model_list_layout(
+    anchor: Area,
+    count: usize,
+    state: PiModelListState,
+    width: u32,
+    height: u32,
+) -> PiModelListLayout {
+    let theme = mutator_theme();
+    let list_width = theme.metric(theme.spacing().dialogs.new_app_location_list_width);
+    let visible = pi_model_list_rows(count, height);
+    let first = state.first.min(count.saturating_sub(visible));
+    let shown = (first..first + visible.min(count)).collect::<Vec<_>>();
+    let (card, rows) = popup_menu_layout(
+        (anchor.x, anchor.y + anchor.height + 2),
+        &shown,
+        anchor.width.max(list_width),
+        width,
+        height,
+    );
+    PiModelListLayout { card, rows }
 }
 
 fn coordinator_section_height(theme: &MutatorTheme, models: Option<&PickerGrid>) -> i32 {
@@ -395,7 +447,7 @@ pub(crate) fn chat_settings_menu_layout(
     let model_heading_height = theme.metric(spacing.coordinator_heading_height);
     let toggle_height = theme.metric(spacing.coordinator_toggle_height);
     let top_of_grid = grid_top(&theme);
-    let pi_model_height = pi_model_section_height(&theme, &menu.shown, menu.pi_models_expanded);
+    let pi_model_height = pi_model_section_height(&theme, &menu.shown);
     let width = i32::try_from(width).unwrap_or(i32::MAX);
     let height = i32::try_from(height).unwrap_or(i32::MAX);
     let room = width - CHAT_MENU_MARGIN * 2;
@@ -452,7 +504,7 @@ pub(crate) fn chat_settings_menu_layout(
         offset: i64::from(offset),
     };
     let left = card.x + CARD_PADDING;
-    let pi_model = menu.shown.pi_models.as_ref().map(|state| {
+    let pi_model = menu.shown.pi_models.as_ref().map(|_| {
         let section = Area {
             x: left,
             y: card.y - offset,
@@ -466,28 +518,7 @@ pub(crate) fn chat_settings_menu_layout(
             width: section.width,
             height: field_height,
         };
-        let choices = if menu.pi_models_expanded {
-            let mut top = field.y + field.height + CHIP_GAP;
-            (0..state.models.len())
-                .map(|index| {
-                    let area = Area {
-                        x: section.x,
-                        y: top,
-                        width: section.width,
-                        height: field_height,
-                    };
-                    top += field_height + CHIP_GAP;
-                    (index, area)
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
-        PiModelLayout {
-            section,
-            field,
-            choices,
-        }
+        PiModelLayout { section, field }
     });
     let subagents = Area {
         x: left,
@@ -682,14 +713,7 @@ pub(crate) fn chat_settings_menu_target(
     let items: Vec<_> = layout
         .pi_model
         .iter()
-        .flat_map(|section| {
-            std::iter::once((ChatSettingsItem::PiModelToggle, section.field)).chain(
-                section
-                    .choices
-                    .iter()
-                    .map(|&(index, area)| (ChatSettingsItem::PiModelChoice(index), area)),
-            )
-        })
+        .flat_map(|section| std::iter::once((ChatSettingsItem::PiModelToggle, section.field)))
         .chain(
             layout
                 .subagent_chips
@@ -824,6 +848,58 @@ pub(crate) fn coordinator_toggle_lines(
     }
 }
 
+/// Draws a Pi model dropdown over whatever raised it. Labels and the tick
+/// come from the caller; row indices are the caller's list positions.
+pub(in crate::ui::view) fn render_pi_model_list(
+    canvas: &mut Canvas<'_>,
+    font: &Font,
+    layout: &PiModelListLayout,
+    highlighted: Option<usize>,
+    hovered: Option<usize>,
+    label: impl Fn(usize) -> (String, bool),
+) {
+    let menu_baseline = crate::ui::view::chat_menu_text_baseline();
+    let menu_size = crate::ui::view::chat_menu_text_size();
+    let menu_color = crate::ui::view::chat_menu_text_color();
+    skins::on(canvas).menu_panel(layout.card, &looks::menu());
+    let item_look = looks::menu_item();
+    let lit = hovered.or(highlighted);
+    let tick = seeddesk_ui::appearance::metric(18);
+    for &(index, area) in &layout.rows {
+        let (text, current) = label(index);
+        skins::on(canvas).menu_item(
+            area,
+            &item_look,
+            State::REST
+                .hovered(hovered == Some(index))
+                .selected(lit == Some(index)),
+        );
+        let baseline = area.y + menu_baseline;
+        if current {
+            draw_text(
+                canvas,
+                font,
+                area.x + CHAT_MENU_TEXT_LEFT,
+                baseline,
+                "✓",
+                menu_size,
+                menu_color,
+            );
+        }
+        let text_left = area.x + CHAT_MENU_TEXT_LEFT + tick;
+        draw_fitted_text(
+            canvas,
+            font,
+            text_left,
+            baseline,
+            &text,
+            (area.x + area.width - CHAT_MENU_TEXT_LEFT - text_left).max(1),
+            menu_size,
+            menu_color,
+        );
+    }
+}
+
 pub(in crate::ui::view) fn render_chat_settings_menu(
     canvas: &mut Canvas<'_>,
     width: u32,
@@ -831,6 +907,7 @@ pub(in crate::ui::view) fn render_chat_settings_menu(
     font: &Font,
     menu: &ChatSettingsMenu,
     hovered: Option<ChatSettingsItem>,
+    pi_list_hovered: Option<usize>,
 ) {
     let theme = mutator_theme();
     let divider_color = theme.color(theme.palette().overlays.chat_settings_divider);
@@ -865,6 +942,31 @@ pub(in crate::ui::view) fn render_chat_settings_menu(
         render_coordinator_section(canvas, font, &theme, &layout, menu, hovered);
     });
     draw_scrollbar(canvas, layout.scrollbar);
+    if let (Some(state), Some(shown), Some(section)) = (
+        menu.pi_model_list,
+        menu.shown.pi_models.as_ref(),
+        layout.pi_model.as_ref(),
+    ) {
+        let list = pi_model_list_layout(section.field, shown.models.len(), state, width, height);
+        let current = menu
+            .shown
+            .current_pi_model()
+            .map(|model| (model.provider.clone(), model.id.clone()));
+        render_pi_model_list(
+            canvas,
+            font,
+            &list,
+            Some(state.highlighted),
+            pi_list_hovered,
+            |index| {
+                let model = &shown.models[index];
+                let is_current = current
+                    .as_ref()
+                    .is_some_and(|(provider, id)| *provider == model.provider && *id == model.id);
+                (crate::pi_model_label(model), is_current)
+            },
+        );
+    }
 }
 
 fn render_pi_model_section(
@@ -878,9 +980,9 @@ fn render_pi_model_section(
     let Some(section) = &layout.pi_model else {
         return;
     };
-    let Some(state) = &menu.shown.pi_models else {
+    if menu.shown.pi_models.is_none() {
         return;
-    };
+    }
     let palette = &theme.palette().overlays;
     let typography = &theme.typography().overlays;
     let spacing = &theme.spacing().overlays;
@@ -888,8 +990,6 @@ fn render_pi_model_section(
     let detail_line = theme.metric(spacing.chat_settings_detail_line);
     let title_color = theme.color(palette.chat_settings_title);
     let detail_color = theme.color(palette.chat_settings_detail);
-    let chosen_color = theme.color(palette.chat_settings_chosen_detail);
-    let label_color = theme.color(palette.chat_settings_chip_label);
     let label_size = theme.text(typography.coordinator_toggle_model);
     draw_fitted_text(
         canvas,
@@ -916,7 +1016,9 @@ fn render_pi_model_section(
     skins::on(canvas).field(
         field,
         &looks::settings::field(),
-        State::REST.hovered(field_hovered),
+        State::REST
+            .hovered(field_hovered)
+            .focused(menu.pi_model_list.is_some()),
     );
     let baseline = field.y + field.height / 2 + (label_size * 0.36).round() as i32;
     let chevron = seeddesk_ui::appearance::metric(8);
@@ -945,45 +1047,6 @@ fn render_pi_model_section(
         field.y,
         field.y + field.height,
     );
-    for &(index, area) in &section.choices {
-        let Some(model) = state.models.get(index) else {
-            continue;
-        };
-        let current = state
-            .current
-            .as_ref()
-            .is_some_and(|known| pi_models_match(known, model));
-        let lit = hovered == Some(ChatSettingsItem::PiModelChoice(index));
-        skins::on(canvas).button(
-            area,
-            &looks::overlays::coordinator_model(current, lit, false),
-            State::REST.selected(current).hovered(lit),
-        );
-        let baseline = area.y + area.height / 2 + (label_size * 0.36).round() as i32;
-        let label = pi_model_label(model);
-        if current {
-            draw_text(
-                canvas,
-                font,
-                area.x + 10,
-                baseline,
-                "✓",
-                label_size,
-                chosen_color,
-            );
-        }
-        let text_left = area.x + 26;
-        draw_fitted_text(
-            canvas,
-            font,
-            text_left,
-            baseline,
-            &label,
-            (area.x + area.width - 10 - text_left).max(1),
-            label_size,
-            if current { chosen_color } else { label_color },
-        );
-    }
 }
 
 fn render_keep_going_section(
@@ -1361,7 +1424,7 @@ mod tests {
         ChatSettingsMenu {
             chats: vec!["0".repeat(32)],
             scroll: 0,
-            pi_models_expanded: false,
+            pi_model_list: None,
             at,
             subagent_choices: true,
             shown: ChatSettingsShown {

@@ -283,6 +283,16 @@ impl ChatSession {
             .store
             .effective_path_access(&self.workspace.identity)
             .unwrap_or_default();
+        let initial_pi_model =
+            if identity.backend == crate::Backend::Pi && matches!(launch, AgentLaunch::Start) {
+                self.ownership
+                    .store
+                    .read_pi_model_setting(&self.workspace.identity)
+                    .context("read this chat's selected Pi model")?
+                    .map(|setting| setting.pi_model())
+            } else {
+                None
+            };
         let mut runner = AgentRunner::start(
             identity,
             executables,
@@ -311,6 +321,7 @@ impl ChatSession {
                 )),
                 coordinator_models: coordinator_models.clone(),
                 egress_socket: None,
+                initial_pi_model,
             },
         )?;
         self.record_provider_tools_launch(tool_roles, &coordinator_models)?;

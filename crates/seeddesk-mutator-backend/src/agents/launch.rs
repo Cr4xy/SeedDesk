@@ -93,6 +93,9 @@ pub struct ProviderProcessLaunch<'a> {
     pub tool_roles: crate::ToolRoles,
     pub coordinator_models: Vec<String>,
     pub egress_socket: Option<QuarantineEgressHandle>,
+    /// The model a person chose for this new Pi chat in the New Chat or New
+    /// App picker. `None` lets Pi select its own configured default.
+    pub initial_pi_model: Option<crate::agents::PiModel>,
 }
 /// What a Codex chat that keeps its plan through the plan tools is started
 /// with: its own `update_plan` tool switched off, so the person watches one

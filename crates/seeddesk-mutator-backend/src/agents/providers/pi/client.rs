@@ -63,6 +63,7 @@ impl PiClient {
             tool_roles,
             coordinator_models,
             egress_socket,
+            initial_pi_model,
         } = provider;
         if tool_roles.quarantine.is_some() {
             bail!("a Pi chat cannot run the Quarantine reviewer");
@@ -95,7 +96,7 @@ impl PiClient {
             serde_json::to_vec_pretty(&mcp_config)?,
         )
         .with_context(|| "write Pi's MCP bridge configuration")?;
-        let arguments = vec![
+        let mut arguments = vec![
             "--mode".to_owned(),
             "rpc".to_owned(),
             "--session-dir".to_owned(),
@@ -103,6 +104,14 @@ impl PiClient {
             "--session-id".to_owned(),
             session_id.clone(),
         ];
+        // A model chosen for a new chat in the New Chat or New App picker
+        // overrides Pi's configured default for this first session only.
+        if let Some(model) = initial_pi_model {
+            arguments.push("--provider".to_owned());
+            arguments.push(model.provider);
+            arguments.push("--model".to_owned());
+            arguments.push(model.id);
+        }
         let mut command = workspace.sandboxed_agent_command_with_provider_state_and_egress(
             executable,
             &arguments,
@@ -410,6 +419,37 @@ impl PiClient {
     fn request_id(&mut self) -> String {
         self.next_request_id += 1;
         format!("seeddesk-{}", self.next_request_id)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_pi_client_with_models(
+        model: AgentModel,
+        current: PiModel,
+        available: Vec<PiModel>,
+    ) -> Self {
+        let mut command = std::process::Command::new("/bin/sleep");
+        command.arg("infinity");
+        let process = AgentProcess::start(command, Backend::Pi).unwrap();
+        Self {
+            process,
+            stream: PiStream::default(),
+            model,
+            session_id: "00000000-0000-0000-0000-000000000001".to_owned(),
+            ready: true,
+            turn_active: false,
+            current_model: Some(current),
+            available_models: available,
+            pending_model_request_id: None,
+            aborted_by_mutator: false,
+            next_request_id: 1,
+            prompt_request_id: None,
+            pending_steer_request_id: None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_set_current_model(&mut self, model: PiModel) {
+        self.current_model = Some(model);
     }
 }
 

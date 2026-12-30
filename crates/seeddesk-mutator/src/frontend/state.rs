@@ -1103,6 +1103,13 @@ pub(crate) struct Mutator {
     /// order is stored once that press ends.
     pub(super) deferred_chat_order_store: bool,
     pub(crate) picker: Option<PickerChoice>,
+    /// The chat models Pi offers, read for the New Chat and New App picker.
+    pub(crate) picker_pi_models: Vec<crate::ChatHostPiModelWire>,
+    /// The Pi model chosen in the picker for the next new Pi chat, or `None`
+    /// so the chat starts on Pi's configured default model.
+    pub(crate) picker_pi_model: Option<crate::ChatHostPiModelWire>,
+    /// The open Pi model dropdown inside the picker's Pi provider tile.
+    pub(crate) picker_pi_model_list: Option<crate::PiModelListState>,
     /// The security models every model chooser in this window offers, held
     /// still while one of them is in use (`frontend::security_models`).
     pub(crate) security_offer: crate::SecurityOffer,
@@ -1234,8 +1241,8 @@ pub(crate) struct Mutator {
     /// sorted: the open chat, or every chat of a selection of several.
     pub(crate) chat_settings_menu: Option<Vec<String>>,
     pub(crate) chat_settings_scroll: i32,
-    /// Whether the Pi model dropdown inside the standing Settings card is expanded.
-    pub(crate) chat_settings_models_expanded: bool,
+    /// The open Pi model dropdown inside the standing Settings card.
+    pub(crate) chat_settings_pi_model_list: Option<crate::PiModelListState>,
     /// Whether this opening of the standing Settings card already asked a Pi
     /// chat's host to list its models; reset when the card opens or closes.
     pub(crate) chat_settings_pi_models_requested: bool,

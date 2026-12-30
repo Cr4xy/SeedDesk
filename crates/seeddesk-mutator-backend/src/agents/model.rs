@@ -178,7 +178,7 @@ impl Backend {
             Backend::Codex => "OpenAI Codex CLI",
             Backend::Claude => "Anthropic Claude Code",
             Backend::Gemini => "Google Antigravity CLI",
-            Backend::Pi => "Pi coding agent on your own endpoint",
+            Backend::Pi => "Pi coding agent",
         }
     }
 

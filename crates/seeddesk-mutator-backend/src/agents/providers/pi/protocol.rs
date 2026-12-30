@@ -125,6 +125,45 @@ pub fn pi_available_models(data: &Value) -> Vec<PiModel> {
     models
 }
 
+/// Chat models from `pi --list-models`, whose table names a provider and
+/// model on each row. The CLI has no display names, so each model's name is
+/// its ID; the RPC `get_available_models` answer supplies names once a session
+/// runs.
+pub fn pi_models_from_list(stdout: &str) -> Vec<PiModel> {
+    const MAX_MODELS: usize = 128;
+    let mut models: Vec<PiModel> = Vec::new();
+    for line in stdout.lines() {
+        let mut fields = line.split_whitespace();
+        let (Some(provider), Some(id)) = (fields.next(), fields.next()) else {
+            continue;
+        };
+        if provider.eq_ignore_ascii_case("provider") && id == "model" {
+            continue;
+        }
+        let Some(provider) = bounded_model_field(provider) else {
+            continue;
+        };
+        let Some(id) = bounded_model_field(id) else {
+            continue;
+        };
+        if models
+            .iter()
+            .any(|known| known.provider == provider && known.id == id)
+        {
+            continue;
+        }
+        models.push(PiModel {
+            provider: provider.to_owned(),
+            id: id.to_owned(),
+            name: id.to_owned(),
+        });
+        if models.len() >= MAX_MODELS {
+            break;
+        }
+    }
+    models
+}
+
 /// A command response: whether Pi accepted the command and its payload. A
 /// failure here happened before acceptance; failures after acceptance arrive
 /// through the session event stream instead.
@@ -189,6 +228,20 @@ mod tests {
         assert_eq!(value["type"], "set_model");
         assert_eq!(value["provider"], "strix-2");
         assert_eq!(value["modelId"], "gufo/qwen4-35b-a3b");
+    }
+
+    #[test]
+    fn a_model_list_table_names_models_by_provider_and_id() {
+        let models = pi_models_from_list(
+            "provider  model                    context  max-out  thinking  images\n\
+             strix-2   gufo/qwen4-35b-a3b     1.0M     32.8K    yes       yes\n\
+             strix-2   gufo/qwen4-35b-a3b     1.0M     32.8K    yes       yes\n\n",
+        );
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].provider, "strix-2");
+        assert_eq!(models[0].id, "gufo/qwen4-35b-a3b");
+        assert_eq!(models[0].label(), "gufo/qwen4-35b-a3b · strix-2");
+        assert!(pi_models_from_list("provider model\n").is_empty());
     }
 
     #[test]
