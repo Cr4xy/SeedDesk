@@ -2630,9 +2630,9 @@ pub(crate) fn frontend_host_operation_kind(
         // So is a person's press widening a chat's coordinator setting, for
         // the same reason.
         ChatHostWireCommand::CoordinatorDecision { .. } => None,
-        // Switching the current Pi model names one exact model and changes no
-        // durable Mutator state while it waits for Pi's own confirmation.
-        ChatHostWireCommand::SetPiModel { .. } => None,
+        // Preparing and switching the current Pi model name no durable Mutator
+        // state change while they wait for Pi's own answer.
+        ChatHostWireCommand::PreparePiModel | ChatHostWireCommand::SetPiModel { .. } => None,
         // A press on Merge submitted work names exactly the proposal it
         // approves, so a repeat changes nothing, and it must not wait behind
         // other work.
@@ -3205,6 +3205,7 @@ pub(crate) fn refused_operation_is_reported_in_the_band(command: &ChatHostWireCo
         command,
         ChatHostWireCommand::VmControl { .. }
             | ChatHostWireCommand::WindowControl { .. }
+            | ChatHostWireCommand::PreparePiModel
             | ChatHostWireCommand::SetPiModel { .. }
             | ChatHostWireCommand::BrowseAsAgent
             | ChatHostWireCommand::Candidate {
@@ -3359,6 +3360,9 @@ pub(crate) enum FrontendHostStartPurpose {
     WindowControl,
     VmControl,
     CoordinatorDecision,
+    /// Start a Pi chat's host so its Settings card can open Pi's model list
+    /// before the first message would start the session.
+    PiModel,
     /// Take up a chat a SeedDesk restart interrupted, so its host can tell
     /// its agent what happened to the work it was doing.
     RestartNotice,
@@ -3400,6 +3404,7 @@ impl FrontendHostStartPurpose {
             | Self::WindowControl
             | Self::VmControl
             | Self::CoordinatorDecision
+            | Self::PiModel
             | Self::RestartNotice
             | Self::DelegatedConflict
             | Self::DelegatedRepair

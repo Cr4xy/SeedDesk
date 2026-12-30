@@ -126,7 +126,7 @@ pub fn provider_double_sandbox_inputs(
         Backend::Codex => "fake_codex.py",
         Backend::Claude => "fake_claude.py",
         Backend::Gemini => "fake_agy.py",
-        Backend::Pi => return None,
+        Backend::Pi => "fake_pi.py",
     };
     let bin = home.join(".local/bin");
     Some((

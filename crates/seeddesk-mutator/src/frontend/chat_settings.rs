@@ -101,7 +101,78 @@ impl Mutator {
         self.chat_settings_menu = (!chats.is_empty()).then_some(chats);
         self.chat_settings_scroll = 0;
         self.chat_settings_models_expanded = false;
+        self.chat_settings_pi_models_requested = false;
+        self.prepare_pi_model_picker();
         self.frames.invalidate();
+    }
+
+    /// Opens a single Pi chat's model list when Settings is shown, starting a
+    /// host first when the chat has none and starting its Pi session once the
+    /// host answers. The call is repeated on ordinary polls so a newly saved
+    /// chat and a host that just attached can finish the same request.
+    pub(super) fn prepare_pi_model_picker(&mut self) {
+        if self.chat_settings_pi_models_requested || self.active_chat_settings_menu().is_none() {
+            return;
+        }
+        let Some(identity) = self
+            .chat_settings_menu
+            .as_ref()
+            .filter(|chats| chats.len() == 1)
+            .and_then(|chats| chats.first())
+            .cloned()
+        else {
+            return;
+        };
+        let Some(index) = self.chats.index_of(&identity) else {
+            return;
+        };
+        let entry = &self.chats[index];
+        if entry.chat.archived
+            || !matches!(
+                entry.chat.agent,
+                ChatAgent::Single { model } if model.backend() == Some(Backend::Pi)
+            )
+        {
+            return;
+        }
+        if entry.shared.pi_models.is_some() {
+            self.chat_settings_pi_models_requested = true;
+            return;
+        }
+        if entry.prepared_deferred || entry.shared.liveness.is_settling() {
+            return;
+        }
+        let shared = &self.chats[index].shared;
+        if shared.host_start_pending
+            || shared.stop_after_start
+            || shared
+                .pending_host_operations
+                .contains_key(&FrontendHostOperationKind::Stop)
+        {
+            return;
+        }
+        let needs_host = shared.host.is_none()
+            || chat_operation_route(shared.host.is_some(), shared.owner_active, &shared.liveness)
+                == ChatOperationRoute::ResumeLocally;
+        if needs_host {
+            if let Err(error) = self.start_chat_host(index, FrontendHostStartPurpose::PiModel) {
+                self.chat_settings_pi_models_requested = true;
+                self.report_chat_failure(
+                    index,
+                    format!("The Pi model list could not be opened: {error:#}"),
+                );
+            }
+            return;
+        }
+        self.chat_settings_pi_models_requested = true;
+        if let Err(error) =
+            self.request_private_chat_host(index, ChatHostWireCommand::PreparePiModel)
+        {
+            self.report_chat_failure(
+                index,
+                format!("The Pi model list could not be opened: {error:#}"),
+            );
+        }
     }
 
     pub(super) fn scroll_chat_settings(&mut self, pixels: i32) {
@@ -120,6 +191,7 @@ impl Mutator {
 
     pub(super) fn close_chat_settings_menu(&mut self) {
         self.chat_settings_models_expanded = false;
+        self.chat_settings_pi_models_requested = false;
         if self.chat_settings_menu.take().is_some() {
             self.frames.invalidate();
         }

@@ -1135,6 +1135,8 @@ impl Mutator {
                     | ChatHostWireCommand::WindowControl { .. }
                     | ChatHostWireCommand::FlakeSignOff { .. }
                     | ChatHostWireCommand::SoakDecision { .. }
+                    | ChatHostWireCommand::PreparePiModel
+                    | ChatHostWireCommand::SetPiModel { .. }
             );
             if !settle_frontend_host_operation(
                 &mut shared.pending_host_operations,
@@ -1531,6 +1533,10 @@ impl Mutator {
                         reread_whole_host_account(shared);
                         self.notice = None;
                     }
+                    ChatHostWireCommand::PreparePiModel => {
+                        shared.probe_requested = true;
+                        self.notice = None;
+                    }
                     ChatHostWireCommand::SetPiModel { .. } => {
                         shared.probe_requested = true;
                         self.notice = None;
@@ -1616,6 +1622,7 @@ impl Mutator {
                 ChatHostWireCommand::WithdrawQueued { .. } => "delete of a queued message",
                 ChatHostWireCommand::VmControl { .. } => "VM decision",
                 ChatHostWireCommand::CoordinatorDecision { .. } => "coordinator decision",
+                ChatHostWireCommand::PreparePiModel => "Pi model list",
                 ChatHostWireCommand::SetPiModel { .. } => "Pi model switch",
                 ChatHostWireCommand::KeepGoingMerge { .. } => "Keep Going merge",
                 ChatHostWireCommand::VmScreen => "picture of the VM",
@@ -2255,6 +2262,7 @@ impl Mutator {
         if self.workers.guardian_operation_receiver.is_ready() {
             self.poll_guardian_operation_results();
         }
+        self.prepare_pi_model_picker();
         if self.requested_chat_selection_poll_needed() {
             self.open_requested_chat();
         }

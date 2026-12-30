@@ -1236,6 +1236,9 @@ pub(crate) struct Mutator {
     pub(crate) chat_settings_scroll: i32,
     /// Whether the Pi model dropdown inside the standing Settings card is expanded.
     pub(crate) chat_settings_models_expanded: bool,
+    /// Whether this opening of the standing Settings card already asked a Pi
+    /// chat's host to list its models; reset when the card opens or closes.
+    pub(crate) chat_settings_pi_models_requested: bool,
     /// The protected two-answer confirmation card standing over the window,
     /// while one does: either an archive confirmation or a path-write
     /// confirmation. Until it is answered nothing has been changed.

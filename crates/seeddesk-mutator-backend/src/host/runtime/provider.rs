@@ -8,7 +8,7 @@ use crate::{
     AgentClient, AgentExecutables, AgentIdentity, BuildBrokerAccess, ChatStatus, ChatWorkspace,
     ConversationCore, ProviderProcessLaunch, QueuedAgentEvent, TurnOutcome,
 };
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use std::{
     collections::VecDeque,
     fmt,
@@ -23,6 +23,50 @@ use std::{
 };
 
 impl super::ChatHostRuntime {
+    /// Starts this chat's Pi session when Settings is opened to pick a model,
+    /// so a new chat can choose its model before its first message. Already
+    /// live sessions are left running.
+    pub fn answer_prepare_pi_model(
+        &mut self,
+        request: &crate::ChatHostWireRequest,
+    ) -> crate::ChatHostWireResponse {
+        let result = (|| -> Result<()> {
+            ensure!(
+                matches!(
+                    self.core.agent,
+                    crate::ChatAgent::Single { model }
+                        if model.backend() == Some(crate::Backend::Pi)
+                ),
+                "Only a Pi chat has a Pi model to choose"
+            );
+            if let Some(runner) = self.host.session.runner.as_ref() {
+                ensure!(
+                    !runner.stream_ended && !runner.client.stop_started(),
+                    "Pi is not connected in this chat"
+                );
+                return Ok(());
+            }
+            self.start_deferred_provider()
+                .context("start this chat's Pi session")?;
+            Ok(())
+        })();
+        match result {
+            Ok(()) => self.success(
+                request,
+                crate::ChatHostWirePayload::Command {
+                    outcome: "Preparing Pi's models…".to_owned(),
+                    accepted: true,
+                },
+            ),
+            Err(error) => crate::chat_host_error_response(
+                Some(request.request_id.clone()),
+                &self.guardian_epoch,
+                self.revision,
+                format!("{error:#}"),
+            ),
+        }
+    }
+
     /// Sends a model switch to this chat's live Pi process. Pi answers
     /// asynchronously; the response updates the next snapshot and the
     /// progress line. A chat without a live Pi session refuses.

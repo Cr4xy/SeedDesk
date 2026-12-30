@@ -1822,6 +1822,9 @@ pub enum ChatHostWireCommand {
         parent: String,
     },
     Stop,
+    /// Starts this chat's Pi session so Settings can list and switch models
+    /// before the first message starts it. Idempotent while Pi is live.
+    PreparePiModel,
     /// Switches this chat's running Pi session to another model Pi offers.
     /// The host validates the exact model against Pi's own available list.
     SetPiModel {
@@ -1896,6 +1899,7 @@ chat_host_command_kinds! {
     WithdrawQueued => "withdraw_queued",
     CoordinatorStop => "coordinator_stop",
     Stop => "stop",
+    PreparePiModel => "prepare_pi_model",
     SetPiModel => "set_pi_model",
 }
 
@@ -2819,6 +2823,9 @@ pub fn chat_host_wire_fingerprint(command: &ChatHostWireCommand) -> [u8; 32] {
         ChatHostWireCommand::VmControl { action } => {
             hash.update([11]);
             hash_host_command_part(&mut hash, action.wire().as_bytes());
+        }
+        ChatHostWireCommand::PreparePiModel => {
+            hash.update(b"prepare-pi-model");
         }
         ChatHostWireCommand::SetPiModel { provider, model_id } => {
             hash.update(b"set-pi-model");

@@ -1,7 +1,7 @@
 //! Tests header Settings card (Subagents and Coordinator sections, whose widenings only the chat's
 //! own host writes); set SEEDDESK_APP_FRAME_DIR to save rendered PNG frames.
 
-use super::hosted::new_codex_chat;
+use super::hosted::{new_codex_chat, projection};
 use super::*;
 use crate::events::mpsc;
 use crate::frontend::headless::HeadlessMutator;
@@ -1479,4 +1479,226 @@ fn pi_model_dropdown_lists_pi_models_and_switches_through_the_host() {
     );
     assert!(layout(&window).pi_model.unwrap().choices.is_empty());
     window.keep_frame("pi-model-dropdown");
+}
+
+/// Opening Settings on a new Pi chat starts its host and asks Pi for its models
+/// before any message has been sent, so the dropdown appears and can switch the
+/// model used by the first message.
+#[test]
+fn a_new_pi_chat_prepares_its_model_picker_from_settings_before_any_message() {
+    seeddesk_test_seal::seal_test!();
+    let pi_model = AgentModel::ALL
+        .into_iter()
+        .find(|model| model.backend() == Some(Backend::Pi))
+        .expect("Pi model is catalogued");
+    let mut window = HeadlessMutator::open_with_guardian_and_providers();
+    window.mutator.settings.enabled_providers = Backend::ALL.into();
+    let created = crate::tests_prelude::test_created_record_for_agent(
+        CHAT,
+        now_unix_ms(),
+        ChatAgent::chosen(pi_model),
+    );
+    let index = window.store_recorded_chat(&created, &[]);
+    window.mutator.active_chat = Some(index);
+    window.draw();
+    assert!(window.mutator.chats[index].shared.host.is_none());
+    open_settings(&mut window);
+    let start = window
+        .guardian_request()
+        .expect("opening Settings starts the new chat's host");
+    assert_eq!(start.identity, CHAT);
+    assert!(matches!(
+        start.operation,
+        FrontendGuardianOperation::Start {
+            purpose: FrontendHostStartPurpose::PiModel,
+            ..
+        }
+    ));
+    assert!(layout(&window).pi_model.is_none());
+
+    window.answer_guardian(
+        start,
+        test_host_descriptor(CHAT, "i-pi-model.sock", std::process::id()),
+    );
+    window.mutator.poll_shared_chats();
+    let requests = std::iter::from_fn(|| window.host_request()).collect::<Vec<_>>();
+    assert!(
+        requests
+            .iter()
+            .any(|request| matches!(request.command, ChatHostWireCommand::PreparePiModel)),
+        "the attached host is asked to start Pi for its model list: {:?}",
+        requests
+            .iter()
+            .map(|request| request.command.kind())
+            .collect::<Vec<_>>()
+    );
+    for request in requests {
+        match &request.command {
+            ChatHostWireCommand::Snapshot { .. } => {
+                let mut response = test_snapshot_response("Pi ready".to_owned());
+                response.request_id = Some(request.request_id.clone());
+                response.guardian_epoch = request.host.guardian_epoch.clone();
+                let Some(ChatHostWirePayload::Snapshot { snapshot }) = response.payload.as_mut()
+                else {
+                    unreachable!()
+                };
+                snapshot.identity = request.identity.clone();
+                snapshot.host_pid = request.host.host_pid;
+                answer_host_and_poll(&mut window, request, response);
+            }
+            ChatHostWireCommand::PreparePiModel => {
+                accept_host_command_and_poll(&mut window, request, "Preparing Pi's models…");
+            }
+            other => panic!("unexpected host request during preparation: {other:?}"),
+        }
+    }
+
+    let first = crate::ChatHostPiModelWire {
+        provider: "seeddesk-local".to_owned(),
+        id: "seeddesk-local-model".to_owned(),
+        name: "SeedDesk Local Model".to_owned(),
+    };
+    let second = crate::ChatHostPiModelWire {
+        provider: "seeddesk-local".to_owned(),
+        id: "seeddesk-local-model-two".to_owned(),
+        name: "SeedDesk Local Model Two".to_owned(),
+    };
+    probe_and_answer_snapshot(&mut window, index, "Pi ready", |snapshot| {
+        snapshot.pi_models = Some(crate::ChatHostPiModelsWire {
+            current: Some(first.clone()),
+            models: vec![first, second],
+        });
+    });
+    assert!(
+        !window.mutator.chats[index].chat.has_agent_input_ever,
+        "the model picker appeared before any message"
+    );
+    let section = layout(&window)
+        .pi_model
+        .expect("the Pi model field now appears before the first message");
+    assert!(section.choices.is_empty(), "the model list starts folded");
+}
+
+/// On a real host and Pi double, opening Settings on a new Pi chat lists and
+/// switches Pi's model before its first message; the first prompt then goes to
+/// the host without restarting the session.
+#[test]
+fn a_hosted_new_pi_chat_switches_model_from_settings_before_its_first_message() {
+    seeddesk_test_seal::seal_test!();
+    let pi_model = AgentModel::ALL
+        .into_iter()
+        .find(|model| model.backend() == Some(Backend::Pi))
+        .expect("Pi model is catalogued");
+    let (temporary, repository) = test_repository_with_providers();
+    let mut headless = HeadlessMutator::open_hosted_with(temporary, repository, &[Backend::Pi]);
+    headless.focus();
+    headless.click_area(crate::new_chat_button_area(headless.mutator.sidebar_width));
+    headless.settle_filesystem();
+    let pi_choice = headless
+        .mutator
+        .picker_layout()
+        .options
+        .into_iter()
+        .find(|(choice, _)| *choice == PickerChoice::Single(pi_model))
+        .expect("the picker offers Pi")
+        .1;
+    headless.click_area(pi_choice);
+    headless.run_until("the new Pi chat to be saved", |headless| {
+        headless.mutator.active_chat.is_some_and(|index| {
+            headless.mutator.chats[index].chat.agent == ChatAgent::chosen(pi_model)
+                && !headless.mutator.chats[index].shared.liveness.is_settling()
+                && headless.mutator.workers.filesystem.is_idle()
+        })
+    });
+    let index = headless.mutator.active_chat.expect("the Pi chat is open");
+    let identity = headless.mutator.chats[index].identity().to_owned();
+    assert!(
+        headless.mutator.chats[index].shared.host.is_none(),
+        "a new chat starts without a host"
+    );
+
+    open_settings(&mut headless);
+    headless.run_until("the Pi model field before any message", |headless| {
+        headless
+            .mutator
+            .active_chat_settings_menu()
+            .is_some_and(|menu| {
+                chat_settings_menu_layout(&menu, headless.mutator.width, headless.mutator.height)
+                    .pi_model
+                    .is_some()
+            })
+    });
+    assert!(
+        !headless.mutator.chats[index].chat.has_agent_input_ever,
+        "no message was sent to load the Pi models"
+    );
+    fn pi_commands(headless: &HeadlessMutator) -> Vec<serde_json::Value> {
+        headless
+            .hosted()
+            .provider_input_log_of(Backend::Pi)
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .collect()
+    }
+    let initial = pi_commands(&headless);
+    assert!(
+        initial.iter().any(|command| command["type"] == "get_state")
+            && initial
+                .iter()
+                .any(|command| command["type"] == "get_available_models"),
+        "the Pi session reported its state and models: {initial:?}"
+    );
+    assert!(!initial.iter().any(|command| command["type"] == "prompt"));
+
+    let section = layout(&headless)
+        .pi_model
+        .expect("the Pi model field stands in Settings");
+    headless.click_area(section.field);
+    headless.settle_filesystem();
+    let expanded = layout(&headless).pi_model.unwrap();
+    assert_eq!(expanded.choices.len(), 2);
+    headless.click_area(expanded.choices[1].1);
+    headless.settle_filesystem();
+    headless.run_until("Pi to confirm the selected model", |headless| {
+        headless.mutator.chats[index]
+            .shared
+            .pi_models
+            .as_ref()
+            .and_then(|state| state.current.as_ref())
+            .is_some_and(|model| model.id == "seeddesk-local-model-two")
+    });
+
+    headless.mutator.close_chat_settings_menu();
+    headless.draw();
+    headless.focus();
+    let field = crate::message_field_area(
+        headless.mutator.sidebar_width,
+        headless.mutator.width as i32,
+        headless.mutator.height as i32,
+        headless.mutator.field_rows(),
+    );
+    headless.click_area(field);
+    headless.type_text("Fresh");
+    headless.press_key(Keysym::Return, None);
+    headless.settle_filesystem();
+    headless.press_key(Keysym::Return, None);
+    headless.run_until("the first Pi answer", |headless| {
+        projection(headless, &identity)
+            .iter()
+            .any(|(speaker, text)| *speaker == Speaker::Agent && text == "Hello from fake Pi")
+            && !headless.mutator.chats[index].agent_is_running()
+    });
+    let after = pi_commands(&headless);
+    let set_model = after
+        .iter()
+        .position(|command| command["type"] == "set_model")
+        .expect("Settings switched Pi's model");
+    let prompt = after
+        .iter()
+        .position(|command| command["type"] == "prompt")
+        .expect("the first message reached Pi");
+    assert!(
+        set_model < prompt,
+        "the model was switched before the first prompt: {after:?}"
+    );
 }
