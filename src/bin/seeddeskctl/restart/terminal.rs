@@ -20,11 +20,14 @@ enum Caller {
 /// Only callers outside any SeedDesk login open a parallel VT9 console login; callers inside one
 /// whose supervisor fails to answer are refused early instead of failing misleadingly for want of a
 /// parallel desktop.
-fn route(verified: Result<()>, caller: Caller) -> Result<Route> {
+fn route(verified: Result<()>, caller: Caller, active_seeddesk_login: bool) -> Result<Route> {
     let Err(verification) = verified else {
         return Ok(Route::AccountRestart);
     };
     match caller {
+        Caller::NoLogin | Caller::Login(Ok(false)) if active_seeddesk_login => {
+            Ok(Route::AccountRestart)
+        }
         Caller::NoLogin | Caller::Login(Ok(false)) => Ok(Route::Console),
         Caller::Login(Ok(true)) => bail!(
             "This terminal is inside a SeedDesk login, but that login's session supervisor did not answer ({verification:#}). Nothing was built or replaced, and the running desktop keeps working. A login started by an older SeedDesk version cannot take this update in place; it takes effect when SeedDesk next starts."
@@ -59,9 +62,15 @@ pub(crate) fn launch_context(_project: &Path) -> Result<()> {
     } else {
         caller()
     };
+    let active_seeddesk_login = match &caller {
+        Caller::NoLogin | Caller::Login(Ok(false)) => {
+            crate::launch::account::active_host_is_registered_seeddesk_login()?
+        }
+        Caller::Login(Ok(true)) | Caller::Login(Err(_)) => false,
+    };
     println!(
         "{}",
-        match route(verified, caller)? {
+        match route(verified, caller, active_seeddesk_login)? {
             Route::AccountRestart => "account-restart",
             Route::Console => "console",
         }
@@ -74,27 +83,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_a_caller_outside_every_seeddesk_login_opens_a_parallel_login() {
+    fn an_outside_caller_restarts_an_active_seeddesk_login_otherwise_opens_a_parallel_login() {
         let unanswered = || Err(anyhow::anyhow!("reach this login's session supervisor"));
         assert_eq!(
-            route(Ok(()), Caller::NoLogin).unwrap(),
+            route(Ok(()), Caller::NoLogin, false).unwrap(),
             Route::AccountRestart
         );
         assert_eq!(
-            route(Ok(()), Caller::Login(Ok(true))).unwrap(),
+            route(Ok(()), Caller::Login(Ok(true)), false).unwrap(),
             Route::AccountRestart
         );
         assert_eq!(
-            route(unanswered(), Caller::NoLogin).unwrap(),
+            route(unanswered(), Caller::NoLogin, false).unwrap(),
             Route::Console
         );
         assert_eq!(
-            route(unanswered(), Caller::Login(Ok(false))).unwrap(),
+            route(unanswered(), Caller::Login(Ok(false)), false).unwrap(),
             Route::Console
+        );
+        assert_eq!(
+            route(unanswered(), Caller::NoLogin, true).unwrap(),
+            Route::AccountRestart
+        );
+        assert_eq!(
+            route(unanswered(), Caller::Login(Ok(false)), true).unwrap(),
+            Route::AccountRestart
         );
         let inside = format!(
             "{:#}",
-            route(unanswered(), Caller::Login(Ok(true))).unwrap_err()
+            route(unanswered(), Caller::Login(Ok(true)), true).unwrap_err()
         );
         assert!(inside.contains("inside a SeedDesk login"), "{inside}");
         assert!(inside.contains("reach this login's session supervisor"));
@@ -104,7 +121,8 @@ mod tests {
             "{:#}",
             route(
                 unanswered(),
-                Caller::Login(Err(anyhow::anyhow!("logind is unreachable")))
+                Caller::Login(Err(anyhow::anyhow!("logind is unreachable"))),
+                false
             )
             .unwrap_err()
         );

@@ -552,6 +552,62 @@ pub(crate) fn verify_calling_login() -> Result<()> {
     Ok(())
 }
 
+/// The active local graphical session on SeedDesk's seat is this account's
+/// live, ready registered SeedDesk login. A caller outside that login (such
+/// as a terminal over SSH) restarts it in place instead of trying to open a
+/// second SeedDesk beside it, which cannot own the same account's desktop
+/// service socket.
+pub(crate) fn active_host_is_registered_seeddesk_login() -> Result<bool> {
+    let uid = unsafe { libc::geteuid() };
+    let active = match crate::session::host::discover_host_desktop_session(uid) {
+        Ok(session) => session,
+        Err(_) => return Ok(false),
+    };
+    if !seeddesk::login_session::session_desktop(&active.id)
+        .context("read the active graphical session's desktop")?
+        .eq_ignore_ascii_case("SeedDesk")
+    {
+        return Ok(false);
+    }
+    let layout = RuntimeLocations::for_uid(uid)?;
+    let (registered_uid, login) =
+        seeddesk::session_supervisor::login(layout.runtime_directory())
+            .context("the active SeedDesk session has no answering login supervisor")?;
+    ensure!(
+        registered_uid == uid,
+        "the registered SeedDesk login belongs to another account"
+    );
+    ensure!(
+        login.id == active.id,
+        "the active SeedDesk session {} is not the registered SeedDesk login {}",
+        active.id,
+        login.id
+    );
+    let state = seeddesk::session_supervisor::broker_state(layout.runtime_directory())
+        .context("the active SeedDesk login's supervisor did not answer")?;
+    ensure!(
+        state.ready && state.token != 0,
+        "the active SeedDesk login's broker is not ready to restart"
+    );
+    Ok(true)
+}
+
+/// A kept-login restart may come from inside the registered SeedDesk login, or
+/// from outside it when the seat's active graphical session is that exact live
+/// registered login (for example `make run` over SSH while logged into SeedDesk).
+pub(crate) fn verify_restart_login() -> Result<()> {
+    match verify_calling_login() {
+        Ok(()) => Ok(()),
+        Err(caller_error) => {
+            if active_host_is_registered_seeddesk_login()? {
+                Ok(())
+            } else {
+                Err(caller_error)
+            }
+        }
+    }
+}
+
 pub(crate) fn restart_worker(project: &Path, expected_head: &str) -> Result<()> {
     let _staging = crate::restart::account_restart_staging()?;
     require_account_mode()?;
