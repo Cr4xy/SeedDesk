@@ -15,7 +15,7 @@ use crate::agents::{
 use crate::workspace::ProviderFile;
 use crate::{
     diagnostic_chat_ready, diagnostic_stream_delta, diagnostic_turn_completed,
-    diagnostic_turn_failed, vm_bridge, ConversationCore, TurnOutcome,
+    diagnostic_turn_failed, is_progress_line, vm_bridge, ConversationCore, TurnOutcome,
 };
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::Value;
@@ -268,7 +268,7 @@ impl PiClient {
                 );
                 if let Some(model) = response.data.get("model").and_then(PiModel::from_value) {
                     self.current_model = Some(model.clone());
-                    chat.show_progress_line("pi-model", &format!("Pi model: {}", model.name));
+                    Self::show_pi_model_line(chat, format!("Pi model: {}", model.name), "state");
                 } else if let Some(name) = response
                     .data
                     .get("model")
@@ -276,7 +276,7 @@ impl PiClient {
                     .and_then(Value::as_str)
                     .filter(|name| !name.is_empty() && *name != "unknown")
                 {
-                    chat.show_progress_line("pi-model", &format!("Pi model: {name}"));
+                    Self::show_pi_model_line(chat, format!("Pi model: {name}"), "state");
                 }
                 self.mark_ready(chat, chat_id)?;
                 return Ok(());
@@ -293,9 +293,11 @@ impl PiClient {
                     if let Some(model) = PiModel::from_value(&response.data) {
                         self.current_model = Some(model.clone());
                         if latest {
-                            chat.show_progress_line(
-                                "pi-model",
-                                &format!("Pi model: {}", model.name),
+                            let event = format!("switch-{}", response.id);
+                            Self::show_pi_model_line(
+                                chat,
+                                format!("Pi model: {}", model.name),
+                                &event,
                             );
                         }
                     }
@@ -305,9 +307,11 @@ impl PiClient {
                         .as_deref()
                         .or_else(|| response.data.get("message").and_then(Value::as_str))
                         .unwrap_or("Pi refused the model change");
-                    chat.show_progress_line(
-                        "pi-model",
-                        &format!("Could not change Pi model: {detail}"),
+                    let event = format!("refused-{}", response.id);
+                    Self::show_pi_model_line(
+                        chat,
+                        format!("Could not change Pi model: {detail}"),
+                        &event,
                     );
                 }
                 if latest {
@@ -396,6 +400,26 @@ impl PiClient {
         self.ready = true;
         chat.status = crate::ChatStatus::Ready;
         diagnostic_chat_ready(chat_id, Backend::Pi)
+    }
+
+    /// Records Pi's model line. Before the first message the conversation's
+    /// starting line is updated in place; after it, every change appends a
+    /// new line so earlier model choices remain in the transcript.
+    fn show_pi_model_line(chat: &mut ConversationCore, text: String, event: &str) {
+        if !chat.has_agent_input_ever {
+            chat.show_progress_line("pi-model", &text);
+            return;
+        }
+        if event == "state"
+            && chat
+                .messages
+                .iter()
+                .any(|message| is_progress_line(message) && message.text == text)
+        {
+            return;
+        }
+        let item = format!("pi-model:{event}:{}", chat.transcript_messages_total);
+        chat.show_progress_line(&item, &text);
     }
 
     fn fail_turn(
@@ -604,6 +628,126 @@ mod tests {
         assert!(chat.messages.iter().any(|message| message
             .text
             .contains("Could not change Pi model: No API key for other/model")));
+    }
+
+    #[test]
+    fn a_pi_model_change_before_the_first_message_updates_the_starting_line_and_later_changes_append(
+    ) {
+        let (mut client, mut chat) = test_client();
+        let first = serde_json::json!({
+            "id": "seeddesk-local-model",
+            "provider": "seeddesk-local",
+            "name": "First"
+        });
+        let second = serde_json::json!({
+            "id": "seeddesk-local-model-two",
+            "provider": "seeddesk-local",
+            "name": "Second"
+        });
+        client
+            .handle_message(
+                serde_json::json!({
+                    "id": "seeddesk-1",
+                    "type": "response",
+                    "command": "get_state",
+                    "success": true,
+                    "data": {
+                        "sessionId": "00000000-0000-0000-0000-000000000001",
+                        "model": first
+                    }
+                }),
+                &mut chat,
+                7,
+                1,
+            )
+            .unwrap();
+        assert_eq!(
+            chat.messages
+                .iter()
+                .map(|message| message.text.as_str())
+                .collect::<Vec<_>>(),
+            ["Pi model: First"]
+        );
+
+        // Selecting a model before the first message changes the conversation's starting line.
+        client.pending_model_request_id = Some("seeddesk-2".to_owned());
+        client
+            .handle_message(
+                serde_json::json!({
+                    "id": "seeddesk-2",
+                    "type": "response",
+                    "command": "set_model",
+                    "success": true,
+                    "data": second
+                }),
+                &mut chat,
+                7,
+                1,
+            )
+            .unwrap();
+        assert_eq!(
+            chat.messages
+                .iter()
+                .map(|message| message.text.as_str())
+                .collect::<Vec<_>>(),
+            ["Pi model: Second"]
+        );
+
+        // Once the conversation has started, each later change adds its own model line and
+        // leaves the earlier one untouched.
+        chat.push_user_message("Hello");
+        client.pending_model_request_id = Some("seeddesk-3".to_owned());
+        client
+            .handle_message(
+                serde_json::json!({
+                    "id": "seeddesk-3",
+                    "type": "response",
+                    "command": "set_model",
+                    "success": true,
+                    "data": first
+                }),
+                &mut chat,
+                7,
+                1,
+            )
+            .unwrap();
+        assert_eq!(
+            chat.messages
+                .iter()
+                .filter_map(|message| {
+                    (is_progress_line(message) && message.text.starts_with("Pi model:"))
+                        .then_some(message.text.as_str())
+                })
+                .collect::<Vec<_>>(),
+            ["Pi model: Second", "Pi model: First"]
+        );
+
+        // A restart reporting the same current model does not duplicate or rewrite its line.
+        client
+            .handle_message(
+                serde_json::json!({
+                    "id": "seeddesk-1",
+                    "type": "response",
+                    "command": "get_state",
+                    "success": true,
+                    "data": {
+                        "sessionId": "00000000-0000-0000-0000-000000000001",
+                        "model": first
+                    }
+                }),
+                &mut chat,
+                7,
+                1,
+            )
+            .unwrap();
+        assert_eq!(
+            chat.messages
+                .iter()
+                .filter(|message| is_progress_line(message))
+                .map(|message| message.text.as_str())
+                .collect::<Vec<_>>(),
+            ["Pi model: Second", "Pi model: First"]
+        );
     }
 
     #[test]
