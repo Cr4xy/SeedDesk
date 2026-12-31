@@ -1,8 +1,8 @@
 use super::{
-    assert_await_microphone_feed, clocked_pcm, facts, keep_file, keep_media_evidence, pcm_facts,
-    peak_level, playback_loopback_index, recorder_source_outputs, tone, wait_for, Process,
-    UnfedPcm, Wake, EVIDENCE_LOG_BYTES, EVIDENCE_PCM_BYTES, MIN_AWAIT_MICROPHONE_FRAMES,
-    PLAYBACK_LOOPBACK,
+    assert_await_microphone_feed, clocked_pcm, facts, keep_file, keep_media_evidence,
+    pace_sample_period, pcm_facts, peak_level, peak_level_frames, playback_loopback_index,
+    recorder_source_outputs, tone, wait_for, Process, UnfedPcm, Wake, EVIDENCE_LOG_BYTES,
+    EVIDENCE_PCM_BYTES, MIN_AWAIT_MICROPHONE_FRAMES, PLAYBACK_LOOPBACK,
 };
 use crate::evidence::End;
 use serde_json::{json, Value};
@@ -120,6 +120,79 @@ fn finite_pcm_cannot_flood_a_read_ahead_source_or_catch_up_after_a_stall() {
     assert_eq!(
         device.elapsed,
         Duration::from_secs(26) + Duration::from_nanos(20_833_333)
+    );
+}
+
+#[test]
+fn a_complete_fixture_tone_period_between_real_pipe_gaps_proves_the_source() {
+    let mut pcm = vec![0; 2_400 * 4];
+    pcm.extend(tone(440.0, 4_800));
+    pcm.resize(pcm.len() + 3_900 * 4, 0);
+    pcm.extend(tone(440.0, 4_800));
+    pcm.resize(pcm.len() + 12_000 * 4, 0);
+    assert!(peak_level_frames(&pcm, 440.0, 4_800) > 9_900.0);
+    assert!(
+        peak_level_frames(&pcm, 880.0, 4_800) < 500.0,
+        "a different tone stays far below the 9000 tone threshold"
+    );
+    assert_eq!(
+        peak_level_frames(&tone(440.0, 4_799), 440.0, 4_800),
+        0.0,
+        "less than one complete fixture period proves nothing"
+    );
+}
+
+#[test]
+fn paced_microphone_feed_counts_work_time_and_resumes_a_long_stall_without_burst() {
+    fn pace(
+        period: Duration,
+        deadline: &mut Option<Duration>,
+        now: &mut Duration,
+        waited: &mut Vec<Duration>,
+        work: Duration,
+    ) {
+        *now += work;
+        pace_sample_period(period, deadline, *now, |delay| {
+            waited.push(delay);
+            *now += delay;
+        });
+    }
+
+    let period = Duration::from_millis(100);
+    let mut deadline = None;
+    let mut waited = Vec::new();
+    let mut now = Duration::ZERO;
+
+    pace(period, &mut deadline, &mut now, &mut waited, Duration::ZERO);
+    assert_eq!(waited, [period], "the first period waits its full duration");
+    pace(
+        period,
+        &mut deadline,
+        &mut now,
+        &mut waited,
+        Duration::from_millis(30),
+    );
+    assert_eq!(
+        waited,
+        [period, Duration::from_millis(70)],
+        "the write time is counted against the next sample deadline"
+    );
+    pace(
+        period,
+        &mut deadline,
+        &mut now,
+        &mut waited,
+        Duration::from_millis(250),
+    );
+    assert_eq!(
+        waited.last().copied(),
+        Some(period),
+        "a long stall resumes from now with one period, not a catch-up burst"
+    );
+    assert_eq!(
+        deadline,
+        Some(now),
+        "the resumed deadline is one period after the late write"
     );
 }
 

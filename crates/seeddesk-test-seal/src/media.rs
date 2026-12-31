@@ -943,6 +943,8 @@ impl Pulse {
         // One guard still covers the whole finite transfer, including its
         // device periods, rather than restarting a budget for every period.
         let deadline = crate::hang_guard::deadline(GUARD);
+        let pacing_start = crate::hang_guard::now();
+        let mut pacing_deadline = None;
         clocked_pcm(
             &samples,
             |period| {
@@ -969,7 +971,14 @@ impl Pulse {
                     (written == end).then_some(())
                 });
             },
-            sample_period,
+            |period| {
+                pace_sample_period(
+                    period,
+                    &mut pacing_deadline,
+                    crate::hang_guard::since(pacing_start),
+                    sample_period,
+                );
+            },
         );
         let reads = [
             Wake::reads(&self.microphone),
@@ -1150,6 +1159,28 @@ fn clocked_pcm(
     }
 }
 
+/// Paces one period of the synthetic microphone device against a deadline,
+/// counting work already spent in that period. A late device catches up to the
+/// cadence instead of accumulating gaps; a long stall resumes from now without
+/// supplying a burst for the periods it missed.
+fn pace_sample_period(
+    period: Duration,
+    deadline: &mut Option<Duration>,
+    now: Duration,
+    mut wait: impl FnMut(Duration),
+) {
+    let mut target = match *deadline {
+        Some(deadline) if now <= deadline + period => deadline,
+        _ => now,
+    };
+    target += period;
+    *deadline = Some(target);
+    let delay = target.saturating_sub(now);
+    if !delay.is_zero() {
+        wait(delay);
+    }
+}
+
 fn sample_period(period: Duration) {
     #[allow(clippy::disallowed_methods)]
     // sleep: exempt this is the synthetic audio device's sample clock,
@@ -1256,33 +1287,40 @@ pub fn level(pcm: &[u8], frequency: f64) -> f64 {
 /// silence and normalized gaps are retained; neither can choose the alignment
 /// of the interval that witnesses the tone. Incomplete intervals prove nothing.
 pub fn peak_level(pcm: &[u8], frequency: f64) -> f64 {
-    const FRAMES: usize = 48_000;
-    let frames = pcm.chunks_exact(4);
-    if frames.len() < FRAMES {
+    peak_level_frames(pcm, frequency, 48_000)
+}
+
+/// Greatest tone level over complete sliding windows of `frames` samples.
+/// The Fourier phase uses the 48 kHz sample rate, independent of window length.
+fn peak_level_frames(pcm: &[u8], frequency: f64, frames: usize) -> f64 {
+    const SAMPLE_RATE: usize = 48_000;
+    assert!(frames > 0, "a tone interval needs at least one sample");
+    let contributions = pcm.chunks_exact(4);
+    if contributions.len() < frames {
         return 0.0;
     }
-    // Retains only the active 1 s window's sample contributions for O(N) sliding evaluation; a
+    // Retains only the active window's sample contributions for O(N) sliding evaluation; a
     // shared phase origin rotates the Fourier sum without changing its magnitude, matching `level`
     // on each window.
-    let mut contributions = frames.enumerate().map(|(index, bytes)| {
+    let mut contributions = contributions.enumerate().map(|(index, bytes)| {
         let sample = f64::from(i16::from_le_bytes([bytes[0], bytes[1]]));
-        let phase = index as f64 * frequency * std::f64::consts::TAU / FRAMES as f64;
+        let phase = index as f64 * frequency * std::f64::consts::TAU / SAMPLE_RATE as f64;
         let (sin, cos) = phase.sin_cos();
         (sample * sin, sample * cos)
     });
-    let mut window = contributions.by_ref().take(FRAMES).collect::<Vec<_>>();
+    let mut window = contributions.by_ref().take(frames).collect::<Vec<_>>();
     let (mut sin, mut cos) = window.iter().fold((0.0, 0.0), |(sin, cos), sample| {
         (sin + sample.0, cos + sample.1)
     });
     let mut peak = sin.hypot(cos);
     for (index, sample) in contributions.enumerate() {
-        let previous = &mut window[index % FRAMES];
+        let previous = &mut window[index % frames];
         sin += sample.0 - previous.0;
         cos += sample.1 - previous.1;
         *previous = sample;
         peak = peak.max(sin.hypot(cos));
     }
-    2.0 * peak / FRAMES as f64
+    2.0 * peak / frames as f64
 }
 
 pub fn pcm(source: &Source) -> Vec<u8> {
@@ -1537,8 +1575,10 @@ impl Recording {
         }
     }
 
-    /// Observes a complete recorded tone interval, including after a real
-    /// source's startup silence, rather than treating file length as sound.
+    /// Observes a complete fixture tone period (100 ms) in the recorded source,
+    /// including after a real source's startup silence, rather than treating file
+    /// length as sound. Real Pulse pipe-source scheduling can insert silences
+    /// between periods, so a contiguous one-second window is not a stable proof.
     pub fn await_tones(&mut self, frequencies: &[f64]) {
         assert_eq!(frequencies.len(), self.sources.len());
         if self.kinds.contains(&"microphone") {
@@ -1551,7 +1591,7 @@ impl Recording {
             wait_for("a complete recorded source tone interval", &scratch, || {
                 self.process.running();
                 *observed = pcm(source);
-                (peak_level(observed, *frequency) > 9_000.0).then_some(())
+                (peak_level_frames(observed, *frequency, 4_800) > 9_000.0).then_some(())
             });
         }
     }
