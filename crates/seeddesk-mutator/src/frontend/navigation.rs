@@ -6067,16 +6067,15 @@ impl Mutator {
     }
 
     /// Offers currently enabled Settings providers plus security models; Flake hunt restricts to
-    /// single models because a repair runs on one.
+    /// the single models a repair can run on.
     pub(crate) fn picker_grid(&self) -> PickerGrid {
-        let grid = PickerGrid::offering_with_security(
-            &self.settings.enabled_providers,
-            self.security_offer,
-        );
         if self.flake_hunt_picker {
-            grid.without_mixed()
+            crate::repair_picker_grid(&self.settings.enabled_providers, self.security_offer)
         } else {
-            grid
+            PickerGrid::offering_with_security(
+                &self.settings.enabled_providers,
+                self.security_offer,
+            )
         }
     }
 

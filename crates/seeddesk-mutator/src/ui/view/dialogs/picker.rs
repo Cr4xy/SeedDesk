@@ -320,6 +320,20 @@ pub(crate) fn picker_layout(
     }
 }
 
+/// The models a flake hunt may repair with: New Chat's single models, of the
+/// providers a repair can run on.
+pub(crate) fn repair_picker_grid(
+    enabled: &std::collections::BTreeSet<Backend>,
+    security: crate::SecurityOffer,
+) -> PickerGrid {
+    let repairing = enabled
+        .iter()
+        .copied()
+        .filter(|backend| crate::flake_hunt::repairs_run_on(*backend))
+        .collect();
+    PickerGrid::offering_with_security(&repairing, security).without_mixed()
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(in crate::ui::view) fn render_picker(
     canvas: &mut Canvas<'_>,
@@ -346,11 +360,10 @@ pub(in crate::ui::view) fn render_picker(
     let palette = theme.palette();
     let typography = &theme.typography().dialogs;
     let dot_radius = theme.shape().dialogs.picker_backend_dot;
-    let grid = PickerGrid::offering_with_security(enabled_providers, security);
     let grid = if flake_hunt {
-        grid.without_mixed()
+        repair_picker_grid(enabled_providers, security)
     } else {
-        grid
+        PickerGrid::offering_with_security(enabled_providers, security)
     };
     let layout = picker_layout(sidebar, width, height, new_app.is_some(), &grid);
     let pixel_width = i32::try_from(width).unwrap_or(i32::MAX);
