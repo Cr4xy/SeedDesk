@@ -4,8 +4,14 @@
 //! transcript and the turn lifecycle.
 
 use super::{
-    protocol::{pi_available_models, PiCommand, PiModel, PiResponse},
-    stream::{PiStream, PiUpdate},
+    configuration::{
+        pi_agent_directory, prepare_agent_directory, PiConfiguration, SESSIONS_FOLDER,
+    },
+    protocol::{
+        pi_available_models, pi_dialog_request_id, PiCommand, PiModel, PiResponse,
+        PiStreamingBehavior, PI_DIALOG_REQUEST, PI_INSTRUCTIONS_PATH,
+    },
+    stream::{one_line, PiRunOutcome, PiStream, PiUpdate},
 };
 use crate::agents::{
     launch::{AgentLaunch, ProviderProcessLaunch},
@@ -15,11 +21,18 @@ use crate::agents::{
 use crate::workspace::ProviderFile;
 use crate::{
     diagnostic_chat_ready, diagnostic_stream_delta, diagnostic_turn_completed,
-    diagnostic_turn_failed, is_progress_line, vm_bridge, ConversationCore, TurnOutcome,
+    diagnostic_turn_failed, is_progress_line, message_with_send_time, now_unix_ms, vm_bridge,
+    ConversationCore, TurnOutcome,
 };
 use anyhow::{bail, ensure, Context, Result};
-use serde_json::Value;
-use std::{fs, os::fd::AsRawFd, path::Path};
+use serde_json::{json, Value};
+use std::{os::fd::AsRawFd, path::Path};
+
+/// What a person can do about a model service that refuses every message. The
+/// running Pi keeps the configuration it was started with.
+const CONFIGURATION_ADVICE: &str = "If this keeps happening, check the address, the API key and \
+    the model in Pi's configuration in ~/.pi/agent. To use a change, stop this chat's agent and \
+    write again.";
 
 pub struct PiClient {
     pub process: AgentProcess,
@@ -29,6 +42,7 @@ pub struct PiClient {
     /// (or the recorded session on resume), so restarts reopen the same Pi
     /// session instead of creating an unrelated one.
     pub session_id: String,
+    pub resumed: bool,
     pub ready: bool,
     pub turn_active: bool,
     /// The model Pi currently uses, and the chat models it offers. Both come
@@ -44,6 +58,9 @@ pub struct PiClient {
     next_request_id: u64,
     pub(in crate::agents) prompt_request_id: Option<String>,
     pub(in crate::agents) pending_steer_request_id: Option<String>,
+    /// What the person configured in Pi and this chat does without, until it
+    /// has been shown.
+    left_out_notice: Option<String>,
 }
 
 impl PiClient {
@@ -68,50 +85,21 @@ impl PiClient {
         if tool_roles.quarantine.is_some() {
             bail!("a Pi chat cannot run the Quarantine reviewer");
         }
-        // The person configures Pi natively in `~/.pi/agent`, so SeedDesk
-        // mounts a private copy of that agent directory and points Pi at it.
-        // `models.json`, `auth.json` and `settings.json` are independent Pi
-        // choices: any may be absent, and a new session picks its default
-        // model from `settings.json` itself.
-        let pi_dir = crate::agent_home_directory()?.join(".pi").join("agent");
-        let session_id = match launch {
-            AgentLaunch::Resume(session) => session.id.clone(),
-            AgentLaunch::Start => workspace.identity.to_string(),
+        // The person configures Pi natively in `~/.pi/agent`. A chat gets its
+        // own copy of what it can use there, mounted in the same place.
+        let pi_dir = pi_agent_directory()?;
+        let configuration = PiConfiguration::read(&pi_dir)?;
+        let (session_id, resumed) = match launch {
+            AgentLaunch::Resume(session) => (session.id.clone(), true),
+            AgentLaunch::Start => (workspace.identity.to_string(), false),
         };
         let state = crate::agents::ProviderState::prepare_at(workspace, model, &pi_dir, &pi_dir)?;
-        seed_pi_agent_state(&pi_dir, &state.root)?;
         state.clear_parked_turn_files();
         let bridge = build_access.mcp_bridge(model, tool_roles, &coordinator_models);
-        let mcp_config = serde_json::json!({
-            "mcpServers": {
-                vm_bridge::VM_MCP_SERVER_NAME: {
-                    "command": bridge.command.clone(),
-                    "args": bridge.arguments.clone(),
-                    "env": bridge.environment.clone(),
-                }
-            }
-        });
-        seeddesk_atomic_file::write(
-            state.root.join("mcp.json"),
-            serde_json::to_vec_pretty(&mcp_config)?,
-        )
-        .with_context(|| "write Pi's MCP bridge configuration")?;
-        let mut arguments = vec![
-            "--mode".to_owned(),
-            "rpc".to_owned(),
-            "--session-dir".to_owned(),
-            pi_dir.join("sessions").to_string_lossy().into_owned(),
-            "--session-id".to_owned(),
-            session_id.clone(),
-        ];
-        // A model chosen for a new chat in the New Chat or New App picker
-        // overrides Pi's configured default for this first session only.
-        if let Some(model) = initial_pi_model {
-            arguments.push("--provider".to_owned());
-            arguments.push(model.provider);
-            arguments.push("--model".to_owned());
-            arguments.push(model.id);
-        }
+        prepare_agent_directory(&state.root, &configuration, &bridge)?;
+        let instructions =
+            crate::agents::developer_instructions_for(workspace, tool_roles, Backend::Pi);
+        let arguments = pi_arguments(&pi_dir.join(SESSIONS_FOLDER), &session_id, initial_pi_model);
         let mut command = workspace.sandboxed_agent_command_with_provider_state_and_egress(
             executable,
             &arguments,
@@ -123,10 +111,16 @@ impl PiClient {
             egress_socket
                 .as_ref()
                 .map(|handle| handle.socket_path.as_path()),
-            &[ProviderFile {
-                path: vm_bridge::BRIDGE_SECRETS_PATH,
-                contents: &bridge.secrets_file(),
-            }],
+            &[
+                ProviderFile {
+                    path: PI_INSTRUCTIONS_PATH,
+                    contents: instructions.as_bytes(),
+                },
+                ProviderFile {
+                    path: vm_bridge::BRIDGE_SECRETS_PATH,
+                    contents: &bridge.secrets_file(),
+                },
+            ],
         )?;
         command.env("PI_CODING_AGENT_DIR", &pi_dir);
         let mut process =
@@ -134,19 +128,9 @@ impl PiClient {
                 .with_context(|| format!("start Pi {}", executable.display()))?;
         process.provider_state = Some(state);
         let mut client = Self {
-            process,
-            stream: PiStream::default(),
-            model,
-            session_id,
-            ready: false,
-            turn_active: false,
-            current_model: None,
-            available_models: Vec::new(),
-            pending_model_request_id: None,
-            aborted_by_mutator: false,
-            next_request_id: 1,
-            prompt_request_id: None,
-            pending_steer_request_id: None,
+            resumed,
+            left_out_notice: configuration.left_out_notice(),
+            ..Self::over(process, model, session_id)
         };
         let id = client.request_id();
         client
@@ -157,6 +141,27 @@ impl PiClient {
             .process
             .send(&serde_json::to_value(PiCommand::GetAvailableModels { id })?)?;
         Ok(client)
+    }
+
+    /// A client that has not heard from `process` yet.
+    fn over(process: AgentProcess, model: AgentModel, session_id: String) -> Self {
+        Self {
+            process,
+            stream: PiStream::default(),
+            model,
+            session_id,
+            resumed: false,
+            ready: false,
+            turn_active: false,
+            current_model: None,
+            available_models: Vec::new(),
+            pending_model_request_id: None,
+            aborted_by_mutator: false,
+            next_request_id: 1,
+            prompt_request_id: None,
+            pending_steer_request_id: None,
+            left_out_notice: None,
+        }
     }
 
     /// Ask Pi to switch the running conversation to one model it offers.
@@ -189,11 +194,7 @@ impl PiClient {
         self.process.begin_turn(turn_epoch)?;
         let id = self.request_id();
         self.prompt_request_id = Some(id.clone());
-        let command = serde_json::to_value(PiCommand::Prompt {
-            id,
-            message: text.to_owned(),
-            streaming_behavior: None,
-        })?;
+        let command = prompt(id, text)?;
         let delivery_id = match self.process.send_tracked(&command) {
             Ok(delivery_id) => delivery_id,
             Err(error) => {
@@ -220,11 +221,7 @@ impl PiClient {
         }
         let id = self.request_id();
         self.pending_steer_request_id = Some(id.clone());
-        let command = serde_json::to_value(PiCommand::Prompt {
-            id,
-            message: text.to_owned(),
-            streaming_behavior: Some("steer".to_owned()),
-        })?;
+        let command = prompt(id, text)?;
         match self.process.send_tracked(&command) {
             Ok(delivery_id) => Ok(delivery_id),
             Err(error) => {
@@ -255,7 +252,13 @@ impl PiClient {
         if message.get("type").and_then(Value::as_str) == Some("response") {
             let response: PiResponse =
                 serde_json::from_value(message.clone()).context("read the Pi command response")?;
-            if response.command_is("get_state") && response.success {
+            if response.command_is("get_state") {
+                if !response.success {
+                    bail!(
+                        "Pi could not open this chat's session: {}",
+                        response.reason()
+                    );
+                }
                 let reported = response
                     .data
                     .get("sessionId")
@@ -302,15 +305,10 @@ impl PiClient {
                         }
                     }
                 } else if latest {
-                    let detail = response
-                        .error
-                        .as_deref()
-                        .or_else(|| response.data.get("message").and_then(Value::as_str))
-                        .unwrap_or("Pi refused the model change");
                     let event = format!("refused-{}", response.id);
                     Self::show_pi_model_line(
                         chat,
-                        format!("Could not change Pi model: {detail}"),
+                        format!("Could not change Pi model: {}", response.reason()),
                         &event,
                     );
                 }
@@ -330,23 +328,50 @@ impl PiClient {
                 } else {
                     return Ok(());
                 }
-                if !response.success && !is_steer && self.turn_active {
-                    let detail = response
-                        .data
-                        .get("message")
-                        .and_then(Value::as_str)
-                        .unwrap_or("Pi refused the message before accepting it")
-                        .to_owned();
-                    return self.fail_turn(chat, turn_epoch, chat_id, detail);
+                // A refused steer is written again once the turn has ended.
+                if is_steer || !self.turn_active {
+                    return Ok(());
+                }
+                let disposition = response.data.get("disposition").and_then(Value::as_str);
+                if !response.success {
+                    self.turn_active = false;
+                    diagnostic_turn_failed(chat_id, Backend::Pi, &response.reason())?;
+                    chat.interrupt_provider_activity_turn(self.model, turn_epoch)?;
+                    chat.fail_turn_recoverably(
+                        turn_epoch,
+                        format!(
+                            "Pi did not accept this message: {} {CONFIGURATION_ADVICE}",
+                            sentence(&response.reason())
+                        ),
+                    );
+                } else if disposition == Some("handled") && !self.stream.run_active() {
+                    // Pi took the message as one of its own commands. No run
+                    // follows, so nothing else would end the turn.
+                    chat.show_progress_line(
+                        &format!("pi-handled-{turn_epoch}"),
+                        "Pi handled this message itself and started no answer.",
+                    );
+                    self.complete_turn(chat, turn_epoch, chat_id)?;
                 }
                 return Ok(());
             }
             return Ok(());
         }
+        if message.get("type").and_then(Value::as_str) == Some(PI_DIALOG_REQUEST) {
+            // Pi waits for an answer, and a Mutator chat shows no Pi dialogs.
+            if let Some(id) = pi_dialog_request_id(&message) {
+                self.process.send(&json!({
+                    "type": "extension_ui_response",
+                    "id": id,
+                    "cancelled": true,
+                }))?;
+            }
+            return Ok(());
+        }
         let update = self.stream.apply(&message, chat, turn_epoch)?;
         match update {
-            PiUpdate::None => {}
-            PiUpdate::Ready => self.mark_ready(chat, chat_id)?,
+            PiUpdate::None | PiUpdate::Progress => {}
+            PiUpdate::Began => self.turn_active = true,
             PiUpdate::Delta { bytes } => {
                 self.turn_active = true;
                 if chat.resolve_usage_limit() {
@@ -360,37 +385,123 @@ impl PiClient {
                     chat.status = crate::ChatStatus::Streaming;
                 }
             }
-            PiUpdate::TurnCompleted => {
-                if !self.turn_active {
-                    return Ok(());
+            PiUpdate::Settled(outcome) => {
+                // Pi answers a message before the run it starts. While that
+                // answer is outstanding, this is the end of an earlier run.
+                if self.turn_active && self.prompt_request_id.is_none() {
+                    self.settle_turn(outcome, chat, turn_epoch, chat_id)?;
                 }
-                chat.interrupt_provider_activity_turn(self.model, turn_epoch)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Ends the turn the way its run ended.
+    fn settle_turn(
+        &mut self,
+        outcome: PiRunOutcome,
+        chat: &mut ConversationCore,
+        turn_epoch: u64,
+        chat_id: u64,
+    ) -> Result<()> {
+        let stopped_by_mutator = std::mem::take(&mut self.aborted_by_mutator);
+        match outcome {
+            PiRunOutcome::Completed => self.complete_turn(chat, turn_epoch, chat_id),
+            PiRunOutcome::CutOff => {
+                chat.apply_and_record(crate::TranscriptRecord::System {
+                    text: "This answer was cut off: the model reached its limit for one answer. \
+                           Ask it to continue."
+                        .to_owned(),
+                    at_unix_ms: None,
+                });
+                self.complete_turn(chat, turn_epoch, chat_id)
+            }
+            PiRunOutcome::Stopped => {
                 self.turn_active = false;
-                self.aborted_by_mutator = false;
-                chat.finish_turn_notices(turn_epoch, TurnOutcome::Completed);
-                chat.completed_turns = chat.completed_turns.saturating_add(1);
+                chat.interrupt_provider_activity_turn(self.model, turn_epoch)?;
+                if !stopped_by_mutator {
+                    chat.show_progress_line(
+                        &format!("pi-stopped-{turn_epoch}"),
+                        "Pi stopped before this answer was finished.",
+                    );
+                }
+                chat.finish_turn_notices(turn_epoch, TurnOutcome::Stopped);
                 chat.status = match chat.usage_limit {
                     Some(wait) => wait.status(),
                     None => crate::ChatStatus::Ready,
                 };
-                diagnostic_turn_completed(chat.completed_turns, chat_id, Backend::Pi)?;
+                Ok(())
             }
-            PiUpdate::TurnFailed { detail } => {
-                if !self.turn_active {
-                    return Ok(());
+            PiRunOutcome::Failed(detail) => {
+                self.turn_active = false;
+                diagnostic_turn_failed(chat_id, Backend::Pi, &detail)?;
+                let message = format!("Pi's model service did not answer: {}", sentence(&detail));
+                // Pi has no account SeedDesk could watch for recovery, so only
+                // the failures that are worth asking again open a wait.
+                match chat.provider_wait_window(None, &detail) {
+                    Some(window) => {
+                        chat.fail_turn_for_usage(turn_epoch, Backend::Pi, window, message);
+                    }
+                    None => {
+                        chat.interrupt_provider_activity_turn(self.model, turn_epoch)?;
+                        chat.fail_turn_recoverably(
+                            turn_epoch,
+                            format!("{message} {CONFIGURATION_ADVICE}"),
+                        );
+                    }
                 }
-                if self.aborted_by_mutator {
-                    self.aborted_by_mutator = false;
-                    self.turn_active = false;
-                    chat.interrupt_provider_activity_turn(self.model, turn_epoch)?;
-                    chat.finish_turn_notices(turn_epoch, TurnOutcome::Stopped);
-                    chat.status = crate::ChatStatus::Ready;
-                    return Ok(());
-                }
-                self.fail_turn(chat, turn_epoch, chat_id, detail)?;
+                Ok(())
+            }
+            PiRunOutcome::NoAnswer => {
+                self.turn_active = false;
+                let detail = "Pi ended this turn without asking its model. Write again to retry.";
+                diagnostic_turn_failed(chat_id, Backend::Pi, detail)?;
+                chat.interrupt_provider_activity_turn(self.model, turn_epoch)?;
+                chat.fail_turn_recoverably(turn_epoch, detail);
+                Ok(())
             }
         }
-        Ok(())
+    }
+
+    fn complete_turn(
+        &mut self,
+        chat: &mut ConversationCore,
+        turn_epoch: u64,
+        chat_id: u64,
+    ) -> Result<()> {
+        chat.interrupt_provider_activity_turn(self.model, turn_epoch)?;
+        self.turn_active = false;
+        chat.finish_turn_notices(turn_epoch, TurnOutcome::Completed);
+        chat.completed_turns = chat.completed_turns.saturating_add(1);
+        chat.status = match chat.usage_limit {
+            Some(wait) => wait.status(),
+            None => crate::ChatStatus::Ready,
+        };
+        diagnostic_turn_completed(chat.completed_turns, chat_id, Backend::Pi)
+    }
+
+    /// Forgets the turn under way after it ended without Pi settling it.
+    pub(in crate::agents) fn clear_turn(&mut self) {
+        self.turn_active = false;
+        self.aborted_by_mutator = false;
+        self.prompt_request_id = None;
+        self.pending_steer_request_id = None;
+        self.stream.reset_run();
+    }
+
+    /// `detail` of a process that ended, with what Pi itself said about a start
+    /// that failed: it writes that to its error output only.
+    pub(in crate::agents) fn ended_detail(&self, detail: String) -> String {
+        if self.ready {
+            return detail;
+        }
+        match self.process.startup_reason() {
+            Some(reason) => format!(
+                "Pi could not start: {reason}. Correct this in Pi's configuration in \
+                 ~/.pi/agent, then write to this chat again"
+            ),
+            None => detail,
+        }
     }
 
     fn mark_ready(&mut self, chat: &mut ConversationCore, chat_id: u64) -> Result<()> {
@@ -398,6 +509,10 @@ impl PiClient {
             return Ok(());
         }
         self.ready = true;
+        if let Some(notice) = self.left_out_notice.take() {
+            // Every start of this chat's Pi says the same; one line is enough.
+            chat.show_progress_line("pi-left-out", &notice);
+        }
         chat.status = crate::ChatStatus::Ready;
         diagnostic_chat_ready(chat_id, Backend::Pi)
     }
@@ -422,24 +537,6 @@ impl PiClient {
         chat.show_progress_line(&item, &text);
     }
 
-    fn fail_turn(
-        &mut self,
-        chat: &mut ConversationCore,
-        turn_epoch: u64,
-        chat_id: u64,
-        detail: String,
-    ) -> Result<()> {
-        self.turn_active = false;
-        diagnostic_turn_failed(chat_id, Backend::Pi, &detail)?;
-        chat.interrupt_provider_activity_turn(self.model, turn_epoch)?;
-        chat.finish_turn_notices(turn_epoch, TurnOutcome::Failed);
-        chat.status = match chat.usage_limit {
-            Some(wait) => wait.status(),
-            None => crate::ChatStatus::Ready,
-        };
-        Ok(())
-    }
-
     fn request_id(&mut self) -> String {
         self.next_request_id += 1;
         format!("seeddesk-{}", self.next_request_id)
@@ -455,19 +552,22 @@ impl PiClient {
         command.arg("infinity");
         let process = AgentProcess::start(command, Backend::Pi).unwrap();
         Self {
-            process,
-            stream: PiStream::default(),
-            model,
-            session_id: "00000000-0000-0000-0000-000000000001".to_owned(),
-            ready: true,
-            turn_active: false,
             current_model: Some(current),
             available_models: available,
-            pending_model_request_id: None,
-            aborted_by_mutator: false,
-            next_request_id: 1,
-            prompt_request_id: None,
-            pending_steer_request_id: None,
+            ..Self::test_pi_client(process, model)
+        }
+    }
+
+    /// A ready client over `process`, whose session is the fixtures' own.
+    #[cfg(test)]
+    pub(crate) fn test_pi_client(process: AgentProcess, model: AgentModel) -> Self {
+        Self {
+            ready: true,
+            ..Self::over(
+                process,
+                model,
+                "00000000-0000-0000-0000-000000000001".to_owned(),
+            )
         }
     }
 
@@ -481,38 +581,65 @@ impl PiResponse {
     fn command_is(&self, command: &str) -> bool {
         self.command == command
     }
-}
 
-/// Copies Pi's optional native agent configuration into this chat's private
-/// agent directory and prepares its session directory. None of the config
-/// files is required.
-fn seed_pi_agent_state(source: &Path, root: &Path) -> Result<()> {
-    for name in ["models.json", "auth.json", "settings.json"] {
-        let destination = root.join(name);
-        match fs::symlink_metadata(&destination) {
-            Ok(metadata) if metadata.file_type().is_file() || metadata.file_type().is_symlink() => {
-                fs::remove_file(&destination).with_context(|| {
-                    format!("replace Pi {} in the chat's private agent state", name)
-                })?;
-            }
-            Ok(_) => bail!("Pi {name} in the chat's private agent state is not a regular file"),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(error).with_context(|| {
-                    format!("inspect Pi {name} in the chat's private agent state")
-                });
-            }
-        }
-        let source = source.join(name);
-        if source.is_file() {
-            fs::copy(&source, &destination)
-                .with_context(|| format!("copy Pi {} into the chat's private agent state", name))?;
+    /// Why Pi refused the command. The first paragraph says it; the rest names
+    /// Pi's terminal commands and files inside the sandbox.
+    fn reason(&self) -> String {
+        let error = self.error.as_deref().unwrap_or_default();
+        let first = error.trim().split("\n\n").next().unwrap_or_default();
+        match one_line(first, 400) {
+            reason if reason.is_empty() => "Pi gave no reason".to_owned(),
+            reason => reason,
         }
     }
-    let sessions = root.join("sessions");
-    fs::create_dir_all(&sessions)
-        .with_context(|| format!("create the Pi session directory {}", sessions.display()))?;
-    Ok(())
+}
+
+/// How every chat starts Pi. A model chosen for a new chat overrides Pi's
+/// configured default for its first session only. The chat's folder comes from
+/// the agent's own work, so Pi takes no settings, tools or packages from it.
+fn pi_arguments(sessions: &Path, session_id: &str, initial_model: Option<PiModel>) -> Vec<String> {
+    let sessions = sessions.to_string_lossy();
+    let mut arguments: Vec<String> = [
+        "--mode",
+        "rpc",
+        "--no-approve",
+        "--append-system-prompt",
+        PI_INSTRUCTIONS_PATH,
+        "--session-dir",
+        &*sessions,
+        "--session-id",
+        session_id,
+    ]
+    .map(str::to_owned)
+    .into();
+    if let Some(model) = initial_model {
+        arguments.extend([
+            "--provider".to_owned(),
+            model.provider,
+            "--model".to_owned(),
+            model.id,
+        ]);
+    }
+    arguments
+}
+
+/// The send time in front also keeps a message that starts with `/` from being
+/// taken as one of Pi's own commands.
+fn prompt(id: String, text: &str) -> Result<Value> {
+    Ok(serde_json::to_value(PiCommand::Prompt {
+        id,
+        message: message_with_send_time(text, now_unix_ms()),
+        streaming_behavior: PiStreamingBehavior::Steer,
+    })?)
+}
+
+/// `text` with the full stop that lets another sentence follow it.
+fn sentence(text: &str) -> String {
+    if text.ends_with(['.', '!', '?']) {
+        text.to_owned()
+    } else {
+        format!("{text}.")
+    }
 }
 
 #[cfg(test)]
@@ -527,23 +654,38 @@ mod tests {
             .expect("Pi model is catalogued");
         let process =
             AgentProcess::start(std::process::Command::new("/bin/cat"), Backend::Pi).unwrap();
-        let client = PiClient {
-            process,
-            stream: PiStream::default(),
-            model,
-            session_id: "00000000-0000-0000-0000-000000000001".to_owned(),
-            ready: true,
-            turn_active: false,
-            current_model: None,
-            available_models: Vec::new(),
-            pending_model_request_id: None,
-            aborted_by_mutator: false,
-            next_request_id: 1,
-            prompt_request_id: None,
-            pending_steer_request_id: None,
-        };
+        let client = PiClient::test_pi_client(process, model);
         let chat = ConversationCore::new(ChatAgent::chosen(model));
         (client, chat)
+    }
+
+    #[test]
+    fn every_start_hands_over_the_instructions_and_trusts_nothing_in_the_chats_folder() {
+        let sessions = Path::new("/home/person/.pi/agent/sessions");
+        let resumed = pi_arguments(sessions, "session", None);
+        for pair in [
+            ["--append-system-prompt", PI_INSTRUCTIONS_PATH],
+            ["--session-dir", "/home/person/.pi/agent/sessions"],
+            ["--session-id", "session"],
+        ] {
+            assert!(
+                resumed.windows(2).any(|window| window == pair),
+                "{resumed:?}"
+            );
+        }
+        assert!(resumed.iter().any(|argument| argument == "--no-approve"));
+        assert!(!resumed.iter().any(|argument| argument == "--model"));
+        let chosen = PiModel {
+            provider: "local".to_owned(),
+            id: "one".to_owned(),
+            name: "One".to_owned(),
+        };
+        let started = pi_arguments(sessions, "session", Some(chosen));
+        assert_eq!(started[..resumed.len()], resumed);
+        assert_eq!(
+            started[resumed.len()..],
+            ["--provider", "local", "--model", "one"]
+        );
     }
 
     #[test]
@@ -748,26 +890,5 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["Pi model: Second", "Pi model: First"]
         );
-    }
-
-    #[test]
-    fn pi_config_files_are_optional_and_sessions_are_always_ready() {
-        let temporary = tempfile::tempdir().unwrap();
-        let source = temporary.path().join("agent");
-        let root = temporary.path().join("private-agent");
-        fs::create_dir_all(&source).unwrap();
-        fs::create_dir_all(&root).unwrap();
-
-        seed_pi_agent_state(&source, &root).unwrap();
-        assert!(root.join("sessions").is_dir());
-        assert!(!root.join("models.json").exists());
-
-        seeddesk_atomic_file::write(source.join("models.json"), b"{}\n").unwrap();
-        seeddesk_atomic_file::write(source.join("settings.json"), b"{\"defaultModel\":\"m\"}\n")
-            .unwrap();
-        seed_pi_agent_state(&source, &root).unwrap();
-        assert_eq!(fs::read(root.join("models.json")).unwrap(), b"{}\n");
-        assert!(root.join("settings.json").is_file());
-        assert!(!root.join("auth.json").exists());
     }
 }

@@ -5,27 +5,68 @@
 use serde::Serialize;
 use serde_json::Value;
 
-/// The endpoint provider name older Pi configurations seeded for Mutator
-/// chats. Pi's own `models.json` is copied as the person wrote it, so this
-/// name seeds no configuration.
-pub const PI_PROVIDER_NAME: &str = "seeddesk-local";
+/// The oldest Pi release a chat can run on: the first whose `agent_settled`
+/// says whether the run was stopped. It also has the built-in MCP client, the
+/// exposure of single tools and the prompt dispositions this client relies on.
+pub const PI_MINIMUM_VERSION: [u32; 3] = [1, 1, 0];
 
-/// The environment variable older endpoint configurations interpolated the
-/// endpoint key from inside `models.json`.
-pub const PI_API_KEY_ENV: &str = "SEEDDESK_PI_API_KEY";
+/// Where the sandbox shows Pi its developer instructions.
+pub const PI_INSTRUCTIONS_PATH: &str = "/run/seeddesk-mutator-instructions";
+
+/// The most models kept from one list: room for the catalogs of several hosted
+/// providers beside the person's own models. Every chat snapshot carries them.
+const MAX_MODELS: usize = 1024;
+
+/// The release `pi --version` names, or `None` for any other text. A
+/// prerelease counts as the release it leads to.
+pub fn pi_release(text: &str) -> Option<[u32; 3]> {
+    let text = text.trim();
+    let version = text.strip_prefix("pi ").unwrap_or(text);
+    if version.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let core = version
+        .split_once(['-', '+'])
+        .map_or(version, |(core, _)| core);
+    let mut parts = core.split('.').map(|part| {
+        part.bytes()
+            .all(|byte| byte.is_ascii_digit())
+            .then(|| part.parse().ok())
+            .flatten()
+    });
+    let release = [parts.next()??, parts.next()??, parts.next()??];
+    parts.next().is_none().then_some(release)
+}
+
+/// A question an extension of Pi asks the person, which blocks Pi until it is
+/// answered. Notifications and status updates use the same record and expect
+/// no answer.
+pub fn pi_dialog_request_id(message: &Value) -> Option<&str> {
+    if message.get("type").and_then(Value::as_str) != Some(PI_DIALOG_REQUEST)
+        || !matches!(
+            message.get("method").and_then(Value::as_str),
+            Some("select" | "confirm" | "input" | "editor")
+        )
+    {
+        return None;
+    }
+    message.get("id").and_then(Value::as_str)
+}
+
+pub const PI_DIALOG_REQUEST: &str = "extension_ui_request";
 
 /// One command record sent to Pi on stdin.
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum PiCommand {
-    /// A user message. `streaming_behavior` joins the turn already running
-    /// (`"steer"`); it is absent only when no turn runs, where Pi starts a
-    /// new one.
+    /// A user message. It joins the run already under way, and starts one
+    /// when Pi is idle. Without a streaming behaviour Pi refuses a message that
+    /// meets a run, which also lasts through its retry pauses and compaction.
     Prompt {
         id: String,
         message: String,
-        #[serde(rename = "streamingBehavior", skip_serializing_if = "Option::is_none")]
-        streaming_behavior: Option<String>,
+        #[serde(rename = "streamingBehavior")]
+        streaming_behavior: PiStreamingBehavior,
     },
     /// Ends the run under way.
     Abort { id: String },
@@ -40,6 +81,13 @@ pub enum PiCommand {
         #[serde(rename = "modelId")]
         model_id: String,
     },
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PiStreamingBehavior {
+    /// Delivered before the run's next model call.
+    Steer,
 }
 
 /// One model Pi offers, as its RPC names it. Names are display text and never
@@ -96,7 +144,6 @@ fn bounded_model_field(value: &str) -> Option<&str> {
 /// The chat models a `get_available_models` answer offers, in Pi's order and
 /// without duplicates. Image and classifier entries cannot answer a chat.
 pub fn pi_available_models(data: &Value) -> Vec<PiModel> {
-    const MAX_MODELS: usize = 128;
     let Some(entries) = data.get("models").and_then(Value::as_array) else {
         return Vec::new();
     };
@@ -128,18 +175,19 @@ pub fn pi_available_models(data: &Value) -> Vec<PiModel> {
 /// Chat models from `pi --list-models`, whose table names a provider and
 /// model on each row. The CLI has no display names, so each model's name is
 /// its ID; the RPC `get_available_models` answer supplies names once a session
-/// runs.
+/// runs. Without the table's header the output is a message, such as that no
+/// model is available, and names none.
 pub fn pi_models_from_list(stdout: &str) -> Vec<PiModel> {
-    const MAX_MODELS: usize = 128;
     let mut models: Vec<PiModel> = Vec::new();
-    for line in stdout.lines() {
+    let rows = stdout
+        .lines()
+        .skip_while(|line| !line.split_whitespace().take(2).eq(["provider", "model"]))
+        .skip(1);
+    for line in rows {
         let mut fields = line.split_whitespace();
         let (Some(provider), Some(id)) = (fields.next(), fields.next()) else {
             continue;
         };
-        if provider.eq_ignore_ascii_case("provider") && id == "model" {
-            continue;
-        }
         let Some(provider) = bounded_model_field(provider) else {
             continue;
         };
@@ -169,6 +217,8 @@ pub fn pi_models_from_list(stdout: &str) -> Vec<PiModel> {
 /// through the session event stream instead.
 #[derive(serde::Deserialize)]
 pub struct PiResponse {
+    /// Absent when Pi could not read the command it answers.
+    #[serde(default)]
     pub id: String,
     #[serde(default)]
     pub command: String,
@@ -180,41 +230,63 @@ pub struct PiResponse {
     pub error: Option<String>,
 }
 
-/// Provider-reported usage carried by session events. A local endpoint often
-/// reports nothing until the response completes.
-#[derive(Default, serde::Deserialize)]
-pub struct PiUsage {
-    #[serde(default, rename = "totalTokens")]
-    pub total_tokens: Option<u64>,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn prompt_serializes_with_only_the_fields_the_wire_names() {
+    fn every_prompt_says_that_it_may_join_a_run() {
         let command = PiCommand::Prompt {
             id: "seeddesk-1".to_owned(),
             message: "hello".to_owned(),
-            streaming_behavior: None,
+            streaming_behavior: PiStreamingBehavior::Steer,
         };
         let value = serde_json::to_value(&command).expect("serialize the prompt");
         assert_eq!(value["type"], "prompt");
         assert_eq!(value["id"], "seeddesk-1");
         assert_eq!(value["message"], "hello");
-        assert!(value.get("streamingBehavior").is_none());
+        assert_eq!(value["streamingBehavior"], "steer");
     }
 
     #[test]
-    fn a_steered_prompt_names_its_streaming_behavior() {
-        let command = PiCommand::Prompt {
-            id: "seeddesk-2".to_owned(),
-            message: "wait".to_owned(),
-            streaming_behavior: Some("steer".to_owned()),
+    fn a_release_is_read_from_every_form_pi_prints() {
+        for (text, release) in [
+            ("1.12.0", Some([1, 12, 0])),
+            ("pi 1.1.0\n", Some([1, 1, 0])),
+            ("1.1.0-beta.2", Some([1, 1, 0])),
+            ("1.2.3+build", Some([1, 2, 3])),
+            ("1.2", None),
+            ("1.2.3.4", None),
+            ("1.+2.3", None),
+            ("1..3", None),
+            ("1.2.3 warning", None),
+            ("", None),
+        ] {
+            assert_eq!(pi_release(text), release, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn only_dialogs_are_questions_that_block_pi() {
+        let request = |method: &str| {
+            serde_json::json!({
+                "type": "extension_ui_request",
+                "id": "uuid-1",
+                "method": method,
+            })
         };
-        let value = serde_json::to_value(&command).expect("serialize the steered prompt");
-        assert_eq!(value["streamingBehavior"], "steer");
+        for method in ["select", "confirm", "input", "editor"] {
+            assert_eq!(pi_dialog_request_id(&request(method)), Some("uuid-1"));
+        }
+        for method in [
+            "notify",
+            "setStatus",
+            "setWidget",
+            "setTitle",
+            "set_editor_text",
+        ] {
+            assert_eq!(pi_dialog_request_id(&request(method)), None, "{method}");
+        }
     }
 
     #[test]
@@ -242,6 +314,19 @@ mod tests {
         assert_eq!(models[0].id, "gufo/qwen4-35b-a3b");
         assert_eq!(models[0].label(), "gufo/qwen4-35b-a3b · strix-2");
         assert!(pi_models_from_list("provider model\n").is_empty());
+    }
+
+    #[test]
+    fn a_message_instead_of_a_table_names_no_models() {
+        let message = "No models available. Use /login to log into a provider via OAuth or API \
+                       key. See:\n  /opt/pi/docs/providers.md\n  /opt/pi/docs/models.md\n";
+        assert!(pi_models_from_list(message).is_empty());
+        // Text before the table is no row of it.
+        let models = pi_models_from_list(&format!(
+            "{message}provider  model  context\nlocal     one    64K\n"
+        ));
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].label(), "one · local");
     }
 
     #[test]

@@ -1,47 +1,148 @@
-//! Turns Pi's session events into Mutator transcript updates. The wire
-//! records are delta-only: a live display buffers the deltas, and completed
-//! content replaces them when an `*_end` or `message_end` arrives. Text
-//! content blocks in one turn share one answer item; thinking stays separate.
+//! Turns Pi's session events into Mutator transcript updates and keeps what
+//! decides how a turn ended.
+//!
+//! One message to Pi starts a run of several model answers: each round of tools
+//! is followed by another, a failed call is retried after a pause, and a long
+//! conversation is compacted at the end. Only `agent_settled` says that nothing
+//! more follows by itself. How the run ended stands in the last assistant
+//! message before it. Streamed deltas are provisional: an assistant message's
+//! `message_end` carries its final content.
 
 use crate::ConversationCore;
-use anyhow::Result;
+use anyhow::{ensure, Result};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
+/// How a settled Pi run ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PiRunOutcome {
+    Completed,
+    /// The model reached its output limit in the middle of its last answer.
+    CutOff,
+    Stopped,
+    /// The last call to the model service failed, with what Pi says about it.
+    Failed(String),
+    /// The run ended before the model service was asked.
+    NoAnswer,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PiUpdate {
     None,
-    Ready,
+    /// A run or one of its rounds began. The model service has not answered yet.
+    Began,
     Delta {
         bytes: usize,
     },
-    /// The agent produced something other than a delta of answer text: a
-    /// completed block, or a progress line it wrote while working.
+    /// The model answered something other than a delta of answer text.
     Output,
-    TurnCompleted,
-    TurnFailed {
-        detail: String,
-    },
+    /// A line about tools, retries or compaction changed.
+    Progress,
+    /// Pi does nothing more until it gets another message.
+    Settled(PiRunOutcome),
+}
+
+/// One thinking block of the current message.
+#[derive(Default)]
+struct Thinking {
+    text: String,
+    shown: String,
+}
+
+struct RunningTool {
+    item: String,
+    description: String,
 }
 
 pub struct PiStream {
-    /// Descriptions captured when a tool starts, so end events that omit
-    /// `args` still name the bash command or file path.
-    tools: std::collections::BTreeMap<String, String>,
+    /// Tool calls Pi is executing, by their identity. An end event omits the
+    /// arguments, so the start event's description is kept for it.
+    tools: BTreeMap<String, RunningTool>,
     /// Distinguishes transcript items from earlier provider processes.
     session: String,
-    /// Text content blocks for the current turn, keyed by Pi's content index.
-    text_turn: Option<u64>,
-    text_blocks: std::collections::BTreeMap<u64, String>,
+    /// The turn the counters below belong to.
+    turn: Option<u64>,
+    /// Counts the assistant messages of a turn. Pi numbers content blocks from
+    /// zero in each of them, so a block is named by both numbers.
+    message: u64,
+    text_blocks: BTreeMap<u64, String>,
+    thinking: BTreeMap<u64, Thinking>,
+    /// Counts series of retries and compactions, which get one line each.
+    retries: u64,
+    compactions: u64,
+    /// True from a run's first `agent_start` until it settles. Pi announces
+    /// every retry with another `agent_start`.
+    run_active: bool,
+    outcome: Option<PiRunOutcome>,
 }
 
 impl Default for PiStream {
     fn default() -> Self {
         Self {
-            tools: std::collections::BTreeMap::new(),
+            tools: BTreeMap::new(),
             session: uuid::Uuid::new_v4().simple().to_string(),
-            text_turn: None,
-            text_blocks: std::collections::BTreeMap::new(),
+            turn: None,
+            message: 0,
+            text_blocks: BTreeMap::new(),
+            thinking: BTreeMap::new(),
+            retries: 0,
+            compactions: 0,
+            run_active: false,
+            outcome: None,
         }
     }
+}
+
+/// Whether `message` shows that Pi or its model service is working on the
+/// turn. A command's answer, a started round, a failed call and a pause before
+/// the next one do not: a service that never answers produces them as well.
+pub fn pi_message_is_turn_activity(message: &Value) -> bool {
+    match event_type(message) {
+        "message_update" => is_model_content(message),
+        "message_end" => {
+            is_assistant(message)
+                && !matches!(
+                    message
+                        .pointer("/message/stopReason")
+                        .and_then(Value::as_str),
+                    Some("error" | "aborted")
+                )
+        }
+        "compaction_end" => message.get("errorMessage").is_none(),
+        "tool_execution_start"
+        | "tool_execution_update"
+        | "tool_execution_end"
+        | "compaction_start" => true,
+        _ => pi_message_ends_turn(message),
+    }
+}
+
+pub fn pi_message_ends_turn(message: &Value) -> bool {
+    event_type(message) == "agent_settled"
+}
+
+fn event_type(record: &Value) -> &str {
+    record
+        .get("type")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+}
+
+fn is_assistant(record: &Value) -> bool {
+    record.pointer("/message/role").and_then(Value::as_str) == Some("assistant")
+}
+
+/// Whether a `message_update` carries a part of an answer: text, thinking or a
+/// tool call.
+fn is_model_content(record: &Value) -> bool {
+    record
+        .pointer("/assistantMessageEvent/type")
+        .and_then(Value::as_str)
+        .is_some_and(|kind| {
+            ["text_", "thinking_", "toolcall_"]
+                .iter()
+                .any(|prefix| kind.starts_with(prefix))
+        })
 }
 
 impl PiStream {
@@ -49,11 +150,31 @@ impl PiStream {
         format!("pi-{}-{}-{}-{}", self.session, kind, turn_epoch, suffix)
     }
 
-    fn ensure_text_turn(&mut self, turn_epoch: u64) {
-        if self.text_turn != Some(turn_epoch) {
-            self.text_turn = Some(turn_epoch);
+    fn enter_turn(&mut self, turn_epoch: u64) {
+        if self.turn != Some(turn_epoch) {
+            self.turn = Some(turn_epoch);
+            self.message = 0;
+            self.retries = 0;
+            self.compactions = 0;
             self.text_blocks.clear();
+            self.thinking.clear();
         }
+    }
+
+    /// True while Pi executes a tool, which explains a long silence.
+    pub fn awaits_tool_results(&self) -> bool {
+        !self.tools.is_empty()
+    }
+
+    pub fn run_active(&self) -> bool {
+        self.run_active
+    }
+
+    /// Forget the run under way, as a turn that ended without settling must.
+    pub fn reset_run(&mut self) {
+        self.tools.clear();
+        self.run_active = false;
+        self.outcome = None;
     }
 
     pub fn apply(
@@ -62,58 +183,97 @@ impl PiStream {
         chat: &mut ConversationCore,
         turn_epoch: u64,
     ) -> Result<PiUpdate> {
-        let kind = record.get("type").and_then(Value::as_str).unwrap_or("");
-        match kind {
-            // Pi announces an unprompted turn before its first content delta. Mutator assigns
-            // the turn epoch when it first observes activity, so these events must arrive before
-            // that delta to keep all transcript items in the same turn.
-            "agent_start" | "turn_start" | "text_start" | "thinking_start" => Ok(PiUpdate::Output),
-            "message_update" => self.message_update(record, chat, turn_epoch),
-            "tool_execution_start" | "tool_execution_update" | "tool_execution_end" => {
-                let id = record
-                    .get("toolCallId")
-                    .and_then(Value::as_str)
-                    .unwrap_or("call");
-                let description = if kind == "tool_execution_end" {
-                    self.tools
-                        .remove(id)
-                        .unwrap_or_else(|| tool_description(record))
-                } else {
-                    let description = tool_description(record);
-                    self.tools.insert(id.to_owned(), description.clone());
-                    description
-                };
-                let text = match kind {
-                    "tool_execution_start" => format!("Running {description}"),
-                    "tool_execution_update" => format!("Updating {description}"),
-                    _ => {
-                        let failed = record
-                            .get("isError")
-                            .and_then(Value::as_bool)
-                            .unwrap_or(false);
-                        if failed {
-                            format!("{description} failed")
-                        } else {
-                            format!("{description} done")
-                        }
-                    }
-                };
-                chat.show_progress_line(&self.item_id("tool", turn_epoch, id), &text);
-                Ok(PiUpdate::Output)
-            }
-            "turn_end" | "agent_settled" => {
-                if kind == "agent_settled"
-                    && record
-                        .get("aborted")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false)
-                {
-                    Ok(PiUpdate::TurnFailed {
-                        detail: "the Pi run ended before finishing".to_owned(),
-                    })
-                } else {
-                    Ok(PiUpdate::TurnCompleted)
+        self.enter_turn(turn_epoch);
+        match event_type(record) {
+            // Pi announces an unprompted turn before its first content. Mutator
+            // assigns the turn epoch when it first observes activity, so these
+            // events must begin the turn to keep all its items in one epoch.
+            "agent_start" => {
+                if !self.run_active {
+                    self.run_active = true;
+                    self.outcome = None;
                 }
+                Ok(PiUpdate::Began)
+            }
+            "turn_start" => Ok(PiUpdate::Began),
+            "message_start" if is_assistant(record) => {
+                // The model is asked again only once every tool has answered.
+                self.tools.clear();
+                Ok(PiUpdate::None)
+            }
+            "message_update" => self.message_update(record, chat, turn_epoch),
+            "message_end" if is_assistant(record) => self.message_end(record, chat, turn_epoch),
+            "tool_execution_start" => self.tool_started(record, chat, turn_epoch),
+            "tool_execution_end" => self.tool_ended(record, chat, turn_epoch),
+            "auto_retry_start" => {
+                let text = format!(
+                    "The model service did not answer. Pi tries again in {} (attempt {} of {}): {}",
+                    seconds(record),
+                    count(record, "attempt"),
+                    count(record, "maxAttempts"),
+                    quoted(record, "errorMessage"),
+                );
+                self.show_retry(&text, chat, turn_epoch)
+            }
+            "auto_retry_end" => {
+                let attempts = match count(record, "attempt") {
+                    1 => "1 attempt".to_owned(),
+                    attempts => format!("{attempts} attempts"),
+                };
+                let text = if record.get("success").and_then(Value::as_bool) == Some(true) {
+                    format!("The model service answered again after {attempts}.")
+                } else {
+                    format!("Pi stopped trying again after {attempts}.")
+                };
+                let update = self.show_retry(&text, chat, turn_epoch);
+                self.retries += 1;
+                update
+            }
+            "compaction_start" => self.show_compaction(
+                "Pi is summarizing the earlier conversation to make room for more work.",
+                chat,
+                turn_epoch,
+            ),
+            "summarization_retry_scheduled" => {
+                let text = format!(
+                    "Pi could not summarize the earlier conversation and tries again in {} \
+                     (attempt {} of {}): {}",
+                    seconds(record),
+                    count(record, "attempt"),
+                    count(record, "maxAttempts"),
+                    quoted(record, "errorMessage"),
+                );
+                self.show_compaction(&text, chat, turn_epoch)
+            }
+            "compaction_end" => {
+                let text = if record.get("errorMessage").is_some() {
+                    format!(
+                        "Pi could not summarize the earlier conversation: {}",
+                        quoted(record, "errorMessage")
+                    )
+                } else if record.get("aborted").and_then(Value::as_bool) == Some(true) {
+                    "Pi stopped summarizing the earlier conversation.".to_owned()
+                } else {
+                    "Pi summarized the earlier conversation to make room for more work. The \
+                     Mutator transcript is unchanged."
+                        .to_owned()
+                };
+                let update = self.show_compaction(&text, chat, turn_epoch);
+                self.compactions += 1;
+                update
+            }
+            "agent_settled" => {
+                self.complete_message(chat, turn_epoch)?;
+                let outcome = self.outcome.take();
+                self.reset_run();
+                // A run stopped in a retry pause ends with the failed answer
+                // before the pause, so Pi's own word comes first.
+                let stopped = record.get("aborted").and_then(Value::as_bool) == Some(true);
+                Ok(PiUpdate::Settled(if stopped {
+                    PiRunOutcome::Stopped
+                } else {
+                    outcome.unwrap_or(PiRunOutcome::NoAnswer)
+                }))
             }
             _ => Ok(PiUpdate::None),
         }
@@ -125,73 +285,264 @@ impl PiStream {
         chat: &mut ConversationCore,
         turn_epoch: u64,
     ) -> Result<PiUpdate> {
-        self.ensure_text_turn(turn_epoch);
-        let event = record.get("assistantMessageEvent");
+        if !is_model_content(record) {
+            return Ok(PiUpdate::None);
+        }
+        let event = &record["assistantMessageEvent"];
         let index = event
-            .and_then(|event| event.get("contentIndex"))
+            .get("contentIndex")
             .and_then(Value::as_u64)
             .unwrap_or(0);
-        match event
-            .and_then(|event| event.get("type"))
-            .and_then(Value::as_str)
-        {
-            Some("thinking_delta") => {
-                let delta = event
-                    .and_then(|event| event.get("delta"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                chat.append_assistant_delta(
-                    &self.item_id("thinking", turn_epoch, &index.to_string()),
-                    delta,
-                );
-                Ok(PiUpdate::Delta { bytes: delta.len() })
+        let part = |name: &str| event.get(name).and_then(Value::as_str).unwrap_or_default();
+        match event_type(event) {
+            "thinking_delta" => {
+                self.thinking
+                    .entry(index)
+                    .or_default()
+                    .text
+                    .push_str(part("delta"));
+                self.show_thinking(index, false, chat, turn_epoch)?;
             }
-            Some("text_delta") => {
-                let delta = event
-                    .and_then(|event| event.get("delta"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
+            "thinking_end" => {
+                self.thinking.entry(index).or_default().text = part("content").to_owned();
+                self.show_thinking(index, true, chat, turn_epoch)?;
+            }
+            "text_delta" => {
+                // The thinking before an answer stands above it, complete.
+                self.show_all_thinking(chat, turn_epoch)?;
+                let delta = part("delta");
                 self.text_blocks.entry(index).or_default().push_str(delta);
-                chat.append_assistant_delta(&self.item_id("text", turn_epoch, "0"), delta);
-                Ok(PiUpdate::Delta { bytes: delta.len() })
-            }
-            Some("text_end") => {
-                let content = event
-                    .and_then(|event| event.get("content"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                self.text_blocks.insert(index, content.to_owned());
-                let text = self.text_blocks.values().cloned().collect::<String>();
-                chat.complete_assistant_item(&self.item_id("text", turn_epoch, "0"), &text);
-                Ok(PiUpdate::Output)
-            }
-            Some("thinking_end") => {
-                let content = event
-                    .and_then(|event| event.get("content"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                chat.complete_assistant_item(
-                    &self.item_id("thinking", turn_epoch, &index.to_string()),
-                    content,
+                let item = self.text_item(turn_epoch);
+                ensure!(
+                    chat.append_assistant_delta(&item, delta),
+                    "Pi output could not be committed to the durable transcript"
                 );
-                Ok(PiUpdate::Output)
+                return Ok(PiUpdate::Delta { bytes: delta.len() });
             }
-            Some("error") => {
-                let detail = event
-                    .and_then(|event| event.get("error"))
-                    .and_then(Value::as_str)
-                    .or_else(|| {
-                        event
-                            .and_then(|event| event.get("reason"))
-                            .and_then(Value::as_str)
-                    })
-                    .unwrap_or("the Pi model service ended the stream with an error")
-                    .to_owned();
-                Ok(PiUpdate::TurnFailed { detail })
+            "text_end" => {
+                self.text_blocks.insert(index, part("content").to_owned());
             }
-            _ => Ok(PiUpdate::None),
+            _ => {}
         }
+        Ok(PiUpdate::Output)
     }
+
+    /// Takes the finished message's own content, which replaces everything
+    /// streamed for it, and remembers how it ended.
+    fn message_end(
+        &mut self,
+        record: &Value,
+        chat: &mut ConversationCore,
+        turn_epoch: u64,
+    ) -> Result<PiUpdate> {
+        let message = &record["message"];
+        let content = message
+            .get("content")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        if content.iter().any(|block| event_type(block) == "text") {
+            self.text_blocks.clear();
+        }
+        for (index, block) in (0_u64..).zip(content) {
+            let part = |name: &str| block.get(name).and_then(Value::as_str).unwrap_or_default();
+            match event_type(block) {
+                "text" => {
+                    self.text_blocks.insert(index, part("text").to_owned());
+                }
+                "thinking" => {
+                    self.thinking.entry(index).or_default().text = part("thinking").to_owned();
+                }
+                _ => {}
+            }
+        }
+        self.complete_message(chat, turn_epoch)?;
+        let outcome = match message.get("stopReason").and_then(Value::as_str) {
+            Some("error") => PiRunOutcome::Failed(
+                message
+                    .get("errorMessage")
+                    .and_then(Value::as_str)
+                    .map(|detail| one_line(detail, MAX_ERROR_BYTES))
+                    .filter(|detail| !detail.is_empty())
+                    .unwrap_or_else(|| "no reason was given".to_owned()),
+            ),
+            Some("aborted") => PiRunOutcome::Stopped,
+            Some("length") => PiRunOutcome::CutOff,
+            _ => PiRunOutcome::Completed,
+        };
+        let answered = matches!(outcome, PiRunOutcome::Completed | PiRunOutcome::CutOff);
+        self.outcome = Some(outcome);
+        Ok(if answered {
+            PiUpdate::Output
+        } else {
+            PiUpdate::None
+        })
+    }
+
+    /// Completes what the current message shows, and moves on to the next one.
+    fn complete_message(&mut self, chat: &mut ConversationCore, turn_epoch: u64) -> Result<()> {
+        self.show_all_thinking(chat, turn_epoch)?;
+        let text = self.text_blocks.values().cloned().collect::<String>();
+        if !text.is_empty() {
+            let item = self.text_item(turn_epoch);
+            ensure!(
+                chat.complete_assistant_item(&item, &text),
+                "Pi output could not be committed to the durable transcript"
+            );
+        }
+        self.text_blocks.clear();
+        self.thinking.clear();
+        self.message += 1;
+        Ok(())
+    }
+
+    /// The text blocks of one message share one answer item.
+    fn text_item(&self, turn_epoch: u64) -> String {
+        self.item_id("text", turn_epoch, &self.message.to_string())
+    }
+
+    fn show_all_thinking(&mut self, chat: &mut ConversationCore, turn_epoch: u64) -> Result<()> {
+        let blocks: Vec<u64> = self.thinking.keys().copied().collect();
+        for index in blocks {
+            self.show_thinking(index, true, chat, turn_epoch)?;
+        }
+        Ok(())
+    }
+
+    /// Shows a thinking block as one progress line. Every change of a line
+    /// records its whole text, and local models think at length in small steps,
+    /// so an unfinished block is shown again only once it grew by a fraction of
+    /// itself.
+    fn show_thinking(
+        &mut self,
+        index: u64,
+        finished: bool,
+        chat: &mut ConversationCore,
+        turn_epoch: u64,
+    ) -> Result<()> {
+        const SMALLEST_STEP_BYTES: usize = 80;
+        let item = self.item_id("thinking", turn_epoch, &format!("{}-{index}", self.message));
+        let Some(block) = self.thinking.get_mut(&index) else {
+            return Ok(());
+        };
+        let text = block.text.trim();
+        let step = SMALLEST_STEP_BYTES.max(block.shown.len() / 4);
+        if text.is_empty()
+            || text == block.shown
+            || (!finished && text.len() < block.shown.len().saturating_add(step))
+        {
+            return Ok(());
+        }
+        ensure!(
+            chat.show_progress_line(&item, text),
+            "Pi output could not be committed to the durable transcript"
+        );
+        block.shown = text.to_owned();
+        Ok(())
+    }
+
+    fn tool_started(
+        &mut self,
+        record: &Value,
+        chat: &mut ConversationCore,
+        turn_epoch: u64,
+    ) -> Result<PiUpdate> {
+        let id = tool_call_id(record);
+        let tool = RunningTool {
+            item: self.tool_item(id, turn_epoch),
+            description: tool_description(record),
+        };
+        chat.show_progress_line(&tool.item, &format!("Running {}", tool.description));
+        self.tools.insert(id.to_owned(), tool);
+        Ok(PiUpdate::Progress)
+    }
+
+    fn tool_ended(
+        &mut self,
+        record: &Value,
+        chat: &mut ConversationCore,
+        turn_epoch: u64,
+    ) -> Result<PiUpdate> {
+        let id = tool_call_id(record);
+        let tool = self.tools.remove(id).unwrap_or_else(|| RunningTool {
+            item: self.tool_item(id, turn_epoch),
+            description: tool_description(record),
+        });
+        let failed = record.get("isError").and_then(Value::as_bool) == Some(true);
+        let result = if failed { "failed" } else { "done" };
+        chat.show_progress_line(&tool.item, &format!("{} {result}", tool.description));
+        Ok(PiUpdate::Progress)
+    }
+
+    /// Some model services number the calls of every answer from the start, so
+    /// the call's own identity is not enough to name its line.
+    fn tool_item(&self, id: &str, turn_epoch: u64) -> String {
+        self.item_id("tool", turn_epoch, &format!("{}-{id}", self.message))
+    }
+
+    fn show_retry(
+        &self,
+        text: &str,
+        chat: &mut ConversationCore,
+        turn_epoch: u64,
+    ) -> Result<PiUpdate> {
+        let item = self.item_id("retry", turn_epoch, &self.retries.to_string());
+        chat.show_progress_line(&item, text);
+        Ok(PiUpdate::Progress)
+    }
+
+    fn show_compaction(
+        &self,
+        text: &str,
+        chat: &mut ConversationCore,
+        turn_epoch: u64,
+    ) -> Result<PiUpdate> {
+        let item = self.item_id("compaction", turn_epoch, &self.compactions.to_string());
+        chat.show_progress_line(&item, text);
+        Ok(PiUpdate::Progress)
+    }
+}
+
+/// The longest error text of Pi or its model service a transcript line quotes.
+const MAX_ERROR_BYTES: usize = 600;
+
+fn tool_call_id(record: &Value) -> &str {
+    record
+        .get("toolCallId")
+        .and_then(Value::as_str)
+        .unwrap_or("call")
+}
+
+fn count(record: &Value, name: &str) -> u64 {
+    record.get(name).and_then(Value::as_u64).unwrap_or(1)
+}
+
+fn seconds(record: &Value) -> String {
+    match count(record, "delayMs").div_ceil(1000) {
+        1 => "1 second".to_owned(),
+        seconds => format!("{seconds} seconds"),
+    }
+}
+
+fn quoted(record: &Value, name: &str) -> String {
+    let text = record.get(name).and_then(Value::as_str).unwrap_or_default();
+    match one_line(text, MAX_ERROR_BYTES) {
+        text if text.is_empty() => "no reason was given".to_owned(),
+        text => text,
+    }
+}
+
+/// `text` on one line, cut after `limit` bytes.
+pub(super) fn one_line(text: &str, limit: usize) -> String {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.len() <= limit {
+        return text;
+    }
+    let mut end = limit;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…", &text[..end])
 }
 
 /// A short, human-readable description of a Pi tool call, including the
@@ -214,6 +565,7 @@ fn tool_description(record: &Value) -> String {
             .map(|command| format!("bash: {command}")),
         "read" => path.map(|path| format!("read {path}")),
         "edit" => path.map(|path| format!("edit {path}")),
+        "write" => path.map(|path| format!("write {path}")),
         _ => None,
     };
     let detail = detail.unwrap_or_else(|| {
@@ -253,6 +605,8 @@ mod tests {
         assert_eq!(tool_description(&read), "read src/main.rs");
         let edit = json!({"toolName": "edit", "args": {"file_path": "src/lib.rs"}});
         assert_eq!(tool_description(&edit), "edit src/lib.rs");
+        let write = json!({"toolName": "write", "args": {"path": "a.txt", "content": "secret"}});
+        assert_eq!(tool_description(&write), "write a.txt");
     }
 
     #[test]
@@ -345,19 +699,25 @@ mod tests {
     }
 
     #[test]
-    fn agent_start_marks_turn_activity_before_the_first_delta() {
+    fn a_started_run_begins_the_turn_before_the_first_content() {
         use crate::ConversationCore;
         use serde_json::json;
 
         let mut chat = ConversationCore::new(crate::ChatAgent::Mixed);
         let mut stream = PiStream::default();
-        for kind in ["agent_start", "turn_start", "text_start", "thinking_start"] {
+        for kind in ["agent_start", "turn_start"] {
             let update = stream.apply(&json!({"type": kind}), &mut chat, 0).unwrap();
-            assert!(
-                matches!(update, PiUpdate::Output),
-                "{kind} must mark turn activity"
-            );
+            assert_eq!(update, PiUpdate::Began, "{kind} must begin the turn");
         }
+        for kind in ["text_start", "thinking_start", "toolcall_start"] {
+            let record = json!({
+                "type": "message_update",
+                "assistantMessageEvent": {"type": kind, "contentIndex": 0},
+            });
+            let update = stream.apply(&record, &mut chat, 0).unwrap();
+            assert_eq!(update, PiUpdate::Output, "{kind} is the model's answer");
+        }
+        assert!(chat.messages.is_empty(), "nothing is shown before content");
     }
 
     #[test]

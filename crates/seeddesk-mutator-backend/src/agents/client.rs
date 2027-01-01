@@ -8,7 +8,7 @@ use super::{
     launch::{AgentExecutables, AgentLaunch, ProviderProcessLaunch},
     model::Backend,
     providers::codex::collaboration::codex_message_belongs_to_root,
-    providers::{ClaudeClient, CodexClient, GeminiClient, PiClient},
+    providers::{pi_message_ends_turn, ClaudeClient, CodexClient, GeminiClient, PiClient},
     transport::agent_message_is_turn_activity,
 };
 use crate::{
@@ -104,7 +104,18 @@ impl AgentClient {
                 .resumed_session_id
                 .as_deref()
                 .filter(|_| !client.ready()),
-            AgentClient::Pi(client) => (!client.ready).then_some(client.session_id.as_str()),
+            AgentClient::Pi(client) => {
+                (client.resumed && !client.ready).then_some(client.session_id.as_str())
+            }
+        }
+    }
+
+    /// `detail` of a process that ended, with the reason the provider itself
+    /// gave for a start that failed where it gives one.
+    pub fn ended_detail(&self, detail: String) -> String {
+        match self {
+            AgentClient::Pi(client) => client.ended_detail(detail),
+            AgentClient::Codex(_) | AgentClient::Claude(_) | AgentClient::Gemini(_) => detail,
         }
     }
 
@@ -118,7 +129,10 @@ impl AgentClient {
                 (Backend::Gemini, client.session_id.clone()?)
             }
             AgentClient::Gemini(_) => return None,
-            AgentClient::Pi(client) => (Backend::Pi, client.session_id.clone()),
+            // Pi creates the session before it answers. Until then there is
+            // nothing a later process could take up.
+            AgentClient::Pi(client) if client.ready => (Backend::Pi, client.session_id.clone()),
+            AgentClient::Pi(_) => return None,
         };
         Some(AgentSession {
             schema: CHAT_SIDECAR_SCHEMA,
@@ -355,19 +369,20 @@ impl AgentClient {
                     && agent_message_is_turn_activity(Backend::Codex, message)
             }
             AgentClient::Claude(_) => agent_message_is_turn_activity(Backend::Claude, message),
-            AgentClient::Pi(_) => false,
+            AgentClient::Pi(_) => agent_message_is_turn_activity(Backend::Pi, message),
             AgentClient::Gemini(client) => client.is_turn_activity(message),
         }
     }
 
-    /// True when waiting on explicit tool lifecycles rather than the model service: Claude and
-    /// Gemini report tool start/completion, whereas Codex can leave a terminal command running
+    /// True when waiting on explicit tool lifecycles rather than the model service: Claude, Gemini
+    /// and Pi report tool start/completion, whereas Codex can leave a terminal command running
     /// after its model moved on.
     pub fn awaits_tool_results(&self) -> bool {
         match self {
             AgentClient::Claude(client) => client.stream.awaits_tool_results(),
             AgentClient::Gemini(client) => client.stream.awaits_tool_results(),
-            AgentClient::Codex(_) | AgentClient::Pi(_) => false,
+            AgentClient::Pi(client) => client.stream.awaits_tool_results(),
+            AgentClient::Codex(_) => false,
         }
     }
 
@@ -378,7 +393,7 @@ impl AgentClient {
                     && message.get("method").and_then(Value::as_str) == Some("turn/completed")
             }
             AgentClient::Claude(_) => message.get("type").and_then(Value::as_str) == Some("result"),
-            AgentClient::Pi(_) => false,
+            AgentClient::Pi(_) => pi_message_ends_turn(message),
             AgentClient::Gemini(client) => client.is_terminal_turn_message(message),
         }
     }
@@ -416,7 +431,7 @@ impl AgentClient {
 
     pub fn clear_turn(&mut self) {
         match self {
-            AgentClient::Pi(client) => client.turn_active = false,
+            AgentClient::Pi(client) => client.clear_turn(),
             AgentClient::Codex(client) => {
                 client.turn_active = false;
                 client.turn_id = None;

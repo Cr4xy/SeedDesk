@@ -47,10 +47,16 @@
   "setup.instructions.codex": "Install Codex CLI as https://learn.chatgpt.com/docs/codex/cli describes and sign in using codex login. Leave the path empty for automatic discovery.",
   "setup.instructions.claude": "Install Claude Code using https://claude.ai/install.sh. Sign in using claude auth login.",
   "setup.instructions.gemini": "Install Antigravity CLI (agy) as https://antigravity.google/docs/getting-started/?tab=cli describes and sign in using agy acp --login. Leave the path empty for automatic discovery.",
+  "setup.instructions.pi": "Install the Pi coding agent with npm install -g @earendil-works/pi-coding-agent, then set up your model service in Pi: its address, its API key and its models go into ~/.pi/agent/models.json. Mutator chats use Pi’s API keys, not its account sign-ins.",
   "notice.codex_compatibility": "The local Codex check failed. Check the selected version in Settings → Providers and update Codex or Mutator. Other features remain available.",
   "setup.claude_too_old": "The Mutator needs Claude Code {minimum} or newer, and this one is {version}. Update it with claude update, then check again in Settings → Providers.",
   "setup.gemini_too_old_to_sign_in": "Signing in to Gemini needs Antigravity CLI {minimum} or newer, and this one is {version}. Update it with agy update, then sign in again.",
   "setup.gemini_too_old_for_quarantine": "A Quarantine review needs Antigravity CLI {minimum} or newer, and this one is {version}. Update it with agy update, then start the review again.",
+  "setup.pi_too_old": "The Mutator needs Pi {minimum} or newer, and this one is {version}. Update it with npm install -g @earendil-works/pi-coding-agent, then check again in Settings → Providers.",
+  "setup.pi_own_installer": "{path} is the Pi that Pi’s own installer keeps in ~/.pi/agent/install. Mutator chats cannot start it, because that folder stays hidden from them. Install Pi with npm install -g @earendil-works/pi-coding-agent, then check again in Settings → Providers.",
+  "setup.pi_no_models": "Pi found no model it can use in a Mutator chat. First configure Pi's endpoint in ~/.pi/agent/models.json with its address, API key and models, then check again in Settings → Providers.",
+  "setup.pi_sign_ins_left_out": "Mutator chats cannot use your Pi sign-in for: {providers}. They take only API keys, not account sign-ins or keys that a command looks up. To use these models here, write an API key into ~/.pi/agent/auth.json.",
+  "setup.pi_model_key_left_out": "An API key in ~/.pi/agent/models.json comes from a command, which Mutator chats cannot run. Write the key itself there to use its models.",
   "git_identity.missing_both": "Git does not know your name and email address yet.",
   "git_identity.missing_name": "Git does not know your name yet.",
   "git_identity.missing_email": "Git does not know your email address yet.",
@@ -782,6 +788,5 @@
   "progress.Stopping the check…": "Stopping the check…",
   "progress.Switching the loop on…": "Switching the loop on…",
   "progress.Switching the loop off…": "Switching the loop off…",
-  "progress.Starting the next run…": "Starting the next run…",
-  "setup.instructions.pi": "Install the Pi coding agent with npm install -g @earendil-works/pi-coding-agent, then configure your OpenAI-compatible endpoint in ~/.pi/agent/models.json: its address, its API key and the models it serves. New chats start on Pi’s default model; choose another model from the chat’s Settings menu."
+  "progress.Starting the next run…": "Starting the next run…"
 }
