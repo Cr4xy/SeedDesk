@@ -184,6 +184,7 @@ pub fn transient_provider_error(detail: &str) -> bool {
         "connection closed",
         "connection terminated",
         "socket hang up",
+        "other side closed",
         "econnreset",
         "econnrefused",
         "etimedout",
