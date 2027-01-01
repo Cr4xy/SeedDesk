@@ -1,7 +1,6 @@
 // SeedDesk-written narrow bridge to the maintained system ZXing library.
 // SPDX-License-Identifier: MIT
 #include <ZXing/ReadBarcode.h>
-#include <algorithm>
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -13,9 +12,9 @@ namespace {
 using Results = decltype(ZXing::ReadBarcodes(std::declval<const ZXing::ImageView&>(),
                                            std::declval<const ZXing::ReaderOptions&>()));
 
-// ZXing 3.1 reports an empty but successfully decoded payload with isValid()==false.
-// Format and error distinguish that case from an actual decode failure.
-bool successfullyDecoded(const ZXing::Barcode& result)
+// Whether the code was read. Since ZXing 2.3.0 isValid() also refuses a code that holds nothing,
+// which is not an error: its format is known and no error is set.
+bool wasRead(const Results::value_type& result)
 {
     return result.format() != ZXing::BarcodeFormat::None && !result.error();
 }
@@ -23,20 +22,9 @@ bool successfullyDecoded(const ZXing::Barcode& result)
 struct Answer
 {
     Results results;
-    // Clean pure-image alternatives for ordinary entries that failed to decode.
-    Results pureResults;
     // The text sdqr_text gave out last; its view lasts until the next one or sdqr_free.
     std::string text;
 };
-
-const ZXing::Barcode& resultAt(const Answer& answer, size_t index)
-{
-    const auto& ordinary = answer.results[index];
-    if (!successfullyDecoded(ordinary) && index < answer.pureResults.size()) {
-        return answer.pureResults[index];
-    }
-    return ordinary;
-}
 }
 
 // Status: 0 success, 1 invalid args, 2 alloc, 3 decode error; C++ owns memory until sdqr_free,
@@ -63,20 +51,6 @@ extern "C" int sdqr_decode(const uint8_t* pixels, size_t length, int width, int 
         auto owned = std::make_unique<Answer>();
         owned->results = ZXing::ReadBarcodes(
             ZXing::ImageView(pixels, width, height, ZXing::ImageFormat::Lum), options);
-        if (std::any_of(owned->results.begin(), owned->results.end(),
-                        [](const auto& result) { return !successfullyDecoded(result); })) {
-            // Retry only an imperfect ordinary result. Keep the ordinary path unless the
-            // pure-image retry is complete and clean, preserving photos and multiple codes.
-            auto pureOptions = options;
-            pureOptions.setIsPure(true);
-            auto pure = ZXing::ReadBarcodes(
-                ZXing::ImageView(pixels, width, height, ZXing::ImageFormat::Lum), pureOptions);
-            if (pure.size() == owned->results.size() &&
-                std::all_of(pure.begin(), pure.end(),
-                            [](const auto& result) { return successfullyDecoded(result); })) {
-                owned->pureResults = std::move(pure);
-            }
-        }
         *answer = owned.release();
         return 0;
     } catch (const std::bad_alloc&) {
@@ -100,11 +74,11 @@ extern "C" int sdqr_at(const void* answer, size_t index, uint8_t* valid,
     *bytes = nullptr;
     *length = 0;
     try {
-        const auto& owned = *static_cast<const Answer*>(answer);
-        if (index >= owned.results.size())
+        const auto& results = static_cast<const Answer*>(answer)->results;
+        if (index >= results.size())
             return 1;
-        const auto& result = resultAt(owned, index);
-        if (successfullyDecoded(result)) {
+        const auto& result = results[index];
+        if (wasRead(result)) {
             const auto& payload = result.bytes();
             *valid = 1;
             *bytes = payload.data();
@@ -132,8 +106,8 @@ extern "C" int sdqr_text(void* answer, size_t index, uint8_t* valid, const uint8
         auto& owned = *static_cast<Answer*>(answer);
         if (index >= owned.results.size())
             return 1;
-        const auto& result = resultAt(owned, index);
-        if (successfullyDecoded(result) && result.contentType() != ZXing::ContentType::Binary) {
+        const auto& result = owned.results[index];
+        if (wasRead(result) && result.contentType() != ZXing::ContentType::Binary) {
             owned.text = result.text(ZXing::TextMode::Plain);
             *valid = 1;
             *bytes = reinterpret_cast<const uint8_t*>(owned.text.data());
