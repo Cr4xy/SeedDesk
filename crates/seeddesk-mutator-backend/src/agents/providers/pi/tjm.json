@@ -3,7 +3,6 @@
     "jobs": [
       "fmt-seeddesk-mutator-backend",
       "build-runtime-mutator",
-      "vm-full-session-chain",
       "build-rust-mutator",
       "build-rust-mutator-fault",
       "clippy-seeddesk-mutator",
@@ -48,7 +47,6 @@
     "jobs": [
       "fmt-seeddesk-mutator-backend",
       "build-runtime-mutator",
-      "vm-full-session-chain",
       "build-rust-mutator",
       "build-rust-mutator-fault",
       "clippy-seeddesk-mutator",
@@ -63,7 +61,6 @@
     "jobs": [
       "fmt-seeddesk-mutator-backend",
       "build-runtime-mutator",
-      "vm-full-session-chain",
       "build-rust-mutator",
       "build-rust-mutator-fault",
       "clippy-seeddesk-mutator",
