@@ -125,7 +125,7 @@ JOB_UMASK = 0o022
 # Uniform soft limits (nofile, core, stack in bytes; synced with sdscheduler/src/host.cpp and
 # verified by `machine_world`) applied regardless of caller.
 # Hard limits and memory-derived kernel limits (locked memory, processes) stay machine-specific.
-JOB_WORLD_LIMITS = {"nofile": 4096, "core": 0, "stack": 8 * 1024 * 1024}
+JOB_WORLD_LIMITS = {"nofile": 1024, "core": 0, "stack": 8 * 1024 * 1024}
 
 
 def limited_command(command: str) -> tuple[str, ...]:
