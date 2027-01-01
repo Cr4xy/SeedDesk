@@ -1553,7 +1553,7 @@ fn extract_client_version_query(query: Option<&str>) -> String {
 }
 
 fn is_allowed_forwarded_header(backend: Backend, lower: &str) -> bool {
-    if matches!(lower, "accept" | "user-agent") {
+    if backend != Backend::Pi && matches!(lower, "accept" | "user-agent") {
         return true;
     }
     match backend {
@@ -1953,7 +1953,11 @@ fn validate_tool_entry(
     };
     let tool_type = entries.iter().find(|(k, _)| k == "type").map(|(_, v)| v);
     match backend {
-        Backend::Pi => Ok(()),
+        // No Quarantine review runs on Pi, so none of its tools is known here.
+        Backend::Pi => Err(BodyRefusal {
+            part: part.to_owned(),
+            message: format!("`{part}`: not permitted (refused by SeedDesk's Quarantine)"),
+        }),
         Backend::Claude => match tool_type {
             None => Ok(()),
             Some(StrictJson::String(kind)) if kind == "custom" => Ok(()),
