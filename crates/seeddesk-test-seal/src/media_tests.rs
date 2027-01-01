@@ -1,8 +1,8 @@
 use super::{
-    assert_await_microphone_feed, clocked_pcm, facts, keep_file, keep_media_evidence, pcm_facts,
-    peak_level, playback_loopback_index, recorder_source_outputs, tone, wait_for, Process,
-    UnfedPcm, Wake, EVIDENCE_LOG_BYTES, EVIDENCE_PCM_BYTES, MIN_AWAIT_MICROPHONE_FRAMES,
-    PLAYBACK_LOOPBACK,
+    assert_await_microphone_feed, clocked_pcm, facts, keep_file, keep_media_evidence,
+    microphone_tone, pcm_facts, peak_level, playback_loopback_index, recorder_source_outputs, tone,
+    wait_for, Process, UnfedPcm, Wake, EVIDENCE_LOG_BYTES, EVIDENCE_PCM_BYTES,
+    MIN_AWAIT_MICROPHONE_FRAMES, PLAYBACK_LOOPBACK,
 };
 use crate::evidence::End;
 use serde_json::{json, Value};
@@ -199,6 +199,20 @@ fn clocked_pcm_resets_its_schedule_when_supply_or_wait_stalls_a_full_period() {
     assert_eq!(clock.delivered, samples);
     assert_eq!(clock.waits, [Duration::from_millis(100); 5]);
     assert_eq!(clock.elapsed, Duration::from_millis(850));
+}
+
+#[test]
+fn a_sparse_microphone_tone_window_still_proves_the_recorded_source() {
+    let mut pcm = microphone_tone(440.0, 28_800);
+    pcm.resize(48_000 * 4, 0);
+    assert!(
+        peak_level(&pcm, 440.0) > 9_000.0,
+        "a 60% tone window survives the 9000 witness at feed amplitude"
+    );
+    assert!(
+        peak_level(&pcm, 880.0) < 500.0,
+        "a different tone stays far below the 9000 tone threshold"
+    );
 }
 
 #[test]

@@ -930,7 +930,7 @@ impl Pulse {
             .custom_flags(libc::O_NONBLOCK)
             .open(&self.microphone)
             .expect("the real source owns its FIFO reader");
-        let samples = tone(frequency, frames);
+        let samples = microphone_tone(frequency, frames);
         let mut written = 0;
         let label = format!("Pulse consuming {frames} microphone frames at {frequency} Hz");
         let room = [Wake::write(&pipe), self.server.reports(), sampler.reports()];
@@ -1229,16 +1229,28 @@ fn recorder_source_outputs(
 #[path = "media_tests.rs"]
 mod tests;
 
-fn tone(frequency: f64, frames: usize) -> Vec<u8> {
+fn tone_with_amplitude(frequency: f64, frames: usize, amplitude: f64) -> Vec<u8> {
     (0..frames)
         .flat_map(|index| {
-            let sample = (10_000.0
+            let sample = (amplitude
                 * (index as f64 * frequency * std::f64::consts::TAU / 48_000.0).sin())
                 as i16;
             let bytes = sample.to_le_bytes();
             [bytes[0], bytes[1], bytes[0], bytes[1]]
         })
         .collect()
+}
+
+#[cfg(test)]
+fn tone(frequency: f64, frames: usize) -> Vec<u8> {
+    tone_with_amplitude(frequency, frames, 10_000.0)
+}
+
+/// The synthetic microphone's tone, loud enough that a complete one-second
+/// witness survives the real Pulse pipe source's scheduling gaps without
+/// exceeding i16 range or the shared producer's mixing headroom.
+fn microphone_tone(frequency: f64, frames: usize) -> Vec<u8> {
+    tone_with_amplitude(frequency, frames, 20_000.0)
 }
 
 pub fn level(pcm: &[u8], frequency: f64) -> f64 {
