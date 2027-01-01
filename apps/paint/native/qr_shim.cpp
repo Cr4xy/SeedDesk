@@ -1,6 +1,7 @@
 // SeedDesk-written narrow bridge to the maintained system ZXing library.
 // SPDX-License-Identifier: MIT
 #include <ZXing/ReadBarcode.h>
+#include <algorithm>
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -22,9 +23,20 @@ bool wasRead(const Results::value_type& result)
 struct Answer
 {
     Results results;
+    // Clean pure-image alternatives for ordinary entries that were not read.
+    Results pureResults;
     // The text sdqr_text gave out last; its view lasts until the next one or sdqr_free.
     std::string text;
 };
+
+const Results::value_type& resultAt(const Answer& answer, size_t index)
+{
+    const auto& ordinary = answer.results[index];
+    if (!wasRead(ordinary) && index < answer.pureResults.size()) {
+        return answer.pureResults[index];
+    }
+    return ordinary;
+}
 }
 
 // Status: 0 success, 1 invalid args, 2 alloc, 3 decode error; C++ owns memory until sdqr_free,
@@ -51,6 +63,22 @@ extern "C" int sdqr_decode(const uint8_t* pixels, size_t length, int width, int 
         auto owned = std::make_unique<Answer>();
         owned->results = ZXing::ReadBarcodes(
             ZXing::ImageView(pixels, width, height, ZXing::ImageFormat::Lum), options);
+        if (std::any_of(owned->results.begin(), owned->results.end(),
+                        [](const auto& result) { return !wasRead(result); })) {
+            // ZXing 3.x reports an empty code as a format error in the ordinary
+            // pass; a clean pure-image retry recovers it. Keep the ordinary path
+            // unless the pure retry is complete and clean, preserving photos and
+            // multiple codes.
+            auto pureOptions = options;
+            pureOptions.setIsPure(true);
+            auto pure = ZXing::ReadBarcodes(
+                ZXing::ImageView(pixels, width, height, ZXing::ImageFormat::Lum), pureOptions);
+            if (pure.size() == owned->results.size() &&
+                std::all_of(pure.begin(), pure.end(),
+                            [](const auto& result) { return wasRead(result); })) {
+                owned->pureResults = std::move(pure);
+            }
+        }
         *answer = owned.release();
         return 0;
     } catch (const std::bad_alloc&) {
@@ -74,10 +102,10 @@ extern "C" int sdqr_at(const void* answer, size_t index, uint8_t* valid,
     *bytes = nullptr;
     *length = 0;
     try {
-        const auto& results = static_cast<const Answer*>(answer)->results;
-        if (index >= results.size())
+        const auto& owned = *static_cast<const Answer*>(answer);
+        if (index >= owned.results.size())
             return 1;
-        const auto& result = results[index];
+        const auto& result = resultAt(owned, index);
         if (wasRead(result)) {
             const auto& payload = result.bytes();
             *valid = 1;
@@ -106,7 +134,7 @@ extern "C" int sdqr_text(void* answer, size_t index, uint8_t* valid, const uint8
         auto& owned = *static_cast<Answer*>(answer);
         if (index >= owned.results.size())
             return 1;
-        const auto& result = owned.results[index];
+        const auto& result = resultAt(owned, index);
         if (wasRead(result) && result.contentType() != ZXing::ContentType::Binary) {
             owned.text = result.text(ZXing::TextMode::Plain);
             *valid = 1;
