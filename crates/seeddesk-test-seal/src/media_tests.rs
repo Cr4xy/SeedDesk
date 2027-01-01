@@ -94,6 +94,7 @@ fn finite_pcm_cannot_flood_a_read_ahead_source_or_catch_up_after_a_stall() {
             device.queued.extend_from_slice(period);
             device.periods += 1;
         },
+        || device.borrow().elapsed,
         |period| {
             let mut device = device.borrow_mut();
             assert_eq!(
@@ -121,6 +122,83 @@ fn finite_pcm_cannot_flood_a_read_ahead_source_or_catch_up_after_a_stall() {
         device.elapsed,
         Duration::from_secs(26) + Duration::from_nanos(20_833_333)
     );
+}
+
+#[test]
+fn clocked_pcm_absorbs_sleep_and_write_overshoot_without_cumulative_drift() {
+    #[derive(Default)]
+    struct Clock {
+        elapsed: Duration,
+        delivered: Vec<u8>,
+        waits: Vec<Duration>,
+    }
+
+    let samples = tone(440.0, 48_000 * 6);
+    let clock = RefCell::new(Clock::default());
+    clocked_pcm(
+        &samples,
+        |period| {
+            let mut clock = clock.borrow_mut();
+            clock.elapsed += Duration::from_millis(2);
+            clock.delivered.extend_from_slice(period);
+        },
+        || clock.borrow().elapsed,
+        |wait| {
+            let mut clock = clock.borrow_mut();
+            clock.waits.push(wait);
+            clock.elapsed += wait + Duration::from_millis(3);
+        },
+    );
+    let clock = clock.into_inner();
+    assert_eq!(clock.delivered, samples);
+    assert_eq!(clock.waits.len(), 60);
+    assert_eq!(clock.waits[0], Duration::from_millis(100));
+    assert!(
+        clock.waits[1..]
+            .iter()
+            .all(|&wait| wait == Duration::from_millis(95)),
+        "{:?}",
+        clock.waits
+    );
+    assert_eq!(clock.elapsed, Duration::from_millis(6_005));
+}
+
+#[test]
+fn clocked_pcm_resets_its_schedule_when_supply_or_wait_stalls_a_full_period() {
+    #[derive(Default)]
+    struct Clock {
+        elapsed: Duration,
+        periods: usize,
+        delivered: Vec<u8>,
+        waits: Vec<Duration>,
+    }
+
+    let samples = tone(440.0, 4_800 * 5);
+    let clock = RefCell::new(Clock::default());
+    clocked_pcm(
+        &samples,
+        |period| {
+            let mut clock = clock.borrow_mut();
+            if clock.periods == 1 {
+                clock.elapsed += Duration::from_millis(250);
+            }
+            clock.periods += 1;
+            clock.delivered.extend_from_slice(period);
+        },
+        || clock.borrow().elapsed,
+        |wait| {
+            let mut clock = clock.borrow_mut();
+            clock.waits.push(wait);
+            clock.elapsed += wait;
+            if clock.periods == 3 {
+                clock.elapsed += Duration::from_millis(100);
+            }
+        },
+    );
+    let clock = clock.into_inner();
+    assert_eq!(clock.delivered, samples);
+    assert_eq!(clock.waits, [Duration::from_millis(100); 5]);
+    assert_eq!(clock.elapsed, Duration::from_millis(850));
 }
 
 #[test]

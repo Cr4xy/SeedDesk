@@ -937,6 +937,7 @@ impl Pulse {
         // One guard still covers the whole finite transfer, including its
         // device periods, rather than restarting a budget for every period.
         let deadline = crate::hang_guard::deadline(GUARD);
+        let started = crate::hang_guard::now();
         clocked_pcm(
             &samples,
             |period| {
@@ -963,6 +964,7 @@ impl Pulse {
                     (written == end).then_some(())
                 });
             },
+            || crate::hang_guard::since(started),
             sample_period,
         );
         let reads = [
@@ -1131,16 +1133,25 @@ impl Drop for Pulse {
 fn clocked_pcm(
     samples: &[u8],
     mut supply: impl FnMut(&[u8]),
+    mut elapsed: impl FnMut() -> Duration,
     mut sample_period: impl FnMut(Duration),
 ) {
-    // As in the shared native tone producer, keep only one 100 ms period
-    // ahead. A delayed producer waits after what it actually supplied; it
-    // never floods Pulse with the periods a stall would have elapsed.
+    // Keep at most one 100 ms period ahead on an absolute device schedule, as
+    // in scripts/audio_tone.py: minor sleep or write overshoot is absorbed by
+    // the next period's shorter wait instead of accumulating into PipeWire
+    // underruns, while a stall past a full period resets the schedule from now
+    // so a delayed producer never floods Pulse with a catch-up burst.
+    let mut deadline: Option<Duration> = None;
     for period in samples.chunks(4_800 * 4) {
+        let duration = Duration::from_nanos((period.len() / 4) as u64 * 1_000_000_000 / 48_000);
         supply(period);
-        sample_period(Duration::from_nanos(
-            (period.len() / 4) as u64 * 1_000_000_000 / 48_000,
-        ));
+        let now = elapsed();
+        let next = match deadline {
+            Some(previous) if previous + duration > now => previous + duration,
+            _ => now + duration,
+        };
+        deadline = Some(next);
+        sample_period(next - now);
     }
 }
 
