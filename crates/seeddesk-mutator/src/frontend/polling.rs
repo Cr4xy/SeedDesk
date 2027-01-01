@@ -1135,7 +1135,6 @@ impl Mutator {
                     | ChatHostWireCommand::WindowControl { .. }
                     | ChatHostWireCommand::FlakeSignOff { .. }
                     | ChatHostWireCommand::SoakDecision { .. }
-                    | ChatHostWireCommand::PreparePiModel
                     | ChatHostWireCommand::SetPiModel { .. }
             );
             if !settle_frontend_host_operation(
@@ -1533,13 +1532,10 @@ impl Mutator {
                         reread_whole_host_account(shared);
                         self.notice = None;
                     }
-                    ChatHostWireCommand::PreparePiModel => {
+                    ChatHostWireCommand::SetPiModel { provider, model_id } => {
                         shared.probe_requested = true;
                         self.notice = None;
-                    }
-                    ChatHostWireCommand::SetPiModel { .. } => {
-                        shared.probe_requested = true;
-                        self.notice = None;
+                        self.adopt_accepted_pi_model(index, &provider, &model_id);
                     }
                     ChatHostWireCommand::Stop | ChatHostWireCommand::CoordinatorStop { .. } => {
                         project_accepted_frontend_stop(&mut self.chats[index], &result.request_id);
@@ -1622,8 +1618,7 @@ impl Mutator {
                 ChatHostWireCommand::WithdrawQueued { .. } => "delete of a queued message",
                 ChatHostWireCommand::VmControl { .. } => "VM decision",
                 ChatHostWireCommand::CoordinatorDecision { .. } => "coordinator decision",
-                ChatHostWireCommand::PreparePiModel => "Pi model list",
-                ChatHostWireCommand::SetPiModel { .. } => "Pi model switch",
+                ChatHostWireCommand::SetPiModel { .. } => "Pi model change",
                 ChatHostWireCommand::KeepGoingMerge { .. } => "Keep Going merge",
                 ChatHostWireCommand::VmScreen => "picture of the VM",
                 ChatHostWireCommand::WindowControl { .. } => "window control",
@@ -2262,7 +2257,6 @@ impl Mutator {
         if self.workers.guardian_operation_receiver.is_ready() {
             self.poll_guardian_operation_results();
         }
-        self.prepare_pi_model_picker();
         if self.requested_chat_selection_poll_needed() {
             self.open_requested_chat();
         }
@@ -2993,6 +2987,9 @@ impl Mutator {
             // landed does not hold yet.
             if entry.chat.order.is_none() {
                 entry.chat.order = self.chats[index].chat.order;
+            }
+            if entry.shared.pi_model_choice.is_none() {
+                entry.shared.pi_model_choice = self.chats[index].shared.pi_model_choice.clone();
             }
             // A new chat's reader has been in it since the press, and what
             // they wrote there belongs to the saved chat.

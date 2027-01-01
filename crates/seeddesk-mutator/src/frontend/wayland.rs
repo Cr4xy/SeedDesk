@@ -1,4 +1,5 @@
 use super::notice::Notice;
+use super::pi_models::PiModelPlace;
 use super::Operation;
 use crate::completes_double_click;
 use crate::diagnostic_detail;
@@ -1362,7 +1363,10 @@ impl Mutator {
                             layout.card.contains(event.position.0, event.position.1)
                         })
                     {
-                        self.scroll_chat_settings_pi_model_list(isize::try_from(rows).unwrap_or(0));
+                        self.scroll_pi_model_list(
+                            PiModelPlace::ChatSettings,
+                            isize::try_from(rows).unwrap_or(0),
+                        );
                     } else if self.active_chat_settings_menu().is_some() {
                         self.scroll_chat_settings(
                             rows.saturating_mul(seeddesk_ui::appearance::metric(36)),
@@ -1370,7 +1374,10 @@ impl Mutator {
                     } else if self.picker_pi_model_list_layout().is_some_and(|layout| {
                         layout.card.contains(event.position.0, event.position.1)
                     }) {
-                        self.scroll_picker_pi_model_list(isize::try_from(rows).unwrap_or(0));
+                        self.scroll_pi_model_list(
+                            PiModelPlace::Picker,
+                            isize::try_from(rows).unwrap_or(0),
+                        );
                     } else if event.position.0 < f64::from(self.sidebar_width) {
                         // Keep sidebar scrolling active while a picker is open (placed before
                         // picker.is_none() to match sidebar clickability).

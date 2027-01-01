@@ -479,7 +479,6 @@ fn guardian_background_start_and_recovery_pump() {
         (FrontendHostStartPurpose::WindowControl, true),
         (FrontendHostStartPurpose::VmControl, true),
         (FrontendHostStartPurpose::CoordinatorDecision, true),
-        (FrontendHostStartPurpose::PiModel, true),
         (FrontendHostStartPurpose::RestartNotice, true),
     ];
     for &(purpose, defers) in PURPOSES {

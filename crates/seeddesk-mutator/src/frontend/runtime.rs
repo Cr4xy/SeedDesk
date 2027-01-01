@@ -1235,6 +1235,7 @@ impl Mutator {
         let (restart_request_sender, restart_request_receiver) = mpsc::channel();
         let (restart_build_sender, restart_build_receiver) = mpsc::channel();
         let (active_generation_sender, active_generation_receiver) = mpsc::channel();
+        let (pi_models_sender, pi_models_receiver) = mpsc::channel();
         let (workspace_observation_sender, workspace_observation_receiver) = mpsc::sync_channel(1);
         let (chat_storage_sender, chat_storage_requests) = mpsc::sync_channel(1);
         let (chat_storage_results, chat_storage_receiver) = mpsc::sync_channel(1);
@@ -1491,6 +1492,9 @@ impl Mutator {
                 active_generation: ActiveGenerationProbe::new(),
                 active_generation_sender,
                 active_generation_receiver,
+                pi_models_sender,
+                pi_models_receiver,
+                pi_models_pending: false,
                 workspace_observation_sender,
                 workspace_observation_receiver,
                 workspace_observation_pending: None,
@@ -1604,9 +1608,10 @@ impl Mutator {
             deferred_chat_arrangement: false,
             deferred_chat_order_store: false,
             picker: None,
-            picker_pi_models: Vec::new(),
+            pi_models: crate::PiModelListing::default(),
             picker_pi_model: None,
             picker_pi_model_list: None,
+            picker_pi_field_focus: false,
             security_offer: crate::SecurityOffer::default(),
             duplicate_source: None,
             fleet_target: None,
@@ -1671,7 +1676,6 @@ impl Mutator {
             chat_settings_menu: None,
             chat_settings_scroll: 0,
             chat_settings_pi_model_list: None,
-            chat_settings_pi_models_requested: false,
             chat_menu: None,
             window_question: None,
             rename: None,

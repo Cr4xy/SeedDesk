@@ -65,14 +65,17 @@ impl Mutator {
             .iter()
             .filter_map(|identity| self.chats.iter().find(|entry| entry.identity() == identity))
             .collect();
-        let shown = crate::ChatSettingsShown::of(&entries);
+        let mut shown = crate::ChatSettingsShown::of(&entries);
+        if let [entry] = entries.as_slice() {
+            shown.pi_model = self.chat_pi_model_shown(entry);
+        }
         let control = self.question_screen_area(self.chat_settings_control_area());
         Some(crate::ChatSettingsMenu {
             chats: chats.clone(),
             scroll: self.chat_settings_scroll,
             pi_model_list: self
                 .chat_settings_pi_model_list
-                .filter(|_| shown.pi_models.is_some()),
+                .filter(|_| shown.pi_model.is_some()),
             at: (control.x, control.y + control.height),
             subagent_choices: entries
                 .iter()
@@ -103,78 +106,8 @@ impl Mutator {
         self.chat_settings_menu = (!chats.is_empty()).then_some(chats);
         self.chat_settings_scroll = 0;
         self.chat_settings_pi_model_list = None;
-        self.chat_settings_pi_models_requested = false;
-        self.prepare_pi_model_picker();
+        self.read_opened_card_pi_model();
         self.frames.invalidate();
-    }
-
-    /// Opens a single Pi chat's model list when Settings is shown, starting a
-    /// host first when the chat has none and starting its Pi session once the
-    /// host answers. The call is repeated on ordinary polls so a newly saved
-    /// chat and a host that just attached can finish the same request.
-    pub(super) fn prepare_pi_model_picker(&mut self) {
-        if self.chat_settings_pi_models_requested || self.active_chat_settings_menu().is_none() {
-            return;
-        }
-        let Some(identity) = self
-            .chat_settings_menu
-            .as_ref()
-            .filter(|chats| chats.len() == 1)
-            .and_then(|chats| chats.first())
-            .cloned()
-        else {
-            return;
-        };
-        let Some(index) = self.chats.index_of(&identity) else {
-            return;
-        };
-        let entry = &self.chats[index];
-        if entry.chat.archived
-            || !matches!(
-                entry.chat.agent,
-                ChatAgent::Single { model } if model.backend() == Some(Backend::Pi)
-            )
-        {
-            return;
-        }
-        if entry.shared.pi_models.is_some() {
-            self.chat_settings_pi_models_requested = true;
-            return;
-        }
-        if entry.prepared_deferred || entry.shared.liveness.is_settling() {
-            return;
-        }
-        let shared = &self.chats[index].shared;
-        if shared.host_start_pending
-            || shared.stop_after_start
-            || shared
-                .pending_host_operations
-                .contains_key(&FrontendHostOperationKind::Stop)
-        {
-            return;
-        }
-        let needs_host = shared.host.is_none()
-            || chat_operation_route(shared.host.is_some(), shared.owner_active, &shared.liveness)
-                == ChatOperationRoute::ResumeLocally;
-        if needs_host {
-            if let Err(error) = self.start_chat_host(index, FrontendHostStartPurpose::PiModel) {
-                self.chat_settings_pi_models_requested = true;
-                self.report_chat_failure(
-                    index,
-                    format!("The Pi model list could not be opened: {error:#}"),
-                );
-            }
-            return;
-        }
-        self.chat_settings_pi_models_requested = true;
-        if let Err(error) =
-            self.request_private_chat_host(index, ChatHostWireCommand::PreparePiModel)
-        {
-            self.report_chat_failure(
-                index,
-                format!("The Pi model list could not be opened: {error:#}"),
-            );
-        }
     }
 
     pub(super) fn scroll_chat_settings(&mut self, pixels: i32) {
@@ -193,114 +126,9 @@ impl Mutator {
 
     pub(super) fn close_chat_settings_menu(&mut self) {
         self.chat_settings_pi_model_list = None;
-        self.chat_settings_pi_models_requested = false;
         if self.chat_settings_menu.take().is_some() {
             self.frames.invalidate();
         }
-    }
-
-    /// Opens or puts away the Pi model dropdown under the standing Settings
-    /// card's field. The dropdown floats over the window rather than changing
-    /// the card's height.
-    pub(super) fn toggle_pi_model_list(&mut self) {
-        let Some(menu) = self.active_chat_settings_menu() else {
-            return;
-        };
-        let Some(state) = menu.shown.pi_models.as_ref() else {
-            return;
-        };
-        if state.models.is_empty() {
-            return;
-        }
-        if self.chat_settings_pi_model_list.take().is_some() {
-            self.frames.invalidate();
-            return;
-        }
-        let highlighted =
-            menu.shown
-                .current_pi_model()
-                .and_then(|current| {
-                    state.models.iter().position(|model| {
-                        model.provider == current.provider && model.id == current.id
-                    })
-                })
-                .unwrap_or(0);
-        let visible = crate::pi_model_list_rows(state.models.len(), self.height);
-        let mut list = crate::PiModelListState::default();
-        list.highlight(highlighted, visible);
-        self.chat_settings_pi_model_list = Some(list);
-        self.frames.invalidate();
-    }
-
-    pub(super) fn close_chat_settings_pi_model_list(&mut self) {
-        if self.chat_settings_pi_model_list.take().is_some() {
-            self.frames.invalidate();
-        }
-    }
-
-    pub(super) fn scroll_chat_settings_pi_model_list(&mut self, rows: isize) {
-        let Some(menu) = self.active_chat_settings_menu() else {
-            return;
-        };
-        let Some(state) = menu.shown.pi_models.as_ref() else {
-            return;
-        };
-        let visible = crate::pi_model_list_rows(state.models.len(), self.height);
-        let last_first = state.models.len().saturating_sub(visible);
-        if let Some(list) = self.chat_settings_pi_model_list.as_mut() {
-            let first = list.first.saturating_add_signed(rows).min(last_first);
-            if first != list.first {
-                list.first = first;
-                self.frames.invalidate();
-            }
-        }
-    }
-
-    /// Switches the single Pi chat this card stands for to the chosen model.
-    /// The host asks Pi itself; the next snapshot confirms the current model.
-    pub(super) fn choose_pi_model(&mut self, choice: usize) {
-        let Some(menu) = self.active_chat_settings_menu() else {
-            return;
-        };
-        let Some(model) = menu
-            .shown
-            .pi_models
-            .as_ref()
-            .and_then(|state| state.models.get(choice))
-            .cloned()
-        else {
-            return;
-        };
-        self.chat_settings_pi_model_list = None;
-        let already_current = menu
-            .shown
-            .current_pi_model()
-            .is_some_and(|current| current.provider == model.provider && current.id == model.id);
-        if already_current {
-            self.frames.invalidate();
-            return;
-        }
-        let Some(index) = self
-            .chats
-            .iter()
-            .position(|entry| menu.chats.len() == 1 && entry.identity() == menu.chats[0].as_str())
-        else {
-            return;
-        };
-        self.notice = None;
-        if let Err(error) = self.request_private_chat_host(
-            index,
-            ChatHostWireCommand::SetPiModel {
-                provider: model.provider,
-                model_id: model.id,
-            },
-        ) {
-            self.report_chat_failure(
-                index,
-                format!("Could not ask this chat's Pi session to change model: {error:#}"),
-            );
-        }
-        self.frames.invalidate();
     }
 
     fn is_coordinator(&self, index: usize) -> bool {

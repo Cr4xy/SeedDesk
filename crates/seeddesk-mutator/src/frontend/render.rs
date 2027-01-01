@@ -1132,10 +1132,14 @@ impl Mutator {
                     fleet_picker: self.fleet_target.is_some(),
                     new_app: self.new_app.as_ref(),
                     new_app_location_hover: hovered.new_app_location_item,
-                    picker_pi_models: &self.picker_pi_models,
-                    picker_pi_model: self.picker_pi_model.as_ref(),
-                    picker_pi_model_list: self.picker_pi_model_list.as_ref(),
-                    picker_pi_model_field_hovered: hovered.picker_pi_model_field_hovered,
+                    picker_pi_model: self.picker_pi_model_shown().map(|shown| {
+                        crate::PickerPiModelView {
+                            shown,
+                            list: self.picker_pi_model_list,
+                            lit: hovered.picker_pi_model_field_hovered
+                                || self.picker_pi_field_focused(),
+                        }
+                    }),
                     pi_model_list_hovered: hovered.pi_model_list_item,
                     review_pr: self.review_pr.as_ref().map(|dialog| crate::ReviewPrView {
                         dialog,

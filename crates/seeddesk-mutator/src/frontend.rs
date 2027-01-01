@@ -747,6 +747,7 @@ pub(crate) mod keep_going;
 mod operation_performance;
 mod operations;
 mod panels;
+mod pi_models;
 mod pointer;
 mod polling;
 mod readiness;

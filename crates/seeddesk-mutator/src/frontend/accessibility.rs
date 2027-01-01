@@ -815,19 +815,12 @@ impl Mutator {
     fn ring_controls_inside_page(&self) -> Vec<ReachableControl> {
         if let Some(menu) = self.active_chat_settings_menu() {
             let layout = crate::chat_settings_menu_layout(&menu, self.width, self.height);
-            let dropdown = self.chat_settings_pi_model_list_layout();
             return layout
                 .pi_model
                 .iter()
-                .flat_map(|section| {
-                    std::iter::once((ClickTarget::PiModelToggle, section.field)).chain(
-                        dropdown.iter().flat_map(|list| {
-                            list.rows
-                                .iter()
-                                .map(|&(index, area)| (ClickTarget::PiModelChoice(index), area))
-                        }),
-                    )
-                })
+                // Its open list takes the keys itself, rows scrolled out of
+                // the window included (`handle_pi_model_list_key`).
+                .map(|section| (ClickTarget::PiModelToggle, section.field))
                 .chain(
                     layout
                         .subagent_chips

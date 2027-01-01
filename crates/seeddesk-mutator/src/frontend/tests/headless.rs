@@ -1704,7 +1704,7 @@ fn wishlist_creation_retirement_clipboard_enrichment_and_foreign_selection() {
         );
 
         h.mutator
-            .create_wishlist_chat(&wishlist_id(2), crate::PickerChoice::ALL[0].agent());
+            .create_wishlist_chat(&wishlist_id(2), crate::PickerChoice::ALL[0].agent(), None);
         h.settle_filesystem();
         let second = store
             .entries()

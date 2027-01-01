@@ -73,8 +73,11 @@ impl Mutator {
         // confirmed security model offer, and holds it while it stands.
         self.adopt_security_offer();
         self.picker = Some(self.picker_grid().first());
-        self.picker_pi_model_list = None;
-        self.read_picker_pi_models();
+        self.forget_picked_pi_model();
+        if self.settings.enabled_providers.contains(&Backend::Pi) && self.duplicate_source.is_none()
+        {
+            self.read_pi_models();
+        }
         self.frames.invalidate();
         let layout = self.picker_layout();
         let _ = diagnostic_line(format!(
@@ -196,126 +199,12 @@ impl Mutator {
         let _ = diagnostic_line(format!("mutator_fleet_picker_opened chat={identity}\n"));
     }
 
-    /// Reads Pi's chat models for the New Chat and New App picker's Pi
-    /// provider dropdown. A failed probe leaves only Pi's default choice,
-    /// which the chat then uses when its session starts.
-    pub(super) fn read_picker_pi_models(&mut self) {
-        if !self.settings.enabled_providers.contains(&Backend::Pi) {
-            return;
-        }
-        let executables = self.executables.clone();
-        let store = self.settings_store.clone();
-        let queued = self.filesystem_once(
-            "pi-picker-models".to_owned(),
-            crate::frontend::filesystem::ProgressLabel::silent(),
-            move || -> Result<Vec<crate::ChatHostPiModelWire>> {
-                let executable = executables
-                    .selected(&store)?
-                    .path(Backend::Pi)
-                    .to_path_buf();
-                Ok(crate::agents::pi_chat_models(&executable)?
-                    .into_iter()
-                    .map(|model| crate::ChatHostPiModelWire {
-                        provider: model.provider,
-                        id: model.id,
-                        name: model.name,
-                    })
-                    .collect())
-            },
-            move |window, result| {
-                match result {
-                    Ok(models) => {
-                        let chosen_removed =
-                            window.picker_pi_model.as_ref().is_some_and(|chosen| {
-                                !models.iter().any(|known| {
-                                    known.provider == chosen.provider && known.id == chosen.id
-                                })
-                            });
-                        window.picker_pi_models = models;
-                        if chosen_removed {
-                            window.picker_pi_model = None;
-                        }
-                    }
-                    Err(_) => {
-                        window.picker_pi_models.clear();
-                        window.picker_pi_model = None;
-                    }
-                }
-                window.frames.invalidate();
-            },
-        );
-        self.disk_error(queued);
-    }
-
-    fn picker_pi_choice_index(&self) -> usize {
-        self.picker_pi_model
-            .as_ref()
-            .and_then(|chosen| {
-                self.picker_pi_models
-                    .iter()
-                    .position(|model| model.provider == chosen.provider && model.id == chosen.id)
-            })
-            .map_or(0, |index| index + 1)
-    }
-
-    pub(crate) fn picker_pi_model_choices(&self) -> usize {
-        1 + self.picker_pi_models.len()
-    }
-
-    pub(super) fn toggle_picker_pi_model_list(&mut self) {
-        if self.picker.is_none() || self.picker_pi_models.is_empty() {
-            return;
-        }
-        if self.picker_pi_model_list.take().is_some() {
-            self.frames.invalidate();
-            return;
-        }
-        if let Some(form) = self.new_app.as_mut() {
-            form.location_list = None;
-        }
-        let highlighted = self.picker_pi_choice_index();
-        let visible = crate::pi_model_list_rows(self.picker_pi_model_choices(), self.height);
-        let mut list = crate::PiModelListState::default();
-        list.highlight(highlighted, visible);
-        self.picker_pi_model_list = Some(list);
-        self.frames.invalidate();
-    }
-
-    pub(super) fn close_picker_pi_model_list(&mut self) {
-        if self.picker_pi_model_list.take().is_some() {
-            self.frames.invalidate();
-        }
-    }
-
-    pub(super) fn choose_picker_pi_model(&mut self, choice: usize) {
-        self.picker_pi_model_list = None;
-        if choice == 0 {
-            self.picker_pi_model = None;
-        } else if let Some(model) = self.picker_pi_models.get(choice - 1).cloned() {
-            self.picker_pi_model = Some(model);
-        }
-        self.frames.invalidate();
-    }
-
-    pub(super) fn scroll_picker_pi_model_list(&mut self, rows: isize) {
-        let count = self.picker_pi_model_choices();
-        let visible = crate::pi_model_list_rows(count, self.height);
-        let last_first = count.saturating_sub(visible);
-        if let Some(list) = self.picker_pi_model_list.as_mut() {
-            let first = list.first.saturating_add_signed(rows).min(last_first);
-            if first != list.first {
-                list.first = first;
-                self.frames.invalidate();
-            }
-        }
-    }
-
     pub(crate) fn close_picker(&mut self) {
         self.fleet_target = None;
         self.wishlist_picker_entry = None;
         self.flake_hunt_picker = false;
         self.release_gate.chat = None;
-        self.picker_pi_model_list = None;
+        self.forget_picked_pi_model();
         if self.picker.take().is_some() {
             self.duplicate_source = None;
             let had_form = self.new_app.take().is_some();
@@ -1245,6 +1134,7 @@ impl Mutator {
             }
         }
         if self.new_app.is_some() {
+            self.picker_pi_field_focus = false;
             self.highlight_agent(choice);
             if let Some(form) = self.new_app.as_mut() {
                 form.focus = NewAppField::Models;
@@ -1258,12 +1148,7 @@ impl Mutator {
         let flake_hunt = self.flake_hunt_picker;
         let release_gate_chat = self.release_gate.chat.take();
         let duplicating = duplicate_source.is_some();
-        let picked_pi_model = match choice {
-            PickerChoice::Single(model) if model.backend() == Some(Backend::Pi) => {
-                self.picker_pi_model.clone()
-            }
-            _ => None,
-        };
+        let picked_pi_model = self.picked_pi_model(choice);
         self.close_picker();
         if let Some((name, opening)) = release_gate_chat {
             self.create_release_gate_chat(name, opening, choice.agent(), picked_pi_model);
@@ -1276,7 +1161,7 @@ impl Mutator {
             return;
         }
         if let Some(id) = wishlist_entry {
-            self.create_wishlist_chat(&id, choice.agent());
+            self.create_wishlist_chat(&id, choice.agent(), picked_pi_model);
             return;
         }
         if let Some(identity) = fleet_target {
@@ -1377,12 +1262,7 @@ impl Mutator {
                 }
             };
         let agent = choice.agent();
-        let picked_pi_model = match choice {
-            PickerChoice::Single(model) if model.backend() == Some(Backend::Pi) => {
-                self.picker_pi_model.clone()
-            }
-            _ => None,
-        };
+        let picked_pi_model = self.picked_pi_model(choice);
         // Keep the New App card open until chat creation succeeds so transient failures do not
         // discard the form text; report errors inside the card because the modal shade covers the
         // notice band.
@@ -1496,7 +1376,7 @@ impl Mutator {
             identity.clone(),
             format!("new-chat:{identity}"),
             None,
-            initial_pi_model,
+            initial_pi_model.clone(),
             move |window, result| match result {
                 Ok(entry) => {
                     window.adopt_created_chat(entry, false, false);
@@ -1507,13 +1387,9 @@ impl Mutator {
         else {
             return Ok(());
         };
-        self.chats.push(new_chat_placeholder_entry(
-            &self.chat_store,
-            &storage,
-            &identity,
-            id,
-            agent,
-        ));
+        let mut row = new_chat_placeholder_entry(&self.chat_store, &storage, &identity, id, agent);
+        row.shared.pi_model_choice = initial_pi_model;
+        self.chats.push(row);
         let index = self.chats.len() - 1;
         self.transition_active_chat(Some(index));
         self.manager_open = false;
@@ -1599,13 +1475,14 @@ impl Mutator {
             }
         };
         let agent = self.chats[index].chat.agent;
+        let initial_pi_model = self.chats[index].shared.pi_model_choice.clone();
         let target = identity.clone();
         let queued = self.queue_new_chat_record(
             agent,
             identity.clone(),
             format!("new-chat:{identity}"),
             Some(number),
-            None,
+            initial_pi_model,
             move |window, result| match result {
                 Ok(entry) => {
                     window.adopt_created_chat(entry, false, false);
@@ -1684,7 +1561,8 @@ impl Mutator {
                     if let Some(loaded) = loaded {
                         ensure!(loaded.header.uuid == identity && loaded.header.chat == id
                             && loaded.header.agent == agent, "the reserved chat identity has another creation record");
-                        let entry = shared_entry_from_log(&store, loaded);
+                        let mut entry = shared_entry_from_log(&store, loaded);
+                        entry.shared.pi_model_choice = initial_pi_model;
                         return Ok((entry, format!("mutator_new_chat_creation_reconciled chat={id} identity={identity}\n")));
                     }
                 }
@@ -1716,30 +1594,27 @@ impl Mutator {
                 // The independent placement record now carries the new-chat reservation for
                 // every later selector, including before its final name is published.
                 drop(placement_lock);
+                // Before the chat is published, so none is ever listed, or
+                // started, without the model chosen for it.
+                let recorded = match &initial_pi_model {
+                    Some(model) => {
+                        let setting = super::pi_models::pi_model_setting(model);
+                        store.write_pi_model_setting(&identity, &setting)
+                    }
+                    // An earlier attempt may have left another choice.
+                    None if reserved_id.is_some() => store.clear_pi_model_setting(&identity),
+                    None => Ok(()),
+                };
+                recorded.context("record this new chat's Pi model")?;
                 let recorder = store
                     .publish_staged_recorder(&identity, recorder)
                     .context("publish the deferred chat in the shared history store")?;
-                if let (Some(chosen), ChatAgent::Single { model }) =
-                    (initial_pi_model.as_ref(), agent)
-                {
-                    if model.backend() == Some(Backend::Pi) {
-                        store
-                            .write_pi_model_setting(
-                                &identity,
-                                &crate::PiModelSetting::new(
-                                    chosen.provider.clone(),
-                                    chosen.id.clone(),
-                                    chosen.name.clone(),
-                                ),
-                            )
-                            .context("record this new Pi chat's selected model")?;
-                    }
-                }
                 let publication = recorder.publication;
                 let transcript_path = recorder.path.clone();
                 let loaded = open_chat_log(&transcript_path)?
                     .context("new deferred chat has no complete identity record")?;
                 let mut entry = shared_entry_from_log(&store, loaded);
+                entry.shared.pi_model_choice = initial_pi_model;
                 entry.shared.liveness = if publication == TranscriptPublication::Pending {
                     SharedLiveness::PublicationPending {
                         launch_after_publication: false,

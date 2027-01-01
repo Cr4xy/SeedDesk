@@ -1,4 +1,5 @@
 use super::chat_catalog::unlisted_chat;
+use super::pi_models::PiModelPlace;
 use super::*;
 use crate::provider_button_area;
 use crate::settings_panel_target;
@@ -3621,10 +3622,13 @@ impl Mutator {
                             .map(|layout| layout.field)
                     })
                     .unwrap_or_else(fallback);
-                (panel_text("settings.pi_model").to_owned(), "combobox", area)
+                (
+                    self.pi_model_field_label(PiModelPlace::ChatSettings),
+                    "combobox",
+                    area,
+                )
             }
             ClickTarget::PiModelChoice(index) => {
-                let menu = self.active_chat_settings_menu();
                 let area = self
                     .chat_settings_pi_model_list_layout()
                     .and_then(|layout| {
@@ -3635,9 +3639,9 @@ impl Mutator {
                             .map(|(_, area)| area)
                     })
                     .unwrap_or_else(fallback);
-                let label = menu
-                    .and_then(|menu| menu.shown.pi_model_choices().get(index).cloned())
-                    .map_or_else(String::new, |model| crate::pi_model_label(&model));
+                let label = self
+                    .pi_model_shown(PiModelPlace::ChatSettings)
+                    .map_or_else(String::new, |shown| shown.row_label(index));
                 (label, "menu_item", area)
             }
             ClickTarget::CloseChatSettingsPiModels
@@ -3647,19 +3651,14 @@ impl Mutator {
                 fallback(),
             ),
             ClickTarget::PickerPiModelToggle => (
-                panel_text("settings.pi_model").to_owned(),
+                self.pi_model_field_label(PiModelPlace::Picker),
                 "combobox",
                 self.picker_layout().pi_model_field.unwrap_or_else(fallback),
             ),
             ClickTarget::PickerPiModelChoice(index) => {
-                let label = if index == 0 {
-                    panel_text("settings.pi_model_default").to_owned()
-                } else {
-                    self.picker_pi_models
-                        .get(index - 1)
-                        .map(crate::pi_model_label)
-                        .unwrap_or_default()
-                };
+                let label = self
+                    .pi_model_shown(PiModelPlace::Picker)
+                    .map_or_else(String::new, |shown| shown.row_label(index));
                 let area = self
                     .picker_pi_model_list_layout()
                     .and_then(|layout| {
@@ -6001,12 +6000,27 @@ impl Mutator {
     /// New App form makes a taller card, so nothing may measure against the
     /// ordinary one while that form stands.
     pub(crate) fn picker_layout(&self) -> PickerLayout {
-        picker_layout(
+        let mut layout = picker_layout(
             self.sidebar_width,
             self.width,
             self.height,
             self.new_app.is_some(),
             &self.picker_grid(),
+        );
+        if !self.picker_offers_pi_model() {
+            layout.pi_model_field = None;
+        }
+        layout
+    }
+
+    /// A Pi model field's accessible name: what it is for and what it reads.
+    fn pi_model_field_label(&self, place: PiModelPlace) -> String {
+        let value = self
+            .pi_model_shown(place)
+            .map_or_else(String::new, |shown| shown.field_text());
+        crate::ui::view::panels_localization::format(
+            "settings.pi_model_value",
+            &[("value0", &value)],
         )
     }
 
@@ -6015,13 +6029,13 @@ impl Mutator {
     pub(crate) fn chat_settings_pi_model_list_layout(&self) -> Option<PiModelListLayout> {
         let menu = self.active_chat_settings_menu()?;
         let state = menu.pi_model_list?;
-        let shown = menu.shown.pi_models.as_ref()?;
+        let shown = menu.shown.pi_model.as_ref()?;
         let anchor = crate::chat_settings_menu_layout(&menu, self.width, self.height)
             .pi_model?
             .field;
         Some(crate::pi_model_list_layout(
             anchor,
-            shown.models.len(),
+            shown.rows(),
             state,
             self.width,
             self.height,
@@ -6030,12 +6044,12 @@ impl Mutator {
 
     /// The open Pi model dropdown inside the picker's Pi provider tile.
     pub(crate) fn picker_pi_model_list_layout(&self) -> Option<PiModelListLayout> {
-        self.picker?;
         let state = self.picker_pi_model_list?;
+        let rows = self.picker_pi_model_shown()?.rows();
         let anchor = self.picker_layout().pi_model_field?;
         Some(crate::pi_model_list_layout(
             anchor,
-            self.picker_pi_model_choices(),
+            rows,
             state,
             self.width,
             self.height,

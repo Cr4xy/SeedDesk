@@ -160,11 +160,8 @@ pub(crate) struct MutatorView<'a> {
     /// chosen for.
     pub(crate) new_app: Option<&'a NewAppForm>,
     pub(crate) new_app_location_hover: Option<usize>,
-    /// The Pi models, chosen model and open dropdown the picker's Pi provider offers.
-    pub(crate) picker_pi_models: &'a [crate::ChatHostPiModelWire],
-    pub(crate) picker_pi_model: Option<&'a crate::ChatHostPiModelWire>,
-    pub(crate) picker_pi_model_list: Option<&'a crate::PiModelListState>,
-    pub(crate) picker_pi_model_field_hovered: bool,
+    /// The model field in the picker's Pi tile, while that tile carries one.
+    pub(crate) picker_pi_model: Option<crate::PickerPiModelView>,
     pub(crate) pi_model_list_hovered: Option<usize>,
     pub(crate) review_pr: Option<ReviewPrView<'a>>,
     pub(crate) quarantine_card: Option<(QuarantineCardLayout, QuarantineCardHover)>,

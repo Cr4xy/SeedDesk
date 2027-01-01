@@ -1359,6 +1359,10 @@ pub(crate) struct SharedChat {
     /// The running Pi session's current model and the chat models Pi offers, as its host last
     /// reported them. Absent for other providers, dormant chats and older hosts.
     pub(crate) pi_models: Option<crate::ChatHostPiModelsWire>,
+    /// The Pi model chosen for a chat Pi has not answered in yet, as this window last read or
+    /// wrote its record; `None` is Pi's own default. A chat whose creation failed keeps it here,
+    /// so trying again creates the same chat.
+    pub(crate) pi_model_choice: Option<crate::ChatHostPiModelWire>,
     /// Trusted Quarantine evidence projected by the host (never from agent output); drives the PR
     /// fact sheet/warnings and outlives the host because its bundle is immutable.
     pub(crate) quarantine: Option<crate::host::wire::QuarantineSnapshotWire>,
@@ -1695,6 +1699,7 @@ impl SharedChat {
             flake_gate: None,
             provider_account: None,
             pi_models: None,
+            pi_model_choice: None,
             quarantine: None,
             questions: Vec::new(),
             held_questions: Vec::new(),
@@ -2630,9 +2635,9 @@ pub(crate) fn frontend_host_operation_kind(
         // So is a person's press widening a chat's coordinator setting, for
         // the same reason.
         ChatHostWireCommand::CoordinatorDecision { .. } => None,
-        // Preparing and switching the current Pi model name no durable Mutator
-        // state change while they wait for Pi's own answer.
-        ChatHostWireCommand::PreparePiModel | ChatHostWireCommand::SetPiModel { .. } => None,
+        // Choosing a Pi model names the exact model, so a repeat changes
+        // nothing.
+        ChatHostWireCommand::SetPiModel { .. } => None,
         // A press on Merge submitted work names exactly the proposal it
         // approves, so a repeat changes nothing, and it must not wait behind
         // other work.
@@ -3205,7 +3210,6 @@ pub(crate) fn refused_operation_is_reported_in_the_band(command: &ChatHostWireCo
         command,
         ChatHostWireCommand::VmControl { .. }
             | ChatHostWireCommand::WindowControl { .. }
-            | ChatHostWireCommand::PreparePiModel
             | ChatHostWireCommand::SetPiModel { .. }
             | ChatHostWireCommand::BrowseAsAgent
             | ChatHostWireCommand::Candidate {
@@ -3360,9 +3364,6 @@ pub(crate) enum FrontendHostStartPurpose {
     WindowControl,
     VmControl,
     CoordinatorDecision,
-    /// Start a Pi chat's host so its Settings card can open Pi's model list
-    /// before the first message would start the session.
-    PiModel,
     /// Take up a chat a SeedDesk restart interrupted, so its host can tell
     /// its agent what happened to the work it was doing.
     RestartNotice,
@@ -3404,7 +3405,6 @@ impl FrontendHostStartPurpose {
             | Self::WindowControl
             | Self::VmControl
             | Self::CoordinatorDecision
-            | Self::PiModel
             | Self::RestartNotice
             | Self::DelegatedConflict
             | Self::DelegatedRepair

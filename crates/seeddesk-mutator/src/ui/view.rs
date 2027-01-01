@@ -496,10 +496,7 @@ pub(crate) fn render_mutator(
             view.new_app,
             view.new_app_location_hover,
             view.caret_visible,
-            view.picker_pi_models,
-            view.picker_pi_model,
-            view.picker_pi_model_list,
-            view.picker_pi_model_field_hovered,
+            view.picker_pi_model.as_ref(),
             view.pi_model_list_hovered,
         );
     }

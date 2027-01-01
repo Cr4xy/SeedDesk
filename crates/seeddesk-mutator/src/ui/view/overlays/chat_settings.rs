@@ -59,9 +59,10 @@ pub(crate) struct ChatSettingsShown {
     /// The extra files and folders of the one chat the card stands for, or
     /// `None` while it stands for several, whose lists are each their own.
     pub(crate) paths: Option<crate::ChatPathAccess>,
-    /// The running Pi session's current model and available models for the
-    /// one Pi chat this card stands for. Absent for every other chat.
-    pub(crate) pi_models: Option<crate::ChatHostPiModelsWire>,
+    /// The model of the one Pi chat this card stands for, and its choices,
+    /// which the window fills in from what it has read. `None` for every other
+    /// chat, and only for those, so the section stands from the start.
+    pub(crate) pi_model: Option<PiModelShown>,
 }
 
 impl ChatSettingsShown {
@@ -127,19 +128,6 @@ impl ChatSettingsShown {
                     .all(|entry| entry.chat.keep_going.goal_text() == *goal)
             })
             .map(str::to_owned);
-        let pi_models = match entries {
-            [entry]
-                if entry.shared.host.is_some()
-                    && matches!(entry.chat.agent, ChatAgent::Single { model } if model.backend() == Some(Backend::Pi)) =>
-            {
-                entry
-                    .shared
-                    .pi_models
-                    .clone()
-                    .filter(|state| !state.models.is_empty())
-            }
-            _ => None,
-        };
         Self {
             chats: entries.len(),
             agent,
@@ -157,26 +145,8 @@ impl ChatSettingsShown {
                 [entry] => Some(entry.chat.path_access.clone()),
                 _ => None,
             },
-            pi_models,
+            pi_model: None,
         }
-    }
-
-    pub(crate) fn pi_model_choices(&self) -> &[crate::ChatHostPiModelWire] {
-        self.pi_models
-            .as_ref()
-            .map_or(&[][..], |state| state.models.as_slice())
-    }
-
-    pub(crate) fn current_pi_model(&self) -> Option<&crate::ChatHostPiModelWire> {
-        let state = self.pi_models.as_ref()?;
-        let current = state.current.as_ref()?;
-        Some(
-            state
-                .models
-                .iter()
-                .find(|model| pi_models_match(current, model))
-                .unwrap_or(current),
-        )
     }
 
     pub(crate) fn path_grants(&self) -> &[crate::PathGrant] {
@@ -247,39 +217,6 @@ pub(crate) struct PiModelLayout {
     pub(crate) field: Area,
 }
 
-/// Dropdown state for a Pi model list: the keyboard-highlighted row and the
-/// first visible row when the window clips a long list.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct PiModelListState {
-    pub(crate) highlighted: usize,
-    pub(crate) first: usize,
-}
-
-impl PiModelListState {
-    pub(crate) fn highlight(&mut self, highlighted: usize, visible: usize) {
-        let visible = visible.max(1);
-        self.highlighted = highlighted;
-        if highlighted < self.first {
-            self.first = highlighted;
-        } else if highlighted >= self.first + visible {
-            self.first = highlighted + 1 - visible;
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct PiModelListLayout {
-    pub(crate) card: Area,
-    /// Every visible row, top to bottom, by its place in the caller's list.
-    pub(crate) rows: Vec<(usize, Area)>,
-}
-
-impl PiModelListLayout {
-    pub(crate) fn row_at(&self, position: (f64, f64)) -> Option<usize> {
-        popup_menu_item_at(self.rows.clone(), position)
-    }
-}
-
 pub(crate) struct ChatSettingsLayout {
     pub(crate) card: Area,
     pub(crate) viewport: Area,
@@ -333,60 +270,12 @@ pub(crate) const KEEP_GOING_GOAL_LINES: usize = 3;
 /// Options of one picker row stand this many to a line; a longer row wraps.
 const TOGGLE_COLUMNS: usize = 3;
 
-fn pi_models_match(left: &crate::ChatHostPiModelWire, right: &crate::ChatHostPiModelWire) -> bool {
-    left.provider == right.provider && left.id == right.id
-}
-
-/// How a Pi model is named in its field and dropdown list: its display name,
-/// or its ID where Pi supplies none, followed by the provider that serves it.
-pub(crate) fn pi_model_label(model: &crate::ChatHostPiModelWire) -> String {
-    let name = model.name.trim();
-    let label = if name.is_empty() || name == model.id {
-        model.id.as_str()
-    } else {
-        name
-    };
-    format!("{label} · {}", model.provider)
-}
-
 fn pi_model_section_height(theme: &MutatorTheme, shown: &ChatSettingsShown) -> i32 {
-    if shown.pi_models.is_none() {
+    if shown.pi_model.is_none() {
         return 0;
     }
     let row_height = theme.metric(theme.spacing().overlays.coordinator_toggle_height);
     grid_top(theme) + row_height + CARD_PADDING
-}
-
-/// How many Pi model rows fit in one dropdown at this window height.
-pub(crate) fn pi_model_list_rows(count: usize, height: u32) -> usize {
-    let height = i32::try_from(height).unwrap_or(i32::MAX);
-    let room = (height - CHAT_MENU_MARGIN * 2 - CHAT_MENU_PADDING * 2) / chat_menu_item_height();
-    count.min(usize::try_from(room.max(1)).unwrap_or(1)).max(1)
-}
-
-/// Lays out a Pi model dropdown hanging below `anchor`, showing `state.first`
-/// and as many rows as fit. The card floats over the window instead of
-/// changing the card that raised it.
-pub(crate) fn pi_model_list_layout(
-    anchor: Area,
-    count: usize,
-    state: PiModelListState,
-    width: u32,
-    height: u32,
-) -> PiModelListLayout {
-    let theme = mutator_theme();
-    let list_width = theme.metric(theme.spacing().dialogs.new_app_location_list_width);
-    let visible = pi_model_list_rows(count, height);
-    let first = state.first.min(count.saturating_sub(visible));
-    let shown = (first..first + visible.min(count)).collect::<Vec<_>>();
-    let (card, rows) = popup_menu_layout(
-        (anchor.x, anchor.y + anchor.height + 2),
-        &shown,
-        anchor.width.max(list_width),
-        width,
-        height,
-    );
-    PiModelListLayout { card, rows }
 }
 
 fn coordinator_section_height(theme: &MutatorTheme, models: Option<&PickerGrid>) -> i32 {
@@ -504,7 +393,7 @@ pub(crate) fn chat_settings_menu_layout(
         offset: i64::from(offset),
     };
     let left = card.x + CARD_PADDING;
-    let pi_model = menu.shown.pi_models.as_ref().map(|_| {
+    let pi_model = menu.shown.pi_model.as_ref().map(|_| {
         let section = Area {
             x: left,
             y: card.y - offset,
@@ -570,6 +459,12 @@ pub(crate) fn chat_settings_menu_layout(
             }],
         )
     };
+    if pi_model.is_some() {
+        dividers.push(Area {
+            height: 1,
+            ..subagents
+        });
+    }
     dividers.push(Area {
         height: 1,
         ..keep_going
@@ -848,58 +743,6 @@ pub(crate) fn coordinator_toggle_lines(
     }
 }
 
-/// Draws a Pi model dropdown over whatever raised it. Labels and the tick
-/// come from the caller; row indices are the caller's list positions.
-pub(in crate::ui::view) fn render_pi_model_list(
-    canvas: &mut Canvas<'_>,
-    font: &Font,
-    layout: &PiModelListLayout,
-    highlighted: Option<usize>,
-    hovered: Option<usize>,
-    label: impl Fn(usize) -> (String, bool),
-) {
-    let menu_baseline = crate::ui::view::chat_menu_text_baseline();
-    let menu_size = crate::ui::view::chat_menu_text_size();
-    let menu_color = crate::ui::view::chat_menu_text_color();
-    skins::on(canvas).menu_panel(layout.card, &looks::menu());
-    let item_look = looks::menu_item();
-    let lit = hovered.or(highlighted);
-    let tick = seeddesk_ui::appearance::metric(18);
-    for &(index, area) in &layout.rows {
-        let (text, current) = label(index);
-        skins::on(canvas).menu_item(
-            area,
-            &item_look,
-            State::REST
-                .hovered(hovered == Some(index))
-                .selected(lit == Some(index)),
-        );
-        let baseline = area.y + menu_baseline;
-        if current {
-            draw_text(
-                canvas,
-                font,
-                area.x + CHAT_MENU_TEXT_LEFT,
-                baseline,
-                "✓",
-                menu_size,
-                menu_color,
-            );
-        }
-        let text_left = area.x + CHAT_MENU_TEXT_LEFT + tick;
-        draw_fitted_text(
-            canvas,
-            font,
-            text_left,
-            baseline,
-            &text,
-            (area.x + area.width - CHAT_MENU_TEXT_LEFT - text_left).max(1),
-            menu_size,
-            menu_color,
-        );
-    }
-}
-
 pub(in crate::ui::view) fn render_chat_settings_menu(
     canvas: &mut Canvas<'_>,
     width: u32,
@@ -944,27 +787,18 @@ pub(in crate::ui::view) fn render_chat_settings_menu(
     draw_scrollbar(canvas, layout.scrollbar);
     if let (Some(state), Some(shown), Some(section)) = (
         menu.pi_model_list,
-        menu.shown.pi_models.as_ref(),
+        menu.shown.pi_model.as_ref(),
         layout.pi_model.as_ref(),
     ) {
-        let list = pi_model_list_layout(section.field, shown.models.len(), state, width, height);
-        let current = menu
-            .shown
-            .current_pi_model()
-            .map(|model| (model.provider.clone(), model.id.clone()));
         render_pi_model_list(
             canvas,
             font,
-            &list,
-            Some(state.highlighted),
+            section.field,
+            shown,
+            state,
             pi_list_hovered,
-            |index| {
-                let model = &shown.models[index];
-                let is_current = current
-                    .as_ref()
-                    .is_some_and(|(provider, id)| *provider == model.provider && *id == model.id);
-                (crate::pi_model_label(model), is_current)
-            },
+            width,
+            height,
         );
     }
 }
@@ -977,12 +811,9 @@ fn render_pi_model_section(
     menu: &ChatSettingsMenu,
     hovered: Option<ChatSettingsItem>,
 ) {
-    let Some(section) = &layout.pi_model else {
+    let (Some(section), Some(shown)) = (&layout.pi_model, &menu.shown.pi_model) else {
         return;
     };
-    if menu.shown.pi_models.is_none() {
-        return;
-    }
     let palette = &theme.palette().overlays;
     let typography = &theme.typography().overlays;
     let spacing = &theme.spacing().overlays;
@@ -1005,7 +836,7 @@ fn render_pi_model_section(
         canvas,
         font,
         theme,
-        panel_text("settings.pi_model_detail"),
+        shown.explanation(),
         section.section.x,
         section.section.y + title_baseline + detail_line + seeddesk_ui::appearance::metric(4),
         section.section.width,
@@ -1023,17 +854,12 @@ fn render_pi_model_section(
     let baseline = field.y + field.height / 2 + (label_size * 0.36).round() as i32;
     let chevron = seeddesk_ui::appearance::metric(8);
     let chevron_left = field.x + field.width - 12 - chevron;
-    let label = menu
-        .shown
-        .current_pi_model()
-        .map(pi_model_label)
-        .unwrap_or_else(|| panel_text("settings.pi_model_choose").to_owned());
     draw_fitted_text(
         canvas,
         font,
         field.x + 12,
         baseline,
-        &label,
+        &shown.field_text(),
         (chevron_left - field.x - 12 - CHIP_GAP).max(1),
         label_size,
         theme.color(palette.chat_settings_title),
@@ -1439,7 +1265,7 @@ mod tests {
                 keep_going: 0,
                 keep_going_goal: None,
                 paths: Some(crate::ChatPathAccess::default()),
-                pi_models: None,
+                pi_model: None,
             },
             models,
             pressed: None,
@@ -1613,6 +1439,65 @@ mod tests {
             assert!(
                 text_width(&font, model, toggle_model_size) <= room as f32,
                 "{model:?} is wider than its toggle"
+            );
+        }
+    }
+
+    #[test]
+    fn every_pi_model_wording_fits_the_card_and_moves_nothing_under_it() {
+        use seeddesk_locale::{presentation, Language, Preferences};
+        let font = crate::tests_prelude::test_font();
+        let theme = mutator_theme();
+        let detail_size = theme.text(theme.typography().overlays.chat_settings_detail);
+        let listed = crate::ChatHostPiModelWire {
+            provider: "local".to_owned(),
+            id: "one".to_owned(),
+            name: "One".to_owned(),
+        };
+        let gone = crate::ChatHostPiModelWire {
+            id: "gone".to_owned(),
+            ..listed.clone()
+        };
+        let standings = [
+            (PiModelStanding::BeforeStart(PiModelReading::Reading), None),
+            (PiModelStanding::BeforeStart(PiModelReading::Listed), None),
+            (
+                PiModelStanding::BeforeStart(PiModelReading::Listed),
+                Some(gone),
+            ),
+            (
+                PiModelStanding::BeforeStart(PiModelReading::NoneOffered),
+                None,
+            ),
+            (PiModelStanding::BeforeStart(PiModelReading::Failed), None),
+            (PiModelStanding::Running, None),
+            (PiModelStanding::NotRunning, None),
+        ];
+        for language in [Language::English, Language::German] {
+            presentation::with_preferences(
+                &Preferences {
+                    language,
+                    ..Preferences::default()
+                },
+                || {
+                    let mut switches = BTreeSet::new();
+                    for (standing, model) in &standings {
+                        let mut menu = menu((1000, 112), None);
+                        let shown = PiModelShown {
+                            standing: *standing,
+                            model: model.clone(),
+                            models: vec![listed.clone()],
+                        };
+                        let explanation = shown.explanation();
+                        menu.shown.pi_model = Some(shown);
+                        let layout = chat_settings_menu_layout(&menu, 1400, 900);
+                        let section = layout.pi_model.unwrap().section;
+                        let lines = wrap_text(&font, explanation, section.width, detail_size);
+                        assert!(lines.len() <= 2, "{explanation:?} wraps to {lines:?}");
+                        switches.insert((layout.keep_going_switch.x, layout.keep_going_switch.y));
+                    }
+                    assert_eq!(switches.len(), 1, "a switch moved with the model's state");
+                },
             );
         }
     }

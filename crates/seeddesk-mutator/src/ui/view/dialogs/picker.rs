@@ -350,10 +350,7 @@ pub(in crate::ui::view) fn render_picker(
     new_app: Option<&NewAppForm>,
     location_hover: Option<usize>,
     caret_visible: bool,
-    pi_models: &[crate::ChatHostPiModelWire],
-    pi_selected: Option<&crate::ChatHostPiModelWire>,
-    pi_list: Option<&crate::PiModelListState>,
-    pi_field_hovered: bool,
+    pi_model: Option<&crate::PickerPiModelView>,
     pi_list_hovered: Option<usize>,
 ) {
     let theme = mutator_theme();
@@ -537,7 +534,7 @@ pub(in crate::ui::view) fn render_picker(
             choice,
             PickerChoice::Single(model) if model.backend() == Some(Backend::Pi)
         );
-        if is_pi {
+        if let Some(pi_model) = pi_model.filter(|_| is_pi) {
             let field = picker_pi_model_field_area(area);
             if field.y - area.y >= theme.metric(50) {
                 let description_size = theme
@@ -548,13 +545,17 @@ pub(in crate::ui::view) fn render_picker(
                     font,
                     area.x + inset,
                     field.y - 5,
-                    choice.description(),
+                    if pi_model.shown.rows() == 0 {
+                        pi_model.shown.explanation()
+                    } else {
+                        choice.description()
+                    },
                     text_width_limit,
                     description_size,
                     description_color,
                 );
             }
-            let field_focused = pi_field_hovered || pi_list.is_some();
+            let field_focused = pi_model.lit || pi_model.list.is_some();
             skins::on(canvas).field(
                 field,
                 &looks::dialogs::new_app_field(field_focused),
@@ -566,15 +567,12 @@ pub(in crate::ui::view) fn render_picker(
             let baseline = field.y + field.height / 2 + (label_size * 0.36).round() as i32;
             let chevron = seeddesk_ui::appearance::metric(7);
             let chevron_left = field.x + field.width - 8 - chevron;
-            let label = pi_selected
-                .map(crate::pi_model_label)
-                .unwrap_or_else(|| panel_text("settings.pi_model_default").to_owned());
             draw_fitted_text(
                 canvas,
                 font,
                 field.x + 8,
                 baseline,
-                &label,
+                &pi_model.shown.field_text(),
                 (chevron_left - field.x - 8 - 4).max(1),
                 label_size,
                 theme.color(palette.field.text),
@@ -618,6 +616,8 @@ pub(in crate::ui::view) fn render_picker(
             panel_text("p0652")
         } else if fleet {
             panel_text("p0653")
+        } else if pi_model.is_some() {
+            panel_text("settings.pi_model_picker_keys")
         } else {
             panel_text("p0654")
         },
@@ -638,32 +638,18 @@ pub(in crate::ui::view) fn render_picker(
             render_new_app_location_list(canvas, font, form, &list_layout, location_hover);
         }
     }
-    if let (Some(list), Some(field)) = (pi_list, layout.pi_model_field) {
-        let count = 1 + pi_models.len();
-        let list_layout = crate::pi_model_list_layout(field, count, *list, width, height);
-        let current = pi_selected.and_then(|selected| {
-            pi_models
-                .iter()
-                .position(|model| model.provider == selected.provider && model.id == selected.id)
-                .map(|index| index + 1)
-        });
-        crate::ui::view::render_pi_model_list(
-            canvas,
-            font,
-            &list_layout,
-            Some(list.highlighted),
-            pi_list_hovered,
-            |index| {
-                if index == 0 {
-                    (
-                        panel_text("settings.pi_model_default").to_owned(),
-                        pi_selected.is_none(),
-                    )
-                } else {
-                    let model = &pi_models[index - 1];
-                    (crate::pi_model_label(model), current == Some(index))
-                }
-            },
-        );
+    if let (Some(pi_model), Some(field)) = (pi_model, layout.pi_model_field) {
+        if let Some(list) = pi_model.list {
+            crate::ui::view::render_pi_model_list(
+                canvas,
+                font,
+                field,
+                &pi_model.shown,
+                list,
+                pi_list_hovered,
+                width,
+                height,
+            );
+        }
     }
 }
