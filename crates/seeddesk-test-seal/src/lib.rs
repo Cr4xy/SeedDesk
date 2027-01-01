@@ -22,9 +22,7 @@
 //!   namespace maps exactly the test's own account, so it runs as that account
 //!   and reads what that account may read. The network namespace holds only a
 //!   loopback interface, so no abstract socket and no port of the host is
-//!   reachable; `seal_test!(network_link)` also adds a private dummy IPv4
-//!   interface with its own default route, still unable to reach the host.
-//!   The PID namespace's first process is the seal's own reaper;
+//!   reachable. The PID namespace's first process is the seal's own reaper;
 //!   `/proc` is that namespace's, so no process of the host is visible or
 //!   signalled, and every process the test started dies with it.
 //! - **`/run` is empty** but for an empty runtime directory for the account.
@@ -47,8 +45,9 @@
 //!   writable.
 //! - **`/dev` holds only** `null`, `zero`, `full`, `random`, `urandom`, `tty`,
 //!   a private `pts` and `shm`: no GPU, sound, input, HID or USB device.
-//!   `seal_test!(network_link)` also exposes `/dev/net/tun` when present, so
-//!   pasta can make a tap in a nested sandbox's own network namespace.
+//!   An opt-in `seal_test!(network_tap)` additionally keeps `/dev/net/tun`
+//!   and adds a private `veth` uplink with a documentation IPv4 address and
+//!   default route inside the seal's own network namespace.
 //! - **`/sys` is a read-only sysfs of the seal's network namespace.**
 //! - [`WITHHELD_HOST_DIRECTORIES`] are empty and [`WITHHELD_HOST_PROGRAMS`]
 //!   answer as `true` does. The installed SeedDesk's private files below
@@ -312,6 +311,15 @@ macro_rules! seal_test {
             return;
         }
     }};
+    (network_tap) => {{
+        fn sealed_test_marker() {}
+        if !$crate::is_sealed() {
+            $crate::run_sealed_with_network_tap(&$crate::test_name(::std::any::type_name_of_val(
+                &sealed_test_marker,
+            )));
+            return;
+        }
+    }};
     () => {{
         fn sealed_test_marker() {}
         if !$crate::is_sealed() {
@@ -330,15 +338,6 @@ macro_rules! seal_test {
                 &$crate::test_name(::std::any::type_name_of_val(&sealed_test_marker)),
                 &outside.environment(),
             );
-            return;
-        }
-    }};
-    (network_link) => {{
-        fn sealed_test_marker() {}
-        if !$crate::is_sealed() {
-            $crate::run_sealed_with_network_link(&$crate::test_name(::std::any::type_name_of_val(
-                &sealed_test_marker,
-            )));
             return;
         }
     }};
@@ -687,21 +686,6 @@ pub fn run_sealed(name: &str, environment: &[(&str, OsString)]) {
     run_planned(name, environment, &executable, seal);
 }
 
-/// Runs test name in a sealed copy whose network namespace has one private
-/// dummy IPv4 link and default route, and exposes `/dev/net/tun` when present.
-/// The link has no peer, so it reaches neither the host nor another machine.
-#[doc(hidden)]
-pub fn run_sealed_with_network_link(name: &str) {
-    admission::require_admission(name);
-    prepare_frame_directory(frame_directory(&host_variable).as_deref(), &checkout())
-        .unwrap_or_else(|error| panic!("keep the pictures' directory: {error}"));
-    let executable = std::env::current_exe().expect("the test executable");
-    let mut seal = Seal::plan(&executable).unwrap_or_else(|error| panic!("plan the seal: {error}"));
-    seal.enable_network_link()
-        .unwrap_or_else(|error| panic!("plan the seal's local network link: {error}"));
-    run_planned(name, &[], &executable, seal);
-}
-
 const RUST_TOOLCHAIN_ENV: &str = "SEEDDESK_TEST_SEALED_RUST_TOOLCHAIN";
 const RUST_TOOLCHAIN_NAME_ENV: &str = "SEEDDESK_TEST_SEALED_RUST_TOOLCHAIN_NAME";
 
@@ -788,6 +772,21 @@ pub fn rust_toolchain() -> RustToolchain {
         ),
         name: std::env::var_os(RUST_TOOLCHAIN_NAME_ENV).expect("seal_test!(rust_toolchain)"),
     }
+}
+
+/// Runs a sealed copy that keeps `/dev/net/tun` and creates an isolated
+/// `veth` uplink with a documentation IPv4 address and default route in its
+/// own network namespace so `pasta` tests run without reaching the host.
+/// Prefer `seal_test!(network_tap)`.
+#[doc(hidden)]
+pub fn run_sealed_with_network_tap(name: &str) {
+    admission::require_admission(name);
+    prepare_frame_directory(frame_directory(&host_variable).as_deref(), &checkout())
+        .unwrap_or_else(|error| panic!("keep the pictures' directory: {error}"));
+    let executable = std::env::current_exe().expect("the test executable");
+    let mut seal = Seal::plan(&executable).unwrap_or_else(|error| panic!("plan the seal: {error}"));
+    seal.network_tap = true;
+    run_planned(name, &[], &executable, seal);
 }
 
 /// Runs a sealed copy with one fresh, runner-owned persistent filesystem.
@@ -1044,14 +1043,14 @@ struct Seal {
     /// before the `/run` pin is hidden. Ordinary hosts need no override.
     native_git: Option<CString>,
     devices: Vec<(CString, CString)>,
-    /// If `network_link` is enabled, `/dev/net` exists before its tun node.
-    device_directories: Vec<CString>,
-    /// Netlink requests prebuilt before fork for the opt-in network link.
-    network: Vec<Vec<u8>>,
     withheld: Vec<CString>,
     quiet: Option<CString>,
     answered: Vec<CString>,
     persistent: Option<persistent::Fixture>,
+    /// Opt-in network tap mode: binds `/dev/net/tun` into the sealed `/dev`
+    /// and sets up an isolated `veth` uplink with an IPv4 default route inside
+    /// the seal's own network namespace.
+    network_tap: bool,
 }
 
 struct Emptied<P> {
@@ -1076,107 +1075,9 @@ const MOST_EMPTIED: usize = 3;
 const VARIABLE_TEMPORARY: &str = "/var/tmp";
 
 const DEVICES: [&str; 6] = ["null", "zero", "full", "random", "urandom", "tty"];
-/// The six ordinary devices plus one optional network tap device.
-const MAX_DEVICES: usize = 7;
-
-/// The opt-in `seal_test!(network_link)` dummy link: no peer can answer, so
-/// traffic leaves through a stub and reaches no host interface.
-const NETWORK_LINK: &str = "seeddesk0";
-const NETWORK_LINK_INDEX: u32 = 2;
-const NETWORK_LINK_ADDRESS: [u8; 4] = [10, 99, 0, 2]; // theme-ratchet: content
-const NETWORK_LINK_PREFIX: u8 = 24;
-const NETWORK_LINK_GATEWAY: [u8; 4] = [10, 99, 0, 1]; // theme-ratchet: content
 
 const OPEN_TREE_CLONE: libc::c_uint = 1;
 const MOVE_MOUNT_F_EMPTY_PATH: libc::c_uint = 4;
-
-fn align(length: usize) -> usize {
-    (length + 3) & !3
-}
-
-fn push_attribute(message: &mut Vec<u8>, kind: u16, value: &[u8]) {
-    let length = u16::try_from(4 + value.len()).expect("a netlink attribute fits its length");
-    message.extend_from_slice(&length.to_ne_bytes());
-    message.extend_from_slice(&kind.to_ne_bytes());
-    message.extend_from_slice(value);
-    message.resize(align(message.len()), 0);
-}
-
-fn push_nested(message: &mut Vec<u8>, kind: u16, fill: impl FnOnce(&mut Vec<u8>)) {
-    let start = message.len();
-    message.extend_from_slice(&[0; 4]);
-    fill(message);
-    let length = u16::try_from(message.len() - start).expect("a netlink attribute fits its length");
-    message[start..start + 2].copy_from_slice(&length.to_ne_bytes());
-    let kind = kind | libc::NLA_F_NESTED as u16;
-    message[start + 2..start + 4].copy_from_slice(&kind.to_ne_bytes());
-}
-
-fn push_string(message: &mut Vec<u8>, kind: u16, text: &str) {
-    let mut value = text.as_bytes().to_vec();
-    value.push(0);
-    push_attribute(message, kind, &value);
-}
-
-fn netlink_message(kind: u16, sequence: u32, body: &[u8]) -> Vec<u8> {
-    let flags =
-        (libc::NLM_F_REQUEST | libc::NLM_F_ACK | libc::NLM_F_CREATE | libc::NLM_F_EXCL) as u16;
-    let length = u32::try_from(16 + body.len()).expect("a netlink message fits its length");
-    let mut message = Vec::with_capacity(16 + body.len());
-    message.extend_from_slice(&length.to_ne_bytes());
-    message.extend_from_slice(&kind.to_ne_bytes());
-    message.extend_from_slice(&flags.to_ne_bytes());
-    message.extend_from_slice(&sequence.to_ne_bytes());
-    message.extend_from_slice(&0_u32.to_ne_bytes());
-    message.extend_from_slice(body);
-    message
-}
-
-/// Netlink requests creating the dummy link, assigning its IPv4 address and
-/// adding its default route. The namespace has only loopback beforehand, so
-/// the new interface always takes index 2.
-fn network_link_requests() -> Vec<Vec<u8>> {
-    const IFLA_IFNAME: u16 = 3;
-    const IFLA_LINKINFO: u16 = 18;
-    const IFLA_INFO_KIND: u16 = 1;
-    let mut requests = Vec::with_capacity(3);
-    let mut body = vec![libc::AF_UNSPEC as u8, 0, 0, 0];
-    body.extend_from_slice(&0_i32.to_ne_bytes());
-    body.extend_from_slice(&(libc::IFF_UP as u32).to_ne_bytes());
-    body.extend_from_slice(&(libc::IFF_UP as u32).to_ne_bytes());
-    push_string(&mut body, IFLA_IFNAME, NETWORK_LINK);
-    push_nested(&mut body, IFLA_LINKINFO, |info| {
-        push_attribute(info, IFLA_INFO_KIND, b"dummy");
-    });
-    requests.push(netlink_message(libc::RTM_NEWLINK, 1, &body));
-    let mut body = vec![
-        libc::AF_INET as u8,
-        NETWORK_LINK_PREFIX,
-        0,
-        libc::RT_SCOPE_UNIVERSE,
-    ];
-    body.extend_from_slice(&NETWORK_LINK_INDEX.to_ne_bytes());
-    push_attribute(&mut body, libc::IFA_LOCAL, &NETWORK_LINK_ADDRESS);
-    push_attribute(&mut body, libc::IFA_ADDRESS, &NETWORK_LINK_ADDRESS);
-    requests.push(netlink_message(libc::RTM_NEWADDR, 2, &body));
-    // rtmsg: family, destination/source lengths, tos, table, protocol,
-    // scope, type, flags, then gateway and interface.
-    let mut body = vec![
-        libc::AF_INET as u8,
-        0,
-        0,
-        0,
-        libc::RT_TABLE_MAIN,
-        libc::RTPROT_BOOT,
-        libc::RT_SCOPE_UNIVERSE,
-        libc::RTN_UNICAST,
-    ];
-    body.extend_from_slice(&0_u32.to_ne_bytes());
-    push_attribute(&mut body, libc::RTA_GATEWAY, &NETWORK_LINK_GATEWAY);
-    push_attribute(&mut body, libc::RTA_OIF, &NETWORK_LINK_INDEX.to_ne_bytes());
-    requests.push(netlink_message(libc::RTM_NEWROUTE, 3, &body));
-    requests
-}
 
 impl Seal {
     fn plan(executable: &Path) -> io::Result<Self> {
@@ -1306,29 +1207,12 @@ impl Seal {
             resolver,
             native_git,
             devices,
-            device_directories: Vec::new(),
-            network: Vec::new(),
             withheld,
             quiet,
             answered,
             persistent: None,
+            network_tap: false,
         })
-    }
-
-    /// Adds one private dummy link and default route to the seal, and exposes
-    /// the job's network tap device so pasta can configure a nested sandbox.
-    fn enable_network_link(&mut self) -> io::Result<()> {
-        let tun = Path::new("/dev/net/tun");
-        if tun.exists() {
-            if self.devices.len() >= MAX_DEVICES {
-                return Err(io::Error::other("too many devices to seal"));
-            }
-            let tun = path_cstring(tun)?;
-            self.devices.push((tun.clone(), tun));
-            self.device_directories.push(c"/dev/net".to_owned());
-        }
-        self.network = network_link_requests();
-        Ok(())
     }
 
     /// Plans kept subpaths under directory at both their test-named and canonical paths; returns
@@ -1444,8 +1328,8 @@ impl Seal {
             die_with_parent()?;
             self.mount()?;
             bring_up_loopback()?;
-            if !self.network.is_empty() {
-                configure_network_link(&self.network)?;
+            if self.network_tap {
+                bring_up_network_tap_uplink()?;
             }
             // Setup is finished. The reaper only waits from here, and must be
             // observable by the unprivileged test and generation it starts.
@@ -1514,10 +1398,15 @@ impl Seal {
                     *slot = clone_tree(source)?;
                 }
             }
-            let mut devices = [-1; MAX_DEVICES];
+            let mut devices = [-1; DEVICES.len()];
             for (slot, (source, _)) in devices.iter_mut().zip(&self.devices) {
                 *slot = clone_tree(source)?;
             }
+            let network_tap_device = if self.network_tap {
+                Some(clone_tree(c"/dev/net/tun")?)
+            } else {
+                None
+            };
             check(libc::mount(
                 c"proc".as_ptr(),
                 c"/proc".as_ptr(),
@@ -1545,12 +1434,14 @@ impl Seal {
             }
 
             empty(c"/dev", c"mode=0755")?;
-            for directory in &self.device_directories {
-                make_directory(directory, 0o755)?;
-            }
             for (tree, (_, target)) in devices.iter().zip(&self.devices) {
                 create_file(target)?;
                 attach_tree(*tree, target)?;
+            }
+            if let Some(tun) = network_tap_device {
+                make_directory(c"/dev/net", 0o755)?;
+                create_file(c"/dev/net/tun")?;
+                attach_tree(tun, c"/dev/net/tun")?;
             }
             make_directory(c"/dev/pts", 0o755)?;
             check(libc::mount(
@@ -1771,10 +1662,245 @@ unsafe fn attach_tree(tree: libc::c_int, target: &CStr) -> io::Result<()> {
     Ok(())
 }
 
-/// Sends the prebuilt requests in the fresh network namespace and consumes
-/// their acknowledgements without allocating in the forked reaper.
-fn configure_network_link(requests: &[Vec<u8>]) -> io::Result<()> {
-    // SAFETY: socket has no memory preconditions; the result is checked.
+/// Brings the network namespace's loopback interface up.
+unsafe fn bring_up_loopback() -> io::Result<()> {
+    // SAFETY: `lo` is a valid interface name in the current network namespace.
+    unsafe { bring_up_interface(c"lo") }
+}
+
+/// Brings `name` up in the current network namespace, preserving existing flags.
+unsafe fn bring_up_interface(name: &CStr) -> io::Result<()> {
+    // SAFETY: `socket` is closed on every path and `request` is initialized
+    // with a valid NUL-terminated interface name.
+    unsafe {
+        let socket = libc::socket(libc::AF_INET, libc::SOCK_DGRAM | libc::SOCK_CLOEXEC, 0);
+        if socket < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut request: libc::ifreq = std::mem::zeroed();
+        for (slot, byte) in request.ifr_name.iter_mut().zip(name.to_bytes_with_nul()) {
+            *slot = *byte as libc::c_char;
+        }
+        if libc::ioctl(socket, libc::SIOCGIFFLAGS, &mut request) < 0 {
+            let error = io::Error::last_os_error();
+            libc::close(socket);
+            return Err(error);
+        }
+        request.ifr_ifru.ifru_flags |= (libc::IFF_UP | libc::IFF_RUNNING) as libc::c_short;
+        let result = libc::ioctl(socket, libc::SIOCSIFFLAGS, &request);
+        let error = io::Error::last_os_error();
+        libc::close(socket);
+        if result < 0 {
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
+/// Looks up `name`'s kernel interface index via `SIOCGIFINDEX` (async-signal-safe).
+unsafe fn interface_index(name: &CStr) -> io::Result<u32> {
+    // SAFETY: `socket` is closed on every path and `request` carries a valid
+    // NUL-terminated interface name.
+    unsafe {
+        let socket = libc::socket(libc::AF_INET, libc::SOCK_DGRAM | libc::SOCK_CLOEXEC, 0);
+        if socket < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut request: libc::ifreq = std::mem::zeroed();
+        for (slot, byte) in request.ifr_name.iter_mut().zip(name.to_bytes_with_nul()) {
+            *slot = *byte as libc::c_char;
+        }
+        let result = libc::ioctl(socket, libc::SIOCGIFINDEX, &mut request);
+        let error = io::Error::last_os_error();
+        libc::close(socket);
+        if result < 0 {
+            return Err(error);
+        }
+        u32::try_from(request.ifr_ifru.ifru_ifindex)
+            .map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))
+    }
+}
+
+const NETWORK_TAP_INTERFACE: &CStr = c"seal0";
+const NETWORK_TAP_PEER: &CStr = c"seal0p";
+/// RFC 5737 TEST-NET-3 documentation network configured on `seal0` for
+/// `seal_test!(network_tap)`. Leaves TEST-NET-1 (`192.0.2.0/24`) and
+/// TEST-NET-2 (`198.51.100.0/24`) free for refusal tests.
+const NETWORK_TAP_ADDRESS: [u8; 4] = std::net::Ipv4Addr::new(203, 0, 113, 1).octets();
+const NETWORK_TAP_PREFIX_LEN: u8 = 24;
+const NETWORK_TAP_GATEWAY: [u8; 4] = std::net::Ipv4Addr::new(203, 0, 113, 254).octets();
+
+/// Stack-only netlink message builder safe to use in `pre_exec` without heap allocation.
+struct NetlinkBuf {
+    bytes: [u8; 512],
+    len: usize,
+}
+
+impl NetlinkBuf {
+    fn new() -> Self {
+        Self {
+            bytes: [0; 512],
+            len: 0,
+        }
+    }
+
+    fn as_slice(&self) -> &[u8] {
+        &self.bytes[..self.len]
+    }
+
+    fn push(&mut self, data: &[u8]) -> io::Result<()> {
+        let end = self
+            .len
+            .checked_add(data.len())
+            .filter(|&end| end <= self.bytes.len())
+            .ok_or_else(|| io::Error::from_raw_os_error(libc::EMSGSIZE))?;
+        self.bytes[self.len..end].copy_from_slice(data);
+        self.len = end;
+        Ok(())
+    }
+
+    fn pad4(&mut self) -> io::Result<()> {
+        let aligned = (self.len + 3) & !3;
+        if aligned > self.bytes.len() {
+            return Err(io::Error::from_raw_os_error(libc::EMSGSIZE));
+        }
+        self.bytes[self.len..aligned].fill(0);
+        self.len = aligned;
+        Ok(())
+    }
+
+    fn push_attr(&mut self, kind: u16, value: &[u8]) -> io::Result<()> {
+        let attr_len = u16::try_from(4 + value.len())
+            .map_err(|_| io::Error::from_raw_os_error(libc::EMSGSIZE))?;
+        self.push(&attr_len.to_ne_bytes())?;
+        self.push(&kind.to_ne_bytes())?;
+        self.push(value)?;
+        self.pad4()
+    }
+
+    fn push_attr_block(
+        &mut self,
+        kind: u16,
+        fill: impl FnOnce(&mut Self) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let start = self.len;
+        self.push(&[0; 4])?;
+        fill(self)?;
+        let attr_len = u16::try_from(self.len - start)
+            .map_err(|_| io::Error::from_raw_os_error(libc::EMSGSIZE))?;
+        self.bytes[start..start + 2].copy_from_slice(&attr_len.to_ne_bytes());
+        self.bytes[start + 2..start + 4].copy_from_slice(&kind.to_ne_bytes());
+        self.pad4()
+    }
+
+    fn push_nested(
+        &mut self,
+        kind: u16,
+        fill: impl FnOnce(&mut Self) -> io::Result<()>,
+    ) -> io::Result<()> {
+        self.push_attr_block(kind | libc::NLA_F_NESTED as u16, fill)
+    }
+
+    fn message(
+        kind: u16,
+        flags: u16,
+        sequence: u32,
+        fill: impl FnOnce(&mut Self) -> io::Result<()>,
+    ) -> io::Result<Self> {
+        let mut buf = Self::new();
+        buf.push(&0_u32.to_ne_bytes())?;
+        buf.push(&kind.to_ne_bytes())?;
+        buf.push(&flags.to_ne_bytes())?;
+        buf.push(&sequence.to_ne_bytes())?;
+        buf.push(&0_u32.to_ne_bytes())?;
+        fill(&mut buf)?;
+        let total =
+            u32::try_from(buf.len).map_err(|_| io::Error::from_raw_os_error(libc::EMSGSIZE))?;
+        buf.bytes[0..4].copy_from_slice(&total.to_ne_bytes());
+        Ok(buf)
+    }
+}
+
+unsafe fn netlink_send_ack(socket: libc::c_int, message: &[u8], sequence: u32) -> io::Result<()> {
+    // SAFETY: an all-zero sockaddr_nl with AF_NETLINK addresses the kernel;
+    // message and ack buffers are valid stack slices for the duration of the syscalls.
+    unsafe {
+        let mut kernel: libc::sockaddr_nl = std::mem::zeroed();
+        kernel.nl_family = libc::AF_NETLINK as libc::sa_family_t;
+        loop {
+            let sent = libc::sendto(
+                socket,
+                message.as_ptr().cast(),
+                message.len(),
+                0,
+                std::ptr::from_ref(&kernel).cast(),
+                std::mem::size_of::<libc::sockaddr_nl>() as libc::socklen_t,
+            );
+            if sent >= 0 {
+                if sent as usize != message.len() {
+                    return Err(io::Error::from_raw_os_error(libc::EIO));
+                }
+                break;
+            }
+            let error = io::Error::last_os_error();
+            if error.kind() != io::ErrorKind::Interrupted {
+                return Err(error);
+            }
+        }
+        let mut reply = [0_u8; 4096];
+        loop {
+            let read = libc::recv(socket, reply.as_mut_ptr().cast(), reply.len(), 0);
+            if read < 0 {
+                let error = io::Error::last_os_error();
+                if error.kind() == io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return Err(error);
+            }
+            if read == 0 {
+                return Err(io::Error::from_raw_os_error(libc::EIO));
+            }
+            let mut slice = &reply[..read as usize];
+            while slice.len() >= 16 {
+                let length = u32::from_ne_bytes([slice[0], slice[1], slice[2], slice[3]]) as usize;
+                if length < 16 || length > slice.len() {
+                    return Err(io::Error::from_raw_os_error(libc::EPROTO));
+                }
+                let kind = u16::from_ne_bytes([slice[4], slice[5]]);
+                let seq = u32::from_ne_bytes([slice[8], slice[9], slice[10], slice[11]]);
+                if i32::from(kind) == libc::NLMSG_ERROR && seq == sequence {
+                    if length < 20 {
+                        return Err(io::Error::from_raw_os_error(libc::EPROTO));
+                    }
+                    let code = i32::from_ne_bytes([slice[16], slice[17], slice[18], slice[19]]);
+                    return if code == 0 {
+                        Ok(())
+                    } else {
+                        Err(io::Error::from_raw_os_error(-code))
+                    };
+                }
+                let step = ((length + 3) & !3).min(slice.len());
+                slice = &slice[step..];
+            }
+        }
+    }
+}
+
+/// Creates a private `veth` pair (`seal0` <-> `seal0p`) inside the seal's own
+/// network namespace, brings both ends up so `seal0` has carrier, assigns
+/// `203.0.113.1/24` to `seal0`, and installs an IPv4 default route via
+/// `203.0.113.254` in `RT_TABLE_MAIN`. Uses `veth` rather than `dummy` so
+/// hosts without the `dummy` kernel module still succeed.
+unsafe fn bring_up_network_tap_uplink() -> io::Result<()> {
+    // From `linux/if_link.h` and `linux/veth.h`.
+    const IFLA_IFNAME: u16 = 3;
+    const IFLA_LINKINFO: u16 = 18;
+    const IFLA_INFO_KIND: u16 = 1;
+    const IFLA_INFO_DATA: u16 = 2;
+    const VETH_INFO_PEER: u16 = 1;
+
+    // SAFETY: socket is closed via RawSocket on every exit path; all netlink
+    // and ioctl calls operate on stack buffers inside the fresh netns.
     let socket = unsafe {
         libc::socket(
             libc::AF_NETLINK,
@@ -1785,110 +1911,87 @@ fn configure_network_link(requests: &[Vec<u8>]) -> io::Result<()> {
     if socket < 0 {
         return Err(io::Error::last_os_error());
     }
-    let result = (|| {
-        // SAFETY: an all-zero sockaddr_nl is a valid value; nl_pid 0 is the kernel.
-        let mut kernel: libc::sockaddr_nl = unsafe { std::mem::zeroed() };
-        kernel.nl_family = libc::AF_NETLINK as libc::sa_family_t;
-        let mut buffer = [0_u8; 4096];
-        for request in requests {
-            loop {
-                // SAFETY: the request and kernel address are live for their lengths.
-                let sent = unsafe {
-                    libc::sendto(
-                        socket,
-                        request.as_ptr().cast(),
-                        request.len(),
-                        0,
-                        std::ptr::from_ref(&kernel).cast(),
-                        std::mem::size_of::<libc::sockaddr_nl>() as libc::socklen_t,
-                    )
-                };
-                if sent >= 0 {
-                    if sent as usize == request.len() {
-                        break;
-                    }
-                    return Err(io::Error::other(
-                        "the kernel took part of a netlink request",
-                    ));
-                }
-                let error = io::Error::last_os_error();
-                if error.kind() != io::ErrorKind::Interrupted {
-                    return Err(error);
-                }
+    struct RawSocket(libc::c_int);
+    impl Drop for RawSocket {
+        fn drop(&mut self) {
+            // SAFETY: owns this descriptor exclusively.
+            unsafe {
+                libc::close(self.0);
             }
-            loop {
-                // SAFETY: the buffer is live and writable for its whole length.
-                let read =
-                    unsafe { libc::recv(socket, buffer.as_mut_ptr().cast(), buffer.len(), 0) };
-                if read < 0 {
-                    let error = io::Error::last_os_error();
-                    if error.kind() == io::ErrorKind::Interrupted {
-                        continue;
-                    }
-                    return Err(error);
-                }
-                let read = read as usize;
-                let mut offset = 0_usize;
-                let mut acknowledged = false;
-                while read.saturating_sub(offset) >= 16 {
-                    let header = &buffer[offset..offset + 16];
-                    let length =
-                        u32::from_ne_bytes(header[0..4].try_into().expect("four bytes")) as usize;
-                    if length < 16 || offset + length > read {
-                        return Err(io::Error::other("a netlink answer is malformed"));
-                    }
-                    let kind = u16::from_ne_bytes([header[4], header[5]]);
-                    if i32::from(kind) == libc::NLMSG_ERROR {
-                        if length < 20 {
-                            return Err(io::Error::other("a netlink answer is malformed"));
-                        }
-                        let code = i32::from_ne_bytes(
-                            buffer[offset + 16..offset + 20]
-                                .try_into()
-                                .expect("four bytes"),
-                        );
-                        if code != 0 {
-                            return Err(io::Error::from_raw_os_error(-code));
-                        }
-                        acknowledged = true;
-                        break;
-                    }
-                    offset += align(length);
-                }
-                if acknowledged {
-                    break;
-                }
-            }
-        }
-        Ok(())
-    })();
-    // SAFETY: `socket` is owned by this function and closed on every path.
-    unsafe { libc::close(socket) };
-    result
-}
-
-/// Brings the network namespace's loopback interface up, its only one.
-unsafe fn bring_up_loopback() -> io::Result<()> {
-    // SAFETY: the request is a zeroed `ifreq` naming `lo`, and the socket is
-    // closed on every path.
-    unsafe {
-        let socket = libc::socket(libc::AF_INET, libc::SOCK_DGRAM | libc::SOCK_CLOEXEC, 0);
-        if socket < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let mut request: libc::ifreq = std::mem::zeroed();
-        for (slot, byte) in request.ifr_name.iter_mut().zip(b"lo\0") {
-            *slot = *byte as libc::c_char;
-        }
-        request.ifr_ifru.ifru_flags = (libc::IFF_UP | libc::IFF_RUNNING) as libc::c_short;
-        let result = libc::ioctl(socket, libc::SIOCSIFFLAGS, &request);
-        let error = io::Error::last_os_error();
-        libc::close(socket);
-        if result < 0 {
-            return Err(error);
         }
     }
-    Ok(())
+    let socket = RawSocket(socket);
+    let create =
+        (libc::NLM_F_REQUEST | libc::NLM_F_ACK | libc::NLM_F_CREATE | libc::NLM_F_EXCL) as u16;
+
+    // 1. Create veth pair `seal0` <-> `seal0p`. Leave `ifi_flags` zero here
+    //    because `veth_open` returns `ENOTCONN` if the peer is brought up
+    //    before both ends are linked; `bring_up_interface` brings them up next.
+    let link_msg = NetlinkBuf::message(libc::RTM_NEWLINK, create, 1, |buf| {
+        // struct ifinfomsg (16 bytes)
+        buf.push(&[libc::AF_UNSPEC as u8, 0, 0, 0])?;
+        buf.push(&0_i32.to_ne_bytes())?;
+        buf.push(&0_u32.to_ne_bytes())?;
+        buf.push(&0_u32.to_ne_bytes())?;
+        buf.push_attr(IFLA_IFNAME, NETWORK_TAP_INTERFACE.to_bytes_with_nul())?;
+        buf.push_nested(IFLA_LINKINFO, |info| {
+            info.push_attr(IFLA_INFO_KIND, b"veth\0")?;
+            info.push_nested(IFLA_INFO_DATA, |data| {
+                data.push_attr_block(VETH_INFO_PEER, |peer| {
+                    // Peer's struct ifinfomsg (16 bytes) followed by peer attributes.
+                    peer.push(&[libc::AF_UNSPEC as u8, 0, 0, 0])?;
+                    peer.push(&0_i32.to_ne_bytes())?;
+                    peer.push(&0_u32.to_ne_bytes())?;
+                    peer.push(&0_u32.to_ne_bytes())?;
+                    peer.push_attr(IFLA_IFNAME, NETWORK_TAP_PEER.to_bytes_with_nul())
+                })
+            })
+        })
+    })?;
+    // SAFETY: valid netlink socket and stack message buffer.
+    unsafe {
+        netlink_send_ack(socket.0, link_msg.as_slice(), 1)?;
+        bring_up_interface(NETWORK_TAP_PEER)?;
+        bring_up_interface(NETWORK_TAP_INTERFACE)?;
+    }
+    // SAFETY: `seal0` exists in this network namespace.
+    let index = unsafe { interface_index(NETWORK_TAP_INTERFACE)? };
+
+    // 2. Assign `203.0.113.1/24` to `seal0`.
+    let addr_msg = NetlinkBuf::message(libc::RTM_NEWADDR, create, 2, |buf| {
+        // struct ifaddrmsg (8 bytes)
+        buf.push(&[
+            libc::AF_INET as u8,
+            NETWORK_TAP_PREFIX_LEN,
+            0,
+            libc::RT_SCOPE_UNIVERSE,
+        ])?;
+        buf.push(&index.to_ne_bytes())?;
+        buf.push_attr(libc::IFA_LOCAL, &NETWORK_TAP_ADDRESS)?;
+        buf.push_attr(libc::IFA_ADDRESS, &NETWORK_TAP_ADDRESS)
+    })?;
+    // SAFETY: valid netlink socket and stack message buffer.
+    unsafe { netlink_send_ack(socket.0, addr_msg.as_slice(), 2)? };
+
+    // 3. Install IPv4 default route `0.0.0.0/0` via `203.0.113.254` on `seal0`.
+    let route_msg = NetlinkBuf::message(libc::RTM_NEWROUTE, create, 3, |buf| {
+        // struct rtmsg (12 bytes)
+        buf.push(&[
+            libc::AF_INET as u8,
+            0,
+            0,
+            0,
+            libc::RT_TABLE_MAIN,
+            libc::RTPROT_BOOT,
+            libc::RT_SCOPE_UNIVERSE,
+            libc::RTN_UNICAST,
+        ])?;
+        buf.push(&0_u32.to_ne_bytes())?;
+        buf.push_attr(libc::RTA_GATEWAY, &NETWORK_TAP_GATEWAY)?;
+        buf.push_attr(libc::RTA_OIF, &index.to_ne_bytes())
+    })?;
+    // SAFETY: valid netlink socket and stack message buffer.
+    unsafe { netlink_send_ack(socket.0, route_msg.as_slice(), 3) }
 }
 
 /// Dies with the process that forked this one, whichever way it ends.
@@ -2410,4 +2513,62 @@ foreign = [pid for pid in os.listdir("/proc") if pid.isdigit() and int(pid) not 
 if foreign:
     report(f"/proc shows the processes {foreign}")
 "#;
+}
+
+#[cfg(test)]
+mod network_tap_tests {
+    use super::*;
+
+    #[test]
+    fn network_tap_uplink_creates_veth_with_ipv4_address_and_default_route() {
+        seal_test!();
+        // SAFETY: getuid/getgid have no preconditions.
+        let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+        let uid_map = format!("{uid} {uid} 1\n").into_bytes();
+        let gid_map = format!("{gid} {gid} 1\n").into_bytes();
+        let mut command = Command::new("/usr/bin/python3");
+        command.args([
+            "-I",
+            "-B",
+            "-c",
+            r#"
+import fcntl, socket, struct
+routes = open('/proc/self/net/route').read().splitlines()[1:]
+default = [line.split() for line in routes if line.split()[1] == '00000000']
+assert len(default) == 1, default
+iface, dest, gw = default[0][0], default[0][1], default[0][2]
+assert iface == 'seal0', iface
+assert dest == '00000000', dest
+assert socket.inet_ntoa(struct.pack('<I', int(gw, 16))) == '203.0.113.254', gw
+sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+try:
+    for name in ('seal0', 'seal0p'):
+        flags = struct.unpack('H', fcntl.ioctl(sock.fileno(), 0x8913, struct.pack('16sH22x', name.encode(), 0))[16:18])[0]
+        assert flags & 0x1, (name, hex(flags))  # IFF_UP
+        assert flags & 0x40, (name, hex(flags))  # IFF_RUNNING
+    addr = socket.inet_ntoa(fcntl.ioctl(sock.fileno(), 0x8915, struct.pack('256s', b'seal0'))[20:24])
+    assert addr == '203.0.113.1', addr
+finally:
+    sock.close()
+"#,
+        ]);
+        // SAFETY: only async-signal-safe syscalls on pre-allocated buffers.
+        unsafe {
+            command.pre_exec(move || {
+                die_with_parent()?;
+                check(libc::unshare(libc::CLONE_NEWUSER | libc::CLONE_NEWNET))?;
+                write_process_file(c"/proc/self/setgroups", b"deny")?;
+                write_process_file(c"/proc/self/uid_map", &uid_map)?;
+                write_process_file(c"/proc/self/gid_map", &gid_map)?;
+                bring_up_loopback()?;
+                bring_up_network_tap_uplink()
+            });
+        }
+        let output = command.output().unwrap();
+        assert!(
+            output.status.success(),
+            "network_tap uplink check failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }
