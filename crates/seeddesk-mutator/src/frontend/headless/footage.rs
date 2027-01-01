@@ -796,7 +796,8 @@ impl Window {
                 Backend::Codex => snapshot.codex.record_reading(windows(), now),
                 Backend::Claude => snapshot.claude.record_reading(windows(), now),
                 Backend::Gemini => snapshot.gemini.record_reading(windows(), now),
-                Backend::Pi => snapshot.pi.record_reading(windows(), now),
+                // It has no account, so no usage is ever read for it.
+                Backend::Pi => {}
             }
         }
         self.mutator

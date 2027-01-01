@@ -237,8 +237,6 @@ struct UsageSnapshotWire {
     _retired_cursor: RetiredUsageField,
     #[serde(default)]
     gemini: ProviderUsage,
-    #[serde(default)]
-    pi: ProviderUsage,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -248,6 +246,10 @@ pub struct UsageSnapshot {
     pub codex: ProviderUsage,
     pub claude: ProviderUsage,
     pub gemini: ProviderUsage,
+    /// Always the empty reading, and never written: Pi has no account whose
+    /// usage could be read, and a running program that knows no Pi refuses a
+    /// snapshot naming a provider it does not know.
+    #[serde(skip)]
     pub pi: ProviderUsage,
 }
 
@@ -257,8 +259,8 @@ impl From<UsageSnapshotWire> for UsageSnapshot {
             schema: wire.schema,
             codex: wire.codex,
             claude: wire.claude,
-            pi: wire.pi,
             gemini: wire.gemini,
+            pi: ProviderUsage::default(),
         }
     }
 }
