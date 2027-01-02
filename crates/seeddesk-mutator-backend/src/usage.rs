@@ -3958,6 +3958,27 @@ mod tests {
         let loaded = open_chat_log(&store.log_path(identity)).unwrap().unwrap();
         assert_eq!(loaded.usage_limit, None);
         assert_eq!(retained_usage_limit_wait(&loaded.messages), None);
+
+        // A streamed progress line clears a fresh wait just as a full notice does.
+        let mut recorder = store.open_recorder(identity).unwrap();
+        recorder
+            .record(&TranscriptRecord::Notice {
+                item: usage_limit_notice_item(wait),
+                text: "Error: You've hit your session limit".to_owned(),
+                at_unix_ms: Some(wait.observed_unix_ms + 3),
+            })
+            .unwrap();
+        recorder
+            .record(&TranscriptRecord::NoticeDelta {
+                item: progress_item(Some(AgentModel::ClaudeOpus), "msg_A#2"),
+                text: "Picking the work up again.".to_owned(),
+                at_unix_ms: Some(wait.observed_unix_ms + 4),
+            })
+            .unwrap();
+        drop(recorder);
+        let loaded = open_chat_log(&store.log_path(identity)).unwrap().unwrap();
+        assert_eq!(loaded.usage_limit, None);
+        assert_eq!(retained_usage_limit_wait(&loaded.messages), None);
     }
 
     #[test]

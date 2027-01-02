@@ -258,6 +258,65 @@ fn tool_rounds_are_one_turn_whose_answers_stay_apart() {
 }
 
 #[test]
+fn thinking_streams_into_its_progress_line_with_each_piece() {
+    let mut replay = Replay::with_message_sent();
+    replay.record(records(PROMPT_STARTED).remove(0));
+    let mut seen_deltas = 0;
+    for record in records(REASONING) {
+        let thinking_delta = record
+            .pointer("/assistantMessageEvent/type")
+            .and_then(Value::as_str)
+            == Some("thinking_delta");
+        replay.record(record);
+        if thinking_delta {
+            seen_deltas += 1;
+            let expected = match seen_deltas {
+                1 => "~ The user greets me.",
+                2 => "~ The user greets me. I should greet back.",
+                other => panic!("unexpected thinking delta {other}"),
+            };
+            assert_eq!(replay.shown(), [expected], "delta {seen_deltas}");
+        }
+    }
+    assert_eq!(
+        replay.shown(),
+        ["~ The user greets me. I should greet back.", "Hello!"]
+    );
+}
+
+#[test]
+fn a_running_tool_line_updates_while_the_tool_works() {
+    let mut replay = Replay::with_message_sent();
+    replay.record(records(PROMPT_STARTED).remove(0));
+    for record in records(TOOL_ROUNDS) {
+        let kind = record["type"].as_str().unwrap().to_owned();
+        replay.record(record);
+        if kind == "tool_execution_start"
+            && replay
+                .shown()
+                .last()
+                .is_some_and(|line| line.contains("echo one"))
+        {
+            assert_eq!(
+                replay.shown().last().unwrap(),
+                "~ Running bash: echo one; echo two"
+            );
+        }
+        if kind == "tool_execution_update"
+            && replay
+                .shown()
+                .last()
+                .is_some_and(|line| line.contains("echo one"))
+        {
+            assert_eq!(
+                replay.shown().last().unwrap(),
+                "~ Updating bash: echo one; echo two"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_call_identity_used_again_keeps_the_earlier_tool_line() {
     let mut replay = Replay::with_message_sent();
     replay.record(records(PROMPT_STARTED).remove(0));

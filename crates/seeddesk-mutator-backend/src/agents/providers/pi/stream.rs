@@ -204,6 +204,7 @@ impl PiStream {
             "message_update" => self.message_update(record, chat, turn_epoch),
             "message_end" if is_assistant(record) => self.message_end(record, chat, turn_epoch),
             "tool_execution_start" => self.tool_started(record, chat, turn_epoch),
+            "tool_execution_update" => self.tool_updated(record, chat, turn_epoch),
             "tool_execution_end" => self.tool_ended(record, chat, turn_epoch),
             "auto_retry_start" => {
                 let text = format!(
@@ -409,35 +410,36 @@ impl PiStream {
         Ok(())
     }
 
-    /// Shows a thinking block as one progress line. Every change of a line
-    /// records its whole text, and local models think at length in small steps,
-    /// so an unfinished block is shown again only once it grew by a fraction of
-    /// itself.
+    /// Shows a thinking block as one progress line. New text streams in as
+    /// small appended pieces; only a final rewrite that changes earlier text
+    /// replaces the whole line.
     fn show_thinking(
         &mut self,
         index: u64,
-        finished: bool,
+        _finished: bool,
         chat: &mut ConversationCore,
         turn_epoch: u64,
     ) -> Result<()> {
-        const SMALLEST_STEP_BYTES: usize = 80;
         let item = self.item_id("thinking", turn_epoch, &format!("{}-{index}", self.message));
         let Some(block) = self.thinking.get_mut(&index) else {
             return Ok(());
         };
-        let text = block.text.trim();
-        let step = SMALLEST_STEP_BYTES.max(block.shown.len() / 4);
-        if text.is_empty()
-            || text == block.shown
-            || (!finished && text.len() < block.shown.len().saturating_add(step))
-        {
+        let text = block.text.trim().to_owned();
+        if text.is_empty() || text == block.shown {
             return Ok(());
         }
-        ensure!(
-            chat.show_progress_line(&item, text),
-            "Pi output could not be committed to the durable transcript"
-        );
-        block.shown = text.to_owned();
+        if let Some(extension) = text.strip_prefix(block.shown.as_str()) {
+            ensure!(
+                chat.append_progress_delta(&item, extension),
+                "Pi output could not be committed to the durable transcript"
+            );
+        } else {
+            ensure!(
+                chat.show_progress_line(&item, &text),
+                "Pi output could not be committed to the durable transcript"
+            );
+        }
+        block.shown = text;
         Ok(())
     }
 
@@ -454,6 +456,22 @@ impl PiStream {
         };
         chat.show_progress_line(&tool.item, &format!("Running {}", tool.description));
         self.tools.insert(id.to_owned(), tool);
+        Ok(PiUpdate::Progress)
+    }
+
+    fn tool_updated(
+        &mut self,
+        record: &Value,
+        chat: &mut ConversationCore,
+        turn_epoch: u64,
+    ) -> Result<PiUpdate> {
+        let id = tool_call_id(record);
+        let description = self
+            .tools
+            .get(id)
+            .map_or_else(|| tool_description(record), |tool| tool.description.clone());
+        let item = self.tool_item(id, turn_epoch);
+        chat.show_progress_line(&item, &format!("Updating {description}"));
         Ok(PiUpdate::Progress)
     }
 
